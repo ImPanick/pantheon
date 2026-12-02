@@ -354,7 +354,7 @@ class Session:
             try:
                 await asyncio.wait_for(self._changed.wait_for(lambda: self.seq > after), wait_s)
             except asyncio.TimeoutError:
-                pass
+                pass  # nothing new within the wait: the poll answers with what there is
 
     # -- process ---------------------------------------------------------------
 
@@ -393,7 +393,7 @@ class Session:
                 try:
                     fut.set_exception(AcpError(503, why))
                 except RuntimeError:
-                    pass
+                    pass  # its loop is closed: nobody is waiting on it any more
         self._pending.clear()
 
     def _close_asks(self) -> None:
@@ -402,7 +402,7 @@ class Session:
                 try:
                     ask.future.set_result("cancelled")
                 except RuntimeError:
-                    pass
+                    pass  # its loop is closed: nobody is waiting on the answer any more
         self.asks.clear()
 
     async def _ended(self, why: str) -> None:
@@ -507,7 +507,8 @@ class Session:
         try:
             await self._send(msg)
         except AcpError:
-            pass
+            # The agent is gone: its process ended, and `_read_loop` says why.
+            logger.info("an answer to %s didn't reach the agent; it has stopped", self.agent.name)
 
     # -- what the agent sends ---------------------------------------------------
 
