@@ -102,6 +102,18 @@ def test_a_regular_expression_is_one(ws):
     assert e.value.code == "bad_request"
 
 
+@pytest.mark.parametrize("engine", [*ENGINES, "walk"])
+def test_each_engine_reads_a_regular_expression_alike(ws, engine):
+    # `\d` and `\w` are what a person types; git's POSIX dialect has no
+    # `\d`, so every engine is held to the same answer (the CI runner has no
+    # ripgrep, so git is the one the daemon picks there).
+    _, home, proj = ws
+    got = code_search.search({"action": "text", "query": r"const \w+ = \d", "regex": True},
+                             [], {"PATH": "/usr/bin:/bin", "HOME": str(home)}, proj,
+                             engine=engine)
+    assert [m["path"] for m in got["matches"]] == ["src/util.js"], got
+
+
 def test_a_search_stays_in_the_persons_jail(ws):
     c, _, _ = ws
     with pytest.raises(WorkstationError) as e:
