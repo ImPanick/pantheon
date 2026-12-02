@@ -283,7 +283,7 @@ def _resolve_allow_rule_lookup(owner: Any, session_id: Any, workspace: Any = Non
 
     Contract for `src/tool_allow_rules.py`::
 
-        def allow_rule_lookup_for(*, owner, session_id) -> Callable | None
+        def allow_rule_lookup_for(*, owner, session_id, workspace=None) -> Callable | None
 
     whose return value is called as ``lookup(tool_name, content) -> bool``.
     Anything else here — no module, no attribute, a raise, a non-callable —
