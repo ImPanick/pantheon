@@ -275,7 +275,7 @@ class Pantheon:
         try:
             if urllib.request.proxy_bypass(self.host):
                 return ""
-        except Exception:
+        except Exception:  # noqa: BLE001 — an unreadable bypass list means "use the proxy if one is set"
             pass
         proxy = urllib.request.getproxies().get("https", "")
         if proxy and "://" not in proxy:
@@ -866,7 +866,7 @@ class Turn:
                     try:
                         self.stream(form)
                     except (RpcError, Cancelled):
-                        pass
+                        pass  # the deny is best effort: the run is being cancelled either way
                     raise Cancelled()
         except Cancelled:
             for cid, c in self.calls.items():
@@ -1143,7 +1143,7 @@ class Bridge:
                     if conn.sock is not None:
                         conn.sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
-                    pass
+                    pass  # a socket already closed needs no shutdown; close() follows
                 conn.close()
 
 
@@ -1189,7 +1189,7 @@ class HeadlessWire:
                 stream.write(text)
                 stream.flush()
             except (OSError, ValueError):
-                pass
+                pass  # a closed stdout (the CI job's pipe went away) can't be told anything more
 
     def emit(self, obj: Dict[str, Any]) -> None:
         self._line(self._out, json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
