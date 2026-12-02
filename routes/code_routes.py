@@ -82,6 +82,27 @@ never the project's own `.git`:
   GET  /api/code/git/worktrees     the repository's worktrees.
   POST /api/code/git/worktree      add or remove one (never forced).
 
+Language servers (`code-ide` P6, `B2325`, `src/code_lsp.py`): one per project
+and language, in the person's own workstation, shared with the agent so both
+see the same diagnostics:
+
+  GET  /api/code/lsp/servers   the servers Pantheon knows; which the
+                               workstation has and which are running.
+  POST /api/code/lsp/sync      the editor's text for a file; the diagnostics
+                               its server publishes for it.
+  POST /api/code/lsp/closed    the editor closed a file: the server's copy
+                               goes back to the file on disk.
+  POST /api/code/lsp/saved     the editor saved a file.
+  POST /api/code/lsp/request   one question about a file (`action`: hover,
+                               completion, definition, references, rename,
+                               format, symbols, code actions, calls…).
+  GET  /api/code/lsp/problems  every running server's diagnostics in the
+                               project, waiting up to `wait_ms` for news.
+  POST /api/code/lsp/apply     a rename's or a quick fix's edits written to
+                               files the editor does not have open, after a
+                               checkpoint, so one press undoes it.
+  POST /api/code/lsp/restart   a server stopped (it starts again on use).
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -528,11 +549,18 @@ def setup_code_routes() -> APIRouter:
 
     @router.get("/term/list")
     async def code_term_list(request: Request):
+        from src.code_lsp import TITLE_PREFIX
         client, account = await _station(request)
         try:
-            return await client.proc("proc_list", account, {})
+            got = await client.proc("proc_list", account, {})
         except WorkstationError as e:
             raise _http(e)
+        # A language server is a process of the account's too, but not a
+        # terminal: it has its own panel (`/lsp/servers`) and no tab.
+        if isinstance(got, dict) and isinstance(got.get("procs"), list):
+            got = {**got, "procs": [p for p in got["procs"] if not str(
+                (p or {}).get("title") or "").startswith(TITLE_PREFIX)]}
+        return got
 
     @router.post("/term/read")
     async def code_term_read(request: Request):
@@ -816,6 +844,165 @@ def setup_code_routes() -> APIRouter:
             raise HTTPException(400, "“branch” is a branch's name.")
         return await _git_call(GV.worktree, repo, op, folder, branch or None,
                                create=body.get("create") is True)
+
+    # ── language servers (`code-ide` P6, `B2325`) ──────────────────────────
+
+    async def _lsp_call(fn, *args, **kwargs):
+        from src import code_lsp as L
+        try:
+            return await fn(*args, **kwargs)
+        except L.LspError as e:
+            raise HTTPException(e.status, e.message)
+        except WorkstationError as e:
+            raise _http(e)
+
+    def _lsp_text(body: Dict[str, Any], required: bool) -> Optional[str]:
+        from src import code_lsp as L
+        text = body.get("text")
+        if text is None and not required:
+            return None
+        if not isinstance(text, str) or len(text) > L.DOC_MAX:
+            raise HTTPException(400, f"“text” is the file's text, up to {L.DOC_MAX:,} characters.")
+        return text
+
+    def _lsp_pos(value: Any, name: str = "position") -> Optional[Dict[str, int]]:
+        if value is None:
+            return None
+        if (not isinstance(value, dict) or not all(
+                isinstance(value.get(k), int) and not isinstance(value.get(k), bool)
+                and 0 <= value[k] <= 10_000_000 for k in ("line", "character"))):
+            raise HTTPException(400, f"“{name}” is {{line, character}}, counted from 0.")
+        return {"line": value["line"], "character": value["character"]}
+
+    def _lsp_range(value: Any) -> Optional[Dict[str, Any]]:
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise HTTPException(400, "“range” is {start, end}.")
+        return {"start": _lsp_pos(value.get("start"), "range.start"),
+                "end": _lsp_pos(value.get("end"), "range.end")}
+
+    @router.get("/lsp/servers")
+    async def code_lsp_servers(request: Request, project: str = ""):
+        from src import code_lsp as L
+        place = await _place(request, project)
+        return {"servers": await _lsp_call(L.servers, place.client, place.account, place.root)}
+
+    @router.post("/lsp/sync")
+    async def code_lsp_sync(request: Request):
+        from src import code_lsp as L
+        body = await _json(request)
+        rel = _rel(body.get("path"))
+        if not rel:
+            raise HTTPException(400, "Name the file.")
+        place = await _place(request, body.get("project"))
+        place.path(rel)
+        return await _lsp_call(L.sync_editor, place.client, place.account, place.root, rel,
+                               _lsp_text(body, True))
+
+    @router.post("/lsp/closed")
+    async def code_lsp_closed(request: Request):
+        from src import code_lsp as L
+        body = await _json(request)
+        rel = _rel(body.get("path"))
+        if not rel:
+            raise HTTPException(400, "Name the file.")
+        place = await _place(request, body.get("project"))
+        full = place.path(rel)
+        now = await _current(place, full)
+        disk = None
+        if now is not None and len(now) <= L.DOC_MAX and _is_text(now):
+            disk = now.decode("utf-8")
+        await _lsp_call(L.closed_in_editor, place.client, place.account, place.root, rel,
+                        disk_text=disk)
+        return {"ok": True}
+
+    @router.post("/lsp/saved")
+    async def code_lsp_saved(request: Request):
+        from src import code_lsp as L
+        body = await _json(request)
+        rel = _rel(body.get("path"))
+        place = await _place(request, body.get("project"))
+        place.path(rel)
+        await _lsp_call(L.saved_in_editor, place.client, place.account, place.root, rel)
+        return {"ok": True}
+
+    @router.post("/lsp/request")
+    async def code_lsp_request(request: Request):
+        from src import code_lsp as L
+        body = await _json(request)
+        rel = _rel(body.get("path"))
+        if not rel:
+            raise HTTPException(400, "Name the file.")
+        action = body.get("action")
+        if action not in L.ACTIONS:
+            raise HTTPException(400, f"“action” is one of {', '.join(L.ACTIONS)}.")
+        new_name = body.get("new_name") or ""
+        query = body.get("query") or ""
+        if not isinstance(new_name, str) or not isinstance(query, str) or len(query) > 200:
+            raise HTTPException(400, "“new_name” and “query” are short text.")
+        place = await _place(request, body.get("project"))
+        place.path(rel)
+        return await _lsp_call(L.ask, place.client, place.account, place.root, rel, action,
+                               text=_lsp_text(body, False), position=_lsp_pos(body.get("position")),
+                               new_name=new_name, query=query, range_=_lsp_range(body.get("range")))
+
+    @router.get("/lsp/problems")
+    async def code_lsp_problems(request: Request, project: str = "", since: int = 0,
+                                wait_ms: int = 0):
+        from src import code_lsp as L
+        place = await _place(request, project)
+        wait = max(0, min(int(wait_ms), 25_000)) / 1000
+        return await L.problems(place.account, place.root, since=max(0, int(since)), wait_s=wait)
+
+    @router.post("/lsp/apply")
+    async def code_lsp_apply(request: Request):
+        """A WorkspaceEdit's files written as the person: each file read, its
+        edits applied, written back — all or none checked first, and a
+        checkpoint recorded before, so the change is one restore away."""
+        from src import code_checkpoints as C
+        from src import code_lsp as L
+        body = await _json(request)
+        files = body.get("files")
+        if (not isinstance(files, dict) or not files or len(files) > 500
+                or not all(isinstance(v, list) and len(v) <= 5000 for v in files.values())):
+            raise HTTPException(400, "“files” maps up to 500 files to their edits.")
+        place = await _place(request, body.get("project"))
+        planned = []
+        for raw, edits in files.items():
+            rel = _rel(raw)
+            if not rel:
+                raise HTTPException(400, "An edit names a file.")
+            full = place.path(rel)
+            now = await _current(place, full)
+            if now is None or not _is_text(now) or len(now) > EDITOR_MAX_BYTES:
+                raise HTTPException(409, f"{rel} is not a text file Pantheon can change.")
+            try:
+                text = L.apply_edits(now.decode("utf-8"), edits)
+            except L.LspError as e:
+                raise HTTPException(e.status, e.message)
+            except (TypeError, ValueError, AttributeError):
+                raise HTTPException(400, f"The edits for {rel} are not text edits.")
+            planned.append((rel, full, text))
+        before = await _checkpoint_call(place, C.checkpoint, when="tool",
+                                        tool=_label(body.get("label")) or "language server edit")
+        for rel, full, text in planned:
+            try:
+                await place.client.write(place.account, full, text.encode("utf-8"), make_dirs=False)
+            except WorkstationError as e:
+                raise _http(e)
+        return {"changed": [r for r, _, _ in planned], "checkpoint": before}
+
+    @router.post("/lsp/restart")
+    async def code_lsp_restart(request: Request):
+        from src import code_lsp as L
+        body = await _json(request)
+        server = body.get("server")
+        if server not in {s.id for s in L.SERVERS}:
+            raise HTTPException(400, "“server” names one of Pantheon's language servers.")
+        place = await _place(request, body.get("project"))
+        stopped = await L.restart(place.client, place.account, place.root, server)
+        return {"stopped": stopped}
 
     return router
 
