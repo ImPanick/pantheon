@@ -649,7 +649,8 @@ export function settled(settings) {
  * The extensions for one editor: the fixed ones, the language, and one
  * compartment per setting so `applySettings` can change any of them in place.
  * `hooks.onSave()` runs on Mod-s; `hooks.onChange(update)` on every edit;
- * `hooks.onBlur()` when the editor loses focus. `reuse` is `{slots, lang}`
+ * `hooks.onBlur()` when the editor loses focus; `hooks.extra` is more
+ * extensions for this one file (its language server's). `reuse` is `{slots, lang}`
  * from an earlier call, to share its compartments.
  */
 export function buildExtensions(cm, settings, language, hooks = {}, reuse = null) {
@@ -698,6 +699,8 @@ export function buildExtensions(cm, settings, language, hooks = {}, reuse = null
       if (u.focusChanged && !u.view.hasFocus) hooks.onBlur?.();
     }),
     EditorView.contentAttributes.of({ 'aria-label': hooks.label || 'Code editor' }),
+    // `code-ide` P6: the file's language server (`codeLsp.js`), where one is found.
+    ...(hooks.extra || []),
   ];
   return { extensions: ext, slots, lang };
 }

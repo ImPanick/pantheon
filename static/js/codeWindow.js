@@ -31,6 +31,7 @@ import { createTerminalPanel } from './codeTerminal.js';
 import { createCodeChat } from './codeChat.js';
 import { createReviewPane } from './codeReview.js';
 import { createScmPane } from './codeScm.js';
+import * as LS from './codeLsp.js';
 
 export const MODAL_ID = 'code-ide-modal';
 const PREF = '/api/prefs/code_editor';
@@ -106,6 +107,10 @@ let _term = null;        // the terminal panel (`codeTerminal.js`, P3)
 let _chat = null;        // the agent (`codeChat.js`, P4)
 let _review = null;      // the review pane (`codeReview.js`, P4)
 let _scm = null;         // the Source Control view (`codeScm.js`, P5)
+// `code-ide` P6: the file endings a language server was found for in this
+// project (null until asked), and what the servers say, for the Problems tab.
+let _lspEnds = null;
+let _problems = { files: {}, seq: 0, servers: [] };
 
 function _el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -219,7 +224,10 @@ function _build() {
   const scmTab = _el('button', 'cde-side-tab', 'Git');
   scmTab.appendChild(_el('span', 'cde-side-count', ''));
   scmTab.title = 'Source control (Ctrl+Shift+G)';
-  for (const [b, which] of [[filesTab, 'files'], [searchTab, 'search'], [scmTab, 'scm']]) {
+  const problemsTab = _el('button', 'cde-side-tab', 'Problems');
+  problemsTab.appendChild(_el('span', 'cde-side-count', ''));
+  problemsTab.title = 'What the language servers report (Ctrl+Shift+M)';
+  for (const [b, which] of [[filesTab, 'files'], [searchTab, 'search'], [scmTab, 'scm'], [problemsTab, 'problems']]) {
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => _sidePane(which));
@@ -251,9 +259,14 @@ function _build() {
   files.appendChild(tree);
   const search = _el('div', 'cde-search');
   search.hidden = true;
+  const problems = _el('div', 'cde-problems');
+  problems.hidden = true;
+  problems.setAttribute('role', 'region');
+  problems.setAttribute('aria-label', 'Problems');
   side.appendChild(sideTabs);
   side.appendChild(files);
   side.appendChild(search);
+  side.appendChild(problems);
 
   const groups = _el('div', 'cde-groups');
   // The editors over the terminal panel (P3), which `openCode` adds.
@@ -301,8 +314,8 @@ function _build() {
   modal.appendChild(content);
   content.addEventListener('keydown', _keys, true);
   return {
-    modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab },
-    files, tree, search, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
+    modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab },
+    files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
     termBtn, agentBtn,
   };
 }
@@ -318,6 +331,8 @@ function _sidePane(which) {
   if (!_win) return;
   _win.files.hidden = which !== 'files';
   _win.search.hidden = which !== 'search';
+  _win.problems.hidden = which !== 'problems';
+  if (which === 'problems') _renderProblems();
   for (const [name, tab] of Object.entries(_win.sideTabs)) {
     tab.classList.toggle('is-on', which === name);
     tab.setAttribute('aria-selected', String(which === name));
@@ -491,6 +506,7 @@ function _edFor(doc, gi) {
     onChange: (u) => _changed(doc, gi, u),
     onSave: () => _save(doc),
     onBlur: () => { if (_settings.autosave === 'focus' && _dirty(doc)) _save(doc); },
+    extra: _lspFor(doc.path) ? LS.lspExtensions(_cm, _lspBridge(doc)) : [],
   }, g.reuse);
   g.reuse = { slots: built.slots, lang: built.lang };
   let state = _cm.state.EditorState.create({ doc: text, extensions: built.extensions });
@@ -656,6 +672,10 @@ function _dropDoc(path) {
   const doc = _docs.get(path);
   if (!doc) return;
   if (doc.blob) URL.revokeObjectURL(doc.blob);
+  // The server's copy goes back to the file on disk (the agent may still ask).
+  if (doc.kind === 'text' && _project && _lspFor(path)) {
+    _api('/api/code/lsp/closed', { method: 'POST', body: { project: _project, path } }).catch(() => {});
+  }
   _docs.delete(path);
 }
 
@@ -731,6 +751,7 @@ async function _save(doc) {
     doc.stale = false;
     _status(`Saved ${_base(doc.path)}`, 'ok');
     if (_scm) _scm.changed();
+    if (_lspFor(doc.path)) _api('/api/code/lsp/saved', { method: 'POST', body: { project: _project, path: doc.path } }).catch(() => {});
     _paintDirty(doc);
     _refreshPreviews(doc.path);
     for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
@@ -1471,6 +1492,302 @@ async function _checkpointNow() {
   }
 }
 
+// ── language servers (`code-ide` P6) ────────────────────────────────────────
+// One server per project and language runs in the workstation
+// (`src/code_lsp.py`); the agent's `lsp` tool asks the same one, so the
+// editor's squiggles and what the agent is told agree. The server never
+// writes a file: a rename or a fix comes back as edits, applied here to the
+// open documents (undoable) and through `/lsp/apply` (with a checkpoint) to
+// the closed ones.
+
+/** Whether a found server reads this file, by its name or ending. */
+function _lspFor(path) {
+  if (!_lspEnds || !path) return false;
+  const base = _base(path);
+  const dot = base.lastIndexOf('.');
+  return _lspEnds.has(base) || (dot > 0 && _lspEnds.has(base.slice(dot).toLowerCase()));
+}
+
+async function _loadLsp(gen) {
+  try {
+    const got = await _api(`/api/code/lsp/servers?project=${_q(_project)}`);
+    if (gen !== _gen) return;
+    const ends = new Set();
+    for (const s of got.servers || []) if (s.found) for (const e of s.extensions || []) ends.add(e);
+    _lspEnds = ends;
+  } catch (_) {
+    if (gen === _gen) _lspEnds = new Set();
+  }
+}
+
+function _lspBridge(doc) {
+  const ask = (action, body = {}) => _api('/api/code/lsp/request', {
+    method: 'POST', body: { project: _project, path: doc.path, action, ...body },
+  });
+  return {
+    ask,
+    sync: (text) => _api('/api/code/lsp/sync', { method: 'POST', body: { project: _project, path: doc.path, text } }),
+    definition: (view, at, kind = 'definition') => _lspAct(view, kind, doc, at),
+    references: (view, at) => _lspAct(view, 'references', doc, at),
+    rename: (view, at) => _lspAct(view, 'rename', doc, at),
+    format: (view) => _lspAct(view, 'format', doc),
+    quickFix: (view, at) => _lspAct(view, 'quickFix', doc, at),
+  };
+}
+
+function _activeDoc() {
+  const g = _groups[_focus];
+  const doc = g && _docs.get(g.active);
+  return doc && doc.kind === 'text' ? { doc, view: g.view } : null;
+}
+
+/** Ask the server about the place at the cursor, or say why it cannot. */
+async function _lspAsk(view, action, doc, at, extra = {}) {
+  if (!_lspFor(doc.path)) {
+    _status(`No language server reads ${_base(doc.path)} in this workstation (open Problems for the list)`, 'warn');
+    return null;
+  }
+  const pos = at === undefined ? view.state.selection.main.head : at;
+  try {
+    return await _api('/api/code/lsp/request', { method: 'POST', body: {
+      project: _project, path: doc.path, action, text: view.state.doc.toString(),
+      position: LS.toPosition(view.state.doc, pos), ...extra,
+    } });
+  } catch (e) {
+    _status(e.message, 'error');
+    return null;
+  }
+}
+
+async function _lspAct(view, action, doc = null, at = undefined) {
+  if (!doc) {
+    const a = _activeDoc();
+    if (!a) return;
+    doc = a.doc;
+    view = view || a.view;
+  }
+  if (action === 'rename') return _lspRename(view, doc, at);
+  if (action === 'quickFix') return _lspQuickFix(view, doc, at);
+  if (action === 'format') {
+    const got = await _lspAsk(view, 'format', doc, 0);
+    if (!got) return;
+    try { view.dispatch({ changes: LS.changesFor(view.state.doc, got.edits || []) }); } catch (e) { _status(e.message, 'error'); return; }
+    _status((got.edits || []).length ? `Formatted by ${got.server}` : `${got.server} changed nothing`, 'ok');
+    return;
+  }
+  const got = await _lspAsk(view, action, doc, at);
+  if (!got) return;
+  const what = action.replace(/_/g, ' ');
+  const locs = action.endsWith('_calls') ? (got.calls || []) : (got.locations || []);
+  if (!locs.length) { _status(`${got.server} found no ${action === 'incoming_calls' ? 'callers' : what}`, ''); return; }
+  if (locs.length === 1 && action !== 'references' && action !== 'incoming_calls') { _lspGoto(locs[0]); return; }
+  _palette('', async (q) => locs
+    .filter((l) => !q || `${l.name || ''} ${l.path}`.toLowerCase().includes(q.toLowerCase()))
+    .map((l) => ({ label: l.name ? `${l.name}  ${_base(l.path)}` : _base(l.path),
+      detail: `${l.inside === false ? '(outside the project) ' : ''}${l.path}:${((l.range || {}).start || {}).line + 1}`,
+      run: () => _lspGoto(l) })), `${locs.length} ${action === 'references' ? 'references' : what} — type to narrow`);
+}
+
+/** Open a location the server gave, at its place. */
+async function _lspGoto(loc) {
+  if (loc.inside === false) { _status(`${loc.path} is outside the project, so it does not open here`, 'warn'); return; }
+  const got = await _viewFor(loc.path);
+  if (!got) return;
+  const at = LS.toOffset(got.view.state.doc, (loc.range || {}).start);
+  got.view.dispatch({ selection: { anchor: at }, effects: _cm.view.EditorView.scrollIntoView(at, { y: 'center' }) });
+  got.view.focus();
+}
+
+/** Apply a server's edits to one open document, as one undoable change. */
+function _editOpen(doc, edits) {
+  const st = _textState(doc);
+  if (!st) return false;
+  const changes = LS.changesFor(st.doc, edits);
+  for (let i = 0; i < _groups.length; i += 1) {
+    const g = _groups[i];
+    if (g.active === doc.path && g.view && doc.ed[i]) { g.view.dispatch({ changes }); return true; }
+  }
+  for (let h = 0; h < doc.ed.length; h += 1) {
+    if (doc.ed[h]) doc.ed[h].state = doc.ed[h].state.update({ changes, annotations: _sync.of(true) }).state;
+  }
+  _paintDirty(doc);
+  return true;
+}
+
+/** A WorkspaceEdit (`{files, skipped}`): open files edited in place, the
+ * others written in the workstation behind one checkpoint. */
+async function _applyEdit(edit, label) {
+  const files = edit.files || {};
+  const closed = {};
+  let open = 0;
+  for (const [path, edits] of Object.entries(files)) {
+    const doc = _docs.get(path);
+    if (doc && doc.kind === 'text') { _editOpen(doc, edits); open += 1; } else closed[path] = edits;
+  }
+  let written = 0;
+  if (Object.keys(closed).length) {
+    const got = await _api('/api/code/lsp/apply', { method: 'POST', body: { project: _project, files: closed, label } });
+    written = (got.changed || []).length;
+    if (_scm) _scm.changed();
+  }
+  const skipped = (edit.skipped || []).length;
+  const parts = [];
+  if (open) parts.push(`${open} open file${open === 1 ? '' : 's'} changed (unsaved)`);
+  if (written) parts.push(`${written} other file${written === 1 ? '' : 's'} written, with a checkpoint`);
+  if (skipped) parts.push(`${skipped} change${skipped === 1 ? '' : 's'} outside the project left alone`);
+  return parts.join('; ');
+}
+
+async function _lspRename(view, doc, at) {
+  const pos = at === undefined ? view.state.selection.main.head : at;
+  const word = view.state.wordAt(pos);
+  const old = word ? view.state.sliceDoc(word.from, word.to) : '';
+  const answer = await _dialog({
+    title: 'Rename symbol', text: old ? `Every use of ${old} the language server knows of is renamed.` : '',
+    fields: [{ name: 'to', label: 'New name', value: old }],
+    buttons: [{ id: 'ok', label: 'Rename', primary: true }, { id: 'no', label: 'Cancel' }],
+  });
+  if (!answer || answer.button !== 'ok' || !answer.values.to.trim() || answer.values.to.trim() === old) { view.focus(); return; }
+  const got = await _lspAsk(view, 'rename', doc, pos, { new_name: answer.values.to.trim() });
+  if (!got) return;
+  if (!Object.keys(got.files || {}).length) { _status(`${got.server} found nothing to rename there`, 'warn'); return; }
+  try {
+    const said = await _applyEdit(got, `rename ${old || 'symbol'} to ${answer.values.to.trim()}`);
+    _status(`Renamed: ${said}`, 'ok');
+  } catch (e) { _status(e.message, 'error'); }
+  view.focus();
+}
+
+async function _lspQuickFix(view, doc, at) {
+  const sel = view.state.selection.main;
+  const from = at === undefined ? sel.from : at;
+  const to = at === undefined ? sel.to : at;
+  const got = await _lspAsk(view, 'code_actions', doc, from, {
+    range: { start: LS.toPosition(view.state.doc, from), end: LS.toPosition(view.state.doc, to) },
+  });
+  if (!got) return;
+  const acts = (got.actions || []).filter((a) => Object.keys(a.files || {}).length);
+  if (!acts.length) { _status(`${got.server} has no fix to offer there`, ''); return; }
+  acts.sort((a, b) => Number(b.preferred) - Number(a.preferred));
+  _palette('', async (q) => acts
+    .filter((a) => !q || a.title.toLowerCase().includes(q.toLowerCase()))
+    .map((a) => ({ label: a.title, detail: a.preferred ? 'preferred' : (a.kind || ''), run: async () => {
+      try { _status(`${a.title}: ${await _applyEdit(a, a.title)}`, 'ok'); } catch (e) { _status(e.message, 'error'); }
+    } })), 'Quick fix — type to narrow');
+}
+
+/** The file's symbols (`@` in the palette) or the project's (`#`), as palette items. */
+let _symCache = null;
+async function _symbolItems(kind, q) {
+  const a = _activeDoc();
+  if (kind === 'file') {
+    if (!a) return [{ label: 'Open a file first', detail: '', run: () => {} }];
+    const key = `${a.doc.path}\u0000${a.view.state.doc.length}`;
+    if (!_symCache || _symCache.key !== key) {
+      const got = await _lspAsk(a.view, 'symbols', a.doc, 0);
+      if (!got) return [{ label: `No language server reads ${_base(a.doc.path)}`, detail: '', run: () => {} }];
+      _symCache = { key, syms: got.symbols || [] };
+    }
+    return _symCache.syms
+      .filter((s) => !q || s.name.toLowerCase().includes(q.toLowerCase()) || E.fuzzyScore(q, s.name) >= 0)
+      .map((s) => ({ label: `${'\u00a0\u00a0'.repeat(s.depth || 0)}${s.name}`, detail: s.kind,
+        run: () => _lspGoto({ path: a.doc.path, range: s.range }) }));
+  }
+  if (!_project) return [{ label: 'Open a project first', detail: '', run: () => _pickProject() }];
+  const path = a && _lspFor(a.doc.path) ? a.doc.path : [..._docs.keys()].find((p) => _lspFor(p)) || '';
+  if (!path) return [{ label: 'Open a file a language server reads; the search goes to its server', detail: '', run: () => {} }];
+  if (!q) return [{ label: 'Type part of a name', detail: '', run: () => {} }];
+  await new Promise((r) => setTimeout(r, 180));     // typing settles before the server is asked
+  try {
+    const got = await _api('/api/code/lsp/request', { method: 'POST', body: { project: _project, path, action: 'workspace_symbols', query: q } });
+    return (got.symbols || []).slice(0, 200).map((s) => ({ label: s.name,
+      detail: `${s.kind} · ${s.path || ''}${s.container ? ` · ${s.container}` : ''}`,
+      run: () => _lspGoto(s) }));
+  } catch (e) { return [{ label: e.message, detail: '', run: () => {} }]; }
+}
+
+function _symbolsInFile() { _symCache = null; return _palette('@'); }
+function _symbolsInProject() { return _palette('#'); }
+
+async function _restartLsp() {
+  if (!_project) return;
+  try {
+    await _api('/api/code/lsp/restart', { method: 'POST', body: { project: _project } });
+    _lspEnds = null;
+    await _loadLsp(_gen);
+    _status('Language servers restarted; they start again as files are opened', 'ok');
+  } catch (e) { _status(e.message, 'error'); }
+}
+
+/** What the servers report, as it changes, for the Problems tab. */
+async function _problemsLoop(gen) {
+  let since = 0;
+  let quiet = 0;
+  while (gen === _gen && _project) {
+    let got;
+    try {
+      got = await _api(`/api/code/lsp/problems?project=${_q(_project)}&since=${since}&wait_ms=20000`);
+    } catch (_) {
+      if (gen !== _gen) return;
+      quiet = Math.min(60000, quiet ? quiet * 2 : 3000);
+      await new Promise((r) => setTimeout(r, quiet));
+      continue;
+    }
+    quiet = 0;
+    if (gen !== _gen) return;
+    if ((got.seq || 0) !== since || since === 0) {
+      _problems = { files: got.files || {}, seq: got.seq || 0, servers: got.servers || [] };
+      _renderProblems();
+    }
+    // Nothing running yet: ask again later rather than at once.
+    if (!(got.servers || []).length) await new Promise((r) => setTimeout(r, 5000));
+    since = got.seq || 0;
+  }
+}
+
+function _renderProblems() {
+  if (!_win) return;
+  const count = LS.problemCount(_problems.files);
+  const tab = _win.sideTabs.problems;
+  tab.lastChild.textContent = count.errors + count.warnings ? String(count.errors + count.warnings) : '';
+  tab.classList.toggle('has-errors', count.errors > 0);
+  const box = _win.problems;
+  if (box.hidden) return;
+  box.textContent = '';
+  const head = _el('div', 'cde-problems-head');
+  const servers = (_problems.servers || []).map((s) => s.name).join(', ');
+  head.appendChild(_el('span', '', count.label || (servers ? 'No problems' : 'No language server is running')));
+  if (servers) head.appendChild(_el('span', 'cde-problems-servers', servers));
+  box.appendChild(head);
+  const rows = LS.problemRows(_problems.files);
+  if (!rows.length) {
+    box.appendChild(_el('p', 'cde-problems-empty', servers
+      ? 'The language servers report nothing in the files they have read.'
+      : 'Open a file: its language server starts and reports here. A server is found in the workstation’s PATH or the project’s node_modules.'));
+    return;
+  }
+  const list = _el('ul', 'cde-problems-list');
+  list.setAttribute('role', 'list');
+  for (const r of rows.slice(0, 1000)) {
+    const li = _el('li', r.kind === 'file' ? 'cde-problems-file' : `cde-problem cde-problem-${r.severity}`);
+    if (r.kind === 'file') {
+      li.appendChild(_el('span', 'cde-problems-name', _base(r.path)));
+      li.appendChild(_el('span', 'cde-problems-dir', _dir(r.path)));
+      li.title = r.path;
+    } else {
+      const b = _el('button', 'cde-problem-btn');
+      b.type = 'button';
+      b.appendChild(_el('span', 'cde-problem-sev', r.severity));
+      b.appendChild(_el('span', 'cde-problem-msg', r.message));
+      b.appendChild(_el('span', 'cde-problem-at', `${r.source ? `${r.source} ` : ''}${r.line}:${r.column}`));
+      b.addEventListener('click', () => _lspGoto({ path: r.path, range: { start: r.start } }));
+      li.appendChild(b);
+    }
+    list.appendChild(li);
+  }
+  box.appendChild(list);
+}
+
 function _commands() {
   const g = () => _groups[_focus];
   const v = () => g() && g().view && _docs.get(g().active)?.kind === 'text' ? g().view : null;
@@ -1512,6 +1829,18 @@ function _commands() {
     ['Source control', 'Ctrl+Shift+G', () => _sidePane('scm')],
     ['Toggle blame for the current line', 'Ctrl+Alt+G', () => _toggleBlame()],
     ['Put the change at the cursor back as committed', '', run((view) => E.gitField(_cm).revert(view, view.state.selection.main.head))],
+    ['Go to definition', 'F12', run((view) => _lspAct(view, 'definition'))],
+    ['Go to implementation', 'Ctrl+F12', run((view) => _lspAct(view, 'implementation'))],
+    ['Go to type definition', '', run((view) => _lspAct(view, 'type_definition'))],
+    ['Find all references', 'Shift+F12', run((view) => _lspAct(view, 'references'))],
+    ['Rename symbol', 'F2', run((view) => _lspAct(view, 'rename'))],
+    ['Format document', 'Shift+Alt+F', run((view) => _lspAct(view, 'format'))],
+    ['Quick fix…', 'Ctrl+.', run((view) => _lspAct(view, 'quickFix'))],
+    ['Show callers', '', run((view) => _lspAct(view, 'incoming_calls'))],
+    ['Go to symbol in file…', 'Ctrl+Shift+O', () => _symbolsInFile()],
+    ['Go to symbol in project…', 'Ctrl+Alt+T', () => _symbolsInProject()],
+    ['Problems', 'Ctrl+Shift+M', () => _sidePane('problems')],
+    ['Restart the language servers', '', () => _restartLsp()],
   ].map(([label, keys, fn]) => ({ label, detail: keys, run: fn }));
 }
 
@@ -1533,7 +1862,7 @@ async function _palette(prefix, source = null, placeholder = '') {
   input.setAttribute('aria-expanded', 'true');
   input.setAttribute('aria-controls', 'cde-palette-list');
   input.value = prefix;
-  input.placeholder = placeholder || 'Type a file name, > for commands, : for a line';
+  input.placeholder = placeholder || 'Type a file name, > for commands, : for a line, @ for a symbol here, # in the project';
   const list = _el('ul', 'cde-palette-list');
   list.id = 'cde-palette-list';
   list.setAttribute('role', 'listbox');
@@ -1563,8 +1892,13 @@ async function _palette(prefix, source = null, placeholder = '') {
     const v = input.value;
     at = 0;
     if (source) {
-      items = source(v.trim());
+      items = await source(v.trim());
+      if (input.value !== v) return;
       if (!items.length) items = [{ label: 'Nothing matches', detail: '', run: () => {} }];
+    } else if (v.startsWith('@') || v.startsWith('#')) {
+      items = await _symbolItems(v.startsWith('@') ? 'file' : 'project', v.slice(1).trim());
+      if (input.value !== v) return;
+      if (!items.length) items = [{ label: 'No symbol by that name', detail: '', run: () => {} }];
     } else if (v.startsWith('>')) {
       const q = v.slice(1).trim().toLowerCase();
       items = _commands().filter((c) => !q || c.label.toLowerCase().includes(q) || E.fuzzyScore(q, c.label) >= 0)
@@ -1951,6 +2285,11 @@ async function _setProject(path) {
   for (const g of _groups) _renderTabs(g);
   _syncTitle();
   _watchLoop(gen);
+  _problemsLoop(gen);
+  // Which files have a language server here, before the tabs open, so each
+  // opens with its own; a slow answer does not hold the tabs up for long.
+  await Promise.race([_loadLsp(gen), new Promise((r) => setTimeout(r, 3000))]);
+  if (gen !== _gen) return;
   if (_chat) _chat.setProject(path);
   if (_scm) _scm.refresh();
   if (_review && _review.isShown()) _review.hide();
@@ -1978,9 +2317,12 @@ function _reset() {
   _sel = '';
   _focus = 0;
   _searchState.results = null;
+  _lspEnds = null;
+  _problems = { files: {}, seq: 0, servers: [] };
   if (_win) {
     _ensureGroups(1);
     _renderResults();
+    _renderProblems();
   }
 }
 
@@ -2043,6 +2385,9 @@ function _keys(e) {
   else if (mod && !e.shiftKey && !e.altKey && k === 'p') act = () => _quickOpen();
   else if (mod && e.shiftKey && k === 'f') act = () => _sidePane('search');
   else if (mod && e.shiftKey && k === 'g') act = () => _sidePane('scm');
+  else if (mod && e.shiftKey && k === 'm') act = () => _sidePane('problems');
+  else if (mod && e.shiftKey && k === 'o') act = () => _symbolsInFile();
+  else if (e.ctrlKey && e.altKey && k === 't') act = () => _symbolsInProject();
   else if (e.ctrlKey && e.altKey && k === 'g') act = () => _toggleBlame();
   else if (mod && !e.shiftKey && !e.altKey && k === 'g') act = () => _goToLine();
   else if (mod && !e.shiftKey && k === 'b') act = () => _toggleSide();
