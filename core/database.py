@@ -2189,6 +2189,21 @@ class ApolloVoice(Base):
     changes = Column(Text, nullable=False, default="[]")
 
 
+class ApolloAdapt(Base):
+    """How far Apollo adapts on its own, per person (`src/apollo/adapts.py`):
+    whether it may nudge its voice from the person's reactions, and whether it
+    offers and uses "just do it" for a kind of work. Both are on until the
+    person turns one off in the pane (the owner's call, 2026-11-26: "Keep
+    both, add an off switch"). No row reads as both on. A new table
+    (`create_all` is its migration)."""
+    __tablename__ = "apollo_adapts"
+
+    owner        = Column(String, primary_key=True)
+    voice_nudges = Column(Boolean, nullable=False, default=True)
+    just_do_it   = Column(Boolean, nullable=False, default=True)
+    updated_at   = Column(DateTime, nullable=True)
+
+
 class ApolloFleetLink(Base):
     """How a child Apollo task came to be (phase 5, the fleet): who handed it
     on, as what (`delegate`, `ask`, `review`), who reviews it, and the ceiling
@@ -2256,6 +2271,45 @@ class ApolloMessage(Base):
     child_id   = Column(String, nullable=True)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     seen_at    = Column(DateTime, nullable=True)
+
+
+class ApolloProgress(Base):
+    """What a goal's board shows of the work itself (`src/apollo/progress.py`):
+    the plan its lead wrote and ticks off (`update_plan`), the tokens its runs
+    put through the model whatever the model costs, and what the person said
+    that its lead's next run has not read yet.
+
+    The owner's test (2026-11-25): a goal "shows Working with 0 tokens, the
+    plan is just the goal". The lead's plan was kept nowhere, and tokens were
+    counted only as spend on a paid model, so a local run read 0 for ever.
+    One row per Apollo task, made on its first write. A new table, so
+    `create_all` is its whole migration.
+    """
+    __tablename__ = "apollo_progress"
+
+    task_id    = Column(String, primary_key=True)
+    owner      = Column(String, nullable=False, index=True)
+    #: The lead's checklist as it last wrote it: markdown, `- [ ]` / `- [x]`.
+    plan       = Column(Text, nullable=True)
+    plan_at    = Column(DateTime, nullable=True)
+    #: Tokens every run of this task put through its model, local or paid.
+    tokens_in  = Column(Integer, nullable=False, default=0)
+    tokens_out = Column(Integer, nullable=False, default=0)
+    runs       = Column(Integer, nullable=False, default=0)
+    #: The person's words its lead's next run is handed, then cleared.
+    said       = Column(Text, nullable=True)
+    #: Whether a run of the lead has been handed `said` yet. A run that was
+    #: already going when the person spoke lands without having read it.
+    said_read  = Column(Boolean, nullable=False, default=False)
+    #: The question `said` answers. The lead wrote it, perhaps after reading a
+    #: page, so it goes back to the lead as outside content, apart from `said`.
+    asked      = Column(Text, nullable=True)
+    #: Why no run is going when that isn't the lead's doing (queued, parked).
+    note       = Column(Text, nullable=True)
+    #: The last run of the lead whose report was taken (`runs.report_landed`).
+    #: A goal that reads Working after it is owed its next run (`runs.settle`).
+    landed_run = Column(String, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
 
 
 class ApolloAgentProposal(Base):

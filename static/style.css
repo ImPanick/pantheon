@@ -51918,6 +51918,8 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .apo-btn.apo-link, .apo-btn.apo-back {
   border: 0; background: none; padding: 0; color: var(--link-fg); text-align: left; border-radius: 0;
 }
+/* A long title wraps inside its link instead of spilling under it. */
+.apo-btn.apo-link { height: auto; min-height: 32px; overflow-wrap: anywhere; }
 .apo-btn.apo-link:hover, .apo-btn.apo-back:hover { background: none; color: var(--link-hover-fg); text-decoration: underline; }
 .apo-btn.apo-back { align-self: flex-start; color: var(--ctl-text-2); }
 
@@ -51955,7 +51957,9 @@ div.apo-dev-b { cursor: default; }
   display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 10px; border-radius: 10px; text-align: left;
   border: 1px solid var(--ctl-edge); background: var(--ctl-tint); color: var(--ctl-text); font: inherit;
 }
-button.apo-card { cursor: pointer; }
+/* As tall as its lines: the page's `button { height: 32px }` held a card to
+   one row and its line spilled under it. */
+button.apo-card { cursor: pointer; height: auto; }
 button.apo-card:hover { background: var(--ctl-tint-2); }
 .apo-card-top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .apo-card-state { margin-left: auto; font-size: 11px; color: var(--ctl-text-2); }

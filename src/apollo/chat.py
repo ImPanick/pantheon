@@ -104,16 +104,46 @@ def apollo_session_id(db, owner: str) -> Optional[str]:
     return getattr(crew, "session_id", None)
 
 
+def _line_chat(db, owner: str, meta: Dict[str, Any]) -> Optional[str]:
+    """The chat a line belongs in: the chat of the space its goal lives in, or
+    Apollo's own. A line about a goal in a space used to land in Apollo's main
+    chat whatever the space, so a sealed space's work was named outside it."""
+    task_id = meta.get("apollo_task_id") or meta.get("apollo_task")
+    if task_id:
+        from core.database import ApolloTask
+        task = (db.query(ApolloTask).filter(ApolloTask.id == str(task_id), ApolloTask.owner == owner)
+                .first())
+        if task is not None and task.space_id:
+            from src.apollo import spaces as S
+            try:
+                return S.chat_for(db, owner, task.space_id)
+            except ApolloRefused:
+                return None
+    return apollo_session_id(db, owner)
+
+
+def on_it_line(title: Any, lead: str) -> str:
+    """Apollo's one line when a goal starts: that it is on it, and who leads."""
+    return f"On it: “{title}”. {lead} is leading; I'll say when it's done or needs you."
+
+
 def post_line(session_manager: Any, owner: str, line: str, meta: Optional[Dict[str, Any]] = None) -> bool:
-    """One line from Apollo into `owner`'s Apollo chat. `False`, and silent,
-    when they have no Apollo chat yet — the task's own record still says it."""
+    """One line from Apollo into `owner`'s Apollo chat — the chat of the space
+    the line's goal lives in, when it names one (`_line_chat`). `False`, and
+    silent, when they have no Apollo chat yet — the task's own record still
+    says it."""
     if session_manager is None or not owner or not line:
         return False
     from core.database import SessionLocal
     from core.models import ChatMessage as MemChatMessage
     db = SessionLocal()
     try:
-        session_id = apollo_session_id(db, owner)
+        session_id = _line_chat(db, owner, meta or {})
+        db.commit()          # a space's chat is made the first time a line needs it
+    except Exception:
+        db.rollback()
+        logger.warning("Could not find the Apollo chat for a line to %s", owner, exc_info=True)
+        session_id = None
     finally:
         db.close()
     if not session_id:
@@ -126,7 +156,7 @@ def post_line(session_manager: Any, owner: str, line: str, meta: Optional[Dict[s
 def waiting_approvals(db, owner: str, space: Any = "all") -> list:
     """The approvals the owner's Apollo leads are waiting on right now, one per
     parked run: `{task_id, title, run_task_id, run_id, approval_id, tool,
-    question, why}`. Answered through the run's own door (`POST /api/tasks/{id}/
+    question, why, lead, detail}`. Answered through the run's own door (`POST /api/tasks/{id}/
     runs/{run_id}/answer`), so the store's seal, single use and owner binding
     are the ones every other answer goes through."""
     from core.database import ApolloTask
@@ -151,8 +181,16 @@ def waiting_approvals(db, owner: str, space: Any = "all") -> list:
         if task is None or not card or not card.get("approval_id"):
             continue
         tool = w.get("tool_label") or "an action"
+        # Who is asking and for exactly what: the card used to say only
+        # "<title>: allow bash?", so the person answered without seeing the
+        # command. `detail` is the sealed input the card itself shows, all of
+        # it: Allow once approves the whole action, so no line of it is cut
+        # (the chat's own card shows it whole for the same reason).
+        action = card.get("action") if isinstance(card.get("action"), dict) else {}
         out.append({"task_id": task.id, "title": task.title, "run_task_id": w["task_id"],
                     "run_id": w["run_id"], "approval_id": card["approval_id"], "tool": tool,
                     "question": f"{task.title}: allow {tool}?",
-                    "why": str(card.get("description") or "")})
+                    "why": str(card.get("description") or ""),
+                    "lead": lead_name(owner, task.lead_agent),
+                    "detail": str(action.get("content") or "")})
     return out

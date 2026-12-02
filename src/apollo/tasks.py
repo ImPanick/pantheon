@@ -246,6 +246,15 @@ def answer(db, owner: str, task_id: Any, words: Any):
         return task
     asked = task.question
     set_state(task, "working", next_step=f"You answered “{asked}”: {said}")
+    # Kept for the lead's next run. The next step above is a line for the
+    # board, and starting the run writes over it (`runs.prepare`), so the lead
+    # used to run again without ever being told what the person said.
+    #
+    # The question is the lead's own writing, perhaps after it read a page,
+    # so it is kept apart from the answer: the answer reaches the next run as
+    # the person's, the question as outside content (`runs.apollo_plan_parts`).
+    from src.apollo import progress as P
+    P.say(db, task, f"I answered: {said}", asked=asked)
     db.flush()
     return task
 

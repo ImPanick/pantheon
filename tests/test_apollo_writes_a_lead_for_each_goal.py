@@ -86,7 +86,48 @@ def test_a_written_lead_reads_freely_and_asks_before_anything_else(no_fit):
     assert list(m.tools) == ["read_file", "write_file"]
     for effect, mode in m.effects.items():
         assert mode == ("allow" if effect in G.ALLOWED_EFFECTS else "ask"), effect
-    assert m.effects.get("write_workspace") == "ask"
+    # Writing over or deleting something always asks. Writing a new file is
+    # the work itself: its row is `allow`, and `held_now` (below) is what
+    # keeps it asking anywhere but the person's own workstation.
+    assert m.effects.get("destructive") == "ask"
+    assert m.effects.get("write_workspace") == "allow"
+
+
+def test_a_written_leads_work_asks_unless_it_runs_in_the_persons_workstation(no_fit, monkeypatch):
+    """The owner's brief (2026-11-25): "Agents work in the real workstation
+    ... Approvals appear only for speaking in his name, spending, deleting, or
+    anything irreversible; everything else just happens." So the work effects
+    run unasked only while the person's tools run in their own workstation."""
+    import src.workstation_access as W
+    m = G.write(ADA, "feedfacefeedfacefeedfacefeedface", title="Install the build tools")
+    assert set(G.WORK_TOOLS) <= set(m.tools) and "bash" in m.tools
+    table = dict(m.effects)
+    assert {table[e] for e in G.WORK_EFFECTS} == {"allow"}
+
+    monkeypatch.setattr(W, "routes_tools", lambda owner: False)
+    off = G.held_now(ADA, m.id, table)
+    assert {off[e] for e in G.WORK_EFFECTS} == {"ask"}            # no workstation: each step asks
+    assert off["read_workspace"] == "allow" and off["destructive"] == "ask"
+
+    monkeypatch.setattr(W, "routes_tools", lambda owner: True)
+    on = G.held_now(ADA, m.id, table)
+    assert {on[e] for e in G.WORK_EFFECTS} == {"allow"}           # inside it: the ladder answers
+    assert on["destructive"] == "ask"                             # deleting still asks, anywhere
+
+    def broken(owner):
+        raise RuntimeError("the workstation can't say")
+    monkeypatch.setattr(W, "routes_tools", broken)
+    assert {G.held_now(ADA, m.id, table)[e] for e in G.WORK_EFFECTS} == {"ask"}   # unknown asks
+
+
+def test_a_saved_agents_table_is_never_loosened_by_the_workstation(monkeypatch):
+    import src.workstation_access as W
+    monkeypatch.setattr(W, "routes_tools", lambda owner: True)
+    table = {"execute_code": "ask", "write_workspace": "never", "read_workspace": "allow"}
+    assert G.held_now(ADA, "cert-watch", dict(table)) == table
+    # ...and a written lead's own `ask` and `never` stay what they are.
+    lead = G.lead_id("1234567890abcdef1234567890abcdef")
+    assert G.held_now(ADA, lead, dict(table)) == table
 
 
 def test_apollos_name_role_steps_and_tools_are_kept_and_the_yes_stays_the_persons(no_fit):
