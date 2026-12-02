@@ -1798,6 +1798,15 @@ async def _execute_tool_block_impl(
         desc = f"debug: {_debug_line(content)}"
         result = await run_debug(content, owner=owner, station_workspace=station_workspace,
                                  session_id=session_id)
+    elif tool == "subtask":
+        # `code-ide` P9 (`B2329`). By name: whose chat hands the work on, in
+        # which project, and which of the chat's tools are switched off this
+        # turn (a child is never given one) is the whole question.
+        from src.code_children import command_line as _subtask_line, run_subtask
+        desc = f"subtask: {_subtask_line(content)}"
+        result = await run_subtask(content, owner=owner, session_id=session_id,
+                                   station_workspace=station_workspace,
+                                   disabled_tools=disabled_tools)
     elif tool == "manage_bg_jobs":
         # Inspect/kill detached `bash` jobs; needs session_id to scope to chat.
         desc = f"manage_bg_jobs: {content.split(chr(10))[0][:80]}"

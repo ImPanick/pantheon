@@ -1975,6 +1975,18 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "clone (url, https only; into). repo is the repository's folder relative to the "
         "workspace; leave it out for the one attached to the chat. Prefer it to git in bash."
     ),
+    # `code-ide` P9 (`B2329`). The fenced form of the `subtask` schema.
+    "subtask": (
+        "```subtask\n"
+        '{"action": "start", "agent": "explore", "description": "find the auth checks", '
+        '"prompt": "List every place a route checks who is signed in, with file and line."}\n'
+        "```\n"
+        "A child session for one part of the work, in the background, in this project: agent "
+        "explore (reads and searches, changes nothing) or general (edits and runs, each asked "
+        "about); description, prompt (the whole brief). Its report comes to you once, at your "
+        "next turn after it finishes. wait (seconds) waits for the reports inside this turn; "
+        "list says where each stands."
+    ),
     # `code-ide` P7 (`B2327`). The fenced form of the `debug` schema.
     "debug": (
         "```debug\n"
@@ -4655,6 +4667,7 @@ def _build_system_prompt(
     skills_on_demand: bool = False,
     project_rules: Optional[Dict] = None,
     repo_map: Optional[Dict] = None,
+    child_reports: Optional[List[Dict]] = None,
 ) -> List[Dict]:
     """Build agent system prompt, inject MCP/document context, merge consecutive system msgs.
 
@@ -5487,6 +5500,11 @@ def _build_system_prompt(
         last_user_idx += 1
     if repo_map:
         merged.insert(last_user_idx, {**repo_map, "_agent_injected": "context"})
+        last_user_idx += 1
+    # `B2329`. The reports of the chat's child sessions it hasn't been handed,
+    # each once, as untrusted data (`code_children.context_messages`).
+    for _report in child_reports or ():
+        merged.insert(last_user_idx, {**_report, "_agent_injected": "context"})
         last_user_idx += 1
     if _datetime_message:
         merged.insert(last_user_idx, _datetime_message)
@@ -8156,6 +8174,12 @@ async def stream_agent_loop(
     # project. Never raises.
     _project_rules_msg = None
     _repo_map_msg = None
+    # `B2329`. A chat that handed work to child sessions is handed their new
+    # reports, once each. No query at all for a chat that never did.
+    _child_reports = []
+    if session_id and owner and not guide_only:
+        from src import code_children
+        _child_reports = await code_children.context_messages(owner, session_id)
     if workspace and not guide_only:
         from src import code_repomap, code_rules
         # `B2326`. The repo map is built beside the rules, not after them: a
@@ -9545,6 +9569,7 @@ async def stream_agent_loop(
             approved_plan=approved_plan,
             project_rules=_project_rules_msg,   # `B2324`
             repo_map=_repo_map_msg,             # `B2326`
+            child_reports=_child_reports,       # `B2329`
         )
         # `P4-16`. Up to a dozen procedures enter a request and until now
         # nothing said which. One source since `B60`: this loop is the only

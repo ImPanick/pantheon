@@ -6081,6 +6081,17 @@ class TaskScheduler:
                 from src.agent_tools.workstation_tools import workspace_in_workstation
                 _agent_slot["workspace"] = await workspace_in_workstation(agent_plan.owner,
                                                                           agent_plan.workspace)
+            # `code-ide` P9 (`B2329`). A Code chat's child session works in the
+            # chat's project, which the workstation already named when the
+            # child was handed on, wherever in the person's home it is.
+            try:
+                from src.code_children import workspace_for_hire as _code_child_workspace
+                _child_ws = _code_child_workspace(db, agent_plan.hire_id)
+            except Exception as _cc_err:  # noqa: BLE001 — the hire's own folder stands
+                logger.warning("Code child workspace unread for task %s: %s", task.id, _cc_err)
+                _child_ws = None
+            if _child_ws:
+                _agent_slot["workspace"] = _child_ws
             for _line in agent_plan.skill_lines:
                 self._record_run_step(run_id, kind="progress", detail=_line)
 

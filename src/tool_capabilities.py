@@ -278,6 +278,15 @@ _register(
     result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED,
 )
 _register(
+    # `code-ide` P9 (`B2329`): a child session for the chat's own work, on the
+    # fleet engine. Starting one is a write to the person's own records, as
+    # the fleet's delegate is; what it hands back is another agent's words,
+    # which may quote a page or a mail, so it is untrusted.
+    {"subtask"},
+    ToolEffect.WRITE_PRIVATE,
+    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
+)
+_register(
     {
         "create_document",
         "manage_calendar",
@@ -861,6 +870,7 @@ _PRIVATE_ACTION_READS: Mapping[str, frozenset[str]] = MappingProxyType(
         "manage_memory": frozenset({"list", "search"}),
         "apollo": frozenset({"status", "knows"}),
         "fleet": frozenset({"roster"}),
+        "subtask": frozenset({"list", "wait"}),      # `B2329`
         "manage_notes": frozenset({"list", "search", "find", "view"}),
         "ledger_table": frozenset({"list", "sum"}),      # `P24-30`
         "manage_research": frozenset({"list", "read", "open", "view", "get"}),
@@ -888,6 +898,7 @@ _PRIVATE_ACTION_WRITES: Mapping[str, frozenset[str]] = MappingProxyType(
                              "settle_note", "remember", "confirm", "forget",
                              "nudge_voice"}),
         "fleet": frozenset({"delegate", "ask", "escalate", "propose_agent"}),
+        "subtask": frozenset({"start"}),      # `B2329`
         "manage_notes": frozenset({"add", "update", "delete", "toggle_item"}),
         "ledger_table": frozenset({"add", "update", "delete", "import"}),      # `P24-30`
         "manage_research": frozenset({"delete"}),
@@ -949,6 +960,7 @@ _ACTION_DEFAULTS: Mapping[str, str] = MappingProxyType(
         "manage_workflows": "list",      # `B1878`
         "apollo": "status",
         "fleet": "roster",
+        "subtask": "start",      # `B2329`: the tool's own default
     }
 )
 

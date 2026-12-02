@@ -188,8 +188,9 @@ async def test_the_listing_covers_every_tool_section(router):
     # `P27-07`: + shell_with_login; `P27-09`: + connections; `P16-20`: + network;
     # `B1621`: + read_chat. `B1737`: + use_skill. `P24-30`: + ledger_table.
     # `B1755`: + find_tools. `B1878`: + manage_workflows. Apollo: + apollo.
-    # Apollo's fleet (phase 5): + fleet.
-    assert len(expected) == 73
+    # Apollo's fleet (phase 5): + fleet. The Code IDE (`code-ide`): + lsp (P5),
+    # + debug (P7), + subtask (P9).
+    assert len(expected) == 76
 
 
 # ── the loader and the flag ─────────────────────────────────────────────────

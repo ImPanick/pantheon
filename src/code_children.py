@@ -1,0 +1,465 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Child sessions for the Code window's chat (`code-ide` P9, `B2329`).
+
+The plan: "Background child sessions (general, explore) on Apollo phase 5's
+fleet engine, one implementation." So a sub-task the Code chat hands on is a
+child task on the fleet (`src/apollo/fleet.py`), run by the scheduler as any
+fleet member's run is, in a chat of its own. Nothing here is a second
+delegation system; this file only stands the Code chat in as the fleet goal's
+lead, which a chat the person is typing in is, and carries the report back to
+that chat.
+
+  * The chat's goal. The first hand-off makes one Apollo task of kind `code`
+    for the chat (`ApolloTask.session_id` is the chat), led by a lead written
+    for it (`goal_lead`) whose kit is the chat's own tools that turn, minus any
+    the chat had switched off. That kit is the ceiling every child is cut to
+    (`fleet.narrow`): a child never holds more than the chat that handed it
+    the work, and the chat's asks follow it down.
+  * The two kinds, as OpenCode has them. `explore` reads the project and
+    searches; it can't write, run or send. `general` has the editing and
+    shell kit, and every write, command or send in it asks first, as a
+    written lead's always does (`goal_lead.ALLOWED_EFFECTS`).
+  * The limits are the fleet's: `MAX_DEPTH` deep, `MAX_CHILDREN` open at once,
+    no cycles. A child may hand work on itself; that is the fleet's too.
+  * The project. A child works in the chat's project, as the workstation
+    names it (`workspace_for_hire`, read by the scheduler when its run starts).
+  * The model. A child runs on the chat's own model.
+  * Reporting back, once. A child's report lands on the chat's goal as the
+    fleet's `report` message (`fleet._done`). The chat's next turn is handed
+    every report it hasn't seen, as untrusted data (another agent's words,
+    which may quote a page or a mail it read), and they are marked seen in the
+    same breath, so each report reaches the chat once (`context_messages`).
+    The tool's `wait` hands them over the same way, inside the turn.
+  * The chat's goal is never run by the fleet itself: the Code chat is its
+    lead, so after a hand-off the goal is set back to working, and
+    `fleet._done` then starts no run for it when its last child finishes.
+
+Every function takes the owner and finds a chat, a goal or a child only among
+that person's own.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+KIND = "code"
+AGENTS = ("general", "explore")
+DESCRIPTION_MAX = 120
+PROMPT_MAX = 8000
+WAIT_MAX_S = 600
+WAIT_DEFAULT_S = 120
+REPORT_CLIP = 12_000
+
+#: `explore`: read, search and look up; nothing that writes, runs or sends.
+EXPLORE_TOOLS = ("read_file", "ls", "glob", "grep", "lsp", "get_workspace", "web_search",
+                 "update_plan")
+#: `general`: the editing and shell kit (12, `goal_lead.TOOLS_MAX`).
+GENERAL_TOOLS = ("read_file", "write_file", "edit_file", "apply_patch", "ls", "glob", "grep",
+                 "lsp", "bash", "git", "web_search", "update_plan")
+
+_ROLE = {
+    "general": "Does one part of the Code chat's work in its project: reads, edits, runs and "
+               "reports back what it did.",
+    "explore": "Explores the Code chat's project for one question: reads and searches, changes "
+               "nothing, and reports back what it found.",
+}
+_STEPS = {
+    "general": [
+        "Read the brief: it says what to do and what to bring back.",
+        "Do it in the project with your tools, in small steps, and check your work.",
+        "Stop when the brief is met; don't widen it.",
+        "End with a report: what you changed (files and why), what you checked, what's left.",
+    ],
+    "explore": [
+        "Read the brief: it is one question about the project.",
+        "Find the answer by reading and searching the project; change nothing.",
+        "End with a report: the answer, and the files and lines it rests on.",
+    ],
+}
+_NAME = {"general": "General", "explore": "Explore"}
+
+STATE_WORDS = {"working": "Working", "needs_you": "Needs you", "waiting": "Waiting",
+               "done": "Done"}
+
+
+class ChildRefused(Exception):
+    def __init__(self, sentence: str, status: int = 400):
+        super().__init__(sentence)
+        self.sentence = sentence
+        self.status = status
+
+
+# ── the chat and its goal ──────────────────────────────────────────────────
+
+def _chat(owner: str, session_id: str):
+    """The person's own chat, or refused: another person's is not found."""
+    from src.ai_interaction import get_session_manager
+    mgr = get_session_manager()
+    sess = None
+    try:
+        sess = mgr.get_session(str(session_id)) if mgr else None
+    except Exception:  # noqa: BLE001 — a gone chat is "not found"
+        sess = None
+    if sess is None or getattr(sess, "owner", None) != owner:
+        raise ChildRefused("That chat isn't one of yours.", 404)
+    return sess
+
+
+def goal_of(db, owner: str, session_id: str):
+    """The fleet goal standing for this chat, or None."""
+    from core.database import ApolloTask
+    if not owner or not session_id:
+        return None
+    return (db.query(ApolloTask)
+            .filter(ApolloTask.owner == owner, ApolloTask.kind == KIND,
+                    ApolloTask.parent_id.is_(None), ApolloTask.session_id == str(session_id))
+            .order_by(ApolloTask.created_at.desc()).first())
+
+
+def chat_kit(disabled: Iterable[str] = ()) -> List[str]:
+    """The chat's own kit for its goal's lead: the general kit, minus what the
+    chat had switched off that turn (the Shell switch, a policy)."""
+    off = {str(t) for t in (disabled or ())}
+    return [t for t in GENERAL_TOOLS if t not in off]
+
+
+def _goal(db, owner: str, session_id: str, *, name: str, disabled: Iterable[str]):
+    from src.apollo import tasks as T
+    goal = goal_of(db, owner, session_id)
+    kit = chat_kit(disabled)
+    if goal is not None:
+        if goal.state != "working":
+            T.set_state(goal, "working", next_step="In the Code window.")
+        return goal
+    title = f"Code: {name}".strip()[:T.TITLE_MAX] if name else "Code chat"
+    goal = T.create(db, owner, title=title, kind=KIND, started_by="person",
+                    brief="The Code window's chat. Its sub-tasks are its team; their reports "
+                          "come back to the chat.",
+                    lead={"name": "Code chat", "role": "The Code window's chat, which hands "
+                          "parts of its work to child sessions.", "tools": kit})
+    goal.session_id = str(session_id)
+    T.set_state(goal, "working", next_step="In the Code window.")
+    db.flush()
+    return goal
+
+
+# ── handing work on ────────────────────────────────────────────────────────
+
+def _clean(value: Any, limit: int, what: str, *, required: bool = True) -> str:
+    text = str(value or "").strip()
+    if required and not text:
+        raise ChildRefused(f"A sub-task needs {what}.")
+    return text[:limit]
+
+
+def hand_off(db, owner: str, session_id: str, *, agent: Any, description: Any, prompt: Any,
+             workspace: Optional[str], disabled: Iterable[str] = (), name: str = "") -> Tuple[Any, Optional[str], str]:
+    """A child for the chat, on the fleet. Answers `(child, run id or None,
+    why it can't start)`. Its run is the caller's to start."""
+    from core.database import CodeChildSession, ScheduledTask
+    from src.apollo import fleet as F
+    from src.apollo import runs
+    from src.apollo import tasks as T
+    from src.apollo.errors import ApolloRefused
+    agent = str(agent or "general").strip().lower()
+    if agent not in AGENTS:
+        raise ChildRefused("A sub-task's agent is general or explore.")
+    description = _clean(description, DESCRIPTION_MAX, "a short description")
+    prompt = _clean(prompt, PROMPT_MAX, "a prompt: what to do and what to bring back")
+    sess = _chat(owner, session_id)
+    goal = _goal(db, owner, session_id, name=name or getattr(sess, "name", "") or "", disabled=disabled)
+    tools = list(EXPLORE_TOOLS if agent == "explore" else GENERAL_TOOLS)
+    brief = prompt if not workspace else f"{prompt}\n\nThe project: {workspace}"
+    try:
+        child = F.hand_off(db, owner, goal, from_agent=goal.lead_agent, to_agent=None, brief=brief,
+                           via="delegate", title=f"{_NAME[agent]}: {description}",
+                           lead={"name": _NAME[agent], "role": _ROLE[agent], "steps": _STEPS[agent],
+                                 "tools": tools})
+    except ApolloRefused as refused:
+        raise ChildRefused(refused.sentence, refused.status)
+    # The chat leads its goal, so the fleet never runs the goal itself: back
+    # to working, and `fleet._done` starts nothing for it when this lands.
+    T.set_state(goal, "working", next_step=f"In the Code window; {_NAME[agent]} is on "
+                                           f"“{description}”.")
+    db.add(CodeChildSession(task_id=child.id, owner=owner, session_id=str(session_id),
+                            goal_id=goal.id, agent=agent, description=description,
+                            workspace=workspace or None))
+    db.flush()
+    try:
+        run, why = runs.prepare(db, owner, child)
+    except ApolloRefused as refused:
+        T.set_state(child, "needs_you", question=refused.sentence)
+        run, why = None, refused.sentence
+    if run:
+        st = db.query(ScheduledTask).filter(ScheduledTask.id == run).first()
+        url, model = getattr(sess, "endpoint_url", None), getattr(sess, "model", None)
+        if st is not None and url and model:
+            st.endpoint_url, st.model = url, model    # the chat's own model
+    db.flush()
+    return child, run, why
+
+
+def workspace_for_hire(db, hire_id: Optional[str]) -> Optional[str]:
+    """The project a Code chat's child works in, for the hire leading it, as
+    the workstation names it; None for every other hire."""
+    if not hire_id:
+        return None
+    from core.database import ApolloTask, CodeChildSession
+    from src.apollo.fleet import chain
+    task = db.query(ApolloTask).filter(ApolloTask.hire_id == hire_id).first()
+    if task is None:
+        return None
+    # A child's own child works where it does: the nearest Code child above.
+    for t in reversed(chain(db, task)):
+        row = db.query(CodeChildSession).filter(CodeChildSession.task_id == t.id,
+                                                CodeChildSession.owner == task.owner).first()
+        if row is not None:
+            return row.workspace or None
+    return None
+
+
+# ── what the chat sees ─────────────────────────────────────────────────────
+
+def _child_chat(db, task) -> Optional[str]:
+    if task.session_id:
+        return task.session_id
+    if not task.hire_id:
+        return None
+    from core.database import ScheduledTask
+    from src.agents import hires as H
+    try:
+        ids = H.task_ids_of(db, task.hire_id)
+    except Exception:  # noqa: BLE001 — a hire that can't be read has no chat to show
+        return None
+    st = db.query(ScheduledTask).filter(ScheduledTask.id.in_(ids)).first() if ids else None
+    return getattr(st, "session_id", None)
+
+
+def children(db, owner: str, session_id: str) -> List[Dict[str, Any]]:
+    """This chat's sub-tasks, oldest first: each with its kind, state, its
+    question when it needs the person, its outcome when done, and its own
+    chat once its run has one."""
+    from core.database import ApolloTask, CodeChildSession
+    rows = (db.query(CodeChildSession)
+            .filter(CodeChildSession.owner == owner, CodeChildSession.session_id == str(session_id))
+            .order_by(CodeChildSession.created_at).all())
+    out = []
+    for r in rows:
+        t = db.query(ApolloTask).filter(ApolloTask.id == r.task_id, ApolloTask.owner == owner).first()
+        if t is None:
+            continue
+        out.append({"id": t.id, "agent": r.agent, "description": r.description or t.title,
+                    "title": t.title, "state": t.state, "state_words": STATE_WORDS.get(t.state, t.state),
+                    "question": t.question, "outcome": t.outcome, "next_step": t.next_step,
+                    "chat": _child_chat(db, t)})
+    return out
+
+
+def waiting_reports(db, owner: str, session_id: str) -> int:
+    """How many reports wait for the chat's next turn; nothing is taken."""
+    from src.apollo import fleet as F
+    goal = goal_of(db, owner, session_id)
+    if goal is None:
+        return 0
+    return sum(1 for m in F.reports_for(db, owner, goal) if m.get("from") != F.PERSON)
+
+
+def take_reports(db, owner: str, session_id: str) -> List[Dict[str, Any]]:
+    """The reports this chat hasn't been handed, each once: they are marked
+    seen as they are taken. When every child is done and its report taken,
+    the chat's goal is done too."""
+    from src.apollo import fleet as F
+    from src.apollo import tasks as T
+    goal = goal_of(db, owner, session_id)
+    if goal is None:
+        return []
+    names = {r["id"]: r for r in children(db, owner, session_id)}
+    got = []
+    for m in F.reports_for(db, owner, goal):
+        if m.get("from") == F.PERSON:
+            continue
+        kid = names.get(m.get("child_id") or "")
+        got.append({"child": m.get("child_id"), "agent": (kid or {}).get("agent") or "general",
+                    "description": (kid or {}).get("description") or "",
+                    "body": str(m.get("body") or "")[:REPORT_CLIP]})
+    F.mark_seen(db, owner, goal)
+    if goal.state != "done" and all(k.state == "done" for k in F.children(db, owner, goal)):
+        T.set_state(goal, "done", outcome="Its sub-tasks reported back to the Code chat.", next_step=None)
+    db.flush()
+    return got
+
+
+def _report_words(r: Dict[str, Any]) -> str:
+    return f"{_NAME.get(r['agent'], 'A child session')} on “{r['description']}”"
+
+
+def context_messages_now(owner: Optional[str], session_id: Optional[str]) -> List[Dict[str, Any]]:
+    """For the chat's next turn: each report it hasn't seen, as untrusted
+    data, taken (marked seen) as it is handed over. Never raises."""
+    if not owner or not session_id:
+        return []
+    from core.database import SessionLocal
+    from src.prompt_security import untrusted_context_message
+    db = SessionLocal()
+    try:
+        if goal_of(db, owner, session_id) is None:
+            return []
+        got = take_reports(db, owner, session_id)
+        db.commit()
+        return [untrusted_context_message(f"{_report_words(r)}: its report on the sub-task you "
+                                          f"handed it", r["body"]) for r in got]
+    except Exception:  # noqa: BLE001 — a turn never fails for want of a report
+        db.rollback()
+        logger.warning("child reports not read for chat %s", session_id, exc_info=True)
+        return []
+    finally:
+        db.close()
+
+
+async def context_messages(owner: Optional[str], session_id: Optional[str]) -> List[Dict[str, Any]]:
+    return await asyncio.to_thread(context_messages_now, owner, session_id)
+
+
+# ── the agent's tool ───────────────────────────────────────────────────────
+
+ACTIONS = ("start", "list", "wait")
+
+
+def _parse(content: Any) -> Dict[str, Any]:
+    if isinstance(content, dict):
+        return content
+    text = str(content or "").strip()
+    if not text:
+        return {}
+    try:
+        got = json.loads(text)
+    except ValueError:
+        raise ChildRefused("subtask takes a JSON object: {\"action\": \"start\", \"agent\": "
+                           "\"explore\", \"description\": …, \"prompt\": …}.")
+    if not isinstance(got, dict):
+        raise ChildRefused("subtask takes a JSON object.")
+    return got
+
+
+def _list_words(kids: List[Dict[str, Any]]) -> str:
+    if not kids:
+        return "No sub-tasks yet."
+    lines = []
+    for k in kids:
+        line = f"- {_NAME.get(k['agent'], k['agent'])}: {k['description']} — {k['state_words']}"
+        if k["state"] == "needs_you" and k.get("question"):
+            line += f" (needs the person: {k['question']})"
+        elif k["state"] == "done" and k.get("outcome"):
+            line += f": {k['outcome']}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _reports_words(got: List[Dict[str, Any]]) -> str:
+    parts = []
+    for r in got:
+        parts.append(f"### {_report_words(r)} reported\n{r['body']}")
+    return "\n\n".join(parts)
+
+
+def _sync(owner: str, session_id: str, args: Dict[str, Any], *, workspace: Optional[str],
+          disabled: Iterable[str]) -> Tuple[Dict[str, Any], Optional[str]]:
+    from core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        action = str(args.get("action") or "start").strip().lower()
+        if action == "list":
+            return {"output": _list_words(children(db, owner, session_id)), "exit_code": 0}, None
+        if action == "take":
+            got = take_reports(db, owner, session_id)
+            db.commit()
+            return {"output": _reports_words(got) or "No new reports.", "exit_code": 0,
+                    "reports": len(got)}, None
+        if action != "start":
+            raise ChildRefused(f"subtask's actions are {', '.join(ACTIONS)}.")
+        child, run, why = hand_off(db, owner, session_id, agent=args.get("agent"),
+                                   description=args.get("description"), prompt=args.get("prompt"),
+                                   workspace=workspace, disabled=disabled)
+        db.commit()
+        said = f"Started {child.title}. It runs in the background in a chat of its own."
+        if why:
+            said = f"Handed on as {child.title}, but it can't start yet: {why}"
+        said += (" Its report comes to you once, at your next turn after it finishes; use "
+                 "subtask wait to wait for it inside this turn. Carry on with other work meanwhile.")
+        return {"output": said, "exit_code": 0, "task": child.id}, run
+    except ChildRefused as refused:
+        db.rollback()
+        return {"error": refused.sentence, "exit_code": 1}, None
+    finally:
+        db.close()
+
+
+def _open(owner: str, session_id: str) -> int:
+    from core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        return sum(1 for k in children(db, owner, session_id) if k["state"] in ("working", "waiting"))
+    finally:
+        db.close()
+
+
+async def run_subtask(content: Any, *, owner: Optional[str], session_id: Optional[str],
+                      station_workspace: Optional[str] = None,
+                      disabled_tools: Optional[Iterable[str]] = None,
+                      start=None) -> Dict[str, Any]:
+    """The `subtask` tool. `start(run_id)` starts a run (the fleet's own
+    `start_run` unless a test gives one)."""
+    if not owner or not session_id:
+        return {"error": "subtask works in a chat of a signed-in person.", "exit_code": 1}
+    try:
+        args = _parse(content)
+    except ChildRefused as refused:
+        return {"error": refused.sentence, "exit_code": 1}
+    action = str(args.get("action") or "start").strip().lower()
+    if action == "wait":
+        try:
+            seconds = int(args.get("seconds") or WAIT_DEFAULT_S)
+        except (TypeError, ValueError):
+            seconds = WAIT_DEFAULT_S
+        seconds = max(1, min(WAIT_MAX_S, seconds))
+        until = time.monotonic() + seconds
+        while time.monotonic() < until and await asyncio.to_thread(_open, owner, session_id):
+            await asyncio.sleep(2)
+        result, _ = await asyncio.to_thread(_sync, owner, session_id, {"action": "take"},
+                                            workspace=station_workspace, disabled=())
+        left = await asyncio.to_thread(_open, owner, session_id)
+        if left:
+            result["output"] = (result.get("output", "") + f"\n\n{left} still running; their reports "
+                                f"come at your next turn after they finish.")
+        return result
+    result, run = await asyncio.to_thread(_sync, owner, session_id, args,
+                                          workspace=station_workspace,
+                                          disabled=disabled_tools or ())
+    if run:
+        if start is None:
+            from src.apollo.tool import start_run as start
+        if not await start(run):
+            result["output"] = result.get("output", "") + " (Its run couldn't start just now; it's on the list.)"
+    return result
+
+
+def command_line(content: Any) -> str:
+    try:
+        args = _parse(content)
+    except ChildRefused:
+        return str(content or "")[:80]
+    action = str(args.get("action") or "start")
+    if action == "start":
+        return f"start {args.get('agent') or 'general'}: {str(args.get('description') or '')[:60]}"
+    return action
+
+
+class SubtaskTool:
+    async def execute(self, content, ctx):
+        ctx = ctx or {}
+        return await run_subtask(content, owner=ctx.get("owner"), session_id=ctx.get("session_id"))

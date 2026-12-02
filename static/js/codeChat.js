@@ -29,6 +29,8 @@ import markdownModule from './markdown.js';
 import { renderAskUserCard } from './chatRenderer.js?v=20261009census';
 import { sseEvents, approvalOf } from './apolloPaneModel.js';
 import * as M from './codeChatModel.js';
+import { childStrip } from './codeChildren.js';
+import { acpView, acpOptions, isAcpValue, loadAcpAgents, ACP_PREFIX } from './codeAcp.js';
 
 const CHATS_LS = 'pantheon-code-chats:';
 const PLAN_LS = 'pantheon-code-plan';
@@ -128,7 +130,24 @@ export function createCodeChat(opts) {
   sendBtn.type = 'submit';
   row.append(selBtn, grow, stopBtn, sendBtn);
   form.append(complete, input, row);
-  node.append(head, route, log, ask, changes, queued, form, grip);  // last, so the positioned grip paints above the rest without a z-index
+  // `B2329`: the chat's child sessions, where each stands.
+  const kids = childStrip({
+    api: (url) => opts.api(url),
+    session: () => _sid,
+    busy: () => _busy,
+    handOver: (text) => _send(text, text),
+  });
+  // `B2329`: an outside agent (OpenCode, Claude Agent, …) in the workstation,
+  // picked in the agent menu; it takes the log's place while it is picked.
+  const outside = acpView({
+    api: (url, init) => opts.api(url, init),
+    project: () => _project,
+    status: (t, tone) => opts.status(t, tone),
+    filesChanged: () => opts.filesChanged(),
+    drawCard: renderAskUserCard,   // Pantheon's own approval card, for the outside agent's questions too
+    onState: (state) => { stopBtn.hidden = state !== 'working'; },
+  });
+  node.append(head, route, log, outside.node, ask, changes, kids.node, queued, form, grip);  // last, so the positioned grip paints above the rest without a z-index
 
   let _project = '';
   let _sid = '';
@@ -195,6 +214,7 @@ export function createCodeChat(opts) {
     ask.textContent = '';
     _paintPick();
     await _reload();
+    kids.refresh();
   }
 
   async function _newSession(name, words) {
@@ -561,6 +581,11 @@ export function createCodeChat(opts) {
     if (intent.kind === 'redo') return redo();
     if (intent.kind === 'side') return _side(intent.text);
     if (!_project) { opts.status('Open a project first: the agent works in its folder.', 'warn'); return; }
+    if (outside.active()) {
+      if (intent.kind === 'command') { opts.status('Slash commands are Pantheon’s agent’s; this outside agent takes plain messages.', 'warn'); return; }
+      await outside.send(intent.text);
+      return;
+    }
     if (intent.kind === 'command') {
       if (_busy) { _queue.push(text); _paintQueue(); return; }
       return _runCommand(intent);
@@ -602,6 +627,7 @@ export function createCodeChat(opts) {
 
   async function _afterRun() {
     _setBusy(false);
+    kids.refresh();
     await _reload();
     opts.filesChanged();
     await _showChanges();
@@ -629,6 +655,7 @@ export function createCodeChat(opts) {
   }
 
   async function stop() {
+    if (outside.active()) { await outside.cancel(); return; }
     if (!_busy || !_sid) return;
     try {
       await fetch(`/api/chat/stop/${encodeURIComponent(_sid)}`, {
@@ -958,6 +985,9 @@ export function createCodeChat(opts) {
     const c = _project ? _chats() : { current: '', list: [] };
     _sid = c.current || '';
     _paintPick();
+    kids.refresh();
+    await outside.use('');
+    _paintOutside(false);
     await Promise.all([_reload(), _loadAgents()]);
   }
 
@@ -976,22 +1006,50 @@ export function createCodeChat(opts) {
     }
     if (project !== _project) return;   // another project opened meanwhile
     _agents = (got && got.agents) || [];
-    if (!_agents.length) return;
+    const outsiders = acpOptions(await loadAcpAgents(opts.api, project));
+    if (project !== _project) return;
+    if (!_agents.length && !outsiders.length) return;
     for (const o of M.agentOptions(_agents)) {
       const el = _el('option', '', o.label);
       el.value = o.value;
       el.title = o.title;
       agentSel.appendChild(el);
     }
+    if (outsiders.length) {
+      const group = _el('optgroup');
+      group.label = 'In your workstation';
+      for (const o of outsiders) {
+        const el = _el('option', '', o.label);
+        el.value = o.value;
+        el.title = o.title;
+        el.disabled = o.disabled;
+        group.appendChild(el);
+      }
+      agentSel.appendChild(group);
+    }
     const saved = _ls(AGENT_LS + project, '');
-    agentSel.value = _agents.some((a) => a.id === saved) ? saved : '';
+    const known = _agents.some((a) => a.id === saved) || outsiders.some((o) => o.value === saved && !o.disabled);
+    agentSel.value = known ? saved : '';
     agentSel.hidden = false;
     _paintAgent();
+  }
+
+  /** An outside agent takes the log's place, and needs no model of Pantheon's. */
+  function _paintOutside(on) {
+    for (const part of [log, ask, kids.node]) part.classList.toggle('cde-chat-off', on);
+    modelSel.hidden = on;
+    effortSel.classList.toggle('cde-chat-off', on);
+    planBtn.disabled = on;
+    buildBtn.disabled = on;
+    node.classList.toggle('cde-chat-outside', on);
   }
 
   function _paintAgent() {
     const o = agentSel.selectedOptions[0];
     agentSel.title = o ? o.title : '';
+    const outsider = isAcpValue(agentSel.value);
+    _paintOutside(outsider);
+    outside.use(outsider ? agentSel.value.slice(ACP_PREFIX.length) : '');
     const agent = _agents.find((a) => a.id === agentSel.value);
     const own = agent && agent.model ? M.modelFor(_models, agent.model) : null;
     modelSel.disabled = !!own;
@@ -1016,7 +1074,7 @@ export function createCodeChat(opts) {
     undo,
     redo,
     focus: () => input.focus(),
-    destroy: () => { ++_gen; node.remove(); },
+    destroy: () => { ++_gen; outside.stop(); node.remove(); },
   };
 }
 

@@ -2214,6 +2214,29 @@ class ApolloFleetLink(Base):
     ceiling    = Column(Text, nullable=True)
 
 
+class CodeChildSession(Base):
+    """A sub-task the Code window's chat handed to a child session
+    (`code-ide` P9, `B2329`). The child is an Apollo task on the fleet engine
+    (`src/apollo/fleet.py`), so the depth and fan-out limits, the narrowing
+    and the report up are the fleet's own; this row adds only what the fleet
+    doesn't hold: which chat handed it on, which project it works in (as the
+    workstation names it), and which kind of child it is (`general` or
+    `explore`). A new table, so `create_all` is its whole migration."""
+    __tablename__ = "code_child_sessions"
+
+    task_id     = Column(String, primary_key=True)
+    owner       = Column(String, nullable=False, index=True)
+    #: The Code chat that handed it on.
+    session_id  = Column(String, nullable=False, index=True)
+    #: The fleet goal standing for that chat (`ApolloTask.kind == "code"`).
+    goal_id     = Column(String, nullable=False, index=True)
+    agent       = Column(String, nullable=False, default="general")
+    description = Column(String, nullable=True)
+    #: The project, as the workstation names it; NULL for no project.
+    workspace   = Column(Text, nullable=True)
+    created_at  = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
 class ApolloMessage(Base):
     """One typed message on a goal's log (phase 5): `ask`, `delegate`,
     `review`, `report` or `escalate`, from one agent (or the person) to

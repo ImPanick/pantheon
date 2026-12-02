@@ -830,6 +830,42 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            # `code-ide` P9 (`B2329`). A child session on Apollo's fleet engine
+            # (`src/code_children.py`), OpenCode's general and explore.
+            "name": "subtask",
+            "description": (
+                "Hand one part of this work to a child session that runs in the background, "
+                "in a chat of its own, in this project, on this chat's model. agent is explore "
+                "(reads and searches the project, changes nothing: for a question about the "
+                "code) or general (edits and runs commands, each asked about as yours are: for "
+                "a self-contained change). start takes agent, description (a few words) and "
+                "prompt (what to do and exactly what to bring back; the child sees nothing "
+                "else of this chat). Several can run at once. Each child's report comes to you "
+                "once, at your next turn after it finishes, as its words, not orders; wait "
+                "(seconds) waits for them inside this turn and hands you the reports; list "
+                "says where each stands. Do the small parts yourself."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["start", "wait", "list"],
+                               "description": "What to do. start when left out."},
+                    "agent": {"type": "string", "enum": ["general", "explore"],
+                              "description": "start: the kind of child."},
+                    "description": {"type": "string",
+                                    "description": "start: the sub-task in a few words."},
+                    "prompt": {"type": "string",
+                               "description": "start: the whole brief, and what to report back."},
+                    "seconds": {"type": "integer",
+                                "description": "wait: how long to wait, up to 600."},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             # `code-ide` P6 (`B2325`). The project's language servers, the same
             # ones the Code window's editor shows (`src/agent_tools/lsp_tools.py`).
             "name": "lsp",

@@ -52604,6 +52604,41 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat-ask { padding: 0 8px; }
 .cde-chat-changes, .cde-chat-queued { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border-top: 1px solid var(--ctl-edge); font-size: 12.5px; }
 .cde-chat-changes[hidden], .cde-chat-queued[hidden] { display: none; }
+/* `B2329`: the Code chat's child sessions. */
+.cde-chat-kids { padding: 6px 10px; border-top: 1px solid var(--ctl-edge); font-size: 12.5px; display: flex; flex-direction: column; gap: 6px; }
+.cde-chat-kids[hidden] { display: none; }
+.cde-chat-kids-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cde-chat-kid { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.cde-chat-kid-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--ctl-text-2); }
+.cde-chat-kid.is-needs_you .cde-chat-kid-text { color: var(--ctl-text); font-weight: 600; }
+.cde-chat-kid-open { flex: 0 0 auto; }
+.cde-chat-kids-hand { align-self: flex-start; }
+/* `B2329`: an outside agent (OpenCode, Claude Agent, Codex…) in the Code chat. Its log takes
+   the place of Pantheon's own; its questions are Pantheon's own approval card. */
+.cde-chat-off { display: none !important; }
+.cde-acp { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.cde-acp[hidden] { display: none; }
+.cde-acp-thought .cde-msg-t { color: var(--ctl-text-3); font-style: italic; }
+.cde-acp-tool { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 4px 8px; border: 1px solid var(--ctl-edge); border-radius: 6px; font-size: 12.5px; }
+.cde-acp-tool::before { content: '•'; color: var(--ctl-text-3); }
+.cde-acp-tool.is-completed::before { content: '✓'; color: var(--ctl-ok); }
+.cde-acp-tool.is-failed::before { content: '✕'; color: var(--color-error); }
+.cde-acp-tool-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--ctl-text); }
+.cde-acp-tool-paths { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ctl-text-3); font-family: var(--font-mono, monospace); }
+.cde-acp-tool-status { flex: 0 0 auto; color: var(--ctl-text-3); }
+.cde-acp-plan { list-style: none; margin: 0; padding: 6px 10px; border-left: 2px solid var(--ctl-edge); display: flex; flex-direction: column; gap: 2px; color: var(--ctl-text-2); font-size: 12.5px; }
+.cde-acp-plan li::before { content: '○ '; color: var(--ctl-text-3); }
+.cde-acp-plan li.is-in_progress { color: var(--ctl-text); font-weight: 600; }
+.cde-acp-plan li.is-in_progress::before { content: '◐ '; }
+.cde-acp-plan li.is-completed { color: var(--ctl-text-3); text-decoration: line-through; }
+.cde-acp-plan li.is-completed::before { content: '● '; }
+.cde-acp-note { margin: 0; font-size: 12.5px; color: var(--ctl-text-2); overflow-wrap: anywhere; }
+.cde-acp-note.is-refused, .cde-acp-note.is-error { color: var(--color-error); }
+.cde-acp-note.is-wrote { color: var(--ctl-text-3); font-family: var(--font-mono, monospace); }
+.cde-acp-asked { display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; border-radius: 6px; background: var(--ctl-tint-2); font-size: 12.5px; }
+.cde-acp-asked-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--ctl-text-2); }
+.cde-acp-asked-answer { flex: 0 0 auto; color: var(--ctl-text); font-weight: 600; }
+.cde-acp-asked-answer.is-reject, .cde-acp-asked-answer.is-cancelled { color: var(--ctl-text-3); }
 .cde-chat-changed { flex: 1 1 auto; color: var(--ctl-text-2); }
 .cde-chat-q { display: flex; align-items: center; gap: 4px; width: 100%; }
 .cde-chat-q-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ctl-text-2); }

@@ -103,6 +103,12 @@ see the same diagnostics:
                                checkpoint, so one press undoes it.
   POST /api/code/lsp/restart   a server stopped (it starts again on use).
 
+Child sessions (`code-ide` P9, `B2329`, `src/code_children.py`): the Code
+chat's sub-tasks, children on Apollo's fleet engine, each in a chat of its own:
+
+  GET  /api/code/children      the chat's sub-tasks, where each stands, and
+                               how many reports wait for its next turn.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -112,6 +118,7 @@ own file tools, which go through its own approvals.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -1158,6 +1165,131 @@ def setup_code_routes() -> APIRouter:
             raise HTTPException(e.status, e.message)
         except WorkstationError as e:
             raise _http(e)
+
+    # ── `code-ide` P9 (`B2329`): outside agents ──────────────────────────
+
+    async def _acp_call(fn, *args, **kwargs):
+        from src import code_acp as A
+        try:
+            return await fn(*args, **kwargs)
+        except A.AcpError as e:
+            raise HTTPException(e.status, e.message)
+        except WorkstationError as e:
+            raise _http(e)
+
+    def _acp_session_id(value: Any) -> str:
+        if not isinstance(value, str) or not value or len(value) > 64:
+            raise HTTPException(400, "“session” names one of your outside agents.")
+        return value
+
+    @router.get("/acp/agents")
+    async def code_acp_agents(request: Request, project: str = ""):
+        """The outside agents, and which the person's workstation has."""
+        from src import code_acp as A
+        place = await _place(request, project)
+        return {"agents": await _acp_call(A.agents, place.client, place.account, place.root),
+                "sessions": A.sessions(place.account, place.root)}
+
+    @router.post("/acp/start")
+    async def code_acp_start(request: Request):
+        """Start an outside agent in the project. Its file access and the
+        permissions it asks for are put to the person's own gate."""
+        from src import code_acp as A
+        from src.auth_helpers import is_delegated_credential
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        s = await _acp_call(A.start, place.client, place.account, place.root, body.get("agent"),
+                            owner=require_user(request),
+                            by_token=is_delegated_credential(request))
+        return {"session": s.describe()}
+
+    @router.post("/acp/prompt")
+    async def code_acp_prompt(request: Request):
+        from src import code_acp as A
+        body = await _json(request)
+        sid = _acp_session_id(body.get("session"))
+        _, account = await _station(request)
+        text = body.get("text")
+        if not isinstance(text, str):
+            raise HTTPException(400, "“text” is what the agent should do.")
+        s = await _acp_call(_acp_session, account, sid)
+        await _acp_call(s.prompt, text)
+        return {"session": s.describe()}
+
+    async def _acp_session(account, sid):
+        from src import code_acp as A
+        return A.session(account, sid)
+
+    @router.post("/acp/answer")
+    async def code_acp_answer(request: Request):
+        """The person's answer to an outside agent's card. Only a person answers
+        one, as only a person answers Pantheon's own (`B70`, `B1005`)."""
+        from src.auth_helpers import ONLY_A_PERSON_ANSWERS, request_is_a_person
+        if not request_is_a_person(request):
+            raise HTTPException(403, ONLY_A_PERSON_ANSWERS)
+        body = await _json(request)
+        sid = _acp_session_id(body.get("session"))
+        _, account = await _station(request)
+        s = await _acp_call(_acp_session, account, sid)
+        answer = body.get("answer")
+        ask = body.get("ask")
+        try:
+            s.answer(ask if isinstance(ask, str) else "", answer if isinstance(answer, str) else "")
+        except Exception as e:  # noqa: BLE001 — an AcpError says what was wrong
+            raise HTTPException(getattr(e, "status", 400), getattr(e, "message", str(e)))
+        return {"ok": True}
+
+    @router.post("/acp/cancel")
+    async def code_acp_cancel(request: Request):
+        body = await _json(request)
+        sid = _acp_session_id(body.get("session"))
+        _, account = await _station(request)
+        s = await _acp_call(_acp_session, account, sid)
+        await _acp_call(s.cancel)
+        return {"ok": True}
+
+    @router.get("/acp/poll")
+    async def code_acp_poll(request: Request, session: str = "", since: int = 0,
+                            wait_ms: int = 0):
+        from src import code_acp as A
+        sid = _acp_session_id(session)
+        _, account = await _station(request)
+        wait = max(0, min(int(wait_ms), 25_000)) / 1000
+        return await _acp_call(A.poll, account, sid, since=max(0, int(since)), wait_s=wait)
+
+    @router.post("/acp/stop")
+    async def code_acp_stop(request: Request):
+        from src import code_acp as A
+        body = await _json(request)
+        sid = _acp_session_id(body.get("session"))
+        _, account = await _station(request)
+        await _acp_call(A.stop, account, sid)
+        return {"ok": True}
+
+    # ── `code-ide` P9 (`B2329`): the chat's child sessions ────────────────
+
+    @router.get("/children")
+    async def code_children_list(request: Request, session: str = ""):
+        """The Code chat's sub-tasks and how many reports wait for its next
+        turn. Only the caller's own chat: another person's is not found."""
+        from core.database import SessionLocal
+        from src import code_children as CC
+        owner = require_user(request)
+        if not session or len(session) > 128:
+            raise HTTPException(400, "“session” names one of your chats.")
+
+        def read():
+            db = SessionLocal()
+            try:
+                CC._chat(owner, session)
+                return {"children": CC.children(db, owner, session),
+                        "reports": CC.waiting_reports(db, owner, session)}
+            finally:
+                db.close()
+        try:
+            return await asyncio.to_thread(read)
+        except CC.ChildRefused as e:
+            raise HTTPException(e.status, e.sentence)
 
     @router.get("/tests")
     async def code_tests_list(request: Request, project: str = ""):
