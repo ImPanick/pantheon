@@ -199,6 +199,8 @@ class _Station:
         self._home: Optional[str] = None
         # `B968`: the folder the tools start in, when one was picked.
         self.workspace = workspace or None
+        # `B2324`: the files this call wrote, for the project's formatter.
+        self.written: List[str] = []
         # `B1646`: in a hire's run, `$PANTHEON_PROJECTS` naming the folder it
         # works in (`run_env`); empty leaves the daemon's own.
         self.run_env: Dict[str, str] = {}
@@ -825,6 +827,7 @@ async def _write_file(content: str, st: _Station) -> Dict:
         # add to a 0-byte file rides on it too, and is answered as a write.
         written = await st.client.write(st.account, existing or st.at(raw_path), body,
                                         append=keep)
+        st.written.append(existing or st.at(raw_path))
     except WorkstationError as e:
         if e.code == "bad_request" and await _is_dir(st, st.at(raw_path)):
             # The answer `open(path, "w")` gives here, word for word.
@@ -1012,6 +1015,7 @@ async def _edit_file(content: str, st: _Station) -> Dict:
     if status == "ok":
         try:
             await st.client.write(st.account, path, updated)
+            st.written.append(path)
         except WorkstationError as e:
             return _file_answer("edit_file", e)
     return fs._edit_result(path, original, updated, status, old)
@@ -1059,6 +1063,7 @@ class _WorkstationFiles:
 
     def write_text(self, path: str, text: str) -> None:
         self.st.call(lambda: self.st.client.write(self.st.account, path, text))
+        self.st.written.append(path)
 
     def remove(self, path: str) -> None:
         # The protocol has no delete; `rm` runs as the person, on a path the
@@ -1336,6 +1341,14 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
     except Exception as e:  # noqa: BLE001 — the same catch `_direct_fallback` gives the host tools
         logger.warning("workstation %s failed: %s", tool, type(e).__name__)
         result = {"error": f"{tool}: {e}", "exit_code": 1}
+    if st.workspace and st.written and not result.get("error"):
+        # `B2324`: the project's own formatter, before the checkpoint records
+        # the file, so what the review pane shows is what is on disk.
+        from src import code_format
+        said_format = code_format.note(await code_format.format_written(
+            st.client, st.account, st.workspace, st.written))
+        if said_format:
+            sp.add_note(result, said_format)
     if marked:
         await _checkpoint_around(st, tool, session_id, "after")
     if tool == "edit_file":
