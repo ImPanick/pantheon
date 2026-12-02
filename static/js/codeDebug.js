@@ -40,7 +40,7 @@ export function plainBreakpoint(b) {
   return out;
 }
 
-/** Where a stop is, in words: "Paused on breakpoint at app.py:12". */
+/** Where a stop is, in words: "Paused on breakpoint at" and the file and line. */
 export function stopWords(info, frame) {
   if (!info) return '';
   if (info.status === 'ended') {
@@ -161,7 +161,7 @@ export function createDebugPane(opts) {
   tools.appendChild(opts.ibtn('stop', 'Stop (Shift+F5)', () => stop()));
   tools.hidden = true;
   const sessSel = _el('select', 'cde-input cde-debug-sess');
-  sessSel.setAttribute('aria-label', 'Debug session');
+  sessSel.setAttribute('aria-label', 'Debug run');
   sessSel.hidden = true;
   sessSel.addEventListener('change', () => { _current = sessSel.value; _paint(); _showFrame(); });
   const state = _el('p', 'cde-debug-state', 'Not running. Pick a configuration and start, or set a breakpoint in the gutter first.');
