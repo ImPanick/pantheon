@@ -95,12 +95,22 @@ def test_explore_reads_and_never_writes_or_runs(db):
     assert not tools & {"write_file", "edit_file", "apply_patch", "bash", "git"}
 
 
-def test_general_edits_and_runs_but_every_write_asks(db):
+def test_general_edits_and_runs_each_asked_about_as_the_chats_are(db, monkeypatch):
+    """A written lead's work effects are `allow` in its table, which hands each
+    write and command to the person's trust rung, as the chat's own are; where
+    the shell and file tools don't run in the person's workstation, every one
+    of them asks (`goal_lead.held_now`, Apollo's goal-run wave)."""
+    from src.apollo.goal_lead import held_now
     child, _run, _why = _start(db, agent="general", what="rename the cart total")
     tools, m = _kit(db, child)
     assert {"write_file", "edit_file", "bash"} <= tools
-    assert m.effects.get("write_workspace") == "ask" and m.effects.get("execute_code") == "ask"
     assert m.effects.get("read_workspace") == "allow"
+    monkeypatch.setattr("src.workstation_access.routes_tools", lambda owner: False)
+    held = held_now(ADA, child.lead_agent, m.effects)
+    assert held.get("write_workspace") == "ask" and held.get("execute_code") == "ask"
+    monkeypatch.setattr("src.workstation_access.routes_tools", lambda owner: True)
+    held = held_now(ADA, child.lead_agent, m.effects)
+    assert held.get("write_workspace") == m.effects.get("write_workspace") != "never"
 
 
 def test_a_child_never_gets_a_tool_the_chat_had_switched_off(db):

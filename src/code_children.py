@@ -17,8 +17,10 @@ that chat.
     the work, and the chat's asks follow it down.
   * The two kinds, as OpenCode has them. `explore` reads the project and
     searches; it can't write, run or send. `general` has the editing and
-    shell kit, and every write, command or send in it asks first, as a
-    written lead's always does (`goal_lead.ALLOWED_EFFECTS`).
+    shell kit, and each write, command or send in it is asked about as the
+    chat's own are: a written lead's work goes to the person's trust rung,
+    and asks wherever the shell and file tools aren't in their workstation
+    (`goal_lead.held_now`).
   * The limits are the fleet's: `MAX_DEPTH` deep, `MAX_CHILDREN` open at once,
     no cycles. A child may hand work on itself; that is the fleet's too.
   * The project. A child works in the chat's project, as the workstation
