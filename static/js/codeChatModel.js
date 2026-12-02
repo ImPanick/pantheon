@@ -13,8 +13,9 @@ export const REF_MAX = 12;
 
 // `@path`, `@path#L10`, `@path#L10-40` (and `#L10-L40`, VS Code's way). A
 // path is anything up to whitespace that is not an e-mail address: the `@`
-// must start the message or follow a space or an opening bracket.
-const REF = /(^|[\s([{])@((?:[^\s#@`'"<>()\\]|\\ )+?)(?:#L(\d+)(?:-L?(\d+))?)?(?=$|[\s,;:!?)\]}]|\.(?:\s|$))/g;
+// must start the message or follow a space or an opening bracket. A space or a
+// backslash in a path is written with a backslash before it (`escapePath`).
+const REF = /(^|[\s([{])@((?:[^\s#@`'"<>()\\]|\\[ \\])+?)(?:#L(\d+)(?:-L?(\d+))?)?(?=$|[\s,;:!?)\]}]|\.(?:\s|$))/g;
 
 /** The `@` references in a message: `[{ raw, path, start, end, index }]`,
  *  `start`/`end` 1-based lines (null for the whole file), the range put the
@@ -26,7 +27,7 @@ export function parseRefs(text) {
   REF.lastIndex = 0;
   let m;
   while ((m = REF.exec(s)) && out.length < REF_MAX) {
-    const path = m[2].replace(/\\ /g, ' ').replace(/^\.\//, '');
+    const path = m[2].replace(/\\([ \\])/g, '$1').replace(/^\.\//, '');
     if (!path || path.startsWith('/') || path.split('/').includes('..')) continue;
     let start = m[3] ? Number(m[3]) : null;
     let end = m[4] ? Number(m[4]) : start;
@@ -37,9 +38,15 @@ export function parseRefs(text) {
   return out;
 }
 
+/** A path as a reference writes it: a backslash and a space each with a
+ *  backslash before it, so `parseRefs` reads the same path back. */
+export function escapePath(path) {
+  return String(path || '').replace(/[\\ ]/g, (c) => `\\${c}`);
+}
+
 /** The reference a selection is: `@path#L10-40`, or `#L10` for one line. */
 export function selectionRef(path, fromLine, toLine) {
-  const p = String(path || '').replace(/ /g, '\\ ');
+  const p = escapePath(path);
   if (!fromLine) return `@${p}`;
   const a = Math.min(fromLine, toLine || fromLine);
   const b = Math.max(fromLine, toLine || fromLine);
@@ -213,6 +220,6 @@ export function checkpointLabel(row, words) {
 }
 
 export default {
-  REF_MAX_LINES, REF_MAX, parseRefs, selectionRef, refAt, snippet, withReferences, bangCommand,
+  REF_MAX_LINES, REF_MAX, parseRefs, escapePath, selectionRef, refAt, snippet, withReferences, bangCommand,
   intentOf, toolLine, turnsOf, cutBefore, markFor, applyDecisions, checkpointLabel,
 };

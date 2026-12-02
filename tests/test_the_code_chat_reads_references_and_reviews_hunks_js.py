@@ -13,7 +13,8 @@ breaks:
   * the lines a reference sends are the ones it names, numbered as the file
     numbers them, cut at the bound with the cut said, and fenced so a file's
     own backticks cannot end the block;
-  * "ask about the selection" writes the reference the parser reads back;
+  * "ask about the selection" writes the reference the parser reads back,
+    a space or a backslash in a file name included;
   * `!command` goes to the terminal, `!!` is a message starting with `!`,
     `/btw` is a side question, `/undo` and `/redo` are commands;
   * the review pane's hunk decisions: undoing a hunk puts back exactly the
@@ -41,6 +42,8 @@ const out = {};
 out.refs = M.parseRefs('see @src/app.py#L40-10, @README.md and mail me@x.com (@a/b.js#L7) @../up @/etc/passwd @my\\ notes.txt#L2-L3.');
 out.selRef = M.selectionRef('my notes.txt', 9, 3);
 out.selBack = M.parseRefs(out.selRef)[0];
+out.odd = M.selectionRef('a\\b c\\.txt', 2, 2);
+out.oddBack = M.parseRefs(`see ${out.odd} now`)[0];
 out.refAt = [M.refAt('look @src/ap', 12), M.refAt('a@b', 3), M.refAt('(@x', 3)];
 const file = Array.from({ length: 900 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
 out.snip = M.snippet({ path: 'a.py', start: 3, end: 5 }, file);
@@ -90,6 +93,9 @@ def test_references_are_read_as_written_and_only_inside_the_project(result):
     assert result["selRef"] == "@my\\ notes.txt#L3-9"
     back = result["selBack"]
     assert (back["path"], back["start"], back["end"]) == ("my notes.txt", 3, 9)
+    # A backslash in a name is escaped as a space is, so it reads back whole.
+    assert result["odd"] == "@a\\\\b\\ c\\\\.txt#L2"
+    assert result["oddBack"]["path"] == "a\\b c\\.txt" and result["oddBack"]["start"] == 2
     assert result["refAt"][0] == {"from": 5, "to": 12, "query": "src/ap"}
     assert result["refAt"][1] is None
     assert result["refAt"][2]["query"] == "x"

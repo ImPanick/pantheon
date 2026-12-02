@@ -767,7 +767,7 @@ export function createCodeChat(opts) {
     const at = M.refAt(input.value, input.selectionStart);
     const f = _completeItems[i];
     if (!at || !f) { _closeComplete(); return; }
-    const ref = `@${f.replace(/ /g, '\\ ')}`;
+    const ref = `@${M.escapePath(f)}`;
     input.value = `${input.value.slice(0, at.from)}${ref} ${input.value.slice(at.to).replace(/^\s/, '')}`;
     const caret = at.from + ref.length + 1;
     input.setSelectionRange(caret, caret);
