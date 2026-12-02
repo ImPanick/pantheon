@@ -38,7 +38,12 @@ def test_the_step_budget_note_is_a_turn_note_not_a_system_message():
 def test_the_summoned_agent_and_skill_tests_ship_no_catalogue():
     import routes.chat_routes as chat_routes
     import routes.skills_routes as skills_routes
-    assert "suppress_skills=(not ctx.skills_enabled) or bool(_summoned)" in inspect.getsource(chat_routes)
+    # `B2324`: a project's own agent (`code_agents`, `keeps_skills`) keeps the
+    # person's catalogue, since it brings no skills of its own; a summoned hall
+    # agent still ships none.
+    assert ("suppress_skills=(not ctx.skills_enabled) or (bool(_summoned) and not "
+            "getattr(_summoned, \"keeps_skills\", False))") in inspect.getsource(chat_routes)
+    assert "keeps_skills: bool = True" in inspect.getsource(__import__("src.code_agents").code_agents)
     assert inspect.getsource(skills_routes).count("suppress_skills=True") >= 2
 
 
