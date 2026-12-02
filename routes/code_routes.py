@@ -24,6 +24,22 @@ asked and held again by the workstation's own jail.
   POST /api/code/watch    what changed in the project after `since`, waiting up
                           to `wait_ms` for something to (`ROUTES["watch"]`).
 
+Terminals (`code-ide` P3, `B2322`) are the workstation's own processes
+(`ROUTES["proc_open"]` and the five beside it), relayed as the caller:
+
+  POST /api/code/term/open    a terminal: the account's login shell on a
+                              pseudo-terminal, started in a folder of the
+                              project (`project`, `path`), `cols` x `rows`.
+  GET  /api/code/term/list    the account's processes, terminals and the
+                              rest — what a reloaded page reattaches to.
+  POST /api/code/term/read    output past `since`, waiting up to `wait_ms`.
+  POST /api/code/term/write   keystrokes or a paste, base64.
+  POST /api/code/term/resize  a new size.
+  POST /api/code/term/close   the process group killed and the process gone.
+
+A process id from another account is `not_found` in the workstation itself,
+so there is nothing here to check twice.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -232,6 +248,30 @@ async def _current(place: _Place, full: str) -> Optional[bytes]:
     return got["data"]
 
 
+#: The most a single keystroke batch or paste may carry, as base64.
+TERM_WRITE_MAX_B64 = 1_400_000
+#: The longest title a terminal tab may carry.
+TERM_TITLE_MAX = 80
+
+
+async def _station(request: Request):
+    """The caller's workstation and account, for routes that name no project."""
+    from src.workstation_access import workstation_for
+    owner = require_user(request)
+    auth = getattr(getattr(request.app, "state", None), "auth_manager", None)
+    try:
+        return workstation_for(owner, auth_manager=auth)
+    except WorkstationError as e:
+        raise _http(e)
+
+
+def _proc_id(body: Dict[str, Any]) -> str:
+    pid = body.get("id")
+    if not isinstance(pid, str) or not pid or len(pid) > 64:
+        raise HTTPException(400, "“id” names a terminal.")
+    return pid
+
+
 def setup_code_routes() -> APIRouter:
     router = APIRouter(prefix="/api/code", tags=["code"])
 
@@ -401,8 +441,84 @@ def setup_code_routes() -> APIRouter:
         got["path"] = ""
         return got
 
+    # ── terminals (`code-ide` P3, `B2322`) ───────────────────────────────────
+
+    @router.post("/term/open")
+    async def code_term_open(request: Request):
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        title = body.get("title")
+        if title is None:
+            title = "Terminal"
+        if not isinstance(title, str) or not title.strip() or len(title) > TERM_TITLE_MAX:
+            raise HTTPException(400, f"A terminal's title is text, up to {TERM_TITLE_MAX} "
+                                     "characters.")
+        ask: Dict[str, Any] = {"kind": "pty", "cwd": place.path(_rel(body.get("path"))),
+                               "title": title.strip()}
+        for k in ("cols", "rows"):
+            if k in body:
+                ask[k] = body[k]
+        try:
+            return await place.client.proc("proc_open", place.account, ask)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.get("/term/list")
+    async def code_term_list(request: Request):
+        client, account = await _station(request)
+        try:
+            return await client.proc("proc_list", account, {})
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/term/read")
+    async def code_term_read(request: Request):
+        body = await _json(request)
+        ask: Dict[str, Any] = {"id": _proc_id(body)}
+        for k in ("since", "wait_ms", "stream", "max_bytes"):
+            if k in body:
+                ask[k] = body[k]
+        client, account = await _station(request)
+        try:
+            return await client.proc("proc_read", account, ask)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/term/write")
+    async def code_term_write(request: Request):
+        body = await _json(request)
+        ask = {"id": _proc_id(body), "data_b64": body.get("data_b64")}
+        if not isinstance(ask["data_b64"], str) or len(ask["data_b64"]) > TERM_WRITE_MAX_B64:
+            raise HTTPException(400, "“data_b64” is the bytes to type, in base64, up to "
+                                     "about a megabyte at a time.")
+        client, account = await _station(request)
+        try:
+            return await client.proc("proc_write", account, ask)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/term/resize")
+    async def code_term_resize(request: Request):
+        body = await _json(request)
+        ask = {"id": _proc_id(body), "cols": body.get("cols"), "rows": body.get("rows")}
+        client, account = await _station(request)
+        try:
+            return await client.proc("proc_resize", account, ask)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/term/close")
+    async def code_term_close(request: Request):
+        body = await _json(request)
+        ask = {"id": _proc_id(body)}
+        client, account = await _station(request)
+        try:
+            return await client.proc("proc_close", account, ask)
+        except WorkstationError as e:
+            raise _http(e)
+
     return router
 
 
 __all__ = ["setup_code_routes", "checked_settings", "DEFAULT_SETTINGS", "EDITOR_MAX_BYTES",
-           "ENTRY_ACTIONS"]
+           "ENTRY_ACTIONS", "TERM_TITLE_MAX", "TERM_WRITE_MAX_B64"]

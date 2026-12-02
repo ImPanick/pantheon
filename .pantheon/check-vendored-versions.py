@@ -542,6 +542,26 @@ VENDORED = [
              "the record is the only witness of what is inside.",
     ),
     Vendored(
+        "xterm.js", "@xterm/xterm", "6.0.0", "2026-12-02",
+        "https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz",
+        "v6.0.0",
+        build="cd scripts/xterm && npm ci && npm run build",
+        files={"static/lib/xterm/xterm.min.js":
+               "c298f0e7a3dfa69c47436690bd34f4608a3fccc6e7f27fddc66def72af54ee39",
+               "static/lib/xterm/xterm.css":
+               "854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6"},
+        note="`code-ide` P3 (B2322), the Code surface's terminal. Built, not "
+             "upstream's bytes: the core and four addons (fit 0.11.0, search "
+             "0.16.0, unicode11 0.9.0, webgl 0.19.0, all npm `latest` on "
+             "2026-12-02) are bundled by esbuild from scripts/xterm/entry.mjs "
+             "into one ES module, pinned exactly in scripts/xterm/package.json "
+             "and its lockfile; xterm.css is the core's own stylesheet copied "
+             "unchanged. The same bytes on every build (measured twice). "
+             "addon-web-links and addon-clipboard are left out: one opens "
+             "pages from terminal text, the other writes the clipboard from "
+             "an escape sequence a program prints.",
+    ),
+    Vendored(
         "Pyodide", "pyodide", "314.0.8", "2026-11-24",
         "https://registry.npmjs.org/pyodide/-/pyodide-314.0.8.tgz",
         "314.0.8",

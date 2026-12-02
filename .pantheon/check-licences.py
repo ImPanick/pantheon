@@ -983,6 +983,17 @@ INVENTORY = [
           )),
     Entry("marked", [], "MIT", "marked-MIT-LICENSE.txt", "marked",
           bundled=("marked",)),
+    # `code-ide` P3, 2026-12-02. The Code surface's terminal. xterm.js 6 ships
+    # an ES module per package, and the four addons import the core by name,
+    # so one file is built with esbuild (`scripts/xterm/`). esbuild keeps
+    # xterm's `@license` comment and names all five packages in its
+    # `Bundled license information:` block, which is what rule 8 reads. The
+    # stylesheet is the core package's own `css/xterm.css`, copied unchanged.
+    Entry("xterm.js", ["static/lib/xterm/*"], "MIT",
+          "xterm-MIT-LICENSE.txt", "xterm.js",
+          contents=CONTENTS_ESBUILD,
+          bundled=("@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-search",
+                   "@xterm/addon-unicode11", "@xterm/addon-webgl")),
     # `B2220`, 2026-11-24. Mermaid 12 bundles ELK (`elkjs`, the Eclipse Layout
     # Kernel compiled to JavaScript) and registers it as a layout. It left no
     # module path and no legal comment, so neither rule 7 nor rule 8 can see it;

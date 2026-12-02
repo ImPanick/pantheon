@@ -52346,6 +52346,59 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-picker-item:hover { background: var(--ctl-tint-2); }
 
 /* At phone width the window is a full-screen sheet; the files slide over the editor. */
+/* The terminal panel under the editors (`codeTerminal.js`, `code-ide` P3).
+   xterm.js draws inside `.cde-term-host`; its colours are read from
+   `.cde-term-body` (background, text) when the panel opens. */
+.cde-center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cde-center > .cde-groups { flex: 1 1 auto; }
+.cde-term {
+  --cde-term-h: 240px;
+  flex: 0 0 var(--cde-term-h); display: flex; flex-direction: column; min-height: 120px; max-height: calc(100% - 80px);
+  border-top: 1px solid var(--ctl-edge); background: var(--ctl-tint);
+}
+.cde-term[hidden] { display: none; }
+.cde-term.cde-term-max { flex-basis: calc(100% - 80px); }
+.cde-term-grip { height: 5px; margin-top: -3px; cursor: ns-resize; flex: 0 0 auto; }
+.cde-term-grip:hover, .cde-term-grip:focus-visible { background: var(--ctl-accent); outline: none; }
+.cde-term-head { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px 0 6px; }
+.cde-term-tabs { display: flex; gap: 2px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.cde-term-tab {
+  display: inline-flex; align-items: center; flex: 0 0 auto; max-width: 220px; border-radius: 8px;
+  color: var(--ctl-text-2); border: 1px solid transparent;
+}
+.cde-term-tab.is-on { color: var(--ctl-text); background: var(--ctl-tint-2); border-color: var(--ctl-edge); }
+.cde-term-tab.is-ended .cde-term-tab-name { color: var(--ctl-text-3); }
+.cde-term-tab-name {
+  font: inherit; font-size: 12px; padding: 4px 4px 4px 10px; border: 0; background: none; color: inherit; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cde-term-tab-x {
+  font: inherit; font-size: 14px; line-height: 1; width: 20px; height: 20px; margin-right: 3px; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--ctl-text-3); cursor: pointer;
+}
+.cde-term-tab-x:hover { background: var(--ctl-tint); color: var(--ctl-text); }
+.cde-term-tab-name:focus-visible, .cde-term-tab-x:focus-visible { outline: 2px solid var(--ctl-accent); outline-offset: -2px; }
+.cde-term-acts { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.cde-term-acts .cde-ibtn { width: 24px; height: 24px; }
+.cde-term-find {
+  width: 150px; font: inherit; font-size: 12px; padding: 3px 8px; border-radius: 8px;
+  border: 1px solid var(--ctl-edge); background: var(--panel); color: var(--ctl-text);
+}
+.cde-term-find[hidden] { display: none; }
+.cde-term-body {
+  position: relative; flex: 1 1 auto; min-height: 0; padding: 4px 0 0 8px;
+  background: var(--hl-bg, var(--panel)); color: var(--hl-fg, var(--ctl-text));
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.cde-term-host { position: absolute; inset: 4px 0 0 8px; }
+.cde-term-host[hidden] { display: none; }
+.cde-term-host .xterm { height: 100%; }
+.cde-term-empty { margin: 0; padding: 12px 6px; font-size: 12px; color: var(--ctl-text-3); font-family: inherit; }
+.cde-term-empty[hidden] { display: none; }
+.cde-term-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; }
+.cde-term-btn.is-on { color: var(--ctl-accent); }
+.cde-term-count:empty { display: none; }
+
 @media (max-width: 768px) {
   #code-ide-modal .cde-content {
     position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100dvh !important;
@@ -52356,6 +52409,9 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   .cde-main, .cde-main.cde-side-off { grid-template-columns: 1fr; }
   .cde-side { position: absolute; inset: 0 auto 0 0; width: min(86vw, 320px); z-index: var(--ctl-z-pop); box-shadow: 12px 0 30px -18px var(--shadow-ink-4); background: var(--panel); }
   .cde-main.cde-side-off .cde-side { display: none; }
+  .cde-term:not([hidden]) { flex-basis: 60%; }
+  .cde-term-grip { display: none; }
+  .cde-term-tab-name { padding: 8px 4px 8px 10px; }
   .cde-tab-name { padding: 10px 6px 10px 10px; }
   .cde-row { min-height: 36px; }
   .cde-minimap { display: none; }

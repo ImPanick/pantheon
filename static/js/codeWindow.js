@@ -27,6 +27,7 @@ import * as Modals from './modalManager.js?v=20261009census';
 import { makeWindowDraggable } from './windowDrag.js';
 import uiModule from './ui.js';
 import * as E from './codeEditor.js';
+import { createTerminalPanel } from './codeTerminal.js';
 
 export const MODAL_ID = 'code-ide-modal';
 const PREF = '/api/prefs/code_editor';
@@ -52,6 +53,11 @@ const SVG = {
   menu: '<path d="M4.5 7h15M4.5 12h15M4.5 17h15"/>',
   preview: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/>',
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  terminal: '<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M7.5 10l3 2.5-3 2.5M12.5 15.5h4"/>',
+  plus: '<path d="M12 5.5v13M5.5 12h13"/>',
+  trash: '<path d="M5 7h14M9.5 7V5h5v2M7 7l1 12.5h8L17 7"/>',
+  maximize: '<path d="M8.5 4.5h-4v4M15.5 4.5h4v4M8.5 19.5h-4v-4M15.5 19.5h4v-4"/>',
+  chevDown: '<path d="M6.5 9.5L12 15l5.5-5.5"/>',
 };
 function _svg(name, size = 16) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -86,6 +92,7 @@ let _sync = null;        // the annotation a change copied between groups carrie
 let _autosave = 0;
 let _searchState = { query: '', replace: '', regex: false, sensitive: false, globs: '', results: null };
 let _marks = 0;
+let _term = null;        // the terminal panel (`codeTerminal.js`, P3)
 
 function _el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -232,8 +239,11 @@ function _build() {
   side.appendChild(search);
 
   const groups = _el('div', 'cde-groups');
+  // The editors over the terminal panel (P3), which `openCode` adds.
+  const center = _el('div', 'cde-center');
+  center.appendChild(groups);
   main.appendChild(side);
-  main.appendChild(groups);
+  main.appendChild(center);
 
   const bar = _el('footer', 'cde-bar');
   const cursor = _el('span', 'cde-bar-item cde-cursor', '');
@@ -243,6 +253,12 @@ function _build() {
   const enc = _el('span', 'cde-bar-item', 'UTF-8');
   const grow = _el('span', 'cde-bar-grow');
   bar.appendChild(_ibtn('menu', 'Show or hide the files', () => _toggleSide(), 'cde-bar-ibtn'));
+  const termBtn = _btn('', () => _term && _term.toggle(), 'cde-bar-item cde-bar-btn cde-term-btn');
+  termBtn.appendChild(_svg('terminal', 14));
+  termBtn.appendChild(_el('span', 'cde-term-count', ''));
+  termBtn.title = 'Terminal (Ctrl+`)';
+  termBtn.setAttribute('aria-label', 'Show or hide the terminal');
+  bar.appendChild(termBtn);
   bar.appendChild(cursor);
   bar.appendChild(grow);
   bar.appendChild(keys);
@@ -263,7 +279,8 @@ function _build() {
   content.addEventListener('keydown', _keys, true);
   return {
     modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab },
-    files, tree, search, groups, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
+    files, tree, search, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
+    termBtn,
   };
 }
 
@@ -1376,6 +1393,8 @@ function _commands() {
     ['New file…', '', () => _newEntry('new_file')],
     ['New folder…', '', () => _newEntry('new_folder')],
     ['Clear the marks Apollo made', '', () => clearMarks(null)],
+    ['Toggle terminal', 'Ctrl+`', () => _term && _term.toggle()],
+    ['New terminal', 'Ctrl+Shift+`', () => _term && _term.newTerminal()],
   ].map(([label, keys, fn]) => ({ label, detail: keys, run: fn }));
 }
 
@@ -1691,6 +1710,7 @@ function _applySettings(value) {
     g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings) });
     if (doc.ed[_groups.indexOf(g)]) doc.ed[_groups.indexOf(g)].settingsGen = _settingsGen;
   }
+  if (_term) _term.restyle();
   _syncBar();
 }
 
@@ -1878,6 +1898,19 @@ function _syncTitle() {
 function _keys(e) {
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
+  // Ctrl+` (the key left of 1, whatever it prints) shows the terminal.
+  const tick = e.code === 'Backquote' || e.key === '`';
+  if (e.ctrlKey && tick) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (_term) { if (e.shiftKey) _term.newTerminal(); else _term.toggle(); }
+    return;
+  }
+  // Inside a terminal every other key is the shell's (Ctrl+P, B, G and the
+  // rest), except the command palette.
+  if (e.target && e.target.closest && e.target.closest('.cde-term-host')) {
+    if (!((mod && e.shiftKey && k === 'p') || e.key === 'F1')) return;
+  }
   // In Emacs keys, Ctrl+B, P and G move and cancel inside the editor.
   if (_settings.keymap === 'emacs' && e.ctrlKey && !e.shiftKey && !e.altKey && 'bpg'.includes(k)
       && e.target.closest && e.target.closest('.cm-editor')) return;
@@ -1912,6 +1945,7 @@ function _teardown() {
   document.removeEventListener('selectionchange', _syncBarSoon);
   for (const g of _groups) if (g.view) g.view.destroy();
   _groups = [];
+  if (_term) { _term.destroy(); _term = null; }
   for (const p of [..._docs.keys()]) _dropDoc(p);
   _tree.clear();
   _files = null;
@@ -1948,6 +1982,16 @@ export async function openCode(opts = {}) {
   if (!_sync) _sync = _cm.state.Annotation.define();
   if (_win) return true;   // opened while the editor loaded
   _win = _build();
+  _term = createTerminalPanel({
+    api: _api,
+    project: () => _project,
+    ibtn: _ibtn,
+    say: _say,
+    status: _status,
+    fontSize: () => _settings.font_size,
+    onChange: _syncTermBtn,
+  });
+  _win.center.appendChild(_term.node);
   document.body.appendChild(_win.modal);
   Modals.register(MODAL_ID, { restoreFn: () => _syncBar(), closeFn: _teardown });
   Modals.injectMinimizeButton(_win.modal, MODAL_ID);
@@ -1966,7 +2010,17 @@ export async function openCode(opts = {}) {
   const start = opts.project || (_settings.recent_projects || [])[0];
   if (start) await _setProject(start);
   else _pickProject();
+  // Terminals from before a reload, or another tab, carry on where they were.
+  if (_term) _term.attachAll();
   return true;
+}
+
+function _syncTermBtn() {
+  if (!_win || !_term) return;
+  const n = _term.count();
+  _win.termBtn.lastChild.textContent = n ? String(n) : '';
+  _win.termBtn.classList.toggle('is-on', _term.isShown());
+  _win.termBtn.setAttribute('aria-pressed', String(_term.isShown()));
 }
 
 /** Close the window, asking first when files have unsaved changes. */
