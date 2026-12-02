@@ -78,7 +78,7 @@ from typing import Any, Awaitable, Callable, Dict, FrozenSet, List, Optional, Tu
 from src.agent_tools import codenav_walk as _codenav
 from src.agent_tools import filesystem_tools as fs
 from src.agent_tools import subprocess_tools as sp
-from src import code_rules
+from src import code_repomap, code_rules
 from src.workstation_client import WorkstationError
 from workstation import protocol as P
 
@@ -771,6 +771,7 @@ async def _read_file(content: str, st: _Station) -> Dict:
     try:
         path = (await _stat_file(st, st.at(raw_path)))["path"]
         code_rules.note_read(st.chat, path)   # `B2324`: its folder's rules apply next turn
+        code_repomap.note(st.chat, path)      # `B2326`: the repo map leans towards it
     except WorkstationError as e:
         if e.code == "not_found":
             shown = await st.shown(raw_path)
@@ -1342,6 +1343,8 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
         logger.warning("workstation %s failed: %s", tool, type(e).__name__)
         result = {"error": f"{tool}: {e}", "exit_code": 1}
     if st.workspace and st.written and not result.get("error"):
+        for path in st.written:   # `B2326`: the map leans towards them, and is built afresh
+            code_repomap.note(st.chat, path, wrote=True)
         # `B2324`: the project's own formatter, before the checkpoint records
         # the file, so what the review pane shows is what is on disk.
         from src import code_format

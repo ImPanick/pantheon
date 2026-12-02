@@ -4626,12 +4626,15 @@ def _build_system_prompt(
     computer_use: bool = False,
     skills_on_demand: bool = False,
     project_rules: Optional[Dict] = None,
+    repo_map: Optional[Dict] = None,
 ) -> List[Dict]:
     """Build agent system prompt, inject MCP/document context, merge consecutive system msgs.
 
     `project_rules` (`B2324`): the turn's `code_rules.context_message`, the
     project's AGENTS.md / CLAUDE.md as untrusted context; a copy goes in just
-    before the date line, beside the other per-turn context.
+    before the date line, beside the other per-turn context. `repo_map`
+    (`B2326`): the turn's `code_repomap.context_message`, the project's
+    ranked definitions as untrusted reference data, right after the rules.
 
     `skills_on_demand` (`B2130`): no catalogue and no matched procedure; the
     turn reaches skills through `use_skill`. A tool's manual (`B1719`) still
@@ -5453,6 +5456,9 @@ def _build_system_prompt(
         last_user_idx += 1
     if project_rules:
         merged.insert(last_user_idx, {**project_rules, "_agent_injected": "context"})
+        last_user_idx += 1
+    if repo_map:
+        merged.insert(last_user_idx, {**repo_map, "_agent_injected": "context"})
         last_user_idx += 1
     if _datetime_message:
         merged.insert(last_user_idx, _datetime_message)
@@ -8119,9 +8125,14 @@ async def stream_agent_loop(
     # edit holds from the next message; none on a guide-only turn, which has no
     # project. Never raises.
     _project_rules_msg = None
+    _repo_map_msg = None
     if workspace and not guide_only:
-        from src import code_rules
-        _project_rules_msg = await code_rules.context_message(owner, session_id, workspace)
+        from src import code_repomap, code_rules
+        # `B2326`. The repo map is built beside the rules, not after them: a
+        # turn waits for the slower of the two, never for both in a row.
+        _project_rules_msg, _repo_map_msg = await asyncio.gather(
+            code_rules.context_message(owner, session_id, workspace),
+            code_repomap.context_message(owner, session_id, workspace))
     # `B1370` (fx10-intent). **What the direct path is gated on.** It was
     # `_low_signal_turn` — `not continuation and not domains` — so any request
     # whose words missed all eleven domain regexes was answered with no tools,
@@ -9503,6 +9514,7 @@ async def stream_agent_loop(
             tool_suite=_tool_suite,
             approved_plan=approved_plan,
             project_rules=_project_rules_msg,   # `B2324`
+            repo_map=_repo_map_msg,             # `B2326`
         )
         # `P4-16`. Up to a dozen procedures enter a request and until now
         # nothing said which. One source since `B60`: this loop is the only
