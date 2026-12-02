@@ -66,7 +66,11 @@ nftables \
 xfwm4 xfce4-panel xfdesktop4 xfce4-session xfce4-settings xfconf xfce4-terminal thunar \
 xfce4-whiskermenu-plugin papirus-icon-theme adwaita-icon-theme fonts-inter \
 fonts-jetbrains-mono librsvg2-common \
-at-spi2-core python3-gi gir1.2-atspi-2.0"
+at-spi2-core python3-gi gir1.2-atspi-2.0 \
+ripgrep nodejs npm"
+# The Code surface (`code-ide` P1): `ripgrep` is its find-in-files and quick open
+# (`workstation/code_search.py`), and Node.js runs the language servers and debug
+# adapters that are written for it (`code-ide` P6, P7).
 # `G2` (`D-2026-11-01-04`). The accessibility bus the desktop's apps describe what they
 # show on, and the system Python's binding to read it (`workstation/a11y_marks.py`):
 # the agent's screenshots carry a numbered mark on every control from it.
@@ -135,7 +139,7 @@ xorg-x11-server-Xvfb xterm xdotool scrot dejavu-sans-fonts dbus-daemon dbus-tool
 nftables \
 xfwm4 xfce4-panel xfdesktop xfce4-session xfce4-settings xfconf xfce4-terminal Thunar \
 adwaita-icon-theme librsvg2 \
-at-spi2-core python3-gobject"
+at-spi2-core python3-gobject ripgrep nodejs npm"
 # The desktop's finishing touches, each installed when the system has it and
 # said when it does not (the theme still loads; a missing font falls back):
 # the menu, Papirus's icons, Inter and JetBrains Mono, and JWM, the desktop a

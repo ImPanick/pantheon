@@ -873,6 +873,38 @@ class WorkstationClient:
             body["max_entries"] = max_entries
         return await self._call("list", account, body)
 
+    # -- `code-ide` P1: the Code surface's processes, search and watch ---------
+
+    async def proc(self, name: str, account: str, body: Optional[Dict] = None) -> Dict:
+        """One of the process routes (`ROUTES["proc_open"]` and the five
+        beside it), the body as the protocol says it. `proc_read` waits up to
+        its own "wait_ms" for output, so the wait here is that much longer."""
+        if name not in ("proc_open", "proc_read", "proc_write", "proc_resize", "proc_close",
+                        "proc_list"):
+            raise WorkstationError("bad_request", f"“{name}” is not a process route.")
+        body = dict(body or {})
+        try:
+            wait = float(body.get("wait_ms") or 0) / 1000
+        except (TypeError, ValueError):
+            wait = 0.0
+        return await self._call(name, account, body,
+                                timeout=_TIMEOUT + min(max(wait, 0.0), P.PROC_MAX_WAIT_MS / 1000))
+
+    async def search(self, account: str, body: Dict) -> Dict:
+        """Find in files, or every file for quick open (`ROUTES["search"]`)."""
+        return await self._call("search", account, dict(body),
+                                timeout=P.SEARCH_TIMEOUT_S + _TIMEOUT)
+
+    async def watch(self, account: str, body: Dict) -> Dict:
+        """What changed under a folder since a number (`ROUTES["watch"]`)."""
+        body = dict(body)
+        try:
+            wait = float(body.get("wait_ms") or 0) / 1000
+        except (TypeError, ValueError):
+            wait = 0.0
+        return await self._call("watch", account, body,
+                                timeout=_TIMEOUT + min(max(wait, 0.0), P.PROC_MAX_WAIT_MS / 1000))
+
     async def screenshot(self, account: str, *, fmt: str = "png",
                          if_none_match: Optional[str] = None) -> Optional[Dict]:
         """The screen, or None when `if_none_match` names the frame already held."""

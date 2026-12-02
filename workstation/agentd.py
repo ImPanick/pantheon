@@ -748,6 +748,12 @@ class Workstation:
         self.phones = Phones(system)
         if hasattr(system, "phone_env"):
             system.phone_env = self.phones.env_of
+        # `code-ide` P1: each account's terminals and language servers, and
+        # the folders its editor watches (`code_procs`, `code_watch`).
+        from workstation.code_procs import Procs
+        from workstation.code_watch import Watches
+        self.procs = Procs(self._proc_prepare)
+        self.watches = Watches()
         # `B1661`. Which run of the daemon this is, new at every start, so a
         # caller that remembers what a daemon said (an account's home) can
         # tell this one from another started later at the same address.
@@ -880,6 +886,8 @@ class Workstation:
         names = self._names.pop(account, None)
         if names is not None:
             names.stop()              # `P27-04`: its files go with the home too
+        self.procs.close_account(account)    # `code-ide` P1: its terminals, and
+        self.watches.close_account(account)  # what its editor watched
         with self._lock:
             self._holders.pop(account, None)
             self._frames.pop(account, None)  # `B974`
@@ -920,6 +928,12 @@ class Workstation:
                 raise WorkstationError("bad_request", "“cpus” is a whole number of processors, "
                                        "or null for the default.")
         return self.system.machine_cpus(account, body)
+
+    def stop_code(self) -> None:
+        """`code-ide` P1. Every account's processes and watches, when the
+        daemon stops: no terminal outlives its daemon."""
+        self.procs.stop_all()
+        self.watches.stop_all()
 
     def stop_names(self) -> None:
         """`P27-04`. Every account's names proxy, when the daemon stops."""
@@ -1483,6 +1497,77 @@ class Workstation:
                 break
         return {"path": str(root), "entries": entries, "truncated": truncated}
 
+    # -- the Code surface (`code-ide` P1) ----------------------------------------
+
+    def _proc_prepare(self, account: str, raw_cwd: Optional[str]):
+        """`exec`'s way of running as the account (`_exec_prepare`), for a
+        process that lives on: `(argv prefix, environment, cwd)`."""
+        self._ready(account)
+        prefix, env = self.system.run_as(account)
+        env[P.PROJECTS_ENV] = str(self.system.projects_env(account))
+        with self.system.acting_as(account):
+            cwd = self.resolve(account, raw_cwd)
+            if not cwd.is_dir():
+                raise WorkstationError("not_found", f"{raw_cwd} is not a directory in the "
+                                                    "workstation.")
+        return prefix, env, cwd
+
+    def _code(self, call: Callable[[], Dict]) -> Dict:
+        from workstation.code_procs import ProcError
+        from workstation.code_search import SearchError
+        try:
+            return call()
+        except (ProcError, SearchError) as e:
+            raise WorkstationError(e.code, e.message)
+
+    def proc_open(self, account: str, body: Dict) -> Dict:
+        return self._code(lambda: self.procs.open(account, body))
+
+    def proc_read(self, account: str, body: Dict) -> Dict:
+        return self._code(lambda: self.procs.read(account, body))
+
+    def proc_write(self, account: str, body: Dict) -> Dict:
+        return self._code(lambda: self.procs.write(account, body))
+
+    def proc_resize(self, account: str, body: Dict) -> Dict:
+        return self._code(lambda: self.procs.resize(account, body))
+
+    def proc_close(self, account: str, body: Dict) -> Dict:
+        return self._code(lambda: self.procs.close(account, body))
+
+    def proc_list(self, account: str, body: Dict) -> Dict:
+        return self._code(lambda: self.procs.list(account))
+
+    def search(self, account: str, body: Dict) -> Dict:
+        """`ROUTES["search"]`: as the account, in a folder its jail allows."""
+        from workstation.code_search import search
+        self._ready(account)
+        prefix, env = self.system.run_as(account)
+        with self.system.acting_as(account):
+            root = self.resolve(account, body.get("path"))
+            if not root.is_dir():
+                raise WorkstationError("not_found", f"{body.get('path')} is not a folder in the "
+                                                    "workstation.")
+            # The plain walk reads files in this process, so it runs while
+            # the daemon acts as the account.
+            out = self._code(lambda: search(body, prefix, env, root))
+        return {"path": str(root), **out}
+
+    def watch(self, account: str, body: Dict) -> Dict:
+        """`ROUTES["watch"]`: a folder the jail allows, watched as asked."""
+        self._ready(account)
+        with self.system.acting_as(account):
+            root = self.resolve(account, body.get("path"))
+            if not root.is_dir():
+                raise WorkstationError("not_found", f"{body.get('path')} is not a folder in the "
+                                                    "workstation.")
+            try:
+                # Made while acting as the account, so the folders it walks
+                # are the ones the account can read.
+                return self.watches.watch(account, root, body.get("since"), body.get("wait_ms"))
+            except ValueError as e:
+                raise WorkstationError("bad_request", str(e))
+
     # -- the screen -------------------------------------------------------------
 
     def screenshot(self, account: str, fmt: str = "png") -> Dict:
@@ -1988,7 +2073,16 @@ class Handler(BaseHTTPRequestHandler):
                        "network": lambda: self.station.network(account, body),
                        # `B1733`
                        "starting_point": lambda: self.station.starting_point(account, body),
-                       "cpus": lambda: self.station.cpus(account, body)}.get(name)
+                       "cpus": lambda: self.station.cpus(account, body),
+                       # `code-ide` P1
+                       "proc_open": lambda: self.station.proc_open(account, body),
+                       "proc_read": lambda: self.station.proc_read(account, body),
+                       "proc_write": lambda: self.station.proc_write(account, body),
+                       "proc_resize": lambda: self.station.proc_resize(account, body),
+                       "proc_close": lambda: self.station.proc_close(account, body),
+                       "proc_list": lambda: self.station.proc_list(account, body),
+                       "search": lambda: self.station.search(account, body),
+                       "watch": lambda: self.station.watch(account, body)}.get(name)
             if handler is None:
                 raise WorkstationError("not_found", "This workstation backend does not serve that route.")
             answer = handler()

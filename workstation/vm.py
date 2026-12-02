@@ -2238,6 +2238,42 @@ class VmStation(Workstation):
     def list(self, account: str, body: Dict) -> Dict:
         return self.system.forward(account, "list", body)
 
+    # `code-ide` P1: the terminals, language servers and watches live in the
+    # person's own machine, where their files are; each is a plain request.
+    def _code(self, name: str, account: str, body: Dict) -> Dict:
+        try:
+            wait = float(body.get("wait_ms") or 0) / 1000
+        except (TypeError, ValueError):
+            wait = 0.0
+        timeout = 120.0 + min(max(wait, 0.0), P.PROC_MAX_WAIT_MS / 1000)
+        if name == "search":
+            timeout = P.SEARCH_TIMEOUT_S + 60.0
+        return self.system.forward(account, name, body, timeout=timeout)
+
+    def proc_open(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_open", account, body)
+
+    def proc_read(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_read", account, body)
+
+    def proc_write(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_write", account, body)
+
+    def proc_resize(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_resize", account, body)
+
+    def proc_close(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_close", account, body)
+
+    def proc_list(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_list", account, body)
+
+    def search(self, account: str, body: Dict) -> Dict:
+        return self._code("search", account, body)
+
+    def watch(self, account: str, body: Dict) -> Dict:
+        return self._code("watch", account, body)
+
     def screenshot(self, account: str, fmt: str = "png") -> Dict:
         return self.system.forward(account, "screenshot", query={"format": fmt})
 

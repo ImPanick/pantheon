@@ -424,6 +424,64 @@ ROUTES: Dict[str, Tuple[str, str]] = {
     # upgrade starts nothing: a phone boots only when asked to (`phone` start).
     "phone_screen": ("GET", "/v1/users/{account}/phone/screen"),
     "phone_choice": ("POST", "/v1/users/{account}/phone/choice"),
+    # `code-ide` P1, added: the Code surface's plumbing — the editor, its
+    # terminal, and (later phases) its language servers and debug adapters all
+    # live in the account's workstation, so the account is the only one that
+    # can see or touch them.
+    #
+    # **Processes** (`workstation/code_procs.py`): a long-lived process the
+    # account owns, run as the account, its output kept in a ring of
+    # PROC_RING_BYTES the caller reads by offset — so a page that reloads, or
+    # a connection that drops, picks up where it was and is told when the
+    # ring passed it ("dropped"). Two kinds:
+    #   "pty"  — a terminal: a pseudo-terminal, `cols` x `rows`, stdout and
+    #            stderr as one stream, the way a person's shell is.
+    #   "pipe" — plain pipes, stdout and stderr kept apart: what a language
+    #            server or a debug adapter speaks its protocol on.
+    #   proc_open {"kind", "argv"?: [str], "command"?: str, "cwd"?, "env"?,
+    #              "cols"?, "rows"?, "title"?}
+    #       -> the process (below). With neither "argv" nor "command" a "pty"
+    #          is the account's login shell; "command" runs through `bash -lc`.
+    #   proc_read {"id", "since"?: int, "stream"?: "out"|"err", "wait_ms"?,
+    #              "max_bytes"?}
+    #       -> {"id", "data_b64", "offset": where the data starts, "next": the
+    #           offset to ask for next, "dropped": bool, "running", "exit_code"}
+    #          Waits up to "wait_ms" (at most PROC_MAX_WAIT_MS) for anything
+    #          past "since"; an empty answer is a quiet process.
+    #   proc_write {"id", "data_b64"} -> {"id", "written"}
+    #   proc_resize {"id", "cols", "rows"} -> the process ("pty" only)
+    #   proc_close {"id"} -> {"id", "closed": true}; the process group killed
+    #   proc_list {} -> {"procs": [the process, ...]}
+    # The process: {"id", "kind", "title", "argv", "cwd", "pid", "running",
+    #               "exit_code", "cols", "rows", "started", "next"}.
+    # Another account's id is `404 not_found`, never `403`: one account cannot
+    # learn another has a process. At most PROC_MAX_PER_ACCOUNT each.
+    "proc_open": ("POST", "/v1/users/{account}/procs/open"),
+    "proc_read": ("POST", "/v1/users/{account}/procs/read"),
+    "proc_write": ("POST", "/v1/users/{account}/procs/write"),
+    "proc_resize": ("POST", "/v1/users/{account}/procs/resize"),
+    "proc_close": ("POST", "/v1/users/{account}/procs/close"),
+    "proc_list": ("POST", "/v1/users/{account}/procs/list"),
+    # **Search** (`workstation/code_search.py`), as the account, inside its
+    # jail. What a `.gitignore` ignores is not searched (ripgrep where the
+    # image has it, `git grep` in a repository otherwise).
+    #   {"action": one of SEARCH_ACTIONS, "path"?, "query"?, "regex"?: bool,
+    #    "case"?: one of SEARCH_CASES, "globs"?: [str], "max_results"?}
+    #   text  -> {"path", "engine", "matches": [{"path", "line", "col", "text"}],
+    #             "truncated"}
+    #   files -> {"path", "engine", "files": [path, ...], "truncated"}
+    # Paths in the answer are relative to "path".
+    "search": ("POST", "/v1/users/{account}/search"),
+    # **Watch** (`workstation/code_watch.py`): what changed under a folder,
+    # by the kernel's inotify, as offsets into the folder's own list of
+    # changes — the editor sees a file the agent or a terminal changed.
+    #   {"path"?, "since"?: int, "wait_ms"?}
+    #   -> {"path", "available": bool, "events": [{"seq", "path", "kind": one
+    #       of WATCH_KINDS}], "next", "overflow": bool}
+    # "overflow" is changes lost (the kernel's queue, or more than the list
+    # keeps): the caller reads the folder again. "available" false is a
+    # system without inotify; the caller polls `list` instead.
+    "watch": ("POST", "/v1/users/{account}/watch"),
 }
 
 # ── what the fields may hold ──────────────────────────────────────────────────
@@ -831,6 +889,24 @@ MACHINE_START_S = 600.0
 # `B984`, added: the largest step a `clock` request may ask for, either way
 # (ten years — a machine whose clock is wrong by more was never set at all).
 MAX_CLOCK_STEP_S = 10 * 366 * 86400.0
+# `code-ide` P1, added (`ROUTES["proc_open"]`, `["search"]`, `["watch"]`).
+PROC_KINDS = ("pty", "pipe")
+PROC_STREAMS = ("out", "err")
+PROC_RING_BYTES = 2_000_000
+PROC_MAX_PER_ACCOUNT = 24
+PROC_MAX_WAIT_MS = 25_000
+PROC_MAX_ARGV = 256
+PROC_MAX_COLS = 1000
+PROC_MAX_ROWS = 1000
+SEARCH_ACTIONS = ("text", "files")
+SEARCH_CASES = ("smart", "sensitive", "insensitive")
+SEARCH_MAX_RESULTS = 5_000
+SEARCH_MAX_FILES = 200_000
+SEARCH_TIMEOUT_S = 60.0
+WATCH_KINDS = ("created", "modified", "deleted")
+WATCH_MAX_EVENTS = 10_000
+WATCH_MAX_DIRS = 20_000
+WATCH_MAX_PER_ACCOUNT = 8
 
 # ── errors ────────────────────────────────────────────────────────────────────
 # code -> HTTP status. The client maps each to its own exception text; the
@@ -945,4 +1021,9 @@ __all__ = [
     "PHONE_ISOLATION_REQUIRED",
     "PHONE_LOOK_ACTIONS", "PHONE_MODES", "PHONE_POSTURES", "PHONE_SCREEN_MAX", "PHONE_STATES",
     "phone_screen_size",
+    # `code-ide` P1, added.
+    "PROC_KINDS", "PROC_MAX_ARGV", "PROC_MAX_COLS", "PROC_MAX_PER_ACCOUNT", "PROC_MAX_ROWS",
+    "PROC_MAX_WAIT_MS", "PROC_RING_BYTES", "PROC_STREAMS", "SEARCH_ACTIONS", "SEARCH_CASES",
+    "SEARCH_MAX_FILES", "SEARCH_MAX_RESULTS", "SEARCH_TIMEOUT_S", "WATCH_KINDS",
+    "WATCH_MAX_DIRS", "WATCH_MAX_EVENTS", "WATCH_MAX_PER_ACCOUNT",
 ]
