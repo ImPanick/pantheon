@@ -1,0 +1,683 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// codeEditor.js — the Code surface's editor: CodeMirror 6, set up the way the
+// person's settings say, coloured by the theme they chose (`code-ide` P2).
+//
+// The editor itself is `static/lib/codemirror/codemirror.min.js`, built from
+// `scripts/codemirror/` and loaded the first time the Code window opens, so a
+// person who never opens it never downloads it. Everything here takes the
+// loaded module (`cm`) as an argument and touches no page: the window
+// (`codeWindow.js`) owns the DOM, and the tests drive this file under node
+// against the real bundle.
+//
+// Colours come from the theme's own variables, never from a palette of the
+// editor's: `--hl-*` (the same ones every code block in the app uses), `--fg`,
+// `--select-bg` and the control tokens. A theme switch recolours an open
+// editor without a rebuild, because the rules name the variables, not values.
+//
+// Apollo points at code through `markField`: a range (by line and column, as
+// a person or a model says it) becomes a mark that follows the text as it is
+// edited and goes when Apollo, or the person, clears it.
+
+export const CM_URL = '/static/lib/codemirror/codemirror.min.js';
+let _loading = null;
+
+/** The CodeMirror bundle, loaded once. */
+export function loadCM() {
+  if (!_loading) {
+    _loading = import(CM_URL).catch((e) => { _loading = null; throw e; });
+  }
+  return _loading;
+}
+
+/* ───────────── languages ───────────── */
+
+// By extension (lower case) or, for files known by name, the whole name.
+// `lezer` languages parse properly (folding, sticky scroll, indent); `legacy`
+// ones are the old stream modes, which colour and nothing more.
+const LEZER = [
+  [['js', 'mjs', 'cjs', 'jsx'], 'JavaScript', (cm) => cm.javascript({ jsx: true })],
+  [['ts', 'mts', 'cts'], 'TypeScript', (cm) => cm.javascript({ typescript: true })],
+  [['tsx'], 'TypeScript JSX', (cm) => cm.javascript({ typescript: true, jsx: true })],
+  [['py', 'pyw', 'pyi'], 'Python', (cm) => cm.python()],
+  [['html', 'htm', 'xhtml', 'vue', 'svelte'], 'HTML', (cm) => cm.html()],
+  [['css', 'scss', 'less'], 'CSS', (cm) => cm.css()],
+  [['json', 'jsonc', 'json5', 'webmanifest', 'ipynb'], 'JSON', (cm) => cm.json()],
+  [['md', 'markdown', 'mdx'], 'Markdown', (cm) => cm.markdown()],
+  [['rs'], 'Rust', (cm) => cm.rust()],
+  [['c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'hh', 'hxx', 'ino'], 'C/C++', (cm) => cm.cpp()],
+  [['java'], 'Java', (cm) => cm.java()],
+  [['go'], 'Go', (cm) => cm.go()],
+  [['php'], 'PHP', (cm) => cm.php()],
+  [['sql'], 'SQL', (cm) => cm.sql()],
+  [['xml', 'svg', 'xsd', 'xsl', 'plist', 'csproj'], 'XML', (cm) => cm.xml()],
+  [['yaml', 'yml'], 'YAML', (cm) => cm.yaml()],
+];
+const LEGACY = [
+  [['sh', 'bash', 'zsh', 'ksh', 'env'], 'Shell', 'shell'],
+  [['toml'], 'TOML', 'toml'],
+  [['rb', 'rake', 'gemspec'], 'Ruby', 'ruby'],
+  [['lua'], 'Lua', 'lua'],
+  [['swift'], 'Swift', 'swift'],
+  [['kt', 'kts'], 'Kotlin', 'kotlin'],
+  [['cs'], 'C#', 'csharp'],
+  [['scala', 'sc'], 'Scala', 'scala'],
+  [['dart'], 'Dart', 'dart'],
+  [['ps1', 'psm1', 'psd1'], 'PowerShell', 'powerShell'],
+  [['diff', 'patch'], 'Diff', 'diff'],
+  [['ini', 'cfg', 'conf', 'properties'], 'Properties', 'properties'],
+  [['pl', 'pm'], 'Perl', 'perl'],
+  [['r'], 'R', 'r'],
+  [['proto'], 'Protocol Buffers', 'protobuf'],
+  [['groovy', 'gradle'], 'Groovy', 'groovy'],
+];
+const BY_NAME = {
+  dockerfile: ['Dockerfile', 'dockerFile'],
+  containerfile: ['Dockerfile', 'dockerFile'],
+  'cmakelists.txt': ['CMake', 'cmake'],
+  'nginx.conf': ['Nginx', 'nginx'],
+  '.bashrc': ['Shell', 'shell'],
+  '.profile': ['Shell', 'shell'],
+  '.zshrc': ['Shell', 'shell'],
+  jenkinsfile: ['Groovy', 'groovy'],
+};
+
+function _base(path) {
+  const s = String(path || '');
+  return s.slice(s.lastIndexOf('/') + 1);
+}
+
+/** `{ name, extension }` for a file, or `{ name: 'Plain text', extension: [] }`. */
+export function languageFor(cm, path) {
+  const base = _base(path).toLowerCase();
+  const named = BY_NAME[base] || (base.startsWith('dockerfile.') ? BY_NAME.dockerfile : null);
+  if (named) return _legacy(cm, named[0], named[1]);
+  const dot = base.lastIndexOf('.');
+  const ext = dot > 0 ? base.slice(dot + 1) : '';
+  if (base === '.env' || base.startsWith('.env.')) return _legacy(cm, 'Shell', 'shell');
+  for (const [exts, name, make] of LEZER) {
+    if (exts.includes(ext)) return { name, extension: make(cm) };
+  }
+  for (const [exts, name, mode] of LEGACY) {
+    if (exts.includes(ext)) return _legacy(cm, name, mode);
+  }
+  return { name: 'Plain text', extension: [] };
+}
+
+function _legacy(cm, name, mode) {
+  const spec = cm.legacy[mode];
+  if (!spec) return { name: 'Plain text', extension: [] };
+  return { name, extension: cm.language.StreamLanguage.define(spec) };
+}
+
+/** Every language the editor names, for the status bar's picker. */
+export function languageNames() {
+  return [...new Set([...LEZER.map((l) => l[1]), ...LEGACY.map((l) => l[1]),
+    ...Object.values(BY_NAME).map((v) => v[0])])].sort((a, b) => a.localeCompare(b));
+}
+
+/* ───────────── the theme ───────────── */
+
+const _themeCache = new WeakMap();
+
+/** The editor's look and its syntax colours, from the theme's variables. */
+export function pantheonTheme(cm) {
+  if (_themeCache.has(cm)) return _themeCache.get(cm);
+  const { EditorView } = cm.view;
+  const t = cm.highlight.tags;
+  const look = EditorView.theme({
+    '&': {
+      color: 'var(--hl-fg, var(--fg))',
+      backgroundColor: 'var(--hl-bg, var(--code-bg, var(--panel)))',
+      height: '100%',
+    },
+    '.cm-scroller': { fontFamily: 'var(--font-mono, ui-monospace, monospace)', lineHeight: '1.5' },
+    '.cm-content': { caretColor: 'var(--ctl-accent)' },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ctl-accent)', borderLeftWidth: '2px' },
+    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
+      { backgroundColor: 'var(--select-bg, var(--ctl-tint-2))' },
+    '.cm-activeLine': { backgroundColor: 'var(--ctl-tint)' },
+    '.cm-gutters': {
+      backgroundColor: 'var(--hl-bg, var(--code-bg, var(--panel)))',
+      color: 'var(--ctl-text-3)',
+      borderRight: '1px solid var(--ctl-edge)',
+    },
+    '.cm-activeLineGutter': { backgroundColor: 'var(--ctl-tint)', color: 'var(--ctl-text)' },
+    '.cm-foldPlaceholder': { backgroundColor: 'var(--ctl-tint-2)', border: 'none', color: 'var(--ctl-text-2)' },
+    '&.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--ctl-tint-2)', outline: '1px solid var(--ctl-edge)' },
+    '&.cm-focused .cm-nonmatchingBracket': { backgroundColor: 'color-mix(in oklab, var(--color-error) 30%, transparent)' },
+    '.cm-searchMatch': { backgroundColor: 'color-mix(in oklab, var(--color-warning) 28%, transparent)' },
+    '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'color-mix(in oklab, var(--color-warning) 50%, transparent)' },
+    '.cm-selectionMatch': { backgroundColor: 'var(--ctl-tint-2)' },
+    '.cm-panels': { backgroundColor: 'var(--panel)', color: 'var(--fg)' },
+    '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--ctl-edge)' },
+    '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--ctl-edge)' },
+    '.cm-tooltip': { backgroundColor: 'var(--panel)', color: 'var(--fg)', border: '1px solid var(--ctl-edge)' },
+    '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--ctl-accent)', color: 'var(--ctl-on-accent)' },
+    '.cm-trailingSpace': { backgroundColor: 'color-mix(in oklab, var(--color-error) 22%, transparent)' },
+    '.cm-highlightSpace': { backgroundImage: 'radial-gradient(circle at 50% 55%, var(--ctl-text-3) 9%, transparent 11%)' },
+    '.cm-highlightTab': { backgroundImage: 'none', borderBottom: '1px dotted var(--ctl-text-3)' },
+  });
+  const colours = cm.language.HighlightStyle.define([
+    { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.definitionKeyword, t.modifier],
+      color: 'var(--hl-keyword)' },
+    { tag: [t.string, t.special(t.string), t.regexp, t.character, t.attributeValue], color: 'var(--hl-string)' },
+    { tag: [t.comment, t.lineComment, t.blockComment, t.docComment, t.meta], color: 'var(--hl-comment)', fontStyle: 'italic' },
+    { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], color: 'var(--hl-function)' },
+    { tag: [t.number, t.integer, t.float, t.bool, t.null, t.atom, t.unit], color: 'var(--hl-number)' },
+    { tag: [t.typeName, t.className, t.namespace, t.standard(t.variableName), t.self, t.tagName,
+      t.special(t.variableName)], color: 'var(--hl-builtin)' },
+    { tag: [t.variableName, t.propertyName, t.attributeName, t.labelName], color: 'var(--hl-variable)' },
+    { tag: [t.definition(t.variableName), t.local(t.variableName)], color: 'var(--hl-params)' },
+    { tag: [t.operator, t.punctuation, t.bracket, t.separator], color: 'var(--hl-fg, var(--fg))' },
+    { tag: t.heading, color: 'var(--hl-keyword)', fontWeight: '700' },
+    { tag: [t.link, t.url], color: 'var(--link-fg, var(--hl-function))', textDecoration: 'underline' },
+    { tag: t.emphasis, fontStyle: 'italic' },
+    { tag: t.strong, fontWeight: '700' },
+    { tag: t.strikethrough, textDecoration: 'line-through' },
+    { tag: t.inserted, color: 'var(--ctl-ok)' },
+    { tag: t.deleted, color: 'var(--color-error)' },
+    { tag: t.invalid, color: 'var(--color-error)' },
+  ]);
+  const out = [look, cm.language.syntaxHighlighting(colours)];
+  _themeCache.set(cm, out);
+  return out;
+}
+
+/* ───────────── Apollo's marks ───────────── */
+
+/**
+ * `{from, to}` offsets for ranges as people and models give them: a line
+ * (1-based), optionally a column (1-based) and an end line and column. A
+ * range with no column is the whole line. Out-of-range numbers are clamped
+ * to the document, so a stale line number marks the nearest real text rather
+ * than throwing. `{from, to}` passes through, clamped.
+ */
+export function rangesToOffsets(doc, ranges) {
+  const out = [];
+  const n = doc.lines;
+  const clampLine = (v) => Math.min(Math.max(1, Math.floor(Number(v) || 1)), n);
+  for (const r of Array.isArray(ranges) ? ranges : []) {
+    if (!r || typeof r !== 'object') continue;
+    if (Number.isFinite(r.from)) {
+      const a = Math.min(Math.max(0, Math.floor(r.from)), doc.length);
+      const b = Math.min(Math.max(0, Math.floor(Number.isFinite(r.to) ? r.to : r.from)), doc.length);
+      out.push({ from: Math.min(a, b), to: Math.max(a, b) });
+      continue;
+    }
+    if (r.line === undefined) continue;
+    const a = doc.line(clampLine(r.line));
+    const b = doc.line(clampLine(r.endLine !== undefined ? r.endLine : r.line));
+    const hasCol = r.col !== undefined;
+    const from = hasCol ? Math.min(a.from + Math.max(0, Math.floor(Number(r.col) || 1) - 1), a.to) : a.from;
+    let to;
+    if (r.endCol !== undefined) to = Math.min(b.from + Math.max(0, Math.floor(Number(r.endCol) || 1) - 1), b.to);
+    else to = hasCol && r.endLine === undefined ? a.to : b.to;
+    out.push(from <= to ? { from, to } : { from: to, to: from });
+  }
+  out.sort((x, y) => x.from - y.from || x.to - y.to);
+  return out;
+}
+
+const _markCache = new WeakMap();
+
+/**
+ * The marks Apollo (or a search result) puts on the text. `add` takes
+ * `{id, ranges: [{from, to}], note?}`; `clear` takes an id, or null for all.
+ * Each range gets a mark on its text and a band on its lines.
+ */
+export function markField(cm) {
+  if (_markCache.has(cm)) return _markCache.get(cm);
+  const { StateField, StateEffect } = cm.state;
+  const { Decoration, EditorView } = cm.view;
+  const add = StateEffect.define({
+    map: (v, ch) => ({ ...v, ranges: v.ranges.map((r) => ({ from: ch.mapPos(r.from, 1), to: ch.mapPos(r.to, -1) })) }),
+  });
+  const clear = StateEffect.define();
+  const build = (marks, doc) => {
+    const decos = [];
+    for (const m of marks) {
+      for (const r of m.ranges) {
+        const from = Math.min(r.from, doc.length);
+        const to = Math.min(Math.max(r.to, from), doc.length);
+        const attrs = m.note ? { title: m.note } : undefined;
+        if (to > from) {
+          decos.push(Decoration.mark({ class: 'cde-mark', attributes: { 'data-mark': m.id, ...(attrs || {}) } }).range(from, to));
+        }
+        const first = doc.lineAt(from).number;
+        const last = doc.lineAt(to).number;
+        for (let l = first; l <= last && l - first < 2000; l += 1) {
+          decos.push(Decoration.line({ class: 'cde-mark-line', attributes: { 'data-mark': m.id } }).range(doc.line(l).from));
+        }
+      }
+    }
+    return Decoration.set(decos, true);
+  };
+  const field = StateField.define({
+    create: () => ({ marks: [], decos: Decoration.none }),
+    update(value, tr) {
+      let marks = value.marks;
+      let changed = false;
+      if (tr.docChanged && marks.length) {
+        marks = marks.map((m) => ({
+          ...m,
+          ranges: m.ranges.map((r) => ({ from: tr.changes.mapPos(r.from, 1), to: tr.changes.mapPos(r.to, -1) }))
+            .map((r) => (r.to < r.from ? { from: r.from, to: r.from } : r)),
+        }));
+        changed = true;
+      }
+      for (const e of tr.effects) {
+        if (e.is(add)) {
+          marks = [...marks.filter((m) => m.id !== e.value.id), e.value];
+          changed = true;
+        } else if (e.is(clear)) {
+          marks = e.value == null ? [] : marks.filter((m) => m.id !== e.value);
+          changed = true;
+        }
+      }
+      if (!changed) return value;
+      return { marks, decos: build(marks, tr.state.doc) };
+    },
+    provide: (f) => EditorView.decorations.from(f, (v) => v.decos),
+  });
+  const out = { field, add, clear };
+  _markCache.set(cm, out);
+  return out;
+}
+
+/** The marks an editor state carries now: `[{id, note, ranges}]`. */
+export function marksIn(cm, state) {
+  const v = state.field(markField(cm).field, false);
+  return v ? v.marks : [];
+}
+
+/* ───────────── the minimap ───────────── */
+
+const _minimaps = new WeakMap();
+function _minimap(cm) {
+  if (!_minimaps.has(cm)) _minimaps.set(cm, _makeMinimap(cm));
+  return _minimaps.get(cm);
+}
+
+function _makeMinimap(cm) {
+  const { ViewPlugin } = cm.view;
+  return ViewPlugin.fromClass(class {
+    constructor(view) {
+      this.view = view;
+      this.canvas = document.createElement('canvas');
+      this.canvas.className = 'cde-minimap';
+      this.canvas.setAttribute('aria-hidden', 'true');
+      view.dom.appendChild(this.canvas);
+      view.dom.classList.add('cde-has-minimap');
+      this.frame = 0;
+      this.drag = false;
+      this.onDown = (e) => { this.drag = true; this.canvas.setPointerCapture?.(e.pointerId); this.jump(e); };
+      this.onMove = (e) => { if (this.drag) this.jump(e); };
+      this.onUp = () => { this.drag = false; };
+      this.onScroll = () => this.schedule();
+      this.canvas.addEventListener('pointerdown', this.onDown);
+      this.canvas.addEventListener('pointermove', this.onMove);
+      this.canvas.addEventListener('pointerup', this.onUp);
+      view.scrollDOM.addEventListener('scroll', this.onScroll, { passive: true });
+      this.schedule();
+    }
+    update(u) { if (u.docChanged || u.viewportChanged || u.geometryChanged) this.schedule(); }
+    schedule() {
+      if (this.frame) return;
+      this.frame = requestAnimationFrame(() => { this.frame = 0; this.draw(); });
+    }
+    scale() {
+      const h = this.canvas.clientHeight || 1;
+      const lines = this.view.state.doc.lines;
+      return Math.min(3, h / Math.max(1, lines));
+    }
+    jump(e) {
+      const rect = this.canvas.getBoundingClientRect();
+      const line = Math.floor((e.clientY - rect.top) / this.scale()) + 1;
+      const doc = this.view.state.doc;
+      const pos = doc.line(Math.min(Math.max(1, line), doc.lines)).from;
+      this.view.dispatch({ effects: cm.view.EditorView.scrollIntoView(pos, { y: 'center' }) });
+    }
+    draw() {
+      const c = this.canvas;
+      const w = c.clientWidth;
+      const h = c.clientHeight;
+      if (!w || !h) return;
+      const dpr = window.devicePixelRatio || 1;
+      if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+        c.width = Math.round(w * dpr);
+        c.height = Math.round(h * dpr);
+      }
+      const g = c.getContext('2d');
+      if (!g) return;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, w, h);
+      const ink = getComputedStyle(this.view.contentDOM).color || '#888';
+      const doc = this.view.state.doc;
+      const s = this.scale();
+      const most = Math.min(doc.lines, Math.ceil(h / s));
+      const cw = (w - 6) / 120;
+      g.fillStyle = ink;
+      g.globalAlpha = 0.38;
+      const bar = Math.max(1, s * 0.7);
+      let y = 0;
+      const it = doc.iterLines(1, most + 1);
+      for (let r = it.next(); !r.done; r = it.next()) {
+        const text = r.value;
+        const lead = text.length - text.trimStart().length;
+        const len = Math.min(120, text.trimEnd().length) - Math.min(lead, 120);
+        if (len > 0) g.fillRect(3 + Math.min(lead, 120) * cw, y, len * cw, bar);
+        y += s;
+      }
+      // The part of the file the editor shows.
+      const sc = this.view.scrollDOM;
+      const top = this.view.lineBlockAtHeight(sc.scrollTop).from;
+      const bottom = this.view.lineBlockAtHeight(sc.scrollTop + sc.clientHeight).to;
+      const a = doc.lineAt(top).number - 1;
+      const b = doc.lineAt(bottom).number;
+      g.globalAlpha = 0.12;
+      g.fillRect(0, a * s, w, Math.max(4, (b - a) * s));
+      g.globalAlpha = 1;
+    }
+    destroy() {
+      if (this.frame) cancelAnimationFrame(this.frame);
+      this.view.scrollDOM.removeEventListener('scroll', this.onScroll);
+      this.view.dom.classList.remove('cde-has-minimap');
+      this.canvas.remove();
+    }
+  });
+}
+
+/* ───────────── sticky scroll ───────────── */
+
+/** The first lines of the blocks the line at `pos` sits inside, outermost first. */
+export function enclosingHeaders(cm, state, pos, most = 4) {
+  const tree = cm.language.syntaxTree(state);
+  const doc = state.doc;
+  const here = doc.lineAt(pos).number;
+  const lines = [];
+  for (let node = tree.resolveInner(pos, 1); node; node = node.parent) {
+    if (!node.parent) break;   // the document itself
+    const first = doc.lineAt(node.from);
+    if (first.number >= here) continue;
+    if (doc.lineAt(node.to).number <= here) continue;
+    if (lines.length && lines[lines.length - 1].number === first.number) continue;
+    if (!first.text.trim()) continue;
+    lines.push({ number: first.number, from: first.from, text: first.text });
+  }
+  const seen = new Set();
+  const out = lines.reverse().filter((l) => !seen.has(l.number) && seen.add(l.number));
+  return out.slice(-most);
+}
+
+const _stickies = new WeakMap();
+function _sticky(cm) {
+  if (!_stickies.has(cm)) _stickies.set(cm, _makeSticky(cm));
+  return _stickies.get(cm);
+}
+
+function _makeSticky(cm) {
+  const { showPanel, EditorView } = cm.view;
+  return showPanel.of((view) => {
+    const dom = document.createElement('div');
+    dom.className = 'cde-sticky';
+    let key = '';
+    const paint = () => {
+      const top = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
+      const heads = view.scrollDOM.scrollTop > 2 ? enclosingHeaders(cm, view.state, top) : [];
+      const next = heads.map((h) => `${h.number}:${h.text}`).join('\n');
+      if (next === key) return;
+      key = next;
+      dom.textContent = '';
+      dom.hidden = !heads.length;
+      for (const h of heads) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'cde-sticky-line';
+        row.textContent = h.text;
+        row.title = `Line ${h.number}`;
+        row.addEventListener('click', () => {
+          view.dispatch({ selection: { anchor: h.from }, effects: EditorView.scrollIntoView(h.from, { y: 'start' }) });
+          view.focus();
+        });
+        dom.appendChild(row);
+      }
+    };
+    const onScroll = () => paint();
+    view.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
+    paint();
+    return {
+      top: true,
+      dom,
+      update(u) { if (u.docChanged || u.viewportChanged) paint(); },
+      destroy() { view.scrollDOM.removeEventListener('scroll', onScroll); },
+    };
+  });
+}
+
+/* ───────────── settings to extensions ───────────── */
+
+export const DEFAULTS = Object.freeze({
+  keymap: 'default', autosave: 'off', whitespace: 'none',
+  word_wrap: false, minimap: true, sticky_scroll: true, line_numbers: true,
+  indent_with_tabs: false, bracket_matching: true, close_brackets: true,
+  highlight_active_line: true, fold_gutter: true,
+  font_size: 14, tab_size: 4,
+});
+
+/** One setting's extensions. Each lives in its own compartment. */
+const SLOTS = {
+  keymap: (cm, s) => (s.keymap === 'vim' ? cm.state.Prec.highest(cm.vim())
+    : s.keymap === 'emacs' ? cm.state.Prec.highest(cm.emacs()) : []),
+  word_wrap: (cm, s) => (s.word_wrap ? cm.view.EditorView.lineWrapping : []),
+  minimap: (cm, s) => (s.minimap ? _minimap(cm) : []),
+  sticky_scroll: (cm, s) => (s.sticky_scroll ? _sticky(cm) : []),
+  line_numbers: (cm, s) => (s.line_numbers ? [cm.view.lineNumbers(), cm.view.highlightActiveLineGutter()] : []),
+  indent: (cm, s) => [
+    cm.language.indentUnit.of(s.indent_with_tabs ? '\t' : ' '.repeat(s.tab_size)),
+    cm.state.EditorState.tabSize.of(s.tab_size),
+  ],
+  bracket_matching: (cm, s) => (s.bracket_matching ? cm.language.bracketMatching() : []),
+  close_brackets: (cm, s) => (s.close_brackets
+    ? [cm.autocomplete.closeBrackets(), cm.view.keymap.of(cm.autocomplete.closeBracketsKeymap)] : []),
+  highlight_active_line: (cm, s) => (s.highlight_active_line ? cm.view.highlightActiveLine() : []),
+  fold_gutter: (cm, s) => (s.fold_gutter ? cm.language.foldGutter({ openText: '⌄', closedText: '›' }) : []),
+  whitespace: (cm, s) => (s.whitespace === 'all' ? [cm.view.highlightWhitespace(), cm.view.highlightTrailingWhitespace()]
+    : s.whitespace === 'trailing' ? cm.view.highlightTrailingWhitespace() : []),
+  font: (cm, s) => cm.view.EditorView.theme({ '&': { fontSize: `${s.font_size}px` } }),
+};
+
+/** Settings with every key present and in range; unknown keys dropped. */
+export function settled(settings) {
+  const s = { ...DEFAULTS };
+  const v = settings && typeof settings === 'object' ? settings : {};
+  for (const k of Object.keys(DEFAULTS)) {
+    if (!(k in v)) continue;
+    if (typeof DEFAULTS[k] === 'boolean') s[k] = v[k] === true;
+    else if (typeof DEFAULTS[k] === 'number') {
+      const n = Number(v[k]);
+      if (Number.isFinite(n)) s[k] = k === 'font_size' ? Math.min(32, Math.max(9, Math.round(n))) : Math.min(8, Math.max(1, Math.round(n)));
+    } else if (typeof v[k] === 'string') s[k] = v[k];
+  }
+  return s;
+}
+
+/**
+ * The extensions for one editor: the fixed ones, the language, and one
+ * compartment per setting so `applySettings` can change any of them in place.
+ * `hooks.onSave()` runs on Mod-s; `hooks.onChange(update)` on every edit;
+ * `hooks.onBlur()` when the editor loses focus. `reuse` is `{slots, lang}`
+ * from an earlier call, to share its compartments.
+ */
+export function buildExtensions(cm, settings, language, hooks = {}, reuse = null) {
+  const { Compartment, EditorState } = cm.state;
+  const { EditorView, keymap } = cm.view;
+  const s = settled(settings);
+  // One editor pane keeps one set of compartments for every file it shows,
+  // so a setting changed on the pane reaches each file's state the same way.
+  const slots = reuse ? reuse.slots : {};
+  const parts = [];
+  for (const [name, make] of Object.entries(SLOTS)) {
+    if (!slots[name]) slots[name] = new Compartment();
+    parts.push(slots[name].of(make(cm, s)));
+  }
+  const lang = reuse ? reuse.lang : new Compartment();
+  const save = keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => { hooks.onSave?.(); return true; } }]);
+  const ext = [
+    ...parts,
+    cm.state.Prec.high(save),
+    cm.view.highlightSpecialChars(),
+    cm.commands.history(),
+    cm.view.drawSelection(),
+    cm.view.dropCursor(),
+    EditorState.allowMultipleSelections.of(true),
+    cm.language.indentOnInput(),
+    cm.view.rectangularSelection(),
+    cm.view.crosshairCursor(),
+    cm.search.highlightSelectionMatches(),
+    cm.search.search({ top: true }),
+    cm.autocomplete.autocompletion(),
+    keymap.of([
+      ...cm.commands.defaultKeymap,
+      ...cm.search.searchKeymap,
+      ...cm.commands.historyKeymap,
+      ...cm.language.foldKeymap,
+      ...cm.autocomplete.completionKeymap,
+      ...cm.lint.lintKeymap,
+      cm.commands.indentWithTab,
+    ]),
+    pantheonTheme(cm),
+    markField(cm).field,
+    lang.of(language || []),
+    EditorView.updateListener.of((u) => {
+      if (u.docChanged) hooks.onChange?.(u);
+      if (u.focusChanged && !u.view.hasFocus) hooks.onBlur?.();
+    }),
+    EditorView.contentAttributes.of({ 'aria-label': hooks.label || 'Code editor' }),
+  ];
+  return { extensions: ext, slots, lang };
+}
+
+/** The effects that move an editor to new settings. */
+export function settingsEffects(cm, slots, settings) {
+  const s = settled(settings);
+  return Object.entries(SLOTS).map(([name, make]) => slots[name].reconfigure(make(cm, s)));
+}
+
+/** Mark ranges on an editor and bring the first into view. */
+export function markRanges(cm, view, { id, ranges, note }) {
+  const at = rangesToOffsets(view.state.doc, ranges);
+  if (!at.length) return null;
+  const { add } = markField(cm);
+  view.dispatch({
+    effects: [add.of({ id, note: note ? String(note).slice(0, 300) : '', ranges: at }),
+      cm.view.EditorView.scrollIntoView(at[0].from, { y: 'center' })],
+  });
+  return at;
+}
+
+/** Take Apollo's marks off: one by id, or all with null. */
+export function clearMarks(cm, view, id = null) {
+  view.dispatch({ effects: markField(cm).clear.of(id) });
+}
+
+/** "Ln 12, Col 4" and the selection's size, for the status bar. */
+export function cursorLabel(state) {
+  const sel = state.selection.main;
+  const line = state.doc.lineAt(sel.head);
+  const where = `Ln ${line.number}, Col ${sel.head - line.from + 1}`;
+  const many = state.selection.ranges.length;
+  if (many > 1) return `${where} · ${many} cursors`;
+  if (!sel.empty) return `${where} · ${Math.abs(sel.to - sel.from)} selected`;
+  return where;
+}
+
+
+/* ───────────── quick open and replace, without a page ───────────── */
+
+/**
+ * How well `query` matches `path` as a fuzzy file search: every character of
+ * the query in order, case-insensitive. Higher is better; -1 is no match.
+ * Matches in the file's own name, at the start of a word, and in a run score
+ * more, and a shorter path wins a tie — so "cw" finds `codeWindow.js` before
+ * `static/css/widgets.css`.
+ */
+export function fuzzyScore(query, path) {
+  const q = String(query || '').toLowerCase().replace(/\s+/g, '');
+  if (!q) return 0;
+  // Leaning toward the file's name first, then letter by letter from the left
+  // when leaning would leave the rest of the query unmatched.
+  const best = _fuzzy(q, String(path || ''), true);
+  return best >= 0 ? best : _fuzzy(q, String(path || ''), false);
+}
+
+function _fuzzy(q, p, lean) {
+  const lower = p.toLowerCase();
+  const nameAt = p.lastIndexOf('/') + 1;
+  let score = 0;
+  let at = -1;
+  let run = 0;
+  for (const ch of q) {
+    let i = lower.indexOf(ch, at + 1);
+    if (i < 0) return -1;
+    if (lean && i < nameAt) {
+      const inName = lower.indexOf(ch, Math.max(at + 1, nameAt));
+      if (inName >= 0) i = inName;
+    }
+    const prev = i > 0 ? p[i - 1] : '/';
+    const boundary = '/._-'.includes(prev) || (p[i] !== lower[i] && prev === prev.toLowerCase());
+    run = i === at + 1 ? run + 1 : 0;
+    score += 1 + (i >= nameAt ? 2 : 0) + (boundary ? 3 : 0) + run * 2;
+    at = i;
+  }
+  if (lower.slice(nameAt).startsWith(q)) score += 8;
+  return score - p.length * 0.01;
+}
+
+/** The best `limit` paths for a query, best first. */
+export function fuzzyRank(query, paths, limit = 50) {
+  if (!String(query || '').trim()) return paths.slice(0, limit);
+  const scored = [];
+  for (const p of paths) {
+    const s = fuzzyScore(query, p);
+    if (s >= 0) scored.push([s, p]);
+  }
+  scored.sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1]));
+  return scored.slice(0, limit).map((x) => x[1]);
+}
+
+/** The pattern find in files used, as a JavaScript RegExp, or null if it is not one. */
+export function searchPattern(query, { regex = false, caseMode = 'smart' } = {}) {
+  const q = String(query || '');
+  if (!q) return null;
+  const sensitive = caseMode === 'sensitive' || (caseMode === 'smart' && q !== q.toLowerCase());
+  try {
+    return new RegExp(regex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), sensitive ? 'g' : 'gi');
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Replace every match in `text`. `$1` and the rest work as in the find's
+ * own language only for a regular expression; a plain find replaces with the
+ * text exactly as typed. Returns `{ text, count }`.
+ */
+export function replaceAllIn(text, query, replacement, opts = {}) {
+  const re = searchPattern(query, opts);
+  if (!re) return { text, count: 0 };
+  let count = 0;
+  const out = String(text).replace(re, (...args) => {
+    count += 1;
+    if (!opts.regex) return String(replacement);
+    const m = args[0];
+    return m.replace(new RegExp(re.source, re.flags.replace('g', '')), String(replacement));
+  });
+  return { text: out, count };
+}
+
+export default {
+  CM_URL, loadCM, languageFor, languageNames, pantheonTheme, rangesToOffsets, markField, marksIn,
+  enclosingHeaders, DEFAULTS, settled, buildExtensions, settingsEffects, markRanges, clearMarks, cursorLabel,
+  fuzzyScore, fuzzyRank, searchPattern, replaceAllIn,
+};

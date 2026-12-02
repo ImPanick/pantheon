@@ -1282,6 +1282,10 @@ app.include_router(setup_cookbook_routes())
 
 from routes.workspace_routes import setup_workspace_routes
 app.include_router(setup_workspace_routes())
+# `code-ide` P2 (`B2321`): the Code surface — a project in the caller's own
+# workstation, its files, find in files and what changed in it.
+from routes.code_routes import setup_code_routes
+app.include_router(setup_code_routes())
 
 # The workstation (`P20-02`): status for anyone signed in, Check now for an
 # admin, and Reset my workstation for whoever may use it.

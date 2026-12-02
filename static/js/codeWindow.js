@@ -1,0 +1,2098 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// codeWindow.js — the Code window: a project's files, tabs of CodeMirror 6
+// editors in one or two groups, find in files, quick open and a command
+// palette (`code-ide` P2; `code-ide/plan.md`).
+//
+// Everything is the person's own workstation: `/api/code/*`
+// (`routes/code_routes.py`) reads and writes a project folder in their
+// workstation home through its daemon, so two people never see each other's
+// files and nothing here touches the host. A save carries the fingerprint
+// the file was opened at; if a terminal, the agent or another window changed
+// the file since, the server refuses and the window offers to compare, keep
+// one or take the other — never a silent overwrite either way.
+//
+// The window floats, docks in the workspace column (`cockpitWorkspace.js`)
+// and is a full-screen sheet at phone width. Apollo points at code through
+// `window.pantheonCode` (open, reveal, highlight, clear): it opens a file,
+// marks lines, and hands back where on screen they are so the orb can go
+// there.
+//
+// No server string is parsed as HTML: markup is built with `createElement`
+// and text goes in as `textContent`. The one exception is a Markdown
+// preview, which is the app's own renderer (`markdown.js`), the same one
+// every chat message goes through.
+
+import * as Modals from './modalManager.js?v=20261009census';
+import { makeWindowDraggable } from './windowDrag.js';
+import uiModule from './ui.js';
+import * as E from './codeEditor.js';
+
+export const MODAL_ID = 'code-ide-modal';
+const PREF = '/api/prefs/code_editor';
+const WATCH_WAIT_MS = 25000;
+const TABS_LS = 'pantheon-code-tabs:';
+const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 'svg'];
+const PHONE = '(max-width: 768px)';
+
+const SVG = {
+  code: '<path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/>',
+  folder: '<path d="M3.5 7.5a2 2 0 012-2h4l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/>',
+  file: '<path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M14 3.5V8h4.5"/>',
+  chev: '<path d="M9.5 6.5L15 12l-5.5 5.5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  files: '<path d="M8 3.5h6l4 4V17H8z"/><path d="M5.5 7v13.5H15"/>',
+  newFile: '<path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M12.5 11v6M9.5 14h6"/>',
+  newFolder: '<path d="M3.5 7.5a2 2 0 012-2h4l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/><path d="M12 11v5M9.5 13.5h5"/>',
+  refresh: '<path d="M19.5 12a7.5 7.5 0 11-2.2-5.3M19.5 4.5v4h-4"/>',
+  collapse: '<path d="M7 9.5l5-4 5 4M7 18.5l5-4 5 4"/>',
+  split: '<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M12 5v14"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2L18 18M6 18l1.8-1.8M16.2 7.8L18 6"/>',
+  project: '<path d="M3.5 7.5a2 2 0 012-2h4l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/><path d="M8 13h8"/>',
+  menu: '<path d="M4.5 7h15M4.5 12h15M4.5 17h15"/>',
+  preview: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/>',
+  x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+};
+function _svg(name, size = 16) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('width', String(size));
+  s.setAttribute('height', String(size));
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('fill', 'none');
+  s.setAttribute('stroke', 'currentColor');
+  s.setAttribute('stroke-width', '1.8');
+  s.setAttribute('stroke-linecap', 'round');
+  s.setAttribute('stroke-linejoin', 'round');
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = SVG[name];   // a constant above, never server text
+  return s;
+}
+
+/* ───────────── state ───────────── */
+
+let _cm = null;          // the CodeMirror bundle
+let _win = null;         // the built window's parts
+let _gen = 0;            // a loop or load started before a reopen is dropped
+let _project = '';       // the project folder, absolute, in the workstation
+let _settings = { ...E.DEFAULTS, recent_projects: [] };
+let _settingsGen = 0;
+const _docs = new Map(); // path → doc
+let _groups = [];        // the editor groups, one or two
+let _focus = 0;          // the group last used
+const _tree = new Map(); // folder ('' is the project) → { entries, truncated, open }
+let _sel = '';           // the tree's selected path
+let _files = null;       // quick open's list, until a file is made or removed
+let _sync = null;        // the annotation a change copied between groups carries
+let _autosave = 0;
+let _searchState = { query: '', replace: '', regex: false, sensitive: false, globs: '', results: null };
+let _marks = 0;
+
+function _el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined && text !== null && text !== '') n.textContent = String(text);
+  return n;
+}
+
+function _ibtn(icon, label, onClick, cls = '') {
+  const b = _el('button', `cde-ibtn ${cls}`.trim());
+  b.type = 'button';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.appendChild(_svg(icon));
+  b.addEventListener('click', (e) => { e.preventDefault(); onClick(e); });
+  return b;
+}
+
+function _btn(text, onClick, cls = '') {
+  const b = _el('button', `cde-btn ${cls}`.trim(), text);
+  b.type = 'button';
+  b.addEventListener('click', (e) => { e.preventDefault(); onClick(e); });
+  return b;
+}
+
+function _say(msg) {
+  try { uiModule.showToast(msg); } catch (_) { /* no toast host */ }
+}
+
+function _status(text, tone = '') {
+  if (!_win) return;
+  _win.status.textContent = text || '';
+  _win.status.className = `cde-status${tone ? ` cde-tone-${tone}` : ''}`;
+}
+
+class ApiError extends Error {
+  constructor(message, status, detail) {
+    super(message);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+async function _api(path, { method = 'GET', body } = {}) {
+  const opts = { method, credentials: 'same-origin', headers: {}, cache: 'no-store' };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  let data = null;
+  try { data = await res.json(); } catch (_) { data = null; }
+  if (!res.ok) {
+    const d = data ? data.detail : null;
+    const why = typeof d === 'string' ? d : (d && typeof d.message === 'string' ? d.message
+      : `The Code window could not do that (${res.status}).`);
+    throw new ApiError(why, res.status, d);
+  }
+  return data;
+}
+
+const _q = (v) => encodeURIComponent(v);
+const _base = (p) => String(p).slice(String(p).lastIndexOf('/') + 1);
+const _dir = (p) => (String(p).includes('/') ? String(p).slice(0, String(p).lastIndexOf('/')) : '');
+const _ext = (p) => { const b = _base(p).toLowerCase(); const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i + 1) : ''; };
+const _phone = () => window.matchMedia && window.matchMedia(PHONE).matches;
+
+/* ───────────── building ───────────── */
+
+function _build() {
+  const modal = _el('div', 'modal cde-modal');
+  modal.id = 'code-ide-modal';  // MODAL_ID, written out so check-wiring sees the window made
+  const content = _el('div', 'modal-content cde-content');
+  const header = _el('div', 'modal-header cde-header');
+  const h = _el('h4', 'cde-heading');
+  const icon = _el('span', 'cde-icon');
+  icon.appendChild(_svg('code'));
+  h.appendChild(icon);
+  h.appendChild(_el('span', 'cde-title', 'Code'));
+  const file = _el('span', 'cde-heading-file');
+  h.appendChild(file);
+  const acts = _el('div', 'cde-header-acts');
+  const sideBtn = _ibtn('menu', 'Show or hide the files', () => _toggleSide(), 'cde-side-toggle');
+  const projectBtn = _btn('Open project', () => _pickProject(), 'cde-project');
+  projectBtn.prepend(_svg('project', 14));
+  acts.appendChild(sideBtn);
+  acts.appendChild(projectBtn);
+  acts.appendChild(_ibtn('gear', 'Editor settings', () => _openSettings()));
+  const close = _el('button', 'close-btn');
+  close.type = 'button';
+  close.title = 'Close';
+  close.setAttribute('aria-label', 'Close');
+  close.textContent = '✖';
+  close.addEventListener('click', (e) => { e.preventDefault(); closeCode(); });
+  header.appendChild(h);
+  header.appendChild(acts);
+  header.appendChild(close);
+
+  // The status sits under the header, so the dock's pane header can read it.
+  const status = _el('p', 'cde-status', '');
+  status.setAttribute('aria-live', 'polite');
+
+  const main = _el('div', 'cde-main');
+  const side = _el('aside', 'cde-side');
+  side.setAttribute('aria-label', 'Project');
+  const sideTabs = _el('div', 'cde-side-tabs');
+  sideTabs.setAttribute('role', 'tablist');
+  const filesTab = _el('button', 'cde-side-tab is-on', 'Files');
+  const searchTab = _el('button', 'cde-side-tab', 'Search');
+  for (const [b, which] of [[filesTab, 'files'], [searchTab, 'search']]) {
+    b.type = 'button';
+    b.setAttribute('role', 'tab');
+    b.addEventListener('click', () => _sidePane(which));
+    sideTabs.appendChild(b);
+  }
+  const files = _el('div', 'cde-files');
+  const filesBar = _el('div', 'cde-files-bar');
+  // The header hides when the window docks, so the project and the
+  // settings are reachable from the files bar and the status bar too.
+  const projectName = _btn('No project', () => _pickProject(), 'cde-project-name');
+  filesBar.appendChild(projectName);
+  filesBar.appendChild(_ibtn('newFile', 'New file', () => _newEntry('new_file')));
+  filesBar.appendChild(_ibtn('newFolder', 'New folder', () => _newEntry('new_folder')));
+  filesBar.appendChild(_ibtn('refresh', 'Read the folder again', () => _refreshTree()));
+  filesBar.appendChild(_ibtn('collapse', 'Collapse folders', () => { for (const [k, v] of _tree) if (k) v.open = false; _renderTree(); }));
+  const tree = _el('ul', 'cde-tree');
+  tree.setAttribute('role', 'tree');
+  tree.setAttribute('aria-label', 'Files');
+  tree.addEventListener('keydown', _treeKey);
+  tree.addEventListener('contextmenu', (e) => {
+    const row = e.target.closest('.cde-row');
+    if (!row) return;
+    e.preventDefault();
+    _sel = row.dataset.path;
+    _renderTree();
+    _rowMenu(row.dataset.path, row.dataset.type, e.clientX, e.clientY);
+  });
+  files.appendChild(filesBar);
+  files.appendChild(tree);
+  const search = _el('div', 'cde-search');
+  search.hidden = true;
+  side.appendChild(sideTabs);
+  side.appendChild(files);
+  side.appendChild(search);
+
+  const groups = _el('div', 'cde-groups');
+  main.appendChild(side);
+  main.appendChild(groups);
+
+  const bar = _el('footer', 'cde-bar');
+  const cursor = _el('span', 'cde-bar-item cde-cursor', '');
+  const lang = _btn('', () => _pickLanguage(), 'cde-bar-item cde-bar-btn');
+  const indent = _btn('', () => _openSettings(), 'cde-bar-item cde-bar-btn');
+  const keys = _el('span', 'cde-bar-item cde-keys', '');
+  const enc = _el('span', 'cde-bar-item', 'UTF-8');
+  const grow = _el('span', 'cde-bar-grow');
+  bar.appendChild(_ibtn('menu', 'Show or hide the files', () => _toggleSide(), 'cde-bar-ibtn'));
+  bar.appendChild(cursor);
+  bar.appendChild(grow);
+  bar.appendChild(keys);
+  bar.appendChild(indent);
+  bar.appendChild(enc);
+  bar.appendChild(lang);
+  bar.appendChild(_ibtn('gear', 'Editor settings', () => _openSettings(), 'cde-bar-ibtn'));
+
+  const layer = _el('div', 'cde-layer');
+  layer.hidden = true;
+
+  content.appendChild(header);
+  content.appendChild(status);
+  content.appendChild(main);
+  content.appendChild(bar);
+  content.appendChild(layer);
+  modal.appendChild(content);
+  content.addEventListener('keydown', _keys, true);
+  return {
+    modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab },
+    files, tree, search, groups, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
+  };
+}
+
+function _toggleSide(force) {
+  if (!_win) return;
+  const hide = force === undefined ? !_win.main.classList.contains('cde-side-off') : !force;
+  _win.main.classList.toggle('cde-side-off', hide);
+  _win.main.classList.toggle('cde-side-shown', !hide);
+}
+
+function _sidePane(which) {
+  if (!_win) return;
+  _win.files.hidden = which !== 'files';
+  _win.search.hidden = which !== 'search';
+  _win.sideTabs.files.classList.toggle('is-on', which === 'files');
+  _win.sideTabs.search.classList.toggle('is-on', which === 'search');
+  _win.sideTabs.files.setAttribute('aria-selected', String(which === 'files'));
+  _win.sideTabs.search.setAttribute('aria-selected', String(which === 'search'));
+  if (which === 'search') {
+    _renderSearch();
+    _win.search.querySelector('input')?.focus();
+  }
+  _toggleSide(true);
+}
+
+/* ───────────── groups and tabs ───────────── */
+
+function _makeGroup() {
+  const el = _el('section', 'cde-group');
+  const tabs = _el('div', 'cde-tabs');
+  tabs.setAttribute('role', 'tablist');
+  const host = _el('div', 'cde-host');
+  const other = _el('div', 'cde-other');
+  other.hidden = true;
+  host.appendChild(other);
+  el.appendChild(tabs);
+  el.appendChild(host);
+  const g = { el, tabs, host, other, view: null, paths: [], active: '', reuse: null };
+  el.addEventListener('focusin', () => { _focus = _groups.indexOf(g); _syncBar(); });
+  el.addEventListener('pointerdown', () => { _focus = _groups.indexOf(g); });
+  return g;
+}
+
+function _ensureGroups(n) {
+  while (_groups.length < n) {
+    const g = _makeGroup();
+    _groups.push(g);
+    _win.groups.appendChild(g.el);
+  }
+  _win.groups.classList.toggle('cde-split', _groups.length > 1);
+}
+
+function _split() {
+  if (!_win || _phone()) return;
+  if (_groups.length > 1) {
+    // Back to one: the second group's files join the first.
+    const [a, b] = _groups;
+    _leave(b);
+    for (const p of b.paths) if (!a.paths.includes(p)) a.paths.push(p);
+    for (const doc of _docs.values()) {
+      if (!doc.ed[1]) continue;
+      // Built with the second group's compartments, so not kept: the first
+      // group makes its own from the same text.
+      if (!doc.ed[0]) doc.initial = doc.ed[1].state.doc;
+      doc.ed[1] = null;
+    }
+    if (b.view) b.view.destroy();
+    b.el.remove();
+    _groups = [a];
+    _focus = 0;
+    _win.groups.classList.remove('cde-split');
+    _renderTabs(a);
+    return;
+  }
+  _ensureGroups(2);
+  const from = _groups[0];
+  if (from.active) _show(1, from.active);
+  else _renderTabs(_groups[1]);
+}
+
+/** Store what a group shows before it shows something else. */
+function _leave(g) {
+  const doc = _docs.get(g.active);
+  const gi = _groups.indexOf(g);
+  if (doc && g.view && doc.ed[gi] && doc.kind === 'text') doc.ed[gi].state = g.view.state;
+}
+
+function _docLabel(doc) {
+  return doc.preview ? `Preview ${_base(doc.of)}` : _base(doc.path);
+}
+
+function _renderTabs(g) {
+  g.tabs.textContent = '';
+  const gi = _groups.indexOf(g);
+  for (const path of g.paths) {
+    const doc = _docs.get(path);
+    if (!doc) continue;
+    const tab = _el('div', 'cde-tab');
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(path === g.active));
+    tab.classList.toggle('is-on', path === g.active);
+    tab.classList.toggle('is-dirty', _dirty(doc));
+    tab.classList.toggle('is-gone', !!doc.gone);
+    tab.title = doc.preview ? `Preview of ${doc.of}` : path;
+    const name = _el('button', 'cde-tab-name', _docLabel(doc));
+    name.type = 'button';
+    name.addEventListener('click', () => _show(gi, path));
+    name.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); _closeTab(gi, path); } });
+    const x = _el('button', 'cde-tab-x');
+    x.type = 'button';
+    x.setAttribute('aria-label', `Close ${_docLabel(doc)}`);
+    x.title = _dirty(doc) ? 'Unsaved changes. Close' : 'Close';
+    x.appendChild(_svg('x', 12));
+    x.addEventListener('click', (e) => { e.stopPropagation(); _closeTab(gi, path); });
+    tab.appendChild(name);
+    tab.appendChild(x);
+    g.tabs.appendChild(tab);
+  }
+  if (_docs.get(g.active)?.kind === 'text' && _ext(g.active) === 'md') {
+    const pv = _ibtn('preview', 'Preview Markdown', () => _preview(g.active), 'cde-tab-act');
+    g.tabs.appendChild(pv);
+  }
+  if (!_phone()) g.tabs.appendChild(_ibtn('split', _groups.length > 1 ? 'Join the editors' : 'Split the editor', () => _split(), 'cde-tab-act'));
+  if (!g.paths.length) _emptyHost(g);
+}
+
+function _emptyHost(g) {
+  if (g.view) g.view.dom.hidden = true;
+  g.other.hidden = false;
+  g.other.textContent = '';
+  const box = _el('div', 'cde-empty');
+  if (!_project) {
+    box.appendChild(_el('p', 'cde-empty-t', 'Open a project to start.'));
+    box.appendChild(_el('p', 'cde-empty-s', 'A project is a folder in your workstation home. The terminal, the agent and this editor all see the same files.'));
+    box.appendChild(_btn('Open project', () => _pickProject(), 'cde-btn-primary'));
+  } else {
+    box.appendChild(_el('p', 'cde-empty-t', 'No file open.'));
+    const keys = _el('ul', 'cde-empty-keys');
+    for (const [k, what] of [['Ctrl+P', 'Open a file by name'], ['Ctrl+Shift+P', 'Every command'],
+      ['Ctrl+Shift+F', 'Find in files'], ['Ctrl+\\', 'Split the editor']]) {
+      const li = _el('li');
+      li.appendChild(_el('kbd', '', k));
+      li.appendChild(_el('span', '', what));
+      keys.appendChild(li);
+    }
+    box.appendChild(keys);
+  }
+  g.other.appendChild(box);
+}
+
+function _textState(doc) {
+  for (let i = 0; i < _groups.length; i += 1) {
+    const g = _groups[i];
+    if (g.active === doc.path && g.view && doc.ed[i]) return g.view.state;
+  }
+  for (const e of doc.ed) if (e) return e.state;
+  return null;
+}
+
+function _dirty(doc) {
+  if (doc.kind !== 'text') return false;
+  const st = _textState(doc);
+  return !!(st && doc.saved && !st.doc.eq(doc.saved));
+}
+
+function _anyDirty() {
+  for (const d of _docs.values()) if (_dirty(d)) return true;
+  return false;
+}
+
+function _onBeforeUnload(e) {
+  if (_anyDirty()) { e.preventDefault(); e.returnValue = ''; }
+}
+
+/** The state of `doc` for group `gi`, made the first time it is shown there. */
+function _edFor(doc, gi) {
+  if (doc.ed[gi]) return doc.ed[gi];
+  const g = _groups[gi];
+  const source = doc.ed.find((x) => x);
+  const text = source ? source.state.doc : doc.initial;
+  const lang = doc.langOverride || E.languageFor(_cm, doc.path);
+  const built = E.buildExtensions(_cm, _settings, lang.extension, {
+    label: `Editing ${doc.path}`,
+    onChange: (u) => _changed(doc, gi, u),
+    onSave: () => _save(doc),
+    onBlur: () => { if (_settings.autosave === 'focus' && _dirty(doc)) _save(doc); },
+  }, g.reuse);
+  g.reuse = { slots: built.slots, lang: built.lang };
+  const state = _cm.state.EditorState.create({ doc: text, extensions: built.extensions });
+  doc.ed[gi] = { state, settingsGen: _settingsGen };
+  return doc.ed[gi];
+}
+
+function _changed(doc, gi, u) {
+  const synced = u.transactions.some((tr) => tr.annotation(_sync));
+  if (!synced) {
+    // The same file in the other group follows.
+    for (let h = 0; h < _groups.length; h += 1) {
+      if (h === gi || !doc.ed[h]) continue;
+      const g = _groups[h];
+      if (g.active === doc.path && g.view) g.view.dispatch({ changes: u.changes, annotations: _sync.of(true) });
+      else doc.ed[h].state = doc.ed[h].state.update({ changes: u.changes, annotations: _sync.of(true) }).state;
+    }
+    clearTimeout(doc.previewTimer);
+    doc.previewTimer = setTimeout(() => _refreshPreviews(doc.path), 300);
+    if (_settings.autosave === 'delay') {
+      clearTimeout(_autosave);
+      _autosave = setTimeout(() => { if (_dirty(doc)) _save(doc); }, 1000);
+    }
+  }
+  _paintDirty(doc);
+}
+
+function _paintDirty(doc) {
+  for (const g of _groups) {
+    if (!g.paths.includes(doc.path)) continue;
+    const i = g.paths.indexOf(doc.path);
+    const tab = g.tabs.children[i];
+    if (tab) tab.classList.toggle('is-dirty', _dirty(doc));
+  }
+  _syncTitle();
+}
+
+function _show(gi, path) {
+  _ensureGroups(gi + 1);
+  const g = _groups[gi];
+  const doc = _docs.get(path);
+  if (!doc) return;
+  if (g.active !== path) _leave(g);
+  if (!g.paths.includes(path)) g.paths.push(path);
+  g.active = path;
+  _focus = gi;
+  if (doc.kind === 'text') {
+    const ed = _edFor(doc, gi);
+    if (!g.view) {
+      g.view = new _cm.view.EditorView({ state: ed.state, parent: g.host });
+      _vimSave();
+    } else if (g.view.state !== ed.state) {
+      g.view.setState(ed.state);
+    }
+    if (ed.settingsGen !== _settingsGen) {
+      g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings) });
+      ed.settingsGen = _settingsGen;
+    }
+    g.view.dom.hidden = false;
+    g.other.hidden = true;
+  } else {
+    if (g.view) g.view.dom.hidden = true;
+    g.other.hidden = false;
+    g.other.textContent = '';
+    g.other.appendChild(_otherView(doc));
+  }
+  _renderTabs(g);
+  _syncBar();
+  _syncTitle();
+  _saveTabs();
+}
+
+function _otherView(doc) {
+  const box = _el('div', 'cde-other-in');
+  if (doc.kind === 'image') {
+    const img = _el('img', 'cde-image');
+    img.alt = _base(doc.path);
+    img.src = doc.blob;
+    box.appendChild(img);
+    box.appendChild(_el('p', 'cde-other-s', `${doc.path} · ${doc.size.toLocaleString()} bytes`));
+  } else if (doc.kind === 'pdf') {
+    const frame = _el('iframe', 'cde-pdf');
+    frame.title = doc.path;
+    frame.src = doc.blob;
+    box.appendChild(frame);
+  } else if (doc.kind === 'preview') {
+    box.classList.add('cde-md');
+    _paintPreview(doc, box);
+  } else {
+    box.appendChild(_el('p', 'cde-empty-t', doc.kind === 'large'
+      ? `${_base(doc.path)} is too large for the editor.` : `${_base(doc.path)} is not text.`));
+    box.appendChild(_el('p', 'cde-empty-s', doc.kind === 'large'
+      ? `It is ${doc.size.toLocaleString()} bytes; the editor opens files up to 5,000,000. The terminal can read it.`
+      : `It is ${doc.size.toLocaleString()} bytes of something other than UTF-8 text.`));
+  }
+  return box;
+}
+
+async function _paintPreview(doc, box) {
+  const source = _docs.get(doc.of);
+  const st = source && _textState(source);
+  const text = st ? st.doc.toString() : '';
+  try {
+    const md = await import('./markdown.js');
+    const render = md.default && md.default.mdToHtml ? md.default.mdToHtml : md.mdToHtml;
+    box.innerHTML = render(text);   // the app's own renderer, which every chat message uses
+  } catch (_) {
+    box.textContent = text;
+  }
+}
+
+function _preview(path) {
+  const key = `preview:${path}`;
+  if (!_docs.has(key)) _docs.set(key, { path: key, of: path, kind: 'preview', preview: true, ed: [], size: 0 });
+  const gi = _phone() ? 0 : 1;
+  if (!_phone()) _ensureGroups(2);
+  _show(gi, key);
+}
+
+function _refreshPreviews(path) {
+  for (const g of _groups) {
+    const doc = _docs.get(g.active);
+    if (doc && doc.preview && doc.of === path) {
+      g.other.textContent = '';
+      g.other.appendChild(_otherView(doc));
+    }
+  }
+}
+
+async function _closeTab(gi, path) {
+  const g = _groups[gi];
+  const doc = _docs.get(path);
+  if (!g || !doc) return;
+  const elsewhere = _groups.some((o, i) => i !== gi && o.paths.includes(path));
+  if (!elsewhere && _dirty(doc)) {
+    const got = await _dialog({
+      title: `Save ${_base(path)}?`,
+      text: 'It has changes that are not saved.',
+      buttons: [{ id: 'save', label: 'Save', primary: true }, { id: 'drop', label: 'Don’t save', danger: true }, { id: 'cancel', label: 'Cancel' }],
+    });
+    if (!got || got.button === 'cancel') return;
+    if (got.button === 'save' && !(await _save(doc))) return;
+  }
+  const i = g.paths.indexOf(path);
+  g.paths.splice(i, 1);
+  doc.ed[gi] = null;
+  if (g.active === path) {
+    g.active = '';
+    const next = g.paths[Math.min(i, g.paths.length - 1)];
+    if (next) _show(gi, next);
+    else _renderTabs(g);
+  } else {
+    _renderTabs(g);
+  }
+  if (!_groups.some((o) => o.paths.includes(path))) _dropDoc(path);
+  _syncBar();
+  _syncTitle();
+  _saveTabs();
+}
+
+function _dropDoc(path) {
+  const doc = _docs.get(path);
+  if (!doc) return;
+  if (doc.blob) URL.revokeObjectURL(doc.blob);
+  _docs.delete(path);
+}
+
+/* ───────────── opening and saving ───────────── */
+
+async function _fetchFile(path) {
+  return _api(`/api/code/file?project=${_q(_project)}&path=${_q(path)}`);
+}
+
+async function _fetchBytes(path) {
+  const got = await _api(`/api/code/file?project=${_q(_project)}&path=${_q(path)}&as=bytes`);
+  const raw = atob(got.data_b64 || '');
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+  return { bytes, size: got.size };
+}
+
+/** Open a file in the focused group (or `gi`), loading it first if needed. */
+async function _open(path, gi = _focus) {
+  if (!_project || !path) return null;
+  const gen = _gen;
+  let doc = _docs.get(path);
+  if (!doc) {
+    _status(`Opening ${_base(path)}…`);
+    let got;
+    try {
+      got = await _fetchFile(path);
+    } catch (e) {
+      if (gen === _gen) _status(e.message, 'error');
+      return null;
+    }
+    if (gen !== _gen) return null;
+    doc = { path, ed: [null, null], size: got.size, sha: got.sha256, gone: false, stale: false };
+    if (got.too_large) {
+      doc.kind = 'large';
+    } else if (got.binary) {
+      const ext = _ext(path);
+      if (IMAGE_EXT.includes(ext) || ext === 'pdf') {
+        try {
+          const b = await _fetchBytes(path);
+          doc.blob = URL.createObjectURL(new Blob([b.bytes], { type: ext === 'pdf' ? 'application/pdf' : (ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}`) }));
+          doc.kind = ext === 'pdf' ? 'pdf' : 'image';
+        } catch (e) {
+          doc.kind = 'binary';
+        }
+      } else {
+        doc.kind = 'binary';
+      }
+    } else {
+      doc.kind = 'text';
+      doc.initial = got.text;
+      doc.saved = _cm.state.Text.of(String(got.text).split(/\r\n|\r|\n/));
+    }
+    if (_docs.has(path)) doc = _docs.get(path);   // opened meanwhile
+    else _docs.set(path, doc);
+    _status('');
+  }
+  _show(Math.min(gi, Math.max(0, _groups.length - 1)), path);
+  return doc;
+}
+
+async function _save(doc) {
+  if (!doc || doc.kind !== 'text') return false;
+  const st = _textState(doc);
+  if (!st) return false;
+  const text = st.doc.toString();
+  _status(`Saving ${_base(doc.path)}…`);
+  try {
+    const got = await _api('/api/code/file', { method: 'POST', body: { project: _project, path: doc.path, text, base: doc.gone ? null : doc.sha } });
+    doc.sha = got.sha256;
+    doc.saved = st.doc;
+    doc.gone = false;
+    doc.stale = false;
+    _status(`Saved ${_base(doc.path)}`, 'ok');
+    _paintDirty(doc);
+    _refreshPreviews(doc.path);
+    for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
+    return true;
+  } catch (e) {
+    if (e.status === 409 && e.detail && typeof e.detail === 'object') return _conflict(doc, e.detail);
+    _status(e.message, 'error');
+    return false;
+  }
+}
+
+async function _saveAll() {
+  let ok = true;
+  for (const d of [..._docs.values()]) if (_dirty(d)) ok = (await _save(d)) && ok;
+  return ok;
+}
+
+/** Replace a file's text in every group, as one change each, marked saved. */
+function _replaceText(doc, text, sha) {
+  for (let i = 0; i < _groups.length; i += 1) {
+    const e = doc.ed[i];
+    if (!e) continue;
+    const g = _groups[i];
+    const live = g.active === doc.path && g.view;
+    const st = live ? g.view.state : e.state;
+    const spec = { changes: { from: 0, to: st.doc.length, insert: text }, annotations: _sync.of(true) };
+    if (live) g.view.dispatch(spec);
+    else e.state = st.update(spec).state;
+  }
+  const st = _textState(doc);
+  if (st) doc.saved = st.doc;
+  else { doc.initial = text; doc.saved = _cm.state.Text.of(text.split(/\r\n|\r|\n/)); }
+  doc.sha = sha;
+  doc.stale = false;
+  doc.gone = false;
+  _paintDirty(doc);
+  _refreshPreviews(doc.path);
+}
+
+/** The server refused a save because the file changed under it. */
+async function _conflict(doc, detail) {
+  doc.stale = true;
+  _status(`${_base(doc.path)} changed in your workstation since you opened it.`, 'warn');
+  const got = await _dialog({
+    title: `${_base(doc.path)} changed`,
+    text: detail.gone
+      ? 'It was deleted or moved in your workstation after you opened it. Saving puts your version back.'
+      : String(detail.message || 'It changed in your workstation after you opened it.'),
+    buttons: [
+      ...(detail.gone ? [] : [{ id: 'compare', label: 'Compare', primary: true }]),
+      { id: 'mine', label: detail.gone ? 'Save mine' : 'Keep mine', primary: !!detail.gone },
+      ...(detail.gone ? [] : [{ id: 'theirs', label: 'Take theirs' }]),
+      { id: 'cancel', label: 'Not now' },
+    ],
+  });
+  if (!got || got.button === 'cancel') return false;
+  if (got.button === 'mine') {
+    doc.sha = detail.sha256 || doc.sha;
+    if (detail.gone) doc.gone = true;
+    return _save(doc);
+  }
+  let theirs;
+  try {
+    theirs = await _fetchFile(doc.path);
+  } catch (e) {
+    _status(e.message, 'error');
+    return false;
+  }
+  if (theirs.binary || theirs.too_large) {
+    _status('The file in your workstation is no longer text the editor can show.', 'error');
+    return false;
+  }
+  if (got.button === 'theirs') {
+    _replaceText(doc, theirs.text, theirs.sha256);
+    _status(`Took the workstation's ${_base(doc.path)}`, 'ok');
+    return true;
+  }
+  return _compare(doc, theirs);
+}
+
+/** Theirs on the left, yours on the right; pull changes across, then save. */
+async function _compare(doc, theirs) {
+  const mine = _textState(doc).doc.toString();
+  const host = _el('div', 'cde-merge');
+  const lang = (doc.langOverride || E.languageFor(_cm, doc.path)).extension;
+  const common = [E.pantheonTheme(_cm), lang, _cm.view.lineNumbers(), _cm.view.EditorView.lineWrapping];
+  const asked = _dialog({
+    title: `Compare ${_base(doc.path)}`,
+    text: 'Left: the file in your workstation now. Right: yours. The arrows copy a change from the left into yours.',
+    node: host,
+    wide: true,
+    buttons: [{ id: 'save', label: 'Save the right side', primary: true }, { id: 'theirs', label: 'Take the left side' }, { id: 'cancel', label: 'Not now' }],
+  });
+  const mv = new _cm.merge.MergeView({
+    a: { doc: theirs.text, extensions: [...common, _cm.state.EditorState.readOnly.of(true), _cm.view.EditorView.editable.of(false)] },
+    b: { doc: mine, extensions: [...common, _cm.commands.history(), _cm.view.keymap.of([..._cm.commands.defaultKeymap, ..._cm.commands.historyKeymap])] },
+    parent: host,
+    revertControls: 'a-to-b',
+    highlightChanges: true,
+    gutter: true,
+    collapseUnchanged: { margin: 3, minSize: 6 },
+  });
+  const got = await asked;
+  const merged = mv.b.state.doc.toString();
+  mv.destroy();
+  if (!got || got.button === 'cancel') return false;
+  if (got.button === 'theirs') {
+    _replaceText(doc, theirs.text, theirs.sha256);
+    return true;
+  }
+  // The right side becomes the editor's text, then saves over theirs.
+  _replaceText(doc, merged, theirs.sha256);
+  doc.saved = _cm.state.Text.of(theirs.text.split(/\r\n|\r|\n/));
+  _paintDirty(doc);
+  return _save(doc);
+}
+
+/* ───────────── the file tree ───────────── */
+
+async function _loadDir(dir) {
+  const got = await _api(`/api/code/tree?project=${_q(_project)}&path=${_q(dir)}`);
+  const prev = _tree.get(dir);
+  _tree.set(dir, { entries: got.entries || [], truncated: !!got.truncated, open: prev ? prev.open : dir === '' });
+  return got;
+}
+
+async function _refreshTree() {
+  if (!_project) return;
+  const dirs = [..._tree.keys()].filter((d) => d === '' || _tree.get(d).open);
+  for (const k of [..._tree.keys()]) if (!dirs.includes(k)) _tree.delete(k);
+  await Promise.all(dirs.map((d) => _loadDir(d).catch(() => { _tree.delete(d); })));
+  _renderTree();
+}
+
+function _renderTree() {
+  if (!_win) return;
+  const ul = _win.tree;
+  const focused = document.activeElement && ul.contains(document.activeElement) ? document.activeElement.dataset.path : null;
+  ul.textContent = '';
+  const root = _tree.get('');
+  if (!_project) {
+    const li = _el('li', 'cde-tree-empty');
+    li.appendChild(_btn('Open project', () => _pickProject(), 'cde-btn-primary'));
+    ul.appendChild(li);
+    return;
+  }
+  if (!root) return;
+  const add = (dir, depth, parent) => {
+    const node = _tree.get(dir);
+    if (!node) return;
+    for (const e of node.entries) {
+      const path = dir ? `${dir}/${e.name}` : e.name;
+      const li = _el('li', 'cde-tree-item');
+      li.setAttribute('role', 'treeitem');
+      const row = _el('button', 'cde-row');
+      row.type = 'button';
+      row.dataset.path = path;
+      row.dataset.type = e.type;
+      row.style.paddingLeft = `${6 + depth * 14}px`;
+      row.tabIndex = path === _sel || (!_sel && parent === ul && !ul.querySelector('.cde-row')) ? 0 : -1;
+      row.classList.toggle('is-sel', path === _sel);
+      const open = e.type === 'dir' && _tree.get(path)?.open;
+      if (e.type === 'dir') {
+        li.setAttribute('aria-expanded', String(!!open));
+        const chev = _svg('chev', 12);
+        chev.classList.add('cde-chev');
+        if (open) chev.classList.add('is-open');
+        row.appendChild(chev);
+        row.appendChild(_svg('folder', 15));
+      } else {
+        row.appendChild(_el('span', 'cde-chev-pad'));
+        row.appendChild(_svg('file', 15));
+        const d = _docs.get(path);
+        if (d && _dirty(d)) row.classList.add('is-dirty');
+      }
+      row.appendChild(_el('span', 'cde-row-name', e.name));
+      row.title = path;
+      row.addEventListener('click', () => _activate(path, e.type));
+      li.appendChild(row);
+      parent.appendChild(li);
+      if (open) {
+        const sub = _el('ul', 'cde-tree-sub');
+        sub.setAttribute('role', 'group');
+        li.appendChild(sub);
+        add(path, depth + 1, sub);
+      }
+    }
+    if (node.truncated) parent.appendChild(_el('li', 'cde-tree-more', 'More files than the tree lists. Quick open (Ctrl+P) finds them all.'));
+  };
+  add('', 0, ul);
+  if (!ul.querySelector('.cde-row[tabindex="0"]')) ul.querySelector('.cde-row')?.setAttribute('tabindex', '0');
+  if (focused) ul.querySelector(`.cde-row[data-path="${CSS.escape(focused)}"]`)?.focus();
+  if (!root.entries.length) ul.appendChild(_el('li', 'cde-tree-more', 'This folder is empty. Make a file with the + above.'));
+}
+
+async function _activate(path, type) {
+  _sel = path;
+  if (type === 'dir') {
+    const node = _tree.get(path);
+    if (node && node.open) {
+      node.open = false;
+    } else {
+      try {
+        await _loadDir(path);
+        _tree.get(path).open = true;
+      } catch (e) {
+        _status(e.message, 'error');
+      }
+    }
+    _renderTree();
+    return;
+  }
+  _renderTree();
+  await _open(path);
+  if (_phone()) _toggleSide(false);
+}
+
+function _treeKey(e) {
+  const rows = [..._win.tree.querySelectorAll('.cde-row')];
+  const at = rows.indexOf(document.activeElement);
+  if (at < 0) return;
+  const row = rows[at];
+  const go = (i) => { const r = rows[Math.max(0, Math.min(rows.length - 1, i))]; if (r) { rows.forEach((x) => { x.tabIndex = -1; }); r.tabIndex = 0; r.focus(); } };
+  const { path, type } = row.dataset;
+  if (e.key === 'ArrowDown') { e.preventDefault(); go(at + 1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); go(at - 1); }
+  else if (e.key === 'Home') { e.preventDefault(); go(0); }
+  else if (e.key === 'End') { e.preventDefault(); go(rows.length - 1); }
+  else if (e.key === 'ArrowRight' && type === 'dir' && !_tree.get(path)?.open) { e.preventDefault(); _activate(path, 'dir'); }
+  else if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    if (type === 'dir' && _tree.get(path)?.open) _activate(path, 'dir');
+    else { const up = _dir(path); const r = rows.find((x) => x.dataset.path === up); if (r) r.focus(); }
+  } else if (e.key === 'F2') { e.preventDefault(); _rename(path); }
+  else if (e.key === 'Delete') { e.preventDefault(); _delete(path, type); }
+  else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+    e.preventDefault();
+    const r = row.getBoundingClientRect();
+    _rowMenu(path, type, r.left + 24, r.bottom);
+  }
+}
+
+function _rowMenu(path, type, x, y) {
+  const items = [
+    ...(type === 'file' ? [['Open', () => _open(path)], ['Open to the side', () => { _ensureGroups(2); _open(path, 1); }]] : []),
+    ['New file here', () => _newEntry('new_file', type === 'dir' ? path : _dir(path))],
+    ['New folder here', () => _newEntry('new_folder', type === 'dir' ? path : _dir(path))],
+    ['Rename…', () => _rename(path)],
+    ['Delete…', () => _delete(path, type)],
+    ['Copy path', () => { uiModule.copyToClipboard(`${_project}/${path}`); }],
+  ];
+  _menu(items, x, y);
+}
+
+function _menu(items, x, y) {
+  _closeLayer();
+  const layer = _win.layer;
+  layer.hidden = false;
+  layer.classList.add('cde-layer-menu');
+  const m = _el('div', 'cde-menu');
+  m.setAttribute('role', 'menu');
+  for (const [label, run] of items) {
+    const b = _el('button', 'cde-menu-item', label);
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.addEventListener('click', () => { _closeLayer(); run(); });
+    m.appendChild(b);
+  }
+  const box = _win.content.getBoundingClientRect();
+  m.style.left = `${Math.max(4, Math.min(x - box.left, box.width - 200))}px`;
+  m.style.top = `${Math.max(4, Math.min(y - box.top, box.height - 40 * items.length))}px`;
+  layer.appendChild(m);
+  layer.onpointerdown = (e) => { if (!m.contains(e.target)) _closeLayer(); };
+  m.addEventListener('keydown', (e) => {
+    const bs = [...m.querySelectorAll('button')];
+    const i = bs.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); bs[(i + 1) % bs.length].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); bs[(i - 1 + bs.length) % bs.length].focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); _closeLayer(); }
+  });
+  m.querySelector('button')?.focus();
+}
+
+async function _entry(body) {
+  return _api('/api/code/entry', { method: 'POST', body: { project: _project, ...body } });
+}
+
+async function _newEntry(action, inDir) {
+  if (!_project) return _pickProject();
+  const dir = inDir !== undefined ? inDir : (_tree.has(_sel) ? _sel : _dir(_sel));
+  const got = await _dialog({
+    title: action === 'new_file' ? 'New file' : 'New folder',
+    fields: [{ name: 'name', label: dir ? `In ${dir}/` : 'In the project folder', value: '', placeholder: action === 'new_file' ? 'name.py, or src/name.py' : 'folder, or a/b/c' }],
+    buttons: [{ id: 'ok', label: 'Make it', primary: true }, { id: 'cancel', label: 'Cancel' }],
+  });
+  const name = got && got.button === 'ok' ? String(got.values.name || '').trim().replace(/^\/+/, '') : '';
+  if (!name) return null;
+  const path = dir ? `${dir}/${name}` : name;
+  try {
+    await _entry({ action, path });
+  } catch (e) {
+    _status(e.message, 'error');
+    return null;
+  }
+  _files = null;
+  for (let d = _dir(path); ; d = _dir(d)) {
+    if (!_tree.has(d)) { try { await _loadDir(d); } catch (_) { break; } }
+    _tree.get(d).open = true;
+    if (!d) break;
+  }
+  await _loadDir(_dir(path)).catch(() => {});
+  _sel = path;
+  _renderTree();
+  if (action === 'new_file') await _open(path);
+  return path;
+}
+
+async function _rename(path) {
+  const got = await _dialog({
+    title: `Rename ${_base(path)}`,
+    fields: [{ name: 'to', label: 'New path, from the project folder', value: path }],
+    buttons: [{ id: 'ok', label: 'Rename', primary: true }, { id: 'cancel', label: 'Cancel' }],
+  });
+  const to = got && got.button === 'ok' ? String(got.values.to || '').trim().replace(/^\/+/, '') : '';
+  if (!to || to === path) return;
+  try {
+    await _entry({ action: 'rename', path, to });
+  } catch (e) {
+    _status(e.message, 'error');
+    return;
+  }
+  _files = null;
+  // Open files under the old name follow it.
+  for (const [p, doc] of [..._docs]) {
+    if (doc.preview) continue;
+    if (p !== path && !p.startsWith(`${path}/`)) continue;
+    const np = to + p.slice(path.length);
+    _docs.delete(p);
+    doc.path = np;
+    _docs.set(np, doc);
+    for (const g of _groups) {
+      g.paths = g.paths.map((x) => (x === p ? np : x));
+      if (g.active === p) g.active = np;
+    }
+  }
+  for (const k of [..._tree.keys()]) if (k === path || k.startsWith(`${path}/`)) _tree.delete(k);
+  _sel = to;
+  await Promise.all([_loadDir(_dir(path)).catch(() => {}), _loadDir(_dir(to)).catch(() => {})]);
+  _renderTree();
+  for (const g of _groups) _renderTabs(g);
+  _syncTitle();
+  _status(`Renamed to ${to}`, 'ok');
+}
+
+async function _delete(path, type) {
+  const open = [..._docs.keys()].filter((p) => p === path || p.startsWith(`${path}/`));
+  const got = await _dialog({
+    title: `Delete ${_base(path)}?`,
+    text: type === 'dir'
+      ? `The folder ${path} and everything in it is deleted from your workstation. There is no undo.`
+      : `${path} is deleted from your workstation. There is no undo.`,
+    buttons: [{ id: 'del', label: 'Delete', danger: true }, { id: 'cancel', label: 'Cancel', primary: true }],
+  });
+  if (!got || got.button !== 'del') return;
+  try {
+    await _entry({ action: 'delete', path });
+  } catch (e) {
+    _status(e.message, 'error');
+    return;
+  }
+  _files = null;
+  for (const p of open) {
+    for (const g of _groups) {
+      const i = g.paths.indexOf(p);
+      if (i < 0) continue;
+      g.paths.splice(i, 1);
+      if (g.active === p) { g.active = ''; if (g.paths.length) _show(_groups.indexOf(g), g.paths[Math.max(0, i - 1)]); }
+      _renderTabs(g);
+    }
+    _dropDoc(p);
+  }
+  for (const k of [..._tree.keys()]) if (k === path || k.startsWith(`${path}/`)) _tree.delete(k);
+  await _loadDir(_dir(path)).catch(() => {});
+  _sel = '';
+  _renderTree();
+  _syncTitle();
+  _status(`Deleted ${path}`, 'ok');
+}
+
+/* ───────────── watching the workstation ───────────── */
+
+async function _watchLoop(gen) {
+  let since = null;
+  let quiet = 0;
+  while (gen === _gen && _project) {
+    let got;
+    try {
+      got = await _api('/api/code/watch', { method: 'POST', body: { project: _project, since, wait_ms: WATCH_WAIT_MS } });
+    } catch (_) {
+      if (gen !== _gen) return;
+      quiet = Math.min(30000, quiet ? quiet * 2 : 2000);
+      await new Promise((r) => setTimeout(r, quiet));
+      continue;
+    }
+    quiet = 0;
+    if (gen !== _gen) return;
+    if (!got || got.available === false) return;   // no inotify: the tree is read when shown
+    if (since !== null && (got.overflow || (got.events || []).length)) await _changedOutside(got.events || [], !!got.overflow);
+    since = got.next;
+  }
+}
+
+async function _changedOutside(events, overflow) {
+  const dirs = new Set();
+  const paths = new Set();
+  for (const ev of events) {
+    const p = String(ev.path || '');
+    if (!p) continue;
+    paths.add(p);
+    dirs.add(_dir(p));
+    if (ev.kind !== 'modified') _files = null;
+    if (ev.kind === 'deleted') for (const k of [..._tree.keys()]) if (k === p || k.startsWith(`${p}/`)) _tree.delete(k);
+  }
+  if (overflow) { _files = null; await _refreshTree(); }
+  else {
+    const loaded = [...dirs].filter((d) => _tree.has(d));
+    await Promise.all(loaded.map((d) => _loadDir(d).catch(() => { _tree.delete(d); })));
+    if (loaded.length) _renderTree();
+  }
+  for (const doc of [..._docs.values()]) {
+    if (doc.preview || (!overflow && !paths.has(doc.path))) continue;
+    await _recheck(doc);
+  }
+}
+
+/** A file open here changed in the workstation: reload it, or say so. */
+async function _recheck(doc) {
+  let got;
+  try {
+    got = await _fetchFile(doc.path);
+  } catch (e) {
+    if (e.status === 404 || e.status === 400) {
+      doc.gone = true;
+      for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
+      _status(`${_base(doc.path)} was deleted or moved in your workstation. Saving puts it back.`, 'warn');
+    }
+    return;
+  }
+  doc.gone = false;
+  if (doc.kind !== 'text' || got.binary || got.too_large || got.sha256 === doc.sha) return;
+  if (!_dirty(doc)) {
+    _replaceText(doc, got.text, got.sha256);
+    _status(`${_base(doc.path)} changed in your workstation and was reloaded`);
+  } else {
+    doc.stale = true;
+    _status(`${_base(doc.path)} changed in your workstation. Saving will ask what to keep.`, 'warn');
+  }
+}
+
+/* ───────────── find in files ───────────── */
+
+function _renderSearch() {
+  const box = _win.search;
+  if (box.dataset.built) { _renderResults(); return; }
+  box.dataset.built = '1';
+  const form = _el('form', 'cde-search-form');
+  const q = _el('input', 'cde-input');
+  q.type = 'search';
+  q.placeholder = 'Find in files';
+  q.setAttribute('aria-label', 'Find in files');
+  q.value = _searchState.query;
+  const row = _el('div', 'cde-search-opts');
+  const mk = (label, key) => {
+    const l = _el('label', 'cde-check');
+    const c = _el('input');
+    c.type = 'checkbox';
+    c.checked = !!_searchState[key];
+    c.addEventListener('change', () => { _searchState[key] = c.checked; });
+    l.appendChild(c);
+    l.appendChild(_el('span', '', label));
+    return l;
+  };
+  row.appendChild(mk('Match case', 'sensitive'));
+  row.appendChild(mk('Regular expression', 'regex'));
+  const globs = _el('input', 'cde-input');
+  globs.type = 'text';
+  globs.placeholder = 'Files to include, e.g. *.py, !tests/**';
+  globs.setAttribute('aria-label', 'Files to include');
+  globs.value = _searchState.globs;
+  const rep = _el('input', 'cde-input');
+  rep.type = 'text';
+  rep.placeholder = 'Replace with';
+  rep.setAttribute('aria-label', 'Replace with');
+  rep.value = _searchState.replace;
+  const acts = _el('div', 'cde-search-acts');
+  const go = _el('button', 'cde-btn cde-btn-primary', 'Find');
+  go.type = 'submit';
+  acts.appendChild(go);
+  acts.appendChild(_btn('Replace all', () => { _searchState.replace = rep.value; _replaceInFiles(); }));
+  form.appendChild(q);
+  form.appendChild(row);
+  form.appendChild(globs);
+  form.appendChild(rep);
+  form.appendChild(acts);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    _searchState.query = q.value;
+    _searchState.globs = globs.value;
+    _searchState.replace = rep.value;
+    _findInFiles();
+  });
+  const results = _el('div', 'cde-results');
+  results.setAttribute('aria-live', 'polite');
+  box.appendChild(form);
+  box.appendChild(results);
+  _renderResults();
+}
+
+function _globs() {
+  return _searchState.globs.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 50);
+}
+
+async function _findInFiles() {
+  if (!_project || !_searchState.query) return;
+  const box = _win.search.querySelector('.cde-results');
+  box.textContent = 'Searching…';
+  try {
+    _searchState.results = await _api('/api/code/search', {
+      method: 'POST',
+      body: { project: _project, action: 'text', query: _searchState.query, regex: _searchState.regex,
+        case: _searchState.sensitive ? 'sensitive' : 'smart', globs: _globs() },
+    });
+  } catch (e) {
+    _searchState.results = null;
+    box.textContent = e.message;
+    return;
+  }
+  _renderResults();
+}
+
+function _renderResults() {
+  const box = _win.search.querySelector('.cde-results');
+  if (!box) return;
+  box.textContent = '';
+  const r = _searchState.results;
+  if (!r) return;
+  const by = new Map();
+  for (const m of r.matches || []) {
+    if (!by.has(m.path)) by.set(m.path, []);
+    by.get(m.path).push(m);
+  }
+  const n = (r.matches || []).length;
+  let head = n ? `${n.toLocaleString()} ${n === 1 ? 'result' : 'results'} in ${by.size} ${by.size === 1 ? 'file' : 'files'}` : 'No results.';
+  if (r.truncated) head += ' (the first ones; narrow the search for the rest)';
+  box.appendChild(_el('p', 'cde-results-h', head));
+  if (r.engine === 'walk') box.appendChild(_el('p', 'cde-results-note', 'Searched without the project’s ignore rules: ripgrep and git were not found in the workstation.'));
+  const re = E.searchPattern(_searchState.query, { regex: _searchState.regex, caseMode: _searchState.sensitive ? 'sensitive' : 'smart' });
+  for (const [path, list] of by) {
+    const det = _el('details', 'cde-hit-file');
+    det.open = true;
+    const sum = _el('summary', 'cde-hit-path');
+    sum.appendChild(_el('span', 'cde-hit-name', _base(path)));
+    sum.appendChild(_el('span', 'cde-hit-dir', _dir(path)));
+    sum.appendChild(_el('span', 'cde-hit-n', String(list.length)));
+    det.appendChild(sum);
+    for (const m of list) {
+      const b = _el('button', 'cde-hit');
+      b.type = 'button';
+      b.appendChild(_el('span', 'cde-hit-line', String(m.line)));
+      const t = _el('span', 'cde-hit-text');
+      const text = String(m.text || '');
+      let len = 0;
+      if (re) { re.lastIndex = 0; const hit = re.exec(text.slice(Math.max(0, m.col - 1))); if (hit && hit.index === 0) len = hit[0].length; }
+      const at = Math.max(0, m.col - 1);
+      t.appendChild(document.createTextNode(text.slice(Math.max(0, at - 40), at)));
+      t.appendChild(_el('mark', '', text.slice(at, at + Math.max(len, 1))));
+      t.appendChild(document.createTextNode(text.slice(at + Math.max(len, 1))));
+      b.appendChild(t);
+      b.addEventListener('click', async () => {
+        const doc = await _open(path);
+        if (!doc || doc.kind !== 'text') return;
+        const g = _groups[_focus];
+        if (!g || !g.view) return;
+        const marked = E.markRanges(_cm, g.view, { id: 'search', ranges: [{ line: m.line, col: m.col, endLine: m.line, endCol: m.col + Math.max(len, 1) }] });
+        if (marked) g.view.dispatch({ selection: { anchor: marked[0].from, head: marked[0].to } });
+        g.view.focus();
+      });
+      det.appendChild(b);
+    }
+    box.appendChild(det);
+  }
+}
+
+async function _replaceInFiles() {
+  const r = _searchState.results;
+  if (!_project || !_searchState.query || !r || !(r.matches || []).length) {
+    _status('Find first, then replace what it found.', 'warn');
+    return;
+  }
+  const paths = [...new Set(r.matches.map((m) => m.path))];
+  const got = await _dialog({
+    title: 'Replace in files?',
+    text: `Every “${_searchState.query}” in ${paths.length} ${paths.length === 1 ? 'file' : 'files'} becomes “${_searchState.replace}”. Files open here change in the editor and wait for you to save; the rest are saved now.`,
+    buttons: [{ id: 'go', label: 'Replace all', primary: true }, { id: 'cancel', label: 'Cancel' }],
+  });
+  if (!got || got.button !== 'go') return;
+  const opts = { regex: _searchState.regex, caseMode: _searchState.sensitive ? 'sensitive' : 'smart' };
+  let count = 0;
+  let saved = 0;
+  let held = 0;
+  const failed = [];
+  for (const path of paths) {
+    const doc = _docs.get(path);
+    if (doc && doc.kind === 'text') {
+      const st = _textState(doc);
+      const out = E.replaceAllIn(st.doc.toString(), _searchState.query, _searchState.replace, opts);
+      if (!out.count) continue;
+      const gi = _groups.findIndex((g) => g.active === path && g.view);
+      const spec = { changes: { from: 0, to: st.doc.length, insert: out.text } };
+      if (gi >= 0) _groups[gi].view.dispatch(spec);
+      else {
+        const i = doc.ed.findIndex((x) => x);
+        const tr = doc.ed[i].state.update(spec);
+        doc.ed[i].state = tr.state;
+        _changed(doc, i, { transactions: [tr], changes: tr.changes });
+      }
+      count += out.count;
+      held += 1;
+      continue;
+    }
+    try {
+      const f = await _fetchFile(path);
+      if (f.binary || f.too_large) continue;
+      const out = E.replaceAllIn(f.text, _searchState.query, _searchState.replace, opts);
+      if (!out.count) continue;
+      await _api('/api/code/file', { method: 'POST', body: { project: _project, path, text: out.text, base: f.sha256 } });
+      count += out.count;
+      saved += 1;
+    } catch (e) {
+      failed.push(path);
+    }
+  }
+  let msg = `Replaced ${count.toLocaleString()} in ${saved + held} ${saved + held === 1 ? 'file' : 'files'}`;
+  if (held) msg += `; ${held} open ${held === 1 ? 'file waits' : 'files wait'} for you to save`;
+  if (failed.length) msg += `; ${failed.length} could not be changed (${failed.slice(0, 3).join(', ')})`;
+  _status(msg, failed.length ? 'warn' : 'ok');
+  _findInFiles();
+}
+
+/* ───────────── palette: quick open, commands, go to line ───────────── */
+
+async function _fileList() {
+  if (_files) return _files;
+  const got = await _api('/api/code/search', { method: 'POST', body: { project: _project, action: 'files', max_results: 50000 } });
+  _files = got.files || [];
+  return _files;
+}
+
+function _commands() {
+  const g = () => _groups[_focus];
+  const v = () => g() && g().view && _docs.get(g().active)?.kind === 'text' ? g().view : null;
+  const run = (fn) => () => { const view = v(); if (view) { fn(view); view.focus(); } };
+  const flip = (key) => async () => { await _saveSettings({ ..._settings, [key]: !_settings[key] }); };
+  return [
+    ['Open file…', 'Ctrl+P', () => _quickOpen()],
+    ['Find in files', 'Ctrl+Shift+F', () => _sidePane('search')],
+    ['Go to line…', 'Ctrl+G', () => _goToLine()],
+    ['Save', 'Ctrl+S', () => { const d = _docs.get(g()?.active); if (d) _save(d); }],
+    ['Save all', 'Ctrl+Alt+S', () => _saveAll()],
+    ['Close editor', 'Ctrl+Alt+W', () => { if (g()?.active) _closeTab(_focus, g().active); }],
+    ['Split the editor / join', 'Ctrl+\\', () => _split()],
+    ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
+    ['Open project…', '', () => _pickProject()],
+    ['Editor settings…', 'Ctrl+,', () => _openSettings()],
+    ['Change language mode…', '', () => _pickLanguage()],
+    ['Toggle word wrap', 'Alt+Z', flip('word_wrap')],
+    ['Toggle minimap', '', flip('minimap')],
+    ['Toggle sticky scroll', '', flip('sticky_scroll')],
+    ['Markdown preview', '', () => { if (_ext(g()?.active || '') === 'md') _preview(g().active); }],
+    ['Find in file', 'Ctrl+F', run((view) => _cm.search.openSearchPanel(view))],
+    ['Toggle comment', 'Ctrl+/', run((view) => _cm.commands.toggleComment(view))],
+    ['Fold all', 'Ctrl+Alt+[', run((view) => _cm.language.foldAll(view))],
+    ['Unfold all', 'Ctrl+Alt+]', run((view) => _cm.language.unfoldAll(view))],
+    ['Format: indent selection', '', run((view) => _cm.commands.indentSelection(view))],
+    ['Reload from the workstation', '', async () => { const d = _docs.get(g()?.active); if (d) { d.sha = ''; await _recheck(d); } }],
+    ['New file…', '', () => _newEntry('new_file')],
+    ['New folder…', '', () => _newEntry('new_folder')],
+    ['Clear the marks Apollo made', '', () => clearMarks(null)],
+  ].map(([label, keys, fn]) => ({ label, detail: keys, run: fn }));
+}
+
+async function _quickOpen() { return _palette(''); }
+async function _goToLine() { return _palette(':'); }
+
+/** The palette: a name opens a file, ">" runs a command, ":" goes to a line. */
+async function _palette(prefix, source = null, placeholder = '') {
+  if (!_win) return;
+  _closeLayer();
+  const layer = _win.layer;
+  layer.hidden = false;
+  const box = _el('div', 'cde-palette');
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', 'Command palette');
+  const input = _el('input', 'cde-input cde-palette-in');
+  input.type = 'text';
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-expanded', 'true');
+  input.setAttribute('aria-controls', 'cde-palette-list');
+  input.value = prefix;
+  input.placeholder = placeholder || 'Type a file name, > for commands, : for a line';
+  const list = _el('ul', 'cde-palette-list');
+  list.id = 'cde-palette-list';
+  list.setAttribute('role', 'listbox');
+  box.appendChild(input);
+  box.appendChild(list);
+  layer.appendChild(box);
+  layer.onpointerdown = (e) => { if (!box.contains(e.target)) _closeLayer(); };
+  let items = [];
+  let at = 0;
+  let files = null;
+  const paint = () => {
+    list.textContent = '';
+    items.forEach((it, i) => {
+      const li = _el('li', `cde-palette-item${i === at ? ' is-on' : ''}`);
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(i === at));
+      li.id = `cde-pi-${i}`;
+      li.appendChild(_el('span', 'cde-pi-label', it.label));
+      if (it.detail) li.appendChild(_el('span', 'cde-pi-detail', it.detail));
+      li.addEventListener('pointerdown', (e) => { e.preventDefault(); at = i; choose(); });
+      list.appendChild(li);
+    });
+    if (items[at]) input.setAttribute('aria-activedescendant', `cde-pi-${at}`);
+    list.querySelector('.is-on')?.scrollIntoView({ block: 'nearest' });
+  };
+  const refill = async () => {
+    const v = input.value;
+    at = 0;
+    if (source) {
+      items = source(v.trim());
+      if (!items.length) items = [{ label: 'Nothing matches', detail: '', run: () => {} }];
+    } else if (v.startsWith('>')) {
+      const q = v.slice(1).trim().toLowerCase();
+      items = _commands().filter((c) => !q || c.label.toLowerCase().includes(q) || E.fuzzyScore(q, c.label) >= 0)
+        .sort((a, b) => (E.fuzzyScore(q, b.label) - E.fuzzyScore(q, a.label)));
+    } else if (v.startsWith(':')) {
+      const view = _groups[_focus]?.view;
+      const n = parseInt(v.slice(1), 10);
+      items = view && Number.isFinite(n) ? [{ label: `Go to line ${n}`, detail: `of ${view.state.doc.lines}`, run: () => {
+        const line = view.state.doc.line(Math.min(Math.max(1, n), view.state.doc.lines));
+        view.dispatch({ selection: { anchor: line.from }, effects: _cm.view.EditorView.scrollIntoView(line.from, { y: 'center' }) });
+        view.focus();
+      } }] : [{ label: 'Type a line number', detail: '', run: () => {} }];
+    } else {
+      if (!_project) { items = [{ label: 'Open a project first', detail: '', run: () => _pickProject() }]; paint(); return; }
+      if (!files) {
+        items = [{ label: 'Listing the project…', detail: '', run: () => {} }];
+        paint();
+        try { files = await _fileList(); } catch (e) { items = [{ label: e.message, detail: '', run: () => {} }]; paint(); return; }
+        if (input.value !== v) return;
+      }
+      items = E.fuzzyRank(v, files, 60).map((p) => ({ label: _base(p), detail: _dir(p), run: () => _open(p) }));
+      if (!items.length) items = [{ label: 'No file by that name', detail: '', run: () => {} }];
+    }
+    paint();
+  };
+  const choose = () => { const it = items[at]; _closeLayer(); if (it) it.run(); };
+  input.addEventListener('input', refill);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(items.length - 1, at + 1); paint(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1); paint(); }
+    else if (e.key === 'Enter') { e.preventDefault(); choose(); }
+    else if (e.key === 'Escape') { e.preventDefault(); _closeLayer(); }
+  });
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  refill();
+}
+
+function _pickLanguage() {
+  const g = _groups[_focus];
+  const doc = g && _docs.get(g.active);
+  if (!doc || doc.kind !== 'text') return;
+  const names = ['Plain text', ...E.languageNames()];
+  _palette('', (q) => names
+    .filter((n) => !q || n.toLowerCase().includes(q.toLowerCase()))
+    .map((n) => ({ label: n, detail: '', run: () => _setLanguage(doc, n) })), 'Language for this file');
+}
+
+function _setLanguage(doc, name) {
+  const probe = { Python: 'x.py', JavaScript: 'x.js', TypeScript: 'x.ts', 'TypeScript JSX': 'x.tsx', HTML: 'x.html', CSS: 'x.css', JSON: 'x.json',
+    Markdown: 'x.md', Rust: 'x.rs', 'C/C++': 'x.cpp', Java: 'x.java', Go: 'x.go', PHP: 'x.php', SQL: 'x.sql', XML: 'x.xml', YAML: 'x.yaml',
+    Shell: 'x.sh', TOML: 'x.toml', Ruby: 'x.rb', Lua: 'x.lua', Swift: 'x.swift', Kotlin: 'x.kt', 'C#': 'x.cs', Scala: 'x.scala', Dart: 'x.dart',
+    PowerShell: 'x.ps1', Diff: 'x.diff', Properties: 'x.ini', Perl: 'x.pl', R: 'x.r', 'Protocol Buffers': 'x.proto', Groovy: 'x.groovy',
+    Dockerfile: 'Dockerfile', CMake: 'CMakeLists.txt', Nginx: 'nginx.conf' }[name];
+  doc.langOverride = probe ? E.languageFor(_cm, probe) : { name: 'Plain text', extension: [] };
+  for (let i = 0; i < _groups.length; i += 1) {
+    const e = doc.ed[i];
+    const g = _groups[i];
+    if (!e || !g.reuse) continue;
+    const eff = g.reuse.lang.reconfigure(doc.langOverride.extension);
+    if (g.active === doc.path && g.view) g.view.dispatch({ effects: eff });
+    else e.state = e.state.update({ effects: eff }).state;
+  }
+  _syncBar();
+}
+
+/* ───────────── dialogs ───────────── */
+
+function _closeLayer() {
+  if (!_win) return;
+  const layer = _win.layer;
+  if (layer._resolve) { const r = layer._resolve; layer._resolve = null; r(null); }
+  layer.textContent = '';
+  layer.hidden = true;
+  layer.className = 'cde-layer';
+  layer.onpointerdown = null;
+}
+
+/**
+ * A small dialog inside the window. Resolves `{button, values}` or null when
+ * dismissed. `buttons` are `{id, label, primary?, danger?}`; `fields` are
+ * `{name, label, value, placeholder}` text inputs; `node` is any element to
+ * show (the compare view).
+ */
+function _dialog({ title, text, fields = [], node = null, buttons, wide = false }) {
+  if (!_win) return Promise.resolve(null);
+  _closeLayer();
+  const layer = _win.layer;
+  layer.hidden = false;
+  layer.classList.add('cde-layer-dim');
+  const box = _el('div', `cde-dialog${wide ? ' cde-dialog-wide' : ''}`);
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  const h = _el('h5', 'cde-dialog-t', title);
+  h.id = 'cde-dialog-t';
+  box.setAttribute('aria-labelledby', h.id);
+  box.appendChild(h);
+  if (text) box.appendChild(_el('p', 'cde-dialog-s', text));
+  const inputs = {};
+  const form = _el('form', 'cde-dialog-f');
+  for (const f of fields) {
+    const l = _el('label', 'cde-field');
+    l.appendChild(_el('span', 'cde-field-l', f.label));
+    const i = _el('input', 'cde-input');
+    i.type = 'text';
+    i.value = f.value || '';
+    if (f.placeholder) i.placeholder = f.placeholder;
+    i.spellcheck = false;
+    i.autocomplete = 'off';
+    l.appendChild(i);
+    inputs[f.name] = i;
+    form.appendChild(l);
+  }
+  if (node) form.appendChild(node);
+  const acts = _el('div', 'cde-dialog-acts');
+  form.appendChild(acts);
+  box.appendChild(form);
+  layer.appendChild(box);
+  return new Promise((resolve) => {
+    layer._resolve = resolve;
+    const done = (button) => {
+      const values = {};
+      for (const [k, i] of Object.entries(inputs)) values[k] = i.value;
+      layer._resolve = null;
+      _closeLayer();
+      resolve({ button, values });
+    };
+    let first = null;
+    for (const b of buttons) {
+      const el = _el('button', `cde-btn${b.primary ? ' cde-btn-primary' : ''}${b.danger ? ' cde-btn-danger' : ''}`, b.label);
+      el.type = b.primary ? 'submit' : 'button';
+      el.dataset.id = b.id;
+      if (!b.primary) el.addEventListener('click', (e) => { e.preventDefault(); done(b.id); });
+      acts.appendChild(el);
+      if (b.primary && !first) first = el;
+    }
+    form.addEventListener('submit', (e) => { e.preventDefault(); done(first ? first.dataset.id : buttons[0].id); });
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closeLayer(); }
+      if (e.key === 'Tab') {
+        const f = [...box.querySelectorAll('button, input, [tabindex="0"]')].filter((x) => !x.disabled);
+        if (!f.length) return;
+        const i = f.indexOf(document.activeElement);
+        if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+      }
+    });
+    const focusFirst = Object.values(inputs)[0] || first || acts.querySelector('button');
+    focusFirst?.focus();
+    if (focusFirst && focusFirst.tagName === 'INPUT') {
+      const v = focusFirst.value;
+      const dot = v.lastIndexOf('.');
+      const slash = v.lastIndexOf('/');
+      focusFirst.setSelectionRange(slash + 1, dot > slash + 1 ? dot : v.length);
+    }
+  });
+}
+
+/* ───────────── settings ───────────── */
+
+const SETTING_FORM = [
+  ['keymap', 'Keys', [['default', 'Standard'], ['vim', 'Vim'], ['emacs', 'Emacs']]],
+  ['autosave', 'Save automatically', [['off', 'Off'], ['focus', 'When the editor loses focus'], ['delay', 'A second after typing stops']]],
+  ['whitespace', 'Show whitespace', [['none', 'No'], ['trailing', 'Trailing spaces'], ['all', 'All']]],
+  ['font_size', 'Font size', [9, 32]],
+  ['tab_size', 'Tab width', [1, 8]],
+  ['indent_with_tabs', 'Indent with tabs'],
+  ['word_wrap', 'Wrap long lines'],
+  ['line_numbers', 'Line numbers'],
+  ['fold_gutter', 'Folding arrows'],
+  ['minimap', 'Minimap'],
+  ['sticky_scroll', 'Sticky scroll (the enclosing lines stay on top)'],
+  ['highlight_active_line', 'Highlight the current line'],
+  ['bracket_matching', 'Match brackets'],
+  ['close_brackets', 'Close brackets and quotes as you type'],
+];
+
+async function _openSettings() {
+  if (!_win) return;
+  _closeLayer();
+  const layer = _win.layer;
+  layer.hidden = false;
+  layer.classList.add('cde-layer-dim');
+  const box = _el('div', 'cde-dialog cde-settings');
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', 'Editor settings');
+  box.appendChild(_el('h5', 'cde-dialog-t', 'Editor settings'));
+  box.appendChild(_el('p', 'cde-dialog-s', 'Yours alone, on every device you sign in on. Colours follow the app’s theme.'));
+  const form = _el('form', 'cde-dialog-f cde-settings-f');
+  const read = {};
+  for (const [key, label, spec] of SETTING_FORM) {
+    const l = _el('label', Array.isArray(spec) && typeof spec[0] !== 'number' ? 'cde-field' : (spec ? 'cde-field cde-field-row' : 'cde-check'));
+    if (!spec) {
+      const c = _el('input');
+      c.type = 'checkbox';
+      c.checked = !!_settings[key];
+      l.appendChild(c);
+      l.appendChild(_el('span', '', label));
+      read[key] = () => c.checked;
+    } else if (typeof spec[0] === 'number') {
+      l.appendChild(_el('span', 'cde-field-l', label));
+      const n = _el('input', 'cde-input cde-num');
+      n.type = 'number';
+      n.min = String(spec[0]);
+      n.max = String(spec[1]);
+      n.step = '1';
+      n.value = String(_settings[key]);
+      l.appendChild(n);
+      read[key] = () => Math.min(spec[1], Math.max(spec[0], Math.round(Number(n.value) || _settings[key])));
+    } else {
+      l.appendChild(_el('span', 'cde-field-l', label));
+      const s = _el('select', 'cde-input');
+      for (const [v, t] of spec) {
+        const o = _el('option', '', t);
+        o.value = v;
+        if (_settings[key] === v) o.selected = true;
+        s.appendChild(o);
+      }
+      l.appendChild(s);
+      read[key] = () => s.value;
+    }
+    form.appendChild(l);
+  }
+  const acts = _el('div', 'cde-dialog-acts');
+  const ok = _el('button', 'cde-btn cde-btn-primary', 'Save');
+  ok.type = 'submit';
+  acts.appendChild(ok);
+  acts.appendChild(_btn('Cancel', () => _closeLayer()));
+  form.appendChild(acts);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const next = { ..._settings };
+    for (const [k, f] of Object.entries(read)) next[k] = f();
+    _closeLayer();
+    await _saveSettings(next);
+  });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closeLayer(); } });
+  box.appendChild(form);
+  layer.appendChild(box);
+  form.querySelector('select, input')?.focus();
+}
+
+async function _saveSettings(next) {
+  try {
+    const got = await _api(PREF, { method: 'PUT', body: { value: next } });
+    _applySettings(got.value);
+  } catch (e) {
+    _status(e.message, 'error');
+  }
+}
+
+function _applySettings(value) {
+  _settings = { ...E.DEFAULTS, recent_projects: [], ...(value && typeof value === 'object' ? value : {}) };
+  _settingsGen += 1;
+  for (const g of _groups) {
+    if (!g.view || !g.reuse) continue;
+    const doc = _docs.get(g.active);
+    if (!doc || doc.kind !== 'text') continue;
+    g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings) });
+    if (doc.ed[_groups.indexOf(g)]) doc.ed[_groups.indexOf(g)].settingsGen = _settingsGen;
+  }
+  _syncBar();
+}
+
+async function _loadSettings() {
+  try {
+    const got = await _api(PREF);
+    _applySettings(got && got.value ? got.value : null);
+  } catch (_) {
+    _applySettings(null);
+  }
+}
+
+/** `:w` in Vim saves, as it does everywhere else. */
+let _vimReady = false;
+function _vimSave() {
+  if (_vimReady || !_cm.Vim) return;
+  _vimReady = true;
+  const find = (adapter) => {
+    const view = adapter && adapter.cm6;
+    const g = _groups.find((x) => x.view === view);
+    return g ? _docs.get(g.active) : null;
+  };
+  _cm.Vim.defineEx('write', 'w', (adapter) => { const d = find(adapter); if (d) _save(d); });
+  _cm.Vim.defineEx('wall', 'wa', () => { _saveAll(); });
+}
+
+/* ───────────── the project ───────────── */
+
+async function _pickProject() {
+  if (!_win) return;
+  let where = '';
+  let listing = null;
+  const recent = (_settings.recent_projects || []).filter((p) => p !== _project);
+  const body = _el('div', 'cde-picker');
+  const paint = async () => {
+    body.textContent = '';
+    if (recent.length && !where) {
+      body.appendChild(_el('p', 'cde-field-l', 'Recent'));
+      const ul = _el('ul', 'cde-picker-list');
+      for (const p of recent) {
+        const li = _el('li');
+        const b = _btn(_base(p), () => { _closeLayer(); _setProject(p); }, 'cde-picker-item');
+        b.title = p;
+        b.appendChild(_el('span', 'cde-pi-detail', p));
+        li.appendChild(b);
+        ul.appendChild(li);
+      }
+      body.appendChild(ul);
+    }
+    try {
+      listing = await _api(`/api/workspace/browse${where ? `?path=${_q(where)}` : ''}`);
+    } catch (e) {
+      body.appendChild(_el('p', 'cde-dialog-s', e.message));
+      return;
+    }
+    where = listing.path;
+    const head = _el('div', 'cde-picker-head');
+    if (listing.parent) head.appendChild(_btn('Up', () => { where = listing.parent; paint(); }));
+    head.appendChild(_el('span', 'cde-picker-path', listing.path));
+    body.appendChild(head);
+    if (listing.where !== 'workstation') {
+      body.appendChild(_el('p', 'cde-dialog-s', 'The Code window opens folders in your workstation. Turn your workstation on in Settings first.'));
+      return;
+    }
+    const ul = _el('ul', 'cde-picker-list');
+    for (const d of listing.dirs || []) {
+      const li = _el('li');
+      const b = _btn(d.name, () => { where = d.path; paint(); }, 'cde-picker-item');
+      b.prepend(_svg('folder', 15));
+      li.appendChild(b);
+      ul.appendChild(li);
+    }
+    if (!(listing.dirs || []).length) ul.appendChild(_el('li', 'cde-dialog-s', 'No folders in here.'));
+    body.appendChild(ul);
+    const open = _btn('Open this folder', () => { _closeLayer(); _setProject(listing.path); }, 'cde-btn-primary');
+    open.disabled = !listing.selectable;
+    if (!listing.selectable) open.title = 'This folder holds your sign-ins or settings; pick a folder inside it.';
+    body.appendChild(open);
+  };
+  const p = _dialog({
+    title: 'Open project',
+    text: 'A folder in your workstation home. New projects usually go in projects/.',
+    node: body,
+    buttons: [{ id: 'cancel', label: 'Cancel' }],
+  });
+  paint();
+  await p;
+}
+
+async function _setProject(path) {
+  if (!path || path === _project) return;
+  if (_anyDirty()) {
+    const got = await _dialog({
+      title: 'Save your changes first?',
+      text: 'Files in this project have changes that are not saved.',
+      buttons: [{ id: 'save', label: 'Save all', primary: true }, { id: 'drop', label: 'Don’t save', danger: true }, { id: 'cancel', label: 'Cancel' }],
+    });
+    if (!got || got.button === 'cancel') return;
+    if (got.button === 'save' && !(await _saveAll())) return;
+  }
+  const gen = ++_gen;
+  _reset();
+  _project = path;
+  _status(`Opening ${_base(path)}…`);
+  try {
+    await _loadDir('');
+  } catch (e) {
+    if (gen !== _gen) return;
+    _project = '';
+    _status(e.message, 'error');
+    _renderTree();
+    for (const g of _groups) _renderTabs(g);
+    _syncTitle();
+    return;
+  }
+  if (gen !== _gen) return;
+  _status('');
+  const recent = [path, ...(_settings.recent_projects || []).filter((p) => p !== path)].slice(0, 10);
+  if (JSON.stringify(recent) !== JSON.stringify(_settings.recent_projects || [])) _saveSettings({ ..._settings, recent_projects: recent });
+  _renderTree();
+  for (const g of _groups) _renderTabs(g);
+  _syncTitle();
+  _watchLoop(gen);
+  // The tabs this project had open last time on this device.
+  let tabs = [];
+  try { tabs = JSON.parse(localStorage.getItem(TABS_LS + path) || '[]'); } catch (_) { tabs = []; }
+  if (Array.isArray(tabs)) for (const t of tabs.slice(0, 12)) if (typeof t === 'string' && gen === _gen) await _open(t, 0);
+}
+
+function _saveTabs() {
+  if (!_project) return;
+  const open = [...new Set(_groups.flatMap((g) => g.paths))].filter((p) => !p.startsWith('preview:'));
+  try { localStorage.setItem(TABS_LS + _project, JSON.stringify(open.slice(0, 12))); } catch (_) { /* private mode */ }
+}
+
+function _reset() {
+  for (const g of _groups) {
+    if (g.view) g.view.destroy();
+    g.el.remove();
+  }
+  _groups = [];
+  for (const p of [..._docs.keys()]) _dropDoc(p);
+  _tree.clear();
+  _files = null;
+  _sel = '';
+  _focus = 0;
+  _searchState.results = null;
+  if (_win) {
+    _ensureGroups(1);
+    _renderResults();
+  }
+}
+
+/* ───────────── the bars ───────────── */
+
+function _syncBar() {
+  if (!_win) return;
+  const g = _groups[_focus];
+  const doc = g && _docs.get(g.active);
+  const text = doc && doc.kind === 'text' && g.view;
+  _win.cursor.textContent = text ? E.cursorLabel(g.view.state) : '';
+  _win.lang.textContent = text ? (doc.langOverride || E.languageFor(_cm, doc.path)).name : '';
+  _win.lang.hidden = !text;
+  _win.indent.textContent = `${_settings.indent_with_tabs ? 'Tabs' : 'Spaces'}: ${_settings.tab_size}`;
+  _win.keys.textContent = _settings.keymap === 'vim' ? 'Vim' : _settings.keymap === 'emacs' ? 'Emacs' : '';
+  _win.keys.hidden = !_win.keys.textContent;
+}
+
+function _syncTitle() {
+  if (!_win) return;
+  const g = _groups[_focus];
+  const doc = g && _docs.get(g.active);
+  _win.file.textContent = doc ? _docLabel(doc) : '';
+  _win.projectName.textContent = _project ? _base(_project) : 'No project';
+  _win.projectName.title = _project || '';
+  _win.projectBtn.lastChild.textContent = _project ? _base(_project) : 'Open project';
+  const dirty = [..._docs.values()].filter(_dirty).length;
+  if (dirty && !_win.status.classList.contains('cde-tone-error') && !_win.status.classList.contains('cde-tone-warn')) {
+    _status(`${dirty} ${dirty === 1 ? 'file has' : 'files have'} unsaved changes`);
+  } else if (!dirty && /unsaved changes$/.test(_win.status.textContent)) {
+    _status('All saved', 'ok');
+  }
+}
+
+function _keys(e) {
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  // In Emacs keys, Ctrl+B, P and G move and cancel inside the editor.
+  if (_settings.keymap === 'emacs' && e.ctrlKey && !e.shiftKey && !e.altKey && 'bpg'.includes(k)
+      && e.target.closest && e.target.closest('.cm-editor')) return;
+  let act = null;
+  if (mod && e.shiftKey && k === 'p') act = () => _palette('>');
+  else if (e.key === 'F1') act = () => _palette('>');
+  else if (mod && !e.shiftKey && !e.altKey && k === 'p') act = () => _quickOpen();
+  else if (mod && e.shiftKey && k === 'f') act = () => _sidePane('search');
+  else if (mod && !e.shiftKey && !e.altKey && k === 'g') act = () => _goToLine();
+  else if (mod && !e.shiftKey && k === 'b') act = () => _toggleSide();
+  else if (mod && e.key === '\\') act = () => _split();
+  else if (mod && e.altKey && k === 's') act = () => _saveAll();
+  else if (mod && e.altKey && k === 'w') act = () => { const g = _groups[_focus]; if (g?.active) _closeTab(_focus, g.active); };
+  else if (mod && e.key === ',') act = () => _openSettings();
+  else if (e.altKey && !mod && k === 'z') act = () => _saveSettings({ ..._settings, word_wrap: !_settings.word_wrap });
+  if (!act) {
+    if (!e.altKey && !mod) queueMicrotask(_syncBar);
+    return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  act();
+}
+
+/* ───────────── open and close ───────────── */
+
+function _teardown() {
+  if (!_win) return;
+  ++_gen;
+  clearTimeout(_autosave);
+  window.removeEventListener('beforeunload', _onBeforeUnload);
+  document.removeEventListener('selectionchange', _syncBarSoon);
+  for (const g of _groups) if (g.view) g.view.destroy();
+  _groups = [];
+  for (const p of [..._docs.keys()]) _dropDoc(p);
+  _tree.clear();
+  _files = null;
+  _project = '';
+  const modal = _win.modal;
+  _win = null;
+  if (modal.parentNode) modal.parentNode.removeChild(modal);
+}
+
+let _barFrame = 0;
+function _syncBarSoon() {
+  if (_barFrame) return;
+  _barFrame = requestAnimationFrame(() => { _barFrame = 0; _syncBar(); });
+}
+
+/**
+ * Open the Code window, or bring it forward. `opts.project` opens that
+ * folder (absolute, in the workstation); otherwise the last one.
+ */
+export async function openCode(opts = {}) {
+  if (_win && Modals.isRegistered(MODAL_ID)) {
+    if (Modals.isMinimized(MODAL_ID)) Modals.restore(MODAL_ID);
+    else Modals.showWindow(MODAL_ID);
+    if (opts.project && opts.project !== _project) await _setProject(opts.project);
+    return true;
+  }
+  if (_win) _teardown();
+  try {
+    _cm = await E.loadCM();
+  } catch (e) {
+    _say('The editor could not load. Reload the page and try again.');
+    return false;
+  }
+  if (!_sync) _sync = _cm.state.Annotation.define();
+  if (_win) return true;   // opened while the editor loaded
+  _win = _build();
+  document.body.appendChild(_win.modal);
+  Modals.register(MODAL_ID, { restoreFn: () => _syncBar(), closeFn: _teardown });
+  Modals.injectMinimizeButton(_win.modal, MODAL_ID);
+  makeWindowDraggable(_win.modal, {
+    content: _win.content, header: _win.header,
+    skipSelector: 'button, input, textarea, select, label, form', minWidth: 520, minHeight: 360,
+  });
+  window.addEventListener('beforeunload', _onBeforeUnload);
+  document.addEventListener('selectionchange', _syncBarSoon);
+  if (_phone()) _toggleSide(false);
+  _ensureGroups(1);
+  _renderTabs(_groups[0]);
+  _renderTree();
+  await _loadSettings();
+  _syncBar();
+  const start = opts.project || (_settings.recent_projects || [])[0];
+  if (start) await _setProject(start);
+  else _pickProject();
+  return true;
+}
+
+/** Close the window, asking first when files have unsaved changes. */
+export async function closeCode() {
+  if (_win && _anyDirty()) {
+    const got = await _dialog({
+      title: 'Save your changes?',
+      text: 'Some files have changes that are not saved.',
+      buttons: [{ id: 'save', label: 'Save all', primary: true }, { id: 'drop', label: 'Don’t save', danger: true }, { id: 'cancel', label: 'Cancel' }],
+    });
+    if (!got || got.button === 'cancel') return false;
+    if (got.button === 'save' && !(await _saveAll())) return false;
+  }
+  if (Modals.isRegistered(MODAL_ID)) Modals.close(MODAL_ID);
+  else _teardown();
+  return true;
+}
+
+export function isCodeOpen() { return !!_win; }
+
+/* ───────────── what Apollo uses ───────────── */
+
+function _relPath(path) {
+  const p = String(path || '');
+  if (_project && p.startsWith(`${_project}/`)) return p.slice(_project.length + 1);
+  return p.replace(/^\.\//, '');
+}
+
+async function _viewFor(path, project) {
+  if (!_win) await openCode(project ? { project } : {});
+  else if (project && project !== _project) await _setProject(project);
+  if (!_project) return null;
+  const rel = _relPath(path);
+  const doc = await _open(rel);
+  if (!doc || doc.kind !== 'text') return null;
+  const gi = _groups.findIndex((g) => g.active === rel && g.view);
+  return gi >= 0 ? { view: _groups[gi].view, doc, gi } : null;
+}
+
+const _frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+async function _rectOf(view, from, to) {
+  await _frame();
+  const a = view.coordsAtPos(from, 1);
+  const b = view.coordsAtPos(to, -1) || a;
+  if (!a) return null;
+  const box = view.contentDOM.getBoundingClientRect();
+  const multi = b.top > a.top + 2;
+  const left = multi ? box.left : a.left;
+  const right = multi ? box.right : Math.max(b.right, a.left + 8);
+  return { x: Math.round(left), y: Math.round(a.top), width: Math.round(right - left), height: Math.round(Math.max(b.bottom, a.bottom) - a.top) };
+}
+
+/** Open a file (path from the project folder, or absolute inside it), optionally at a line. */
+export async function open({ path, project, line, col } = {}) {
+  const got = await _viewFor(path, project);
+  if (!got) return false;
+  if (line !== undefined) {
+    const at = E.rangesToOffsets(got.view.state.doc, [{ line, col: col || 1, endCol: col || 1 }])[0];
+    got.view.dispatch({ selection: { anchor: at.from }, effects: _cm.view.EditorView.scrollIntoView(at.from, { y: 'center' }) });
+  }
+  got.view.focus();
+  return true;
+}
+
+/** Bring lines into view and say where on screen they are, for the orb. */
+export async function reveal({ path, project, line, col, endLine, endCol } = {}) {
+  const got = await _viewFor(path, project);
+  if (!got) return null;
+  const at = E.rangesToOffsets(got.view.state.doc, [{ line, col, endLine, endCol }])[0];
+  if (!at) return null;
+  got.view.dispatch({ effects: _cm.view.EditorView.scrollIntoView(at.from, { y: 'center' }) });
+  return _rectOf(got.view, at.from, at.to);
+}
+
+/**
+ * Mark ranges of a file: `ranges` are `{line, col?, endLine?, endCol?}`
+ * (1-based) or `{from, to}`. Returns a handle `{id, path, rect}` to clear
+ * them with, or null when the file cannot be shown.
+ */
+export async function highlight({ path, project, ranges, note, id } = {}) {
+  const got = await _viewFor(path, project);
+  if (!got) return null;
+  const mark = String(id || `apollo-${++_marks}`).slice(0, 80);
+  const at = E.markRanges(_cm, got.view, { id: mark, ranges, note });
+  if (!at) return null;
+  // The same marks on the file in the other group, if it is open there.
+  for (let i = 0; i < _groups.length; i += 1) {
+    if (i === got.gi || !got.doc.ed[i]) continue;
+    const eff = E.markField(_cm).add.of({ id: mark, note: note ? String(note).slice(0, 300) : '', ranges: at });
+    const g = _groups[i];
+    if (g.active === got.doc.path && g.view) g.view.dispatch({ effects: eff });
+    else got.doc.ed[i].state = got.doc.ed[i].state.update({ effects: eff }).state;
+  }
+  return { id: mark, path: got.doc.path, rect: await _rectOf(got.view, at[0].from, at[at.length - 1].to) };
+}
+
+/** Take marks off: one by id (or handle), or every one with no argument. */
+export function clearMarks(which = null) {
+  if (!_cm) return;
+  const id = which && typeof which === 'object' ? which.id : which;
+  const eff = E.markField(_cm).clear.of(id || null);
+  for (const doc of _docs.values()) {
+    if (doc.kind !== 'text') continue;
+    for (let i = 0; i < _groups.length; i += 1) {
+      const e = doc.ed[i];
+      if (!e) continue;
+      const g = _groups[i];
+      if (g.active === doc.path && g.view) g.view.dispatch({ effects: eff });
+      else e.state = e.state.update({ effects: eff }).state;
+    }
+  }
+}
+
+/** Where the window stands: the project, the open files, the file in front. */
+export function state() {
+  const g = _groups[_focus];
+  return {
+    open: !!_win,
+    project: _project,
+    files: [...new Set(_groups.flatMap((x) => x.paths))].filter((p) => !p.startsWith('preview:')),
+    active: g ? g.active : '',
+    unsaved: [..._docs.values()].filter(_dirty).map((d) => d.path),
+  };
+}
+
+window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, openWindow: openCode });
+
+export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, MODAL_ID };

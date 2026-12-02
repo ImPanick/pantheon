@@ -518,6 +518,30 @@ VENDORED = [
         ),
     ),
     Vendored(
+        "CodeMirror", "@codemirror/view", "6.44.2", "2026-12-02",
+        "https://registry.npmjs.org/@codemirror/view/-/view-6.44.2.tgz",
+        "v6.44.2",
+        build="cd scripts/codemirror && npm ci && npm run build",
+        files={"static/lib/codemirror/codemirror.min.js":
+               "65dc10ed78bd0fbfb0cf872a298072096fec3236f09737f900396682d24b178d"},
+        note="`code-ide` P2 (B2321), the Code surface's editor. Built, not "
+             "upstream's bytes: CodeMirror 6 ships ES modules that import "
+             "each other by package name, so esbuild bundles "
+             "scripts/codemirror/entry.mjs into one ES module. Every package "
+             "is pinned exactly in scripts/codemirror/package.json and its "
+             "lockfile, all at npm `latest` on 2026-12-02 (state 6.7.6, "
+             "commands 6.11.2, language 6.13.1, search 6.7.3, autocomplete "
+             "6.20.4, lint 6.9.8, merge 6.13.0, lsp-client 6.3.1, the "
+             "fourteen lang-* packs, legacy-modes 6.5.5, @replit vim 6.4.0 "
+             "and emacs 6.1.0); the full list and versions are in "
+             ".pantheon/vendored-builds/codemirror.json. lsp-client asks for "
+             "marked ^15; the build overrides it to 18.4.0 (latest), whose "
+             "`Marked` class and synchronous `parse` lsp-client calls are "
+             "unchanged. The same bytes on every `npm ci && npm run build` "
+             "(measured twice). No legal comment survives minification, so "
+             "the record is the only witness of what is inside.",
+    ),
+    Vendored(
         "Pyodide", "pyodide", "314.0.8", "2026-11-24",
         "https://registry.npmjs.org/pyodide/-/pyodide-314.0.8.tgz",
         "314.0.8",
