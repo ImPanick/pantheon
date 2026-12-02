@@ -188,10 +188,17 @@ def _git(q: Query, prefix: List[str], cwd: Path, env: Dict[str, str]) -> Dict:
         files = sorted({f.decode("utf-8", "replace") for f in out.split(b"\0") if f})
         files = [f for f in files if (cwd / f).exists() and _glob_ok(f, q.globs)]
         return {"files": files[:q.limit], "truncated": len(files) > q.limit}
-    argv = [*prefix, "git", "-c", "core.quotepath=off", "grep", "-n", "--column", "-I", "-z",
-            "--untracked", "--no-color", "-i" if q.insensitive else "--no-ignore-case",
-            "-E" if q.regex else "-F", "-e", q.query]
-    code, out = _run(argv, cwd, env)
+    # A regular expression is read as Perl's (`-P`), the dialect closest to
+    # the one ripgrep and the walk read (`\d`, `\w`, `\s`, lazy `*?`): POSIX
+    # extended (`-E`) has no `\d`, so `const \w+ = \d` would find nothing.
+    # A git built without PCRE refuses `-P`; then `-E` is the nearest it has.
+    def argv(kind: str) -> List[str]:
+        return [*prefix, "git", "-c", "core.quotepath=off", "grep", "-n", "--column", "-I",
+                "-z", "--untracked", "--no-color",
+                "-i" if q.insensitive else "--no-ignore-case", kind, "-e", q.query]
+    code, out = _run(argv("-P" if q.regex else "-F"), cwd, env)
+    if q.regex and code not in (0, 1):
+        code, out = _run(argv("-E"), cwd, env)
     if code not in (0, 1):
         raise SearchError("unavailable", "git could not search the folder.")
     matches: List[Dict] = []
