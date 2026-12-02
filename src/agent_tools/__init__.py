@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 from .host_tools import HostShellTool
 from .computer_tools import ComputerTool
 from .git_tools import GitTool
+from .lsp_tools import LspTool
 from .browser_tools import BrowserTool
 from .login_shell_tools import LoginShellTool
 from .connections_tools import ConnectionsTool
@@ -86,6 +87,9 @@ TOOL_HANDLERS = {
     # `P25-03`. The person's own git. Dispatched by name in `tool_execution`
     # (it needs the owner and the turn's workspace).
     "git": GitTool().execute,
+    # `code-ide` P6 (`B2325`). The project's language servers. Dispatched by
+    # name in `tool_execution`, as `git` is (it needs the owner and workspace).
+    "lsp": LspTool().execute,
     # `P25-05`. The person's own browser in their workstation. Dispatched by
     # name in `tool_execution`, as `computer` is (it needs the owner).
     "agent_browser": BrowserTool().execute,
@@ -161,6 +165,8 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              "computer",
              # `P25-03`. The person's own git, as them, where their shell runs.
              "git",
+             # `code-ide` P6. The project's language servers, asked.
+             "lsp",
              # `P25-05`. The agent browser: Firefox in the person's workstation.
              "agent_browser",
              # `P27-07`. A command with vault logins in its environment.

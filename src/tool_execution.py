@@ -1773,6 +1773,12 @@ async def _execute_tool_block_impl(
         desc = f"git: {_git_line(content)}"
         result = await run_git(content, owner=owner, station_workspace=station_workspace,
                                session_id=session_id, agent_id=getattr(tool_policy, "agent_id", None))
+    elif tool == "lsp":
+        # `code-ide` P6 (`B2325`). By name, with the owner and the turn's
+        # workspace: which project's language servers is the whole question.
+        from src.agent_tools.lsp_tools import command_line as _lsp_line, run_lsp
+        desc = f"lsp: {_lsp_line(content)}"
+        result = await run_lsp(content, owner=owner, station_workspace=station_workspace)
     elif tool == "manage_bg_jobs":
         # Inspect/kill detached `bash` jobs; needs session_id to scope to chat.
         desc = f"manage_bg_jobs: {content.split(chr(10))[0][:80]}"

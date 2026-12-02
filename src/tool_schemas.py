@@ -774,6 +774,42 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            # `code-ide` P6 (`B2325`). The project's language servers, the same
+            # ones the Code window's editor shows (`src/agent_tools/lsp_tools.py`).
+            "name": "lsp",
+            "description": (
+                "Ask the project's language server (Python, TypeScript, Go, Rust, C and "
+                "more, as installed in the workstation) about the code — the same server "
+                "the person's editor shows. definition, type_definition and implementation "
+                "say where the name at path, line, column is defined; references lists every "
+                "place it is used; hover gives its type and documentation; incoming_calls "
+                "and outgoing_calls say who calls the function there and what it calls; "
+                "symbols outlines path; workspace_symbols finds a name (query) across the "
+                "project; diagnostics lists the errors and warnings path has now. line and "
+                "column count from 1, as an editor shows them. It only reads: make a rename "
+                "or a fix with the file tools. After every edit the file tools already "
+                "report the server's errors for the files they changed."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": ["definition", "references", "hover", "symbols",
+                                        "workspace_symbols", "implementation", "type_definition",
+                                        "incoming_calls", "outgoing_calls", "diagnostics"],
+                               "description": "What to ask."},
+                    "path": {"type": "string", "description": "The file, from the project's folder."},
+                    "line": {"type": "integer", "description": "The line, from 1."},
+                    "column": {"type": "integer", "description": "The column, from 1, on the name."},
+                    "query": {"type": "string", "description": "workspace_symbols: the name to find."},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             # `P20-04`. The action list and every `{…}` below are filled in from
             # the workstation protocol after this literal
             # (`_install_computer_bounds`), which states them once (`Law 7`):

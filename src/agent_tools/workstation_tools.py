@@ -1349,6 +1349,17 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
             st.client, st.account, st.workspace, st.written))
         if said_format:
             sp.add_note(result, said_format)
+        # `B2325`: what the project's language servers say about the files
+        # now — the same server, and so the same errors, the editor shows.
+        # A broken type comes back with the edit that broke it.
+        from src import code_lsp
+        try:
+            said_lsp = await code_lsp.after_write(st.client, st.account, st.workspace, st.written)
+        except Exception as e:  # noqa: BLE001 — diagnostics never undo a write
+            logger.info("language server after %s: %s", tool, type(e).__name__)
+            said_lsp = ""
+        if said_lsp:
+            sp.add_note(result, said_lsp)
     if marked:
         await _checkpoint_around(st, tool, session_id, "after")
     if tool == "edit_file":

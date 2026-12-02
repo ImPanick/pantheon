@@ -1959,6 +1959,16 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "clone (url, https only; into). repo is the repository's folder relative to the "
         "workspace; leave it out for the one attached to the chat. Prefer it to git in bash."
     ),
+    # `code-ide` P6 (`B2325`). The fenced form of the `lsp` schema.
+    "lsp": (
+        "```lsp\n"
+        '{"action": "references", "path": "src/app.py", "line": 12, "column": 8}\n'
+        "```\n"
+        "The project's language server, read-only: definition, type_definition, "
+        "implementation, references, hover (path, line, column from 1), incoming_calls, "
+        "outgoing_calls, symbols (path), workspace_symbols (query), diagnostics (path). "
+        "Fix what it finds with the file tools."
+    ),
     # `P20-04`. The fenced form of the `computer` schema, for a model with no
     # native tool channel. The actions and the screen size are read from the
     # workstation protocol (`Law 7`), as the schema's are.
