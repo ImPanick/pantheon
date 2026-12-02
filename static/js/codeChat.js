@@ -136,6 +136,12 @@ export function createCodeChat(opts) {
   let _gen = 0;
   let _completeAt = -1;
   let _completeItems = [];
+  let _completeKind = '';        // 'file' (an @ reference) or 'command' (a /name)
+  // `B2324`: the project's slash commands, read when `/` is typed, kept 30 s.
+  let _commands = { project: '', at: 0, list: [] };
+  // A command's own model and agent, for the one message it sends.
+  let _routeOnce = null;
+  let _agentOnce = '';
   let _lastMark = '';       // the checkpoint the newest message started from
 
   let width = Number(_ls(WIDTH_LS, 380)) || 380;
@@ -213,6 +219,7 @@ export function createCodeChat(opts) {
   /* ── models ── */
 
   function _route() {
+    if (_routeOnce) return _routeOnce;
     const v = modelSel.value;
     return _models.find((m) => `${m.endpoint_id}|${m.model}` === v) || null;
   }
@@ -353,6 +360,7 @@ export function createCodeChat(opts) {
       if (m.url) fd.append('selected_endpoint_url', m.url);
     }
     if (!effortSel.hidden && effortSel.value) fd.append('reasoning_effort', effortSel.value);
+    if (_agentOnce) fd.append('agent', _agentOnce);
     for (const [k, v] of Object.entries(extra)) fd.append(k, v);
     return fd;
   }
@@ -508,8 +516,30 @@ export function createCodeChat(opts) {
     return M.withReferences(text, blocks);
   }
 
-  async function _send(text) {
-    const intent = M.intentOf(text);
+  /** `/name arguments`: the message the command makes, sent as the person's
+   *  with the command's own model and agent for that one message. */
+  async function _runCommand(intent) {
+    let got;
+    try {
+      got = await opts.api('/api/code/commands/expand', { method: 'POST', body: { project: _project, name: intent.name, arguments: intent.args } });
+    } catch (e) {
+      opts.status(e.message, 'error');
+      return;
+    }
+    const model = got.model ? M.modelFor(_models, got.model) : null;
+    if (got.model && !model) opts.status(`/${got.name} asks for ${got.model}, which is not one of your models; the chat's own model answers.`, 'warn');
+    _routeOnce = model;
+    _agentOnce = got.agent || '';
+    try {
+      await _send(intent.text, got.text);
+    } finally {
+      _routeOnce = null;
+      _agentOnce = '';
+    }
+  }
+
+  async function _send(text, sent) {
+    const intent = sent ? { kind: 'message', text } : M.intentOf(text);
     if (intent.kind === 'shell') {
       const ok = await opts.runInTerminal(intent.command);
       if (!ok) opts.status('No terminal could start for that command.', 'error');
@@ -519,6 +549,10 @@ export function createCodeChat(opts) {
     if (intent.kind === 'redo') return redo();
     if (intent.kind === 'side') return _side(intent.text);
     if (!_project) { opts.status('Open a project first: the agent works in its folder.', 'warn'); return; }
+    if (intent.kind === 'command') {
+      if (_busy) { _queue.push(text); _paintQueue(); return; }
+      return _runCommand(intent);
+    }
     if (_busy) {
       if (await _steer(intent.text)) { _say(`The agent takes that at its next step: ${intent.text}`, 'cde-chat-steered'); return; }
       _queue.push(intent.text);
@@ -542,7 +576,7 @@ export function createCodeChat(opts) {
       } catch (e) {
         opts.status(`No checkpoint for this message (${e.message}), so it cannot be undone from here.`, 'warn');
       }
-      const message = await _expand(intent.text);
+      const message = await _expand(sent || intent.text);
       _turns.push({ role: 'user', text: intent.text, n });
       _drawAll();
       const approval = await _stream(_form({ message }));
@@ -737,9 +771,44 @@ export function createCodeChat(opts) {
     input.setSelectionRange(caret, caret);
   }
 
+  async function _loadCommands() {
+    if (!_project) return [];
+    if (_commands.project === _project && Date.now() - _commands.at < 30000) return _commands.list;
+    try {
+      const got = await opts.api(`/api/code/commands?project=${encodeURIComponent(_project)}`);
+      _commands = { project: _project, at: Date.now(), list: (got && got.commands) || [] };
+    } catch (e) {
+      opts.status(`The project's commands could not be read: ${e.message}`, 'warn');
+      _commands = { project: _project, at: Date.now(), list: [] };
+    }
+    return _commands.list;
+  }
+
+  async function _completeCommand(at) {
+    const list = M.commandsFor(await _loadCommands(), at.query);
+    if (M.commandAt(input.value, input.selectionStart) === null) { _closeComplete(); return; }
+    complete.textContent = '';
+    _completeItems = list;
+    _completeKind = 'command';
+    if (!list.length) { _closeComplete(); return; }
+    _completeAt = 0;
+    list.forEach((c, i) => {
+      const li = _el('li', `cde-chat-opt${i === 0 ? ' is-on' : ''}`);
+      li.setAttribute('role', 'option');
+      li.append(_el('span', 'cde-chat-opt-name', `/${c.name}${c.argument_hint ? ` ${c.argument_hint}` : ''}`),
+        _el('span', 'cde-chat-opt-note', c.description || c.source));
+      li.addEventListener('mousedown', (e) => { e.preventDefault(); _takeComplete(i); });
+      complete.appendChild(li);
+    });
+    complete.hidden = false;
+  }
+
   async function _complete() {
+    const cmd = M.commandAt(input.value, input.selectionStart);
+    if (cmd) { await _completeCommand(cmd); return; }
     const at = M.refAt(input.value, input.selectionStart);
     if (!at) { _closeComplete(); return; }
+    _completeKind = 'file';
     let files = [];
     try { files = await opts.files(); } catch (_) { files = []; }
     const q = at.query.toLowerCase();
@@ -761,9 +830,20 @@ export function createCodeChat(opts) {
     complete.hidden = false;
   }
 
-  function _closeComplete() { complete.hidden = true; _completeItems = []; _completeAt = -1; }
+  function _closeComplete() { complete.hidden = true; _completeItems = []; _completeAt = -1; _completeKind = ''; }
 
   function _takeComplete(i) {
+    if (_completeKind === 'command') {
+      const c = _completeItems[i];
+      const at = M.commandAt(input.value, input.selectionStart);
+      if (!c || !at) { _closeComplete(); return; }
+      const rest = input.value.slice(at.to).replace(/^\s+/, '');
+      input.value = `/${c.name} ${rest}`;
+      const caret = c.name.length + 2;
+      input.setSelectionRange(caret, caret);
+      _closeComplete();
+      return;
+    }
     const at = M.refAt(input.value, input.selectionStart);
     const f = _completeItems[i];
     if (!at || !f) { _closeComplete(); return; }

@@ -78,6 +78,7 @@ from typing import Any, Awaitable, Callable, Dict, FrozenSet, List, Optional, Tu
 from src.agent_tools import codenav_walk as _codenav
 from src.agent_tools import filesystem_tools as fs
 from src.agent_tools import subprocess_tools as sp
+from src import code_rules
 from src.workstation_client import WorkstationError
 from workstation import protocol as P
 
@@ -767,6 +768,7 @@ async def _read_file(content: str, st: _Station) -> Dict:
         return refused
     try:
         path = (await _stat_file(st, st.at(raw_path)))["path"]
+        code_rules.note_read(st.chat, path)   # `B2324`: its folder's rules apply next turn
     except WorkstationError as e:
         if e.code == "not_found":
             shown = await st.shown(raw_path)

@@ -61,6 +61,13 @@ never the project's own `.git`:
                                       its checkpoints after that stop being
                                       listed.
 
+  GET  /api/code/commands          the Code chat's slash commands for the
+                                   project: its command files, the person's
+                                   own, skills, Pantheon's, MCP prompts
+                                   (`src/code_commands.py`).
+  POST /api/code/commands/expand   the message `/name arguments` sends, its
+                                   `` !`…` `` run in the project folder.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -613,6 +620,31 @@ def setup_code_routes() -> APIRouter:
         return await _checkpoint_call(place, C.restore, body.get("to"),
                                       session=_label(body.get("session")), paths=paths,
                                       revert_message=body.get("revert_message"))
+
+    @router.get("/commands")
+    async def code_commands(request: Request, project: str = ""):
+        from src import code_commands as K
+        place = await _place(request, project)
+        try:
+            listed = await K.commands_for(require_user(request), place.root)
+        except WorkstationError as e:
+            raise _http(e)
+        return {"commands": [c.listed() for c in listed]}
+
+    @router.post("/commands/expand")
+    async def code_command_expand(request: Request):
+        from src import code_commands as K
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        arguments = body.get("arguments") or ""
+        if not isinstance(arguments, str) or len(arguments) > 20_000:
+            raise HTTPException(400, "“arguments” is the text after the command's name.")
+        try:
+            return await K.expand(require_user(request), place.root, body.get("name"), arguments)
+        except K.CommandError as e:
+            raise HTTPException(e.status, e.message)
+        except WorkstationError as e:
+            raise _http(e)
 
     return router
 

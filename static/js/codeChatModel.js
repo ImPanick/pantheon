@@ -131,7 +131,57 @@ export function intentOf(text) {
   if (/^\/btw(\s|$)/i.test(t)) return { kind: 'side', text: t.slice(4).trim() };
   if (/^\/undo$/i.test(t)) return { kind: 'undo' };
   if (/^\/redo$/i.test(t)) return { kind: 'redo' };
+  // `B2324`: a project's, the person's, a skill's, Pantheon's or an MCP
+  // server's command. `//text` sends `/text` as it is.
+  const cm = COMMAND.exec(t);
+  if (cm) return { kind: 'command', name: cm[1], args: (cm[2] || '').trim(), text: t };
+  if (s.startsWith('//')) return { kind: 'message', text: s.slice(1) };
   return { kind: 'message', text: s.startsWith('!!') ? s.slice(1) : s };
+}
+
+const COMMAND = /^\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})(?:\s+([\s\S]*))?$/;
+
+/** The command name being typed: the message starts with `/` and the caret
+ *  is still in its first word. `{ query, to }`, or null. */
+export function commandAt(text, caret) {
+  const s = String(text || '');
+  const at = Math.max(0, Math.min(Number(caret) || 0, s.length));
+  if (!s.startsWith('/') || s.startsWith('//')) return null;
+  const head = s.slice(0, at);
+  if (/\s/.test(head)) return null;
+  let to = at;
+  while (to < s.length && !/\s/.test(s[to])) to += 1;
+  return { query: head.slice(1), to };
+}
+
+/** The commands to offer for `query`: names starting with it first, then
+ *  names holding it, then descriptions holding it; ten at most. */
+export function commandsFor(list, query) {
+  const q = String(query || '').toLowerCase();
+  const scored = [];
+  for (const c of Array.isArray(list) ? list : []) {
+    const name = String(c.name || '').toLowerCase();
+    const desc = String(c.description || '').toLowerCase();
+    let score = -1;
+    if (!q) score = 1;
+    else if (name.startsWith(q)) score = 3;
+    else if (name.includes(q)) score = 2;
+    else if (desc.includes(q)) score = 1;
+    if (score >= 0) scored.push({ c, score });
+  }
+  scored.sort((a, b) => b.score - a.score || String(a.c.name).localeCompare(String(b.c.name)));
+  return scored.slice(0, 10).map((x) => x.c);
+}
+
+/** The model a command names (`provider/model` as OpenCode writes it, or the
+ *  bare id) among the chat's models, or null. */
+export function modelFor(models, want) {
+  const w = String(want || '').trim();
+  if (!w) return null;
+  const list = Array.isArray(models) ? models : [];
+  return list.find((m) => m.model === w)
+    || list.find((m) => w.endsWith(`/${m.model}`) || String(m.model).endsWith(`/${w}`))
+    || null;
 }
 
 /** One line for the log from a stream event, or null for an event the log
@@ -221,5 +271,5 @@ export function checkpointLabel(row, words) {
 
 export default {
   REF_MAX_LINES, REF_MAX, parseRefs, escapePath, selectionRef, refAt, snippet, withReferences, bangCommand,
-  intentOf, toolLine, turnsOf, cutBefore, markFor, applyDecisions, checkpointLabel,
+  intentOf, commandAt, commandsFor, modelFor, toolLine, turnsOf, cutBefore, markFor, applyDecisions, checkpointLabel,
 };
