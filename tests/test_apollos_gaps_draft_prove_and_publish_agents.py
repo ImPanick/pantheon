@@ -420,12 +420,15 @@ def test_a_lead_proposes_through_the_fleet_and_the_build_starts(db, monkeypatch)
 
 
 def test_the_fleet_tool_offers_propose_agent_as_a_write():
-    from src.tool_capabilities import _PRIVATE_ACTION_WRITES as WRITE_ACTIONS_BY_TOOL
+    from src.tool_capabilities import capabilities_for_action
     from src.tool_schemas import FUNCTION_TOOL_SCHEMAS
     (schema,) = [s for s in FUNCTION_TOOL_SCHEMAS if (s.get("function") or {}).get("name") == "fleet"]
     props = schema["function"]["parameters"]["properties"]
     assert "propose_agent" in props["action"]["enum"] and "why" in props
-    assert "propose_agent" in WRITE_ACTIONS_BY_TOOL["fleet"]
+    # The fleet's actions are classified one by one now (`_ACTION_CAPABILITIES`);
+    # proposing a saved agent is still the write it was.
+    caps = capabilities_for_action("fleet", '{"action": "propose_agent"}')
+    assert {e.value for e in caps.effects} == {"write_private"}
 
 
 # ── the routes ─────────────────────────────────────────────────────────────

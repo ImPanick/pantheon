@@ -20,6 +20,9 @@ each change, and one tap undoes it."
   person did. Each nudge is shown and undoable. It never nudges a dial the
   person set in the last week, never in a direction they undid in the last
   month, and at most once a day per dial.
+- **The person's switch.** Nudging is on until they turn it off in the pane
+  (`adapts.py`, "voice_nudges"). Off, Apollo isn't told to nudge and a nudge
+  is refused; the dials move only when the person moves them.
 - **Pushback is not a dial.** `PUSHBACK` is in every frame, whatever the dials
   say (and in `frame.CHARACTER`); `pushback.py` measures each model on it.
 """
@@ -137,8 +140,22 @@ def _dial_value(value: Any, dial: str) -> int:
     return v
 
 
-def set_voice(db, owner: str, *, warmth: Any = None, play: Any = None, preset: Any = None) -> Dict[str, Any]:
-    """The person sets a preset, a dial, or both (a dial wins over its preset)."""
+NUDGES_OFF = "They turned voice nudges off, so leave the dials where they set them."
+
+
+def nudging(db, owner: str) -> bool:
+    """Whether Apollo may nudge this person's dials (their switch, on by default)."""
+    from src.apollo import adapts
+    return adapts.on(db, owner, "voice_nudges")
+
+
+def set_voice(db, owner: str, *, warmth: Any = None, play: Any = None, preset: Any = None,
+              nudging: Any = None) -> Dict[str, Any]:
+    """The person sets a preset, a dial, or both (a dial wins over its preset),
+    or turns Apollo's own nudging of them on or off."""
+    if nudging is not None:
+        from src.apollo import adapts
+        adapts.save(db, owner, "voice_nudges", nudging)
     r = row(db, owner)
     target: Dict[str, int] = {}
     if preset is not None:
@@ -193,6 +210,8 @@ def nudge(db, owner: str, toward: Any, reason: Any) -> Dict[str, Any]:
         raise ApolloRefused("A nudge needs the reason: what they did that suggests it.")
     if len(why) > 200:
         raise ApolloRefused("Keep the reason to a line.")
+    if not nudging(db, owner):
+        raise ApolloRefused(NUDGES_OFF, 409)
     dial, sign = TOWARD[word]
     r = row(db, owner)
     now = utcnow_naive()
@@ -281,4 +300,4 @@ def to_dict(db, owner: str) -> Dict[str, Any]:
     return {"warmth": int(r.warmth or 0), "play": int(r.play or 0), "preset": r.preset,
             "presets": [{"id": k, "name": p["name"], "warmth": p["warmth"], "play": p["play"]}
                         for k, p in PRESETS.items()],
-            "nudges": recent, "pushback": PUSHBACK}
+            "nudges": recent, "nudging": nudging(db, owner), "pushback": PUSHBACK}

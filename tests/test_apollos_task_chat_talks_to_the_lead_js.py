@@ -186,7 +186,9 @@ def test_needs_you_lists_a_leads_approval_and_answers_it_through_the_runs_door(b
         await settle();
         out({ said, write: sent.find((s) => s.method === 'POST'), toasts });
     """)
-    assert o["said"] == ["Waiting for your OK to use send_email."]
+    # Who asks and to do what, in plain words (2026-11-26: it read "Waiting for
+    # your OK to use send_email."); a card with no lead named says "The lead".
+    assert o["said"] == ["The lead wants your OK to send this email."]
     assert o["write"] == {"method": "POST", "url": "/api/tasks/st-1/runs/run-1/answer",
                           "body": {"approval_id": "ap-2", "decision": "approve_task"}}
     assert "Allowed. The lead carries on." in o["toasts"]

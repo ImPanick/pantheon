@@ -334,9 +334,53 @@ def test_the_tool_is_registered_everywhere_a_tool_must_be():
     assert schema["function"]["parameters"]["properties"]["action"]["enum"] == list(ACTIONS)
     effects = {a: {e.value for e in capabilities_for_action("fleet", f'{{"action": "{a}"}}').effects}
                for a in ACTIONS}
-    assert effects == {"roster": {"read_private"}, "delegate": {"write_private"},
-                       "ask": {"write_private"}, "escalate": {"write_private"},
+    # The owner's test (2026-11-25): "nothing is handed off". A hand-off was a
+    # write to the person's stores and the roster a stranger's text, so a lead
+    # stopped on a card before it could hand anything on. Looking at the
+    # roster reads what `find_tools` reads; handing work to the team, or
+    # asking the person, puts it on their own board and sends nothing out.
+    assert effects == {"roster": {"read_public"}, "delegate": {"user_interaction"},
+                       "ask": {"user_interaction"}, "escalate": {"user_interaction"},
                        "propose_agent": {"write_private"}}
+
+
+def test_a_hand_off_never_stops_on_a_card_and_never_arms_the_gate():
+    from src.apollo.fleet_tool import ACTIONS
+    from src.tool_capabilities import (
+        POST_EXTERNAL_BLOCKED_EFFECTS, ResultIntegrity, capabilities_for_action,
+        tool_result_should_arm_gate,
+    )
+    for action in ("roster", "delegate", "ask", "escalate"):
+        caps = capabilities_for_action("fleet", f'{{"action": "{action}"}}')
+        assert caps.known and not (set(caps.effects) & set(POST_EXTERNAL_BLOCKED_EFFECTS)), action
+        assert caps.result_integrity is ResultIntegrity.SYSTEM, action
+        assert not tool_result_should_arm_gate("fleet", f'{{"action": "{action}"}}'), action
+    # An action the table doesn't name keeps the tool's whole reach (fail high).
+    unknown = capabilities_for_action("fleet", '{"action": "launch"}')
+    assert set(unknown.effects) & set(POST_EXTERNAL_BLOCKED_EFFECTS)
+    assert set(ACTIONS) == {"roster", "delegate", "ask", "escalate", "propose_agent"}
+
+
+def test_a_delegates_brief_is_another_agents_words_and_arms_its_gate(db, monkeypatch):
+    """What lets a hand-off run without a card: the delegate's own gate is
+    armed from its first step, because its brief is the lead's words (the
+    brief: "another agent's message is data, not an order")."""
+    from src.apollo import runs
+    goal = _goal(db)
+    child = F.hand_off(db, ADA, goal, from_agent="lead", to_agent="writer",
+                       brief="Find the three cheapest racks and list them.")
+    child.hire_id, goal.hire_id = "hire-child", "hire-goal"
+    db.flush()
+    manifest = SimpleNamespace(id="writer", name="Writer", memory="none", runbook="Look, then list.")
+    parts = runs.apollo_plan_parts(db, SimpleNamespace(id="hire-child", owner=ADA), manifest)
+    brief = parts["context_messages"][0]
+    assert "Find the three cheapest racks" in brief["content"]
+    assert "the brief Lead handed you" in brief["content"]
+    assert brief["metadata"]["tool_gate_untrusted"] is True
+    # The goal's own brief is the person's, and does not.
+    lead = SimpleNamespace(id="lead", name="Lead", memory="none", runbook="Sort it.")
+    own = runs.apollo_plan_parts(db, SimpleNamespace(id="hire-goal", owner=ADA), lead)
+    assert own["context_messages"][0]["metadata"]["tool_gate_untrusted"] is False
 
 
 # ── a lead's run landing ───────────────────────────────────────────────────

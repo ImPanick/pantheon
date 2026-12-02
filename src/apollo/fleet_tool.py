@@ -74,7 +74,8 @@ def _do(db, owner: str, task, agent_id: Optional[str], args: Dict[str, Any]) -> 
     if action in ("delegate", "ask"):
         brief = args.get("brief") if action == "delegate" else args.get("question")
         if action == "ask" and brief:
-            brief = f"Answer this one question for {me}, with what your answer rests on:\n{brief}"
+            brief = (f"Answer this one question for {F._agent_name(owner, me)}, "
+                     f"with what your answer rests on:\n{brief}")
         child = F.hand_off(db, owner, task, from_agent=me, to_agent=args.get("agent"), brief=brief,
                            via=action, review_by=args.get("review_by"), lead=args.get("lead"))
         run, why = runs.prepare(db, owner, child)
@@ -129,10 +130,14 @@ async def fleet(content: Any, ctx: Optional[Dict[str, Any]] = None) -> Dict[str,
     if build:
         from src.apollo import gaps as G
         G.start_build(build)
+    from src.apollo.runs import run_did_not_start
     from src.apollo.tool import start_run
     for run in runs_to_start:
         if not await start_run(run):
             result["output"] = result.get("output", "") + " (Its run couldn't start just now; it's on the task.)"
+            # The teammate's task says so too. It read Working with no run
+            # behind it, and nothing told the person until a restart.
+            await asyncio.to_thread(run_did_not_start, run)
     return result
 
 

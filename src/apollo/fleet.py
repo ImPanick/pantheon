@@ -144,7 +144,8 @@ def _held(db, owner: str, task) -> Dict[str, List[str]]:
     m = get_agent(owner, task.lead_agent) if task.lead_agent else None
     if m is None:
         return {"tools": [], "never": [], "ask": []}
-    effects = H.held_effects(m)
+    from src.apollo.goal_lead import held_now
+    effects = held_now(owner, m.id, H.held_effects(m))
     never = {e for e, r in effects.items() if r == "never"}
     ask = {e for e, r in effects.items() if r == "ask"}
     tools = H.kit(m, never)
@@ -238,6 +239,49 @@ def children(db, owner: str, task) -> List[Any]:
             .order_by(ApolloTask.created_at).all())
 
 
+def run_going(db, task) -> bool:
+    """Whether a run of `task`'s lead is under way or in line right now."""
+    if not getattr(task, "hire_id", None):
+        return False
+    from core.database import TASK_RUN_ACTIVE_STATUSES, TaskRun
+    from src.agents import hires as H
+    ids = list(H.task_ids_of(db, task.hire_id) or [])
+    if not ids:
+        return False
+    return db.query(TaskRun.id).filter(TaskRun.task_id.in_(ids),
+                                       TaskRun.status.in_(TASK_RUN_ACTIVE_STATUSES)).first() is not None
+
+
+def goal_tokens(db, owner: str, rows, kept: Optional[Dict[str, Any]] = None) -> Dict[str, int]:
+    """`{goal id: the tokens its whole team has used}` for the goals in `rows`
+    (the tasks with no parent), in two reads however many there are. The same
+    total `team` answers for one goal, so a goal's card and its board say one
+    number: a goal's tokens are its whole team's, not its lead's alone.
+    `kept` is what `progress.for_tasks` already read for these rows."""
+    from core.database import ApolloTask
+    from src.apollo import progress as P
+    goals = [t.id for t in rows if not getattr(t, "parent_id", None)]
+    if not goals:
+        return {}
+    under: Dict[str, List[str]] = {}
+    for child_id, parent_id in (db.query(ApolloTask.id, ApolloTask.parent_id)
+                                .filter(ApolloTask.owner == owner, ApolloTask.parent_id.isnot(None)).all()):
+        under.setdefault(parent_id, []).append(child_id)
+    teams: Dict[str, List[str]] = {}
+    for goal_id in goals:
+        seen, queue = {goal_id}, [goal_id]
+        while queue:
+            for child_id in under.get(queue.pop(0), ()):
+                if child_id not in seen:
+                    seen.add(child_id)
+                    queue.append(child_id)
+        teams[goal_id] = list(seen)
+    have = dict(kept or {})
+    have.update(P.for_tasks(db, [i for ids in teams.values() for i in ids if i not in have]))
+    return {goal_id: sum(int((have.get(i) or {}).get("tokens") or 0) for i in ids)
+            for goal_id, ids in teams.items()}
+
+
 def team(db, owner: str, task) -> Dict[str, Any]:
     """The whole team on `task`'s goal, for the pane: every task from the goal
     down, with who leads it and how it came to be, and the goal's log."""
@@ -250,12 +294,21 @@ def team(db, owner: str, task) -> Dict[str, Any]:
         members.append({"id": t.id, "title": t.title, "state": t.state, "parent_id": t.parent_id,
                         "lead": t.lead_agent, "lead_name": _agent_name(owner, t.lead_agent),
                         "via": getattr(link, "via", None), "review_by": getattr(link, "review_by", None),
-                        "stage": getattr(link, "stage", None), "depth": depth})
+                        "stage": getattr(link, "stage", None), "depth": depth,
+                        "next_step": t.next_step, "question": t.question, "outcome": t.outcome})
         queue.extend((c, depth + 1) for c in children(db, owner, t))
+    # What each of them has planned and spent, and the goal's total: a goal's
+    # tokens are its whole team's, not its lead's alone.
+    from src.apollo import progress as P
+    kept = P.for_tasks(db, [m["id"] for m in members])
+    total = 0
+    for m in members:
+        m["progress"] = kept.get(m["id"]) or P.to_dict(None)
+        total += m["progress"]["tokens"]
     log_ = messages(db, owner, root.id)
     for m in log_:
         m["body"] = _clip(m["body"], 1200)
-    return {"goal_id": root.id, "members": members, "messages": log_}
+    return {"goal_id": root.id, "members": members, "messages": log_, "tokens": total}
 
 
 def reports_for(db, owner: str, task) -> List[Dict[str, Any]]:
@@ -277,6 +330,24 @@ def mark_seen(db, owner: str, task) -> None:
     db.flush()
 
 
+def hand_back(db, owner: str, task, since) -> int:
+    """A run that was handed its team's reports stopped before it reported, so
+    its lead never used them: they are unread again, and the next run of the
+    lead is handed them. `since` is when that run started."""
+    if since is None:
+        return 0
+    from core.database import ApolloMessage
+    rows = (db.query(ApolloMessage).filter(ApolloMessage.owner == owner, ApolloMessage.task_id == task.id,
+                                           ApolloMessage.kind == "report",
+                                           ApolloMessage.from_agent != PERSON,
+                                           ApolloMessage.seen_at.isnot(None),
+                                           ApolloMessage.seen_at >= since).all())
+    for m in rows:
+        m.seen_at = None
+    db.flush()
+    return len(rows)
+
+
 # ── when a run lands ───────────────────────────────────────────────────────
 
 def verdict_of(report: str) -> Optional[str]:
@@ -293,6 +364,16 @@ def _agent_name(owner: str, agent_id: Optional[str]) -> str:
     from src.agents.catalogue import get_agent
     m = get_agent(owner, agent_id)
     return m.name if m is not None else agent_id
+
+
+def finishing(db, task) -> bool:
+    """Whether a report from `task`'s lead now would finish it: none of its
+    team is still out, and no report is waiting for it unread. What `landed`
+    checks before it lets a task finish, asked without moving anything."""
+    owner = task.owner
+    if any(k.state != "done" for k in children(db, owner, task)):
+        return False
+    return not reports_for(db, owner, task)
 
 
 def landed(db, task, report: str, outcome: str) -> Dict[str, Any]:
@@ -347,9 +428,15 @@ def _to_review(db, task, link, report: str, outcome: str) -> Dict[str, Any]:
             f"Answer pass to accept it as it is, or say what to change.", T.LINE_MAX))
         db.flush()
         return {"state": "needs_you", "start": [], "line": None}
-    brief = (f"Review {author}'s work on “{task.title}” before it counts as done. Check it against "
-             f"its brief, plainly. Open your report with `Verdict: pass` or `Verdict: changes`, then "
-             f"say what has to change and why.\n\nIts brief:\n{task.brief or task.title}")
+    # The reviewer is handed the work itself. It used to get the brief alone:
+    # the report was logged as a `review` message, which no run is handed
+    # (`reports_for` reads `report`), so it passed or failed work it never saw.
+    brief = _clip(
+        f"Review {author}'s work on “{task.title}” before it counts as done. Check it against "
+        f"its brief, plainly. Open your report with `Verdict: pass` or `Verdict: changes`, then "
+        f"say what has to change and why.\n\nIts brief:\n{_clip(task.brief or task.title, 2400)}"
+        f"\n\nThe work, as {author} reported it:\n{_clip(report, 4800) or '(it reported nothing)'}",
+        T.BRIEF_MAX)
     rv = T.create(db, owner, title=_clip(f"{m.name} reviews: {task.title}", T.TITLE_MAX), brief=brief,
                   kind=task.kind, parent_id=task.id, lead_agent=m.id, started_by="apollo",
                   space_id=task.space_id)
@@ -400,8 +487,13 @@ def _done(db, task, link, report: str, outcome: str) -> Dict[str, Any]:
         db.flush()
         return {"state": "done", "start": [parent.id], "line": None}
     if parent.state == "waiting" and all(k.state == "done" for k in children(db, owner, parent)):
-        T.set_state(parent, "working", next_step="Its team reported back.")
-        start.append(parent.id)
+        # A delegate can finish while the run that handed it the work is still
+        # saying so. That run finds this report unread when it lands and runs
+        # again with it (`landed`); starting it here as well ran the lead
+        # twice at once.
+        if not run_going(db, parent):
+            T.set_state(parent, "working", next_step="Its team reported back.")
+            start.append(parent.id)
     db.flush()
     return {"state": "done", "start": start, "line": None}
 
@@ -436,6 +528,8 @@ def answered(db, task, said: str) -> Optional[Dict[str, Any]]:
     link.stage = None
     link.rounds = (link.rounds or 0) + 1
     T.set_state(task, "working", next_step=_clip(f"You asked for changes: {said}", T.LINE_MAX))
+    from src.apollo import progress as P
+    P.say(db, task, f"I checked your work and want changes before it counts: {said}")
     db.flush()
     return {"run_this": True, "start": []}
 
@@ -475,4 +569,5 @@ def plan_parts(db, task) -> Dict[str, Any]:
                      "`Verdict: changes`, then say plainly what has to change and why.")
     elif link is not None and link.via == "ask":
         lines.append("You were asked one question. Your report is the answer, with what it rests on.")
-    return {"lines": lines, "context_messages": msgs, "ceiling": _ceiling(link), "fleet": may}
+    return {"lines": lines, "context_messages": msgs, "ceiling": _ceiling(link), "fleet": may,
+            "handed": link is not None}

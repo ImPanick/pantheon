@@ -54,6 +54,11 @@ let _seenAt = '';            // when the person last looked, for home's "since y
 let _offSpace = null;
 let _gen = 0;
 let _watch = null;           // what moves the control pane between the sidebar and the deck
+let _parts = null;           // the open goal's board: one node per section, each redrawn on its own
+let _liveTimer = null;       // the open goal's run, read between the deck's polls while it works
+let _polls = 0;              // how many times the deck has read the server since it was mounted
+const LIVE_MS = 1500;
+const API_MS = 15000;
 
 function _say(msg) {
   try { uiModule.showToast(msg); } catch (_) { /* no toast host */ }
@@ -74,18 +79,43 @@ function _btn(cls, text, onClick, label) {
   return b;
 }
 
+/** A button whose press sends a request about a goal (Start, Stop, Mark
+ *  done): it waits for its answer, reading `busy` meanwhile, so a second
+ *  press sends nothing (`D.pressOnce`). */
+function _actBtn(cls, text, busy, act, label) {
+  const b = _btn(cls, text, () => D.pressOnce([b], act, { on: b, words: busy }), label);
+  return b;
+}
+
 async function _api(path, { method = 'GET', body } = {}) {
   const opts = { method, credentials: 'same-origin', headers: {} };
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
-  const res = await fetch(path, opts);
+  // A request that never answers used to hold the next poll for good: the
+  // loop waits for this one before it sets its timer.
+  let giveUp = null;
+  if (typeof AbortController === 'function') {
+    const stop = new AbortController();
+    opts.signal = stop.signal;
+    giveUp = setTimeout(() => stop.abort(), API_MS);
+  }
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch (err) {
+    throw new Error(err && err.name === 'AbortError' ? 'Apollo took too long to answer.' : 'Apollo could not be reached.');
+  } finally {
+    if (giveUp) clearTimeout(giveUp);
+  }
   let data = null;
   try { data = await res.json(); } catch (_) { data = null; }
   if (!res.ok) {
     const why = data && typeof data.detail === 'string' ? data.detail : `Apollo could not do that (${res.status}).`;
-    throw new Error(why);
+    // The status goes with it: "this goal is gone" (404, 403) is not "the
+    // read failed this once", and the board treats the two differently.
+    throw Object.assign(new Error(why), { status: res.status });
   }
   return data;
 }
@@ -179,7 +209,10 @@ function _newGoalForm() {
     e.preventDefault();
     const words = title.value.trim();
     if (!words) { title.focus(); return; }
+    // Staffing a goal takes a second or two (its lead is written and hired):
+    // the button says so at once, so the press is never met with nothing.
     go.disabled = true;
+    go.textContent = 'Starting…';
     try {
       const t = await _api('/api/apollo/tasks', {
         method: 'POST',
@@ -188,12 +221,17 @@ function _newGoalForm() {
       title.value = '';
       brief.value = '';
       form.hidden = true;
-      _say(t.lead_agent ? `On it. ${t.lead_name || 'The lead'} is leading it.` : (t.next_step || 'Started.'));
+      // "On it" only when a run did start: a goal whose lead could not be
+      // started comes back asking, and the toast says why instead.
+      const stalled = t.started === false || t.state === 'needs_you';
+      _say(stalled ? (t.question || t.next_step || 'Made, but it has not started.')
+        : (t.lead_agent ? `On it. ${t.lead_name || 'The lead'} is leading it.` : (t.next_step || 'Started.')));
       await openGoal(t.id);
     } catch (err) {
       _say(err.message);
     } finally {
       go.disabled = false;
+      go.textContent = 'Start it';
     }
   });
   return { form, title };
@@ -389,20 +427,27 @@ function _approvalRow(a) {
   const row = _el('div', 'apo-need');
   row.dataset.taskId = a.task_id;
   row.appendChild(_btn('apo-link apo-need-t', a.title, () => openGoal(a.task_id)));
-  row.appendChild(_el('p', 'apo-q', `Waiting for your OK to use ${a.tool}.`));
-  if (a.why) row.appendChild(_el('p', 'apo-card-line', a.why));
+  // Who asks, to do what, and the exact thing: nobody should answer a card
+  // without seeing the command it is for.
+  const w = D.approvalWords(a);
+  row.appendChild(_el('p', 'apo-q', w.ask));
+  if (w.detail) row.appendChild(_el('pre', 'apo-need-what', w.detail));
+  if (w.why) row.appendChild(_el('p', 'apo-card-line', w.why));
   const acts = _el('div', 'apo-acts');
-  const answer = (decision, said) => async () => {
+  // One answer per card: Allow and Deny both wait while either is on its way.
+  const pair = [];
+  const answer = (decision, said) => () => D.pressOnce(pair, async () => {
     try {
       await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
         method: 'POST', body: { approval_id: a.approval_id, decision },
       });
       _say(said);
     } catch (err) { _say(err.message); }
-    refresh();
-  };
-  acts.appendChild(_btn('apo-primary', 'Allow once', answer('approve_task', 'Allowed. The lead carries on.'), `Allow once: ${a.tool}`));
-  acts.appendChild(_btn('', 'Deny', answer('deny', 'Denied. It was not done.'), `Deny: ${a.tool}`));
+    await refresh();
+  });
+  pair.push(_btn('apo-primary', 'Allow once', answer('approve_task', 'Allowed. The lead carries on.'), `Allow once: ${a.tool}`));
+  pair.push(_btn('', 'Deny', answer('deny', 'Denied. It was not done.'), `Deny: ${a.tool}`));
+  for (const b of pair) acts.appendChild(b);
   row.appendChild(acts);
   return row;
 }
@@ -413,6 +458,16 @@ function _drawNeeds(tasks, approvals) {
   if (_sigs.needs === sig) return;
   _sigs.needs = sig;
   const box = _deck.needsList;
+  // A new question arriving redraws the list. What the person had typed into
+  // another answer, and where their cursor was, is put back.
+  const typed = {};
+  let focused = null;
+  for (const row of box.querySelectorAll('.apo-need')) {
+    const input = row.querySelector('.apo-input');
+    if (!input || !row.dataset.taskId) continue;
+    if (input.value) typed[row.dataset.taskId] = input.value;
+    if (typeof document !== 'undefined' && document.activeElement === input) focused = row.dataset.taskId;
+  }
   box.replaceChildren();
   _deck.needsCount.textContent = String(asks.length + approvals.length);
   if (!asks.length && !approvals.length) {
@@ -425,8 +480,12 @@ function _drawNeeds(tasks, approvals) {
     row.dataset.taskId = t.id;
     row.appendChild(_btn('apo-link apo-need-t', t.title, () => openGoal(t.id)));
     if (t.question) row.appendChild(_el('p', 'apo-q', t.question));
-    row.appendChild(_answerBox(t));
+    const answer = _answerBox(t);
+    const input = answer.querySelector('.apo-input');
+    if (input && typed[t.id]) input.value = typed[t.id];
+    row.appendChild(answer);
     box.appendChild(row);
+    if (input && focused === t.id) { try { input.focus(); } catch (_) { /* not on the page yet */ } }
   }
 }
 
@@ -437,6 +496,8 @@ function _drawHome(tasks, approvals) {
   const sig = JSON.stringify(['home', h]);
   if (_sigs.board === sig) return;
   _sigs.board = sig;
+  _parts = null;
+  _stopLive();
   const board = _deck.board;
   board.replaceChildren();
   board.appendChild(_el('h3', 'apo-board-t', h.headline));
@@ -466,90 +527,332 @@ async function _start(task) {
     const out = await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/start`, { method: 'POST' });
     _say(out && out.started ? 'The lead is on it.' : (out && out.why) || 'It could not start.');
   } catch (err) { _say(err.message); }
-  refresh();
+  await refresh();
 }
 
-function _drawGoal(task, team) {
-  const steps = D.planSteps(team);
-  const moves = D.handoffs(team);
-  const now = D.runningNow(team);
-  const sig = JSON.stringify(['goal', task, steps, moves, now]);
-  if (_sigs.board === sig) return;
-  _sigs.board = sig;
+async function _stop(task) {
+  try {
+    await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/stop`, { method: 'POST' });
+    _say('Stopped. Nothing more runs on it until you say.');
+  } catch (err) { _say(err.message); }
+  await refresh();
+}
+
+/** Take the goal as done on the person's word, with what its lead last
+ *  reported as the outcome. */
+async function _markDone(task) {
+  try {
+    await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}`, {
+      method: 'PATCH', body: { state: 'done', outcome: task.next_step || 'Marked done.' },
+    });
+    _say('Marked done.');
+  } catch (err) { _say(err.message); }
+  await refresh();
+}
+
+/** The open goal's board, made once per goal: a header and one section each
+ *  for what it waits on, its plan, its team, who is on it now and its
+ *  handoffs. Each is redrawn only when what it shows changed (`_part`), so a
+ *  token count moving never rebuilds an answer being typed or drops the lead
+ *  chat's cursor, which a whole-board redraw did on every poll. */
+function _boardOf(task) {
+  if (_parts && _parts.id === task.id) return _parts;
   const board = _deck.board;
-  // The lead's chat is kept across redraws: it reads and streams on its own.
   if (_chat && _chat.el.parentNode) _chat.el.parentNode.removeChild(_chat.el);
   board.replaceChildren();
-
   const head = _el('header', 'apo-board-h');
   head.dataset.taskId = task.id;
-  const t = _el('h3', 'apo-board-t');
-  t.appendChild(_dot(M.dotOf(task.state)));
-  t.appendChild(document.createTextNode(` ${task.title}`));
-  head.appendChild(t);
-  const c = D.cardOf(task);
-  head.appendChild(_el('p', 'apo-board-meta', [c.dot.words, c.lead].join(' · ')));
-  head.appendChild(_el('p', 'apo-board-meta', M.budgetLine(task)));
-  const verb = M.runVerb(task);
-  if (verb) {
-    const acts = _el('div', 'apo-acts');
-    acts.appendChild(_btn('apo-primary', verb, () => _start(task), `${verb}: ${task.title}`));
-    head.appendChild(acts);
-  }
+  const top = _el('div', 'apo-board-top');
+  const spend = _el('p', 'apo-board-meta apo-board-spend');
+  const acts = _el('div', 'apo-acts');
+  // The board is a live region, so a goal that moves is read out. The token
+  // count and *On it now* move every second and a half while a run streams:
+  // read out too, they never let a screen reader say anything else.
+  spend.setAttribute('aria-live', 'off');
+  head.appendChild(top);
+  head.appendChild(spend);
+  head.appendChild(acts);
   board.appendChild(head);
-
-  if (task.state === 'needs_you' && task.question) {
-    const ask = _section('Needs your answer', 'apo-deck-ask');
-    ask.appendChild(_el('p', 'apo-q', task.question));
-    ask.appendChild(_answerBox(task));
-    board.appendChild(ask);
-  } else if (task.state === 'done' && task.outcome) {
-    const done = _section('Outcome', 'apo-deck-outcome');
-    done.appendChild(renderText(_el('div', 'apo-card-line'), task.outcome));
-    board.appendChild(done);
-  } else if (task.next_step) {
-    const next = _section('Next');
-    next.appendChild(_el('p', 'apo-card-line', task.next_step));
-    board.appendChild(next);
-  }
-
-  const plan = _section('Plan');
-  const ol = _el('ol', 'apo-plan');
-  for (const s of steps) {
-    const li = _el('li', 'apo-step');
-    li.dataset.taskId = s.id;
-    li.style.setProperty('--depth', String(s.depth));
-    li.appendChild(_dot(s.dot));
-    li.appendChild(_el('span', 'apo-step-t', s.title));
-    li.appendChild(_el('span', 'apo-step-who', `${s.owner} · ${s.role} · ${s.dot.words}`));
-    ol.appendChild(li);
-  }
-  plan.appendChild(ol);
-  if (steps.length <= 1) plan.appendChild(_el('p', 'apo-deck-none', 'The lead hasn\'t handed any part of this on yet.'));
-  board.appendChild(plan);
-
-  const on = _section('On it now');
-  if (now.length) {
-    for (const r of now) on.appendChild(_el('p', 'apo-card-line', `${r.owner}: ${r.on}`));
-  } else on.appendChild(_el('p', 'apo-deck-none', 'Nobody is running on this right now.'));
-  board.appendChild(on);
-
-  const log = _section('Handoffs');
-  if (moves.length) {
-    const ul = _el('ul', 'apo-moves');
-    for (const m of moves) {
-      const li = _el('li', `apo-move apo-move-${m.kind}`, m.line);
-      ul.appendChild(li);
-    }
-    log.appendChild(ul);
-  } else log.appendChild(_el('p', 'apo-deck-none', 'No handoffs yet.'));
-  board.appendChild(log);
-
+  const part = (title, cls) => {
+    const sec = _section(title, cls);
+    const body = _el('div', 'apo-deck-sec-b');
+    sec.appendChild(body);
+    board.appendChild(sec);
+    return { sec, title: sec.firstChild, body };
+  };
+  _parts = {
+    id: task.id, head, top, spend, acts, sigs: {},
+    note: part('Next'), plan: part('Plan'), team: part('Team'), now: part('On it now'), log: part('Handoffs'),
+  };
+  _parts.now.body.setAttribute('aria-live', 'off');
   if (!_chat || _chat.taskId !== String(task.id)) {
     _chat?.destroy();
     _chat = createTaskChat(task.id);
   }
   board.appendChild(_chat.el);
+  return _parts;
+}
+
+/** Redraw one part of the board when `shown` differs from what it last drew. */
+function _part(name, shown, draw) {
+  const sig = JSON.stringify(shown);
+  if (_parts.sigs[name] === sig) return;
+  _parts.sigs[name] = sig;
+  draw();
+}
+
+function _drawNow(task, team, live) {
+  const now = D.runningNow(team);
+  const who = D.followed(team);
+  const l = D.liveNow(live);
+  const p = _parts.now;
+  _part('now', [now, who, l], () => {
+    p.body.replaceChildren();
+    if (!now.length) {
+      p.body.appendChild(_el('p', 'apo-deck-none', 'Nobody is running on this right now.'));
+      return;
+    }
+    // The goal's own title is the board's heading: its lead's line says only
+    // that it is on it. A teammate's line says which part it was handed.
+    for (const r of now) {
+      p.body.appendChild(_el('p', 'apo-card-line', r.on === task.title ? `${r.owner} is on it.` : `${r.owner}: ${r.on}`));
+    }
+    if (!who) return;
+    if (l.note) p.body.appendChild(_el('p', 'apo-card-line apo-live-note', l.note));
+    else if (l.words && l.words !== 'Working') p.body.appendChild(_el('p', 'apo-card-line apo-live-note', `${l.words}.`));
+    if (l.saying) p.body.appendChild(_el('p', 'apo-live-say', l.saying));
+    else if (l.thinking) p.body.appendChild(_el('p', 'apo-live-say apo-live-thinking', 'Thinking…'));
+    if (l.steps.length) {
+      const ul = _el('ul', 'apo-live-steps');
+      ul.setAttribute('aria-label', `What ${who.owner} just did`);
+      for (const st of l.steps) {
+        const li = _el('li', `apo-live-step apo-live-${st.status || 'running'}`);
+        li.appendChild(_el('span', 'apo-live-tool', st.tool));
+        const what = _el('span', 'apo-live-what', st.detail);
+        if (st.detail) what.title = st.detail;
+        li.appendChild(what);
+        if (st.status && st.status !== 'ok') li.appendChild(_el('span', 'apo-live-how', st.status));
+        ul.appendChild(li);
+      }
+      p.body.appendChild(ul);
+    }
+  });
+  // Tokens only go up: the team's count is read every few seconds and the
+  // run's own between, and the older of the two never takes the line back.
+  _parts.used = Math.max(_parts.used || 0, D.tokensUsed(task, team, live));
+  const spend = D.spendLine(task, team, live, _parts.used);
+  if (_parts.spend.textContent !== spend) _parts.spend.textContent = spend;
+}
+
+function _drawGoal(task, team, live) {
+  const P = _boardOf(task);
+  const c = D.cardOf(task);
+  // Busy is anyone on the goal working, the lead or a teammate under it: Stop
+  // reaches all of them, and Run again waits until they have let go.
+  const busy = (task.state === 'working' && !!task.hire_id) || D.runningNow(team).length > 0;
+  const verb = busy ? '' : M.runVerb(task);
+  const asking = task.state === 'needs_you';
+  // The run's note (a card it waits on, room it waits for), unless the state
+  // beside it already says the same words.
+  let note = task.state === 'working' ? String((task.progress && task.progress.note) || '') : '';
+  if (note.replace(/\.$/, '') === c.dot.words) note = '';
+
+  _part('head', [task.title, task.state, c.dot.words, c.lead, note, verb, busy, asking], () => {
+    P.top.replaceChildren();
+    const t = _el('h3', 'apo-board-t');
+    t.appendChild(_dot(M.dotOf(task.state)));
+    t.appendChild(document.createTextNode(` ${task.title}`));
+    P.top.appendChild(t);
+    P.top.appendChild(_el('p', 'apo-board-meta', [c.dot.words, c.lead].join(' · ')));
+    if (note) P.top.appendChild(_el('p', 'apo-board-meta apo-board-note', note));
+    P.acts.replaceChildren();
+    // A button acts on the goal as the board last read it, not as it was when
+    // the button was drawn: the lead's last words are what Mark done keeps.
+    const latest = () => (_parts && _parts.id === task.id && _parts.last && _parts.last.task) || task;
+    if (verb) P.acts.appendChild(_actBtn('apo-primary', verb, 'Starting…', () => _start(latest()), `${verb}: ${task.title}`));
+    if (busy) P.acts.appendChild(_actBtn('', 'Stop', 'Stopping…', () => _stop(latest()), `Stop: ${task.title}`));
+    if (asking) P.acts.appendChild(_actBtn('', 'Mark done', '', () => _markDone(latest()), `Mark done: ${task.title}`));
+    P.acts.hidden = !P.acts.firstChild;
+  });
+
+  _part('note', [task.state, task.question, task.outcome, task.next_step], () => {
+    const p = P.note;
+    p.body.replaceChildren();
+    p.sec.className = 'apo-deck-sec';
+    p.sec.hidden = false;
+    if (task.state === 'needs_you' && task.question) {
+      p.sec.className = 'apo-deck-sec apo-deck-ask';
+      p.title.textContent = 'Needs your answer';
+      p.body.appendChild(_el('p', 'apo-q', task.question));
+      p.body.appendChild(_answerBox(task));
+    } else if (task.state === 'done' && task.outcome) {
+      p.sec.className = 'apo-deck-sec apo-deck-outcome';
+      p.title.textContent = 'Outcome';
+      p.body.appendChild(renderText(_el('div', 'apo-card-line'), task.outcome));
+    } else if (task.next_step) {
+      p.title.textContent = 'Next';
+      p.body.appendChild(_el('p', 'apo-card-line', task.next_step));
+    } else {
+      p.sec.hidden = true;
+    }
+  });
+
+  const ticks = D.planTicks(task);
+  _part('plan', [ticks, task.state], () => {
+    const p = P.plan;
+    p.body.replaceChildren();
+    p.title.textContent = ticks.words ? `Plan · ${ticks.words}` : 'Plan';
+    if (!ticks.of) {
+      p.body.appendChild(_el('p', 'apo-deck-none', task.state === 'working'
+        ? 'The lead hasn\'t written its plan yet.' : 'The lead wrote no plan for this.'));
+      return;
+    }
+    const ol = _el('ol', 'apo-ticks');
+    for (const st of ticks.steps) {
+      const li = _el('li', `apo-tick${st.done ? ' is-done' : ''}`);
+      const box = _el('span', 'apo-tick-box', st.done ? '✓' : '');
+      box.setAttribute('aria-hidden', 'true');
+      li.appendChild(box);
+      li.appendChild(_el('span', 'apo-tick-t', st.text));
+      li.setAttribute('aria-label', `${st.done ? 'Done' : 'To do'}: ${st.text}`);
+      ol.appendChild(li);
+    }
+    p.body.appendChild(ol);
+  });
+
+  const steps = D.planSteps(team);
+  _part('team', [steps, task.state === 'done'], () => {
+    const p = P.team;
+    p.body.replaceChildren();
+    // A goal its lead works alone has no team to list: the heading already
+    // names the goal, its lead and where it is.
+    if (steps.length <= 1) {
+      p.body.appendChild(_el('p', 'apo-deck-none', task.state === 'done'
+        ? 'The lead did this itself.' : 'The lead hasn\'t handed any part of this on yet.'));
+      return;
+    }
+    const ol = _el('ol', 'apo-plan');
+    for (const st of steps) {
+      const li = _el('li', 'apo-step');
+      li.dataset.taskId = st.id;
+      li.style.setProperty('--depth', String(st.depth));
+      li.appendChild(_dot(st.dot));
+      li.appendChild(_el('span', 'apo-step-t', st.title));
+      li.appendChild(_el('span', 'apo-step-who', [st.owner, st.role, st.dot.words, st.plan].filter(Boolean).join(' · ')));
+      ol.appendChild(li);
+    }
+    p.body.appendChild(ol);
+  });
+
+  _drawNow(task, team, live);
+
+  const moves = D.handoffs(team);
+  _part('log', moves, () => {
+    const p = P.log;
+    p.body.replaceChildren();
+    if (!moves.length) { p.body.appendChild(_el('p', 'apo-deck-none', 'No handoffs yet.')); return; }
+    const ul = _el('ul', 'apo-moves');
+    for (const m of moves) ul.appendChild(_el('li', `apo-move apo-move-${m.kind}`, m.line));
+    p.body.appendChild(ul);
+  });
+
+  _parts.last = { task, team };
+  if (busy) _startLive(); else _stopLive();
+}
+
+/** While anyone on the open goal works, the run the board follows is read
+ *  between the deck's polls, so *On it now* and the token count move as the
+ *  model does. Only that section and the spend line are touched. A run that
+ *  has let go brings the whole board up to date at once. */
+const _LIVE = ['going', 'queued', 'asking', 'deferred'];
+
+function _startLive() {
+  if (_liveTimer) return;
+  const tick = async () => {
+    _liveTimer = null;
+    if (!_deck || !_parts || !_goal || !_parts.last) return;
+    const id = _goal;
+    const who = D.followed(_parts.last.team);
+    if (!who) return;
+    let live = null;
+    try { live = await _api(`/api/apollo/tasks/${encodeURIComponent(who.id)}/run`); } catch (_) { live = null; }
+    if (!_deck || !_parts || _goal !== id || !_parts.last) return;
+    if (live && !_LIVE.includes(live.status)) {
+      // Once, not on every tick: a goal still marked Working a moment after
+      // its run ended is read again by the deck's own poll.
+      _parts.idle = (_parts.idle || 0) + 1;
+      if (_parts.idle === 1) refresh();
+      return;
+    }
+    if (live) { _parts.idle = 0; _drawNow(_parts.last.task, _parts.last.team, live); }
+    if (!_liveTimer) _liveTimer = setTimeout(tick, LIVE_MS);
+  };
+  _liveTimer = setTimeout(tick, LIVE_MS);
+}
+
+function _stopLive() {
+  clearTimeout(_liveTimer);
+  _liveTimer = null;
+}
+
+// ── Apollo's lines in the thread ───────────────────────────────────────────
+
+/** Apollo's line about a goal (on it, done, needs you) is saved by the run,
+ *  not streamed by a reply, so the thread under the deck showed it only after
+ *  a reload. When a goal has moved, and now and then for a check-in, the
+ *  thread is asked to draw the lines it does not have yet (`sessions.js`). */
+const LINES_EVERY = 6;       // polls: a check-in with no goal behind it shows within half a minute
+
+function _showLines(tasks) {
+  _drawLineRows(tasks);
+  const moved = JSON.stringify(tasks.map((t) => [t.id, t.state, t.updated_at]));
+  _polls += 1;
+  if (_sigs.lines === moved && _polls % LINES_EVERY) return;
+  _sigs.lines = moved;
+  import('./sessions.js').then((S) => S.showPostedLines?.())
+    .then((drawn) => { if (drawn && _deck) _drawLineRows(tasks); })
+    .catch(() => { /* the board still draws */ });
+}
+
+/** The goal's row under Apollo's first line about it in the thread: who leads
+ *  it, where it is and how far its plan has got, kept as the goal moves. A
+ *  press opens the goal on the board. The thread's bubbles are the chat's; the
+ *  deck only adds its own row to the ones that name a goal (`sessions.js`
+ *  marks them) and takes its rows away when it leaves. */
+function _drawLineRows(tasks) {
+  const history = document.getElementById('chat-history');
+  if (!history || typeof history.querySelectorAll !== 'function') return;
+  const byId = new Map(tasks.map((t) => [String(t.id), t]));
+  const seen = new Set();
+  for (const msg of history.querySelectorAll('[data-apollo-task]')) {
+    const id = String(msg.dataset.apolloTask || '');
+    const task = byId.get(id);
+    let row = msg.querySelector('.apo-line-goal');
+    if (!task || seen.has(id)) { if (row) row.remove(); continue; }
+    seen.add(id);
+    const r = D.lineRow(task);
+    const sig = JSON.stringify(r);
+    if (row && row.dataset.sig === sig) continue;
+    if (!row) {
+      row = _el('button', 'apo-line-goal');
+      row.type = 'button';
+      row.addEventListener('click', () => {
+        openGoal(id);
+        try { _deck?.board.scrollIntoView({ block: 'nearest' }); } catch (_) { /* nothing to scroll */ }
+      });
+      const footer = msg.querySelector('.msg-footer');
+      if (footer && footer.parentNode === msg) msg.insertBefore(row, footer); else msg.appendChild(row);
+    }
+    row.dataset.sig = sig;
+    row.setAttribute('aria-label', `${r.label}. ${r.words}`);
+    row.replaceChildren(_dot(r.dot), _el('span', 'apo-line-goal-t', r.words), _el('span', 'apo-line-goal-go', 'Open'));
+  }
+}
+
+function _clearLineRows() {
+  const history = document.getElementById('chat-history');
+  if (!history || typeof history.querySelectorAll !== 'function') return;
+  for (const row of history.querySelectorAll('.apo-line-goal')) row.remove();
 }
 
 // ── the loop ───────────────────────────────────────────────────────────────
@@ -574,6 +877,7 @@ export async function refresh() {
   }
   if (gen !== _gen || !_deck) return;
   _deck.status.textContent = '';
+  _showLines(tasks);
   _drawRail(tasks);
   _drawNeeds(tasks, approvals);
   _drawMail();
@@ -581,18 +885,34 @@ export async function refresh() {
   if (_goal) {
     let task = tasks.find((x) => x.id === _goal);
     let team = null;
+    let live = null;
     try {
       [task, team] = await Promise.all([
         task ? Promise.resolve(task) : _api(`/api/apollo/tasks/${encodeURIComponent(_goal)}`),
         _api(`/api/apollo/tasks/${encodeURIComponent(_goal)}/team`),
       ]);
     } catch (err) {
-      // The goal went (removed, or another space's): back to home.
-      if (gen === _gen && _deck) { _sigs = {}; openGoal(null); }
+      if (gen !== _gen || !_deck) return;
+      // The goal went (removed, or another space's): back to home. A read
+      // that only failed this once (a dropped connection, a 5xx, a request
+      // given up on) leaves the board, the lead chat and what was typed in
+      // it where they are, and says so; the next poll reads again. That is
+      // for the goal the board already shows. A goal just pressed has no
+      // board yet: what is on the page is the goal that was open before,
+      // with its buttons and lead chat live under the new one's name in the
+      // rail. That press goes home too, and says why.
+      const why = (err && err.message) || 'Apollo could not be reached.';
+      if (err && (err.status === 404 || err.status === 403)) { _sigs = {}; openGoal(null); }
+      else if (!_parts || _parts.id !== _goal) { _sigs = {}; _say(why); openGoal(null); }
+      else _deck.status.textContent = why;
       return;
     }
     if (gen !== _gen || !_deck) return;
-    _drawGoal(task, team);
+    const who = D.followed(team);
+    if (who) live = await _api(`/api/apollo/tasks/${encodeURIComponent(who.id)}/run`).catch(() => null);
+    if (gen !== _gen || !_deck) return;
+    _sigs.board = `goal:${task.id}`;
+    _drawGoal(task, team, live);
   } else {
     _drawHome(tasks, approvals);
   }
@@ -603,8 +923,30 @@ export async function openGoal(id) {
   _goal = id || null;
   _sigs.rail = null;
   _sigs.board = null;
+  _parts = null;
+  _stopLive();
   if (!_goal && _chat) { _chat.destroy(); _chat = null; }
   await refresh();
+  _showBoard();
+}
+
+/** In one column (a phone, or the workspace wide open) the board sits under
+ *  Needs you and the goals, out of sight: a goal pressed in the rail, or Home,
+ *  changed nothing the person could see. The deck scrolls to the board's head,
+ *  and only when that head is outside it. */
+function _showBoard() {
+  const deck = _deck && _deck.root;
+  const board = _deck && _deck.board;
+  if (!deck || !board || typeof board.getBoundingClientRect !== 'function') return;
+  const d = deck.getBoundingClientRect();
+  const b = board.getBoundingClientRect();
+  // Only where the deck itself scrolls, and the board starts below its top third.
+  if (!(d.height > 0) || deck.scrollHeight <= deck.clientHeight + 1) return;
+  if (b.top >= d.top - 1 && b.top <= d.top + d.height / 3) return;
+  const top = Math.max(0, deck.scrollTop + (b.top - d.top) - 4);
+  // At once: the board was just asked for, so showing it is not a flourish, and
+  // a scroll that names its own behaviour ignores reduced motion (`P1-15`).
+  deck.scrollTop = top;
 }
 
 export function openGoalId() { return _goal; }
@@ -717,16 +1059,20 @@ export function mountDeck() {
 export function unmountDeck() {
   clearTimeout(_timer);
   _timer = null;
+  _stopLive();
+  _parts = null;
   _gen += 1;
   if (_chat) { _chat.destroy(); _chat = null; }
   if (_offSpace) { _offSpace(); _offSpace = null; }
   if (_watch) { _watch(); _watch = null; }
+  _clearLineRows();
   _deck?.control.remove();
   document.documentElement?.classList.remove('apollo-docked');
   _deck?.root.remove();
   _deck = null;
   _goal = null;
   _sigs = {};
+  _polls = 0;
 }
 
 export function isDeckMounted() { return !!_deck; }
