@@ -161,7 +161,9 @@ def test_a_leads_parked_approval_is_listed_for_its_owner_alone(world, monkeypatc
     assert got == [{"task_id": mine, "title": "Find a Saturday dentist", "run_task_id": "st-ada",
                     "run_id": "run-1", "approval_id": "ap-1", "tool": "send_email",
                     "question": "Find a Saturday dentist: allow send_email?",
-                    "why": "It writes outside Pantheon."}]
+                    "why": "It writes outside Pantheon.",
+                    # Who asks and the exact thing (2026-11-25): nobody answers a card blind.
+                    "lead": "the lead", "detail": ""}]
     assert done not in [a["task_id"] for a in got]
     bobs = world.client(MEMBER).get("/api/apollo/approvals").json()["approvals"]
     assert [a["approval_id"] for a in bobs] == ["ap-4"]
