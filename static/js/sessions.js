@@ -232,7 +232,91 @@ function _renderHistoryMessage(msg, modelName) {
       displayContent = `[Doc edit: ${docEditMatch[1]}] ${docEditMatch[3]}`;
     }
   }
-  return _addHistoryMessageWithFullRenderer(msg.role, displayContent, modelName, meta);
+  const els = _addHistoryMessageWithFullRenderer(msg.role, displayContent, modelName, meta);
+  // A line Apollo posted about a goal says which: its deck draws the goal's
+  // row under it and keeps it live (`apolloDeck.js: _drawLineRows`).
+  const goal = meta && (meta.apollo_task_id || meta.apollo_task);
+  if (goal) for (const el of els || []) if (el && el.dataset) el.dataset.apolloTask = String(goal);
+  return els;
+}
+
+/** True for a line Apollo posted into its chat about a goal, outside any reply
+ *  (`src/apollo/chat.py: post_line`): on it, done, needs you, a check-in. */
+function _isPostedLine(msg) {
+  const m = msg && msg.metadata;
+  return !!m && msg.role === 'assistant'
+    && (m.source === 'apollo' || !!m.apollo_task_id || !!m.apollo_task || !!m.apollo);
+}
+
+/** Draw the lines Apollo posted into the open chat since the thread was drawn,
+ *  without loading the thread again. A goal that finished used to say so only
+ *  after a reload: its line is saved by the run, not streamed by a reply. Reads
+ *  the newest messages and draws each posted line no bubble has yet, from the
+ *  oldest row the page already shows onward, in order, under what is there.
+ *  Nothing while a reply is being written into this chat. Answers how many
+ *  lines it drew. */
+export async function showPostedLines({ limit = 12 } = {}) {
+  const id = currentSessionId;
+  const box = document.getElementById('chat-history');
+  const writing = () => _streamingSessions.has(id) || _researchingSessions.has(id)
+    || !!(window.chatModule && window.chatModule.hasActiveStream && window.chatModule.hasActiveStream(id));
+  if (!id || !box || writing()) return 0;
+  const read = async (n) => {
+    try {
+      const res = await fetch(_historyUrl(id, { limit: n }));
+      return res.ok ? await res.json() : null;
+    } catch (_) {
+      return null;
+    }
+  };
+  const have = new Set();
+  const after = (rows) => {
+    // The rows from the oldest one the page already shows. The thread draws
+    // fewer rows than this reads on a phone (8 against 12), so "no bubble
+    // has it yet" also named older lines the pager had not reached: they
+    // were drawn at the bottom as if just said, and again in their place
+    // when the person scrolled up. Older than the page reaches is the
+    // pager's; anything after that is the page's own. (Not "after the newest
+    // row": a reply is saved when it ends, so it sorts after a line that
+    // landed while it was being written, and that line was then never
+    // drawn.) -1 when the page shows rows and none of them is among these:
+    // where these belong is then not known.
+    for (let i = 0; i < rows.length; i += 1) {
+      const dbId = rows[i] && rows[i].metadata && rows[i].metadata._db_id;
+      if (dbId && have.has(String(dbId))) return i + 1;
+    }
+    return have.size ? -1 : 0;
+  };
+  let data = await read(limit);
+  if (!data || id !== currentSessionId || writing()) return 0;
+  box.querySelectorAll('[data-db-id]').forEach((el) => have.add(String(el.dataset.dbId)));
+  let rows = (data && data.history) || [];
+  let from = after(rows);
+  if (from < 0 && rows.length >= limit) {
+    // More was said than one read holds (a tab left in the background): look
+    // once further back for the row the page ends on.
+    data = await read(limit * 5);
+    if (!data || id !== currentSessionId || writing()) return 0;
+    rows = data.history || [];
+    from = after(rows);
+  }
+  if (from < 0) return 0;
+  const fresh = rows.slice(from).filter((msg) => _isPostedLine(msg)
+    && msg.metadata._db_id && !have.has(String(msg.metadata._db_id)));
+  if (!fresh.length) return 0;
+  // Follow the thread down only for someone already reading its end.
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  let drawn = 0;
+  for (const msg of fresh) {
+    try {
+      _renderHistoryMessage(msg, (data && data.model) || null);
+      drawn += 1;
+    } catch (e) {
+      console.warn('Failed to draw a posted line:', e, msg);
+    }
+  }
+  if (drawn && atEnd) uiModule.scrollHistoryInstant();
+  return drawn;
 }
 
 function _clearHistoryPager() {

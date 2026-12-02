@@ -390,7 +390,7 @@ Re-measured 2026-11-24, after the four waves of the owner's ruling that day (`D-
 
 **Direction as of 2026-11-24, after the four cleanup waves: the open count is falling.**
 
-Re-measured 2026-12-02, after the eighth Code IDE wave (`code-ide` P8): **9 filed, 9 closed**, open **215 → 215**, flat: as many rows were closed in the window as were filed. The ship-line composition is 0 of the last 40 `B` rows (`B2161`–`B2328`).
+Re-measured 2026-12-02, after the eighth Code IDE wave (`code-ide` P8) and the Apollo goal-run wave it was merged with: **9 filed, 9 closed**, open **224 → 224**, flat: as many rows were closed in the window as were filed. The ship-line composition is 0 of the last 40 `B` rows (`B2176`–`B2328`).
 
 **Direction as of 2026-12-02, after the eighth Code IDE wave: the open count is flat.**
 

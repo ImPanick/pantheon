@@ -2813,6 +2813,28 @@ class TaskScheduler:
         )
         return True
 
+    def withdraw_question_notice(self, approval_id) -> int:
+        """A question that has been answered is no longer announced.
+
+        The notice a parked run queues ("… is waiting for your yes", with the
+        card as `review`) is read by the page every 30 seconds. A card answered
+        before that read (Apollo's board shows it within two seconds) left its
+        notice in the queue, so the page then offered a question that no longer
+        existed: a 30-second "waiting for your yes" toast with an Answer button,
+        again on every device's next page load. Answers how many it took back."""
+        if not approval_id:
+            return 0
+
+        def _asks(note) -> bool:
+            review = note.get("review") if isinstance(note, dict) else None
+            card = review.get("approval") if isinstance(review, dict) else None
+            return isinstance(card, dict) and card.get("approval_id") == approval_id
+
+        keep = [n for n in self._pending_notifications if not _asks(n)]
+        taken = len(self._pending_notifications) - len(keep)
+        self._pending_notifications = keep
+        return taken
+
     def pop_notifications(self, owner: str = None) -> list:
         """Return and clear pending notifications.
 
@@ -3110,6 +3132,9 @@ class TaskScheduler:
         # `B1896`. A webhook's or an event's run the sweep left queued runs
         # now, with the trigger kept on its row.
         await self._dispatch_runs_queued_before_a_restart()
+        # Apollo. A goal whose lead's run the last process was holding reads
+        # Working with nothing behind it; each is asked what is true now.
+        self._settle_apollo_after_a_restart()
 
         # Advance next_run for active tasks whose next_run is already in the
         # past. Without this, a restart hits _check_due_tasks() with an empty
@@ -3716,6 +3741,11 @@ class TaskScheduler:
             if handle is current:
                 self._task_handles.pop(task_id, None)
                 self._started_by_map().pop(task_id, None)
+            if not dry:
+                # Apollo. This is the one way out of every run, so it is where
+                # a goal learns its lead's run is over however it ended
+                # (`_settle_apollo`). Nothing for any other task.
+                self._settle_apollo_soon(task_id)
             if release_executing:
                 async with self._executing_lock:
                     self._executing.discard(task_id)
@@ -4889,6 +4919,7 @@ class TaskScheduler:
             # success, no-op, defer, abort, error, and the early returns above
             # that never reached an executor. Dropping the slot here and nowhere
             # else is what keeps `_run_state` the size of what is in flight.
+            self._note_apollo_cut(run_id)        # before the slot goes: it reads it
             self._clear_run_state(run_id)
             stoppable = self._gate_stoppable_map()
             if stoppable.get(task_id) == run_id:
@@ -5231,6 +5262,8 @@ class TaskScheduler:
                                      f"Allowed once by {who} at {at}: {tool}",
                                      exact_approval=exact)
                 outcome = "resumed"
+        # Answered, whichever way: its queued notice is not offered afterwards.
+        self.withdraw_question_notice(approval_id)
         self._spawn_resume(task_id, run_id, started_by=STARTED_BY_PERSON, answer=verdict)
         return outcome, verdict
 
@@ -5636,6 +5669,10 @@ class TaskScheduler:
         from src.apollo import chat as _chat, rhythm as _rhythm
         tz_name = getattr(crew, "timezone", None) or _resolve_task_timezone(db, task)
         message, line = _rhythm.checkin(db, task.owner, tz_name)
+        # Its result line is the run log's, never the chat's (`CHECKIN_OUTPUT`);
+        # a check-in task made before that was so is set right as it runs.
+        if (task.output_target or "session") != _rhythm.CHECKIN_OUTPUT:
+            task.output_target = _rhythm.CHECKIN_OUTPUT
         db.commit()
         if message:
             _chat.post_line(self._session_manager, task.owner, message, {"apollo": "checkin"})
@@ -5988,12 +6025,17 @@ class TaskScheduler:
         person granted it for this kind of work and this action, and still holds
         the admin's ceiling (`can_auto_approve`, asked now), the card is answered
         Allow once through the run's own door, saying who and why. True when it
-        will be; the person is then not asked."""
+        will be; the person is then not asked. Never for a call that deletes
+        or overwrites (`trust.always_asks`)."""
         try:
             from src.apollo import trust as _trust
             from src.approval_mode import may_use_auto
             kind = _trust.granted_kind(db, task.owner, task.id, tool)
             if not kind or not may_use_auto(task.owner):
+                return False
+            if _trust.always_asks(waiting):
+                # A call that deletes or overwrites is the person's to answer
+                # every time, whatever was earned for this tool.
                 return False
         except Exception as err:
             logger.warning("Apollo trust unread for %s: %s", task.id, err)
@@ -6002,6 +6044,10 @@ class TaskScheduler:
         if not approval_id:
             return False
         tz_name = _resolve_task_timezone(db, task)
+        # Read now: `_answer` runs once this run has parked and let go of its
+        # session, and reading the row then raised (it is detached by then),
+        # so the card Apollo was to answer was never answered.
+        task_id, owner = task.id, task.owner
         self._record_run_step(run_id, kind="progress",
                               detail=f"You let Apollo just do {tool} for {kind}, so it's allowing it.")
 
@@ -6009,8 +6055,8 @@ class TaskScheduler:
             for _ in range(40):
                 try:
                     await self.answer_question(
-                        task_id=task.id, run_id=run_id, node_id=PLAIN_TASK_NODE, item=None,
-                        approval_id=approval_id, decision="approve_task", owner=task.owner,
+                        task_id=task_id, run_id=run_id, node_id=PLAIN_TASK_NODE, item=None,
+                        approval_id=approval_id, decision="approve_task", owner=owner,
                         session=session, tool=tool, who=f"Apollo (you let it just do this for {kind})",
                         tz_name=tz_name, busy="busy")
                     return
@@ -6349,6 +6395,7 @@ class TaskScheduler:
                 from src.apollo import runs as _apollo_runs
                 _apollo_runs.report_landed(db, task, run_id, result or "", checks=checks,
                                            endpoint_url=endpoint_url,
+                                           steps=self.run_steps(run_id),
                                            post=self._post_to_apollo,
                                            start=lambda nxt, _rid=run_id: asyncio.create_task(
                                                self._start_apollo_after(_rid, nxt)))
@@ -6365,22 +6412,263 @@ class TaskScheduler:
 
         return result
 
+    @staticmethod
+    def _streamed_tokens(live: dict) -> tuple:
+        """A stretch of a run the loop never put a number on (it parked on a
+        card, or was cut short): what was sent and what streamed back, at four
+        characters a token. An estimate, and better than the nothing a goal's
+        board read before."""
+        return (int(live.get("prompt_chars") or 0) // 4, int(live.get("chars") or 0) // 4)
+
+    async def _note_apollo_run(self, slot, *, plan=None, tokens=None, endpoint_url=None) -> None:
+        """Apollo. Tell a goal's board what its lead's run just did: the plan
+        it wrote, the tokens a stretch of it spent. Every other run — one with
+        no hire behind it — is left alone, and nothing here can fail a run.
+
+        Written off the event loop and in order (awaited), so a plan ticked
+        twice in a row is kept as its lead last wrote it and a database that
+        is busy for a moment holds up neither the loop nor the run."""
+        hire_id = ((slot or {}).get("agent") or {}).get("hire_id")
+        if not hire_id:
+            return
+
+        def write():
+            from src.apollo import runs as _apollo_runs
+            if plan:
+                _apollo_runs.note_plan(hire_id, plan)
+            if tokens and (tokens[0] or tokens[1]):
+                _apollo_runs.note_tokens(hire_id, tokens[0], tokens[1], endpoint_url)
+        try:
+            await asyncio.to_thread(write)
+        except Exception:
+            logger.warning("Could not note an Apollo run's progress (hire %s)", hire_id, exc_info=True)
+
+    def _note_apollo_cut(self, run_id) -> None:
+        """Apollo. Count the tokens of a run that left the model's stream
+        without reaching the count below it: the person pressed Stop, it ran
+        past its time, or it raised. Those are the runs a budget is for (a
+        goal that keeps timing out, or that was stopped because it was
+        burning tokens), and each one charged nothing, so the board read low
+        and *Run again* was never refused. An estimate (`_streamed_tokens`),
+        as a parked stretch's is. Nothing for a run whose stretch was counted,
+        or that leads no goal; written as its own task, so the cancel that is
+        ending this run cannot take the write with it."""
+        slot = self._runs().get(run_id) or {}
+        kept = slot.get("apollo_live")
+        if not kept:
+            return
+        live, endpoint_url = kept
+        if live.get("metered") or live.get("noted"):
+            return
+        live["noted"] = True
+        tokens = self._streamed_tokens(live)
+        if not (tokens[0] or tokens[1]) or not (slot.get("agent") or {}).get("hire_id"):
+            return
+        try:
+            job = asyncio.get_running_loop().create_task(self._note_apollo_run(
+                {"agent": dict(slot.get("agent") or {})}, tokens=tokens, endpoint_url=endpoint_url))
+        except RuntimeError:
+            return
+        pending = getattr(self, "_apollo_settles", None)
+        if pending is None:
+            pending = self._apollo_settles = set()
+        pending.add(job)
+        job.add_done_callback(pending.discard)
+
+    def run_live(self, run_id) -> dict:
+        """What a run that is going now is saying: its last words, whether the
+        model is thinking, how much has streamed, and its steps so far. Empty
+        for a run that is not going in this process."""
+        state = self._runs().get(run_id)
+        if not state:
+            return {}
+        return {"saying": state.get("saying") or "", "thinking": bool(state.get("thinking")),
+                "streamed_tokens": int(state.get("live_chars") or 0) // 4,
+                "model": state.get("model"), "steps": list(state.get("steps") or [])}
+
     async def _start_apollo_after(self, run_id, next_task_id: str, *, wait: float = 120.0) -> bool:
         """Phase 5. The fleet's next run for an Apollo goal — a delegate, a
         reviewer, or the lead again with its team's reports — started once
         this run has let go of its slot, so a lead that re-runs itself never
         overlaps its own finishing run. Started as the person's, as every
-        Apollo run is (`src/apollo/tool.py:start_run`)."""
-        from src.interactive_gate import STARTED_BY_PERSON
+        Apollo run is (`src/apollo/tool.py:start_run`).
+
+        A run that can't be started says so on its goal a moment later
+        (`_settle_apollo`: it reads Working with no run behind it)."""
         waited = 0.0
         while run_id is not None and run_id in self._runs() and waited < wait:
             await asyncio.sleep(0.25)
             waited += 0.25
         try:
-            return bool(await self.run_task_now(next_task_id, force=True, started_by=STARTED_BY_PERSON))
+            started = await self.start_apollo_run(next_task_id)
         except Exception:
             logger.warning("Could not start the Apollo fleet's next run %s", next_task_id, exc_info=True)
+            started = False
+        if not started:
+            self._settle_apollo_soon(next_task_id, known=True, patient=False)
+        return started
+
+    def _apollo_run_in_line(self, task_id: str) -> str | None:
+        """The newest run of this scheduled task that is in line or going, or
+        `None`. Read from the run table, which a run is in from before it is
+        spawned (`run_task_now`'s `run_id`) until its last write."""
+        from core.database import SessionLocal, TaskRun
+        db = SessionLocal()
+        try:
+            row = (db.query(TaskRun.id)
+                   .filter(TaskRun.task_id == task_id, TaskRun.status.in_(("queued", "running")))
+                   .order_by(TaskRun.started_at.desc()).first())
+            return row[0] if row else None
+        finally:
+            db.close()
+
+    async def start_apollo_run(self, task_id: str) -> bool:
+        """Apollo. The one door a goal's run is started through: as the
+        person's, and forced, so it waits for nothing (`B1047`). Every start
+        comes here: *Start it*, *Run again*, an answer, the fleet's next run,
+        a run that was put off for room.
+
+        **One run of a lead at a time.** A forced run takes no claim
+        (`run_task_now`), so nothing stopped a second run of the same lead
+        beside the first: a double press of *Run again*, an answer given while
+        the run that asked was still saying its last words, a freed slot and
+        the scheduler's own retry both starting a run that was put off. Two
+        runs then worked in one chat and one workstation, and Stop reached
+        only the newer one. When a run of it is in line or going, that run is
+        the one: nothing is started and the answer is True. (A run that never
+        read what the person said hands over to a new one when it lands,
+        `apollo.runs.report_landed`.)
+
+        The run's row is written before it is spawned, and nothing here
+        yields between the look and that write, so two starts on the loop
+        cannot both find the line empty.
+
+        A run started here that had been put off for room takes the
+        scheduler's retry of it with it (`apollo.runs.disarm`)."""
+        from src.interactive_gate import STARTED_BY_PERSON
+        if task_id in self._executing or self._apollo_run_in_line(task_id) is not None:
+            return True
+        started = bool(await self.run_task_now(task_id, force=True, started_by=STARTED_BY_PERSON,
+                                               run_id=str(uuid.uuid4())))
+        if started:
+            from core.database import SessionLocal
+            from src.apollo import runs as _apollo_runs
+            db = SessionLocal()
+            try:
+                if _apollo_runs.disarm(db, [task_id]):
+                    db.commit()
+            except Exception:
+                db.rollback()
+                logger.warning("Could not take back the retry of Apollo run %s", task_id, exc_info=True)
+            finally:
+                db.close()
+        return started
+
+    #: How long after a lead's run lets go its goal is asked what is true. Long
+    #: enough for the fleet's next run (`_start_apollo_after`) to be in line.
+    APOLLO_SETTLE_SECONDS = 3.0
+    #: A run put off for room is asked about again this many times, then left
+    #: to the scheduler's own retry. A goal that is owed its next run is given
+    #: as many (`_settle_apollo`), then asks the person.
+    APOLLO_SETTLE_TRIES = 30
+
+    def _leads_apollo_goal(self, task_id: str) -> bool:
+        """Whether this scheduled task is the run of an Apollo task's lead.
+        One indexed read, remembered when the answer is yes; any failure is a
+        no, which is what every task was before Apollo."""
+        known = getattr(self, "_apollo_led", None)
+        if known is None:
+            known = self._apollo_led = set()
+        if task_id in known:
+            return True
+        try:
+            from core.database import SessionLocal
+            from src.agents import hires as _hires
+            from src.apollo.runs import apollo_task_for_hire
+            db = SessionLocal()
+            try:
+                hire = _hires.hire_for_task(db, task_id)
+                led = apollo_task_for_hire(db, getattr(hire, "id", None)) is not None
+            finally:
+                db.close()
+        except Exception:
             return False
+        if led:
+            known.add(task_id)
+        return led
+
+    def _settle_apollo_after_a_restart(self) -> int:
+        """Settle every Apollo task that reads Working as the scheduler starts
+        (`src.apollo.runs.working_run_tasks`). A run the sweep just marked
+        aborted leaves its goal asking, with the reason, instead of Working
+        for good; a run parked on a card is left waiting on it. Answers how
+        many it asked about. Never stops the scheduler starting."""
+        try:
+            from core.database import SessionLocal
+            from src.apollo.runs import working_run_tasks
+            db = SessionLocal()
+            try:
+                ids = working_run_tasks(db)
+            finally:
+                db.close()
+        except Exception:
+            logger.warning("Could not read Apollo's working goals at start-up", exc_info=True)
+            return 0
+        for task_id in ids:
+            # Whatever was about to start a run died with the last process.
+            self._settle_apollo_soon(task_id, known=True, patient=False)
+        return len(ids)
+
+    def _settle_apollo_soon(self, task_id: str, *, known: bool = False, tries: int = 0,
+                            patient: bool = True) -> None:
+        """Ask an Apollo goal what is true once its lead's run has let go.
+        Spawned, never awaited: it must not hold up the run that is ending.
+
+        `patient`: whether a goal that is owed its next run is given time for
+        it (`apollo.runs.settle`). Not where that run is known not to be
+        coming: its start was refused, or the server has restarted."""
+        try:
+            if not (known or self._leads_apollo_goal(task_id)):
+                return
+            pending = getattr(self, "_apollo_settles", None)
+            if pending is None:
+                pending = self._apollo_settles = set()
+            job = asyncio.create_task(self._settle_apollo(task_id, tries=tries, patient=patient))
+            pending.add(job)
+            job.add_done_callback(pending.discard)
+        except Exception:
+            logger.debug("Could not settle the Apollo goal of task %s", task_id, exc_info=True)
+
+    async def _settle_apollo(self, task_id: str, *, tries: int = 0, patient: bool = True) -> None:
+        """`src.apollo.runs.settle`, off the event loop, a moment after the
+        run ended; then the runs it says have room to start now.
+
+        A goal that is owed its next run is asked again until that run is in
+        line, `APOLLO_SETTLE_TRIES` times: two and a half minutes, a little
+        longer than `_start_apollo_after` waits for a slot. Then it asks the
+        person, rather than reading Working over a start that was lost."""
+        await asyncio.sleep(self.APOLLO_SETTLE_SECONDS)
+        patient = patient and tries < self.APOLLO_SETTLE_TRIES
+
+        def work():
+            from core.database import SessionLocal
+            from src.apollo import runs as _apollo_runs
+            db = SessionLocal()
+            try:
+                return _apollo_runs.settle(db, task_id, post=self._post_to_apollo, patient=patient)
+            finally:
+                db.close()
+        try:
+            out = await asyncio.to_thread(work)
+        except Exception:
+            logger.warning("Could not settle the Apollo goal of task %s", task_id, exc_info=True)
+            return
+        for nxt in out.get("start") or ():
+            await self._start_apollo_after(None, nxt)
+        again = out.get("again")
+        if again and tries < self.APOLLO_SETTLE_TRIES:
+            await asyncio.sleep(float(again))
+            self._settle_apollo_soon(task_id, known=True, tries=tries + 1)
 
     def _post_to_apollo(self, owner: str, line: str, meta: dict) -> None:
         """One line from Apollo into `owner`'s Apollo chat. Silent when they
@@ -6672,6 +6960,20 @@ class TaskScheduler:
         full_text = ""
         tool_results = []
         approval_pause = None
+        # Apollo. What a goal's board shows of this run while it goes: the
+        # words as they stream, the plan its lead writes, and the tokens it
+        # spends (`_note_apollo_run`). The owner's test, 2026-11-25: a goal
+        # read "Working" with 0 tokens and its own title as its plan, because
+        # nothing read these events. Kept on the run's slot for every run;
+        # only a run that leads an Apollo goal is written anywhere.
+        _live = {"chars": 0, "in": 0, "out": 0, "metered": False,
+                 "prompt_chars": sum(len(str(m.get("content") or "")) for m in messages)}
+        # Where the run's one way out finds them (`_note_apollo_cut`): a run
+        # that is stopped, runs out of time or raises never reaches the count
+        # below the loop.
+        _slot["apollo_live"] = (_live, endpoint_url)
+        _slot["saying"] = ""
+        _slot["live_chars"] = int(_slot.get("live_chars") or 0)
 
         # Honor per-task max_steps (defense against runaway agent loops).
         # Falls back to 20 if not set — the historical default.
@@ -6719,7 +7021,11 @@ class TaskScheduler:
                     data = json.loads(event_str[6:])
                     # Capture text from all event types, not just delta
                     if "delta" in data:
+                        _n = len(str(data.get("delta") or ""))
+                        _live["chars"] += _n
+                        _slot["live_chars"] = int(_slot.get("live_chars") or 0) + _n
                         if data.get("thinking"):
+                            _slot["thinking"] = True
                             continue
                         if data.get("link"):
                             # `B1603`. A link the loop adds for a chat to
@@ -6727,7 +7033,29 @@ class TaskScheduler:
                             # model's words, so not the run's answer.
                             continue
                         full_text += data["delta"]
+                        _slot["thinking"] = False
+                        _slot["saying"] = full_text[-400:]
+                    elif data.get("type") == "plan_update":
+                        # The lead wrote (or ticked) its plan: the goal's
+                        # board draws it. Dropped until now.
+                        await self._note_apollo_run(
+                            _slot, plan=(data.get("data") or {}).get("plan"))
+                    elif data.get("type") == "metrics":
+                        _m = data.get("data") or {}
+                        try:
+                            _in = max(0, int(_m.get("input_tokens") or 0))
+                            _out = max(0, int(_m.get("output_tokens") or 0))
+                        except (TypeError, ValueError):
+                            _in = _out = 0
+                        _live["metered"] = True
+                        await self._note_apollo_run(_slot, tokens=(_in, _out), endpoint_url=endpoint_url)
                     elif data.get("type") == "tool_start":
+                        # A tool call is the model's output too, and arrives
+                        # with no delta: counted here, so a run that only calls
+                        # tools doesn't read as nothing streamed (`run_live`).
+                        _n = len(str(data.get("command") or "")) + len(str(data.get("tool") or ""))
+                        _live["chars"] += _n
+                        _slot["live_chars"] = int(_slot.get("live_chars") or 0) + _n
                         # `P8-25`. The run's step log. These events already
                         # carried everything an Activity row needs to say what
                         # a task did, and nothing read them.
@@ -6809,6 +7137,13 @@ class TaskScheduler:
                                 # `BaseException`, so `_execute_llm_task`'s
                                 # fallback cannot answer around it.
                                 from src.builtin_actions import WAIT_KIND_APPROVAL, TaskWaiting
+                                # Marked counted before the write, not after: a
+                                # Stop that lands during it must not have the
+                                # run's way out count this stretch a second
+                                # time (`_note_apollo_cut`).
+                                _live["noted"] = True
+                                await self._note_apollo_run(_slot, tokens=self._streamed_tokens(_live),
+                                                      endpoint_url=endpoint_url)
                                 raise TaskWaiting(
                                     f"Waiting for your yes on {approval_pause['tool']}",
                                     kind=WAIT_KIND_APPROVAL,
@@ -6855,6 +7190,11 @@ class TaskScheduler:
                 except (json.JSONDecodeError, KeyError):
                     pass
 
+        if not _live["metered"]:
+            _live["noted"] = True       # before the write, as where a run parks (above)
+            await self._note_apollo_run(_slot, tokens=self._streamed_tokens(_live),
+                                  endpoint_url=endpoint_url)
+        _live["noted"] = True
         if approval_pause is not None:
             # The card's own sentence carries whether untrusted content was
             # involved; the fallback (a card with no description) claims nothing

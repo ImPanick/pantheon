@@ -155,7 +155,10 @@ def test_a_granted_card_is_answered_allow_once_by_apollo_and_the_person_isnt_ask
     monkeypatch.setattr(sched, "answer_question", answer_question)
     ceiling = {"on": True}
     monkeypatch.setattr("src.approval_mode.may_use_auto", lambda owner, **k: ceiling["on"])
-    waiting = {"approval_id": "ap-1", "session_id": "sess-1"}
+    # What a parked run carries: the card, with the call it waits on. Apollo
+    # answers only a card it can read, and never one that deletes (`trust.always_asks`).
+    waiting = {"approval_id": "ap-1", "session_id": "sess-1",
+               "card": {"action": {"tool": "send_email", "content": "{}", "effects": ["send_message"]}}}
 
     async def park():
         did = sched._apollo_just_does_it(db, task, "r1", waiting, "send_email")

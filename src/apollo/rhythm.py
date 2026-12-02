@@ -277,6 +277,14 @@ def _crew(db, owner: str):
     return crew
 
 
+# A check-in speaks for itself (`checkin` answers the message, the scheduler
+# posts it) or says nothing. Its run's own result line ("Nothing changed since
+# Apollo last spoke, so it stayed quiet.") is for the run log: delivered to the
+# task's chat, as every task's result is by default, it landed in Apollo's chat
+# on every tick, quiet hours included, so a quiet check-in was never quiet.
+CHECKIN_OUTPUT = "none"
+
+
 def _task(db, owner: str, crew, *, name: str, prompt: str, **when):
     import uuid
     from core.database import ScheduledTask
@@ -321,10 +329,12 @@ def save(db, owner: str, *, briefings: Optional[List[Dict[str, Any]]] = None,
             cron = f"0 */{hours} * * *" if hours < 24 else "0 9 * * *"
             if old is None:
                 old = _task(db, owner, crew, name=CHECK_IN, prompt="Apollo's check-in.",
-                            schedule="cron", cron_expression=cron)
+                            schedule="cron", cron_expression=cron,
+                            output_target=CHECKIN_OUTPUT)
                 r.checkin_task_id = old.id
             else:
                 old.cron_expression = cron
+                old.output_target = CHECKIN_OUTPUT
                 old.next_run = compute_next_run("cron", None, cron_expression=cron, tz_name=crew.timezone)
     if briefings is not None:
         if len(briefings) > BRIEFINGS_MAX:

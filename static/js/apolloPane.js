@@ -31,6 +31,7 @@ import { makeWindowDraggable } from './windowDrag.js';
 import { createTaskChat, popOutTaskChat, isTaskChatFloating } from './apolloTaskChat.js';
 import uiModule from './ui.js';
 import * as M from './apolloPaneModel.js';
+import { approvalWords, planTicks, pressOnce, runWords, runningNow, tokensUsed } from './apolloDeckModel.js';
 import * as Sp from './apolloSpaces.js';
 import * as Orb from './apolloOrb.js';
 
@@ -66,6 +67,14 @@ function _btn(cls, text, onClick, label) {
   b.type = 'button';
   if (label) b.setAttribute('aria-label', label);
   b.addEventListener('click', (e) => onClick(e));   // a type=button submits nothing
+  return b;
+}
+
+/** A button whose press sends a request about a goal (Start, Stop, Mark
+ *  done): it waits for its answer, reading `busy` meanwhile, so a second
+ *  press sends nothing (`pressOnce`). */
+function _actBtn(cls, text, busy, act, label) {
+  const b = _btn(cls, text, () => pressOnce([b], act, { on: b, words: busy }), label);
   return b;
 }
 
@@ -150,9 +159,9 @@ function _profile(state) {
   const avatar = _el('span', 'apo-avatar', 'A');
   avatar.setAttribute('aria-hidden', 'true');
   const who = _el('div', 'apo-who');
+  // What Apollo is doing is the status line over every view (and the dock's
+  // header beside its name): saying it here too read "Idle" three times.
   who.appendChild(_el('strong', 'apo-name', (state && state.name) || 'Apollo'));
-  const hl = M.headline(state);
-  who.appendChild(_el('span', `apo-now apo-tone-${hl.tone}`, hl.words));
   box.appendChild(avatar);
   box.appendChild(who);
   const acts = _el('div', 'apo-acts apo-talk');
@@ -215,20 +224,26 @@ function _answerBox(task, after) {
 function _approvalRow(a) {
   const row = _el('div', 'apo-need apo-approval');
   row.appendChild(_btn('apo-link apo-need-t', a.title, () => _openTask(a.task_id)));
-  row.appendChild(_el('p', 'apo-q', `Waiting for your OK to use ${a.tool}.`));
-  if (a.why) row.appendChild(_el('p', 'apo-card-line', a.why));
+  // Who asks, to do what, and the exact thing: nobody answers a card blind.
+  const w = approvalWords(a);
+  row.appendChild(_el('p', 'apo-q', w.ask));
+  if (w.detail) row.appendChild(_el('pre', 'apo-need-what', w.detail));
+  if (w.why) row.appendChild(_el('p', 'apo-card-line', w.why));
   const acts = _el('div', 'apo-acts');
-  const answer = (decision, said) => async () => {
+  // One answer per card: Allow and Deny both wait while either is on its way.
+  const pair = [];
+  const answer = (decision, said) => () => pressOnce(pair, async () => {
     try {
       await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
         method: 'POST', body: { approval_id: a.approval_id, decision },
       });
       _say(said);
     } catch (err) { _say(err.message); }
-    _refresh();
-  };
-  acts.appendChild(_btn('apo-primary', 'Allow once', answer('approve_task', 'Allowed. The lead carries on.'), `Allow once: ${a.tool}`));
-  acts.appendChild(_btn('', 'Deny', answer('deny', 'Denied. It was not done.'), `Deny: ${a.tool}`));
+    await _refresh();
+  });
+  pair.push(_btn('apo-primary', 'Allow once', answer('approve_task', 'Allowed. The lead carries on.'), `Allow once: ${a.tool}`));
+  pair.push(_btn('', 'Deny', answer('deny', 'Denied. It was not done.'), `Deny: ${a.tool}`));
+  for (const b of pair) acts.appendChild(b);
   row.appendChild(acts);
   return row;
 }
@@ -250,9 +265,24 @@ function _offerRow(o) {
   return row;
 }
 
-function _justDoesSection(granted) {
-  if (!granted.length) return null;
+/** What Apollo does without asking, and the person's switch for all of it.
+ *  Always drawn: the switch is how "just do it" is turned off (and back on). */
+function _justDoesSection(granted, offering = true, after = 5) {
   const s = _section('Apollo just does');
+  s.appendChild(_switchRow('Offer to just do it',
+    `After ${after} clean yeses in a row for one kind of work, Apollo offers to stop asking for it. You confirm each one, and can take any back.`,
+    offering, false, async (on, box) => {
+      try {
+        await _api('/api/apollo/trust', { method: 'PUT', body: { offering: on } });
+        _say(on ? 'On. Apollo offers again, and uses what you gave it.' : 'Off. Apollo asks every time.');
+      } catch (err) { box.checked = !on; _say(err.message); }
+      _refresh();
+    }));
+  if (!granted.length) {
+    s.appendChild(_el('p', 'apo-empty', offering
+      ? 'Nothing yet. Apollo asks before every step that needs your yes.'
+      : 'Apollo asks before every step that needs your yes.'));
+  }
   for (const g of granted) {
     const row = _el('div', 'apo-nudge');
     row.appendChild(_el('span', 'apo-nudge-t', g.words));
@@ -644,8 +674,10 @@ async function _drawMain(gen) {
   body.appendChild(_rhythmSection(rhythm));
   if (voice) body.appendChild(_voiceSection(voice));
   body.appendChild(_orbSection());
-  const just = _justDoesSection(trustRows.filter((t) => t.state === 'granted'));
-  if (just) body.appendChild(just);
+  if (trustOut) {
+    body.appendChild(_justDoesSection(trustRows.filter((t) => t.state === 'granted'),
+      trustOut.offering !== false, trustOut.offer_after || 5));
+  }
   const knows = _section('About you');
   knows.appendChild(_el('p', 'apo-empty', 'What you told Apollo, and what it worked out. You can confirm, fix or remove any of it.'));
   knows.appendChild(_btn('apo-link', 'What Apollo knows', () => { _view = 'knows'; _refresh(); }));
@@ -702,6 +734,26 @@ function _fact(label, value) {
   return row;
 }
 
+/** The lead's own plan, as the steps it wrote and which it has ticked. */
+function _planSection(task) {
+  const ticks = planTicks(task);
+  if (!ticks.of) return null;
+  const sec = _el('section', 'apo-sec apo-task-plan');
+  sec.appendChild(_el('h6', 'apo-sec-t', `Plan · ${ticks.words}`));
+  const ol = _el('ol', 'apo-ticks');
+  for (const st of ticks.steps) {
+    const li = _el('li', `apo-tick${st.done ? ' is-done' : ''}`);
+    const box = _el('span', 'apo-tick-box', st.done ? '✓' : '');
+    box.setAttribute('aria-hidden', 'true');
+    li.appendChild(box);
+    li.appendChild(_el('span', 'apo-tick-t', st.text));
+    li.setAttribute('aria-label', `${st.done ? 'Done' : 'To do'}: ${st.text}`);
+    ol.appendChild(li);
+  }
+  sec.appendChild(ol);
+  return sec;
+}
+
 function _teamSection(team) {
   const members = (team && team.members) || [];
   const log = (team && team.messages) || [];
@@ -737,10 +789,11 @@ function _teamSection(team) {
 }
 
 async function _drawTask(gen) {
-  const [state, task, team] = await Promise.all([
+  const [state, task, team, apprOut] = await Promise.all([
     _api('/api/apollo/state'),
     _api(`/api/apollo/tasks/${encodeURIComponent(_taskId)}`),
     _api(`/api/apollo/tasks/${encodeURIComponent(_taskId)}/team`).catch(() => null),
+    _api(`/api/apollo/approvals?space=${_reachParam()}`).catch(() => null),
   ]);
   if (gen !== _gen || !_win) return;
   _setStatus(state);
@@ -748,17 +801,29 @@ async function _drawTask(gen) {
   body.textContent = '';
   body.appendChild(_back());
   const head = _el('div', 'apo-task-h');
-  const { dot, words } = _dot(task.state);
+  const { dot } = _dot(task.state);
   head.appendChild(dot);
   head.appendChild(_el('h5', 'apo-task-t', task.title));
-  head.appendChild(_el('span', 'apo-row-s', words));
+  // A run parked on a card, in line or put off says so instead of Working.
+  head.appendChild(_el('span', 'apo-row-s', runWords(task)));
   body.appendChild(head);
+  // The goal's whole team, as its board counts them.
+  const used = tokensUsed(task, team, null);
   for (const f of [
     _fact('What it is', task.brief),
     _fact('Next step', task.next_step),
-    _fact('Lead', task.lead_agent),
+    _fact('Lead', task.lead_name || task.lead_agent),
+    _fact('Tokens so far', used ? M.tokens(used) : ''),
     _fact('Came to', task.outcome),
   ]) if (f) body.appendChild(f);
+  const plan = _planSection(task);
+  if (plan) body.appendChild(plan);
+  // The card this goal waits on (its lead's, or a teammate's under it), with
+  // its Allow and Deny, so "Waiting for your OK" is answered where it is read.
+  const mine = new Set([String(task.id), ...((team && team.members) || []).map((m) => String(m.id))]);
+  for (const a of ((apprOut && apprOut.approvals) || [])) {
+    if (mine.has(String(a.task_id))) body.appendChild(_approvalRow(a));
+  }
   if (task.state === 'needs_you') {
     const ask = _el('div', 'apo-need');
     if (task.question) ask.appendChild(_el('p', 'apo-q', task.question));
@@ -769,13 +834,36 @@ async function _drawTask(gen) {
   if (teamSec) body.appendChild(teamSec);
   body.appendChild(_budgetEditor(task));
   const acts = _el('div', 'apo-acts apo-task-acts');
-  const verb = M.runVerb(task);
+  // Busy is the lead or anyone it handed part of this to: Stop reaches them
+  // all, and Run again waits until they have let go.
+  const busy = (task.state === 'working' && !!task.hire_id) || runningNow(team).length > 0;
+  const verb = busy ? '' : M.runVerb(task);
+  if (busy) {
+    acts.appendChild(_actBtn('', 'Stop', 'Stopping…', async () => {
+      try {
+        await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/stop`, { method: 'POST' });
+        _say('Stopped. Nothing more runs on it until you say.');
+      } catch (err) { _say(err.message); }
+      await _refresh();
+    }, `Stop: ${task.title}`));
+  }
+  if (task.state === 'needs_you') {
+    acts.appendChild(_actBtn('', 'Mark done', '', async () => {
+      try {
+        await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}`, {
+          method: 'PATCH', body: { state: 'done', outcome: task.next_step || 'Marked done.' },
+        });
+        _say('Marked done.');
+      } catch (err) { _say(err.message); }
+      await _refresh();
+    }, `Mark done: ${task.title}`));
+  }
   if (verb) {
-    acts.appendChild(_btn('apo-primary', verb, async () => {
+    acts.appendChild(_actBtn('apo-primary', verb, 'Starting…', async () => {
       try {
         const out = await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/start`, { method: 'POST' });
         _say(out && out.started ? 'Started.' : (out && out.why) || 'It could not start just now.');
-        _refresh();
+        await _refresh();
       } catch (err) { _say(err.message); }
     }));
   }
@@ -1160,6 +1248,11 @@ function _voiceSection(v) {
     row.appendChild(_el('span', 'apo-dial-end', hi));
     sec.appendChild(row);
   }
+  // Apollo's own nudges of these dials, and the person's switch for them.
+  sec.appendChild(_switchRow('Let Apollo adjust its voice',
+    'From how you react, one step at a time. Each change is listed here with an Undo.',
+    v.nudging !== false, false,
+    (on) => put({ nudging: on }, on ? 'On. Apollo may adjust its voice again.' : 'Off. Apollo leaves its voice where you set it.')));
   for (const n of v.nudges || []) {
     const li = _el('div', 'apo-nudge');
     li.appendChild(_el('span', 'apo-nudge-t', n.words));

@@ -2549,6 +2549,27 @@ def setup_chat_routes(
                 "apollo",             # Apollo's tasks and notebook are personal
                 "fleet",              # so is an Apollo lead's team
             }, WITHHELD_BY_POLICY)
+            # Apollo. In the person's own Apollo chat a goal is how work
+            # starts, and a goal about the web ("find the latest prices",
+            # "search for a venue today") is still a goal. This list took
+            # `apollo` away on exactly those words, so Apollo was told to make
+            # a task and handed nothing to make it with (the owner's test,
+            # 2026-11-25: goals that never became one). It stays in reach
+            # there; every other name above is still withheld.
+            # (Never for a minted token: its cap on `apollo` is a privilege's.)
+            if not incognito and not summoned_agent and ctx.user and not _delegated_credential:
+                def _apollo_chat_off_the_loop():
+                    from src.apollo.frame import apollo_session_for
+                    _wdb = SessionLocal()
+                    try:
+                        return apollo_session_for(_wdb, ctx.user, session) is not None
+                    finally:
+                        _wdb.close()
+                try:
+                    if await asyncio.to_thread(_apollo_chat_off_the_loop):
+                        _withholds.allow("apollo")
+                except Exception as _apollo_err:   # unread: the list stands as it was
+                    logger.warning("Apollo chat unread for a web turn: %s", _apollo_err)
             # Composition, not a clamp: this branch denied the web tools above
             # and takes them back out when the chat's own setting enabled them.
             # `RouteWithholds.allow` is for exactly this and does not consult

@@ -1146,10 +1146,12 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                 session = waiting.get("session_id") or ""
                 # `B1111`, as the workflow's door reads it (`integrate-g`).
                 tool = waiting.get("tool_label") or waiting.get("tool") or "the action"
+                asked.update(waiting)
             finally:
                 db.close()
             return owner, session, tool, tz_name
         # `B1223`: the question is looked up off the event loop; the answer is the scheduler's, on the loop.
+        asked: dict = {}                 # what the card waited on, for Apollo's record below
         owner, session, tool, tz_name = await asyncio.to_thread(_db_work)
         try:
             outcome, verdict = await task_scheduler.answer_question(
@@ -1166,7 +1168,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                 from src.apollo import trust as _trust
                 tdb = SessionLocal()
                 try:
-                    _trust.record(tdb, owner, task_id, decision, tool)
+                    _trust.record(tdb, owner, task_id, decision, tool, waiting=asked)
                     tdb.commit()
                 except Exception as err:   # the answer stands either way
                     tdb.rollback()
