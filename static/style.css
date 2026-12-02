@@ -52162,9 +52162,6 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ctl-text-2); cursor: pointer;
 }
 .cde-ibtn:hover { background: var(--ctl-tint); color: var(--ctl-text); }
-.cde-ibtn:focus-visible, .cde-btn:focus-visible, .cde-row:focus-visible, .cde-tab-name:focus-visible, .cde-hit:focus-visible {
-  outline: 2px solid var(--ctl-accent); outline-offset: -2px;
-}
 .cde-btn {
   display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; padding: 6px 12px; cursor: pointer;
   border: 1px solid var(--ctl-edge); border-radius: 999px; background: var(--ctl-tint); color: var(--ctl-text);
@@ -52324,7 +52321,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-pi-detail { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ctl-text-3); font-size: 12px; text-align: right; }
 .cde-menu { position: absolute; min-width: 190px; padding: 4px; display: flex; flex-direction: column; }
 .cde-menu-item { text-align: left; font: inherit; font-size: 13px; padding: 7px 10px; border: 0; border-radius: 7px; background: none; color: var(--ctl-text); cursor: pointer; }
-.cde-menu-item:hover, .cde-menu-item:focus-visible { background: var(--ctl-tint-2); outline: none; }
+.cde-menu-item:hover, .cde-menu-item:focus-visible { background: var(--ctl-tint-2); }
 .cde-dialog { width: min(440px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
 .cde-dialog-wide { width: calc(100% - 24px); height: calc(100% - 24px); }
 .cde-dialog-t { margin: 0; font-size: 15px; color: var(--ctl-text); }
