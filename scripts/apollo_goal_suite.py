@@ -13,7 +13,7 @@ workstation.
 
 Run it where Pantheon runs. With Docker (PowerShell, bash or zsh alike):
 
-    docker compose exec pantheon python scripts/apollo_goal_suite.py --user <your user name>
+    docker compose exec pantheon python scripts/apollo_goal_suite.py --user YourUserName
 
 It asks for that account's password (never echoed, never kept), or reads its
 first line from `--password-file`. `--list` names the goals; `--goal 1 --goal 3` runs
@@ -271,7 +271,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     wanted = [n for n in (args.goal or range(1, len(GOALS) + 1)) if 1 <= n <= len(GOALS)]
     if not args.user:
-        print("Say whose goals these are: --user <your Pantheon user name>.")
+        print("Say whose goals these are: --user YourUserName, with your Pantheon user name.")
         return 2
     if args.password_file:
         try:

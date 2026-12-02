@@ -27,9 +27,9 @@ The **Now** column says what the branch `claude/project-thread-p0vv5e` has done 
 
 **Not yet proven: a real local model.** `scripts/apollo_goal_suite.py` drives real goals through the same door as *Start it* against whatever model a running Pantheon is on, and checks what the scheduler recorded, never the lead's own report. It has not been run on one: there is no local model in the sandbox this was built in. On the owner's machine, from PowerShell:
 
-    docker compose exec pantheon python scripts/apollo_goal_suite.py --user <your user name>
+    docker compose exec pantheon python scripts/apollo_goal_suite.py --user YourUserName
 
-The two goals that write files work in a folder of that run's own in the projects folder (`apollo-suite-<month day>-<hour minute>`), so the runner can be run as often as wanted. With Computer Use off, add `--allow` and it answers each card with *Allow once*.
+Put the Pantheon account's name in place of `YourUserName`. The two goals that write files work in a folder of that run's own in the projects folder (`apollo-suite-<month day>-<hour minute>`), so the runner can be run as often as wanted. With Computer Use off, add `--allow` and it answers each card with *Allow once*.
 
 ## Counts
 
