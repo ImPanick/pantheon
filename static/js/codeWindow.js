@@ -30,6 +30,7 @@ import * as E from './codeEditor.js';
 import { createTerminalPanel } from './codeTerminal.js';
 import { createCodeChat } from './codeChat.js';
 import { createReviewPane } from './codeReview.js';
+import { createScmPane } from './codeScm.js';
 
 export const MODAL_ID = 'code-ide-modal';
 const PREF = '/api/prefs/code_editor';
@@ -65,6 +66,8 @@ const SVG = {
   undo: '<path d="M9 7.5L4.5 12 9 16.5"/><path d="M4.5 12H15a4.5 4.5 0 010 9h-2"/>',
   redo: '<path d="M15 7.5l4.5 4.5-4.5 4.5"/><path d="M19.5 12H9a4.5 4.5 0 000 9h2"/>',
   review: '<path d="M6 3.5v17M18 3.5v17"/><path d="M9.5 8h-7M14.5 16h7M12 5v14"/>',
+  minus: '<path d="M5.5 12h13"/>',
+  branch: '<circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8.5" r="2"/><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6"/>',
 };
 function _svg(name, size = 16) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -102,6 +105,7 @@ let _marks = 0;
 let _term = null;        // the terminal panel (`codeTerminal.js`, P3)
 let _chat = null;        // the agent (`codeChat.js`, P4)
 let _review = null;      // the review pane (`codeReview.js`, P4)
+let _scm = null;         // the Source Control view (`codeScm.js`, P5)
 
 function _el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -212,7 +216,10 @@ function _build() {
   sideTabs.setAttribute('role', 'tablist');
   const filesTab = _el('button', 'cde-side-tab is-on', 'Files');
   const searchTab = _el('button', 'cde-side-tab', 'Search');
-  for (const [b, which] of [[filesTab, 'files'], [searchTab, 'search']]) {
+  const scmTab = _el('button', 'cde-side-tab', 'Git');
+  scmTab.appendChild(_el('span', 'cde-side-count', ''));
+  scmTab.title = 'Source control (Ctrl+Shift+G)';
+  for (const [b, which] of [[filesTab, 'files'], [searchTab, 'search'], [scmTab, 'scm']]) {
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => _sidePane(which));
@@ -294,7 +301,7 @@ function _build() {
   modal.appendChild(content);
   content.addEventListener('keydown', _keys, true);
   return {
-    modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab },
+    modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab },
     files, tree, search, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
     termBtn, agentBtn,
   };
@@ -311,10 +318,11 @@ function _sidePane(which) {
   if (!_win) return;
   _win.files.hidden = which !== 'files';
   _win.search.hidden = which !== 'search';
-  _win.sideTabs.files.classList.toggle('is-on', which === 'files');
-  _win.sideTabs.search.classList.toggle('is-on', which === 'search');
-  _win.sideTabs.files.setAttribute('aria-selected', String(which === 'files'));
-  _win.sideTabs.search.setAttribute('aria-selected', String(which === 'search'));
+  for (const [name, tab] of Object.entries(_win.sideTabs)) {
+    tab.classList.toggle('is-on', which === name);
+    tab.setAttribute('aria-selected', String(which === name));
+  }
+  if (_scm) { if (which === 'scm') _scm.show(); else _scm.hide(); }
   if (which === 'search') {
     _renderSearch();
     _win.search.querySelector('input')?.focus();
@@ -485,7 +493,8 @@ function _edFor(doc, gi) {
     onBlur: () => { if (_settings.autosave === 'focus' && _dirty(doc)) _save(doc); },
   }, g.reuse);
   g.reuse = { slots: built.slots, lang: built.lang };
-  const state = _cm.state.EditorState.create({ doc: text, extensions: built.extensions });
+  let state = _cm.state.EditorState.create({ doc: text, extensions: built.extensions });
+  if (doc.base !== undefined) state = state.update({ effects: E.gitField(_cm).setBase.of(doc.base) }).state;
   doc.ed[gi] = { state, settingsGen: _settingsGen };
   return doc.ed[gi];
 }
@@ -701,7 +710,7 @@ async function _open(path, gi = _focus) {
       doc.saved = _cm.state.Text.of(String(got.text).split(/\r\n|\r|\n/));
     }
     if (_docs.has(path)) doc = _docs.get(path);   // opened meanwhile
-    else _docs.set(path, doc);
+    else { _docs.set(path, doc); if (doc.kind === 'text') _loadBase(doc); }
     _status('');
   }
   _show(Math.min(gi, Math.max(0, _groups.length - 1)), path);
@@ -721,6 +730,7 @@ async function _save(doc) {
     doc.gone = false;
     doc.stale = false;
     _status(`Saved ${_base(doc.path)}`, 'ok');
+    if (_scm) _scm.changed();
     _paintDirty(doc);
     _refreshPreviews(doc.path);
     for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
@@ -1134,6 +1144,7 @@ async function _watchLoop(gen) {
 }
 
 async function _changedOutside(events, overflow) {
+  if (_scm) _scm.changed();
   const dirs = new Set();
   const paths = new Set();
   for (const ev of events) {
@@ -1397,11 +1408,56 @@ function _selection() {
 async function _changedByAgent(paths) {
   if (!_win || !_project) return;
   _files = null;
+  if (_scm) _scm.changed();
   try { await _refreshTree(); } catch (_) { /* the watch loop catches up */ }
   for (const doc of [..._docs.values()]) {
     if (doc.kind !== 'text') continue;
     if (paths && !paths.includes(doc.path)) continue;
     await _recheck(doc);
+  }
+}
+
+/* ───────────── git: the gutter's base and blame (P5) ───────────── */
+
+/** The file as the index has it, for the change gutter; null when git does not track it. */
+async function _loadBase(doc) {
+  if (!_project || doc.kind !== 'text') return;
+  const gen = _gen;
+  let base = null;
+  try {
+    base = (await _api(`/api/code/git/base?project=${_q(_project)}&path=${_q(doc.path)}`)).base;
+  } catch (_) { base = null; }   // no repository, or the workstation away: no marks
+  if (gen !== _gen || _docs.get(doc.path) !== doc) return;
+  doc.base = typeof base === 'string' ? base : null;
+  const effects = E.gitField(_cm).setBase.of(doc.base);
+  for (let i = 0; i < _groups.length; i += 1) {
+    const e = doc.ed[i];
+    if (!e) continue;
+    const g = _groups[i];
+    if (g.active === doc.path && g.view) g.view.dispatch({ effects });
+    else e.state = e.state.update({ effects }).state;
+  }
+}
+
+/** A stage, unstage or commit moved the index: the gutter compares against it again. */
+function _indexChanged(paths) {
+  for (const doc of _docs.values()) if (doc.kind === 'text' && (!paths || paths.includes(doc.path))) _loadBase(doc);
+}
+
+/** Who last changed the cursor's line, beside it, until the next edit. */
+async function _toggleBlame() {
+  const g = _groups[_focus];
+  const doc = g && _docs.get(g.active);
+  if (!g || !g.view || !doc || doc.kind !== 'text') { _status('Open a file to blame first.', 'warn'); return; }
+  const F = E.gitField(_cm);
+  if (g.view.state.field(F.blameField).data) { g.view.dispatch({ effects: F.setBlame.of(null) }); return; }
+  if (_dirty(doc)) { _status('Save the file first: blame reads it as it is saved.', 'warn'); return; }
+  try {
+    const got = await _api(`/api/code/git/blame?project=${_q(_project)}&path=${_q(doc.path)}`);
+    if (g.active === doc.path && g.view) g.view.dispatch({ effects: F.setBlame.of(got) });
+    _status('Blame is on: the current line says who last changed it. Typing turns it off.');
+  } catch (e) {
+    _status(e.message, 'error');
   }
 }
 
@@ -1453,6 +1509,9 @@ function _commands() {
     ['Undo the agent’s last changes', '', () => _chat && _chat.undo()],
     ['Redo the agent’s changes', '', () => _chat && _chat.redo()],
     ['Checkpoint the project now', '', () => _checkpointNow()],
+    ['Source control', 'Ctrl+Shift+G', () => _sidePane('scm')],
+    ['Toggle blame for the current line', 'Ctrl+Alt+G', () => _toggleBlame()],
+    ['Put the change at the cursor back as committed', '', run((view) => E.gitField(_cm).revert(view, view.state.selection.main.head))],
   ].map(([label, keys, fn]) => ({ label, detail: keys, run: fn }));
 }
 
@@ -1893,6 +1952,7 @@ async function _setProject(path) {
   _syncTitle();
   _watchLoop(gen);
   if (_chat) _chat.setProject(path);
+  if (_scm) _scm.refresh();
   if (_review && _review.isShown()) _review.hide();
   // The tabs this project had open last time on this device.
   let tabs = [];
@@ -1982,6 +2042,8 @@ function _keys(e) {
   else if (e.key === 'F1') act = () => _palette('>');
   else if (mod && !e.shiftKey && !e.altKey && k === 'p') act = () => _quickOpen();
   else if (mod && e.shiftKey && k === 'f') act = () => _sidePane('search');
+  else if (mod && e.shiftKey && k === 'g') act = () => _sidePane('scm');
+  else if (e.ctrlKey && e.altKey && k === 'g') act = () => _toggleBlame();
   else if (mod && !e.shiftKey && !e.altKey && k === 'g') act = () => _goToLine();
   else if (mod && !e.shiftKey && k === 'b') act = () => _toggleSide();
   else if (mod && e.key === '\\') act = () => _split();
@@ -2013,6 +2075,7 @@ function _teardown() {
   if (_term) { _term.destroy(); _term = null; }
   if (_chat) { _chat.destroy(); _chat = null; }
   if (_review) { _review.destroy(); _review = null; }
+  _scm = null;
   for (const p of [..._docs.keys()]) _dropDoc(p);
   _tree.clear();
   _files = null;
@@ -2072,6 +2135,25 @@ export async function openCode(opts = {}) {
     onShown: (on) => { if (_win) _win.center.classList.toggle('cde-reviewing', on); },
   });
   _win.center.insertBefore(_review.node, _win.groups);
+  _scm = createScmPane({
+    api: _api,
+    project: () => _project,
+    btn: _btn, ibtn: _ibtn, status: _status,
+    confirm: async ({ title, text, yes }) => {
+      const got = await _dialog({ title, text, buttons: [{ id: 'yes', label: yes, danger: true }, { id: 'no', label: 'Cancel', primary: true }] });
+      return !!got && got.button === 'yes';
+    },
+    ask: async ({ title, text, fields }) => {
+      const got = await _dialog({ title, text, fields, buttons: [{ id: 'ok', label: 'Make it', primary: true }, { id: 'no', label: 'Cancel' }] });
+      return got && got.button === 'ok' ? got.values : null;
+    },
+    open: (path, line) => open({ path, line }),
+    openProject: (path) => _setProject(path),
+    indexChanged: _indexChanged,
+    filesChanged: (paths) => _changedByAgent(paths),
+    onCount: (n) => { if (_win) _win.sideTabs.scm.lastChild.textContent = n ? String(n) : ''; },
+  });
+  _win.side.appendChild(_scm.node);
   _chat = createCodeChat({
     api: _api,
     project: () => _project,

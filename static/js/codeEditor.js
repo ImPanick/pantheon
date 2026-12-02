@@ -285,6 +285,149 @@ export function markField(cm) {
   return out;
 }
 
+/* ───────────── git: the gutter and blame (`code-ide` P5) ───────────── */
+
+const _gitCache = new WeakMap();
+
+/**
+ * The change gutter: each line the buffer has added, changed or removed
+ * against the file's base (the index, as `/api/code/git/base` reads it),
+ * worked out in the browser with `@codemirror/merge`'s `Chunk` and kept up to
+ * date on every keystroke, so it shows unsaved edits too. `setBase` takes the
+ * base text, or null for a file git does not track (no marks). Pressing a mark
+ * puts that change back as the base has it — an edit like any other, undone
+ * with Ctrl+Z. `setBlame` takes `{lines, commits}` (`/api/code/git/blame`),
+ * or null; the current line then says who last changed it, until an edit.
+ */
+export function gitField(cm) {
+  if (_gitCache.has(cm)) return _gitCache.get(cm);
+  const { StateField, StateEffect, RangeSetBuilder, Text } = cm.state;
+  const { GutterMarker, gutter, Decoration, WidgetType, EditorView } = cm.view;
+  const setBase = StateEffect.define();
+  const setBlame = StateEffect.define();
+  const WORDS = { added: 'Added since the last commit', modified: 'Changed', deleted: 'Lines removed here' };
+  class Mark extends GutterMarker {
+    constructor(kind) { super(); this.kind = kind; }
+    eq(o) { return o.kind === this.kind; }
+    toDOM() {
+      const d = document.createElement('div');
+      d.className = `cde-git-mark cde-git-${this.kind}`;
+      d.title = `${WORDS[this.kind]}. Press to put it back as it was.`;
+      return d;
+    }
+  }
+  const MARKS = { added: new Mark('added'), modified: new Mark('modified'), deleted: new Mark('deleted') };
+  const marksFor = (chunks, doc) => {
+    const b = new RangeSetBuilder();
+    let last = 0;
+    for (const c of chunks) {
+      const from = Math.min(c.fromB, doc.length);
+      if (c.fromB >= c.toB) {   // lines removed: one mark where they were
+        const line = doc.lineAt(from);
+        if (line.number > last) { b.add(line.from, line.from, MARKS.deleted); last = line.number; }
+        continue;
+      }
+      // A chunk runs whole lines; `toB` is past the last one's line break.
+      const kind = c.fromA === c.toA ? 'added' : 'modified';
+      const first = doc.lineAt(from).number;
+      const end = doc.lineAt(Math.max(from, Math.min(c.toB - 1, doc.length))).number;
+      for (let n = Math.max(first, last + 1); n <= end; n += 1) {
+        const at = doc.line(n).from;
+        b.add(at, at, MARKS[kind]);
+      }
+      last = Math.max(last, end);
+    }
+    return b.finish();
+  };
+  const field = StateField.define({
+    create: () => ({ base: null, chunks: [], marks: cm.state.RangeSet.empty }),
+    update(v, tr) {
+      let next = v;
+      for (const e of tr.effects) {
+        if (!e.is(setBase)) continue;
+        const base = typeof e.value === 'string' ? Text.of(e.value.split(/\r\n|\r|\n/)) : null;
+        const chunks = base ? cm.merge.Chunk.build(base, tr.state.doc) : [];
+        next = { base, chunks, marks: marksFor(chunks, tr.state.doc) };
+      }
+      if (next === v && tr.docChanged && v.base) {
+        const chunks = cm.merge.Chunk.updateB(v.chunks, v.base, tr.state.doc, tr.changes);
+        next = { base: v.base, chunks, marks: marksFor(chunks, tr.state.doc) };
+      }
+      return next;
+    },
+  });
+  const revert = (view, pos) => {
+    const v = view.state.field(field, false);
+    if (!v || !v.base) return false;
+    const doc = view.state.doc;
+    const line = doc.lineAt(pos);
+    const c = v.chunks.find((k) => (k.fromB === k.toB ? doc.lineAt(Math.min(k.fromB, doc.length)).number === line.number
+      : k.fromB <= line.to && Math.min(k.toB, doc.length + 1) > line.from));
+    if (!c) return false;
+    // As `@codemirror/merge`'s own `rejectChunk` puts a chunk back.
+    let insert = v.base.sliceString(c.fromA, Math.max(c.fromA, c.toA - 1));
+    if (c.fromA !== c.toA && c.toB <= doc.length) insert += view.state.lineBreak;
+    view.dispatch({ changes: { from: c.fromB, to: Math.min(doc.length, c.toB), insert }, userEvent: 'revert.git' });
+    return true;
+  };
+  const changeGutter = gutter({
+    class: 'cde-git-gutter',
+    markers: (view) => view.state.field(field).marks,
+    lineMarkerChange: (u) => u.transactions.some((t) => t.effects.some((e) => e.is(setBase))),
+    domEventHandlers: {
+      mousedown(view, line) { return revert(view, line.from); },
+    },
+  });
+
+  class BlameNote extends WidgetType {
+    constructor(text, title) { super(); this.text = text; this.title = title; }
+    eq(o) { return o.text === this.text; }
+    toDOM() {
+      const s = document.createElement('span');
+      s.className = 'cde-blame';
+      s.textContent = this.text;
+      s.title = this.title;
+      return s;
+    }
+    ignoreEvent() { return true; }
+  }
+  const blameField = StateField.define({
+    create: () => ({ data: null, decos: Decoration.none }),
+    update(v, tr) {
+      let data = v.data;
+      for (const e of tr.effects) if (e.is(setBlame)) data = e.value || null;
+      if (tr.docChanged) data = null;   // the line numbers no longer hold
+      if (!data) return v.data ? { data: null, decos: Decoration.none } : v;
+      if (data === v.data && !tr.selection) return v;
+      const line = tr.state.doc.lineAt(tr.state.selection.main.head);
+      const sha = data.lines[line.number - 1];
+      const c = sha ? data.commits[sha] : null;
+      if (!c) return { data, decos: Decoration.none };
+      const when = c.time ? new Date(c.time * 1000).toISOString().slice(0, 10) : '';
+      const text = c.uncommitted ? 'Not committed yet' : `${c.author}, ${when} · ${c.summary}`;
+      const deco = Decoration.widget({ widget: new BlameNote(text, c.uncommitted ? text : `${sha.slice(0, 10)} ${c.summary}`), side: 1 });
+      return { data, decos: Decoration.set([deco.range(line.to)]) };
+    },
+    provide: (f) => EditorView.decorations.from(f, (v) => v.decos),
+  });
+  const out = { field, setBase, setBlame, blameField, revert, extension: [field, changeGutter, blameField] };
+  _gitCache.set(cm, out);
+  return out;
+}
+
+/** `[{kind, fromLine, toLine}]`: the gutter's changes in a state, for tests and the bar. */
+export function gitChanges(cm, state) {
+  const v = state.field(gitField(cm).field, false);
+  if (!v || !v.base) return [];
+  const doc = state.doc;
+  return v.chunks.map((c) => {
+    const kind = c.fromB >= c.toB ? 'deleted' : (c.fromA === c.toA ? 'added' : 'modified');
+    const from = doc.lineAt(Math.min(c.fromB, doc.length)).number;
+    const to = kind === 'deleted' ? from : doc.lineAt(Math.min(Math.max(c.fromB, c.toB - 1), doc.length)).number;
+    return { kind, fromLine: from, toLine: to };
+  });
+}
+
 /** The marks an editor state carries now: `[{id, note, ranges}]`. */
 export function marksIn(cm, state) {
   const v = state.field(markField(cm).field, false);
@@ -548,6 +691,7 @@ export function buildExtensions(cm, settings, language, hooks = {}, reuse = null
     ]),
     pantheonTheme(cm),
     markField(cm).field,
+    gitField(cm).extension,
     lang.of(language || []),
     EditorView.updateListener.of((u) => {
       if (u.docChanged) hooks.onChange?.(u);
