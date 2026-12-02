@@ -39,6 +39,8 @@ import shlex
 import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from src.jitter import jittered
+
 logger = logging.getLogger(__name__)
 
 PROC_TITLE = "Pantheon dev server"
@@ -255,7 +257,7 @@ async def start_web(client, owner: str, account: str, root: str, *, command: Any
             if time.monotonic() >= until:
                 raise TryRefused(f"Nothing answered on port {port} after {int(wait_s)} seconds. "
                                  "The server said:\n" + (_ANSI.sub("", tail).strip()[-1500:] or "(nothing)"), 504)
-            await sleep(1.5)
+            await sleep(jittered(1.5))
     except BaseException:
         try:
             await client.proc("proc_close", account, {"id": pid})
