@@ -52275,7 +52275,6 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-problems-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ctl-text-3); font-size: 11px; }
 .cde-problem-btn { display: grid; grid-template-columns: auto 1fr; gap: 0 6px; width: 100%; padding: 3px 6px 3px 12px; border: 0; border-radius: 6px; background: none; color: var(--ctl-text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .cde-problem-btn:hover { background: var(--ctl-tint-2); }
-.cde-problem-btn:focus-visible { outline: 2px solid var(--ctl-accent); outline-offset: -2px; }
 .cde-problem-sev { grid-row: span 2; align-self: start; padding-top: 1px; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .cde-problem-error .cde-problem-sev { color: var(--color-error); }
 .cde-problem-warning .cde-problem-sev { color: var(--color-warning); }
