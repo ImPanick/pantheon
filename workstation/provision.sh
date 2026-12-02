@@ -67,13 +67,18 @@ xfwm4 xfce4-panel xfdesktop4 xfce4-session xfce4-settings xfconf xfce4-terminal 
 xfce4-whiskermenu-plugin papirus-icon-theme adwaita-icon-theme fonts-inter \
 fonts-jetbrains-mono librsvg2-common \
 at-spi2-core python3-gi gir1.2-atspi-2.0 \
-ripgrep nodejs npm clangd python3-pylsp"
+ripgrep nodejs npm clangd python3-pylsp gdb python3-debugpy"
 # The Code surface (`code-ide` P1): `ripgrep` is its find-in-files and quick open
 # (`workstation/code_search.py`), and Node.js runs the language servers and debug
 # adapters that are written for it (`code-ide` P6, P7). `clangd` and `pylsp` are
 # the C/C++ and Python language servers every workstation starts with (`B2325`):
 # the Code window and the agent's `lsp` tool use whatever servers are on PATH
 # (`src/code_lsp.py`), so a project's own (pyright, gopls, rust-analyzer…) wins.
+# `gdb` (its built-in debug adapter, `gdb -i dap`) and `python3-debugpy` are the
+# C, C++, Rust and Python debuggers every workstation starts with (`B2327`); the
+# Run and Debug pane and the agent's `debug` tool find a project's own debugpy
+# in its `.venv` first, and Delve, js-debug, lldb-dap or netcoredbg on PATH
+# (`src/code_dap.py`).
 # `G2` (`D-2026-11-01-04`). The accessibility bus the desktop's apps describe what they
 # show on, and the system Python's binding to read it (`workstation/a11y_marks.py`):
 # the agent's screenshots carry a numbered mark on every control from it.
@@ -142,14 +147,15 @@ xorg-x11-server-Xvfb xterm xdotool scrot dejavu-sans-fonts dbus-daemon dbus-tool
 nftables \
 xfwm4 xfce4-panel xfdesktop xfce4-session xfce4-settings xfconf xfce4-terminal Thunar \
 adwaita-icon-theme librsvg2 \
-at-spi2-core python3-gobject ripgrep nodejs npm"
+at-spi2-core python3-gobject ripgrep nodejs npm gdb"
 # The desktop's finishing touches, each installed when the system has it and
 # said when it does not (the theme still loads; a missing font falls back):
 # the menu, Papirus's icons, Inter and JetBrains Mono, JWM, the desktop a
 # machine without XFCE gets, and the C/C++ and Python language servers
-# (`clangd` is in `clang-tools-extra`; Rocky has no `python3-lsp-server`).
+# (`clangd` is in `clang-tools-extra`; Rocky has no `python3-lsp-server`), and
+# debugpy, which Rocky does not package either (`B2327`).
 DNF_OPTIONAL="xfce4-whiskermenu-plugin papirus-icon-theme rsms-inter-fonts \
-jetbrains-mono-fonts-all jetbrains-mono-fonts jwm clang-tools-extra python3-lsp-server"
+jetbrains-mono-fonts-all jetbrains-mono-fonts jwm clang-tools-extra python3-lsp-server python3-debugpy"
 
 # `B1747`. KasmVNC's EL9 build (`oracle_9`), read from the two packages on
 # 2026-11-02 like the others: what Rocky 9 runs, and what Fedora tries.

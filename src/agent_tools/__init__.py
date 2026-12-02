@@ -24,6 +24,7 @@ from .host_tools import HostShellTool
 from .computer_tools import ComputerTool
 from .git_tools import GitTool
 from .lsp_tools import LspTool
+from .debug_tools import DebugTool
 from .browser_tools import BrowserTool
 from .login_shell_tools import LoginShellTool
 from .connections_tools import ConnectionsTool
@@ -90,6 +91,9 @@ TOOL_HANDLERS = {
     # `code-ide` P6 (`B2325`). The project's language servers. Dispatched by
     # name in `tool_execution`, as `git` is (it needs the owner and workspace).
     "lsp": LspTool().execute,
+    # `code-ide` P7 (`B2327`). The program under its debugger, the session the
+    # Code window shows. Dispatched by name in `tool_execution`, as `lsp` is.
+    "debug": DebugTool().execute,
     # `P25-05`. The person's own browser in their workstation. Dispatched by
     # name in `tool_execution`, as `computer` is (it needs the owner).
     "agent_browser": BrowserTool().execute,
@@ -167,6 +171,8 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              "git",
              # `code-ide` P6. The project's language servers, asked.
              "lsp",
+             # `code-ide` P7. The program run under its debugger, as the person.
+             "debug",
              # `P25-05`. The agent browser: Firefox in the person's workstation.
              "agent_browser",
              # `P27-07`. A command with vault logins in its environment.

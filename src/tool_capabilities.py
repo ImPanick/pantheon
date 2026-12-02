@@ -186,7 +186,10 @@ _register(
     result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED,
 )
 _register(
-    {"bash", "manage_bg_jobs", "python"},
+    # `code-ide` P7 (`B2327`): `debug` starts the person's program, steps it and
+    # evaluates expressions in it, so it runs code as `bash` does and is asked
+    # about the same way, behind the same Shell switch.
+    {"bash", "manage_bg_jobs", "python", "debug"},
     ToolEffect.EXECUTE_CODE,
     result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED,
 )

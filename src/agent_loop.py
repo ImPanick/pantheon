@@ -1959,6 +1959,18 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "clone (url, https only; into). repo is the repository's folder relative to the "
         "workspace; leave it out for the one attached to the chat. Prefer it to git in bash."
     ),
+    # `code-ide` P7 (`B2327`). The fenced form of the `debug` schema.
+    "debug": (
+        "```debug\n"
+        '{"action": "break", "path": "src/app.py", "line": 12}\n'
+        "```\n"
+        "The program under its debugger, the session the person's Code window shows: "
+        "break or clear (path, line; condition, log), breakpoints, configs, start (config by "
+        "name or object, or file, program, module; args), continue, step_over, step_in, "
+        "step_out, pause, run_to (path, line), stack, variables (frame, depth), evaluate "
+        "(expression, frame), output, status (wait), stop. Each answer says where the "
+        "program is now, with the source line and the frame's variables."
+    ),
     # `code-ide` P6 (`B2325`). The fenced form of the `lsp` schema.
     "lsp": (
         "```lsp\n"
@@ -2308,7 +2320,7 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
     if WITHHELD_BY_STEP_TOOLS in why:
         return "not in this agent's own tools."
     if WITHHELD_BY_POLICY in why:
-        if name in ("computer", "bash", "host_shell", "shell_with_login", "python"):
+        if name in ("computer", "bash", "host_shell", "shell_with_login", "python", "debug"):
             return ("switched off for this chat: the Shell switch in the composer "
                     "also governs the workstation desktop. Ask the person to turn "
                     "Shell on, then try again.")

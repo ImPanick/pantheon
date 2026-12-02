@@ -114,6 +114,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import posixpath
 import shlex
 import time
@@ -549,17 +550,19 @@ def setup_code_routes() -> APIRouter:
 
     @router.get("/term/list")
     async def code_term_list(request: Request):
+        from src.code_dap import TITLE_PREFIX as DAP_PREFIX
         from src.code_lsp import TITLE_PREFIX
         client, account = await _station(request)
         try:
             got = await client.proc("proc_list", account, {})
         except WorkstationError as e:
             raise _http(e)
-        # A language server is a process of the account's too, but not a
-        # terminal: it has its own panel (`/lsp/servers`) and no tab.
+        # A language server or a debug adapter is a process of the account's
+        # too, but not a terminal: each has its own panel and no tab. A program
+        # a debugger runs in a terminal (`runInTerminal`) is a tab.
         if isinstance(got, dict) and isinstance(got.get("procs"), list):
             got = {**got, "procs": [p for p in got["procs"] if not str(
-                (p or {}).get("title") or "").startswith(TITLE_PREFIX)]}
+                (p or {}).get("title") or "").startswith((TITLE_PREFIX, DAP_PREFIX))]}
         return got
 
     @router.post("/term/read")
@@ -1003,6 +1006,192 @@ def setup_code_routes() -> APIRouter:
         place = await _place(request, body.get("project"))
         stopped = await L.restart(place.client, place.account, place.root, server)
         return {"stopped": stopped}
+
+    # ── debugging, tasks (`code-ide` P7, `B2327`) ──────────────────────────
+
+    async def _dap_call(fn, *args, **kwargs):
+        from src import code_dap as D
+        try:
+            return await fn(*args, **kwargs)
+        except D.DapError as e:
+            raise HTTPException(e.status, e.message)
+        except WorkstationError as e:
+            raise _http(e)
+
+    def _dap_session_id(value: Any) -> str:
+        if not isinstance(value, str) or not value or len(value) > 64:
+            raise HTTPException(400, "“session” names one of your debug sessions.")
+        return value
+
+    def _dap_line(value: Any, name: str = "line") -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 10_000_000:
+            raise HTTPException(400, f"“{name}” counts from 1.")
+        return value
+
+    @router.get("/dap/adapters")
+    async def code_dap_adapters(request: Request, project: str = ""):
+        from src import code_dap as D
+        place = await _place(request, project)
+        return {"adapters": await _dap_call(D.adapters, place.client, place.account, place.root)}
+
+    @router.get("/dap/configs")
+    async def code_dap_configs(request: Request, project: str = ""):
+        from src import code_dap as D
+        place = await _place(request, project)
+        return await _dap_call(D.configs, place.client, place.account, place.root)
+
+    @router.get("/dap/tasks")
+    async def code_dap_tasks(request: Request, project: str = ""):
+        from src import code_dap as D
+        place = await _place(request, project)
+        return await _dap_call(D.tasks, place.client, place.account, place.root)
+
+    @router.get("/dap/breakpoints")
+    async def code_dap_breakpoints(request: Request, project: str = ""):
+        from src import code_dap as D
+        place = await _place(request, project)
+        return {"files": D.breakpoints_state(place.account, place.root)}
+
+    @router.post("/dap/breakpoints")
+    async def code_dap_set_breakpoints(request: Request):
+        from src import code_dap as D
+        body = await _json(request)
+        rel = _rel(body.get("path"))
+        if not rel:
+            raise HTTPException(400, "Name the file.")
+        place = await _place(request, body.get("project"))
+        place.path(rel)
+        return await _dap_call(D.set_breakpoints, place.account, place.root, rel,
+                               body.get("breakpoints"))
+
+    @router.post("/dap/start")
+    async def code_dap_start(request: Request):
+        from src import code_dap as D
+        body = await _json(request)
+        config = body.get("config")
+        if not isinstance(config, dict) or len(json.dumps(config)) > 100_000:
+            raise HTTPException(400, "“config” is a launch configuration.")
+        rel = _rel(body.get("file"))
+        line = body.get("line") or 0
+        if line:
+            _dap_line(line)
+        process = body.get("process")
+        if process is not None and (isinstance(process, bool) or not isinstance(process, int)
+                                    or process <= 0):
+            raise HTTPException(400, "“process” is a process id.")
+        place = await _place(request, body.get("project"))
+        if rel:
+            place.path(rel)
+        from src.agent_tools.workstation_tools import _home_path
+        home = await _dap_call(_home_path, place.client, place.account)
+        s = await _dap_call(D.start, place.client, place.account, place.root, config,
+                            rel_file=rel, line=line, home=home,
+                            process=str(process) if process else "", by="person")
+        return {"session": s.describe()}
+
+    @router.get("/dap/sessions")
+    async def code_dap_sessions(request: Request, project: str = ""):
+        from src import code_dap as D
+        if project:
+            place = await _place(request, project)
+            return {"sessions": D.sessions(place.account, place.root)}
+        _, account = await _station(request)
+        return {"sessions": D.sessions(account)}
+
+    @router.post("/dap/request")
+    async def code_dap_request(request: Request):
+        from src import code_dap as D
+        body = await _json(request)
+        sid = _dap_session_id(body.get("session"))
+        command = body.get("command")
+        if not isinstance(command, str):
+            raise HTTPException(400, "“command” is a debug request's name.")
+        _, account = await _station(request)
+        return {"body": await _dap_call(D.ask, account, sid, command, body.get("arguments"))}
+
+    @router.get("/dap/poll")
+    async def code_dap_poll(request: Request, session: str = "", since: int = 0, seq: int = -1,
+                            wait_ms: int = 0):
+        from src import code_dap as D
+        sid = _dap_session_id(session)
+        _, account = await _station(request)
+        wait = max(0, min(int(wait_ms), 25_000)) / 1000
+        return await _dap_call(D.poll, account, sid, since=max(0, int(since)), seq=int(seq),
+                               wait_s=wait)
+
+    @router.post("/dap/run_to")
+    async def code_dap_run_to(request: Request):
+        from src import code_dap as D
+        body = await _json(request)
+        sid = _dap_session_id(body.get("session"))
+        rel = _rel(body.get("path"))
+        if not rel:
+            raise HTTPException(400, "Name the file.")
+        line = _dap_line(body.get("line"))
+        _, account = await _station(request)
+        await _dap_call(D.run_to, account, sid, rel, line)
+        return {"ok": True}
+
+    @router.post("/dap/stop")
+    async def code_dap_stop(request: Request):
+        from src import code_dap as D
+        body = await _json(request)
+        sid = _dap_session_id(body.get("session"))
+        _, account = await _station(request)
+        await _dap_call(D.stop, account, sid)
+        return {"ok": True}
+
+    @router.get("/dap/processes")
+    async def code_dap_processes(request: Request):
+        """The person's own processes in the workstation, for attaching to one."""
+        from src import code_dap as D
+        client, account = await _station(request)
+        return {"processes": await _dap_call(D.processes, client, account)}
+
+    # ── the test explorer (`code-ide` P7, `B2327`) ──────────────────────────
+
+    async def _tests_call(fn, *args, **kwargs):
+        from src import code_tests as T
+        try:
+            return await fn(*args, **kwargs)
+        except T.TestsError as e:
+            raise HTTPException(e.status, e.message)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.get("/tests")
+    async def code_tests_list(request: Request, project: str = ""):
+        """The project's tests, runner by runner, as the person's runners list them."""
+        from src import code_tests as T
+        place = await _place(request, project)
+        got = await _tests_call(T.discover, place.client, place.account, place.root)
+        got["last"] = T.last(place.account, place.root)
+        return got
+
+    @router.post("/tests/run")
+    async def code_tests_run(request: Request):
+        """Run the tests named, a file's, or all; each failure comes with the
+        words it is handed to the agent in."""
+        from src import code_tests as T
+        body = await _json(request)
+        ids = body.get("ids") or []
+        files = body.get("files") or []
+        if not isinstance(ids, list) or not all(isinstance(i, str) and len(i) < 2000 for i in ids) \
+                or len(ids) > 5000:
+            raise HTTPException(400, "“ids” is a list of the tests this window listed.")
+        if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+            raise HTTPException(400, "“files” is a list of the project's files.")
+        place = await _place(request, body.get("project"))
+        rels = []
+        for f in files:
+            rel = _rel(f)
+            if rel:
+                place.path(rel)
+                rels.append(rel)
+        got = await _tests_call(T.run, place.client, place.account, place.root, ids=ids,
+                                files=rels, by="person")
+        return {**got, "results": [{**r, "handover": T.failure_text(r)} if r["status"] == "failed"
+                                   else r for r in got["results"]]}
 
     return router
 

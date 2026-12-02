@@ -774,6 +774,62 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            # `code-ide` P7 (`B2327`). The program under its debugger: the same
+            # session the Code window shows (`src/agent_tools/debug_tools.py`).
+            "name": "debug",
+            "description": (
+                "Run the project's program under its debugger and watch it, instead of "
+                "guessing from logs. break sets a breakpoint at path, line (with a "
+                "condition, or log to print a message instead of stopping); clear removes "
+                "one, or every one in path; breakpoints lists them; configs lists the "
+                "launch configurations (the project's .vscode/launch.json and the defaults "
+                "for the debuggers installed). start runs one: config by name or as an "
+                "object written as in launch.json, or file (a .py, .js or .go file, or a "
+                "compiled program) with args. continue, step_over, step_in, step_out and "
+                "run_to (path, line) move it and wait until it stops or ends; pause stops "
+                "it. stack and variables show where it is (frame counts from 0, depth "
+                "opens structures); evaluate runs expression in that frame; output is what "
+                "it printed; status says where it is (wait seconds for a change); stop "
+                "ends it. Every answer says where the program is now. The person sees the "
+                "same session and breakpoints in their editor. Starting and evaluating run "
+                "code, so they are asked about as bash is."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": ["start", "break", "clear", "breakpoints", "continue",
+                                        "step_over", "step_in", "step_out", "pause", "run_to",
+                                        "stack", "variables", "evaluate", "output", "status",
+                                        "stop", "configs"],
+                               "description": "What to do."},
+                    "path": {"type": "string",
+                             "description": "break, clear, run_to: the file, from the project's folder."},
+                    "line": {"type": "integer", "description": "The line, from 1."},
+                    "condition": {"type": "string",
+                                  "description": "break: stop only when this expression is true."},
+                    "log": {"type": "string",
+                            "description": "break: print this instead of stopping ({expr} is filled in)."},
+                    "config": {"type": "string",
+                               "description": "start: a configuration's name (see configs)."},
+                    "file": {"type": "string", "description": "start: the file or program to debug."},
+                    "module": {"type": "string", "description": "start: a Python module to run (-m)."},
+                    "args": {"type": "array", "items": {"type": "string"},
+                             "description": "start: the program's arguments."},
+                    "expression": {"type": "string", "description": "evaluate: what to evaluate."},
+                    "frame": {"type": "integer", "description": "stack, variables, evaluate: the frame, from 0."},
+                    "depth": {"type": "integer", "description": "variables: levels to open, 1 to 3."},
+                    "session": {"type": "string",
+                                "description": "The session's id; leave it out for the newest in this project."},
+                    "wait": {"type": "integer", "description": "Seconds to wait for it to stop (up to 120)."},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             # `code-ide` P6 (`B2325`). The project's language servers, the same
             # ones the Code window's editor shows (`src/agent_tools/lsp_tools.py`).
             "name": "lsp",

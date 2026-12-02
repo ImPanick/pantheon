@@ -31,7 +31,9 @@ import { createTerminalPanel } from './codeTerminal.js';
 import { createCodeChat } from './codeChat.js';
 import { createReviewPane } from './codeReview.js';
 import { createScmPane } from './codeScm.js';
+import { createDebugPane } from './codeDebug.js';
 import * as LS from './codeLsp.js';
+import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
 
 export const MODAL_ID = 'code-ide-modal';
 const PREF = '/api/prefs/code_editor';
@@ -51,6 +53,18 @@ const SVG = {
   newFile: '<path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M12.5 11v6M9.5 14h6"/>',
   newFolder: '<path d="M3.5 7.5a2 2 0 012-2h4l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/><path d="M12 11v5M9.5 13.5h5"/>',
   refresh: '<path d="M19.5 12a7.5 7.5 0 11-2.2-5.3M19.5 4.5v4h-4"/>',
+  // `code-ide` P7: the debugger's controls.
+  play: PLAY_GLYPH,
+  pause: '<path d="M9 5.5v13M15 5.5v13"/>',
+  stepOver: '<path d="M4.5 13a7.5 7.5 0 0115 0"/><path d="M19.5 8.5V13H15"/><circle cx="12" cy="18.5" r="1.6"/>',
+  stepIn: '<path d="M12 3.5v10M8 10l4 4 4-4"/><circle cx="12" cy="19" r="1.6"/>',
+  stepOut: '<path d="M12 14.5v-10M8 8l4-4 4 4"/><circle cx="12" cy="19" r="1.6"/>',
+  runCursor: '<path d="M5 5.5v13l7-6.5z"/><path d="M15.5 5.5v13M19 5.5v13"/>',
+  restart: '<path d="M4.5 12a7.5 7.5 0 102.2-5.3M4.5 4.5v4h4"/>',
+  stop: STOP_GLYPH,
+  attach: '<path d="M9.5 14.5l5-5"/><path d="M11 7l1.8-1.8a3.5 3.5 0 015 5L16 12M13 17l-1.8 1.8a3.5 3.5 0 01-5-5L8 12"/>',
+  tasks: '<path d="M9.5 6.5h10M9.5 12h10M9.5 17.5h10"/><path d="M4.5 6.5l1 1 2-2M4.5 12l1 1 2-2M4.5 17.5l1 1 2-2"/>',
+  bug: '<rect x="7.5" y="8" width="9" height="11" rx="4.5"/><path d="M9.5 8a2.5 2.5 0 015 0M12 11v8M4.5 10.5l3 1.5M19.5 10.5l-3 1.5M4.5 17l3-1.5M19.5 17l-3-1.5"/>',
   collapse: '<path d="M7 9.5l5-4 5 4M7 18.5l5-4 5 4"/>',
   split: '<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M12 5v14"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2L18 18M6 18l1.8-1.8M16.2 7.8L18 6"/>',
@@ -107,6 +121,8 @@ let _term = null;        // the terminal panel (`codeTerminal.js`, P3)
 let _chat = null;        // the agent (`codeChat.js`, P4)
 let _review = null;      // the review pane (`codeReview.js`, P4)
 let _scm = null;         // the Source Control view (`codeScm.js`, P5)
+let _debug = null;       // Run and Debug, and Testing (`codeDebug.js`, P7)
+let _stopAt = null;      // where the program is paused: {path, line}
 // `code-ide` P6: the file endings a language server was found for in this
 // project (null until asked), and what the servers say, for the Problems tab.
 let _lspEnds = null;
@@ -227,7 +243,13 @@ function _build() {
   const problemsTab = _el('button', 'cde-side-tab', 'Problems');
   problemsTab.appendChild(_el('span', 'cde-side-count', ''));
   problemsTab.title = 'What the language servers report (Ctrl+Shift+M)';
-  for (const [b, which] of [[filesTab, 'files'], [searchTab, 'search'], [scmTab, 'scm'], [problemsTab, 'problems']]) {
+  const runTab = _el('button', 'cde-side-tab', 'Run');
+  runTab.title = 'Run and Debug (Ctrl+Shift+D)';
+  const testsTab = _el('button', 'cde-side-tab', 'Testing');
+  testsTab.appendChild(_el('span', 'cde-side-count', ''));
+  testsTab.title = 'The project\'s tests';
+  for (const [b, which] of [[filesTab, 'files'], [searchTab, 'search'], [scmTab, 'scm'], [problemsTab, 'problems'],
+    [runTab, 'run'], [testsTab, 'tests']]) {
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => _sidePane(which));
@@ -314,7 +336,7 @@ function _build() {
   modal.appendChild(content);
   content.addEventListener('keydown', _keys, true);
   return {
-    modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab },
+    modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
     files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
     termBtn, agentBtn,
   };
@@ -338,6 +360,12 @@ function _sidePane(which) {
     tab.setAttribute('aria-selected', String(which === name));
   }
   if (_scm) { if (which === 'scm') _scm.show(); else _scm.hide(); }
+  if (_debug) {
+    _debug.node.hidden = which !== 'run';
+    const firstTests = which === 'tests' && _debug.testNode.hidden;
+    _debug.testNode.hidden = which !== 'tests';
+    if (firstTests) _debug.loadTests();
+  }
   if (which === 'search') {
     _renderSearch();
     _win.search.querySelector('input')?.focus();
@@ -506,11 +534,23 @@ function _edFor(doc, gi) {
     onChange: (u) => _changed(doc, gi, u),
     onSave: () => _save(doc),
     onBlur: () => { if (_settings.autosave === 'focus' && _dirty(doc)) _save(doc); },
-    extra: _lspFor(doc.path) ? LS.lspExtensions(_cm, _lspBridge(doc)) : [],
+    extra: [
+      ...(_lspFor(doc.path) ? LS.lspExtensions(_cm, _lspBridge(doc)) : []),
+      // `code-ide` P7: the breakpoint gutter and the paused line.
+      ...E.debugExtensions(_cm, {
+        toggle: (line) => _debug && _debug.toggleBreakpoint(doc.path, line),
+        edit: (line) => _debug && _debug.editBreakpoint(doc.path, line),
+      }),
+    ],
   }, g.reuse);
   g.reuse = { slots: built.slots, lang: built.lang };
   let state = _cm.state.EditorState.create({ doc: text, extensions: built.extensions });
   if (doc.base !== undefined) state = state.update({ effects: E.gitField(_cm).setBase.of(doc.base) }).state;
+  const dbg = E.debugField(_cm);
+  state = state.update({ effects: [
+    dbg.setBreakpoints.of(_debug ? _debug.breakpointsFor(doc.path) : []),
+    dbg.setStop.of(_stopAt && _stopAt.path === doc.path ? _stopAt.line : null),
+  ] }).state;
   doc.ed[gi] = { state, settingsGen: _settingsGen };
   return doc.ed[gi];
 }
@@ -527,6 +567,12 @@ function _changed(doc, gi, u) {
     }
     clearTimeout(doc.previewTimer);
     doc.previewTimer = setTimeout(() => _refreshPreviews(doc.path), 300);
+    // Breakpoints move with the lines they are on; the project's list follows.
+    clearTimeout(doc.bpTimer);
+    doc.bpTimer = setTimeout(() => {
+      const ed = _groups[gi] && _groups[gi].view && _groups[gi].active === doc.path ? _groups[gi].view.state : null;
+      if (ed && _debug) _debug.linesMoved(doc.path, E.breakpointsIn(_cm, ed));
+    }, 800);
     if (_settings.autosave === 'delay') {
       clearTimeout(_autosave);
       _autosave = setTimeout(() => { if (_dirty(doc)) _save(doc); }, 1000);
@@ -1520,6 +1566,36 @@ async function _loadLsp(gen) {
   }
 }
 
+/** Lay `effects(doc)` on every editor state the file has, shown or not. */
+function _dispatchToDoc(path, effects) {
+  const doc = _docs.get(path);
+  if (!doc || doc.kind !== 'text') return;
+  for (let gi = 0; gi < _groups.length; gi += 1) {
+    if (!doc.ed[gi]) continue;
+    const g = _groups[gi];
+    if (g.active === path && g.view) g.view.dispatch({ effects });
+    else doc.ed[gi].state = doc.ed[gi].state.update({ effects }).state;
+  }
+}
+
+function _paintBreakpoints(path, list) {
+  _dispatchToDoc(path, [E.debugField(_cm).setBreakpoints.of(list || [])]);
+}
+
+function _paintStop(path, line) {
+  const was = _stopAt;
+  _stopAt = path ? { path, line } : null;
+  if (was && (!path || was.path !== path)) _dispatchToDoc(was.path, [E.debugField(_cm).setStop.of(null)]);
+  if (path) _dispatchToDoc(path, [E.debugField(_cm).setStop.of(line)]);
+}
+
+function _cursorAt() {
+  const g = _groups[_focus];
+  const doc = g && _docs.get(g.active);
+  if (!g || !g.view || !doc || doc.kind !== 'text') return null;
+  return { path: doc.path, line: g.view.state.doc.lineAt(g.view.state.selection.main.head).number };
+}
+
 function _lspBridge(doc) {
   const ask = (action, body = {}) => _api('/api/code/lsp/request', {
     method: 'POST', body: { project: _project, path: doc.path, action, ...body },
@@ -1841,6 +1917,18 @@ function _commands() {
     ['Go to symbol in project…', 'Ctrl+Alt+T', () => _symbolsInProject()],
     ['Problems', 'Ctrl+Shift+M', () => _sidePane('problems')],
     ['Restart the language servers', '', () => _restartLsp()],
+    ['Run and Debug', 'Ctrl+Shift+D', () => _sidePane('run')],
+    ['Start debugging', 'F5', () => _debug && _debug.start()],
+    ['Stop debugging', 'Shift+F5', () => _debug && _debug.stop()],
+    ['Restart debugging', 'Ctrl+Shift+F5', () => _debug && _debug.restart()],
+    ['Toggle breakpoint', 'F9', () => { const h = _cursorAt(); if (h && _debug) _debug.toggleBreakpoint(h.path, h.line); }],
+    ['Edit breakpoint…', '', () => { const h = _cursorAt(); if (h && _debug) _debug.editBreakpoint(h.path, h.line); }],
+    ['Run to the cursor', 'Ctrl+F10', () => _debug && _debug.runToCursor()],
+    ['Attach to a process…', '', () => _debug && _debug.attach()],
+    ['Run task…', '', () => _debug && _debug.runTask()],
+    ['Run all tests', '', () => { _sidePane('tests'); if (_debug) _debug.runTests({}); }],
+    ['Run the tests in this file', '', () => { const h = _cursorAt(); if (h && _debug) { _sidePane('tests'); _debug.runTests({ files: [h.path] }); } }],
+    ['Testing', '', () => _sidePane('tests')],
   ].map(([label, keys, fn]) => ({ label, detail: keys, run: fn }));
 }
 
@@ -2292,6 +2380,7 @@ async function _setProject(path) {
   if (gen !== _gen) return;
   if (_chat) _chat.setProject(path);
   if (_scm) _scm.refresh();
+  if (_debug) _debug.setProject();
   if (_review && _review.isShown()) _review.hide();
   // The tabs this project had open last time on this device.
   let tabs = [];
@@ -2398,6 +2487,9 @@ function _keys(e) {
   else if (e.ctrlKey && e.altKey && k === 'i') act = () => _chat && _chat.toggle();
   else if (e.ctrlKey && e.altKey && k === 'l') act = () => _chat && _chat.askAboutSelection();
   else if (e.altKey && !mod && k === 'z') act = () => _saveSettings({ ..._settings, word_wrap: !_settings.word_wrap });
+  else if (mod && e.shiftKey && k === 'd') act = () => _sidePane('run');
+  else if (_debug && /^F(5|6|9|10|11)$/.test(e.key) && !e.altKey && !e.metaKey
+           && !(e.target && e.target.closest && e.target.closest('.cde-tree'))) act = () => _debug.key(e);
   if (!act) {
     if (!e.altKey && !mod) queueMicrotask(_syncBar);
     return;
@@ -2421,6 +2513,8 @@ function _teardown() {
   if (_chat) { _chat.destroy(); _chat = null; }
   if (_review) { _review.destroy(); _review = null; }
   _scm = null;
+  if (_debug) { _debug.destroy(); _debug = null; }
+  _stopAt = null;
   for (const p of [..._docs.keys()]) _dropDoc(p);
   _tree.clear();
   _files = null;
@@ -2499,6 +2593,27 @@ export async function openCode(opts = {}) {
     onCount: (n) => { if (_win) _win.sideTabs.scm.lastChild.textContent = n ? String(n) : ''; },
   });
   _win.side.appendChild(_scm.node);
+  _debug = createDebugPane({
+    api: _api,
+    project: () => _project,
+    btn: _btn, ibtn: _ibtn, status: _status,
+    ask: async ({ title, text, fields }) => {
+      const got = await _dialog({ title, text, fields, buttons: [{ id: 'ok', label: 'Keep', primary: true }, { id: 'no', label: 'Cancel' }] });
+      return got && got.button === 'ok' ? got.values : null;
+    },
+    pick: (source, placeholder) => _palette('', async (q) => source(q), placeholder),
+    open: (path, line) => open({ path, line }),
+    cursor: _cursorAt,
+    paintBreakpoints: _paintBreakpoints,
+    paintStop: _paintStop,
+    runInTerminal: (cmd) => (_term ? _term.run(cmd) : false),
+    handOver: (text) => _chat && _chat.handOver(text),
+    show: () => _sidePane('run'),
+    showRun: () => _sidePane('run'),
+    onTestFailures: (n) => { if (_win) _win.sideTabs.tests.lastChild.textContent = n ? String(n) : ''; },
+  });
+  _win.side.appendChild(_debug.node);
+  _win.side.appendChild(_debug.testNode);
   _chat = createCodeChat({
     api: _api,
     project: () => _project,

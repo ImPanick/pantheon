@@ -2515,7 +2515,10 @@ def setup_chat_routes(
             # `P27-07`: a command with vault logins in it is a command too.
             # `python` is an unsandboxed subprocess: `os.system` and
             # `subprocess.run` are commands, so it goes with the shell too.
-            _withholds.deny({"bash", "host_shell", "computer", "shell_with_login", "python"},
+            # `B2327`: `debug` runs the person's program and evaluates code in
+            # it, so it is a way to run commands as well.
+            _withholds.deny({"bash", "host_shell", "computer", "shell_with_login", "python",
+                             "debug"},
                             WITHHELD_BY_POLICY)
         _explicit_web_intent = _explicit_web_intent or bool(_tool_intent and _tool_intent.category == "web")
         if is_web_search_explicitly_denied(allow_web_search) or not _search_enabled:
@@ -2528,6 +2531,7 @@ def setup_chat_routes(
             # drift this list exists to stop, one tool wider.
             _withholds.deny({
                 "bash", "host_shell", "python", "computer", "shell_with_login",
+                "debug",              # `B2327`: runs the program, so a shell too
                 # `P16-20`: a network check is the same drift one tool wider.
                 "network",
                 "search_chats", "read_chat", "manage_skills", "use_skill",

@@ -783,6 +783,17 @@ export function createCodeChat(opts) {
     input.setSelectionRange(caret, caret);
   }
 
+  /**
+   * `code-ide` P7 (`B2327`): a failed test handed over from the Testing pane,
+   * sent as the person's message — they asked for it by pressing the button.
+   */
+  function handOver(text) {
+    const words = String(text || '').trim();
+    if (!words) return;
+    show();
+    _send(words, words);
+  }
+
   async function _loadCommands() {
     if (!_project) return [];
     if (_commands.project === _project && Date.now() - _commands.at < 30000) return _commands.list;
@@ -1001,6 +1012,7 @@ export function createCodeChat(opts) {
     isShown: () => !node.hidden,
     setProject,
     askAboutSelection,
+    handOver,
     undo,
     redo,
     focus: () => input.focus(),

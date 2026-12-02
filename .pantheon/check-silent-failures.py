@@ -115,7 +115,7 @@ def scan() -> tuple[list[str], list[str]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--max", type=int, default=402,
+    ap.add_argument("--max", type=int, default=399,
                     help="ceiling for unexplained silent handlers (may fall, never rise)")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()

@@ -428,6 +428,140 @@ export function gitChanges(cm, state) {
   });
 }
 
+/* ───────────── the debugger: breakpoints and where it stopped (`code-ide` P7) ───────────── */
+
+const _debugCache = new WeakMap();
+
+/**
+ * The breakpoint gutter and the line the program stopped on. `setBreakpoints`
+ * takes `[{line, condition, hitCondition, logMessage, verified}]` (the
+ * project's, as `/api/code/dap/breakpoints` keeps them); the marks then move
+ * with the lines they are on as the file is edited, so `breakpointsIn` reads
+ * them back where they now are. `setStop` takes a line number, or null when
+ * the program runs again or ends.
+ */
+export function debugField(cm) {
+  if (_debugCache.has(cm)) return _debugCache.get(cm);
+  const { StateField, StateEffect, RangeSet, MapMode } = cm.state;
+  const { GutterMarker, Decoration, EditorView } = cm.view;
+  const setBreakpoints = StateEffect.define();
+  // A mark follows its line through an edit; a line deleted takes its mark,
+  // and two lines joined keep one (the first's).
+  const remap = (dots, tr) => {
+    const kept = [];
+    const lines = new Set();
+    const it = dots.iter();
+    for (; it.value; it.next()) {
+      const at = tr.changes.mapPos(it.from, 1, MapMode.TrackAfter);
+      if (at === null) continue;
+      const line = tr.state.doc.lineAt(at);
+      if (lines.has(line.number)) continue;
+      lines.add(line.number);
+      kept.push(it.value.range(line.from));
+    }
+    return RangeSet.of(kept);
+  };
+  const setStop = StateEffect.define();
+  class Dot extends GutterMarker {
+    constructor(bp) { super(); this.bp = bp; }
+    eq(o) {
+      return o.bp.condition === this.bp.condition && o.bp.logMessage === this.bp.logMessage
+        && o.bp.hitCondition === this.bp.hitCondition && o.bp.verified === this.bp.verified;
+    }
+    toDOM() {
+      const d = document.createElement('div');
+      const b = this.bp;
+      const kind = b.logMessage ? 'log' : (b.condition || b.hitCondition) ? 'cond' : 'plain';
+      d.className = `cde-bp cde-bp-${kind}${b.verified === false ? ' cde-bp-off' : ''}`;
+      const what = b.logMessage ? `Logpoint: ${b.logMessage}`
+        : b.condition ? `Breakpoint when ${b.condition}` : b.hitCondition ? `Breakpoint on hit ${b.hitCondition}` : 'Breakpoint';
+      d.title = `${what}${b.verified === false ? ` (not placed${b.message ? `: ${b.message}` : ''})` : ''}. Press to remove, right-click to edit.`;
+      return d;
+    }
+  }
+  const stopLine = Decoration.line({ class: 'cde-stop-line', attributes: { 'aria-current': 'step' } });
+  const field = StateField.define({
+    create: () => ({ dots: RangeSet.empty, stop: null, stopDeco: Decoration.none }),
+    update(v, tr) {
+      let { dots, stop, stopDeco } = v;
+      if (tr.docChanged) {
+        dots = remap(dots, tr);
+        stopDeco = stopDeco.map(tr.changes);
+      }
+      for (const e of tr.effects) {
+        if (e.is(setBreakpoints)) {
+          const doc = tr.state.doc;
+          const seen = new Set();
+          const ranges = [];
+          for (const b of [...(e.value || [])].sort((x, y) => x.line - y.line)) {
+            if (!(b.line >= 1 && b.line <= doc.lines) || seen.has(b.line)) continue;
+            seen.add(b.line);
+            ranges.push(new Dot(b).range(doc.line(b.line).from));
+          }
+          dots = RangeSet.of(ranges);
+        }
+        if (e.is(setStop)) {
+          const n = e.value;
+          stop = n && n >= 1 && n <= tr.state.doc.lines ? n : null;
+          stopDeco = stop ? Decoration.set([stopLine.range(tr.state.doc.line(stop).from)]) : Decoration.none;
+        }
+      }
+      return dots === v.dots && stopDeco === v.stopDeco && stop === v.stop ? v : { dots, stop, stopDeco };
+    },
+    provide: (f) => EditorView.decorations.from(f, (v) => v.stopDeco),
+  });
+  const out = { field, setBreakpoints, setStop };
+  _debugCache.set(cm, out);
+  return out;
+}
+
+/** The breakpoints a state carries, at the lines they are on now. */
+export function breakpointsIn(cm, state) {
+  const v = state.field(debugField(cm).field, false);
+  if (!v) return [];
+  const out = [];
+  const it = v.dots.iter();
+  while (it.value) {
+    const b = { line: state.doc.lineAt(it.from).number };
+    for (const k of ['condition', 'hitCondition', 'logMessage']) if (it.value.bp[k]) b[k] = it.value.bp[k];
+    out.push(b);
+    it.next();
+  }
+  return out;
+}
+
+/**
+ * The gutter for one file: pressing beside a line sets or removes a
+ * breakpoint there (`bridge.toggle(line)`), and a right-click asks for its
+ * condition or log message (`bridge.edit(line, x, y)`).
+ */
+export function debugExtensions(cm, bridge) {
+  const D = debugField(cm);
+  const { gutter, GutterMarker } = cm.view;
+  class Spacer extends GutterMarker { toDOM() { const d = document.createElement('div'); d.className = 'cde-bp'; return d; } }
+  return [
+    D.field,
+    gutter({
+      class: 'cde-bp-gutter',
+      markers: (view) => view.state.field(D.field).dots,
+      initialSpacer: () => new Spacer(),
+      lineMarkerChange: (u) => u.transactions.some((t) => t.effects.some((e) => e.is(D.setBreakpoints))),
+      domEventHandlers: {
+        mousedown(view, line, e) {
+          if (e.button !== 0) return false;
+          bridge.toggle(view.state.doc.lineAt(line.from).number);
+          return true;
+        },
+        contextmenu(view, line, e) {
+          e.preventDefault();
+          bridge.edit(view.state.doc.lineAt(line.from).number, e.clientX, e.clientY);
+          return true;
+        },
+      },
+    }),
+  ];
+}
+
 /** The marks an editor state carries now: `[{id, note, ranges}]`. */
 export function marksIn(cm, state) {
   const v = state.field(markField(cm).field, false);
@@ -825,6 +959,7 @@ export function replaceAllIn(text, query, replacement, opts = {}) {
 
 export default {
   CM_URL, loadCM, languageFor, languageNames, pantheonTheme, rangesToOffsets, markField, marksIn,
+  debugField, breakpointsIn, debugExtensions,
   enclosingHeaders, DEFAULTS, settled, buildExtensions, settingsEffects, markRanges, clearMarks, cursorLabel,
   fuzzyScore, fuzzyRank, searchPattern, replaceAllIn,
 };

@@ -52262,6 +52262,55 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-git-modified { background: var(--ctl-accent); }
 .cde-git-deleted { height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 4px solid var(--color-error); background: none; transform: translateY(-4px); }
 .cde-blame { margin-left: 2.5em; font-style: italic; font-size: .9em; color: var(--ctl-text-3); white-space: pre; pointer-events: none; }
+/* `code-ide` P7: Run and Debug, Testing, the breakpoint gutter and the
+   paused line, in the window's own controls. */
+.cde-bp-gutter { width: 14px; cursor: pointer; }
+.cde-bp-gutter .cm-gutterElement:hover .cde-bp:empty::before { content: ''; display: block; width: 9px; height: 9px; margin: 4px 0 0 2px; border-radius: 50%; background: color-mix(in oklab, var(--color-error) 35%, transparent); }
+.cde-bp { width: 13px; min-height: 1px; }
+.cde-bp-plain::before, .cde-bp-cond::before, .cde-bp-log::before { content: ''; display: block; width: 9px; height: 9px; margin: 4px 0 0 2px; background: var(--color-error); border-radius: 50%; }
+.cde-bp-cond::before { background: color-mix(in oklab, var(--color-error) 55%, transparent); box-shadow: 0 0 0 2px var(--color-error); width: 7px; height: 7px; margin: 5px 0 0 3px; }
+.cde-bp-log::before { border-radius: 1px; transform: rotate(45deg) scale(.85); }
+.cde-bp-off::before { background: transparent; border: 1.5px solid var(--ctl-text-3); width: 6px; height: 6px; }
+.cde-stop-line { background: color-mix(in oklab, var(--color-warning) 22%, transparent); box-shadow: inset 3px 0 0 var(--color-warning); }
+.cde-debug, .cde-tests { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: auto; padding: 4px 6px 12px; gap: 6px; font-size: 12px; }
+.cde-debug[hidden], .cde-tests[hidden] { display: none; }
+.cde-debug-top { display: flex; align-items: center; gap: 4px; }
+.cde-debug-top .cde-input { flex: 1 1 auto; min-width: 0; }
+.cde-debug-tools { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 8px; background: var(--ctl-tint-2); }
+.cde-debug-tools[hidden] { display: none; }
+.cde-debug-tools .cde-ibtn:disabled { color: color-mix(in oklab, var(--ctl-text-2) 55%, transparent); background: none; cursor: default; }
+.cde-debug-state { margin: 2px 4px; color: var(--ctl-text-2); line-height: 1.4; overflow-wrap: anywhere; }
+.cde-debug-sec > .cde-debug-sum { cursor: pointer; margin: 4px 2px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ctl-text-2); }
+.cde-debug-body { display: flex; flex-direction: column; gap: 2px; }
+.cde-debug-list, .cde-debug-tree, .cde-tests-list { list-style: none; margin: 0; padding: 0; }
+.cde-debug-tree .cde-debug-tree { padding-left: 14px; }
+.cde-debug-row, .cde-debug-vhead { display: flex; align-items: baseline; gap: 6px; padding: 1px 4px; border-radius: 6px; min-width: 0; }
+.cde-debug-row:hover, .cde-debug-vhead:hover { background: var(--ctl-tint-2); }
+.cde-debug-row.is-on { background: color-mix(in oklab, var(--color-warning) 18%, transparent); }
+.cde-debug-row.is-outside .cde-debug-link, .cde-debug-row.is-off { color: var(--ctl-text-3); }
+.cde-debug-link { padding: 0; border: 0; background: none; color: var(--ctl-text); font: inherit; text-align: left; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cde-debug-dim { color: var(--ctl-text-3); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cde-debug-row .cde-ibtn { margin-left: auto; }
+.cde-debug-twisty { width: 12px; padding: 0; border: 0; background: none; color: var(--ctl-text-2); cursor: pointer; }
+.cde-debug-twisty::before { content: '›'; display: inline-block; transition: transform .12s ease; }
+[aria-expanded="true"] > .cde-debug-vhead > .cde-debug-twisty::before { transform: rotate(90deg); }
+.cde-debug-twisty-pad { width: 12px; flex: 0 0 auto; }
+.cde-debug-vname { color: var(--ctl-accent); font-family: var(--font-mono, ui-monospace, monospace); white-space: nowrap; }
+.cde-debug-vval { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, ui-monospace, monospace); color: var(--ctl-text); }
+.cde-debug-vval.is-error { color: var(--color-error); }
+.cde-debug-out { max-height: 220px; min-height: 60px; overflow: auto; margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--ctl-tint-2); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; color: var(--ctl-text); }
+.cde-debug-o-stderr { color: var(--color-error); }
+.cde-debug-o-input { color: var(--ctl-text-2); }
+.cde-debug-o-result { color: var(--ctl-accent); }
+.cde-debug-repl { display: flex; margin-top: 4px; }
+.cde-debug-repl .cde-input { flex: 1 1 auto; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+.cde-tests-runner { margin-top: 4px; }
+.cde-tests-rname { display: block; margin: 4px 2px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ctl-text-2); }
+.cde-tests-mark { width: 12px; flex: 0 0 auto; text-align: center; font-weight: 700; color: var(--ctl-text-3); }
+.cde-tests-row.is-passed .cde-tests-mark { color: var(--color-success); }
+.cde-tests-row.is-failed .cde-tests-mark { color: var(--color-error); }
+.cde-tests-msg { max-height: 160px; overflow: auto; margin: 2px 0 2px 18px; padding: 4px 8px; border-left: 2px solid var(--color-error); background: var(--ctl-tint-2); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; color: var(--ctl-text-2); }
+.cde-tests-acts { margin: 2px 0 4px 18px; }
 /* `code-ide` P6: what the language servers say. The Problems tab, a type's
    hover card and the signature being typed, in the window's own controls. */
 .cde-problems { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: auto; padding: 4px 6px 12px; gap: 6px; }
@@ -52275,7 +52324,6 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-problems-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ctl-text-3); font-size: 11px; }
 .cde-problem-btn { display: grid; grid-template-columns: auto 1fr; gap: 0 6px; width: 100%; padding: 3px 6px 3px 12px; border: 0; border-radius: 6px; background: none; color: var(--ctl-text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .cde-problem-btn:hover { background: var(--ctl-tint-2); }
-.cde-problem-btn:focus-visible { outline: 2px solid var(--ctl-accent); outline-offset: -2px; }
 .cde-problem-sev { grid-row: span 2; align-self: start; padding-top: 1px; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .cde-problem-error .cde-problem-sev { color: var(--color-error); }
 .cde-problem-warning .cde-problem-sev { color: var(--color-warning); }
