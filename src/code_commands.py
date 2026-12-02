@@ -23,7 +23,8 @@ argument, split as a shell splits) and `` !`command` `` (run in the project
 folder in the workstation, its output put in its place). Arguments go into a
 `` !`…` `` command quoted, so what the person typed after the name is never
 read as more shell. Frontmatter may name an `agent` (summoned for that
-message), a `model`, a `description` and an `argument-hint`.
+message: the project's own of that name first, `src/code_agents.py`, else
+one from the hall), a `model`, a `description` and an `argument-hint`.
 
 `/undo`, `/redo` and `/btw` are the chat's own and are not files.
 """
@@ -437,5 +438,16 @@ async def expand(owner: Optional[str], project: str, name: str, arguments: str) 
             text = substitute(template, arguments)
         if "$ARGUMENTS" not in command.body and not re.search(r"\$\d", command.body) and arguments.strip():
             text = f"{text.rstrip()}\n\n{arguments.strip()}"
+    agent = command.agent
+    if agent and command.source != "mcp" and not agent.startswith("project:"):
+        # OpenCode's `agent:` names the project's own agents first; a name the
+        # project has none of is a hall agent (`src/agents/summon.py`).
+        from src import code_agents
+        try:
+            found = await code_agents.find(owner, project, agent)
+        except Exception:   # noqa: BLE001 — unreadable folders: the hall's
+            found = None
+        if found is not None:
+            agent = found.id
     return {"text": text.strip(), "name": command.name, "source": command.source,
-            "agent": command.agent, "model": command.model}
+            "agent": agent, "model": command.model}

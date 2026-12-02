@@ -52456,6 +52456,8 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat-pick, .cde-chat-model { flex: 1 1 auto; min-width: 0; }
 .cde-chat-effort { flex: 0 1 auto; min-width: 0; }
 .cde-chat-effort[hidden] { display: none; }
+.cde-chat-agent { flex: 0 1 auto; min-width: 0; max-width: 40%; }
+.cde-chat-agent[hidden] { display: none; }
 .cde-seg { display: inline-flex; border: 1px solid var(--ctl-edge); border-radius: 999px; overflow: hidden; flex: 0 0 auto; }
 .cde-seg-b { font: inherit; font-size: 12px; padding: 4px 10px; border: 0; background: transparent; color: var(--ctl-text-2); cursor: pointer; }
 .cde-seg-b.is-on { background: var(--ctl-accent); color: var(--ctl-on-accent); font-weight: 600; }

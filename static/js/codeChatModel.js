@@ -184,6 +184,28 @@ export function modelFor(models, want) {
     || null;
 }
 
+/** The agent picker's options (`B2324`): Pantheon's own agent first, then
+ *  the project's and the person's agents from Markdown, a subagent marked as
+ *  one. Each is `{ value, label, title }`; `value` is the chat's `agent`. */
+export function agentOptions(list) {
+  const out = [{ value: '', label: 'Pantheon’s agent', title: 'No project agent: Pantheon’s own, with every tool you allow' }];
+  for (const a of Array.isArray(list) ? list : []) {
+    if (!a || !a.id || !a.name) continue;
+    const kind = a.mode === 'subagent' ? ' (subagent)' : '';
+    const where = a.source === 'user' ? 'yours' : 'this project’s';
+    const tools = Array.isArray(a.tools) ? `only ${a.tools.join(', ') || 'no tools'}` : '';
+    const denied = Array.isArray(a.denied) && a.denied.length ? `not ${a.denied.join(', ')}` : '';
+    const limits = [tools, denied].filter(Boolean).join('; ');
+    out.push({
+      value: a.id,
+      label: `${a.name}${kind}`,
+      title: [`${a.name}, ${where}${a.description ? `: ${a.description}` : ''}`, limits && `Tools: ${limits}.`, a.model && `Model: ${a.model}.`]
+        .filter(Boolean).join(' '),
+    });
+  }
+  return out;
+}
+
 /** One line for the log from a stream event, or null for an event the log
  *  does not show. */
 export function toolLine(ev) {

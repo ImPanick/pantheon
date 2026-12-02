@@ -67,6 +67,8 @@ never the project's own `.git`:
                                    (`src/code_commands.py`).
   POST /api/code/commands/expand   the message `/name arguments` sends, its
                                    `` !`…` `` run in the project folder.
+  GET  /api/code/agents            the project's own agents and the person's,
+                                   from Markdown (`src/code_agents.py`).
   GET  /api/code/git/status        the Source Control view: the project's
                                    changed files, branch and upstream
                                    (`src/code_git.py`).
@@ -657,6 +659,18 @@ def setup_code_routes() -> APIRouter:
             raise HTTPException(e.status, e.message)
         except WorkstationError as e:
             raise _http(e)
+
+    @router.get("/agents")
+    async def code_agents_list(request: Request, project: str = ""):
+        from src import code_agents as A
+        from src.agent_tools.workstation_tools import _home_path
+        place = await _place(request, project)
+        try:
+            home = await _home_path(place.client, place.account)
+            listed = await A.read_agents(place.client, place.account, home, place.root)
+        except WorkstationError as e:
+            raise _http(e)
+        return {"agents": [a.listed() for a in listed]}
 
     # ── Source Control (`code-ide` P5) ─────────────────────────────────────
 

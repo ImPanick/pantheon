@@ -35,6 +35,7 @@ const PLAN_LS = 'pantheon-code-plan';
 const MODEL_LS = 'pantheon-code-model';
 const EFFORT_LS = 'pantheon-code-effort';
 const WIDTH_LS = 'pantheon-code-chat-w';
+const AGENT_LS = 'pantheon-code-agent:';
 const REDO_SS = 'pantheon-code-redo:';
 const MIN_W = 260;
 
@@ -93,7 +94,11 @@ export function createCodeChat(opts) {
   const effortSel = _el('select', 'cde-input cde-chat-effort');
   effortSel.setAttribute('aria-label', 'Reasoning');
   effortSel.hidden = true;
-  route.append(modelSel, effortSel);
+  // `B2324`: the project's own agents, from its Markdown agent files.
+  const agentSel = _el('select', 'cde-input cde-chat-agent');
+  agentSel.setAttribute('aria-label', 'Agent');
+  agentSel.hidden = true;
+  route.append(agentSel, modelSel, effortSel);
 
   const log = _el('div', 'cde-chat-log');
   log.setAttribute('role', 'log');
@@ -142,6 +147,7 @@ export function createCodeChat(opts) {
   // A command's own model and agent, for the one message it sends.
   let _routeOnce = null;
   let _agentOnce = '';
+  let _agents = [];         // the project's agents, as /api/code/agents lists them
   let _lastMark = '';       // the checkpoint the newest message started from
 
   let width = Number(_ls(WIDTH_LS, 380)) || 380;
@@ -220,6 +226,10 @@ export function createCodeChat(opts) {
 
   function _route() {
     if (_routeOnce) return _routeOnce;
+    // A picked agent's own model, when it is one of the person's.
+    const agent = _agents.find((a) => a.id === agentSel.value);
+    const own = agent && agent.model ? M.modelFor(_models, agent.model) : null;
+    if (own) return own;
     const v = modelSel.value;
     return _models.find((m) => `${m.endpoint_id}|${m.model}` === v) || null;
   }
@@ -248,6 +258,7 @@ export function createCodeChat(opts) {
       modelSel.appendChild(o);
     }
     await _loadEffort();
+    if (_agents.length) _paintAgent();
   }
 
   async function _loadEffort() {
@@ -360,7 +371,8 @@ export function createCodeChat(opts) {
       if (m.url) fd.append('selected_endpoint_url', m.url);
     }
     if (!effortSel.hidden && effortSel.value) fd.append('reasoning_effort', effortSel.value);
-    if (_agentOnce) fd.append('agent', _agentOnce);
+    const agent = _agentOnce || agentSel.value;
+    if (agent) fd.append('agent', agent);
     for (const [k, v] of Object.entries(extra)) fd.append(k, v);
     return fd;
   }
@@ -935,8 +947,51 @@ export function createCodeChat(opts) {
     const c = _project ? _chats() : { current: '', list: [] };
     _sid = c.current || '';
     _paintPick();
-    await _reload();
+    await Promise.all([_reload(), _loadAgents()]);
   }
+
+  /** The project's agents into the picker; hidden when it has none. */
+  async function _loadAgents() {
+    const project = _project;
+    _agents = [];
+    agentSel.textContent = '';
+    agentSel.hidden = true;
+    if (!project) return;
+    let got;
+    try {
+      got = await opts.api(`/api/code/agents?project=${encodeURIComponent(project)}`);
+    } catch (_e) {
+      return;   // no agents to pick: Pantheon's own answers, as before
+    }
+    if (project !== _project) return;   // another project opened meanwhile
+    _agents = (got && got.agents) || [];
+    if (!_agents.length) return;
+    for (const o of M.agentOptions(_agents)) {
+      const el = _el('option', '', o.label);
+      el.value = o.value;
+      el.title = o.title;
+      agentSel.appendChild(el);
+    }
+    const saved = _ls(AGENT_LS + project, '');
+    agentSel.value = _agents.some((a) => a.id === saved) ? saved : '';
+    agentSel.hidden = false;
+    _paintAgent();
+  }
+
+  function _paintAgent() {
+    const o = agentSel.selectedOptions[0];
+    agentSel.title = o ? o.title : '';
+    const agent = _agents.find((a) => a.id === agentSel.value);
+    const own = agent && agent.model ? M.modelFor(_models, agent.model) : null;
+    modelSel.disabled = !!own;
+    modelSel.title = own ? `${agent.name} uses ${own.model}` : '';
+    return { agent, own };
+  }
+  agentSel.addEventListener('change', () => {
+    if (_project) _lsSet(AGENT_LS + _project, agentSel.value);
+    const { agent, own } = _paintAgent();
+    if (agent && agent.model && !own) opts.status(`${agent.name} asks for ${agent.model}, which is not one of your models; the chat's own model answers.`, 'warn');
+  });
 
   return {
     node,
