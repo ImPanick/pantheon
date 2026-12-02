@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The repo map's worker (`code-ide` P6, `B2326`), run in the person's
 workstation as the person: `python3 -I -` with this file on stdin and its
-input as JSON in `PANTHEON_REPOMAP` (`src/code_repomap.py` sends it).
+input as one JSON argument (`src/code_repomap.py` sends it).
 
 It does what Aider's repo map does, with the standard library only, so it runs
 in any workstation image: every source file's definitions (functions,
@@ -304,7 +304,7 @@ def render(scans, file_rank, def_rank, budget):
 
 def main():
     t0 = time.monotonic()
-    args = json.loads(os.environ.get("PANTHEON_REPOMAP") or "{}")
+    args = json.loads(sys.argv[1] if len(sys.argv) > 1 else "{}")
     root = os.path.realpath(str(args.get("root") or "."))
     budget = max(500, min(int(args.get("budget") or 4000), 40_000))
     focus = [str(f) for f in (args.get("focus") or [])][:40]

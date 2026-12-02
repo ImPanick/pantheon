@@ -10,7 +10,7 @@ ranked across its files, given to the agent each turn (`src/code_repomap.py`,
     and test files rank below the code they test;
   * the budget is kept, and a second build rescans nothing until a file
     changes, when only that file is read again;
-  * run as Pantheon runs it (`python3 -I -`, the source on stdin), it answers
+  * run as Pantheon runs it (`python3 -I -`, the source on stdin, the input one argument), it answers
     one JSON line;
   * through a real workstation daemon, the turn's block is untrusted reference
     data that does not arm the tool gate, and an agent's write makes the next
@@ -142,9 +142,9 @@ def test_the_budget_is_kept_and_only_a_changed_file_is_read_again(tmp_path, home
 
 def test_run_as_pantheon_runs_it_it_answers_one_json_line(tmp_path, home):
     root = _project(tmp_path / "proj")
-    env = {**os.environ, "HOME": str(home),
-           "PANTHEON_REPOMAP": json.dumps({"root": str(root), "focus": ["app.py"], "budget": 3000})}
-    done = subprocess.run([sys.executable, "-I", "-"], input=WORKER.read_text(), cwd=root, env=env,
+    env = {**os.environ, "HOME": str(home)}
+    arg = json.dumps({"root": str(root), "focus": ["app.py"], "budget": 3000})
+    done = subprocess.run([sys.executable, "-I", "-", arg], input=WORKER.read_text(), cwd=root, env=env,
                           capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     got = json.loads(done.stdout.strip().splitlines()[-1])

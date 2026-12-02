@@ -24,6 +24,7 @@ import asyncio
 import json
 import logging
 import posixpath
+import shlex
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -81,9 +82,8 @@ def _within(path: str, root: str) -> bool:
 
 
 async def _run(client, account: str, root: str, focus: List[str], budget: int) -> Dict[str, Any]:
-    got = await client.exec(account, "exec python3 -I -", cwd=root, timeout_s=RUN_S,
-                            env={"PANTHEON_REPOMAP": json.dumps({"root": root, "focus": focus,
-                                                                 "budget": budget})},
+    arg = shlex.quote(json.dumps({"root": root, "focus": focus, "budget": budget}))
+    got = await client.exec(account, f"exec python3 -I - {arg}", cwd=root, timeout_s=RUN_S,
                             stdin=WORKER.read_text(encoding="utf-8"))
     if got.get("exit_code") != 0:
         raise RuntimeError((got.get("stderr") or "").strip()[-300:] or f"exit {got.get('exit_code')}")
