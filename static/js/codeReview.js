@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The Code window's review pane (`code-ide` P4, `B2323`): every file the
+// project changed since a checkpoint — the agent's run, by default — side by
+// side or unified, each hunk kept or undone, each file marked reviewed.
+//
+// The checkpoints are `src/code_checkpoints.py`'s, read through
+// `/api/code/checkpoints*`. Nothing here writes a file without the person
+// pressing for it: undoing hunks saves the file (`POST /api/code/file`, with
+// the fingerprint it had when the pane read it, so a file that changed again
+// is not overwritten), and a file the run made or removed goes back through
+// a restore of that one path, which records the files as they were first.
+
+import * as M from './codeChatModel.js';
+
+const REVIEWED_SS = 'pantheon-code-reviewed:';
+
+function _el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+
+const STATUS = { M: 'Changed', A: 'New', D: 'Removed', T: 'Changed type' };
+
+/**
+ * opts: `cm` (the CodeMirror bundle), `E` (codeEditor.js), `api`,
+ * `project()`, `btn(text, fn, cls)`, `ibtn(icon, label, fn)`, `status(text,
+ * tone)`, `confirm({title, text, yes})` → Promise<boolean>, `onSaved(path)`
+ * (a file the pane wrote, for an open editor to reload), `open(path, line)`.
+ */
+export function createReviewPane(opts) {
+  const { cm, E, api } = opts;
+  const node = _el('section', 'cde-review');
+  node.hidden = true;
+  node.setAttribute('aria-label', 'Review changes');
+  const head = _el('div', 'cde-review-head');
+  head.appendChild(_el('h5', 'cde-review-t', 'Review changes'));
+  const since = _el('select', 'cde-input cde-review-since');
+  since.setAttribute('aria-label', 'Changes since');
+  const mode = opts.btn('Split', () => { _split = !_split; mode.textContent = _split ? 'Unified' : 'Split'; _drawFile(); });
+  mode.title = 'Side by side, or one column';
+  const undoAll = opts.btn('Undo all', () => _undoAll(), 'cde-btn-danger');
+  undoAll.title = 'Put every file back as it was at the checkpoint';
+  const close = opts.ibtn('x', 'Close the review', () => hide());
+  head.append(since, mode, undoAll, close);
+  const body = _el('div', 'cde-review-body');
+  const list = _el('ul', 'cde-review-files');
+  list.setAttribute('aria-label', 'Changed files');
+  const view = _el('div', 'cde-review-view');
+  body.append(list, view);
+  const empty = _el('p', 'cde-review-empty', '');
+  node.append(head, body, empty);
+
+  let _rows = [];          // checkpoints, newest first
+  let _base = '';
+  let _files = [];         // { path, status, before, after, binary, too_big, chunks, rejected, sha }
+  let _at = -1;            // the file shown
+  let _split = false;
+  let _mv = null;          // the CodeMirror view(s) shown
+  let _gen = 0;
+  let _words = {};         // message number -> what the person said, for labels
+
+  since.addEventListener('change', () => { _base = since.value; _load(); });
+
+  function _reviewedKey() { return `${REVIEWED_SS}${opts.project()}:${_base}`; }
+  function _reviewed() {
+    try { return new Set(JSON.parse(sessionStorage.getItem(_reviewedKey()) || '[]')); } catch (_) { return new Set(); }
+  }
+  function _markReviewed(path, on) {
+    const s = _reviewed();
+    if (on) s.add(path); else s.delete(path);
+    try { sessionStorage.setItem(_reviewedKey(), JSON.stringify([...s])); } catch (_) { /* a private window keeps no marks; the list still works */ }
+  }
+
+  function _destroyView() {
+    if (_mv) { _mv.destroy(); _mv = null; }
+    view.textContent = '';
+  }
+
+  async function _load() {
+    const g = ++_gen;
+    _destroyView();
+    list.textContent = '';
+    empty.textContent = 'Reading the changes…';
+    empty.hidden = false;
+    let got;
+    try {
+      got = await api('/api/code/checkpoints/diff', { method: 'POST', body: { project: opts.project(), base: _base } });
+    } catch (e) {
+      if (g !== _gen) return;
+      empty.textContent = e.message;
+      return;
+    }
+    if (g !== _gen) return;
+    const T = (s) => cm.state.Text.of(String(s).split(/\r\n|\r|\n/));
+    _files = (got.files || []).map((f) => {
+      const text = typeof f.before === 'string' && typeof f.after === 'string';
+      const chunks = text && f.status === 'M' ? cm.merge.Chunk.build(T(f.before), T(f.after)) : [];
+      return { ...f, text, chunks, rejected: new Set() };
+    });
+    empty.hidden = !!_files.length;
+    empty.textContent = _files.length ? '' : 'Nothing changed since then.';
+    undoAll.disabled = !_files.length;
+    _drawList();
+    _at = _files.length ? 0 : -1;
+    _drawFile();
+  }
+
+  function _drawList() {
+    list.textContent = '';
+    const done = _reviewed();
+    _files.forEach((f, i) => {
+      const li = _el('li', `cde-review-file${i === _at ? ' is-on' : ''}`);
+      const pick = _el('button', 'cde-review-pick');
+      pick.type = 'button';
+      pick.appendChild(_el('span', `cde-review-st cde-review-st-${f.status}`, f.status));
+      pick.appendChild(_el('span', 'cde-review-path', f.path));
+      if (f.rejected.size) pick.appendChild(_el('span', 'cde-review-undone', `${f.rejected.size} undone`));
+      pick.title = `${STATUS[f.status] || 'Changed'}: ${f.path}`;
+      pick.addEventListener('click', () => { _at = i; _drawList(); _drawFile(); });
+      const tick = _el('input', 'cde-review-tick');
+      tick.type = 'checkbox';
+      tick.checked = done.has(f.path);
+      tick.title = 'Mark reviewed';
+      tick.setAttribute('aria-label', `Mark ${f.path} reviewed`);
+      tick.addEventListener('change', () => { _markReviewed(f.path, tick.checked); li.classList.toggle('is-done', tick.checked); });
+      li.classList.toggle('is-done', tick.checked);
+      li.append(tick, pick);
+      list.appendChild(li);
+    });
+  }
+
+  function _drawFile() {
+    _destroyView();
+    const f = _files[_at];
+    if (!f) return;
+    const bar = _el('div', 'cde-review-bar');
+    bar.appendChild(_el('span', 'cde-review-name', f.path));
+    const openBtn = opts.btn('Open', () => opts.open(f.path, 1));
+    bar.appendChild(openBtn);
+    view.appendChild(bar);
+    if (!f.text || f.status !== 'M') {
+      const why = f.binary ? 'This file is not text, so it is not shown.'
+        : f.too_big ? 'This file is too big to show here.'
+          : f.status === 'A' ? 'The run made this file.'
+            : f.status === 'D' ? 'The run removed this file.' : 'This file changed.';
+      view.appendChild(_el('p', 'cde-review-note', why));
+      const back = opts.btn(f.status === 'A' ? 'Remove it' : 'Put it back', () => _restorePaths([f.path]), 'cde-btn-danger');
+      view.appendChild(back);
+      if (f.text && f.status === 'A') _show('', f.after, f.path);
+      if (f.text && f.status === 'D') _show(f.before, '', f.path);
+      return;
+    }
+    const hunks = _el('div', 'cde-review-hunks');
+    f.chunks.forEach((c, i) => {
+      const line = cm.state.Text.of(String(f.after).split(/\r\n|\r|\n/)).lineAt(Math.min(c.fromB, f.after.length)).number;
+      const chip = _el('button', `cde-hunk${f.rejected.has(i) ? ' is-undone' : ''}`);
+      chip.type = 'button';
+      chip.textContent = f.rejected.has(i) ? `Hunk ${i + 1} at line ${line}: undone` : `Hunk ${i + 1} at line ${line}: kept`;
+      chip.title = f.rejected.has(i) ? 'Keep the change' : 'Undo the change';
+      chip.setAttribute('aria-pressed', String(f.rejected.has(i)));
+      chip.addEventListener('click', () => {
+        if (f.rejected.has(i)) f.rejected.delete(i); else f.rejected.add(i);
+        _drawList();
+        _drawFile();
+      });
+      hunks.appendChild(chip);
+    });
+    view.appendChild(hunks);
+    const save = opts.btn(f.rejected.size ? `Save with ${f.rejected.size} undone` : 'Nothing undone', () => _saveFile(f), 'cde-btn-primary');
+    save.disabled = !f.rejected.size;
+    bar.appendChild(save);
+    // What the file will be: the agent's text with the undone hunks put back.
+    _show(f.before, M.applyDecisions(f.before, f.after, f.chunks, f.rejected), f.path);
+  }
+
+  function _show(before, after, path) {
+    const host = _el('div', 'cde-review-ed');
+    view.appendChild(host);
+    const lang = E.languageFor(cm, path).extension;
+    const ro = [cm.state.EditorState.readOnly.of(true), cm.view.EditorView.editable.of(false)];
+    const common = [E.pantheonTheme(cm), lang, cm.view.lineNumbers(), cm.view.EditorView.lineWrapping, ...ro];
+    if (_split) {
+      _mv = new cm.merge.MergeView({
+        a: { doc: before, extensions: common },
+        b: { doc: after, extensions: common },
+        parent: host,
+        highlightChanges: true,
+        gutter: true,
+        collapseUnchanged: { margin: 3, minSize: 6 },
+      });
+    } else {
+      _mv = new cm.view.EditorView({
+        doc: after,
+        parent: host,
+        extensions: [...common, cm.merge.unifiedMergeView({ original: before, mergeControls: false, highlightChanges: true, gutter: true, collapseUnchanged: { margin: 3, minSize: 6 } })],
+      });
+    }
+  }
+
+  async function _saveFile(f) {
+    const text = M.applyDecisions(f.before, f.after, f.chunks, f.rejected);
+    try {
+      const now = await api(`/api/code/file?project=${encodeURIComponent(opts.project())}&path=${encodeURIComponent(f.path)}`);
+      if (now.binary || typeof now.text !== 'string') throw new Error('The file is no longer text.');
+      if (now.text !== f.after) {
+        opts.status(`${f.path} changed again since the review read it. Reload the review first.`, 'warn');
+        return;
+      }
+      await api('/api/code/file', { method: 'POST', body: { project: opts.project(), path: f.path, text, base: now.sha256 } });
+    } catch (e) {
+      opts.status(e.message, 'error');
+      return;
+    }
+    opts.status(`Saved ${f.path} with ${f.rejected.size} change${f.rejected.size === 1 ? '' : 's'} undone`, 'ok');
+    opts.onSaved(f.path);
+    await _load();
+  }
+
+  async function _restorePaths(paths) {
+    const ok = await opts.confirm({
+      title: paths.length === 1 ? `Undo ${paths[0]}?` : `Undo ${paths.length} files?`,
+      text: 'The files go back as they were at the checkpoint. The files as they are now are recorded first, so this can be undone too.',
+      yes: 'Undo',
+    });
+    if (!ok) return;
+    try {
+      await api('/api/code/checkpoints/restore', { method: 'POST', body: { project: opts.project(), to: _base, paths } });
+    } catch (e) {
+      opts.status(e.message, 'error');
+      return;
+    }
+    for (const p of paths) opts.onSaved(p);
+    opts.status(paths.length === 1 ? `Put back ${paths[0]}` : `Put back ${paths.length} files`, 'ok');
+    await _refreshRows(_base);
+  }
+
+  function _undoAll() {
+    if (_files.length) _restorePaths(_files.map((f) => f.path));
+  }
+
+  async function _refreshRows(keep) {
+    try {
+      const got = await api(`/api/code/checkpoints?project=${encodeURIComponent(opts.project())}`);
+      _rows = got.checkpoints || [];
+    } catch (e) {
+      _rows = [];
+      opts.status(e.message, 'error');
+    }
+    since.textContent = '';
+    for (const r of _rows) {
+      if (r.when === 'after') continue;   // the same files as the next "before"
+      const o = _el('option', '', M.checkpointLabel(r, _words));
+      o.value = r.id;
+      since.appendChild(o);
+    }
+    if (keep && _rows.some((r) => r.id === keep)) since.value = keep;
+    _base = since.value;
+    if (_base) await _load();
+    else {
+      _destroyView();
+      list.textContent = '';
+      empty.hidden = false;
+      empty.textContent = 'No checkpoints yet. One is recorded each time the agent is about to change this project.';
+    }
+  }
+
+  /** Show the pane: changes since checkpoint `base`, or the newest one the
+   *  list offers. `words` labels a chat's messages by what was said. */
+  async function show(base = '', words = {}) {
+    _words = words || {};
+    node.hidden = false;
+    opts.onShown(true);
+    await _refreshRows(base);
+  }
+
+  function hide() {
+    ++_gen;
+    _destroyView();
+    node.hidden = true;
+    opts.onShown(false);
+  }
+
+  return { node, show, hide, isShown: () => !node.hidden, destroy: () => { hide(); node.remove(); } };
+}
+
+export default { createReviewPane };

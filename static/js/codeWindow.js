@@ -28,11 +28,14 @@ import { makeWindowDraggable } from './windowDrag.js';
 import uiModule from './ui.js';
 import * as E from './codeEditor.js';
 import { createTerminalPanel } from './codeTerminal.js';
+import { createCodeChat } from './codeChat.js';
+import { createReviewPane } from './codeReview.js';
 
 export const MODAL_ID = 'code-ide-modal';
 const PREF = '/api/prefs/code_editor';
 const WATCH_WAIT_MS = 25000;
 const TABS_LS = 'pantheon-code-tabs:';
+const CHAT_LS = 'pantheon-code-chat-shown';
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 'svg'];
 const PHONE = '(max-width: 768px)';
 
@@ -58,6 +61,10 @@ const SVG = {
   trash: '<path d="M5 7h14M9.5 7V5h5v2M7 7l1 12.5h8L17 7"/>',
   maximize: '<path d="M8.5 4.5h-4v4M15.5 4.5h4v4M8.5 19.5h-4v-4M15.5 19.5h4v-4"/>',
   chevDown: '<path d="M6.5 9.5L12 15l5.5-5.5"/>',
+  agent: '<path d="M12 3.5l1.9 4.6 4.6 1.9-4.6 1.9L12 16.5l-1.9-4.6L5.5 10l4.6-1.9z"/><path d="M18.5 15.5l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8z"/>',
+  undo: '<path d="M9 7.5L4.5 12 9 16.5"/><path d="M4.5 12H15a4.5 4.5 0 010 9h-2"/>',
+  redo: '<path d="M15 7.5l4.5 4.5-4.5 4.5"/><path d="M19.5 12H9a4.5 4.5 0 000 9h2"/>',
+  review: '<path d="M6 3.5v17M18 3.5v17"/><path d="M9.5 8h-7M14.5 16h7M12 5v14"/>',
 };
 function _svg(name, size = 16) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -93,6 +100,8 @@ let _autosave = 0;
 let _searchState = { query: '', replace: '', regex: false, sensitive: false, globs: '', results: null };
 let _marks = 0;
 let _term = null;        // the terminal panel (`codeTerminal.js`, P3)
+let _chat = null;        // the agent (`codeChat.js`, P4)
+let _review = null;      // the review pane (`codeReview.js`, P4)
 
 function _el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -180,6 +189,7 @@ function _build() {
   projectBtn.prepend(_svg('project', 14));
   acts.appendChild(sideBtn);
   acts.appendChild(projectBtn);
+  acts.appendChild(_ibtn('agent', 'Show or hide the agent (Ctrl+Alt+I)', () => _chat && _chat.toggle(), 'cde-agent-toggle'));
   acts.appendChild(_ibtn('gear', 'Editor settings', () => _openSettings()));
   const close = _el('button', 'close-btn');
   close.type = 'button';
@@ -259,6 +269,12 @@ function _build() {
   termBtn.title = 'Terminal (Ctrl+`)';
   termBtn.setAttribute('aria-label', 'Show or hide the terminal');
   bar.appendChild(termBtn);
+  const agentBtn = _btn('', () => _chat && _chat.toggle(), 'cde-bar-item cde-bar-btn cde-agent-btn');
+  agentBtn.appendChild(_svg('agent', 14));
+  agentBtn.appendChild(_el('span', '', 'Agent'));
+  agentBtn.title = 'Agent (Ctrl+Alt+I)';
+  agentBtn.setAttribute('aria-label', 'Show or hide the agent');
+  bar.appendChild(agentBtn);
   bar.appendChild(cursor);
   bar.appendChild(grow);
   bar.appendChild(keys);
@@ -280,7 +296,7 @@ function _build() {
   return {
     modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab },
     files, tree, search, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
-    termBtn,
+    termBtn, agentBtn,
   };
 }
 
@@ -1363,6 +1379,42 @@ async function _fileList() {
   return _files;
 }
 
+/** The focused editor's file and selected lines, for "ask about selection". */
+function _selection() {
+  const g = _groups[_focus];
+  const doc = g && _docs.get(g.active);
+  if (!g || !g.view || !doc || doc.kind !== 'text') return null;
+  const { from, to } = g.view.state.selection.main;
+  const a = g.view.state.doc.lineAt(from).number;
+  // A selection that ends at a line's start does not take that line.
+  const endLine = g.view.state.doc.lineAt(to);
+  const b = to > from && endLine.from === to ? Math.max(a, endLine.number - 1) : endLine.number;
+  return { path: doc.path, from: a, to: b, empty: from === to };
+}
+
+/** The agent (or a restore) changed files: the tree, the quick-open list and
+ *  every open file that is not being edited follow. `paths` null is "any". */
+async function _changedByAgent(paths) {
+  if (!_win || !_project) return;
+  _files = null;
+  try { await _refreshTree(); } catch (_) { /* the watch loop catches up */ }
+  for (const doc of [..._docs.values()]) {
+    if (doc.kind !== 'text') continue;
+    if (paths && !paths.includes(doc.path)) continue;
+    await _recheck(doc);
+  }
+}
+
+async function _checkpointNow() {
+  if (!_project) { _status('Open a project first.', 'warn'); return; }
+  try {
+    const got = await _api('/api/code/checkpoints', { method: 'POST', body: { project: _project, label: 'saved by you' } });
+    _status(got.unchanged ? 'Nothing changed since the last checkpoint.' : 'Checkpoint recorded. Review changes lists it.', 'ok');
+  } catch (e) {
+    _status(e.message, 'error');
+  }
+}
+
 function _commands() {
   const g = () => _groups[_focus];
   const v = () => g() && g().view && _docs.get(g().active)?.kind === 'text' ? g().view : null;
@@ -1395,6 +1447,12 @@ function _commands() {
     ['Clear the marks Apollo made', '', () => clearMarks(null)],
     ['Toggle terminal', 'Ctrl+`', () => _term && _term.toggle()],
     ['New terminal', 'Ctrl+Shift+`', () => _term && _term.newTerminal()],
+    ['Toggle agent', 'Ctrl+Alt+I', () => _chat && _chat.toggle()],
+    ['Ask the agent about the selection', 'Ctrl+Alt+L', () => _chat && _chat.askAboutSelection()],
+    ['Review changes', '', () => _review && _review.show('')],
+    ['Undo the agent’s last changes', '', () => _chat && _chat.undo()],
+    ['Redo the agent’s changes', '', () => _chat && _chat.redo()],
+    ['Checkpoint the project now', '', () => _checkpointNow()],
   ].map(([label, keys, fn]) => ({ label, detail: keys, run: fn }));
 }
 
@@ -1834,6 +1892,8 @@ async function _setProject(path) {
   for (const g of _groups) _renderTabs(g);
   _syncTitle();
   _watchLoop(gen);
+  if (_chat) _chat.setProject(path);
+  if (_review && _review.isShown()) _review.hide();
   // The tabs this project had open last time on this device.
   let tabs = [];
   try { tabs = JSON.parse(localStorage.getItem(TABS_LS + path) || '[]'); } catch (_) { tabs = []; }
@@ -1911,6 +1971,9 @@ function _keys(e) {
   if (e.target && e.target.closest && e.target.closest('.cde-term-host')) {
     if (!((mod && e.shiftKey && k === 'p') || e.key === 'F1')) return;
   }
+  // In the agent's box, keys are typing, except the window's own chords.
+  if (e.target && e.target.closest && e.target.closest('.cde-chat-form')
+      && !((mod && e.shiftKey && k === 'p') || e.key === 'F1' || (e.ctrlKey && e.altKey))) return;
   // In Emacs keys, Ctrl+B, P and G move and cancel inside the editor.
   if (_settings.keymap === 'emacs' && e.ctrlKey && !e.shiftKey && !e.altKey && 'bpg'.includes(k)
       && e.target.closest && e.target.closest('.cm-editor')) return;
@@ -1925,6 +1988,8 @@ function _keys(e) {
   else if (mod && e.altKey && k === 's') act = () => _saveAll();
   else if (mod && e.altKey && k === 'w') act = () => { const g = _groups[_focus]; if (g?.active) _closeTab(_focus, g.active); };
   else if (mod && e.key === ',') act = () => _openSettings();
+  else if (e.ctrlKey && e.altKey && k === 'i') act = () => _chat && _chat.toggle();
+  else if (e.ctrlKey && e.altKey && k === 'l') act = () => _chat && _chat.askAboutSelection();
   else if (e.altKey && !mod && k === 'z') act = () => _saveSettings({ ..._settings, word_wrap: !_settings.word_wrap });
   if (!act) {
     if (!e.altKey && !mod) queueMicrotask(_syncBar);
@@ -1946,6 +2011,8 @@ function _teardown() {
   for (const g of _groups) if (g.view) g.view.destroy();
   _groups = [];
   if (_term) { _term.destroy(); _term = null; }
+  if (_chat) { _chat.destroy(); _chat = null; }
+  if (_review) { _review.destroy(); _review = null; }
   for (const p of [..._docs.keys()]) _dropDoc(p);
   _tree.clear();
   _files = null;
@@ -1992,6 +2059,44 @@ export async function openCode(opts = {}) {
     onChange: _syncTermBtn,
   });
   _win.center.appendChild(_term.node);
+  _review = createReviewPane({
+    cm: _cm, E, api: _api,
+    project: () => _project,
+    btn: _btn, ibtn: _ibtn, status: _status,
+    confirm: async ({ title, text, yes }) => {
+      const got = await _dialog({ title, text, buttons: [{ id: 'yes', label: yes, primary: true, danger: true }, { id: 'no', label: 'Not now' }] });
+      return !!got && got.button === 'yes';
+    },
+    onSaved: (path) => _changedByAgent([path]),
+    open: (path, line) => open({ path, line }),
+    onShown: (on) => { if (_win) _win.center.classList.toggle('cde-reviewing', on); },
+  });
+  _win.center.insertBefore(_review.node, _win.groups);
+  _chat = createCodeChat({
+    api: _api,
+    project: () => _project,
+    ibtn: _ibtn, btn: _btn, status: _status,
+    choose: async (spec) => { const got = await _dialog(spec); return got ? got.button : null; },
+    files: () => _fileList(),
+    readFile: async (path) => {
+      const got = await _fetchFile(path);
+      if (got.binary || got.too_large || typeof got.text !== 'string') throw new Error('it is not a text file the editor can read');
+      return got.text;
+    },
+    selection: _selection,
+    runInTerminal: (cmd) => (_term ? _term.run(cmd) : false),
+    review: (base, words) => _review && _review.show(base, words),
+    filesChanged: () => _changedByAgent(null),
+    open: (path, line) => open({ path, line }),
+    onShown: (on) => {
+      if (!_win) return;
+      _win.main.classList.toggle('cde-chat-on', on);
+      _win.agentBtn.classList.toggle('is-on', on);
+      _win.agentBtn.setAttribute('aria-pressed', String(on));
+      try { localStorage.setItem(CHAT_LS, on ? '1' : '0'); } catch (_) { /* private mode */ }
+    },
+  });
+  _win.main.appendChild(_chat.node);
   document.body.appendChild(_win.modal);
   Modals.register(MODAL_ID, { restoreFn: () => _syncBar(), closeFn: _teardown });
   Modals.injectMinimizeButton(_win.modal, MODAL_ID);
@@ -2012,6 +2117,9 @@ export async function openCode(opts = {}) {
   else _pickProject();
   // Terminals from before a reload, or another tab, carry on where they were.
   if (_term) _term.attachAll();
+  let chatOn = !_phone();
+  try { const v = localStorage.getItem(CHAT_LS); if (v !== null) chatOn = v === '1'; } catch (_) { /* private mode */ }
+  if (_chat && chatOn) _chat.show();
   return true;
 }
 

@@ -28,7 +28,7 @@ Running commands, installing packages, building code or starting a server while 
 
 ## Pitfalls
 
-- `#!bg` is refused in the workstation; use `nohup … > log 2>&1 < /dev/null &`.
+- `#!bg` works here; to keep a thing running, `nohup … > log 2>&1 < /dev/null &`.
 - A background program still writing to the call's output holds the call open; redirect it.
 - A venv or `export` from an earlier call is gone in the next.
 - `sudo` without the rule waits for a password: check `sudo -n true` first; always `apt-get -y`.

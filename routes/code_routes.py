@@ -40,6 +40,27 @@ Terminals (`code-ide` P3, `B2322`) are the workstation's own processes
 A process id from another account is `not_found` in the workstation itself,
 so there is nothing here to check twice.
 
+Checkpoints (`code-ide` P4, `B2323`, `src/code_checkpoints.py`) are the
+project's files recorded in a shadow git repository in the caller's own home,
+never the project's own `.git`:
+
+  GET  /api/code/checkpoints          the project's checkpoints, newest first;
+                                      `?session=` for one chat's.
+  POST /api/code/checkpoints          record the project now (`label`); with
+                                      `session` and `message`, the mark a
+                                      chat's message N starts from.
+  POST /api/code/checkpoints/diff     what changed from `base` to `head`, or
+                                      to the files now: each file's two texts,
+                                      for the review pane.
+  POST /api/code/checkpoints/restore  put the project back to `to` — every
+                                      file, or only `paths`. The files as they
+                                      were are recorded first, and that
+                                      checkpoint comes back as `undo`. With
+                                      `session` and `revert_message`, the chat
+                                      goes back to before its message N, and
+                                      its checkpoints after that stop being
+                                      listed.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -270,6 +291,27 @@ def _proc_id(body: Dict[str, Any]) -> str:
     if not isinstance(pid, str) or not pid or len(pid) > 64:
         raise HTTPException(400, "“id” names a terminal.")
     return pid
+
+
+async def _checkpoint_call(place: _Place, fn, *args, **kwargs):
+    """Run one of `src.code_checkpoints`' calls in the caller's home."""
+    from src import code_checkpoints as C
+    from src.agent_tools.workstation_tools import _home_path
+    try:
+        home = await _home_path(place.client, place.account)
+        return await fn(place.client, place.account, home, place.root, *args, **kwargs)
+    except WorkstationError as e:
+        raise _http(e)
+    except C.CheckpointError as e:
+        raise HTTPException(e.status, e.message)
+
+
+def _label(value: Any) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value) > 120:
+        raise HTTPException(400, "“label” is a short line of text.")
+    return value
 
 
 def setup_code_routes() -> APIRouter:
@@ -516,6 +558,61 @@ def setup_code_routes() -> APIRouter:
             return await client.proc("proc_close", account, ask)
         except WorkstationError as e:
             raise _http(e)
+
+    @router.get("/checkpoints")
+    async def code_checkpoints(request: Request, project: str = "", session: str = "",
+                               limit: int = 100):
+        from src import code_checkpoints as C
+        place = await _place(request, project)
+        rows = await _checkpoint_call(place, C.list_checkpoints, session=session or None,
+                                      limit=max(1, min(int(limit), C.LIST_MAX)))
+        return {"project": place.root, "checkpoints": rows}
+
+    @router.post("/checkpoints")
+    async def code_checkpoint_now(request: Request):
+        from src import code_checkpoints as C
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        message = body.get("message")
+        if message is not None and (isinstance(message, bool) or not isinstance(message, int)
+                                    or not 1 <= message <= 1_000_000):
+            raise HTTPException(400, "“message” is the chat's message number, counted from 1.")
+        session = _label(body.get("session"))
+        if message is not None and not session:
+            raise HTTPException(400, "A message's checkpoint names its chat (“session”).")
+        # A message's mark is recorded even when no file changed: a revert to
+        # that message goes back to it.
+        made = await _checkpoint_call(place, C.checkpoint,
+                                      when="message" if message is not None else "manual",
+                                      session=session, message=message or "",
+                                      tool=_label(body.get("label")) or (
+                                          "before message" if message else "saved by you"),
+                                      force=message is not None)
+        return {"checkpoint": made, "unchanged": made is None}
+
+    @router.post("/checkpoints/diff")
+    async def code_checkpoint_diff(request: Request):
+        from src import code_checkpoints as C
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        return await _checkpoint_call(place, C.diff, body.get("base"), body.get("head"),
+                                      names_only=body.get("names_only") is True)
+
+    @router.post("/checkpoints/restore")
+    async def code_checkpoint_restore(request: Request):
+        from src import code_checkpoints as C
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        paths = body.get("paths")
+        if paths is not None:
+            if not isinstance(paths, list) or not paths or len(paths) > 500:
+                raise HTTPException(400, "“paths” lists files from the project's folder.")
+            paths = [_rel(p) for p in paths]
+            for rel in paths:
+                place.path(rel)   # a private folder is refused here, as everywhere
+        return await _checkpoint_call(place, C.restore, body.get("to"),
+                                      session=_label(body.get("session")), paths=paths,
+                                      revert_message=body.get("revert_message"))
 
     return router
 

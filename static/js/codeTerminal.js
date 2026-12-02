@@ -469,6 +469,22 @@ export function createTerminalPanel(opts) {
     return s.id;
   }
 
+  /** `code-ide` P4: the Code chat's `!command` — typed into the terminal in
+   *  front (one is opened when there is none, or the one in front has ended),
+   *  then Enter, as if the person had typed it there. */
+  async function run(command) {
+    let s = sessions.get(_active);
+    if (!s || !s.running || s.gone || s.readOnly || s.kind !== 'pty') {
+      const id = await newTerminal();
+      s = id ? sessions.get(id) : null;
+    } else {
+      activate(s.id);
+    }
+    if (!s) return false;
+    _type(s, textToB64(`${String(command).replace(/\r?\n/g, ' ')}\r`));
+    return true;
+  }
+
   // A size before the terminal exists: the panel's box over one cell.
   function _measure() {
     const box = body.getBoundingClientRect();
@@ -610,6 +626,7 @@ export function createTerminalPanel(opts) {
   return {
     node,
     newTerminal,
+    run,
     attachAll,
     activate,
     toggle,

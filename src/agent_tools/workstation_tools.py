@@ -48,8 +48,9 @@ workstation on, the workspace picked in the composer is a folder in the
 person's workstation home (`vet_workspace`, the picker's routes). The shells
 start there and the file tools read a relative path as relative to it, as
 here; it is where they start, not a boundary — the home jail is the boundary.
-`#!bg` jobs are refused here with a sentence (see `_BACKGROUND_REFUSAL`) rather
-than half-run.
+`#!bg` jobs run in the workstation too (`B2323`, `_background`): one of its
+processes, followed by `bg_jobs.sync_workstation`, shown read-only in the Code
+window's terminal panel, the agent re-invoked with its output when it ends.
 
 **THE SENSITIVE-PATH RULE IS NOT LIFTED BY MOVING THE TOOL.** `_resolve_tool_path`
 and its deny-list are `FORBIDDEN.md` Part 2. The home jail is the daemon's; the
@@ -116,13 +117,9 @@ def run_env(workspace: Optional[str]) -> Dict[str, str]:
 # `read_file` (at most 4 bytes a character, `MAX_READ_CHARS` + 1 characters).
 _READ_CHUNK = 1 << 18
 
-_BACKGROUND_REFUSAL = (
-    "bash: not started. Background jobs (#!bg) run in Pantheon's own container, and your "
-    "commands run in your workstation, so nothing would watch this one or tell you when it "
-    "ends. Run it without the #!bg line — in the workstation a long command streams its "
-    "output to this card while it runs, for up to an hour — or, to leave it running after "
-    "this turn, start it with `nohup <command> > ~/job.log 2>&1 &` and read ~/job.log later."
-)
+# `B2323`: a `#!bg` job's stdin is nothing and its stderr is its stdout, as
+# `bg_jobs.launch` runs one here, so the log reads in the order it was written.
+_BACKGROUND_PREFIX = "exec </dev/null 2>&1\n"
 
 
 # ── who, and where ────────────────────────────────────────────────────────────
@@ -1206,6 +1203,70 @@ def _where(result: Dict, account: str) -> Dict:
     return out
 
 
+async def _checkpoint_around(st: "_Station", tool: str, session_id: Optional[str],
+                             when: str) -> bool:
+    """`code-ide` P4 (`B2323`). Record the workspace's files before and after a
+    tool that can change them (`code_checkpoints.WRITE_TOOLS`), so the Code
+    window can show what the agent changed and put it back. Only with a
+    workspace picked: without one there is no project to record. Returns
+    whether the project is checkpointed, so `after` runs only where `before`
+    did. A checkpoint that fails is logged and never stops the tool — the work
+    the person asked for comes first, and the review pane says what it lacks."""
+    from src import code_checkpoints as C
+    if not st.workspace or tool not in C.WRITE_TOOLS:
+        return False
+    try:
+        await C.checkpoint(st.client, st.account, await st.home(), st.workspace, when=when,
+                           session=session_id or "", tool=tool)
+    except (C.CheckpointError, WorkstationError) as e:
+        logger.warning("checkpoint %s %s skipped: %s", when, tool,
+                       getattr(e, "message", type(e).__name__))
+        return False
+    return True
+
+
+async def _background(st: "_Station", command: str, session_id: str,
+                      owner: Optional[str]) -> Dict:
+    """`B2323`. A `#!bg` job, started in the workstation as one of its
+    processes, where the chat's shell is (else the workspace, else the home),
+    and recorded for `bg_jobs.sync_workstation` to follow. The Code window's
+    terminal panel lists it as a read-only tab while it runs."""
+    from src import bg_jobs
+    start = None
+    if st.chat is not None:
+        home = await _home_path(st.client, st.account)
+        start, _said = sp.CHAT_FOLDERS.recall(st.chat, st.workspace or home)
+    first = command.strip().split("\n")[0][:80]
+    body = {"kind": "pipe", "command": _BACKGROUND_PREFIX + command,
+            "title": f"agent: {first}", "env": {**_SHELL_ENV, **st.run_env}}
+    proc = None
+    for cwd in list(dict.fromkeys(c for c in (start, st.workspace) if c)) + [None]:
+        try:
+            proc = await st.client.proc("proc_open", st.account,
+                                        {**body, **({"cwd": cwd} if cwd else {})})
+            break
+        except WorkstationError as e:
+            # A folder that is gone or out of the jail: the next one, as `_shell` does.
+            if cwd is None or e.code not in _FOLDER_REFUSALS:
+                raise
+    rec = bg_jobs.launch_workstation(command, session_id, owner=owner, account=st.account,
+                                     proc_id=str(proc["id"]))
+    return {
+        "output": (
+            f"Started background job `{rec['id']}` in the workstation. It is running detached; "
+            f"do NOT wait for it or poll it. You will be automatically re-invoked with its full "
+            f"output when it finishes. Its output shows live in the Code window's terminal "
+            f"panel. Continue with other work, or end your turn now and resume when the result "
+            f"arrives. If the user later asks to check progress or stop it, call the "
+            f"manage_bg_jobs tool yourself (output or kill); do not tell them to run a tool "
+            f"command, and do not surface raw tool syntax in your reply."
+        ),
+        "exit_code": 0,
+        "bg_job_id": rec["id"],
+        "cwd": str(proc.get("cwd") or ""),
+    }
+
+
 async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
                              session_id: Optional[str] = None,
                              progress_cb: Optional[Callable[[Dict], Awaitable[None]]] = None,
@@ -1221,12 +1282,13 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
     from src.workstation_access import network_held, sync_config, workstation_for
 
     desc = _describe(tool, content)
+    bg_cmd = None
     if tool == "bash" and session_id and isinstance(content, str):
-        # Where the dispatcher would launch a `#!bg` job on this machine.
+        # Where the dispatcher would launch a `#!bg` job on this machine: it
+        # starts in the workstation instead (`B2323`).
         is_bg, bg_cmd = _split_bg_marker(content)
-        if is_bg and bg_cmd:
-            return desc, _where({"error": _BACKGROUND_REFUSAL, "exit_code": 1},
-                                account_for(owner))
+        if not (is_bg and bg_cmd):
+            bg_cmd = None
     try:
         client, account = workstation_for(owner)
         # The admin's `sudo` pushed to a daemon that restarted and forgot it
@@ -1255,6 +1317,16 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
     st.jailed = (daemon or {}).get("sudo") is not True
     st.network = network_held(daemon)   # `B977`
     st.refused_before, st.refused_by = refusals_from(daemon)   # `B1021`
+    marked = await _checkpoint_around(st, tool, session_id, "before")   # `B2323`
+    if bg_cmd is not None:
+        # What it changes lands after this turn; the next write's checkpoint
+        # records it, and the one just made is where it started from.
+        try:
+            result = await _background(st, bg_cmd, session_id, owner)
+        except WorkstationError as e:
+            result = e.as_result()
+        short = bg_cmd.strip().split("\n")[0][:80]
+        return f"bash (background): {short}", _where(result, account)
     try:
         result = await _HANDLERS[tool](content, st)
     except WorkstationError as e:
@@ -1262,6 +1334,8 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
     except Exception as e:  # noqa: BLE001 — the same catch `_direct_fallback` gives the host tools
         logger.warning("workstation %s failed: %s", tool, type(e).__name__)
         result = {"error": f"{tool}: {e}", "exit_code": 1}
+    if marked:
+        await _checkpoint_around(st, tool, session_id, "after")
     if tool == "edit_file":
         desc = result.get("output") or result.get("error") or "edit_file"
     if said:
