@@ -52406,7 +52406,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat[hidden] { display: none; }
 .cde-chat.cde-chat-planning { border-left-color: var(--ctl-accent); }
 .cde-chat-grip { position: absolute; inset: 0 auto 0 -3px; width: 6px; cursor: col-resize; }
-.cde-chat-grip:hover, .cde-chat-grip:focus-visible { background: var(--ctl-accent); outline: none; }
+.cde-chat-grip:hover, .cde-chat-grip:focus-visible { background: var(--ctl-accent); }
 .cde-chat-head, .cde-chat-route { display: flex; align-items: center; gap: 4px; padding: 6px 6px 0; min-width: 0; }
 .cde-chat-route { padding-bottom: 6px; border-bottom: 1px solid var(--ctl-edge); }
 .cde-chat-pick, .cde-chat-model { flex: 1 1 auto; min-width: 0; }
@@ -52415,7 +52415,6 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-seg { display: inline-flex; border: 1px solid var(--ctl-edge); border-radius: 999px; overflow: hidden; flex: 0 0 auto; }
 .cde-seg-b { font: inherit; font-size: 12px; padding: 4px 10px; border: 0; background: transparent; color: var(--ctl-text-2); cursor: pointer; }
 .cde-seg-b.is-on { background: var(--ctl-accent); color: var(--ctl-on-accent); font-weight: 600; }
-.cde-seg-b:focus-visible { outline: 2px solid var(--ctl-accent); outline-offset: -2px; }
 .cde-chat-log { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
 .cde-chat-empty, .cde-chat-note { margin: 0; font-size: 12.5px; color: var(--ctl-text-2); }
 .cde-chat-steered { color: var(--ctl-text-3); font-style: italic; }
@@ -52472,7 +52471,6 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-review-file.is-on { background: var(--ctl-tint-2); }
 .cde-review-file.is-done .cde-review-path { color: var(--ctl-text-3); text-decoration: line-through; }
 .cde-review-pick { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; padding: 5px 4px; border: 0; background: transparent; color: var(--ctl-text); cursor: pointer; text-align: left; }
-.cde-review-pick:focus-visible { outline: 2px solid var(--ctl-accent); outline-offset: -2px; }
 .cde-review-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
 .cde-review-st { font-family: var(--font-mono); font-weight: 700; width: 1.2em; text-align: center; }
 .cde-review-st-A { color: var(--ctl-ok); }
@@ -52485,7 +52483,6 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-review-hunks { display: flex; flex-wrap: wrap; gap: 4px; }
 .cde-hunk { font: inherit; font-size: 11.5px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--ctl-edge); background: var(--ctl-tint); color: var(--ctl-text); cursor: pointer; }
 .cde-hunk.is-undone { border-color: color-mix(in oklab, var(--color-error) 45%, transparent); color: var(--color-error); }
-.cde-hunk:focus-visible { outline: 2px solid var(--ctl-accent); outline-offset: -2px; }
 .cde-review-note, .cde-review-empty { margin: 0; padding: 8px; font-size: 12.5px; color: var(--ctl-text-2); }
 .cde-review-empty[hidden] { display: none; }
 .cde-review-ed { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--ctl-edge); border-radius: 8px; }
