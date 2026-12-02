@@ -52574,6 +52574,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat-pick, .cde-chat-model { flex: 1 1 auto; min-width: 0; }
 .cde-chat-effort { flex: 0 1 auto; min-width: 0; }
 .cde-chat-effort[hidden] { display: none; }
+.cde-chat-autoreview { flex: 0 0 auto; white-space: nowrap; }
 .cde-chat-agent { flex: 0 1 auto; min-width: 0; max-width: 40%; }
 .cde-chat-agent[hidden] { display: none; }
 .cde-seg { display: inline-flex; border: 1px solid var(--ctl-edge); border-radius: 999px; overflow: hidden; flex: 0 0 auto; }

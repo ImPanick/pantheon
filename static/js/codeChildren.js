@@ -10,8 +10,14 @@
 // agent is idle, offers to hand them over: the reports reach the agent at its
 // next turn, once each, so the button only starts that turn. Nothing is sent
 // without the press.
+//
+// `code-ide` P10 (`B2330`): a `review` child is the reviewer the chat starts
+// after a message that changed files. Its row says its verdict, and
+// `onDone(kid)` tells the chat when a child it watched finishes, so the chat
+// can hand a "changes" verdict back to the agent.
 
-const AGENT_WORDS = Object.freeze({ general: 'General', explore: 'Explore' });
+const AGENT_WORDS = Object.freeze({ general: 'General', explore: 'Explore', review: 'Review' });
+const VERDICT_WORDS = Object.freeze({ pass: 'passed', changes: 'asks for changes' });
 const OPEN_STATES = new Set(['working', 'waiting']);
 const POLL_MS = 4000;
 
@@ -22,7 +28,8 @@ export function childLine(kid) {
   const what = String(k.description || k.title || '').trim() || 'a sub-task';
   const state = String(k.state_words || k.state || '').trim();
   let tail = '';
-  if (k.state === 'needs_you' && k.question) tail = `: ${k.question}`;
+  if (k.agent === 'review' && k.state === 'done' && VERDICT_WORDS[k.verdict]) tail = `: ${VERDICT_WORDS[k.verdict]}`;
+  else if (k.state === 'needs_you' && k.question) tail = `: ${k.question}`;
   else if (k.state === 'done' && k.outcome) tail = `: ${k.outcome}`;
   return `${who} · ${what} — ${state}${tail}`;
 }
@@ -42,6 +49,25 @@ export function reportsWords(n) {
 /** The message the hand-over sends: the reports themselves come with the turn. */
 export const HAND_OVER_MESSAGE = 'Your sub-tasks reported back. Read their reports and carry on.';
 
+/** The message that hands a "changes" verdict back to the agent; the report comes with the turn. */
+export const REVIEW_MESSAGE = 'The reviewer asked for changes. Read its report, make the changes it asks for that are right, and say which you left and why.';
+
+/**
+ * Which watched children have just finished: `open` is the set of ids seen
+ * running (or watched) and is updated in place. Pure but for that set, so a
+ * test can read it.
+ */
+export function landedNow(open, kids) {
+  const out = [];
+  for (const k of kids || []) {
+    const id = String((k || {}).id || '');
+    if (!id) continue;
+    if (OPEN_STATES.has(String(k.state || ''))) open.add(id);
+    else if (open.has(id) && k.state === 'done') { open.delete(id); out.push(k); }
+  }
+  return out;
+}
+
 /** A chat's own address in the app, for a child's "Open its chat". */
 export function chatHref(id) {
   const sid = String(id || '').trim();
@@ -60,12 +86,14 @@ function _el(tag, className, text) {
  * `busy()` whether a turn is running; `handOver(text)` sends a message.
  * Answers `{ node, refresh, stop }`.
  */
-export function childStrip({ api, session, busy, handOver }) {
+export function childStrip({ api, session, busy, handOver, onDone }) {
   const node = _el('div', 'cde-chat-kids');
   node.hidden = true;
   node.setAttribute('aria-label', 'Sub-tasks');
   let timer = 0;
   let gen = 0;
+  let open = new Set();     // children seen running, whose finish `onDone` hears
+  let openFor = '';
 
   function paint(data) {
     const kids = (data && Array.isArray(data.children)) ? data.children : [];
@@ -109,13 +137,23 @@ export function childStrip({ api, session, busy, handOver }) {
       data = null;   // a chat with no children, or one gone: nothing to show
     }
     if (mine !== gen) return;
+    if (openFor !== sid) { open = new Set(); openFor = sid; }
+    const landed = data ? landedNow(open, data.children) : [];
     paint(data);
+    if (onDone) for (const kid of landed) { try { onDone(kid); } catch (_) { /* the strip still paints */ } }
     if (data && anyOpen(data.children)) timer = setTimeout(refresh, POLL_MS);
   }
 
   function stop() { clearTimeout(timer); gen += 1; }
 
-  return { node, refresh, stop };
+  /** Hear when child `id` finishes, even if it finishes before a poll sees it run. */
+  function watch(id) {
+    const sid = session();
+    if (openFor !== sid) { open = new Set(); openFor = sid; }
+    if (id) open.add(String(id));
+  }
+
+  return { node, refresh, stop, watch };
 }
 
-export default { childStrip, childLine, anyOpen, reportsWords, chatHref, HAND_OVER_MESSAGE };
+export default { childStrip, childLine, anyOpen, reportsWords, chatHref, landedNow, HAND_OVER_MESSAGE, REVIEW_MESSAGE };

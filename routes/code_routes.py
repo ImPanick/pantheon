@@ -106,6 +106,9 @@ see the same diagnostics:
 Child sessions (`code-ide` P9, `B2329`, `src/code_children.py`): the Code
 chat's sub-tasks, children on Apollo's fleet engine, each in a chat of its own:
 
+  POST /api/code/review        (P10, `B2330`) a reviewer for what changed since
+                               checkpoint `base`: reads, changes nothing, and
+                               reports with `Verdict: pass` or `changes`.
   GET  /api/code/children      the chat's sub-tasks, where each stands, and
                                how many reports wait for its next turn.
 
@@ -1290,6 +1293,50 @@ def setup_code_routes() -> APIRouter:
             return await asyncio.to_thread(read)
         except CC.ChildRefused as e:
             raise HTTPException(e.status, e.sentence)
+
+    # ── `code-ide` P10 (`B2330`): a reviewer for the change a message made ─
+
+    @router.post("/review")
+    async def code_review_start(request: Request):
+        """Start a review child for what changed since checkpoint `base` in
+        the caller's own chat. The reviewer reads and changes nothing; its
+        report, opening with its verdict, comes back to the chat once."""
+        from core.database import SessionLocal
+        from src import code_checkpoints as C
+        from src import code_children as CC
+        owner = require_user(request)
+        body = await _json(request)
+        session = body.get("session")
+        if not isinstance(session, str) or not session or len(session) > 128:
+            raise HTTPException(400, "“session” names one of your chats.")
+        place = await _place(request, body.get("project"))
+        got = await _checkpoint_call(place, C.diff, body.get("base"))
+        files = list(got.get("files") or [])
+        ask = body.get("ask") if isinstance(body.get("ask"), str) else ""
+
+        def start():
+            db = SessionLocal()
+            try:
+                CC._chat(owner, session)
+                child, run, why = CC.start_review(db, owner, session, ask=ask, files=files,
+                                                  more=int(got.get("more") or 0), workspace=place.root)
+                db.commit()
+                return child.id, child.title, run, why
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.close()
+        try:
+            child_id, title, run, why = await asyncio.to_thread(start)
+        except CC.ChildRefused as e:
+            raise HTTPException(e.status, e.sentence)
+        started = False
+        if run:
+            from src.apollo.tool import start_run
+            started = bool(await start_run(run))
+        return {"child": child_id, "title": title, "started": started,
+                "why": why or ("" if started or not run else "Its run couldn't start just now.")}
 
     @router.get("/tests")
     async def code_tests_list(request: Request, project: str = ""):

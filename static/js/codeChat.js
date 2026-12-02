@@ -20,6 +20,10 @@
 //     or both — and the review pane can show what a run changed.
 //   * A queue: words sent while a run works steer it when the run can take
 //     them, and wait for the run to end when it cannot.
+//   * A reviewer (`code-ide` P10, `B2330`): after a message that changed
+//     files, a review child reads the change and gives a verdict before the
+//     work counts as done. "Changes" goes back to the agent, twice at most
+//     per message of the person's; then the person decides.
 //
 // The chats are kept per project in this browser (`CHATS_LS`); each is an
 // ordinary chat of the person's, in their chat list too.
@@ -29,7 +33,7 @@ import markdownModule from './markdown.js';
 import { renderAskUserCard } from './chatRenderer.js?v=20261009census';
 import { sseEvents, approvalOf } from './apolloPaneModel.js';
 import * as M from './codeChatModel.js';
-import { childStrip } from './codeChildren.js';
+import { childStrip, REVIEW_MESSAGE } from './codeChildren.js';
 import { acpView, acpOptions, isAcpValue, loadAcpAgents, ACP_PREFIX } from './codeAcp.js';
 
 const CHATS_LS = 'pantheon-code-chats:';
@@ -39,6 +43,10 @@ const EFFORT_LS = 'pantheon-code-effort';
 const WIDTH_LS = 'pantheon-code-chat-w';
 const AGENT_LS = 'pantheon-code-agent:';
 const REDO_SS = 'pantheon-code-redo:';
+const REVIEW_LS = 'pantheon-code-review';
+// `B2330`: how many times a "changes" verdict goes back to the agent per
+// message of the person's, as Apollo's fleet allows (`fleet.REVIEW_ROUNDS`).
+const REVIEW_ROUNDS = 2;
 const MIN_W = 260;
 
 function _el(tag, cls, text) {
@@ -100,7 +108,13 @@ export function createCodeChat(opts) {
   const agentSel = _el('select', 'cde-input cde-chat-agent');
   agentSel.setAttribute('aria-label', 'Agent');
   agentSel.hidden = true;
-  route.append(agentSel, modelSel, effortSel);
+  // `B2330`: review each change before it counts as done.
+  const reviewTick = _el('label', 'cde-check cde-chat-autoreview');
+  const reviewBox = _el('input');
+  reviewBox.type = 'checkbox';
+  reviewTick.title = 'After a message changes files, a reviewer reads the change and gives a verdict; changes it asks for go back to the agent';
+  reviewTick.append(reviewBox, _el('span', '', 'Review changes'));
+  route.append(agentSel, modelSel, effortSel, reviewTick);
 
   const log = _el('div', 'cde-chat-log');
   log.setAttribute('role', 'log');
@@ -136,6 +150,7 @@ export function createCodeChat(opts) {
     session: () => _sid,
     busy: () => _busy,
     handOver: (text) => _send(text, text),
+    onDone: (kid) => _reviewed(kid),
   });
   // `B2329`: an outside agent (OpenCode, Claude Agent, …) in the workstation,
   // picked in the agent menu; it takes the log's place while it is picked.
@@ -168,6 +183,14 @@ export function createCodeChat(opts) {
   let _agentOnce = '';
   let _agents = [];         // the project's agents, as /api/code/agents lists them
   let _lastMark = '';       // the checkpoint the newest message started from
+  // `B2330`: the reviewer.
+  let _autoReview = _ls(REVIEW_LS, true) !== false;
+  let _reviewBase = '';     // the mark the person's newest message started from
+  let _askText = '';        // that message, for the reviewer's brief
+  let _rounds = 0;          // "changes" handed back since that message
+  let _byReview = false;    // the message going out is the reviewer's hand-back
+  reviewBox.checked = _autoReview;
+  reviewBox.addEventListener('change', () => { _autoReview = reviewBox.checked; _lsSet(REVIEW_LS, _autoReview); });
 
   let width = Number(_ls(WIDTH_LS, 380)) || 380;
   node.style.setProperty('--cde-chat-w', `${Math.max(MIN_W, width)}px`);
@@ -613,6 +636,8 @@ export function createCodeChat(opts) {
       } catch (e) {
         opts.status(`No checkpoint for this message (${e.message}), so it cannot be undone from here.`, 'warn');
       }
+      if (!_byReview) { _reviewBase = _lastMark; _askText = intent.text; _rounds = 0; }
+      _byReview = false;
       const message = await _expand(sent || intent.text);
       _turns.push({ role: 'user', text: intent.text, n });
       _drawAll();
@@ -630,7 +655,8 @@ export function createCodeChat(opts) {
     kids.refresh();
     await _reload();
     opts.filesChanged();
-    await _showChanges();
+    const changed = await _showChanges();
+    if (changed && _autoReview && !ask.firstChild && !_queue.length) await _startReview();
     if (_queue.length && !ask.firstChild) {
       const next = _queue.shift();
       _paintQueue();
@@ -641,17 +667,54 @@ export function createCodeChat(opts) {
   async function _showChanges() {
     changes.textContent = '';
     changes.hidden = true;
-    if (!_lastMark || !_project) return;
+    if (!_lastMark || !_project) return 0;
     let got;
     try {
       got = await opts.api('/api/code/checkpoints/diff', { method: 'POST', body: { project: _project, base: _lastMark, names_only: true } });
-    } catch (_) { return; }   // the line is a shortcut; Review still lists everything
+    } catch (_) { return 0; }   // the line is a shortcut; Review still lists everything
     const n = ((got && got.files) || []).length;
-    if (!n) return;
+    if (!n) return 0;
     changes.appendChild(_el('span', 'cde-chat-changed', `${n} file${n === 1 ? '' : 's'} changed`));
     changes.appendChild(opts.btn('Review', () => opts.review(_lastMark, _words())));
     changes.appendChild(opts.btn('Undo', () => undo()));
     changes.hidden = false;
+    return n;
+  }
+
+  /* ── the reviewer (`B2330`) ── */
+
+  /** Start a reviewer on everything changed since the person's message. */
+  async function _startReview() {
+    const base = _reviewBase || _lastMark;
+    if (!base || !_sid || !_project || outside.active()) return;
+    let got;
+    try {
+      got = await opts.api('/api/code/review', { method: 'POST', body: { session: _sid, project: _project, base, ask: _askText } });
+    } catch (e) {
+      if (!/already running|Nothing changed/.test(String(e.message))) opts.status(`No review this time: ${e.message}`, 'warn');
+      return;
+    }
+    kids.watch(got && got.child);
+    if (got && got.why) opts.status(`The reviewer can't start yet: ${got.why}`, 'warn');
+    else opts.status('A reviewer is reading the change.');
+    kids.refresh();
+  }
+
+  /** A child finished: a review's verdict passes, or goes back to the agent. */
+  function _reviewed(kid) {
+    if (!kid || kid.agent !== 'review') return;
+    if (kid.verdict === 'pass') { opts.status('The reviewer passed the change.', 'ok'); return; }
+    if (!_autoReview || _busy || outside.active()) {
+      opts.status('The reviewer asked for changes. Its report goes to the agent with your next message.', 'warn');
+      return;
+    }
+    if (_rounds >= REVIEW_ROUNDS) {
+      opts.status(`The reviewer still asks for changes after ${REVIEW_ROUNDS} rounds. Read its report in its chat, then decide.`, 'warn');
+      return;
+    }
+    _rounds += 1;
+    _byReview = true;
+    _send(REVIEW_MESSAGE, REVIEW_MESSAGE);
   }
 
   async function stop() {
