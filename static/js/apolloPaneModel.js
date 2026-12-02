@@ -86,10 +86,12 @@ export function parseBudget(text) {
 }
 
 /** The verb for the activity view's run button: start, run again, or none
- *  while it runs or without a lead to run it. */
+ *  while it runs, without a lead to run it, or once it is done. A done goal
+ *  is never started again (the server answers "That task is done. Start a new
+ *  one to do more."), so the button on it could only ever refuse. */
 export function runVerb(task) {
   const t = task || {};
-  if (!t.lead_agent) return '';
+  if (!t.lead_agent || t.state === 'done') return '';
   if (t.state === 'working' && t.hire_id) return '';
   return t.hire_id ? 'Run again' : 'Start';
 }

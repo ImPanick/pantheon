@@ -869,7 +869,6 @@ _PRIVATE_ACTION_READS: Mapping[str, frozenset[str]] = MappingProxyType(
                                        "list_folders"}),
         "manage_memory": frozenset({"list", "search"}),
         "apollo": frozenset({"status", "knows"}),
-        "fleet": frozenset({"roster"}),
         "subtask": frozenset({"list", "wait"}),      # `B2329`
         "manage_notes": frozenset({"list", "search", "find", "view"}),
         "ledger_table": frozenset({"list", "sum"}),      # `P24-30`
@@ -897,7 +896,6 @@ _PRIVATE_ACTION_WRITES: Mapping[str, frozenset[str]] = MappingProxyType(
         "apollo": frozenset({"create_task", "start_task", "update_task", "ask", "note",
                              "settle_note", "remember", "confirm", "forget",
                              "nudge_voice"}),
-        "fleet": frozenset({"delegate", "ask", "escalate", "propose_agent"}),
         "subtask": frozenset({"start"}),      # `B2329`
         "manage_notes": frozenset({"add", "update", "delete", "toggle_item"}),
         "ledger_table": frozenset({"add", "update", "delete", "import"}),      # `P24-30`
@@ -1192,6 +1190,39 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
     "network": MappingProxyType({
         "list": _capabilities(ToolEffect.READ_WORKSPACE),
         "reach": _REACH,
+    }),
+    # Apollo's fleet (`src/apollo/fleet_tool.py`): a lead's own team on the
+    # person's goal. It was registered with the tools that write the person's
+    # notes and documents, so a hand-off carried `write_private` and every
+    # result was a stranger's text: a lead that had read anything, its own
+    # roster included, stopped on a card (*allow fleet?*) before it could hand
+    # work on, and one that had only asked the person a question waited for a
+    # yes to ask it (the owner's test, 2026-11-25: "nothing is handed off").
+    #
+    # What these actions are. `roster` reads which helpers exist, as
+    # `find_tools` reads which tools do. `escalate` asks the person a question.
+    # `delegate` and `ask` put work on the person's own board, where they see
+    # it; nothing leaves Pantheon, nothing of the person's is written over,
+    # and what the work may then do is decided where it is done: a delegate
+    # holds no more than its delegator (`fleet.narrow`), and its brief reaches
+    # it as outside content, so its own gate is armed from its first step
+    # (`apollo.runs.apollo_plan_parts`). The owner's brief: "approval gates
+    # follow work down the chain", and approvals are for "speaking in his
+    # name, spending, deleting, or anything irreversible".
+    #
+    # `propose_agent` is left the write it was: it drafts a saved agent for
+    # an admin to review, which outlives the goal.
+    #
+    # Each answer is Pantheon's own sentence (the roster's lines are the
+    # catalogue's), so none arms the gate. What a teammate reports is handed
+    # to the lead as untrusted context, which does. An action this table does
+    # not name keeps the tool's whole registration (fail high).
+    "fleet": MappingProxyType({
+        "roster": _capabilities(ToolEffect.READ_PUBLIC),
+        "delegate": _capabilities(ToolEffect.USER_INTERACTION),
+        "ask": _capabilities(ToolEffect.USER_INTERACTION),
+        "escalate": _capabilities(ToolEffect.USER_INTERACTION),
+        "propose_agent": _capabilities(ToolEffect.WRITE_PRIVATE),
     }),
     "git": MappingProxyType({
         "status": _capabilities(ToolEffect.READ_WORKSPACE,

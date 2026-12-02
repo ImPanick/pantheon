@@ -1383,7 +1383,9 @@ def main() -> int:
     # undocumented variables a future change could have added without anything saying
     # so. A ratchet left loose is where the next regression hides.
     # 2026-11-11: WEB_FETCH_USER_AGENT, ARCHIVE_FOLDER and TRASH_FOLDER documented, 69.
-    ap.add_argument("--max", type=int, default=69,
+    # 2026-12-02: `code-ide` P9 declared the editor bridge's names, PANTHEON_URL
+    # among them, 68.
+    ap.add_argument("--max", type=int, default=68,
                     help="ceiling for undeclared variables (may fall, never rise)")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()

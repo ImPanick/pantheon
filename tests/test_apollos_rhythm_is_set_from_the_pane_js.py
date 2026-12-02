@@ -260,4 +260,6 @@ def test_an_offer_asks_in_needs_you_and_a_grant_can_be_taken_back(box):
     assert o["said"] == ["Apollo will just do send_email for mail reply. Take it back any time.",
                          "Not now. Apollo keeps asking.",
                          "Apollo will ask before bash for cert renewal again."]
-    assert o["gone"] == [False, False]
+    # With nothing granted, "Apollo just does" stays: it holds the person's switch for
+    # the offer ("Offer to just do it", the owner's decision of 2026-11-26).
+    assert o["gone"] == [False, True]
