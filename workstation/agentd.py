@@ -1121,6 +1121,10 @@ class Workstation:
                                  body.get("data_b64"), body.get("expected"))
             if action == "transfer":
                 return phone.transfer(body.get("name"), body.get("data_b64"))
+            if action == "app":
+                # `B2330`: an app the Code window built, installed and opened.
+                return phone.app(body.get("name"), body.get("data_b64"), body.get("package"),
+                                 body.get("launch") is not False)
             if action == "install":
                 # `B1756`: a device picked and not here yet is installed, then
                 # booted. The SDK License is a person's to accept, never the agent's.

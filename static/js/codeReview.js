@@ -50,7 +50,11 @@ export function createReviewPane(opts) {
   const view = _el('div', 'cde-review-view');
   body.append(list, view);
   const empty = _el('p', 'cde-review-empty', '');
-  node.append(head, body, empty);
+  // `code-ide` P10 (`B2330`): the app's page as the agent sees it in the
+  // workstation's browser, above the changes that made it.
+  const page = _el('figure', 'cde-review-page');
+  page.hidden = true;
+  node.append(head, page, body, empty);
 
   let _rows = [];          // checkpoints, newest first
   let _base = '';
@@ -275,6 +279,20 @@ export function createReviewPane(opts) {
     await _refreshRows(base);
   }
 
+  /** Show the workstation browser's page (`/api/code/try/page`'s answer)
+   *  above the changes; `null` takes it away. */
+  function showPage(shot) {
+    page.textContent = '';
+    page.hidden = !(shot && shot.data_b64);
+    if (page.hidden) return;
+    const img = _el('img', 'cde-review-page-img');
+    img.src = `data:${/^image\/(png|jpeg|webp)$/.test(shot.mime) ? shot.mime : 'image/png'};base64,${shot.data_b64}`;
+    img.alt = `The page in the workstation's browser${shot.title ? `: ${shot.title}` : ''}`;
+    const cap = _el('figcaption', 'cde-review-page-cap', shot.url || shot.title || 'The page');
+    cap.appendChild(opts.ibtn('x', 'Hide the page', () => showPage(null)));
+    page.append(img, cap);
+  }
+
   function hide() {
     ++_gen;
     _destroyView();
@@ -282,7 +300,7 @@ export function createReviewPane(opts) {
     opts.onShown(false);
   }
 
-  return { node, show, hide, isShown: () => !node.hidden, destroy: () => { hide(); node.remove(); } };
+  return { node, show, hide, showPage, isShown: () => !node.hidden, destroy: () => { hide(); node.remove(); } };
 }
 
 export default { createReviewPane };

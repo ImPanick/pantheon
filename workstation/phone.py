@@ -101,6 +101,27 @@ DEFAULT_IMAGE = "system-images;android-35;google_apis;x86_64"
 PLAY_IMAGE = "system-images;android-35;google_apis_playstore;x86_64"
 TRANSFER_DEST = "/sdcard/Download/Pantheon"
 TRANSFER_TIMEOUT_S = 90.0
+# `code-ide` P10 (`B2330`): an app the Code window built, installed and opened.
+APP_TIMEOUT_S = 180.0
+APP_PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
+
+
+def _payload(name, data_b64) -> bytes:
+    """A caller's file: a bare name and its bytes, held to `MAX_FILE_BYTES`."""
+    if (not isinstance(name, str) or not name.strip() or name.strip() in (".", "..")
+            or name.startswith("-") or any(c in name for c in ("/", "\\"))
+            or any(unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in name)
+            or len(name.encode("utf-8")) > 180):
+        raise PhoneError("bad_request", "Use a filename of at most 180 UTF-8 bytes, without paths or control characters.")
+    if not isinstance(data_b64, str) or len(data_b64) > (P.MAX_FILE_BYTES * 4 + 2) // 3 + 4:
+        raise PhoneError("bad_request", f"Each transfer is at most {P.MAX_FILE_BYTES} bytes.")
+    try:
+        data = base64.b64decode(data_b64, validate=True)
+    except (ValueError, TypeError):
+        raise PhoneError("bad_request", "The transfer must contain valid base64 file bytes.")
+    if len(data) > P.MAX_FILE_BYTES:
+        raise PhoneError("bad_request", f"Each transfer is at most {P.MAX_FILE_BYTES} bytes.")
+    return data
 ISOLATION_REQUIRED = P.PHONE_ISOLATION_REQUIRED
 IDLE_ENV = "PANTHEON_PHONE_IDLE_MIN"
 MAX_RUNNING_ENV = "PANTHEON_PHONE_MAX_RUNNING"
@@ -1659,19 +1680,7 @@ class AccountPhone:
         checked afresh, without waiting for or retrying a data write.
         """
         import secrets
-        if (not isinstance(name, str) or not name.strip() or name.strip() in (".", "..")
-                or name.startswith("-") or any(c in name for c in ("/", "\\"))
-                or any(unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in name)
-                or len(name.encode("utf-8")) > 180):
-            raise PhoneError("bad_request", "Use a filename of at most 180 UTF-8 bytes, without paths or control characters.")
-        if not isinstance(data_b64, str) or len(data_b64) > (P.MAX_FILE_BYTES * 4 + 2) // 3 + 4:
-            raise PhoneError("bad_request", f"Each transfer is at most {P.MAX_FILE_BYTES} bytes.")
-        try:
-            data = base64.b64decode(data_b64, validate=True)
-        except (ValueError, TypeError):
-            raise PhoneError("bad_request", "The transfer must contain valid base64 file bytes.")
-        if len(data) > P.MAX_FILE_BYTES:
-            raise PhoneError("bad_request", f"Each transfer is at most {P.MAX_FILE_BYTES} bytes.")
+        data = _payload(name, data_b64)
         deadline = time.monotonic() + TRANSFER_TIMEOUT_S
         with self._transfer_slot(deadline):
             self._on()
@@ -1778,6 +1787,69 @@ class AccountPhone:
             scan_media(lambda args, **kw: command(args, maximum=kw['timeout']), destination)
             return {"ok": True, "name": name, "bytes": len(data), "sha256": digest,
                     "destination": destination}
+
+    def app(self, name, data_b64, package=None, launch=True) -> Dict:
+        """`code-ide` P10 (`B2330`): install an app the person's project built
+        (`.apk`, replacing an older install of it, test builds allowed) and,
+        given its package, open it. Only the caller's bytes: no host path, no
+        Android path and no shell command is accepted. The staged copy is the
+        account's own and is removed either way."""
+        data = _payload(name, data_b64)
+        if not name.lower().endswith(".apk") or data[:2] != b"PK":
+            raise PhoneError("bad_request", "That isn't an Android app: send the built .apk.")
+        if package is not None and (not isinstance(package, str) or len(package) > 200
+                                    or not APP_PACKAGE.fullmatch(package)):
+            raise PhoneError("bad_request", "“package” is the app's id, like com.example.app.")
+        deadline = time.monotonic() + APP_TIMEOUT_S
+        with self._transfer_slot(deadline):
+            self._on()
+            if self.mobile is not None:
+                raise PhoneError("unavailable", "Installing an app needs a running Android device. "
+                                                "Browser preview runs no apps.")
+            serial = self.serial()
+            if serial is None:
+                raise PhoneError("unavailable", "The Android device connection is missing. Restart your phone first.")
+            self.touch()
+
+            def command(args, maximum):
+                if self.serial() != serial:
+                    raise PhoneError("unavailable", "The Android device connection changed. Install the app again.")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise PhoneError("unavailable", "Android did not finish installing the app in time.")
+                return self.adb(args, timeout=min(maximum, remaining))
+
+            if command(["get-state"], 5).strip() != "device":
+                raise PhoneError("unavailable", "Android's debugging connection is not ready. Wait for the phone to reconnect.")
+            if command(["shell", "getprop", "sys.boot_completed"], 5).strip() != "1":
+                raise PhoneError("unavailable", "Android is still booting. Wait for its home screen, then install again.")
+            with self._as_account():
+                stage = tempfile.TemporaryDirectory(prefix="pantheon-app-")
+            try:
+                source = Path(stage.name) / "app.apk"
+                with self._as_account():
+                    fd = os.open(source, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                said = command(["install", "-r", "-t", str(source)], 150)
+            finally:
+                try:
+                    with self._as_account():
+                        stage.cleanup()
+                except Exception as cleanup_error:  # noqa: BLE001 — the install's answer stands
+                    logger.warning("App staging cleanup failed (%s).", type(cleanup_error).__name__)
+            if "Success" not in said:
+                last = [ln for ln in said.splitlines() if ln.strip()]
+                raise PhoneError("unavailable", "Android did not install the app"
+                                 + (f": {last[-1].strip()[:200]}" if last else "."))
+            opened = False
+            if package and launch:
+                out = command(["shell", "monkey", "-p", package, "-c",
+                               "android.intent.category.LAUNCHER", "1"], 20)
+                opened = "No activities found" not in out and "aborted" not in out.lower()
+            return {"ok": True, "action": "app", "name": name, "bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(), "package": package or "",
+                    "opened": opened}
 
     def button(self, name) -> Dict:
         if not isinstance(name, str) or name not in P.PHONE_BUTTONS:

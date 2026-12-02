@@ -980,7 +980,9 @@ class WorkstationClient:
                         raise WorkstationError("unavailable", P.PHONE_ISOLATION_REQUIRED)
             # A screenshot after an input waits for the screen to settle, and
             # stopping a phone saves it first.
-            answer = await self._call("phone", account, body, timeout=90.0 + _TIMEOUT)
+            # `B2330`: an app's install takes longer (`phone.APP_TIMEOUT_S`).
+            answer = await self._call("phone", account, body,
+                                      timeout=(200.0 if action == "app" else 90.0) + _TIMEOUT)
             if (action in ("status", "start", "install", "stop", "device", "edition", "preview")
                     and not self._phone_boundary(answer)):
                 return {**answer, "available": False, "state": "unavailable", "mode": None,

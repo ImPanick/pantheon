@@ -30,6 +30,7 @@ import * as E from './codeEditor.js';
 import { createTerminalPanel } from './codeTerminal.js';
 import { createCodeChat } from './codeChat.js';
 import { createReviewPane } from './codeReview.js';
+import { createTryIt } from './codeTry.js';
 import { createScmPane } from './codeScm.js';
 import { createDebugPane } from './codeDebug.js';
 import * as LS from './codeLsp.js';
@@ -120,6 +121,7 @@ let _marks = 0;
 let _term = null;        // the terminal panel (`codeTerminal.js`, P3)
 let _chat = null;        // the agent (`codeChat.js`, P4)
 let _review = null;      // the review pane (`codeReview.js`, P4)
+let _try = null;         // Run → Try the app (`codeTry.js`, P10)
 let _scm = null;         // the Source Control view (`codeScm.js`, P5)
 let _debug = null;       // Run and Debug, and Testing (`codeDebug.js`, P7)
 let _stopAt = null;      // where the program is paused: {path, line}
@@ -366,6 +368,7 @@ function _sidePane(which) {
     _debug.testNode.hidden = which !== 'tests';
     if (firstTests) _debug.loadTests();
   }
+  if (which === 'run' && _try) _try.refresh();
   if (which === 'search') {
     _renderSearch();
     _win.search.querySelector('input')?.focus();
@@ -2512,6 +2515,7 @@ function _teardown() {
   if (_term) { _term.destroy(); _term = null; }
   if (_chat) { _chat.destroy(); _chat = null; }
   if (_review) { _review.destroy(); _review = null; }
+  _try = null;
   _scm = null;
   if (_debug) { _debug.destroy(); _debug = null; }
   _stopAt = null;
@@ -2614,6 +2618,24 @@ export async function openCode(opts = {}) {
   });
   _win.side.appendChild(_debug.node);
   _win.side.appendChild(_debug.testNode);
+  // `B2330`: try the app — its dev server, or its Android build — in the Run pane.
+  _try = createTryIt({
+    api: _api,
+    project: () => _project,
+    btn: _btn, status: _status,
+    ask: async ({ title, text, fields }) => {
+      const got = await _dialog({ title, text, fields, buttons: [{ id: 'ok', label: 'Start', primary: true }, { id: 'no', label: 'Cancel' }] });
+      return got && got.button === 'ok' ? got.values : null;
+    },
+    confirm: async ({ title, text, yes }) => {
+      const got = await _dialog({ title, text, buttons: [{ id: 'yes', label: yes, primary: true }, { id: 'no', label: 'Cancel' }] });
+      return !!got && got.button === 'yes';
+    },
+    runInTerminal: (cmd) => (_term ? _term.run(cmd) : false),
+    handOver: (text) => _chat && _chat.handOver(text),
+    showPage: (shot) => { if (!_review) return; if (!_review.isShown()) _review.show(); _review.showPage(shot); },
+  });
+  _debug.node.insertBefore(_try.node, _debug.node.querySelector('.cde-debug-sec'));
   _chat = createCodeChat({
     api: _api,
     project: () => _project,

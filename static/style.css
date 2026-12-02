@@ -52687,6 +52687,17 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-hunk.is-undone { border-color: color-mix(in oklab, var(--color-error) 45%, transparent); color: var(--color-error); }
 .cde-review-note, .cde-review-empty { margin: 0; padding: 8px; font-size: 12.5px; color: var(--ctl-text-2); }
 .cde-review-empty[hidden] { display: none; }
+/* `code-ide` P10 (`B2330`): the app's page, above the changes that made it. */
+.cde-review-page { margin: 6px 8px 0; display: flex; flex-direction: column; gap: 4px; max-height: 40%; min-height: 0; }
+.cde-review-page[hidden] { display: none; }
+.cde-review-page-img { display: block; max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; object-position: left top; border: 1px solid var(--ctl-edge); border-radius: 8px; }
+.cde-review-page-cap { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ctl-text-2); overflow-wrap: anywhere; }
+/* The Run pane's "Try the app". */
+.cde-try-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cde-try-said { margin: 2px 4px; font-size: 12px; color: var(--ctl-text-2); line-height: 1.4; overflow-wrap: anywhere; }
+.cde-try-said[hidden] { display: none; }
+.cde-try-tail { margin: 2px 4px; max-height: 8em; overflow: auto; font-size: 11px; white-space: pre-wrap; color: var(--ctl-text-2); }
+.cde-try-tail[hidden] { display: none; }
 .cde-review-ed { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--ctl-edge); border-radius: 8px; }
 .cde-review-ed .cm-mergeView, .cde-review-ed .cm-editor { height: 100%; }
 

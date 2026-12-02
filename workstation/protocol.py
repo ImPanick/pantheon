@@ -405,6 +405,13 @@ ROUTES: Dict[str, Tuple[str, str]] = {
     #                           Android SDK License is accepted once, by a person
     #                           ("accept_license": true with holder "person"); `start`
     #                           of a device not installed yet installs it the same way.
+    #   app {name, data_b64, package?, launch?=true}
+    #                        -> `code-ide` P10 (`B2330`): an app (.apk, at most
+    #                           MAX_FILE_BYTES) installed with `adb install -r -t`,
+    #                           then, given its package, opened at its launcher
+    #                           activity: {"ok", "action": "app", "name", "bytes",
+    #                           "sha256", "package", "opened"}. A running device
+    #                           only, never the browser preview.
     # `B1756`: each device in "devices" also says "installed" and "android" (its
     # Android version); the state says "installed", "license": {"accepted", "url"},
     # "install": {"state": idle|running|done|failed, "step"?, "step_label"?,
@@ -502,7 +509,8 @@ MAX_DESKTOP_HANDSHAKE_BYTES = 16_384
 NETWORK_ACTIONS = ("interfaces", "reach")
 # `B1751`. The phone (`ROUTES["phone"]`, `workstation/phone.py`).
 PHONE_ACTIONS = ("status", "start", "stop", "device", "button", "posture", "rotate",
-                 "open_url", "screenshot", "input", "marks", "install", "preview", "edition", "transfer", "usb")
+                 "open_url", "screenshot", "input", "marks", "install", "preview", "edition", "transfer", "usb",
+                 "app")
 PHONE_EDITIONS = ("standard", "google_play")
 PHONE_ISOLATION_REQUIRED = ("Android runs as its own VM beside your desktop, on Pantheon's Android VM "
                             "service, never inside the desktop. That service isn't running here. An "

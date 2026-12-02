@@ -112,6 +112,17 @@ chat's sub-tasks, children on Apollo's fleet engine, each in a chat of its own:
   GET  /api/code/children      the chat's sub-tasks, where each stands, and
                                how many reports wait for its next turn.
 
+Trying the app (`code-ide` P10, `B2330`, `src/code_try.py`):
+
+  GET  /api/code/try           what would serve the project, how its Android
+                               app builds, and the dev server running now.
+  POST /api/code/try/web       run the dev server the person saw, wait for its
+                               port, open it in the workstation's browser.
+  POST /api/code/try/web/stop  stop it.
+  GET  /api/code/try/page      the workstation browser's page as a picture.
+  POST /api/code/try/android   install the newest built app on the person's
+                               Android VM and open it.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -1337,6 +1348,69 @@ def setup_code_routes() -> APIRouter:
             started = bool(await start_run(run))
         return {"child": child_id, "title": title, "started": started,
                 "why": why or ("" if started or not run else "Its run couldn't start just now.")}
+
+    # ── `code-ide` P10 (`B2330`): trying the app ──────────────────────────
+
+    async def _try_call(fn, *args, **kwargs):
+        from src import code_try as TRY
+        try:
+            return await fn(*args, **kwargs)
+        except WorkstationError as e:
+            raise _http(e)
+        except TRY.TryRefused as e:
+            raise HTTPException(e.status, e.sentence)
+
+    @router.get("/try")
+    async def code_try_plan(request: Request, project: str = ""):
+        """What would serve the project as a web app, how its Android app
+        builds, and the dev server Pantheon runs for it now."""
+        from src import code_try as TRY
+        place = await _place(request, project)
+        owner = require_user(request)
+        got = await _try_call(TRY.plan_for, place.client, place.account, place.root)
+        got["running"] = await _try_call(TRY.running, place.client, owner, place.account, place.root)
+        got["check"] = TRY.check_page_message(got["running"]["url"]) if got["running"] else ""
+        return got
+
+    @router.post("/try/web")
+    async def code_try_web(request: Request):
+        """Run `command` in the project, wait for `port`, and open it in the
+        workstation's browser. The person sees the command before it runs."""
+        from src import code_try as TRY
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        owner = require_user(request)
+        got = await _try_call(TRY.start_web, place.client, owner, place.account, place.root,
+                              command=body.get("command"), port=body.get("port"))
+        got["check"] = TRY.check_page_message(got["url"])
+        return got
+
+    @router.post("/try/web/stop")
+    async def code_try_web_stop(request: Request):
+        from src import code_try as TRY
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        owner = require_user(request)
+        return {"stopped": await _try_call(TRY.stop_web, place.client, owner, place.account, place.root)}
+
+    @router.get("/try/page")
+    async def code_try_page(request: Request, project: str = ""):
+        """The workstation browser's page as a picture, for the review pane."""
+        from src import code_try as TRY
+        place = await _place(request, project)
+        return await _try_call(TRY.page, place.client, place.account)
+
+    @router.post("/try/android")
+    async def code_try_android(request: Request):
+        """Install the newest app the project built on the person's Android
+        VM and open it."""
+        from src import code_try as TRY
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        got = await _try_call(TRY.install_app, place.client, place.account, place.root,
+                              package=body.get("package"))
+        got["check"] = TRY.tap_through_message(got["package"])
+        return got
 
     @router.get("/tests")
     async def code_tests_list(request: Request, project: str = ""):

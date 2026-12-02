@@ -2374,7 +2374,7 @@ class VmStation(Workstation):
             # guest a /dev/kvm node. That is not hardware acceleration: the
             # Android workload is still CPU-emulated by the outer hypervisor.
             # Navigation remains available for an explicitly opened web preview.
-            if (action in ("start", "install", "edition", "transfer")
+            if (action in ("start", "install", "edition", "transfer", "app")
                     or not self._phone_is_preview(account)):
                 raise WorkstationError("unavailable", self._phone_host_why())
             if action == "button" and body.get("button") == "power":
@@ -2385,7 +2385,7 @@ class VmStation(Workstation):
                 # Likewise, profile changes on this producer stay previews even
                 # if another request closes the old preview between the calls.
                 body = {**body, "action": "preview"}
-        return self.system.forward(account, "phone", body, timeout=120.0)
+        return self.system.forward(account, "phone", body, timeout=200.0 if action == "app" else 120.0)
 
     def _phone_host_why(self) -> str:
         detail = str(getattr(self.system, "accel_why", "") or "").strip()
