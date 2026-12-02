@@ -722,8 +722,12 @@ FUNCTION_TOOL_SCHEMAS = [
                 "The person's own git, run where their shell runs and as them: their name "
                 "and email on every commit, their token for the host a pull, push or clone "
                 "reaches. One call is one action on one repository. status, diff and log "
-                "read it; branch lists, switches or creates one (name, create); commit "
-                "stages everything, or only files, and commits with message; pull "
+                "read it; blame says who last changed each line of path (start, end); "
+                "branch lists, switches or creates one (name, create); stage and unstage "
+                "move files in or out of the index; commit stages everything, or only "
+                "files, or with staged commits only what is staged, with message; worktree "
+                "lists worktrees (op list), adds one at path (op add; branch, create) or "
+                "removes one (op remove, never forced); pull "
                 "fast-forwards from remote (default origin); push sends the current branch "
                 "or branch to remote, never forced; clone copies an https:// url into a "
                 "folder (into). repo is the repository's folder, relative to the "
@@ -734,21 +738,30 @@ FUNCTION_TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
-                               "enum": ["status", "diff", "log", "branch", "commit", "pull",
-                                        "push", "clone"],
+                               "enum": ["status", "diff", "log", "blame", "branch", "stage",
+                                        "unstage", "commit", "worktree", "pull", "push", "clone"],
                                "description": "What to do."},
                     "repo": {"type": "string",
                              "description": "The repository's folder, relative to the workspace."},
                     "message": {"type": "string", "description": "commit: what changed and why."},
                     "files": {"type": "array", "items": {"type": "string"},
-                              "description": "commit: only these paths (default: every change)."},
-                    "staged": {"type": "boolean", "description": "diff: what is staged, not what is not."},
-                    "path": {"type": "string", "description": "diff: only this path."},
+                              "description": "commit: only these paths (default: every change); "
+                                             "stage, unstage: the paths."},
+                    "staged": {"type": "boolean",
+                               "description": "diff: what is staged, not what is not; commit: "
+                                              "only what is staged."},
+                    "path": {"type": "string",
+                             "description": "diff: only this path; blame: the file; worktree: "
+                                            "the worktree's folder, from the repository's."},
+                    "start": {"type": "integer", "description": "blame: the first line."},
+                    "end": {"type": "integer", "description": "blame: the last line."},
+                    "op": {"type": "string", "enum": ["list", "add", "remove"],
+                           "description": "worktree: what to do (default list)."},
                     "limit": {"type": "integer", "description": "log: how many commits, 1 to 50."},
                     "name": {"type": "string", "description": "branch: the branch to switch to."},
-                    "create": {"type": "boolean", "description": "branch: make it first."},
+                    "create": {"type": "boolean", "description": "branch, worktree add: make the branch first."},
                     "remote": {"type": "string", "description": "pull, push: the remote (default origin)."},
-                    "branch": {"type": "string", "description": "pull, push: the branch."},
+                    "branch": {"type": "string", "description": "pull, push, worktree add: the branch."},
                     "set_upstream": {"type": "boolean",
                                      "description": "push: remember remote/branch as the upstream."},
                     "url": {"type": "string", "description": "clone: the https:// address."},

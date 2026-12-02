@@ -1952,8 +1952,10 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         '{"action": "commit", "repo": "my-project", "message": "Fix the footer link"}\n'
         "```\n"
         "The person's own git, as them, where their shell runs — one action per block: "
-        "status, diff (staged, path), log (limit), branch (name, create), commit (message, "
-        "files), pull (remote, branch), push (remote, branch, set_upstream; never forced), "
+        "status, diff (staged, path), log (limit), blame (path, start, end), branch (name, "
+        "create), stage (files), unstage (files), commit (message, files or staged), worktree "
+        "(op list/add/remove, path, branch, create; never forced), pull (remote, branch), "
+        "push (remote, branch, set_upstream; never forced), "
         "clone (url, https only; into). repo is the repository's folder relative to the "
         "workspace; leave it out for the one attached to the chat. Prefer it to git in bash."
     ),

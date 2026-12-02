@@ -67,6 +67,18 @@ never the project's own `.git`:
                                    (`src/code_commands.py`).
   POST /api/code/commands/expand   the message `/name arguments` sends, its
                                    `` !`…` `` run in the project folder.
+  GET  /api/code/git/status        the Source Control view: the project's
+                                   changed files, branch and upstream
+                                   (`src/code_git.py`).
+  GET  /api/code/git/base          a file as the index has it, the text the
+                                   editor's gutter compares against.
+  GET  /api/code/git/hunks         a file's changes, staged and not, hunk by hunk.
+  POST /api/code/git/hunk          stage, unstage or discard one hunk.
+  POST /api/code/git/files         stage, unstage or discard whole files.
+  GET  /api/code/git/blame         who last changed each line.
+  POST /api/code/git/commit        commit what is staged, as the person.
+  GET  /api/code/git/worktrees     the repository's worktrees.
+  POST /api/code/git/worktree      add or remove one (never forced).
 
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
@@ -645,6 +657,151 @@ def setup_code_routes() -> APIRouter:
             raise HTTPException(e.status, e.message)
         except WorkstationError as e:
             raise _http(e)
+
+    # ── Source Control (`code-ide` P5) ─────────────────────────────────────
+
+    async def _repo(request: Request, project: Any):
+        from src import code_git as GV
+        place = await _place(request, project)
+        try:
+            repo = await GV.open_repo(place.client, place.account, place.root)
+        except WorkstationError as e:
+            raise _http(e)
+        return place, repo
+
+    async def _git_call(fn, *args, **kwargs):
+        from src import code_git as GV
+        try:
+            return await fn(*args, **kwargs)
+        except GV.GitViewError as e:
+            raise HTTPException(e.status, e.message)
+        except WorkstationError as e:
+            raise _http(e)
+
+    def _need(repo):
+        if repo is None:
+            raise HTTPException(409, "This project is not in a git repository.")
+        return repo
+
+    @router.get("/git/status")
+    async def code_git_status(request: Request, project: str = ""):
+        from src import code_git as GV
+        _place_, repo = await _repo(request, project)
+        if repo is None:
+            return {"repo": False, "files": []}
+        return await _git_call(GV.status, repo)
+
+    @router.get("/git/base")
+    async def code_git_base(request: Request, project: str = "", path: str = ""):
+        from src import code_git as GV
+        place, repo = await _repo(request, project)
+        rel = _rel(path)
+        place.path(rel)
+        if repo is None or not rel:
+            return {"path": rel, "base": None}
+        return {"path": rel, "base": await _git_call(GV.base_text, repo, rel)}
+
+    @router.get("/git/hunks")
+    async def code_git_hunks(request: Request, project: str = "", path: str = ""):
+        from src import code_git as GV
+        place, repo = await _repo(request, project)
+        rel = _rel(path)
+        place.path(rel)
+        return await _git_call(GV.hunks, _need(repo), rel)
+
+    @router.post("/git/hunk")
+    async def code_git_hunk(request: Request):
+        from src import code_git as GV
+        body = await _json(request)
+        place, repo = await _repo(request, body.get("project"))
+        rel = _rel(body.get("path"))
+        place.path(rel)
+        hunk_id = body.get("id")
+        if not isinstance(hunk_id, str) or not hunk_id.isalnum() or len(hunk_id) > 64:
+            raise HTTPException(400, "“id” names a hunk as the view listed it.")
+        return await _git_call(GV.apply_hunk, _need(repo), rel, hunk_id, str(body.get("op") or ""))
+
+    @router.post("/git/files")
+    async def code_git_files(request: Request):
+        from src import code_git as GV
+        body = await _json(request)
+        place, repo = await _repo(request, body.get("project"))
+        paths = body.get("paths")
+        if not isinstance(paths, list) or not paths or len(paths) > 2000:
+            raise HTTPException(400, "“paths” is a list of files in the project.")
+        rels = []
+        for p in paths:
+            rel = _rel(p)
+            if not rel:
+                raise HTTPException(400, "Name a file, not the project folder.")
+            place.path(rel)
+            rels.append(rel)
+        return await _git_call(GV.file_op, _need(repo), rels, str(body.get("op") or ""))
+
+    @router.get("/git/blame")
+    async def code_git_blame(request: Request, project: str = "", path: str = ""):
+        from src import code_git as GV
+        place, repo = await _repo(request, project)
+        rel = _rel(path)
+        place.path(rel)
+        return await _git_call(GV.blame, _need(repo), rel)
+
+    @router.post("/git/commit")
+    async def code_git_commit(request: Request):
+        from src import code_git as GV
+        body = await _json(request)
+        _place_, repo = await _repo(request, body.get("project"))
+        message = body.get("message")
+        if not isinstance(message, str):
+            raise HTTPException(400, "“message” is the commit's message.")
+        return await _git_call(GV.commit, _need(repo), require_user(request), message,
+                               amend=body.get("amend") is True)
+
+    @router.get("/git/worktrees")
+    async def code_git_worktrees(request: Request, project: str = ""):
+        from src import code_git as GV
+        _place_, repo = await _repo(request, project)
+        if repo is None:
+            return {"worktrees": []}
+        return await _git_call(GV.worktrees, repo)
+
+    @router.post("/git/worktree")
+    async def code_git_worktree(request: Request):
+        from src import code_git as GV
+        from src.agent_tools.workstation_tools import _sensitive, vet_workspace
+        body = await _json(request)
+        _place_, repo = await _repo(request, body.get("project"))
+        repo = _need(repo)
+        op = str(body.get("op") or "")
+        folder = body.get("folder")
+        if not isinstance(folder, str) or not folder.strip().startswith("/"):
+            raise HTTPException(400, "“folder” is the worktree's folder, written from /.")
+        folder = posixpath.normpath(folder.strip())
+        owner = require_user(request)
+        try:
+            if op == "add":
+                # A new folder: its parent is one of the person's own, and
+                # its name a plain one (`B1647`: never another person's).
+                parent = await vet_workspace(owner, posixpath.dirname(folder))
+                name = posixpath.basename(folder)
+                if parent is None or not name or name.startswith((".", "-")):
+                    raise HTTPException(404, "A worktree goes in a folder of yours in your "
+                                             "workstation, under a plain name.")
+                folder = posixpath.join(parent, name)
+            else:
+                vetted = await vet_workspace(owner, folder)
+                if vetted is None:
+                    raise HTTPException(404, "That worktree is not in a folder of yours.")
+                folder = vetted
+        except WorkstationError as e:
+            raise _http(e)
+        if _sensitive(folder):
+            raise HTTPException(403, "A worktree does not go in a private folder like .ssh.")
+        branch = body.get("branch")
+        if branch is not None and not isinstance(branch, str):
+            raise HTTPException(400, "“branch” is a branch's name.")
+        return await _git_call(GV.worktree, repo, op, folder, branch or None,
+                               create=body.get("create") is True)
 
     return router
 

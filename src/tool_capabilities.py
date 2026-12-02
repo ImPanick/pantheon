@@ -962,6 +962,8 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                            "switch_tab": "tab_switch", "close_tab": "tab_close",
                                            "refresh": "reload", "go_back": "back"}),
         "git": MappingProxyType({"st": "status", "show": "diff", "history": "log",
+                                 "annotate": "blame", "add": "stage", "reset": "unstage",
+                                 "restore_staged": "unstage", "worktrees": "worktree",
                                  "checkout": "branch", "switch": "branch", "ci": "commit",
                                  "fetch": "pull", "publish": "push"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
@@ -1174,6 +1176,16 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
                               result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
         "log": _capabilities(ToolEffect.READ_WORKSPACE,
                              result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
+        "blame": _capabilities(ToolEffect.READ_WORKSPACE,
+                               result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
+        # `code-ide` P5: staging changes the index, and a worktree is a folder
+        # made or removed beside the repository — the workspace's own writes.
+        "stage": _capabilities(ToolEffect.WRITE_WORKSPACE,
+                               result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
+        "unstage": _capabilities(ToolEffect.WRITE_WORKSPACE,
+                                 result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
+        "worktree": _capabilities(ToolEffect.WRITE_WORKSPACE,
+                                  result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
         "branch": _capabilities(ToolEffect.WRITE_WORKSPACE,
                                 result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
         "commit": _capabilities(ToolEffect.WRITE_WORKSPACE,
