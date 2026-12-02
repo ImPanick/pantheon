@@ -250,8 +250,8 @@ def test_a_commands_agent_names_the_projects_first(code, project):
 
 def test_the_frontmatter_reader_by_itself():
     from src.code_agents import agent_from, frontmatter
-    fields, body = frontmatter("---\na: 1\nb:\n  - x\n  - y\nc: {d: false, e: true}\n---\nBody")
-    assert fields == {"a": "1", "b": ["x", "y"], "c": {"d": False, "e": True}} and body == "Body"
+    fields, body = frontmatter("---\na: 1\nb:\n  - x\n  - y\nc: {d: false, e: true}\nyes: no\n---\nBody")
+    assert fields == {"a": 1, "b": ["x", "y"], "c": {"d": False, "e": True}, "yes": False} and body == "Body"
     assert frontmatter("no header") == ({}, "no header")
     assert agent_from("x.txt", "hi", source="project", path="p") is None
     assert agent_from("bad name.md", "hi", source="project", path="p") is None

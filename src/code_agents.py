@@ -101,24 +101,26 @@ NO_SUCH = "This project has no agent called that. Its agents are in .opencode/ag
 # ── frontmatter ─────────────────────────────────────────────────────────────
 
 def _scalar(raw: str) -> Any:
+    """One value, read as a skill's frontmatter reads it (`skill_format`), with
+    OpenCode's inline map (`{write: false}`) beside it."""
+    from services.memory.skill_format import _parse_scalar
     v = raw.strip()
-    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-        return v[1:-1]
-    low = v.lower()
-    if low in ("true", "yes", "on"):
-        return True
-    if low in ("false", "no", "off"):
-        return False
     if v.startswith("{") and v.endswith("}"):
         out: Dict[str, Any] = {}
         for part in v[1:-1].split(","):
             if ":" in part:
                 k, _, val = part.partition(":")
-                out[_scalar(k)] = _scalar(val)
+                out[_key(k)] = _scalar(val)
         return out
-    if v.startswith("[") and v.endswith("]"):
-        return [_scalar(p) for p in v[1:-1].split(",") if p.strip()]
-    return v
+    return _parse_scalar(v)
+
+
+def _key(raw: str) -> str:
+    """A key as written, its quotes off (`"*"`); never read as a yes or no."""
+    k = raw.strip()
+    if len(k) >= 2 and k[0] == k[-1] and k[0] in "\"'":
+        k = k[1:-1]
+    return k
 
 
 def frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
@@ -162,7 +164,7 @@ def frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
         m = _KEY.match(s)
         if not m or not isinstance(top, dict):
             continue
-        key = str(_scalar(m.group(1)))
+        key = _key(m.group(1))
         val = m.group(2)
         if val.strip() in ("", "|", ">"):
             top[key] = ""
