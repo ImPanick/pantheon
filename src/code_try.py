@@ -65,7 +65,6 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _APP_ID = re.compile(r"""\bapplicationId\s*(?:=\s*)?["']([A-Za-z][\w.]*)["']""")
 _NAMESPACE = re.compile(r"""\bnamespace\s*(?:=\s*)?["']([A-Za-z][\w.]*)["']""")
 _MANIFEST_PACKAGE = re.compile(r"""<manifest\b[^>]*\bpackage\s*=\s*["']([A-Za-z][\w.]*)["']""", re.S)
-PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 
 
 class TryRefused(Exception):
@@ -297,15 +296,17 @@ async def page(client, account: str) -> Dict[str, Any]:
 # ── an Android app ─────────────────────────────────────────────────────────
 
 def app_id(files: Dict[str, str]) -> Optional[str]:
-    """The app's id from its Gradle file or manifest, or None."""
+    """The app's id from its Gradle file or manifest, or None. Only a
+    well-formed id is answered: the phone refuses any other."""
+    from workstation import protocol as P
     for key in ("app/build.gradle.kts", "app/build.gradle", "build.gradle.kts", "build.gradle"):
         text = files.get(key) or ""
         m = _APP_ID.search(text) or _NAMESPACE.search(text)
-        if m:
+        if m and P.is_app_id(m.group(1)):
             return m.group(1)
     for key in ("app/src/main/AndroidManifest.xml", "src/main/AndroidManifest.xml"):
         m = _MANIFEST_PACKAGE.search(files.get(key) or "")
-        if m:
+        if m and P.is_app_id(m.group(1)):
             return m.group(1)
     return None
 
@@ -356,7 +357,7 @@ async def install_app(client, account: str, root: str, *, package: Any = None) -
         raise TryRefused(f"{posixpath.basename(apk['path'])} is {apk['size']:,} bytes; the phone takes an app "
                          f"of at most {P.MAX_FILE_BYTES:,}.", 413)
     if package is not None and package != "":
-        if not isinstance(package, str) or not PACKAGE.fullmatch(package):
+        if not P.is_app_id(package):
             raise TryRefused("The app's id is like com.example.app.")
     else:
         package = app_id(await android_files(client, account, root))

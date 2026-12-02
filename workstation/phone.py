@@ -103,7 +103,6 @@ TRANSFER_DEST = "/sdcard/Download/Pantheon"
 TRANSFER_TIMEOUT_S = 90.0
 # `code-ide` P10 (`B2330`): an app the Code window built, installed and opened.
 APP_TIMEOUT_S = 180.0
-APP_PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 
 
 def _payload(name, data_b64) -> bytes:
@@ -1797,8 +1796,7 @@ class AccountPhone:
         data = _payload(name, data_b64)
         if not name.lower().endswith(".apk") or data[:2] != b"PK":
             raise PhoneError("bad_request", "That isn't an Android app: send the built .apk.")
-        if package is not None and (not isinstance(package, str) or len(package) > 200
-                                    or not APP_PACKAGE.fullmatch(package)):
+        if package is not None and not P.is_app_id(package):
             raise PhoneError("bad_request", "“package” is the app's id, like com.example.app.")
         deadline = time.monotonic() + APP_TIMEOUT_S
         with self._transfer_slot(deadline):

@@ -512,6 +512,20 @@ PHONE_ACTIONS = ("status", "start", "stop", "device", "button", "posture", "rota
                  "open_url", "screenshot", "input", "marks", "install", "preview", "edition", "transfer", "usb",
                  "app")
 PHONE_EDITIONS = ("standard", "google_play")
+# `code-ide` P10 (`B2330`). An Android app id, like com.example.app: two or more
+# dot-separated parts, each a letter then letters, digits or `_`. Judged part
+# by part, so a caller's string is never fed to a pattern that can backtrack
+# (CodeQL `py/polynomial-redos` on a single pattern with a repeated group).
+APP_ID_MAX = 255
+_APP_ID_PART = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def is_app_id(value) -> bool:
+    """Whether `value` is an Android app id (`com.example.app`)."""
+    if not isinstance(value, str) or not value or len(value) > APP_ID_MAX:
+        return False
+    parts = value.split(".")
+    return len(parts) >= 2 and all(_APP_ID_PART.fullmatch(part) for part in parts)
 PHONE_ISOLATION_REQUIRED = ("Android runs as its own VM beside your desktop, on Pantheon's Android VM "
                             "service, never inside the desktop. That service isn't running here. An "
                             "admin starts it with the rest of Pantheon (docker compose up -d --build "

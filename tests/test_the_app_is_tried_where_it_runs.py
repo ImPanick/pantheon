@@ -243,7 +243,9 @@ def test_the_phone_installs_only_an_apk_by_its_own_bytes():
     with pytest.raises(PH.PhoneError) as bad_id:
         PH.AccountPhone.app(fake, "app.apk", base64.b64encode(b"PK..").decode(), "com.x; reboot")
     assert "app's id" in bad_id.value.message
-    assert PH.APP_PACKAGE.fullmatch("com.example.app") and not PH.APP_PACKAGE.fullmatch("example")
+    assert P.is_app_id("com.example.app") and P.is_app_id("a.b_2")
+    for bad in ("example", "com..app", ".com.app", "com.app.", "com.2app", "com.x; reboot", "a." * 200 + "b", None, 7):
+        assert not P.is_app_id(bad)
 
 
 def test_the_daemon_hands_the_app_to_the_phone():
