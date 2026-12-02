@@ -394,6 +394,10 @@ Re-measured 2026-12-02, after the eighth Code IDE wave (`code-ide` P8) and the A
 
 **Direction as of 2026-12-02, after the eighth Code IDE wave: the open count is flat.**
 
+Re-measured 2026-12-02, after the ninth Code IDE wave (`code-ide` P9): **18 filed, 9 closed**, open **215 → 224**, rising. The window now starts before the Apollo goal-run wave, which filed nine rows held open until the owner has tested them. The ship-line composition is 0 of the last 40 `B` rows (`B2177`–`B2329`).
+
+**Direction as of 2026-12-02, after the ninth Code IDE wave: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
