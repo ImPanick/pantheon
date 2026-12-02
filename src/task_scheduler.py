@@ -8455,7 +8455,7 @@ class TaskScheduler:
         """
         from src import workflow_document as wd
         from src import workflow_slots as ws
-        from src.agent_loop import _resolve_allow_rule_lookup, apply_role_floor, resolve_trust_rung
+        from src.agent_loop import _resolve_allow_rule_lookup, _resolve_rule_stop_lookup, apply_role_floor, resolve_trust_rung
         from src.builtin_actions import NODE_STATUS_ERROR, NODE_STATUS_SUCCESS, NodeResult, TaskWaiting
         from src.tool_capabilities import authored_call_context
 
@@ -8508,7 +8508,8 @@ class TaskScheduler:
         rung = apply_role_floor(resolve_trust_rung(), task.owner)
         context = authored_call_context(
             call, rung=rung, run_id=f"{run_id}:{item_part}",
-            allow_rule_lookup=_resolve_allow_rule_lookup(task.owner, ""))
+            allow_rule_lookup=_resolve_allow_rule_lookup(task.owner, ""),
+            rule_stop_lookup=_resolve_rule_stop_lookup(task.owner))
         exact = answer.exact_approval if (answer is not None and answer.decision == ANSWER_ALLOW) else None
         if exact is None:
             decision = context.decision_for(call.tool, call.content)

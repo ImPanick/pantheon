@@ -255,7 +255,22 @@ def _vault_use_lookup(owner, session_id, agent_id=None):
     return lookup
 
 
-def _resolve_allow_rule_lookup(owner: Any, session_id: Any):
+def _resolve_rule_stop_lookup(owner: Any, workspace: Any = None):
+    """`B2328`. The person's deny and ask rules for this run, on every rung —
+    or `None`, which is no rules (the ladder still answers). Owner resolved as
+    `_resolve_allow_rule_lookup` resolves it, for the reason it gives."""
+    try:
+        from src.owner_identity import effective_storage_owner
+        from src.tool_allow_rules import rule_stop_lookup_for
+
+        lookup = rule_stop_lookup_for(owner=effective_storage_owner(owner), workspace=workspace)
+    except Exception:
+        logger.debug("Rule store unavailable for this run's deny and ask rules", exc_info=True)
+        return None
+    return lookup if callable(lookup) else None
+
+
+def _resolve_allow_rule_lookup(owner: Any, session_id: Any, workspace: Any = None):
     """The `P7-04` rule store's lookup for this run, or None if there is none.
 
     Imported inside the call so this module does not hard-depend on a file that
@@ -287,7 +302,8 @@ def _resolve_allow_rule_lookup(owner: Any, session_id: Any):
         # A control that reports success and does nothing is the exact `Law 13`
         # shape this module's own comments claim to prevent.
         lookup = allow_rule_lookup_for(
-            owner=effective_storage_owner(owner), session_id=session_id
+            owner=effective_storage_owner(owner), session_id=session_id,
+            workspace=workspace,   # `B2328`: a rule for a project answers there
         )
     except Exception:
         logger.debug("Allow-rule store unavailable for this run", exc_info=True)
@@ -7959,10 +7975,12 @@ async def stream_agent_loop(
         vault_use_lookup=_vault_use_lookup(owner, session_id, getattr(tool_policy, "agent_id", None)),
         files=_run_files,   # `B1660`
         allow_rule_lookup=(
-            _resolve_allow_rule_lookup(owner, session_id)
+            _resolve_allow_rule_lookup(owner, session_id, workspace)
             if rung_consults_allow_rules(_run_rung)
             else None
         ),
+        # `B2328`. The person's deny and ask rules, on every rung.
+        rule_stop_lookup=_resolve_rule_stop_lookup(owner, workspace),
     )
     # `P7-08`. The prompt-borne half of the same question, asked here rather
     # than folded into the boolean above: it arms the gate at exactly the same

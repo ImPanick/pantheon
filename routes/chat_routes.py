@@ -146,6 +146,10 @@ class ToolAllowRuleCreate(BaseModel):
     tool_name: str
     match_kind: str
     pattern: Optional[str] = ""
+    # `B2328` (`code-ide` P8): what the rule does (allow, ask or deny) and the
+    # project it holds in ("" — everywhere).
+    effect: Optional[str] = "allow"
+    project: Optional[str] = ""
     # Declared only so that a client which sends one is refused, rather than
     # having it silently rewritten to the caller. The stored owner always comes
     # from `_allow_rule_owner`.
@@ -4746,6 +4750,7 @@ def setup_chat_routes(
             # would be a second vocabulary, and a kind added to one and not the
             # other renders as a blank option or an unsubmittable form.
             "match_kinds": list(tool_allow_rules.MATCH_KINDS),
+            "effects": list(tool_allow_rules.EFFECTS),   # `B2328`, the same reason
         }
 
     @router.post("/api/tool-allow-rules")
@@ -4766,6 +4771,8 @@ def setup_chat_routes(
                 body.tool_name,
                 body.match_kind,
                 body.pattern,
+                effect=body.effect or "allow",
+                project=body.project or "",
             )
         except tool_allow_rules.AllowRuleError as exc:
             raise HTTPException(400, str(exc))

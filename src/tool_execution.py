@@ -1270,6 +1270,18 @@ async def execute_tool_block(
         )
 
     approval_claimed = False
+    if isinstance(security_context, ToolRunSecurityContext):
+        # `B2328`. A deny rule the person wrote is not a question, so no
+        # approval — however it was minted — runs what it refuses.
+        denied = security_context.denied_by_rule(
+            getattr(block, "tool_type", None), getattr(block, "content", None))
+        if denied:
+            return _refused(
+                block,
+                {"error": denied, "exit_code": 1, "blocked": True, "policy": "not_available"},
+                session_id=session_id,
+                owner=owner,
+            )
     if exact_approval is not None:
         # Split in two on 2026-08-29, and the split is the point. This used to
         # be one condition requiring untrusted content on *both* the run and the

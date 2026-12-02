@@ -45636,6 +45636,49 @@ body.theme-frosted .modal {
 .allow-rule-list[hidden] {
   display: none;
 }
+/* `B2328` (`code-ide` P8). "Rules you wrote": the same box as the allow list,
+   on every rung; its rows and buttons are the allow list's own. */
+.permission-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 2px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.permission-rules[hidden] {
+  display: none;
+}
+.permission-rules-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.permission-rules-form .settings-input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.permission-rules-form .permission-rules-pattern,
+.permission-rules-form .permission-rules-project {
+  flex: 2 1 180px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+/* The card's "only in this project" tick and the row that says so. */
+.allow-rule-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--fg);
+}
+.allow-rule-row-project {
+  font-size: 10px;
+  color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
+  overflow-wrap: anywhere;
+}
 .allow-rule-list-title {
   font-size: 9px;
   font-weight: 700;
