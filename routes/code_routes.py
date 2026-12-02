@@ -469,7 +469,15 @@ def setup_code_routes() -> APIRouter:
             to = _rel(body.get("to"))
             if not to:
                 raise HTTPException(400, "“to” is the new path, inside the project.")
-            command = f"mv -n -T -- {q(full)} {q(place.path(to))}"
+            # The taken name is checked before and after, in the one shell:
+            # `mv -n` skips a taken name with exit 0 on today's coreutils and
+            # moves nothing, and a later look at the source could not tell
+            # that from a source that was never a folder (`B2328`, found by
+            # CI on the P2 branch, where a rename onto a file answered 200).
+            dest, taken = q(place.path(to)), q(f"{body.get('to')} is already there.")
+            command = (f"if [ -e {dest} ] || [ -L {dest} ]; then echo {taken} >&2; exit 1; fi; "
+                       f"mv -n -T -- {q(full)} {dest} || exit 1; "
+                       f"if [ -e {q(full)} ] || [ -L {q(full)} ]; then echo {taken} >&2; exit 1; fi")
         else:
             command = f"rm -rf -- {q(full)}"
         try:
@@ -480,14 +488,6 @@ def setup_code_routes() -> APIRouter:
             said = (done.get("stderr") or "").strip().splitlines()
             raise HTTPException(409, said[-1] if said else "The workstation refused that.")
         if action == "rename":
-            # `mv -n` says nothing when the name was taken; the source still
-            # being there is how that is told.
-            try:
-                await place.client.list(place.account, full, max_entries=0)
-                raise HTTPException(409, f"{body.get('to')} is already there.")
-            except WorkstationError as e:
-                if e.code != "not_found":
-                    raise _http(e)
             return {"path": _rel(body.get("to")), "from": rel}
         return {"path": rel, "action": action}
 

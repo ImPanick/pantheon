@@ -77,6 +77,29 @@ updates:
       npm:
         patterns: ["*"]
 
+  # The editor and terminal bundles' sources (`code-ide` P1 and P2): each
+  # directory pins the packages its `entry.mjs` bundles into `static/lib/`. A
+  # bump here is a rebuild of that bundle, which the PR has to carry.
+  - package-ecosystem: npm
+    directory: "/scripts/codemirror"
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      codemirror:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: "/scripts/xterm"
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      xterm:
+        patterns: ["*"]
+
   # The pinned action SHAs used across .github/workflows.
   - package-ecosystem: github-actions
     directory: "/"
