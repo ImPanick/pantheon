@@ -195,8 +195,11 @@ async def test_allow_is_once_the_next_gated_call_asks_again(world):
     second = rec["waiting"]["approval"]
     assert second["approval_id"] != first and second["action"]["content"] == "printf and-another"
     assert second["gate"]["tainted"] is True
+    # The second card is announced. The first one's notice is gone: it was answered
+    # before the page read it, and a notice for an answered card offered an Answer
+    # button for a question that no longer exists (2026-11-26, `withdraw_question_notice`).
     notes = [n for n in w.s.pop_notifications() if n["status"] == "waiting"]
-    assert [n["review"]["approval"]["approval_id"] for n in notes] == [first, second["approval_id"]]
+    assert [n["review"]["approval"]["approval_id"] for n in notes] == [second["approval_id"]]
 
 
 async def test_deny_ends_the_run_and_nothing_runs(world):

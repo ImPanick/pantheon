@@ -104,6 +104,15 @@ def _do(db, owner: str, args: Dict[str, Any], space_id: Optional[str] = None) ->
     if action == "update_task":
         fields = {k: args[k] for k in ("title", "brief", "kind", "lead_agent", "budget_tokens",
                                         "next_step", "state", "question", "outcome") if k in args}
+        if fields.get("state") == "done":
+            # Done goes through the fleet, as the person's Mark done does: what
+            # is open under the task closes, its runs stop, and a teammate's
+            # task reports up, so the goal above it is not left waiting.
+            from src.apollo import APOLLO_NAME, runs
+            found = runs.marked_done(db, owner, args.get("id"), fields, by=APOLLO_NAME)
+            t = found["task"]
+            return (_out(f"“{t.title}” is {tasks.STATE_WORDS[t.state]}.", task=tasks.to_dict(t)),
+                    {"stop": found["stop"], "start": found["start"]})
         t = tasks.update(db, owner, args.get("id"), fields)
         return _out(f"“{t.title}” is {tasks.STATE_WORDS[t.state]}.", task=tasks.to_dict(t)), None
     if action == "ask":
@@ -164,21 +173,37 @@ async def apollo(content: Any, session_id: Any = None, owner: Any = None) -> Dic
         return {"error": "Nobody mode keeps nothing, so Apollo keeps nothing from it.", "exit_code": 1}
     args = parse(content)
     result, run = await asyncio.to_thread(run_sync, owner, args, session_id)
-    if run and not await start_run(run):
+    if isinstance(run, dict):
+        # A task marked done: the runs to stop, then the lead above it to start.
+        await _stop_runs(run.get("stop") or ())
+        for next_run in run.get("start") or ():
+            await start_run(next_run)
+    elif run and not await start_run(run):
         result["output"] = result.get("output", "") + " (The run couldn't start just now; it's on the task.)"
     return result
 
 
+async def _stop_runs(run_ids) -> None:
+    from src.event_bus import get_task_scheduler
+    scheduler = get_task_scheduler()
+    for run_id in run_ids:
+        try:
+            if scheduler is not None:
+                await scheduler.stop_task(run_id)
+        except Exception:
+            logger.warning("Apollo could not stop the run %s of a task marked done", run_id, exc_info=True)
+
+
 async def start_run(run_id: Any) -> bool:
-    """Start the lead's scheduled run now. False when it could not start; the
-    task keeps saying what it is waiting on either way."""
+    """Start the lead's scheduled run now, unless a run of it is already in
+    line or going (`TaskScheduler.start_apollo_run`). False when it could not
+    start; the task keeps saying what it is waiting on either way."""
     try:
         from src.event_bus import get_task_scheduler
-        from src.interactive_gate import STARTED_BY_PERSON
         scheduler = get_task_scheduler()
         if scheduler is None:
             return False
-        return bool(await scheduler.run_task_now(run_id, force=True, started_by=STARTED_BY_PERSON))
+        return bool(await scheduler.start_apollo_run(run_id))
     except Exception:
         logger.warning("Apollo could not start the run for %s", run_id, exc_info=True)
         return False

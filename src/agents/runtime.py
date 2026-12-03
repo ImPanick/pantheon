@@ -286,6 +286,13 @@ def plan_for_task(db, task, run_id: Optional[str] = None) -> Optional[RunPlan]:
         return None
     if agents_paused():
         raise AgentRunRefused(ALL_PAUSED)
+    # Apollo. A goal that is done, or that its person stopped, runs nothing
+    # until they say so (`apollo.runs.held`). Asked before the limit below, so
+    # a run that must not start is not put off to try again either.
+    from src.apollo.runs import held as _apollo_held
+    _held = _apollo_held(db, hire)
+    if _held:
+        raise AgentRunRefused(_held)
     if agent_runs_running(db, besides=run_id) >= max_concurrent():
         raise TaskDeferred(f"{max_concurrent()} agent runs are going already, the most this "
                            f"install allows at once; {hire.name} runs when one finishes.",
@@ -317,6 +324,10 @@ def plan_for_task(db, task, run_id: Optional[str] = None) -> Optional[RunPlan]:
     # `B1662`: what it is held to, not the rows drawn — a never in its own
     # table that takes a tool away is not drawn, and still takes the tool.
     effects = H.held_effects(manifest, H.hire_grants(hire))
+    # Apollo. A lead written for a goal works unasked only inside its person's
+    # own workstation (`goal_lead.held_now`); any other agent's table is as it was.
+    from src.apollo.goal_lead import held_now
+    effects = held_now(hire.owner, manifest.id, effects)
     never = frozenset(e for e, r in effects.items() if r == "never")
     ask = frozenset(e for e, r in effects.items() if r == "ask")
     allow = frozenset(e for e, r in effects.items() if r == "allow")
@@ -346,6 +357,12 @@ def plan_for_task(db, task, run_id: Optional[str] = None) -> Optional[RunPlan]:
     from src.apollo.runs import apollo_plan_parts
     _apollo = apollo_plan_parts(db, hire, manifest)
     if _apollo:
+        # Handing the lead its team's reports marks them read (`fleet.mark_seen`),
+        # which is a write. Kept now: left open it held the database's write
+        # lock for the whole run, so nothing else of the person's could be
+        # saved while a lead re-ran, and the run's own plan and tokens
+        # (`TaskScheduler._note_apollo_run`) were refused.
+        db.commit()
         msgs = _apollo["context_messages"] + msgs
         # The fleet (Apollo phase 5): a delegate is held to the ceiling of the
         # agents that handed it the work — their tools, nevers and asks — and
@@ -354,13 +371,33 @@ def plan_for_task(db, task, run_id: Optional[str] = None) -> Optional[RunPlan]:
         tools, never, ask, allow = narrow(tools, never, ask, allow, _apollo.get("ceiling"))
         if _apollo.get("fleet") and "fleet" not in tools:
             tools = list(tools) + ["fleet"]
+        # The goal's plan is what its board shows (`apollo.progress`), so
+        # every agent on a goal can write one, whatever its kit or ceiling:
+        # `update_plan` only says what the run intends, and touches nothing.
+        if _apollo.get("plans") and "update_plan" not in tools:
+            tools = list(tools) + ["update_plan"]
+    # On a goal an agent's job is the goal, and what it delivers is its report
+    # (`apollo_brief`): a saved agent leading one is not held to the mail or
+    # the file its own job promises, which the goal never asked it for.
+    delivers = ({"kind": "answer"},) if _apollo else manifest.delivers
+    # Apollo. A lead written for a goal, and any agent working what another
+    # agent handed it, are held by their table, Computer Use and the trust
+    # ladder alone. The sealed and blind lifts are for a hire whose kit and
+    # job a person chose. A lead picks its teammate itself, written or from
+    # the roster, and writes its brief: one that had read a page could hand
+    # an edit to a files-only teammate, or what it read to a web-only one,
+    # and have done with no card what its own gate would have asked about.
+    # An agent from the roster that leads a goal itself keeps both.
+    from src.apollo.goal_lead import is_goal_lead as _written
+    lifts = not (_written(manifest.id) or bool(_apollo and _apollo.get("handed")))
     return RunPlan(hire_id=hire.id, agent_id=manifest.id, name=hire.name,
                    system_prompt=(_apollo["system_prompt"] if _apollo
                                   else system_prompt(manifest, hire, owner=hire.owner)), tools=tools,
                    ask_effects=ask, never_effects=never, context_messages=msgs,
-                   skill_lines=lines, memory=manifest.memory, delivers=manifest.delivers,
+                   skill_lines=lines, memory=manifest.memory, delivers=delivers,
                    owner=hire.owner, inputs=inputs, project=hire.project,
-                   sealed=is_sealed(tools, never), blind=is_blind(tools), workspace=workspace_for(hire.owner, hire.project),
+                   sealed=lifts and is_sealed(tools, never), blind=lifts and is_blind(tools),
+                   workspace=workspace_for(hire.owner, hire.project),
                    tagline=manifest.tagline, allow_effects=allow)
 
 

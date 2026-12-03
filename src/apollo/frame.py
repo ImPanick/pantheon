@@ -53,8 +53,20 @@ CHARACTER = (
 TOOLS = frozenset({"apollo", "fleet", "ui_control"})
 
 
-def character(owner: Optional[str], name: Optional[str] = None) -> str:
-    return CHARACTER.format(name=name or APOLLO_NAME, who=owner or "the person")
+# The line that tells Apollo to nudge its own voice. Left out for a person who
+# turned voice nudges off (`adapts.py`): told to nudge and then refused, a model
+# apologises for a setting instead of answering.
+NUDGE_LINE = (
+    "- When {who}'s reactions show your voice doesn't suit them (they keep cutting replies short, "
+    "or ask for more warmth), move one dial one step with action nudge_voice and the reason, and "
+    "say so in a line; they can undo it.\n"
+)
+assert NUDGE_LINE in CHARACTER
+
+
+def character(owner: Optional[str], name: Optional[str] = None, *, nudging: bool = True) -> str:
+    text = CHARACTER if nudging else CHARACTER.replace(NUDGE_LINE, "")
+    return text.format(name=name or APOLLO_NAME, who=owner or "the person")
 
 
 def _task_line(t) -> str:
@@ -104,13 +116,15 @@ def build_parts(db, owner: str, *, name: Optional[str] = None, knows=None, noteb
     from src.apollo import spaces as S
     sc = S.scope(db, owner, space_id, "memory")
     own = [i for i in sc.reads if sc.via(i) is None]
-    parts: List[str] = [character(owner, name)]
+    nudging = True           # the person's switch for Apollo's own nudges (`adapts.py`)
     try:
         from src.apollo import voice
-        parts.append("Voice:\n" + "\n".join(f"- {v}" for v in voice.lines(db, owner)))
+        said = "Voice:\n" + "\n".join(f"- {v}" for v in voice.lines(db, owner))
+        nudging = voice.nudging(db, owner)
     except Exception:
         from src.apollo.voice import PUSHBACK
-        parts.append(f"Voice:\n- {PUSHBACK}")
+        said = f"Voice:\n- {PUSHBACK}"
+    parts: List[str] = [character(owner, name, nudging=nudging), said]
     if space_id is not None:
         row = S.get(db, owner, space_id)
         path = S.to_dict(row, S._all(db, owner))["path"]

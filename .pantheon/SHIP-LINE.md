@@ -390,6 +390,10 @@ Re-measured 2026-11-24, after the four waves of the owner's ruling that day (`D-
 
 **Direction as of 2026-11-24, after the four cleanup waves: the open count is falling.**
 
+Re-measured 2026-12-03, after the wave that gave Apollo's page to the chat (`B2259`): **82 filed, 63 closed**, open **206 → 225**, rising. Nothing was reopened. The window moved on by one wave: it now starts at the headline of 2026-11-11 itself, so the 177 rows closed that day on CI evidence are the step into it and no longer inside it. Its last two waves are Apollo's, ten rows filed (`B2250`–`B2259`) and none closed: nine are built and claimed until the owner has tested them, and `B2258` is open. The ship-line composition is 0 of the last 40 `B` rows (`B2162`–`B2259`).
+
+**Direction as of 2026-12-03, after the Apollo page wave: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus

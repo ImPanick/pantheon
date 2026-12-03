@@ -83,12 +83,17 @@ def test_what_apollo_knows_puts_what_you_said_first():
 
 
 def test_the_run_button_says_start_run_again_or_nothing():
+    # 2026-11-26: a done goal offers no run. It used to say "Run again", and the
+    # server refuses every start of a done goal ("That task is done. Start a new
+    # one to do more."), so the button could only ever answer with that refusal.
     assert _eval("""[
       M.runVerb({ lead_agent: 'r', hire_id: null, state: 'waiting' }),
+      M.runVerb({ lead_agent: 'r', hire_id: 'h', state: 'waiting' }),
+      M.runVerb({ lead_agent: 'r', hire_id: 'h', state: 'needs_you' }),
       M.runVerb({ lead_agent: 'r', hire_id: 'h', state: 'done' }),
       M.runVerb({ lead_agent: 'r', hire_id: 'h', state: 'working' }),
       M.runVerb({ lead_agent: null, state: 'waiting' }),
-    ]""") == ["Start", "Run again", "", ""]
+    ]""") == ["Start", "Run again", "Run again", "", "", ""]
 
 
 def test_the_computer_card_names_the_workstations_state():

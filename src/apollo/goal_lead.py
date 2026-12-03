@@ -23,10 +23,23 @@ as the teammate to hand to, and a new saved agent still needs an admin
 What a written lead may hold is narrower than what a person may write:
   * only tools a person could pick (`tool_policy.selectable_tool_names`), and
     never one that changes the server (`admin_change`);
-  * every effect that writes, sends, runs code or reaches out is `ask`; only
-    reads are `allow`;
+  * reads are `allow`. So is the work itself — running a command, writing a
+    file in the projects folder, reaching a site (`WORK_EFFECTS`) — but only
+    while the person's tools run in their own workstation (`held_now`): there
+    the trust ladder and Computer Use answer as they do for the person's own
+    chat. Anywhere else each such step asks;
+  * what can't be undone or leaves Pantheon always asks: deleting or writing
+    over something, sending, and writing to the person's own stores;
   * a delegate is still cut to its parent's kit (`fleet.narrow`), so a lead
     Apollo writes never holds more than the goal above it.
+
+The owner's brief (2026-11-25): "Agents work in the real workstation and
+phone ... Approvals appear only for speaking in his name, spending, deleting,
+or anything irreversible; everything else just happens." Until then a written
+lead held the reading kit alone and every other effect asked, and a delegate
+is cut to its lead's kit, so no agent on any goal could run a command, write a
+file or look at the screen (his test: "nothing is handed off", and nothing was
+done on the workstation).
 """
 from __future__ import annotations
 
@@ -42,11 +55,19 @@ STEP_MAX = 400
 STEPS_MAX = 12
 TOOLS_MAX = 12
 
-# A lead with no kit named gets the reading kit: look things up, read the
-# workspace, keep a plan. Anything more is Apollo's to name for the goal.
-DEFAULT_TOOLS = ("web_search", "web_fetch", "read_file", "ls", "update_plan")
-ALLOWED_EFFECTS = frozenset({"read_private", "read_workspace", "brokered_network_read",
-                             "user_interaction", "ui_side_effect"})
+# A lead with no kit named gets the working kit: look things up, keep a plan,
+# and do the work in the person's workstation — its shell, its files and its
+# screen. `READING_TOOLS` is the part of it that only looks.
+READING_TOOLS = ("web_search", "web_fetch", "read_file", "ls", "update_plan")
+WORK_TOOLS = ("bash", "write_file", "edit_file", "grep", "glob", "computer")
+DEFAULT_TOOLS = READING_TOOLS + WORK_TOOLS
+READ_EFFECTS = frozenset({"read_private", "read_public", "read_workspace", "brokered_network_read",
+                          "user_interaction", "ui_side_effect"})
+# The work itself. `allow` in the lead's table, which hands the question to
+# the trust ladder and Computer Use; `held_now` turns each back into `ask`
+# for a person whose tools don't run in their own workstation.
+WORK_EFFECTS = frozenset({"execute_code", "write_workspace", "network_egress"})
+ALLOWED_EFFECTS = READ_EFFECTS | WORK_EFFECTS
 BARRED_EFFECTS = frozenset({"admin_change"})
 
 DEFAULT_STEPS = (
@@ -117,6 +138,27 @@ def _effects(kit: List[str]) -> Dict[str, str]:
         for eff in tool_effects(name):
             table[eff] = "allow" if eff in ALLOWED_EFFECTS else "ask"
     return table
+
+
+def held_now(owner: Optional[str], agent_id: Any, effects: Dict[str, str]) -> Dict[str, str]:
+    """A written lead's table as its run is held to it now: the work effects
+    stay `allow` only while this person's shell and file tools run in their
+    own workstation (`workstation_access.routes_tools`), and ask anywhere
+    else. Any other agent's table, and a `never`, are answered as they are.
+
+    Asked when a run is planned and when a hand-off's ceiling is taken, never
+    kept in the file: an admin who switches the workstation off changes the
+    answer for the lead's next run."""
+    if not is_goal_lead(agent_id):
+        return effects
+    try:
+        from src.workstation_access import routes_tools
+        inside = bool(routes_tools(owner))
+    except Exception:
+        inside = False
+    if inside:
+        return effects
+    return {e: ("ask" if (e in WORK_EFFECTS and r == "allow") else r) for e, r in effects.items()}
 
 
 def _steps(asked: Any) -> List[str]:

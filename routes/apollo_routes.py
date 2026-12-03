@@ -14,6 +14,7 @@ budget sits under.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -28,6 +29,12 @@ from src.apollo.errors import ApolloRefused
 from core.middleware import require_admin
 from src.auth_helpers import get_current_user
 from src.owner_identity import REQUEST_SENTINEL_OWNERS
+
+logger = logging.getLogger(__name__)
+
+#: What the assistant's own loopback, or a token, is told when it tries to turn
+#: on a switch that widens what Apollo does without asking.
+ONLY_YOU_TURN_THAT_ON = "Only you can turn that on, from the Apollo pane."
 
 
 class TaskIn(BaseModel):
@@ -113,10 +120,17 @@ class VoiceIn(BaseModel):
     warmth: Optional[int] = None
     play: Optional[int] = None
     preset: Optional[str] = None
+    #: The person's switch for Apollo's own nudges of the dials (`adapts.py`).
+    nudging: Optional[bool] = None
 
 
 class OfferAnswer(BaseModel):
     answer: str
+
+
+class TrustIn(BaseModel):
+    #: The person's switch for "just do it" (`adapts.py`): offers and grants.
+    offering: bool
 
 
 class RhythmIn(BaseModel):
@@ -193,6 +207,19 @@ def setup_apollo_routes() -> APIRouter:
             return None
         return spaces.scope(db, owner, spaces.resolve(db, owner, space), "memory")
 
+    def _their_name_for_it(db, owner: str) -> str:
+        """The name the person gave their Apollo (`seed.become_apollo` keeps
+        one they chose), which the chat's frame already uses; "Apollo" when
+        they chose none."""
+        try:
+            from core.database import CrewMember
+            crew = (db.query(CrewMember.name)
+                    .filter(CrewMember.owner == owner,
+                            CrewMember.is_default_assistant == True).first())  # noqa: E712
+            return (crew[0] if crew else None) or APOLLO_NAME
+        except Exception:
+            return APOLLO_NAME
+
     @router.get("/state")
     async def state(request: Request, space: Optional[str] = None):
         owner = _owner(request)
@@ -200,7 +227,8 @@ def setup_apollo_routes() -> APIRouter:
         def read(db) -> Dict[str, Any]:
             cap = B.admin_cap()
             view = _view(db, owner, space)
-            out = {"name": APOLLO_NAME, "status": tasks.status(db, owner, space=view),
+            out = {"name": _their_name_for_it(db, owner),
+                   "status": tasks.status(db, owner, space=view),
                    "goal_token_cap": cap, "space": None,
                    "open_loops": [notebook.to_dict(n) for n in notebook.list_for(
                        db, owner, kind="open_loop", state="open", limit=20, space=view)]}
@@ -225,18 +253,56 @@ def setup_apollo_routes() -> APIRouter:
         d["lead_name"] = names[key]
         return d
 
+    def _shown(db, owner: str, task, names: Optional[Dict[str, str]] = None, *,
+               cap: Optional[int] = None, kept: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """A task as the board draws it: what `to_dict` writes, its lead's
+        name, its `progress` (the plan its lead wrote, the tokens its runs
+        spent, why no run is going) and, while it reads Working, `run`: where
+        its lead's run is (`runs.run_now`), so a goal with a card waiting or
+        no run behind it doesn't look like one that is being worked on."""
+        from src.apollo import progress, runs
+        d = _led(owner, tasks.to_dict(task, budget_cap=B.admin_cap() if cap is None else cap), names)
+        d["progress"] = (kept.get(task.id) if kept is not None else None) or (
+            progress.to_dict(None) if kept is not None else progress.of(db, task.id))
+        if task.state == "working" and task.hire_id:
+            now = runs.run_now(db, task)
+            d["run"] = {"status": now["status"], "words": now["words"]}
+            d["progress"] = _note_now(d["progress"], now["status"])
+        return d
+
+    def _note_now(shown: Dict[str, Any], status: str) -> Dict[str, Any]:
+        """A task's progress with its note only while the note still holds. The
+        note says why no run is going ("Waiting for your OK.", put off for
+        room) and is written a moment after a run lets go. Once the card is
+        answered the same run goes on, often for minutes, and the board kept
+        reading "Waiting for your OK." under a goal that was working."""
+        if status in ("going", "queued") and (shown or {}).get("note"):
+            return {**shown, "note": None}
+        return shown
+
     @router.get("/tasks")
     async def list_tasks(request: Request, state: Optional[str] = None, include_done: bool = True,
                          space: Optional[str] = None):
         owner = _owner(request)
 
         def read(db):
+            from src.apollo import fleet, progress
             cap = B.admin_cap()
             if state and state not in tasks.STATES:
                 raise ApolloRefused(f"A task is one of: {', '.join(tasks.STATES)}.")
             names: Dict[str, str] = {}
-            return {"tasks": [_led(owner, tasks.to_dict(t, budget_cap=cap), names) for t in tasks.list_for(
-                db, owner, state=state, include_done=include_done, space=_view(db, owner, space))]}
+            rows = tasks.list_for(db, owner, state=state, include_done=include_done,
+                                  space=_view(db, owner, space))
+            kept = progress.for_tasks(db, [t.id for t in rows])
+            # A goal's card counts its whole team's tokens, as its board does.
+            team_tokens = fleet.goal_tokens(db, owner, rows, kept)
+            out = []
+            for t in rows:
+                d = _shown(db, owner, t, names, cap=cap, kept=kept)
+                if t.id in team_tokens:
+                    d["team_tokens"] = team_tokens[t.id]
+                out.append(d)
+            return {"tasks": out}
         return await _call(read)
 
     @router.post("/tasks")
@@ -254,18 +320,28 @@ def setup_apollo_routes() -> APIRouter:
                 holder["run"], _why = runs.prepare(db, owner, t,
                                                    auth_manager=getattr(request.app.state, "auth_manager", None))
             return t
-        out = await _call(lambda db: _led(owner, tasks.to_dict(write(db), budget_cap=B.admin_cap())))
+        out = await _call(lambda db: _shown(db, owner, write(db)))
         if holder.get("run"):
             from src.apollo.tool import start_run
             if not await start_run(holder["run"]):
                 out = await _not_started(owner, out["id"])
+            elif isinstance(out, dict) and not out.get("parent_id"):
+                # Apollo's one line that it is on it (the outline's step 2). A
+                # goal made from the form only raised a toast, so the chat
+                # that every later line about the goal lands in never said it
+                # had started.
+                from src.apollo import chat
+                line = chat.on_it_line(out.get("title") or body.title, out.get("lead_name") or "A lead")
+                await asyncio.to_thread(
+                    chat.post_line, getattr(request.app.state, "session_manager", None), owner, line,
+                    {"source": "apollo", "apollo_task_id": out["id"], "kind": "on_it",
+                     "state": "working"})
         return out
 
     async def _not_started(owner: str, task_id: str) -> Dict[str, Any]:
         """A run that was asked for and didn't start leaves the goal asking, not Working."""
         from src.apollo import runs
-        out = await _call(lambda db: _led(owner, tasks.to_dict(runs.did_not_start(db, owner, task_id),
-                                                              budget_cap=B.admin_cap())))
+        out = await _call(lambda db: _shown(db, owner, runs.did_not_start(db, owner, task_id)))
         if isinstance(out, dict):
             out["started"] = False
         return out
@@ -273,15 +349,85 @@ def setup_apollo_routes() -> APIRouter:
     @router.get("/tasks/{task_id}")
     async def get_task(request: Request, task_id: str):
         owner = _owner(request)
-        return await _call(lambda db: _led(owner, tasks.to_dict(tasks.get(db, owner, task_id),
-                                                                budget_cap=B.admin_cap())))
+        return await _call(lambda db: _shown(db, owner, tasks.get(db, owner, task_id)))
+
+    @router.get("/tasks/{task_id}/run")
+    async def task_run(request: Request, task_id: str, whole: bool = False):
+        """Where this task's lead's run is right now, for the board's *On it
+        now*: going, in line, waiting on a card, put off for room, or over;
+        the model's last words and whether it is thinking; the last steps it
+        took; and the task's plan and tokens so far. `?whole=1` answers every
+        step with all its lines, for the goal suite's runner."""
+        owner = _owner(request)
+
+        def read(db):
+            from src.apollo import progress, runs
+            from src.event_bus import get_task_scheduler
+            task = tasks.get(db, owner, task_id)
+            out = runs.live(db, task, get_task_scheduler(), whole=bool(whole))
+            out["task_id"] = task.id
+            out["state"] = task.state
+            out["progress"] = _note_now(progress.of(db, task.id), out["status"])
+            return out
+        return await _call(read)
+
+    @router.post("/tasks/{task_id}/stop")
+    async def stop_task(request: Request, task_id: str):
+        """Stop a goal: its lead's run and every run under it, going, in line
+        or waiting on a card. The goal then asks whether to run it again."""
+        owner = _owner(request)
+        holder: Dict[str, Any] = {}
+
+        def write(db):
+            from src.apollo import runs
+            found = runs.stopped(db, owner, task_id)
+            holder["runs"] = found["runs"]
+            return _shown(db, owner, found["task"])
+        out = await _call(write)
+        if isinstance(out, dict):
+            from src.event_bus import get_task_scheduler
+            scheduler = get_task_scheduler()
+            stopped = 0
+            for run in holder.get("runs") or ():
+                try:
+                    if scheduler is not None and await scheduler.stop_task(run):
+                        stopped += 1
+                except Exception:
+                    pass
+            out["stopped_runs"] = stopped
+        return out
 
     @router.patch("/tasks/{task_id}")
     async def patch_task(request: Request, task_id: str, body: TaskPatch):
         owner = _owner(request)
         fields = body.model_dump(exclude_unset=True)
-        return await _call(lambda db: tasks.to_dict(tasks.update(db, owner, task_id, fields),
-                                                    budget_cap=B.admin_cap()))
+        if fields.get("state") != "done":
+            return await _call(lambda db: tasks.to_dict(tasks.update(db, owner, task_id, fields),
+                                                        budget_cap=B.admin_cap()))
+        # Mark done goes through the fleet (`runs.marked_done`): what is open
+        # under the task closes with it, its runs stop, and a teammate's task
+        # reports up so the goal above it is not left waiting on it.
+        holder: Dict[str, Any] = {}
+
+        def write(db):
+            from src.apollo import runs
+            found = runs.marked_done(db, owner, task_id, fields)
+            holder["stop"], holder["start"] = found["stop"], found["start"]
+            return tasks.to_dict(found["task"], budget_cap=B.admin_cap())
+        out = await _call(write)
+        if isinstance(out, dict):
+            from src.apollo.tool import start_run
+            from src.event_bus import get_task_scheduler
+            scheduler = get_task_scheduler()
+            for run in holder.get("stop") or ():
+                try:
+                    if scheduler is not None:
+                        await scheduler.stop_task(run)
+                except Exception:
+                    logger.warning("Could not stop run %s of a task marked done", run, exc_info=True)
+            for run in holder.get("start") or ():
+                await start_run(run)
+        return out
 
     async def _start(request: Request, owner: str, task_id: str, before=None):
         holder: Dict[str, Any] = {}
@@ -299,7 +445,7 @@ def setup_apollo_routes() -> APIRouter:
             if t.lead_agent and (moved is None or moved["run_this"]):
                 holder["run"], holder["why"] = runs.prepare(
                     db, owner, t, auth_manager=getattr(request.app.state, "auth_manager", None))
-            return _led(owner, tasks.to_dict(t, budget_cap=B.admin_cap()))
+            return _shown(db, owner, t)
         out = await _call(write)
         if isinstance(out, dict) and holder.get("next"):
             from src.apollo.tool import start_run
@@ -534,10 +680,21 @@ def setup_apollo_routes() -> APIRouter:
             return out
         return await _call(read)
 
+    def _theirs_alone(request: Request) -> None:
+        """A switch that holds Apollo back, and a yes to "just do it", are the
+        person's to give: not the assistant's own loopback (`app_api`, which
+        arrives as the owner) and not a token. Turning one off, or saying no,
+        narrows what Apollo does and stays open to all three."""
+        from src.auth_helpers import request_is_a_person
+        if not request_is_a_person(request):
+            raise HTTPException(403, ONLY_YOU_TURN_THAT_ON)
+
     @router.put("/voice")
     async def set_voice(request: Request, body: VoiceIn):
         owner = _owner(request)
         fields = body.model_dump(exclude_unset=True)
+        if fields.get("nudging"):
+            _theirs_alone(request)
         return await _call(lambda db: voice.set_voice(db, owner, **fields))
 
     @router.post("/voice/undo/{change_id}")
@@ -552,7 +709,19 @@ def setup_apollo_routes() -> APIRouter:
         just does it, with the record behind each."""
         owner = _owner(request)
         return await _call(lambda db: {"trust": trust.list_for(db, owner, space=_view(db, owner, space),
-                                                               state=state or None)})
+                                                               state=state or None),
+                                       "offering": trust.offering(db, owner),
+                                       "offer_after": trust.OFFER_AFTER})
+
+    @router.put("/trust")
+    async def set_trust(request: Request, body: TrustIn):
+        """The person's switch for "just do it": on (the default), Apollo offers
+        it after a run of clean yeses and uses what they granted; off, it asks
+        every time."""
+        owner = _owner(request)
+        if body.offering:
+            _theirs_alone(request)
+        return await _call(lambda db: trust.set_offering(db, owner, body.offering))
 
     @router.post("/trust/{trust_id}")
     async def answer_offer(request: Request, trust_id: str, body: OfferAnswer):
@@ -563,6 +732,7 @@ def setup_apollo_routes() -> APIRouter:
         if said not in ("yes", "no"):  # flag-spelling: the two answers an offer card sends, not a flag
             raise HTTPException(400, "The answer is yes or no.")
         if said == "yes":
+            _theirs_alone(request)
             from src.approval_mode import may_use_auto
             auth = getattr(request.app.state, "auth_manager", None)
             ok = await asyncio.to_thread(may_use_auto, owner, auth_manager=auth)
