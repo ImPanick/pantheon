@@ -17,12 +17,29 @@ does not move.
 ## The chain, end to end
 
 ```
-  session  ──►  this clone  ──►  git push  ──►  docker-publish.yml
-                                                      │
-                                      ghcr.io/impanick/pantheon:latest
-                                                      │
-                                     server: docker compose pull && up -d
+  session  ──►  this clone  ──►  git push origin main  ──►  docker-publish.yml
+                                                                  │
+                                                ghcr.io/impanick/pantheon:main
+                                                                  │
+                     (when it is a release)  git tag vX.Y.Z && git push origin vX.Y.Z
+                                                                  │
+                         docker-publish.yml: every image at :X.Y.Z and :latest,
+                                             and a GitHub Release with the notes
+                                                                  │
+               server: git fetch --tags && git checkout vX.Y.Z
+                       docker compose pull --ignore-pull-failures && docker compose up -d
 ```
+
+`B2360`. A push to `main` no longer moves `:latest`: only a version tag does,
+so an install changes when a release is cut and not whenever `main` moves. The
+tag must be `v` plus `APP_VERSION` from `src/constants.py`, with
+`docs/release-notes/<version>.md` written, and it must point at a commit on
+`main`; the workflow refuses anything else before it builds. A tag with a
+suffix (`v0.4.0-rc.1`) is a pre-release: its images are published under that
+name and nothing else moves. A server that should follow `main` between
+releases sets `PANTHEON_VERSION=main` in `.env`; the app image follows every
+push, and the workstation images, which only a release publishes, are built
+there.
 
 Two things about the last step are easy to get wrong:
 
@@ -32,7 +49,8 @@ Two things about the last step are easy to get wrong:
   `up -d` is how a server sits on a two-week-old build while every link above
   it is green.
 * The build has to be green *before* the pull. `docker-publish.yml` is what
-  pushes the tag; pulling before it finishes gets you the previous image.
+  pushes the images; pulling before it finishes gets you the previous image,
+  or, for a release, a pull that warns and a local build.
 
 ## Which of the two paths you are on
 

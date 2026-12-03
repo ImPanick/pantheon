@@ -1,26 +1,60 @@
 name: ci / docker publish
 
-# Build the Pantheon image and publish to GHCR.
-#   push to main -> :latest, :X.Y.Z            (curated release; main is fast-forwarded at releases)
-#   push to dev  -> :dev,    :X.Y.Z-dev.<sha>  (rolling dev + an immutable, traceable pin)
-# Multi-arch (linux/amd64 + linux/arm64): each arch builds on its own native
-# runner and pushes by digest, then a merge job stitches the digests into one
-# manifest list and applies the tags (faster + cleaner than QEMU emulation).
-# Registry: ghcr.io/<owner>/<repo>.
+# Build Pantheon's images and publish them to GHCR.
+#   tag vX.Y.Z      -> every image in .github/release-images.json as :X.Y.Z and
+#                      :latest (each with its variant suffix), then a GitHub
+#                      Release whose body is docs/release-notes/X.Y.Z.md
+#   tag vX.Y.Z-rc.1 -> the same images as :X.Y.Z-rc.1 only, and a pre-release;
+#                      :latest does not move
+#   push to main    -> the app image as :main and :main-<sha>
+#   push to dev     -> :dev, :X.Y.Z-dev.<sha>   (see `B433` below)
+#   pull request    -> every image built, nothing pushed (a proof build), when
+#                      the change touches how an image is built
+#
+# `B2360`. Until this row `main` published :latest and :X.Y.Z, and only the app
+# image was published at all, so an install was a clone of `main` and a local
+# build of every workstation image. A release tag is now the one thing that
+# moves :X.Y.Z and :latest, and the compose files name each image at the
+# checkout's own APP_VERSION, so a checkout of a release pulls exactly what that
+# release pushed (`.pantheon/check-release.py` holds the two to one list). The
+# `plan` job refuses a tag whose version is not APP_VERSION or that has no
+# release notes, and a full release whose commit is not on `main`; a pre-release
+# may be cut from any branch, which is how a build is tried before it is final.
+#
+# Multi-arch (linux/amd64 + linux/arm64 where the image runs on both): each
+# arch builds on its own native runner and pushes by digest, then a merge job
+# stitches the digests into one manifest list and applies the tags (faster +
+# cleaner than QEMU emulation). An amd64-only image is still a list, so an
+# arm64 host's pull fails and compose builds that service there instead.
+# Registry: ghcr.io/<owner>/<repo><repo_suffix>.
 
 # `B433`: the trigger said `[dev, main]` and there has never been a `dev`
 # branch, so the `:dev` half of the scheme above has never run once. The tag
-# rules below are left exactly as they are — they are the record of what the
+# rules in `plan` are left exactly as they are — they are the record of what the
 # scheme is, they cost nothing while unreachable, and restoring `dev` is then
 # this one line plus an entry in `.pantheon/check-ci-contract.py`'s branch
 # register, in that order.
 on:
   push:
     branches: [main]
+    # Path filters are not evaluated for tags: a release always builds.
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
     paths-ignore:
       - '**.md'
       - 'docs/**'
       - '.github/ISSUE_TEMPLATE/**'
+  pull_request:
+    paths:
+      - '.github/workflows/docker-publish.yml'
+      - '.github/release-images.json'
+      - '.pantheon/check-release.py'
+      - 'Dockerfile'
+      - 'workstation/Dockerfile'
+      - 'workstation/vm.Dockerfile'
+      - 'workstation/android-vm.Dockerfile'
+      - 'workstation/provision.sh'
 
 concurrency:
   group: docker-publish-${{ github.ref }}
@@ -31,94 +65,19 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  build:
-    name: build (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux/amd64
-            arch: amd64
-            runner: ubuntu-latest
-          - platform: linux/arm64
-            arch: arm64
-            runner: ubuntu-24.04-arm
-    steps:
-      - name: Lowercase the image name
-        # `B853`. GHCR refuses a reference whose repository part has a capital
-        # in it — `failed to parse ref "ghcr.io/ImPanick/pantheon": repository
-        # name must be lowercase` — and `github.repository` carries the owner's
-        # capitalisation exactly as they typed it. Actions expressions have no
-        # `lower()`, so the only place this can happen is a shell step writing
-        # to `$GITHUB_ENV`, which overrides the workflow-level `env:` for every
-        # step after it in this job.
-        #
-        # Derived rather than hardcoded: a fork of this fork has a different
-        # owner, and a literal here would send its images to ours.
-        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
-      - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push by digest
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
-        with:
-          context: .
-          platforms: ${{ matrix.platform }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
-          # `B453`: the commit a running instance reports beside its version.
-          build-args: |
-            PANTHEON_BUILD_COMMIT=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
-      - name: Export digest
-        run: |
-          mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
-      - name: Upload digest
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: digest-${{ matrix.arch }}
-          path: /tmp/digests/*
-          if-no-files-found: error
-          retention-days: 1
-
-  merge:
-    name: merge manifest + tag
+  plan:
+    name: plan (what to build, under which tags)
     runs-on: ubuntu-latest
-    needs: build
     permissions:
       contents: read
-      packages: write
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+      version: ${{ steps.mode.outputs.version }}
+      build: ${{ steps.matrix.outputs.build }}
+      merge: ${{ steps.matrix.outputs.merge }}
     steps:
-      - name: Lowercase the image name
-        # `B853`. GHCR refuses a reference whose repository part has a capital
-        # in it — `failed to parse ref "ghcr.io/ImPanick/pantheon": repository
-        # name must be lowercase` — and `github.repository` carries the owner's
-        # capitalisation exactly as they typed it. Actions expressions have no
-        # `lower()`, so the only place this can happen is a shell step writing
-        # to `$GITHUB_ENV`, which overrides the workflow-level `env:` for every
-        # step after it in this job.
-        #
-        # Derived rather than hardcoded: a fork of this fork has a different
-        # owner, and a literal here would send its images to ours.
-        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
@@ -129,11 +88,187 @@ jobs:
           [ -n "$v" ] || { echo "APP_VERSION not found"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Work out the mode
+        id: mode
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          version="$APP_VERSION"
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            pull_request:*)     mode=proof ;;
+            push:refs/tags/v*)  version="${GITHUB_REF_NAME#v}"
+                                case "$version" in *-*) mode=prerelease ;; *) mode=release ;; esac ;;
+            push:refs/heads/main) mode=main ;;
+            push:refs/heads/dev)  mode=dev ;;
+            *) echo "nothing to publish for $GITHUB_EVENT_NAME on $GITHUB_REF"; exit 1 ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "$mode $version"
+      - name: Check the tree (and the tag) against the release list
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+        run: |
+          if [ "$MODE" = release ] || [ "$MODE" = prerelease ]; then
+            python3 .pantheon/check-release.py --tag "$GITHUB_REF_NAME"
+          else
+            python3 .pantheon/check-release.py
+          fi
+      - name: A full release is a commit on main
+        if: steps.mode.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # `behind` or `identical`: the tagged commit is main's or an ancestor
+          # of it. Anything else is a release of code main has not taken.
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$status" in
+            behind|identical) echo "tagged commit is on main ($status)" ;;
+            *) echo "::error::$GITHUB_REF_NAME tags a commit that is not on main ($status). Merge to main first, or tag a pre-release (vX.Y.Z-rc.N)."; exit 1 ;;
+          esac
+      - name: Plan the build and the tags
+        id: matrix
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+          VERSION: ${{ steps.mode.outputs.version }}
+          SHORT: ${{ steps.ver.outputs.short }}
+        run: |
+          set -euo pipefail
+          every=false
+          case "$MODE" in main|dev) every=true ;; esac
+          # One build per image per arch; `main` and `dev` build the app alone.
+          build=$(jq -c --argjson every "$every" '
+            [ .images[] | select(($every | not) or .every_push) | . as $i | .platforms[] |
+              { key: $i.key, repo_suffix: $i.repo_suffix, context: $i.context,
+                file: $i.file, build_arg: $i.build_arg, arch: .,
+                platform: ("linux/" + .),
+                runner: (if . == "arm64" then "ubuntu-24.04-arm" else "ubuntu-latest" end),
+                cache: (if $i.key == "pantheon" then . else ($i.key + "-" + .) end) } ]
+          ' .github/release-images.json)
+          # One manifest list per image, and the tags it gets in this mode.
+          merge=$(jq -c --argjson every "$every" --arg mode "$MODE" \
+                        --arg v "$VERSION" --arg short "$SHORT" '
+            [ .images[] | select(($every | not) or .every_push) |
+              { key, repo_suffix,
+                tags: ( [ .tag_suffixes[] as $s |
+                  ( if   $mode == "release"    then [$v + $s, "latest" + $s]
+                    elif $mode == "prerelease" then [$v + $s]
+                    elif $mode == "main"       then ["main" + $s, "main-" + $short + $s]
+                    elif $mode == "dev"        then ["dev" + $s, $v + "-dev." + $short + $s]
+                    else [] end )[] | "type=raw,value=" + . ] | join("\n") ) } ]
+          ' .github/release-images.json)
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "merge=$merge" >> "$GITHUB_OUTPUT"
+          jq . <<< "$merge"
+
+  build:
+    name: build (${{ matrix.key }}, ${{ matrix.arch }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.build) }}
+    steps:
+      - name: Lowercase the image name
+        # `B853`. GHCR refuses a reference whose repository part has a capital
+        # in it — `failed to parse ref "ghcr.io/ImPanick/pantheon": repository
+        # name must be lowercase` — and `github.repository` carries the owner's
+        # capitalisation exactly as they typed it. Actions expressions have no
+        # `lower()`, so the only place this can happen is a shell step writing
+        # to `$GITHUB_ENV`, which overrides the workflow-level `env:` for every
+        # step after it in this job.
+        #
+        # Derived rather than hardcoded: a fork of this fork has a different
+        # owner, and a literal here would send its images to ours. `B2360`:
+        # the suffix names which image (`-workstation`, `-workstation-vm`, ...).
+        env:
+          REPO_SUFFIX: ${{ matrix.repo_suffix }}
+        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}${REPO_SUFFIX}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: ${{ matrix.platform }}
+          # A pull request builds the same image and pushes nothing.
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
+          # `B453`: the commit a running instance reports beside its version.
+          # `B2360`: plus the image's own argument (`WORKSTATION_OS=…`), if any.
+          build-args: |
+            PANTHEON_BUILD_COMMIT=${{ github.sha }}
+            ${{ matrix.build_arg }}
+          cache-from: type=gha,scope=${{ matrix.cache }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
+      - name: Export digest
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+      - name: Upload digest
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: digest-${{ matrix.key }}--${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: merge manifest + tag (${{ matrix.key }})
+    runs-on: ubuntu-latest
+    needs: [plan, build]
+    if: needs.plan.outputs.mode != 'proof'
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.merge) }}
+    steps:
+      - name: Lowercase the image name
+        # `B853`. GHCR refuses a reference whose repository part has a capital
+        # in it — `failed to parse ref "ghcr.io/ImPanick/pantheon": repository
+        # name must be lowercase` — and `github.repository` carries the owner's
+        # capitalisation exactly as they typed it. Actions expressions have no
+        # `lower()`, so the only place this can happen is a shell step writing
+        # to `$GITHUB_ENV`, which overrides the workflow-level `env:` for every
+        # step after it in this job.
+        #
+        # Derived rather than hardcoded: a fork of this fork has a different
+        # owner, and a literal here would send its images to ours.
+        env:
+          REPO_SUFFIX: ${{ matrix.repo_suffix }}
+        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}${REPO_SUFFIX}" >> "$GITHUB_ENV"
       - name: Download digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           path: /tmp/digests
-          pattern: digest-*
+          # The `--` before the arch keeps `workstation` from also collecting
+          # `workstation-debian`'s digests (`digest-workstation-debian--amd64`
+          # does not start with `digest-workstation--`).
+          pattern: digest-${{ matrix.key }}--*
           merge-multiple: true
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
@@ -148,11 +283,7 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-            type=raw,value=${{ steps.ver.outputs.version }},enable=${{ github.ref == 'refs/heads/main' }}
-            type=raw,value=dev,enable=${{ github.ref == 'refs/heads/dev' }}
-            type=raw,value=${{ steps.ver.outputs.version }}-dev.${{ steps.ver.outputs.short }},enable=${{ github.ref == 'refs/heads/dev' }}
+          tags: ${{ matrix.tags }}
       - name: Create manifest list + push tags
         working-directory: /tmp/digests
         run: |
@@ -163,11 +294,62 @@ jobs:
           docker buildx imagetools create $tags $digests
         env:
           REGISTRY: ${{ env.REGISTRY }}
-          IMAGE_NAME: ${{ env.IMAGE_NAME }}
       - name: Inspect
-        run: |
-          if [ "$GITHUB_REF" = "refs/heads/main" ]; then ref=latest; else ref=dev; fi
-          docker buildx imagetools inspect "${REGISTRY}/${IMAGE_NAME}:${ref}"
+        run: docker buildx imagetools inspect "$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
+
+  release:
+    name: GitHub Release
+    runs-on: ubuntu-latest
+    needs: [plan, merge]
+    if: needs.plan.outputs.mode == 'release' || needs.plan.outputs.mode == 'prerelease'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the release body
         env:
-          REGISTRY: ${{ env.REGISTRY }}
-          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          base="${VERSION%%-*}"
+          repo="${GITHUB_REPOSITORY,,}"
+          {
+            cat "docs/release-notes/${base}.md"
+            echo
+            echo "## Install or update to ${VERSION}"
+            echo
+            echo '```bash'
+            echo "git clone --branch ${GITHUB_REF_NAME} https://github.com/${GITHUB_REPOSITORY}.git && cd pantheon   # a new install"
+            echo "git fetch --tags && git checkout ${GITHUB_REF_NAME}   # or, in an existing checkout"
+            echo "docker compose pull --ignore-pull-failures && docker compose up -d"
+            echo '```'
+            case "$VERSION" in *-*)
+              echo
+              echo "A pre-release: put \`PANTHEON_VERSION=${VERSION}\` in \`.env\` so compose pulls it." ;;
+            esac
+            echo
+            echo "## Images"
+            echo
+            jq -r --arg r "ghcr.io/${repo}" --arg v "$VERSION" \
+              '.images[] | .repo_suffix as $s | .platforms as $p | .tag_suffixes[] |
+               "- `\($r)\($s):\($v)\(.)` (\($p | join(", ")))"' .github/release-images.json
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" | tail -20
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          flags=(--title "Pantheon ${VERSION}" --notes-file "$RUNNER_TEMP/notes.md")
+          if [ "$MODE" = prerelease ]; then flags+=(--prerelease --latest=false); else flags+=(--latest); fi
+          # A re-run of the same tag edits the release rather than failing on it.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" "${flags[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}"
+          fi
