@@ -395,3 +395,66 @@ def test_a_goals_row_sits_under_apollos_first_line_about_it_and_moves_with_the_g
     assert o["opened"] == "g1"
     assert o["left"] == [] and o["bubbles"] == 5, "leaving Apollo takes the rows away and leaves the chat's bubbles"
     assert o["goneRow"] == 0, "a line about a goal that is gone gets no row"
+
+
+
+def test_a_row_drawn_under_someone_on_the_newest_line_leaves_them_on_it(box):
+    """A row makes the thread longer, and the rows are drawn in the pass that
+    fills the deck, which is the pass the thread's box gets shorter in. Read
+    after it, someone who was on the newest line is a few rows short of it, so
+    switching to Apollo on a long conversation ended above its last reply
+    (real browser, 2026-12-03: 355px short at 1440x900, three goal rows and the
+    board's height). The rows ask where the person was before they change
+    anything, and put them back; someone reading further up is not moved, and a
+    poll that changes no row writes nothing.
+
+    Three rows, as in that report: 108px, which is more than the few lines that
+    still count as the end. Asked after two rows (72px) had gone in, the answer
+    was still "at the end", and a test of two passed with the question put too
+    late (review, 2026-12-03)."""
+    o = _run(box, _PREAMBLE, """
+        const all = [];
+        globalThis.ResizeObserver = class {
+          constructor(fn) { this.fn = fn; this.seen = []; all.push(this); }
+          observe(el) { this.seen.push(el); }
+          disconnect() {}
+        };
+        const h = P.hist;
+        // As a browser has it: each row adds its height to the thread.
+        Object.defineProperty(h, 'scrollHeight', { get: () => 859 + 36 * h.querySelectorAll('.apo-line-goal').length });
+        let heard = 0;
+        h.addEventListener('scroll', () => { heard += 1; });
+        h.clientHeight = 537; h.scrollTop = 322;                               // on the newest line: 859 - 322 - 537 = 0
+        bubble(P.hist, 'On it: “Goal g1”. Ops lead is leading.', 'g1');
+        bubble(P.hist, 'On it: “Goal g2”. Ops lead is leading.', 'g2');
+        bubble(P.hist, 'On it: “Goal g3”. Ops lead is leading.', 'g3');
+        server.tasks = [T('g1', 'working'), T('g2', 'working'), T('g3', 'working')];
+        D.mountDeck();
+        h.clientHeight = 290;                                                  // the deck fills in the same pass; nothing has told the observer yet
+        await settle();
+        const drawn = [rows().length, h.scrollTop, h.scrollHeight];
+        const ro = all.find((r) => r.seen.includes(h));
+        ro.fn();                                                               // now the observer hears of the shorter box
+        const afterBox = [h.scrollTop, heard];
+        // A poll that changes no row writes nothing, wherever the person is.
+        h.scrollTop = 600;
+        await D.refresh(); await settle();
+        const nothingMoved = h.scrollTop;
+        // Someone reading further up: a goal moves, its row is redrawn, and they stay.
+        h.scrollTop = 100;
+        server.tasks = [T('g1', 'done', { updated_at: '2026-11-25T09:05:00Z' }), T('g2', 'working'), T('g3', 'working')];
+        await D.refresh(); await settle();
+        const reading = h.scrollTop;
+        // Goals are removed while they are on the newest line: their rows go, and they are still on it.
+        h.scrollTop = h.scrollHeight - 290;
+        server.tasks = [T('g1', 'done', { updated_at: '2026-11-25T09:05:00Z' })];
+        await D.refresh(); await settle();
+        const removed = [rows().length, h.scrollTop, h.scrollHeight];
+        D.unmountDeck();
+        out({ drawn, afterBox, nothingMoved, reading, removed });
+    """)
+    assert o["drawn"] == [3, 967, 967], "three rows went in under someone on the newest line, and left them above it"
+    assert o["afterBox"] == [967, 0], "still on it once the box is known to be shorter, with nobody told to look"
+    assert o["nothingMoved"] == 600, "a poll that changed no row moved the thread"
+    assert o["reading"] == 100, "someone reading further up was pulled to the end by a row"
+    assert o["removed"] == [1, 895, 895]
