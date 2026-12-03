@@ -3253,8 +3253,20 @@ html.cockpit .apo-bar-btn:hover { background: var(--ck-tint, var(--ck-glass-soft
    2026-11-24). */
 html.cockpit .apo-deck { display: none; }
 html.cockpit.apollo-view #chat-container { container: apollo / inline-size; }
+/* The deck is as tall as what it holds, up to a share of the page (40% unless
+   the person dragged the handle under it: `apolloDeck.js: _mountSplit`), and
+   the conversation under it has the rest. It used to take every pixel left
+   over whatever it held (owner's test, 2026-12-02: "we have a chat mode but
+   then the goals box above takes up 90% of the real estate on screen").
+   When the column is too short for everything in it, the deck is what gives
+   way (its shrink factor dwarfs the others'): Earlier, the conversation's few
+   lines and the command line keep their room, as they did when the deck had
+   only what was left over. Never under 96px by its share alone, whatever was
+   saved: the least the handle sets in a tall window is less than that in a
+   short one, and cut the board through its own heading. */
 html.cockpit.apollo-view .apo-deck {
-  display: grid; gap: 12px; flex: 1 1 0; min-height: 0; padding: 4px 16px 8px; color: var(--ck-text, var(--fg));
+  --apo-deck-auto: 40%;
+  display: grid; gap: 12px; flex: 0 9999 auto; max-height: max(96px, var(--apo-deck-cap, var(--apo-deck-auto))); min-height: 0; padding: 4px 16px 8px; color: var(--ck-text, var(--fg));
   grid-template-columns: minmax(220px, 250px) minmax(0, 1fr) minmax(240px, 280px);
   grid-template-areas: "rail board needs" "status status status";
   grid-template-rows: minmax(0, 1fr) auto;
@@ -3270,7 +3282,18 @@ html.cockpit.apollo-view .apo-deck.rail-out {
     grid-template-areas: "rail needs" "rail board" "status status";
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
-  html.cockpit .apo-deck .apo-deck-needs { max-height: 168px; }
+  /* With the pane in the sidebar this band still has Needs you as a column
+     beside the board, in the board's row: the strip's rows and its 168px cap
+     are not for it (they cut an approval's buttons off inside a scroller). */
+  html.cockpit.apollo-view .apo-deck.rail-out { grid-template-rows: minmax(0, 1fr) auto; }
+  html.cockpit .apo-deck:not(.rail-out) .apo-deck-needs { max-height: 168px; }
+  /* A card waiting in that strip takes 168px of the deck before the board has
+     any: at 40% of a 900px page the plan had 65px under the goal's header.
+     While something waits there, the deck's own share is half the page. That
+     is less board than it had when the deck took everything (56% of this page,
+     which left the conversation the 198px the owner sent back), and more
+     conversation; the handle is there for whoever wants the other. */
+  html.cockpit.apollo-view .apo-deck:not(.rail-out):has(.apo-deck-needs .apo-need) { --apo-deck-auto: 50%; }
 }
 @container apollo (max-width: 899px) {
   html.cockpit.apollo-view .apo-deck.rail-out {
@@ -3279,6 +3302,7 @@ html.cockpit.apollo-view .apo-deck.rail-out {
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
   html.cockpit .apo-deck.rail-out .apo-deck-needs { max-height: 168px; }
+  html.cockpit.apollo-view .apo-deck.rail-out:has(.apo-deck-needs .apo-need) { --apo-deck-auto: 50%; }
 }
 /* Narrow (a phone, or the workspace wide open): one column, Needs you first. */
 @container apollo (max-width: 719px) {
@@ -3294,7 +3318,12 @@ html.cockpit.apollo-view .apo-deck.rail-out {
   /* The deck is the one thing that scrolls here, so what needs the person is
      shown whole: the strip's 168px cap (for the layouts where it sits over the
      board) cut the answer box and its Send off inside a second scroller. */
-  html.cockpit .apo-deck .apo-deck-needs, html.cockpit .apo-deck.rail-out .apo-deck-needs { max-height: none; overflow: visible; }
+  html.cockpit .apo-deck:not(.rail-out) .apo-deck-needs, html.cockpit .apo-deck.rail-out .apo-deck-needs { max-height: none; overflow: visible; }
+  /* And no strip to make room for: the one column scrolls in the deck's usual share. */
+  html.cockpit.apollo-view .apo-deck:not(.rail-out):has(.apo-deck-needs .apo-need), html.cockpit.apollo-view .apo-deck.rail-out:has(.apo-deck-needs .apo-need) { --apo-deck-auto: 40%; }
+  /* The deck scrolls here, so its last rows are content, not padding: the
+     handle sits under it, not over them. */
+  html.cockpit.apollo-view #chat-container > .apo-split { margin-top: 0; }
   /* Narrow, Apollo's bar is two rows: its name and the Chat / Apollo switch,
      then its space and its buttons. In one row a phone left it 180px for 350px
      of controls, so the space's name, New chat, Earlier, the pane and settings
@@ -3323,15 +3352,70 @@ html.cockpit.apollo-view .apo-deck.rail-out {
 }
 /* Nothing needs you: one quiet line, not an empty column's worth of panel. */
 html.cockpit .apo-deck-needs:has(.apo-deck-none) { align-self: start; }
+/* Beside Home's strip with the pane in the sidebar, the row is the strip: the
+   two panels end on one line (the idle strip is 12px the taller). While the
+   strip is a short band, that is: once one of its readouts lists a third goal
+   the board is a column, and the quiet line is not stretched down beside it.
+   And only where the strip is a row, which is 560px of board: the board is the
+   column less 362px (the deck's padding, the gap and Needs you's 280px
+   column), so 922px of column. Stated for the deck's own child, as the rule
+   that makes its panels as tall as what they hold is, so it holds over that
+   one. */
+@container apollo (min-width: 922px) {
+  html.cockpit .apo-deck.rail-out:has(.apo-strip):not(:has(.apo-strip .apo-row:nth-of-type(3))) > .apo-deck-needs:has(.apo-deck-none) { align-self: stretch; }
+}
 
-/* The deck takes only the room left once the command line has its own, so the
-   command line is never pushed off the foot of the page (owner's test,
-   2026-11-25: the composer clipped under the board). */
+/* The command line keeps its own room whatever the deck and the conversation
+   hold, so it is never pushed off the foot of the page (owner's test,
+   2026-11-25: the composer clipped under the board). The conversation takes
+   what the deck leaves. */
 html.cockpit.apollo-view .chat-container > .chat-input-bar { flex: none !important; }
 html.cockpit.apollo-view .chat-history {
-  flex: 0 1 auto !important; max-height: 22vh; min-height: 0; overflow-y: auto; padding-top: 8px;
+  flex: 1 1 0 !important; min-height: 0; overflow-y: auto; padding-top: 8px;
 }
-html.cockpit.apollo-view .chat-container.welcome-active .chat-history { max-height: 0; }
+/* A few lines of it at least, as the size it starts from and not as a wall:
+   with the deck gone and still no room (a short window, a long draft, a queued
+   message), it gives way too and the command line stays whole. */
+html.cockpit.apollo-view .chat-container:not(.welcome-active) .chat-history { flex: 1 1 min(120px, 20%) !important; }
+/* Nothing said yet: there is no conversation to keep room for, so the deck may
+   have the page, and the empty thread holds the command line at the foot. */
+html.cockpit.apollo-view .chat-container.welcome-active .apo-deck { max-height: none; }
+/* The handle between the deck and the conversation (`apolloDeck.js:
+   _mountSplit`): a grip, not a line, lit only while a pointer or the keyboard
+   is on it. Not on a phone, and not before there is a conversation to share
+   the page with. Its upper half lies over the deck's foot padding; none of it
+   lies over the conversation, which paints above it and took those rows. */
+html.cockpit .apo-split { display: none; }
+@media (min-width: 769px) {
+  html.cockpit.apollo-view .chat-container:not(.welcome-active) > .apo-split {
+    display: block; flex: none; position: relative; height: 12px; margin: -6px 16px 0; cursor: row-resize; touch-action: none;
+  }
+  html.cockpit .apo-split::after {
+    content: ""; position: absolute; top: 50%; left: 50%; width: 44px; height: 4px; transform: translate(-50%, -50%); border-radius: 4px;
+    background: var(--ck-edge); transition: background var(--ck-t) var(--ck-ease), width var(--ck-t-slow) var(--ck-spring);
+  }
+  html.cockpit .apo-split:hover::after, html.cockpit .apo-split:focus-visible::after, html.cockpit .apo-split.apo-splitting::after {
+    background: var(--ck-accent); width: 84px;
+  }
+  /* The deck shows all it holds: there is no taller to drag it to. (Spelled
+     as the rule that shows the handle is, so it holds over that one's cursor.) */
+  html.cockpit.apollo-view .chat-container:not(.welcome-active) > .apo-split.apo-split-full { cursor: n-resize; }
+  /* Nothing to resize (the deck is as short as the handle makes it and shows
+     all it holds): the grip is not offered. It keeps its box, so nothing under
+     it moves when it comes and goes. */
+  html.cockpit .apo-split.apo-split-idle { visibility: hidden; }
+}
+/* A phone keeps the split it had. Its deck also holds the control pane, so it
+   is never a strip, and there is no handle to drag: the deck has what the
+   conversation leaves, and the conversation up to 22vh, as before. */
+@media (max-width: 768px) {
+  html.cockpit.apollo-view .apo-deck { flex: 1 1 0; max-height: none; }
+  html.cockpit.apollo-view .chat-container:not(.welcome-active) .chat-history,
+  html.cockpit.apollo-view .chat-container.welcome-active .chat-history {
+    flex: 0 1 auto !important; max-height: 22vh; min-height: 0;
+  }
+  html.cockpit.apollo-view .chat-container.welcome-active .chat-history { max-height: 0; }
+}
 /* The command line sits at the foot of the deck, not lifted to the middle
    the way an empty chat's composer is. */
 html.cockpit.apollo-view .chat-container.welcome-active .chat-input-bar { margin-bottom: 12px !important; max-width: none; }
@@ -3340,7 +3424,7 @@ html.cockpit .apo-deck-rail, html.cockpit .apo-deck-board, html.cockpit .apo-dec
   border: 1px solid var(--ck-glass-soft); border-radius: 14px; background: var(--ck-glass-soft); padding: 10px;
 }
 html.cockpit .apo-deck-rail { grid-area: rail; }
-html.cockpit .apo-deck-board { grid-area: board; display: flex; flex-direction: column; gap: 0; padding: 0 18px 16px; }
+html.cockpit .apo-deck-board { grid-area: board; display: flex; flex-direction: column; gap: 0; padding: 0 18px 16px; container: apoboard / inline-size; }
 html.cockpit .apo-deck-needs { grid-area: needs; display: flex; flex-direction: column; gap: 8px; padding: 12px; }
 html.cockpit .apo-deck-needs > .apo-deck-sec-t { display: flex; align-items: center; gap: 6px; }
 html.cockpit .apo-deck-needs-list { display: flex; flex-direction: column; gap: 8px; }
@@ -3424,7 +3508,6 @@ html.cockpit .apo-board-h {
   position: sticky; top: 0; display: flex; flex-direction: column; gap: 4px;
   margin: 0 -18px; padding: 16px 18px 12px; background: var(--ck-glass-solid); border-bottom: 1px solid var(--ck-glass-soft);
 }
-html.cockpit .apo-deck-board > .apo-board-t { margin-top: 16px; }
 html.cockpit .apo-board-t { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 18px; font-weight: 600; line-height: 1.25; }
 html.cockpit .apo-board-meta { margin: 0; font-size: 12px; color: var(--ck-text-2); }
 html.cockpit .apo-board-h .apo-acts { margin-top: 6px; }
@@ -3447,6 +3530,49 @@ html.cockpit .apo-board-t { overflow-wrap: anywhere; }
 html.cockpit .apo-board-note { color: var(--ck-warn-text); }
 html.cockpit .apo-board-spend { font-variant-numeric: tabular-nums; }
 html.cockpit .apo-deck-sec-b { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* A panel is as tall as what it holds, and scrolls only when the deck's row is
+   shorter than that: an idle board is a strip, not a column of empty glass.
+   Only for the deck's own children (the control pane in the sidebar fills the
+   sidebar), and only where panels scroll (narrower, the deck does). */
+@container apollo (min-width: 720px) {
+  /* Not at a phone's width or a narrow tablet's, where the deck keeps the
+     split it had and its panels fill it. */
+  @media (min-width: 769px) {
+    html.cockpit .apo-deck > .apo-deck-rail, html.cockpit .apo-deck > .apo-deck-board, html.cockpit .apo-deck > .apo-deck-needs { align-self: start; max-height: 100%; }
+  }
+}
+/* Home is a strip of readouts (`apolloDeck.js: _drawHome`), and a goal's
+   sections sit in two columns (`_boardOf`), where the board has the width
+   for them: width is spent before height. Narrower (a phone, a slim deck),
+   both are one column in the order, and with the spacing, they always had. */
+html.cockpit .apo-strip { display: flex; flex-direction: column; padding-top: 16px; }
+html.cockpit .apo-strip-top { display: flex; flex-direction: column; min-width: 0; }
+html.cockpit .apo-strip > .apo-deck-sec:first-of-type { border-top: 0; }
+html.cockpit .apo-board-secs, html.cockpit .apo-board-col { display: flex; flex-direction: column; min-width: 0; }
+html.cockpit .apo-board-secs > .apo-board-col:first-child > .apo-deck-sec:first-child,
+html.cockpit .apo-board-secs > .apo-board-col:first-child > .apo-deck-sec[hidden]:first-child + .apo-deck-sec { border-top: 0; }
+@container apoboard (min-width: 560px) {
+  /* From 769px of window, where the deck and the conversation share the page
+     this way. Narrower, a board this wide is the page's one column, and it is
+     as it was. */
+  @media (min-width: 769px) {
+    html.cockpit .apo-strip {
+      display: grid; grid-template-columns: minmax(200px, 1.15fr) minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; align-items: start;
+      /* With a section's own 2px, its label starts where Needs you's does beside it. */
+      padding-top: 10px;
+    }
+    html.cockpit .apo-strip-top { gap: 2px; }
+    html.cockpit .apo-strip > .apo-deck-sec, html.cockpit .apo-strip > .apo-deck-sec:first-of-type { border-top: 0; padding: 2px 0 0; }
+    html.cockpit .apo-board-secs { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); column-gap: 28px; align-items: start; }
+    html.cockpit .apo-board-secs > .apo-board-col > .apo-deck-sec:first-child,
+    html.cockpit .apo-board-secs > .apo-board-col > .apo-deck-sec[hidden]:first-child + .apo-deck-sec { border-top: 0; }
+    /* The goal's buttons sit beside its name, not on a row of their own. */
+    html.cockpit .apo-board-h { flex-direction: row; flex-wrap: wrap; align-items: flex-start; column-gap: 12px; }
+    html.cockpit .apo-board-h > .apo-board-top { flex: 1 1 260px; }
+    html.cockpit .apo-board-h > .apo-acts { flex: 0 0 auto; margin-top: 0; }
+    html.cockpit .apo-board-h > .apo-board-spend { flex: 1 0 100%; order: 3; }
+  }
+}
 html.cockpit .apo-ticks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 html.cockpit .apo-tick {
   display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 10px; align-items: start;
@@ -3538,6 +3664,13 @@ html.cockpit .apo-bar-btn-text[aria-expanded="true"] { background: var(--ck-tint
 html.cockpit .apo-earlier {
   display: flex; flex-direction: column; gap: 2px; margin: 8px auto; width: min(640px, calc(100% - 32px));
   padding: 10px; border: 1px solid var(--ck-glass-soft); border-radius: 12px; background: var(--ck-glass-soft);
+}
+/* It shares the page with the conversation under it: a long list scrolls in
+   its own box, it does not take the conversation's room. From 769px, where the
+   deck and the conversation share the page this way; a phone is as it was. */
+@media (min-width: 769px) {
+  html.cockpit .apo-earlier { flex: 0 1 auto; min-height: 0; max-height: 34%; overflow-y: auto; scrollbar-width: thin; }
+  html.cockpit .apo-earlier > * { flex: none; }
 }
 html.cockpit .apo-earlier-t { font-weight: 600; padding: 2px 6px 6px; color: var(--ck-text, var(--fg)); }
 html.cockpit .apo-earlier-none { margin: 0; padding: 4px 6px; color: var(--ck-text-2, var(--fg)); }

@@ -267,3 +267,78 @@ export function chatRows(sessions, currentId, { limit = 6, incognito = () => fal
     more: Math.max(0, rows.length - limit),
   };
 }
+
+// ── the split between the deck and the conversation ─────────────────────────
+//
+// The deck is as tall as what it holds, up to a share of Apollo's column; the
+// conversation has the rest. The person may set that share by dragging the
+// handle between them. These work the share out; the DOM is `apolloDeck.js`.
+
+/** The share the deck may take when the person has set none: the stylesheet's
+ *  `--apo-deck-auto` where it can be read, and this where it cannot. */
+export const CAP_AUTO = 0.4;
+/** The least and the most the handle will set: the board's first lines stay
+ *  readable, and the conversation is never dragged out of the page. */
+export const CAP_MIN = 0.12;
+export const CAP_MAX = 0.72;
+const CAP_FLOOR_PX = 96;
+/** One press of an arrow key on the handle, in pixels. */
+export const CAP_STEP_PX = 24;
+
+/** `share` held to what the handle allows in a column `columnPx` tall, or
+ *  `null` when it is not a share at all (nothing saved, a damaged value):
+ *  `null` means automatic. */
+export function clampCap(share, columnPx = 0) {
+  const n = typeof share === 'number' ? share : parseFloat(share);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const floor = columnPx > 0 ? Math.min(CAP_MAX, Math.max(CAP_MIN, CAP_FLOOR_PX / columnPx)) : CAP_MIN;
+  return Math.round(Math.min(CAP_MAX, Math.max(floor, n)) * 1000) / 1000;
+}
+
+/** What was saved, as a share; `null` for nothing, or for anything that is not
+ *  one the handle could have set. */
+export function readCap(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= CAP_MIN && n <= CAP_MAX ? clampCap(n) : null;
+}
+
+/** The share a pointer at `pointerY` asks for: the deck starts at `deckTop`,
+ *  the column is `columnPx` tall, and `grab` is how far below the deck's foot
+ *  the handle was taken hold of. */
+export function capAt(pointerY, deckTop, columnPx, grab = 0) {
+  if (!(columnPx > 0)) return null;
+  const share = (pointerY - grab - deckTop) / columnPx;
+  return clampCap(share > 0 ? share : CAP_MIN, columnPx);
+}
+
+/** One press of an arrow key: `dir` -1 is a shorter deck, +1 a taller one,
+ *  `stepPx` at a time, from where the deck ends now (`fromPx` tall). */
+export function capStep(fromPx, dir, columnPx, stepPx = CAP_STEP_PX) {
+  if (!(columnPx > 0)) return null;
+  const share = (fromPx + (dir < 0 ? -stepPx : stepPx)) / columnPx;
+  return clampCap(share > 0 ? share : CAP_MIN, columnPx);
+}
+
+/** Whether the handle could change anything: a deck `shownPx` tall in a column
+ *  `columnPx` tall, `more` when it holds something back (a panel scrolls). It
+ *  can when there is more to show, or when the deck can be made a step shorter;
+ *  an idle deck, two lines tall and all on show, can be neither. */
+export function capUseful(shownPx, columnPx, more) {
+  if (!(columnPx > 0)) return true;
+  return !!more || shownPx - clampCap(CAP_MIN, columnPx) * columnPx >= CAP_STEP_PX;
+}
+
+/** A share as the CSS length the deck's `max-height` takes. */
+export function capCss(share) {
+  return `${(share * 100).toFixed(1)}%`;
+}
+
+/** What a screen reader hears for the handle: the share as a whole percent,
+ *  and "Automatic" when the person has set none (`auto` is then the share the
+ *  stylesheet gives the deck, 40% unless it says otherwise). */
+export function capWords(share, auto = CAP_AUTO) {
+  const none = share === null || share === undefined;
+  const now = Math.round((none ? (auto > 0 && auto <= 1 ? auto : CAP_AUTO) : share) * 100);
+  return { now, text: none ? 'Automatic' : `Board up to ${now}% of the page` };
+}
