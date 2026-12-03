@@ -390,7 +390,11 @@ Re-measured 2026-11-24, after the four waves of the owner's ruling that day (`D-
 
 **Direction as of 2026-11-24, after the four cleanup waves: the open count is falling.**
 
-Re-measured 2026-12-03, after the failed-command wave (`B2340`): **82 filed, 63 closed**, open **206 → 225**, rising. The window moved past the wave before 2026-11-11, so the 177 rows closed on CI evidence that day no longer sit inside it. Ten of the 19 are the Apollo wave's nine rows and this one, each built and claimed until the owner has tested it. The ship-line composition is 0 of the last 40 `B` rows (`B2162`–`B2340`).
+Re-measured 2026-12-03, after the wave that gave Apollo's page to the chat (`B2259`): **82 filed, 63 closed**, open **206 → 225**, rising. Nothing was reopened. The window moved on by one wave: it now starts at the headline of 2026-11-11 itself, so the 177 rows closed that day on CI evidence are the step into it and no longer inside it. Its last two waves are Apollo's, ten rows filed (`B2250`–`B2259`) and none closed: nine are built and claimed until the owner has tested them, and `B2258` is open. The ship-line composition is 0 of the last 40 `B` rows (`B2162`–`B2259`).
+
+**Direction as of 2026-12-03, after the Apollo page wave: the open count is rising.**
+
+Re-measured 2026-12-03, after the failed-command wave (`B2340`): **76 filed, 60 closed**, open **210 → 226**, rising by one more, the row this wave filed and built, claimed until the owner has tested it. The window moved on by one wave. The ship-line composition is 0 of the last 40 `B` rows (`B2163`–`B2340`).
 
 **Direction as of 2026-12-03, after the failed-command wave: the open count is rising.**
 
