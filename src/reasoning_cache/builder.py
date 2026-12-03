@@ -220,9 +220,10 @@ async def build(owner: str, scope: str, t: Transcript) -> Optional[str]:
 
 
 async def _build(owner: str, scope: str, t: Transcript) -> Optional[str]:
-    vector = await asyncio.to_thread(roles.embed, t.request)
-    if not vector:
+    embedded = await asyncio.to_thread(roles.embed, t.request)
+    if not embedded:
         return None
+    vector, embedder = embedded
     convo: List[Dict[str, str]] = [
         {"role": "system", "content": BUILDER_SYSTEM},
         {"role": "user", "content": transcript_message(t)},
@@ -249,7 +250,8 @@ async def _build(owner: str, scope: str, t: Transcript) -> Optional[str]:
                         request=t.request, answer=t.answer, embedding=vector,
                         parameters=parameters, code=code, root="solve",
                         tools=[s.tool for s in t.tools], source_tokens=t.source_tokens,
-                        builder_model=roles.model_name("builder", owner))
+                        builder_model=roles.model_name("builder", owner),
+                        embedder=embedder, target_model=roles.model_name("target", owner))
                 finally:
                     db.close()
             return await asyncio.to_thread(_keep)

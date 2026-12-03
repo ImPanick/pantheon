@@ -2195,6 +2195,13 @@ class ReasoningCacheEntry(TimestampMixin, Base):
     tokens_saved  = Column(Integer, nullable=False, default=0)
     source_tokens = Column(Integer, nullable=False, default=0)
     builder_model = Column(String, nullable=True)
+    #: The embedder `embedding` came from (`roles.embed`); a different one
+    #: re-embeds `request` before comparing, since vectors from two embedders
+    #: share no space.
+    embedder      = Column(String, nullable=True)
+    #: The target model the entry earned its agreements with; another one sends
+    #: a Live entry back to Shadow to earn them again.
+    target_model  = Column(String, nullable=True)
     retired_why   = Column(Text, nullable=True)
     last_used_at  = Column(DateTime, nullable=True)
 

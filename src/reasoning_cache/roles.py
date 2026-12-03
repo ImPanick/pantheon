@@ -20,6 +20,7 @@ or `live` (an entry that has earned it answers in the model's place).
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -101,7 +102,6 @@ def model_name(role: str, owner: Optional[str]) -> Optional[str]:
         return None
 
 
-
 def all_local(owner: Optional[str]) -> bool:
     """Whether every role's model is one nobody bills for. A run inside a
     space pinned to local models consults the cache only when this holds, so
@@ -113,32 +113,53 @@ def all_local(owner: Optional[str]) -> bool:
             return False
     return True
 
+
 _embedder_lock = threading.Lock()
 _embedder: Any = None
+_embedder_generation = -1
+
+#: A request's vector and the embedder it came from (`embedder_id`).
+Embedding = Tuple[List[float], str]
 
 
-def embed(text: str) -> Optional[List[float]]:
-    """The request's vector, from the embedding client Pantheon already runs,
-    or None when there is none (the cache then sits the turn out). Blocking:
-    call it off the event loop."""
-    global _embedder
+def embedder_id(client: Any, dimension: int) -> str:
+    """Which embedder made a vector: its kind, model and size. Two vectors are
+    comparable only when this is the same; the endpoint's address is left out,
+    so moving the same model to another host costs nothing."""
+    raw = f"{type(client).__name__}\n{getattr(client, 'model', '')}\n{int(dimension)}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _client() -> Any:
+    """The embedding client Pantheon runs now, asked for again whenever the
+    embedding endpoint is changed in Settings."""
+    global _embedder, _embedder_generation
+    from src import embeddings
     with _embedder_lock:
-        if _embedder is None:
+        if _embedder is None or _embedder_generation != embeddings.endpoint_generation:
+            _embedder_generation = embeddings.endpoint_generation
             try:
-                from src.embeddings import get_embedding_client
-                _embedder = get_embedding_client() or False
+                _embedder = embeddings.get_embedding_client() or False
             except Exception as exc:
                 logger.info("reasoning cache: no embedding client (%s)", exc)
                 _embedder = False
-        client = _embedder
+        return _embedder
+
+
+def embed(text: str) -> Optional[Embedding]:
+    """The request's vector and its embedder, or None when there is no
+    embedding client (the cache then sits the turn out). Blocking: call it off
+    the event loop."""
+    client = _client()
     if not client:
         return None
     try:
         vecs = client.encode([text[:4000]], normalize_embeddings=True)
-        return [float(x) for x in vecs[0]]
+        vector = [float(x) for x in vecs[0]]
     except Exception as exc:
         logger.info("reasoning cache: embedding failed (%s)", exc)
         return None
+    return (vector, embedder_id(client, len(vector))) if vector else None
 
 
 def same_params(expected: Dict[str, Any], got: Dict[str, Any], names: Sequence[str]) -> bool:

@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import math
 import uuid
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.database import ReasoningCacheEntry, utcnow_naive
 
@@ -67,7 +67,8 @@ def as_dict(row: ReasoningCacheEntry) -> Dict[str, Any]:
         "status": row.status, "agreements": row.agreements,
         "disagreements": row.disagreements, "served": row.served,
         "tokens_saved": row.tokens_saved, "source_tokens": row.source_tokens,
-        "builder_model": row.builder_model, "retired_why": row.retired_why,
+        "builder_model": row.builder_model, "embedder": row.embedder,
+        "target_model": row.target_model, "retired_why": row.retired_why,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
     }
@@ -76,14 +77,16 @@ def as_dict(row: ReasoningCacheEntry) -> Dict[str, Any]:
 def add_entry(db, owner: str, scope: str, *, applies_when: str, request: str,
               answer: str, embedding: Sequence[float], parameters: List[Dict[str, Any]],
               code: str, root: str, tools: Sequence[str], source_tokens: int = 0,
-              builder_model: Optional[str] = None) -> str:
+              builder_model: Optional[str] = None, embedder: Optional[str] = None,
+              target_model: Optional[str] = None) -> str:
     row = ReasoningCacheEntry(
         id=str(uuid.uuid4()), owner=owner, scope=scope,
         applies_when=applies_when[:2000], request=request[:20000], answer=answer[:20000],
         embedding=json.dumps([float(x) for x in embedding]),
         parameters=json.dumps(parameters), code=code, root=root,
         tools=json.dumps(sorted(set(tools))), status=SHADOW,
-        source_tokens=int(source_tokens or 0), builder_model=builder_model)
+        source_tokens=int(source_tokens or 0), builder_model=builder_model,
+        embedder=embedder, target_model=target_model)
     db.add(row)
     db.commit()
     return row.id
@@ -97,20 +100,54 @@ def _owned(db, owner: str, entry_id: str) -> Optional[ReasoningCacheEntry]:
 
 
 def best_match(db, owner: str, scope: str, vector: Sequence[float],
-               threshold: float) -> Optional[Tuple[Dict[str, Any], float]]:
+               threshold: float, *, embedder: Optional[str] = None,
+               reembed: Optional[Callable[[str], Optional[List[float]]]] = None,
+               ) -> Optional[Tuple[Dict[str, Any], float]]:
     """The closest entry of this person's in this scope at or above
-    `threshold`, with its score, or None. Retired entries are never matched."""
+    `threshold`, with its score, or None. Retired entries are never matched.
+
+    `embedder` names where `vector` came from. An entry embedded by another
+    one is re-embedded from its own request with `reembed` and kept that way,
+    so swapping the embedding model costs one embedding per entry, once; an
+    entry that cannot be re-embedded is skipped rather than compared across
+    two vector spaces."""
     rows = (db.query(ReasoningCacheEntry)
             .filter(ReasoningCacheEntry.owner == owner,
                     ReasoningCacheEntry.scope == scope,
                     ReasoningCacheEntry.status != RETIRED)
             .all())
     best: Optional[Tuple[ReasoningCacheEntry, float]] = None
+    moved = False
     for row in rows:
+        if embedder and row.embedder != embedder:
+            fresh = reembed(row.request) if reembed and row.request else None
+            if not fresh:
+                continue
+            row.embedding = json.dumps([float(x) for x in fresh])
+            row.embedder = embedder
+            moved = True
         score = cosine(vector, _vec(row.embedding))
         if score >= threshold and (best is None or score > best[1]):
             best = (row, score)
+    if moved:
+        db.commit()
     return (as_dict(best[0]), best[1]) if best else None
+
+
+def retarget(db, owner: str, entry_id: str, target_model: str) -> Optional[str]:
+    """The target model changed since this entry earned its agreements: a Live
+    entry goes back to Shadow and counts its agreements again from none, under
+    the new model. Returns the entry's status after it."""
+    row = _owned(db, owner, entry_id)
+    if row is None or row.status == RETIRED:
+        return None
+    if row.target_model != target_model:
+        row.target_model = target_model
+        row.agreements = 0
+        if row.status == LIVE:
+            row.status = SHADOW
+        db.commit()
+    return row.status
 
 
 def record_shadow(db, owner: str, entry_id: str, agreed: bool,

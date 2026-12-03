@@ -7,6 +7,10 @@ run or an Apollo goal run. What happens depends on the person's mode
 (`roles.mode_for`) and on the closest entry in the run's scope:
 
   * **off**, no request, or no embedding client: the stream goes by untouched.
+  * **a model swap**: an entry embedded by another embedding model is
+    re-embedded from its own request before it is compared, and an entry that
+    earned Live under another target model goes back to Shadow to earn it
+    again under this one (`store.best_match`, `store.retarget`).
   * **a live entry and the person chose Live**: the entry answers. The loop is
     closed without ever starting, the reply goes out as the loop's own text
     would, preceded by one `reasoning_cache` event that says it came from the
@@ -173,13 +177,31 @@ async def around(run: AsyncGenerator[str, None], *, owner: Optional[str], scope:
 
     match = None
     try:
-        vector = await asyncio.to_thread(roles.embed, request)
-        if vector:
+        embedded = await asyncio.to_thread(roles.embed, request)
+        if embedded:
+            vector, embedder = embedded
+
+            def reembed(text: str) -> Optional[List[float]]:
+                again = roles.embed(text)
+                return again[0] if again and again[1] == embedder else None
+
             match = await asyncio.to_thread(_db_call, store.best_match, owner, scope,
-                                            vector, roles.match_threshold())
+                                            vector, roles.match_threshold(),
+                                            embedder=embedder, reembed=reembed)
     except Exception as exc:
         logger.info("reasoning cache: lookup skipped (%s)", exc)
     entry = match[0] if match else None
+    if entry is not None:
+        try:
+            target = await asyncio.to_thread(roles.model_name, "target", owner)
+            if target and entry.get("target_model") != target:
+                status = await asyncio.to_thread(_db_call, store.retarget, owner,
+                                                 entry["id"], target)
+                entry = (dict(entry, status=status, target_model=target, agreements=0)
+                         if status else None)
+        except Exception as exc:
+            logger.info("reasoning cache: target check skipped (%s)", exc)
+            entry = None
 
     if entry and entry["status"] == store.LIVE and mode == "live":
         try:

@@ -12,6 +12,9 @@
 * A run inside a space pinned to local models sits the cache out while any
   of its models is a billed one.
 * The cache's tools are reads the entry was built with, and nothing else.
+* A model swap: an entry from another embedding model is re-embedded before
+  it is compared, never compared across two vector spaces, and an entry that
+  earned Live under another target model earns it again under this one.
 """
 import asyncio
 import json
@@ -79,11 +82,13 @@ def test_files_are_not_there_and_a_runaway_loop_is_stopped():
 
 # ── the store ───────────────────────────────────────────────────────────────
 
-def _add(db, owner="ada", scope="chat", vec=(1.0, 0.0), tools=()):
+def _add(db, owner="ada", scope="chat", vec=(1.0, 0.0), tools=(), embedder="e1",
+         target_model="small"):
     return store.add_entry(db, owner, scope, applies_when="adding two numbers",
                            request="what is 2 + 40", answer="42", embedding=list(vec),
                            parameters=[], code="def solve(p):\n    return {}\n",
-                           root="solve", tools=list(tools), source_tokens=500)
+                           root="solve", tools=list(tools), source_tokens=500,
+                           embedder=embedder, target_model=target_model)
 
 
 def test_scopes_keep_people_spaces_and_tasks_apart(apollo_db):
@@ -144,7 +149,10 @@ def cache(apollo_db, monkeypatch):
     """The cache on for ada, with vectors that put every request on one entry."""
     state = {"mode": "live", "built": [], "shadowed": []}
     monkeypatch.setattr(roles, "mode_for", lambda owner: state["mode"] if owner else "off")
-    monkeypatch.setattr(roles, "embed", lambda text: [1.0, 0.0])
+    monkeypatch.setattr(roles, "embed", lambda text: ([1.0, 0.0], "e1"))
+    monkeypatch.setattr(roles, "model_name",
+                        lambda role, owner: state["target"] if role == "target" else None)
+    state["target"] = "small"
     monkeypatch.setattr(roles, "match_threshold", lambda: 0.88)
 
     async def fake_build(owner, scope, t):
@@ -265,6 +273,46 @@ def test_a_local_only_space_sits_out_while_any_role_is_billed(cache, monkeypatch
     monkeypatch.setattr(roles, "resolve",
                         lambda role, owner: ("http://localhost:1234/v1", "qwen", {}))
     assert roles.all_local("ada") is True
+
+
+# ── model swaps ─────────────────────────────────────────────────────────────
+
+def test_a_new_embedder_re_embeds_entries_and_never_compares_across_spaces(apollo_db):
+    db = apollo_db()
+    entry = _add(db, vec=(0.0, 1.0), embedder="old")
+    # Without a way to re-embed, the old vector is skipped, not compared.
+    assert store.best_match(db, "ada", "chat", [0.0, 1.0], 0.5, embedder="new") is None
+    asked = []
+
+    def reembed(text):
+        asked.append(text)
+        return [1.0, 0.0]
+
+    got = store.best_match(db, "ada", "chat", [1.0, 0.0], 0.88, embedder="new",
+                           reembed=reembed)
+    assert got is not None and got[0]["id"] == entry and got[0]["embedder"] == "new"
+    assert asked == ["what is 2 + 40"]
+    store.best_match(db, "ada", "chat", [1.0, 0.0], 0.88, embedder="new", reembed=reembed)
+    assert asked == ["what is 2 + 40"]   # once per swap, not once per lookup
+
+
+def test_a_new_target_model_sends_a_live_entry_back_to_shadow(cache, monkeypatch):
+    db = cache["db"]()
+    entry = _add(db)
+    store.record_shadow(db, "ada", entry, True, 1)
+    cache["target"] = "another"
+
+    async def answer(*a, **kw):
+        raise AssertionError("an entry unproven under this target answered")
+
+    monkeypatch.setattr(invoke, "answer", answer)
+    run = _Run(MODEL_TURN)
+    out = _collect(gate.around(run(), owner="ada", scope="chat", messages=MESSAGES))
+    assert run.started and out == MODEL_TURN
+    assert cache["shadowed"] == [(entry, "It is 42, the sum of 2 and 40.")]
+    row = store.best_match(cache["db"](), "ada", "chat", [1.0, 0.0], 0.5)[0]
+    assert row["status"] == "shadow" and row["agreements"] == 0
+    assert row["target_model"] == "another"
 
 
 # ── the tools ───────────────────────────────────────────────────────────────
