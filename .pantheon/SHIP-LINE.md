@@ -394,6 +394,10 @@ Re-measured 2026-12-03, after the wave that gave Apollo's page to the chat (`B22
 
 **Direction as of 2026-12-03, after the Apollo page wave: the open count is rising.**
 
+Re-measured 2026-12-03, after the wave that lets a person reply to a highlighted part of a message (`B2260`–`B2262`): **78 filed, 60 closed**, open **210 → 228**, rising. Nothing was reopened. The window moved on by one wave. This wave filed three rows and closed none: all three are built and claimed until the owner has tested them. The ship-line composition is 0 of the last 40 `B` rows (`B2171`–`B2262`).
+
+**Direction as of 2026-12-03, after the reply-to-a-highlight wave: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus

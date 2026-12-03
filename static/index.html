@@ -1764,6 +1764,10 @@
       <!-- The box: the message, its attachments, and the four buttons that
            act on the message itself. -->
       <div class="chat-input-box">
+      <!-- `B2260`. The words the person highlighted in earlier messages and
+           chose to reply to: one chip each, with its ×. They ride the next
+           message as what it replies to. Drawn by `static/js/replyQuotes.js`. -->
+      <div id="reply-quotes" class="reply-quotes" aria-label="Quoted in your reply" hidden></div>
       <div class="chat-input-top">
         <div id="message-ghost" class="ghost-text-overlay" aria-hidden="true"></div>
         <textarea id="message" placeholder="Message Pantheon..." required autocomplete="off" aria-label="Message input" rows="1" autofocus></textarea>
