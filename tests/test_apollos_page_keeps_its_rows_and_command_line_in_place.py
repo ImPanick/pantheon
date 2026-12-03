@@ -23,6 +23,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tests.helpers.css_rules import css_rules
+from tests.helpers.source_text import blank
+
 ROOT = Path(__file__).resolve().parents[1]
 CSS = (ROOT / "static" / "cockpit.css").read_text(encoding="utf-8")
 VIEW = (ROOT / "static" / "js" / "apolloView.js").read_text(encoding="utf-8")
@@ -36,14 +39,22 @@ def _rule(selector: str) -> str:
     return m.group(1)
 
 
+RULES = css_rules(blank(ROOT / "static" / "cockpit.css"))
+
+
+def _inside(opener: str) -> list:
+    """`(selector, body)` for every rule inside an at-rule. A rule in an
+    at-rule nested in it keeps that one's prelude on its front, as
+    `@media (min-width: 769px) { html.cockpit .apo-strip`. The walk is the
+    suite's one (`tests/helpers/css_rules.py`), not a copy of it."""
+    rules = [(sel[len(opener):].strip(), body) for sel, body in RULES if sel.startswith(opener + " ")]
+    assert rules, f"no rules inside {opener}"
+    return rules
+
+
 def _block(opener: str) -> str:
-    """The body of an at-rule, to its matching brace."""
-    start = CSS.index(opener) + len(opener)
-    depth, i = 1, start
-    while depth:
-        depth += {"{": 1, "}": -1}.get(CSS[i], 0)
-        i += 1
-    return CSS[start:i - 1]
+    """The rules inside an at-rule as text, one `selector {body}` to a line."""
+    return "\n".join(sel + " {" + body + "}" for sel, body in _inside(opener))
 
 
 APOLLO = CSS[CSS.index("/* Apollo's deck (`static/js/apolloDeck.js`)"):]
@@ -131,8 +142,7 @@ def test_a_panel_is_as_tall_as_what_it_holds():
     # Only where the deck itself is as tall as what it holds: a window 720 to
     # 768px wide keeps the phone's split, where the deck fills what the
     # conversation leaves, and short panels left 300px of it blank.
-    wide = panels[panels.index("@media (min-width: 769px) {"):]
-    assert rule in wide and panels.count(rule) == 1
+    assert "@media (min-width: 769px) { " + rule in panels and panels.count(rule) == 1
     assert not re.search(r"html\.cockpit \.apo-deck-rail,[^{]*\{[^}]*align-self: start", CSS)
 
 
@@ -220,9 +230,10 @@ def test_home_is_a_strip_and_a_goals_sections_take_two_columns_where_there_is_wi
     # From 769px of window, with the rest of the new split: narrower, a board
     # this wide is the page's one column (a small tablet upright), and it is as
     # it was (review, 2026-12-03).
-    inner = roomy[roomy.index("@media (min-width: 769px) {"):]
-    assert roomy.count("@media") == 1 and "html.cockpit" not in roomy[:roomy.index("@media (min-width: 769px) {")]
-    assert "html.cockpit .apo-strip {" in inner and "html.cockpit .apo-board-secs {" in inner and "html.cockpit .apo-board-h {" in inner
+    media = "@media (min-width: 769px) { "
+    assert all(sel.startswith(media) for sel, _ in _inside("@container apoboard (min-width: 560px) {"))
+    for sel in ("html.cockpit .apo-strip {", "html.cockpit .apo-board-secs {", "html.cockpit .apo-board-h {"):
+        assert media + sel in roomy
     assert "grid-template-columns: minmax(200px, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);" in roomy
     assert ("html.cockpit .apo-board-secs { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);"
             in roomy)

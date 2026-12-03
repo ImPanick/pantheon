@@ -1046,7 +1046,7 @@ function _mountSplit(host, root, history) {
   bar.setAttribute('aria-label', "Resize Apollo's board");
   bar.setAttribute('aria-valuemin', String(Math.round(D.CAP_MIN * 100)));
   bar.setAttribute('aria-valuemax', String(Math.round(D.CAP_MAX * 100)));
-  bar.title = 'Drag to give the board or the conversation more room. Double-click to reset.';
+  bar.title = 'Drag to give the board or the chat more room. Double-click to reset.';
   bar.tabIndex = 0;
   let cap = null;
   const heightOf = (el) => (typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect().height : 0);
