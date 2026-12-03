@@ -2,6 +2,7 @@
 // static/js/codeRunner.js
 
 import * as uiModule from './ui.js';
+import { failureOf, failureExplanationHtml } from './agentThread.js';   // `B2340`
 
 /**
  * In-browser code runner for Python (Pyodide), JavaScript, and HTML
@@ -304,8 +305,15 @@ export async function runServer(code, panel, lang) {
     if (data.exit_code && data.exit_code !== 0) {
       var exitEl = document.createElement('div');
       exitEl.style.cssText = 'font-size:0.75rem;opacity:0.5;padding:2px 8px;';
-      exitEl.textContent = 'Exit code: ' + data.exit_code;
+      var why = failureOf(data);
+      exitEl.textContent = 'Exit code: ' + data.exit_code + (why ? ' · ' + why.meaning : '');
       panel.appendChild(exitEl);
+      // `B2340`. What the code means, the likely cause and what to try.
+      if (why) {
+        var whyEl = document.createElement('div');
+        whyEl.innerHTML = failureExplanationHtml(why);
+        if (whyEl.firstChild) panel.appendChild(whyEl.firstChild);
+      }
     }
   } catch (e) {
     showOutput(panel, 'Execution failed: ' + e.message, true);

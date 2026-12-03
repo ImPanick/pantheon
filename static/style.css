@@ -12397,6 +12397,46 @@ body.fullwidth-chat .chat-history {
   color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted));
 }
 
+/* `B2340`. Why it failed, under the exit line: the cause, the one line of
+   output it rests on, and what to try. Reads as a note on the card, not as a
+   second error: the stderr pane above is already the red part. */
+.agent-thread-exit-why {
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--color-error) 45%, transparent);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--color-error) 6%, transparent);
+  font-size: 0.85em;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--fg) 88%, transparent);
+}
+.agent-thread-exit-why-quiet {
+  border-left-color: color-mix(in oklab, var(--fg-muted) 60%, transparent);
+  background: color-mix(in oklab, var(--fg-muted) 6%, transparent);
+}
+.agent-thread-exit-why p { margin: 0; }
+.agent-thread-exit-why p + p,
+.agent-thread-exit-why pre + p { margin-top: 4px; }
+.agent-thread-exit-why code {
+  font-size: 0.95em;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--fg) 8%, transparent);
+}
+.agent-thread-exit-evidence {
+  margin: 4px 0 0;
+  padding: 3px 6px;
+  font-size: 0.92em;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--fg) 6%, transparent);
+}
+.agent-thread-exit-label {
+  font-weight: 600;
+  margin-right: 2px;
+}
+
 /* `P4-20`. Why a call was refused. Inside the card's fold, beside where the
    output of a call that ran would be — because that is the question a reader
    has about a card that says "blocked". */

@@ -1045,6 +1045,10 @@ def setup_shell_routes() -> APIRouter:
         result = await _exec_shell(
             cmd, timeout=req.timeout if req.timeout is not None else EXEC_TIMEOUT
         )
+        # `B2340`. A failed command says why: the `/sh` command and a code
+        # block's Run button draw it under the exit code.
+        from src.failure_explain import failure_fields
+        result.update(failure_fields(result, cmd))
         return result
 
     @router.post("/api/shell/stream")

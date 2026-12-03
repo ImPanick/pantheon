@@ -433,10 +433,49 @@ export function toolOutputPanesHtml(o) {
   }
   const code = Number(opts.exit_code);
   if (opts.exit_code != null && Number.isFinite(code) && code !== 0) {
+    const f = failureOf(opts);
     html += `<div class="agent-thread-exit-code">Exited ${esc(String(code))}`
-      + (code === 124 ? ' (timed out)' : '') + '</div>';
+      + (f ? ` · ${esc(f.meaning)}` : (code === 124 ? ' (timed out)' : '')) + '</div>';
+    if (f) html += failureExplanationHtml(f);
   }
   return html;
+}
+
+/**
+ * `B2340`. The `failure` a result carries, when it is one worth drawing.
+ *
+ * Worked out on the server (`src/failure_explain.py`), once, for the card, the
+ * reloaded card and the model alike; this only checks its shape, because a
+ * card drawn from a half-filled object would say less than "Exited 127" did.
+ */
+export function failureOf(o) {
+  const f = o && o.failure;
+  if (!f || typeof f !== 'object') return null;
+  if (typeof f.meaning !== 'string' || !f.meaning.trim()) return null;
+  if (typeof f.cause !== 'string' || typeof f.next !== 'string') return null;
+  return f;
+}
+
+/** Text with `code` spans, escaped first so the spans are the only markup. */
+function withCodeSpans(text) {
+  return esc(String(text || '')).replace(/`([^`\n]+)`/g, '<code>$1</code>');
+}
+
+/**
+ * `B2340`. Why a run failed, under its exit line: the likely cause, the line
+ * of output that shows it, and what to try next. "Exited 127" was the most
+ * precise thing the process said and the one a reader could not use.
+ */
+export function failureExplanationHtml(f) {
+  const ok = failureOf({ failure: f });
+  if (!ok) return '';
+  const quiet = ok.not_an_error ? ' agent-thread-exit-why-quiet' : '';
+  return `<div class="agent-thread-exit-why${quiet}" role="note">`
+    + `<p class="agent-thread-exit-cause">${withCodeSpans(ok.cause)}</p>`
+    + (typeof ok.evidence === 'string' && ok.evidence.trim()
+      ? `<pre class="agent-thread-exit-evidence">${esc(ok.evidence)}</pre>` : '')
+    + `<p class="agent-thread-exit-next"><span class="agent-thread-exit-label">Try</span> `
+    + `${withCodeSpans(ok.next)}</p></div>`;
 }
 
 /**
