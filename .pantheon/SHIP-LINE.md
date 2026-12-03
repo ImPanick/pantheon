@@ -390,6 +390,10 @@ Re-measured 2026-11-24, after the four waves of the owner's ruling that day (`D-
 
 **Direction as of 2026-11-24, after the four cleanup waves: the open count is falling.**
 
+Re-measured 2026-12-03, after the failed-command wave (`B2340`): **82 filed, 63 closed**, open **206 → 225**, rising. The window moved past the wave before 2026-11-11, so the 177 rows closed on CI evidence that day no longer sit inside it. Ten of the 19 are the Apollo wave's nine rows and this one, each built and claimed until the owner has tested it. The ship-line composition is 0 of the last 40 `B` rows (`B2162`–`B2340`).
+
+**Direction as of 2026-12-03, after the failed-command wave: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus

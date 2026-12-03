@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """`B2340`. Why a command failed, in words, from its exit code and its error stream.
 
 A failed run used to end on a red card and one line, ``Exited 127``. The

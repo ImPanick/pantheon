@@ -12411,8 +12411,8 @@ body.fullwidth-chat .chat-history {
   color: color-mix(in srgb, var(--fg) 88%, transparent);
 }
 .agent-thread-exit-why-quiet {
-  border-left-color: color-mix(in oklab, var(--fg-muted) 60%, transparent);
-  background: color-mix(in oklab, var(--fg-muted) 6%, transparent);
+  border-left-color: color-mix(in oklab, var(--fg) 30%, transparent);
+  background: color-mix(in oklab, var(--fg) 4%, transparent);
 }
 .agent-thread-exit-why p { margin: 0; }
 .agent-thread-exit-why p + p,
