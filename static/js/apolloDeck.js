@@ -17,8 +17,14 @@
 //   - Needs you (right): questions and approvals, answered in place.
 //   - Home (no goal open): what moved since the person last looked, what is
 //     running, what needs them, and what has been spent.
-//   - Apollo's line (bottom): the chat's composer and a short thread under the
-//     deck. What the person tells Apollo turns up on the board.
+//   - Apollo's line (bottom): the chat's composer and the conversation, under
+//     the deck. What the person tells Apollo turns up on the board.
+//
+// The deck is as tall as what it holds, up to a share of the page, and the
+// conversation has the rest (the owner's test, 2026-12-02: "we have a chat mode
+// but then the goals box above takes up 90% of the real estate on screen"). A
+// handle under the deck sets that share (`_mountSplit`), and the conversation
+// keeps its newest line while its box changes height (`_keepEnd`).
 //
 // The deck reads `/api/apollo/*` every few seconds while it is on the page and
 // redraws a region only when what it shows changed, so an answer being typed
@@ -44,6 +50,8 @@ import { renderText } from './apolloText.js';
 const DECK_ID = 'apollo-deck';
 const POLL_MS = 5000;
 const SEEN_KEY = 'pantheon.apollo.deckSeenAt';
+const CAP_KEY = 'pantheon.apollo.deckCap';
+const END_PX = 80;           // this close to its newest line, the conversation counts as "at the end"
 
 let _deck = null;            // { root, rail, board, needs, form }
 let _timer = null;
@@ -57,6 +65,8 @@ let _watch = null;           // what moves the control pane between the sidebar 
 let _parts = null;           // the open goal's board: one node per section, each redrawn on its own
 let _liveTimer = null;       // the open goal's run, read between the deck's polls while it works
 let _polls = 0;              // how many times the deck has read the server since it was mounted
+let _split = null;           // the handle between the deck and the conversation: { bar, off }
+let _end = null;             // what keeps the conversation at its newest line as its box changes height
 const LIVE_MS = 1500;
 const API_MS = 15000;
 
@@ -126,6 +136,17 @@ function _readSeen() {
 
 function _writeSeen(iso) {
   try { localStorage.setItem(SEEN_KEY, iso); } catch (_) { /* private window: home just shows nothing as moved */ }
+}
+
+function _readCap() {
+  try { return D.readCap(localStorage.getItem(CAP_KEY)); } catch (_) { return null; }
+}
+
+function _writeCap(share) {
+  try {
+    if (share === null) localStorage.removeItem(CAP_KEY);
+    else localStorage.setItem(CAP_KEY, String(share));
+  } catch (_) { /* private window: the split lasts for this visit only */ }
 }
 
 function _section(title, cls) {
@@ -500,8 +521,14 @@ function _drawHome(tasks, approvals) {
   _stopLive();
   const board = _deck.board;
   board.replaceChildren();
-  board.appendChild(_el('h3', 'apo-board-t', h.headline));
-  board.appendChild(_el('p', 'apo-board-meta', h.spent));
+  // Home is a strip of readouts: the headline and the spend, what is running,
+  // what moved. Side by side where the board has the width, so an idle Apollo
+  // is two lines tall and the conversation under it has the page.
+  const strip = _el('div', 'apo-strip');
+  const top = _el('div', 'apo-strip-top');
+  top.appendChild(_el('h3', 'apo-board-t', h.headline));
+  top.appendChild(_el('p', 'apo-board-meta', h.spent));
+  strip.appendChild(top);
   const running = _section('Running now');
   if (h.running.length) {
     for (const r of h.running) {
@@ -510,7 +537,7 @@ function _drawHome(tasks, approvals) {
       running.appendChild(b);
     }
   } else running.appendChild(_el('p', 'apo-deck-none', 'Nothing is running.'));
-  board.appendChild(running);
+  strip.appendChild(running);
   const moved = _section('Since you last looked');
   if (h.moved.length) {
     for (const r of h.moved) {
@@ -519,7 +546,8 @@ function _drawHome(tasks, approvals) {
       moved.appendChild(b);
     }
   } else moved.appendChild(_el('p', 'apo-deck-none', 'Nothing has moved.'));
-  board.appendChild(moved);
+  strip.appendChild(moved);
+  board.appendChild(strip);
 }
 
 async function _start(task) {
@@ -573,16 +601,26 @@ function _boardOf(task) {
   head.appendChild(spend);
   head.appendChild(acts);
   board.appendChild(head);
-  const part = (title, cls) => {
-    const sec = _section(title, cls);
+  // The sections sit in two columns where the board has the width (what is to
+  // be done on the left, who is doing it on the right), and in one, in the
+  // order they always had, where it has not. The board is then half as tall.
+  const secs = _el('div', 'apo-board-secs');
+  const what = _el('div', 'apo-board-col');
+  const who = _el('div', 'apo-board-col');
+  secs.appendChild(what);
+  secs.appendChild(who);
+  board.appendChild(secs);
+  const part = (title, col) => {
+    const sec = _section(title);
     const body = _el('div', 'apo-deck-sec-b');
     sec.appendChild(body);
-    board.appendChild(sec);
+    col.appendChild(sec);
     return { sec, title: sec.firstChild, body };
   };
   _parts = {
     id: task.id, head, top, spend, acts, sigs: {},
-    note: part('Next'), plan: part('Plan'), team: part('Team'), now: part('On it now'), log: part('Handoffs'),
+    note: part('Next', what), plan: part('Plan', what),
+    team: part('Team', who), now: part('On it now', who), log: part('Handoffs', who),
   };
   _parts.now.body.setAttribute('aria-live', 'off');
   if (!_chat || _chat.taskId !== String(task.id)) {
@@ -824,15 +862,21 @@ function _drawLineRows(tasks) {
   if (!history || typeof history.querySelectorAll !== 'function') return;
   const byId = new Map(tasks.map((t) => [String(t.id), t]));
   const seen = new Set();
+  // A row makes the thread longer, and the rows are drawn in the same pass
+  // that fills the deck. Someone on the newest line stays on it: where they
+  // were is read once, before the first row changes anything (`_keepEnd`).
+  let pin = null;
+  const changing = () => { if (pin === null) pin = !!_end?.atEnd(); };
   for (const msg of history.querySelectorAll('[data-apollo-task]')) {
     const id = String(msg.dataset.apolloTask || '');
     const task = byId.get(id);
     let row = msg.querySelector('.apo-line-goal');
-    if (!task || seen.has(id)) { if (row) row.remove(); continue; }
+    if (!task || seen.has(id)) { if (row) { changing(); row.remove(); } continue; }
     seen.add(id);
     const r = D.lineRow(task);
     const sig = JSON.stringify(r);
     if (row && row.dataset.sig === sig) continue;
+    changing();
     if (!row) {
       row = _el('button', 'apo-line-goal');
       row.type = 'button';
@@ -847,6 +891,7 @@ function _drawLineRows(tasks) {
     row.setAttribute('aria-label', `${r.label}. ${r.words}`);
     row.replaceChildren(_dot(r.dot), _el('span', 'apo-line-goal-t', r.words), _el('span', 'apo-line-goal-go', 'Open'));
   }
+  if (pin) history.scrollTop = history.scrollHeight;
 }
 
 function _clearLineRows() {
@@ -933,7 +978,21 @@ export async function openGoal(id) {
 /** In one column (a phone, or the workspace wide open) the board sits under
  *  Needs you and the goals, out of sight: a goal pressed in the rail, or Home,
  *  changed nothing the person could see. The deck scrolls to the board's head,
- *  and only when that head is outside it. */
+ *  and only when that head is outside it.
+ *
+ *  A card that waits above the board is not scrolled away to do it, where both
+ *  can show: the deck stops with the card's first line at its top and the
+ *  board's head under it. Scrolled to the board, a deck held to its share
+ *  showed Allow once and Deny with the command they are about above its edge.
+ *  The same when the board's head is already in view and the card above it is
+ *  cut by the deck's edge (Home pressed with the deck scrolled down a goal).
+ *
+ *  Only with the control pane in the sidebar's place, where the board comes
+ *  straight after Needs you. With the pane in the deck (always, on a phone) it
+ *  sits between the two: the board that was pressed for comes to the top as it
+ *  always did. A deck tall enough for the card, the pane and 72px would
+ *  otherwise leave that board a strip at its foot. */
+const HEAD_PX = 72;          // this much of the board under a waiting card counts as its head showing
 function _showBoard() {
   const deck = _deck && _deck.root;
   const board = _deck && _deck.board;
@@ -942,14 +1001,220 @@ function _showBoard() {
   const b = board.getBoundingClientRect();
   // Only where the deck itself scrolls, and the board starts below its top third.
   if (!(d.height > 0) || deck.scrollHeight <= deck.clientHeight + 1) return;
-  if (b.top >= d.top - 1 && b.top <= d.top + d.height / 3) return;
-  const top = Math.max(0, deck.scrollTop + (b.top - d.top) - 4);
+  let there = b.top >= d.top - 1 && b.top <= d.top + d.height / 3;
+  let top = Math.max(0, deck.scrollTop + (b.top - d.top) - 4);
+  const need = deck.classList.contains('rail-out') && _deck.needsList && typeof _deck.needsList.querySelector === 'function'
+    ? _deck.needsList.querySelector('.apo-need') : null;
+  if (need && typeof need.getBoundingClientRect === 'function') {
+    const n = need.getBoundingClientRect();
+    const keep = Math.max(0, deck.scrollTop + (n.top - d.top) - 4);
+    if (keep < top && (b.top - n.top) + HEAD_PX <= d.height) {
+      top = keep;
+      there = there && n.top >= d.top - 1;
+    }
+  }
+  if (there) return;
   // At once: the board was just asked for, so showing it is not a flourish, and
   // a scroll that names its own behaviour ignores reduced motion (`P1-15`).
   deck.scrollTop = top;
 }
 
 export function openGoalId() { return _goal; }
+
+// ── the deck's share of the page ───────────────────────────────────────────
+
+/** The handle between the deck and the conversation. The deck is as tall as
+ *  what it holds, up to a share of the column (`cockpit.css`:
+ *  `--apo-deck-auto`, 40%); dragging
+ *  the handle sets that share, the arrow keys move it a step, and a
+ *  double-click or Enter gives it back to automatic. The share is a CSS
+ *  variable on the deck itself, not a class on the page: `_watchPlace` listens
+ *  to the page's classes, and a write per pointer move would wake it per move.
+ *
+ *  The share is a ceiling, not a height: a deck with little to say stays short
+ *  whatever was dragged, so an idle Apollo never takes the conversation's room
+ *  back. Two things follow from that, and both are kept here. A deck that
+ *  shows all it holds cannot be dragged taller, so a pointer below its foot
+ *  leaves the share as it was (it used to lower a ceiling the person could not
+ *  see). And where the handle could change nothing at all (the deck is already
+ *  as short as the handle makes it, and shows all it holds) the grip is not
+ *  offered: a control that does nothing is not shown. */
+function _mountSplit(host, root, history) {
+  const bar = _el('div', 'apo-split');
+  bar.setAttribute('role', 'separator');
+  bar.setAttribute('aria-orientation', 'horizontal');
+  bar.setAttribute('aria-label', "Resize Apollo's board");
+  bar.setAttribute('aria-valuemin', String(Math.round(D.CAP_MIN * 100)));
+  bar.setAttribute('aria-valuemax', String(Math.round(D.CAP_MAX * 100)));
+  bar.title = 'Drag to give the board or the conversation more room. Double-click to reset.';
+  bar.tabIndex = 0;
+  let cap = null;
+  const heightOf = (el) => (typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect().height : 0);
+  // Whether the deck is holding something back: a panel that scrolls in its
+  // row, or (one column) the deck itself.
+  const clipped = (el) => el.scrollHeight > el.clientHeight + 1;
+  const more = () => clipped(root) || Array.from(root.children || []).some(clipped);
+  // The share the deck has when the person has set none: the stylesheet's own
+  // (40%, and more where a card waits in the strip over the board).
+  const auto = () => {
+    try {
+      const n = parseFloat(getComputedStyle(root).getPropertyValue('--apo-deck-auto')) / 100;
+      return n > 0 && n <= 1 ? n : D.CAP_AUTO;
+    } catch (_) { return D.CAP_AUTO; }
+  };
+  const say = () => {
+    const w = D.capWords(cap, auto());
+    bar.setAttribute('aria-valuenow', String(w.now));
+    bar.setAttribute('aria-valuetext', w.text);
+  };
+  const sync = () => {
+    const held = more();
+    bar.classList.toggle('apo-split-idle', !D.capUseful(heightOf(root), heightOf(host), held));
+    // All it holds is on show: the handle only goes up, and its pointer says so.
+    bar.classList.toggle('apo-split-full', !held);
+    if (cap === null) say();
+  };
+  const apply = (share) => {
+    cap = share;
+    if (share === null) root.style.removeProperty('--apo-deck-cap');
+    else root.style.setProperty('--apo-deck-cap', D.capCss(share));
+    say();
+  };
+  const reset = () => { apply(null); _writeCap(null); };
+  apply(_readCap());
+
+  // The drag in progress, if any: called with `true` it keeps what was dragged,
+  // with `false` it only lets go (the deck left the page mid-drag).
+  let endDrag = null;
+  bar.addEventListener('pointerdown', (e) => {
+    if (e.button || endDrag) return;
+    e.preventDefault();
+    const column = heightOf(host);
+    const deck = root.getBoundingClientRect();
+    const grab = e.clientY - deck.bottom;
+    // All the deck holds is on show: this is as tall as it gets.
+    const full = more() ? Infinity : deck.height;
+    const start = cap;
+    let moved = false;
+    bar.classList.add('apo-splitting');
+    try { bar.setPointerCapture(e.pointerId); } catch (_) { /* no capture here: the document's listeners below still follow the pointer */ }
+    // Only the pointer that took hold moves it or lets it go: a second finger,
+    // a palm or a pen on the page is somebody else's.
+    const mine = (ev) => ev.pointerId === undefined || ev.pointerId === e.pointerId;
+    const move = (ev) => {
+      if (!mine(ev)) return;
+      const at = D.capAt(ev.clientY, deck.top, column, grab);
+      if (at === null) return;
+      const next = at * column >= full - 1 ? start : at;
+      if (next === cap) return;
+      moved = true;
+      apply(next);
+    };
+    const end = (keep) => {
+      endDrag = null;
+      bar.classList.remove('apo-splitting');
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', up);
+      bar.removeEventListener('lostpointercapture', lost);
+      if (keep && moved) _writeCap(cap);
+    };
+    const up = (ev) => { if (mine(ev)) end(true); };
+    const lost = () => end(true);
+    endDrag = end;
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.addEventListener('pointercancel', up);
+    bar.addEventListener('lostpointercapture', lost);
+  });
+  bar.addEventListener('dblclick', reset);
+  // What the deck holds can outgrow its share without the deck changing size,
+  // which no observer reports: read it again as the pointer arrives.
+  bar.addEventListener('pointerenter', sync);
+  bar.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); reset(); return; }
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const column = heightOf(host);
+    const shown = heightOf(root);
+    let next;
+    if (e.key === 'ArrowUp') {
+      // From where the deck ends now, so the first press shows. Already as
+      // short as the handle makes it: nothing to do.
+      next = D.capStep(shown, -1, column);
+      if (next === null || next * column >= shown - 1) return;
+    } else {
+      // Taller only while the deck holds something back, and from the share
+      // it has: a deck that shows all it holds has no use for more room.
+      if (!more()) return;
+      next = D.capStep(Math.max(shown, (cap === null ? auto() : cap) * column), 1, column);
+      if (next === null || next === cap) return;
+    }
+    apply(next);
+    _writeCap(next);
+  });
+
+  // Directly under the deck: anything else that sits over the conversation
+  // (Earlier, `apolloConversations.js`) goes between this and the thread.
+  if (history && history.parentNode === host) host.insertBefore(bar, history);
+  else host.appendChild(bar);
+  // The deck's height follows what it holds and the column's follows the
+  // window, so whether the grip has anything to do is read again when either
+  // changes (and once now: an observer reports when it starts).
+  let ro = null;
+  if (typeof globalThis.ResizeObserver === 'function') {
+    ro = new globalThis.ResizeObserver(sync);
+    ro.observe(root);
+    ro.observe(host);
+  }
+  return {
+    bar,
+    off: () => {
+      // A drag the page was taken from under is not a decision: nothing is saved.
+      if (endDrag) endDrag(false);
+      if (ro) ro.disconnect();
+      bar.remove();
+      root.style.removeProperty('--apo-deck-cap');
+    },
+  };
+}
+
+/** Keep the conversation at its newest line while its box changes height.
+ *
+ *  The conversation has what the deck leaves, and the deck's height follows
+ *  what it holds: a card arriving, a goal opening or the handle being dragged
+ *  all resize the conversation's box. A box that gets shorter keeps its scroll
+ *  offset, so the newest lines would slide out under the command line with
+ *  nothing to say so. If the person was at the end, they stay at the end; if
+ *  they had scrolled up to read, nothing moves, and the page's own listeners
+ *  are told the box changed (its jump-to-latest button reads only on a scroll
+ *  or a new line, and would not have appeared).
+ *
+ *  "At the end" is read from where the thread was in the box it last had, not
+ *  kept from the last scroll: a new conversation, or one that fits its box,
+ *  fires no scroll, and a flag left over from the one before cut the newest
+ *  reply off. Call it before the deck goes on the page, while the box still
+ *  has the height the thread was drawn in.
+ *
+ *  The deck's own rows in the thread (`_drawLineRows`) are drawn in the pass
+ *  that fills the deck, so the thread gets longer in the same layout its box
+ *  gets shorter in. Read after that, someone who was on the newest line looks
+ *  a few rows short of it; `atEnd` is there for the rows to ask first. */
+function _keepEnd(history) {
+  if (!history || typeof globalThis.ResizeObserver !== 'function') return null;
+  let tall = history.clientHeight;
+  const atEnd = () => history.scrollHeight - history.scrollTop - tall < END_PX;
+  const ro = new globalThis.ResizeObserver(() => {
+    const now = history.clientHeight;
+    if (now === tall) return;
+    const pin = atEnd();
+    tall = now;
+    if (pin) history.scrollTop = history.scrollHeight;
+    else if (typeof history.dispatchEvent === 'function') history.dispatchEvent(new Event('scroll'));
+  });
+  ro.observe(history);
+  return { atEnd, off: () => ro.disconnect() };
+}
 
 function _loop() {
   clearTimeout(_timer);
@@ -1042,8 +1307,10 @@ export function mountDeck() {
   root.appendChild(board);
   root.appendChild(needs);
   root.appendChild(status);
+  _end = _keepEnd(history);
   if (history && history.parentNode === host) host.insertBefore(root, history);
   else host.appendChild(root);
+  _split = _mountSplit(host, root, history);
 
   _deck = { root, control, home, railList, chats, chatList, mail, inbox, mailCount, board, needsList, needsCount, status };
   _sigs = {};
@@ -1066,6 +1333,8 @@ export function unmountDeck() {
   if (_offSpace) { _offSpace(); _offSpace = null; }
   if (_watch) { _watch(); _watch = null; }
   _clearLineRows();
+  if (_end) { _end.off(); _end = null; }
+  if (_split) { _split.off(); _split = null; }
   _deck?.control.remove();
   document.documentElement?.classList.remove('apollo-docked');
   _deck?.root.remove();
