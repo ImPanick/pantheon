@@ -7,7 +7,7 @@ Tree audited: `dev` at `cbdd32a9`, on 2026-11-25. Every feature in the Apollo br
 - **Dead**: code that nothing reaches.
 - **Missing**: the brief asks for it and no code exists. The brief names three classes; this fourth keeps a feature that was never started apart from one that was half built.
 
-The **Now** column says what the branch `claude/project-thread-p0vv5e` has done about the row: **Fixed**, **Partly** (with what is still open), **Open**, or **Open: your call**. The audit was shown before any screen was changed. The screens were changed after it, and only where a row asked: the board, the pane's goal view, Apollo's lines in the thread, and the page at phone width. The approved theme, the layout language, the wide deck grid, the Chat/Apollo switch and per-goal leads are as they were, and `tests/test_apollos_page_keeps_its_rows_and_command_line_in_place.py` passes unchanged.
+The **Now** column says what the branch `claude/project-thread-p0vv5e` has done about the row: **Fixed**, **Partly** (with what is still open), **Open**, or **Open: your call**. The audit was shown before any screen was changed. The screens were changed after it, and only where a row asked: the board, the pane's goal view, Apollo's lines in the thread, and the page at phone width. The approved theme, the layout language, the wide deck grid, the Chat/Apollo switch and per-goal leads are as they were, and `tests/test_apollos_page_keeps_its_rows_and_command_line_in_place.py` pins them. That test was changed once, on purpose, on 2026-12-02: it pinned the split between the deck and the conversation, which the owner asked to change (below).
 
 ## Does a goal run end to end?
 
@@ -38,13 +38,13 @@ Put the Pantheon account's name in place of `YourUserName`. The two goals that w
 | The goal loop: from a stated goal to a report | 21 | 5 | 14 | 2 | 0 | 12 | 2 | 2 |
 | The fleet: delegate, ask, review, report, escalate | 26 | 9 | 15 | 2 | 0 | 8 | 3 | 6 |
 | Real hands: the workstation and the phone | 18 | 6 | 9 | 3 | 0 | 2 | 3 | 7 |
-| The surface: the Chat/Apollo switch, the chat and the deck | 26 | 10 | 14 | 1 | 1 | 5 | 4 | 7 |
+| The surface: the Chat/Apollo switch, the chat and the deck | 26 | 10 | 14 | 1 | 1 | 6 | 4 | 6 |
 | The control pane, the activity view and the task chat | 34 | 15 | 16 | 3 | 0 | 4 | 3 | 12 |
 | Spaces | 23 | 11 | 9 | 3 | 0 | 1 | 1 | 10 |
 | Memory, voice, trust and rhythm | 18 | 7 | 11 | 0 | 0 | 2 | 1 | 8 |
 | Model-agnostic: server rules, tool calls, caps | 27 | 6 | 18 | 3 | 0 | 7 | 9 | 5 |
 | Accounts and isolation | 15 | 10 | 5 | 0 | 0 | 1 | 1 | 3 |
-| **All** | **208** | **79** | **111** | **17** | **1** | **42** | **27** | **60** |
+| **All** | **208** | **79** | **111** | **17** | **1** | **43** | **27** | **59** |
 
 ## What this branch changed
 
@@ -96,7 +96,7 @@ Each line is pinned by a test in the files named at the end of this section.
 - The deck is one column that scrolls as one, each panel as tall as what is in it. Before, three panels shared the deck's height, each cut off inside its own scroller.
 - Pressing a goal brings its board into view. The pane is a full-screen sheet, and the space menu opens inside the page.
 
-Tests: the goal suite (`tests/test_apollos_goal_suite_runs_a_goal_end_to_end.py`, `..._asks_only_when_it_should.py`, `..._comes_back_to_you_honestly.py`), `tests/test_a_goals_board_reads_its_leads_plan_tokens_and_run.py`, `tests/test_apollo_tells_its_leads_what_you_said_and_stays_quiet_between_goals.py`, `tests/test_apollos_board_ticks_the_plan_follows_the_run_and_stops_js.py`, `tests/test_apollos_pane_names_the_lead_ticks_the_plan_and_stops_js.py`, `tests/test_apollos_lines_reach_the_thread_without_a_reload_js.py`, `tests/test_apollos_two_switches_turn_its_own_adapting_off.py`, `tests/test_every_apollo_control_answers_in_a_browser.py`, and nine files updated on purpose where this branch changed what they pinned. All 45 Apollo test files pass together (486 tests).
+Tests: the goal suite (`tests/test_apollos_goal_suite_runs_a_goal_end_to_end.py`, `..._asks_only_when_it_should.py`, `..._comes_back_to_you_honestly.py`), `tests/test_a_goals_board_reads_its_leads_plan_tokens_and_run.py`, `tests/test_apollo_tells_its_leads_what_you_said_and_stays_quiet_between_goals.py`, `tests/test_apollos_board_ticks_the_plan_follows_the_run_and_stops_js.py`, `tests/test_apollos_pane_names_the_lead_ticks_the_plan_and_stops_js.py`, `tests/test_apollos_lines_reach_the_thread_without_a_reload_js.py`, `tests/test_apollos_two_switches_turn_its_own_adapting_off.py`, `tests/test_every_apollo_control_answers_in_a_browser.py`, and nine files updated on purpose where this branch changed what they pinned. All 45 Apollo test files pass together (519 tests).
 
 ## What a review of the branch found
 
@@ -175,6 +175,57 @@ Each of these was live on the page, found by clicking it, and is fixed above.
 5. On a phone, pressing a goal changed nothing in view, because its board was below the fold.
 6. The chat's menu reached 4px into the Chat/Apollo switch on the desktop.
 
+## The deck and the conversation share the page (2026-12-02)
+
+The owner's test of the merged branch, 2026-12-02: *"we have a chat mode but then the goals box above takes up 90% of the real estate on screen. Can we re-ogranize this better? optimize the display of information/cards"*. Row 4.18 had found it and it was still open: the deck took every pixel the command line left, whatever it held, and the conversation was capped at 22% of the window. Measured at his window (2522 by 1308, the control pane in the sidebar, the workspace open beside the page), an idle deck was 821px over a 288px conversation.
+
+- **The deck is as tall as what it holds**, up to a share of the page, and the conversation has the rest. At that window an idle deck is one row, 94px over a 1009px conversation. A goal's board stops at 40% of the page and scrolls inside itself.
+- **A handle between them sets the share.** Drag it, or use the arrow keys; a double-click or Enter gives the split back. The share is a ceiling, not a height, so an idle deck stays short whatever was dragged. A deck that shows all it holds cannot be dragged taller, and a pointer below its foot leaves the share as it was. Its pointer says up only there. Where the handle could change nothing (an idle deck, two lines tall) its grip is not shown. The share is kept in the browser.
+- **A phone is as it was**, and so is any window 768px wide or less. Its deck also holds the control pane, so it is never a strip: it has what the conversation leaves, the conversation up to 22% of the window, and there is no handle. Measured against `dev` at 390 by 844 in twelve states, every box is the same size. The one thing that reaches it is the thread's own: someone on the newest line stays on it when the deck draws a goal's row under it. Giving the conversation more of a phone is a change of its own, not made here.
+- **The board spends width before height.** Home is a strip of three readouts side by side (the headline and spend, Running now, Since you last looked), and a goal's sections sit in two columns (what is to be done, who is doing it) with the goal's buttons beside its name. Where the board is under 560px wide, or the window under 769px, both are one column in the order they always had. No words changed.
+- **A panel is as tall as what it holds.** Needs you with one card is the card, not a column of glass. Beside Home's strip, with nothing needing the person, it is the strip's row: the two end on one line and their labels start on one line. That holds while the strip is a short band; once a readout lists a third goal the board is a column, and *Nothing needs you* stays one quiet line at its top.
+- **The conversation keeps its newest line** when its box changes height: a card arriving, a goal opening, the handle. Someone who has scrolled up to read is left where they are, and the page's jump-to-latest button is told to look, so it shows once the newest line is far below. The rows the deck draws in the thread under Apollo's lines do the same: they make the thread longer in the pass that fills the deck, and someone on the newest line stays on it. Before, switching to Apollo left a long thread at its top, with no jump button.
+- Between 900 and 1099px of deck, with the pane in the sidebar, Needs you is a column beside the board but took the 168px cap meant for the strip it is in narrower layouts: an approval's *Allow once* and *Deny* sat inside a scroller. Found while measuring this, and fixed.
+- *Earlier* scrolls in its own box under the handle, so a long list no longer takes the conversation's room (from 769px of window, with the rest).
+
+Before anything is said there is no conversation to share the page with: the deck may have it, no handle shows, and the command line stays at the foot.
+
+Three reviewers then read the change before it was offered: one measured the stylesheet at 224 window sizes and states against `dev`, one read the script, and one used the page in a browser at the owner's window, a laptop's and a phone's. A fourth, set to break the tests, was cut off by a usage limit; its job was done by hand instead: each of 41 parts of the change was taken out in a copy to see that a test noticed, and 15 of them in the real browser. Two were noticed by nothing, and have tests now. What the reviewers found, each fixed with a test that fails without the fix:
+
+- **In a window too short for everything, the deck is what gives way.** *Earlier* was squeezed to its heading when nothing had been said and a goal was open, and a long draft in a short window pushed the foot of the command line out of the page. The deck now shrinks first, and the conversation's few lines are a wish, not a wall.
+- **A card waiting where Needs you is a strip over the board** took 168px of a deck held to 40%, and left the board its header. The first answer was 56% for the deck there, which at 1440 by 900 is the page the owner sent back with a conversation 7px shorter. The deck's own share is half the page there while something waits: 245px of conversation where there were 198px, and 156px of plan under the goal's header where there were 65px.
+- **Home pressed with a card waiting, in one column**, scrolled the deck to the board and left *Allow once* and *Deny* in view with the command they are about above the deck's edge (1440 by 900 with the workspace open; the deck is 360px there, where it had 464px). Where the card and the board's head both fit, the deck stops at the card's first line. Where they do not, the board that was pressed for still wins.
+- **A window between 720 and 768px wide** had the new panels with the phone's split. Panels as tall as what they hold start at 769px, where the handle does.
+- **The handle has rows of its own.** Five of its twelve were under the conversation, and in one column its top half lay over the deck's last line.
+- **A drag follows the pointer that took hold.** A second finger, a lost capture, or leaving Apollo mid-drag no longer leaves the page listening or saves a share nobody chose.
+- **A share saved in a tall window keeps the 96px floor in a short one.**
+- **A conversation that fits its box is at its end.** Where the person is was kept from their last scroll, and a new conversation scrolls nothing: after reading the old one back to its first line, the new one's latest reply was cut off when a goal opened.
+
+The fixes above were then read once more as one patch: a reader of the diff and a tester in a browser, with a second reader set to refute each finding. Six held, all small, and each is fixed with a test that fails without the fix:
+
+- **The change still reached a narrow window in three places.** A goal pressed on a phone with a short card waiting, before anything is said, stopped at the card and left the board 440px down the deck (the deck has the page there, so the card and the board's head both "fit"). The card is now kept only with the control pane in the sidebar's place, where the board comes straight after Needs you; with the pane in the deck, which is always so on a phone, the board comes to the top as it always did. *Earlier*'s own box, and Home's strip and a goal's two columns on a board 560px wide in a window under 769px (a small tablet upright), now start at 769px with everything else.
+- ***Nothing needs you* was stretched to the height of any Home**, an empty column of glass beside a long list, and beside an idle strip whose readouts are stacked (900 to 921px of column). It is the strip's row only while the strip is a short band and a row.
+- **The half-page share was switched on by the wrong card.** The open goal's lead chat draws its own approval in the board with the same class as a card in Needs you; with nothing waiting in the strip, the conversation lost a tenth of the page. Only a card in Needs you counts.
+- **Home pressed from the foot of a goal's board, with a card waiting,** left the card half above the deck's edge: Home's head was already in view, so nothing moved. The deck goes to the card's first line there too.
+- **Three tests were easier to pass than they read.** The row test drew two rows (72px), under the 80px that still counts as the end, and passed with the question asked too late; it draws three. The 72px of board that counts as its head showing, and the 80px, were pinned by nothing; each now has a case either side.
+
+The reader's own check took 23 parts out, one at a time; six went unnoticed, five of them are noticed now, and the sixth (a reference not dropped when the deck is taken off the page) changes nothing a test can see.
+
+Tests: `tests/test_apollos_page_keeps_its_rows_and_command_line_in_place.py` (changed on purpose: it pinned `flex: 1 1 0` on the deck; the three columns, the pane in the sidebar's place and the switch are pinned as they were), `tests/test_apollos_deck_shows_the_plan_and_who_is_on_it_js.py`, `tests/test_apollos_lines_reach_the_thread_without_a_reload_js.py`, and real pixels in `tests/test_every_apollo_control_answers_in_a_browser.py` at eleven window sizes: 1920 by 1000, 1920 by 620, 1440 by 900, 1280 by 900, 1280 by 560, 1186 by 1000, 1090 by 900, 1024 by 400, 768 by 1024, 700 by 1024 and a phone's 390 by 844. Every new check was run against `dev`, or against the change as it stood before the fix it is for, and failed there.
+
+Found by the same reviewers and left as it is, each for the owner to call:
+
+- **Home with a card waiting, at the owner's window:** the band under the strip, beside the card, is empty (165px with one card, up to 412px with two). The card is shown whole; the conversation could have that band. Not done here: it means the conversation running beside the card, which is a layout of its own.
+- **Where Needs you is a strip over the board** its 168px cap cuts an approval's buttons off inside the strip's own scroller. The same on `dev`.
+- **A window 768px wide or less** (a phone, a small tablet upright, a narrow desktop window) has none of this: the split it had.
+- **The deck's height follows the board while a goal runs**, so the conversation's top edge moves by a few lines as steps arrive. Someone on the newest line stays on it.
+- **A new, empty Apollo conversation** is a short strip over an empty page down to the command line.
+- **Under the keyboard the handle has the page's one focus ring**, round its whole width, as the other resize handles have.
+- **At 1440 by 900 with the workspace open** (one column) an idle Home is 319px of deck over a 332px conversation: its three readouts are stacked there. It was 464px over 198px.
+- **A goal pressed with an approval waiting, at 1440 by 900 with the workspace open:** the card is whole and the goal's header is 111px of its 132px, so *Stop* is cut by the deck's edge until the deck is scrolled or the handle dragged. Showing the whole header would mean the card and the header no longer fit together at that size.
+- **A menu opened on a message in the thread** (the model's name, the speed line) closes when the deck changes height while its reader is further up the thread. The page closes such menus on a scroll, and the thread is told of one so its jump-to-latest button looks.
+- **Seen once and not reproduced:** in one of thirteen new goals made from the control pane on a heavily loaded machine, the thread was left 517px above its newest line with the jump button showing. Forcing the suspected order (Apollo's line drawn in the frame the board opens) ended on the newest line every time.
+
 ## What is left, in the order it blocks a goal
 
 1. **No run on a real local model yet** (row 8.13). The runner is written; the command is above. A real model can tick a plan step it did not do: the runner checks the recorded commands for its five goals, and nothing checks that for a goal of your own. The runner reads what the run's log keeps of each call, which is its first 400 characters: a command longer than that is judged by its start.
@@ -185,7 +236,7 @@ Each of these was live on the page, found by clicking it, and is fixed above.
 6. **No doing model per task.** Every lead and teammate runs on the model Apollo's chat is on, and nothing routes screen work to a model that can see (rows 1.20, 3.9, 8.7).
 7. **Watching.** No live thumbnail in the pane, no browser card, and no screen in the activity view (rows 3.11, 3.13, 3.15, 5.5, 5.6, 5.14).
 8. **"Just do it" cannot be earned from the New goal form.** An offer is earned per kind of work, and a goal from the form has no kind (rows 5.21, 7.6, 8.22).
-9. **The quality bar, what remains.** The thread over the wide deck is a strip two messages tall (row 4.18); the pane waits for all twelve of its reads before it draws and rebuilds an open select (row 5.33); the deck and the pane poll in a hidden tab (row 4.24); the workstation is listed under Computer and under Devices (row 5.34). And while a lead that has asked is still on its last words, the board offers Run again, which is refused in words, and no Stop.
+9. **The quality bar, what remains.** The pane waits for all twelve of its reads before it draws and rebuilds an open select (row 5.33); the deck and the pane poll in a hidden tab (row 4.24); the workstation is listed under Computer and under Devices (row 5.34). And while a lead that has asked is still on its last words, the board offers Run again, which is refused in words, and no Stop.
 10. **Spaces.** Memory extraction and Brain recall still cross a sealed space's edge, and a space has no files of its own (rows 6.8, 6.11).
 
 ## Calls that are the owner's
@@ -926,8 +977,8 @@ Notes from the trace of this area: Root cause of "nothing is done on the worksta
 | 4.14 | Deck board: handoffs | Wired | Wired |  | read |
 | 4.15 | Deck: Needs you column (questions and approvals answered in place) | Wired | Wired |  | read |
 | 4.16 | Moving between main chat, a goal, a task report and a task chat with back paths | Half-wired | Open |  | read |
-| 4.17 | Composer under the deck is not clipped | Wired | Wired |  | read |
-| 4.18 | How much of the chat thread stays visible with the deck mounted | Half-wired | Open |  | read |
+| 4.17 | Composer under the deck is not clipped | Wired | Wired |  | run |
+| 4.18 | How much of the chat thread stays visible with the deck mounted | Half-wired | Fixed |  | run |
 | 4.19 | New conversation | Half-wired | Open |  | read |
 | 4.20 | Earlier conversations | Half-wired | Open |  | read |
 | 4.21 | The model Apollo's chat starts with on a fresh account | Half-wired | Open | yes | read |
@@ -1090,6 +1141,7 @@ Notes from the trace of this area: Root cause of "nothing is done on the worksta
 - Engine: none (CSS): static/cockpit.css:3252-3257 (deck flex 1 1 0, min-height 0), :3294 (input bar flex none)
 - Back to the board: static/cockpit.css:3301
 - Note: Read from CSS only, not rendered. The deck takes the leftover room and scrolls inside its three panels, so the composer keeps its height.
+- Now: Still so after the split changed on 2026-12-02: the command line is `flex: none`, and the deck and the conversation are what give way. Measured in the browser test at 1440, 1920 and 1280 wide and at phone width.
 
 **4.18 How much of the chat thread stays visible with the deck mounted** (half-wired)
 
@@ -1099,7 +1151,7 @@ Notes from the trace of this area: Root cause of "nothing is done on the worksta
 - Back to the board: static/cockpit.css:495-496 (18px and 24px fade masks inside that box)
 - Gap: The Apollo timeline is a strip of at most 22vh (about 170-200 px, roughly two short messages) and nothing lets the person grow it or fold the deck (mountDeck builds no such control, static/js/apolloDeck.js:620-714). Long replies and briefs are read through that strip.
 - Fix the trace proposed: Add a fold control on the deck (class on #apollo-deck that sets flex 0 0 auto and hides board and needs) and let .chat-history take flex 1 while folded.
-- Now: Open.
+- Now: Fixed. The deck is as tall as what it holds, up to 40% of the page or the share the person drags the handle to, and the conversation has the rest: at 2522 by 1308 an idle deck went from 821px over a 288px conversation to 94px over 1009px. The conversation keeps its newest line as its box changes height. See *The deck and the conversation share the page*.
 
 **4.19 New conversation** (half-wired)
 
