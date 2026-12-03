@@ -442,7 +442,6 @@ services:
 
   workstation-rocky:
     profiles: ["rocky"]
-    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.2.0}-rocky
     build:
       context: ./workstation
       args:

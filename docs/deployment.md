@@ -55,17 +55,18 @@ Splitting the families into separate services is deliberate:
 | `ntfy` | Push for lock-screen approvals | `binwiederhier/ntfy:v2.38.2`, pinned | `ntfy-cache` volume | None added |
 | `workstation-net` | Owns the network namespace the container workstation runs in, and the only thing allowed to write its firewall rules | `ghcr.io/impanick/pantheon-workstation`, published by each release, or built from `workstation/` | pairing volume | `NET_ADMIN`, `CHOWN`; all else dropped |
 | `workstation` | Container backend for the desktop: one Ubuntu container, a Unix account and desktop per person. For hosts without KVM. | `ghcr.io/impanick/pantheon-workstation`, published by each release, or built from `workstation/` (always built with `WORKSTATION_PHONE=on`) | `workstation-homes`, Android SDK volume | No added capability, `NET_RAW` dropped, one device-cgroup rule for `/dev/kvm` |
-| `workstation-debian` / `-fedora` / `-rocky` | The same desktop on another distro, for people who pick it. Off unless its profile is on. | `ghcr.io/impanick/pantheon-workstation:<version>-debian` (`-fedora`, `-rocky`), published by each release, or built from `workstation/` | own homes and pairing volumes | as `workstation` |
+| `workstation-debian` / `-fedora` / `-rocky` | The same desktop on another distro, for people who pick it. Off unless its profile is on. | `ghcr.io/impanick/pantheon-workstation:<version>-debian` (`-fedora`), published by each release, or built from `workstation/`; Rocky is built where it runs and does not build yet (`B2362`) | own homes and pairing volumes | as `workstation` |
 | `workstation-vm` | VM backend for the desktop: a QEMU/KVM machine per person | `ghcr.io/impanick/pantheon-workstation-vm`, published by each release for amd64, or built from `workstation/vm.Dockerfile` | `workstation-vm` volume (each person's disk) | No added capability, no Docker socket, one device-cgroup rule for `/dev/kvm` (`c 10:232 rwm`) |
 | `android-vm` | Phones: an Android VM per person, beside the desktops, on the host's KVM | `ghcr.io/impanick/pantheon-android-vm`, published by each release for amd64, or built from `workstation/android-vm.Dockerfile` | `android-vm` volume (each person's phone, SDK and keys), `android-vm-pairing` | Starts with `NET_ADMIN` only to write its own kernel rules, then every process runs as uid 500 with no capability. No Docker socket, one device-cgroup rule for `/dev/kvm` (`c 10:232 rwm`) |
 
 None of the workstation services mounts the Docker socket, runs privileged or publishes a port.
 The pairing token each one shares with the app lives on a named volume the app reads read-only.
 
-A version tag publishes every image in this table except `chatterbox`, tagged with the release's
+A version tag publishes every image in this table except `chatterbox` and `workstation-rocky`, tagged with the release's
 version, and the compose files pull that version (`.github/release-images.json` is the list;
 `B2360`). Anything a release does not cover is built on the machine that runs it: Chatterbox, the
-two VM images on arm64, and a workstation with the phone tools on.
+two VM images on arm64, a workstation with the phone tools on, and the Rocky workstation, which
+does not build yet (`B2362`).
 
 ---
 

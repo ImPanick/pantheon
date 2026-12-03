@@ -164,7 +164,7 @@ fetch_checked() {
         cat "$bundle" "$ca" > /tmp/provision-ca.pem
         cacert=/tmp/provision-ca.pem
     fi
-    curl --fail --silent --show-error --location --retry 3 ${cacert:+--cacert "$cacert"} \
+    curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 ${cacert:+--cacert "$cacert"} \
         --output "$2" "$1"
     rm -f /tmp/provision-ca.pem
     if ! printf '%s  %s\n' "$3" "$2" | sha256sum -c - >/dev/null 2>&1; then
@@ -199,7 +199,7 @@ kasmvnc_deb() {
         cacert=/tmp/provision-ca.pem
     fi
     say "fetching KasmVNC $KASMVNC_VERSION ($arch)"
-    curl --fail --silent --show-error --location --retry 3 ${cacert:+--cacert "$cacert"} \
+    curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 ${cacert:+--cacert "$cacert"} \
         --output "$out" "$url"
     rm -f /tmp/provision-ca.pem
     if ! printf '%s  %s\n' "$sum" "$out" | sha256sum -c - >/dev/null 2>&1; then
@@ -464,7 +464,7 @@ phone_scrcpy() (
     trap 'rm -rf "$scrcpy_work"' 0
     trap 'exit 1' HUP INT TERM
     archive="scrcpy-linux-x86_64-v$SCRCPY_VERSION.tar.gz"
-    curl --fail --silent --show-error --location --retry 3 ${cacert:+--cacert "$cacert"} \
+    curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 ${cacert:+--cacert "$cacert"} \
         --output "$scrcpy_work/$archive" \
         "https://github.com/Genymobile/scrcpy/releases/download/v$SCRCPY_VERSION/$archive"
     if ! printf '%s  %s\n' "$SCRCPY_SHA256" "$scrcpy_work/$archive" | sha256sum -c -; then
@@ -526,9 +526,9 @@ phone() {
         zip=commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_BUILD}_latest.zip
         say "step: tools"
         say "fetching the Android SDK command-line tools ($ANDROID_CMDLINE_TOOLS_BUILD)"
-        curl --fail --silent --show-error --location --retry 3 ${cacert:+--cacert "$cacert"} \
+        curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 ${cacert:+--cacert "$cacert"} \
             --output "/tmp/$zip" "$ANDROID_REPO/$zip"
-        curl --fail --silent --show-error --location --retry 3 ${cacert:+--cacert "$cacert"} \
+        curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 ${cacert:+--cacert "$cacert"} \
             --output /tmp/android-repository.xml "$ANDROID_REPO/repository2-3.xml"
         want=$(python3 -I - "$zip" /tmp/android-repository.xml <<'PY'
 import sys, xml.etree.ElementTree as ET

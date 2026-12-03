@@ -58,17 +58,6 @@
       "services": {"workstation-fedora": "-fedora"}
     },
     {
-      "key": "workstation-rocky",
-      "repo_suffix": "-workstation",
-      "context": "workstation",
-      "file": "workstation/Dockerfile",
-      "build_arg": "WORKSTATION_OS=rocky",
-      "platforms": ["amd64", "arm64"],
-      "every_push": false,
-      "tag_suffixes": ["-rocky"],
-      "services": {"workstation-rocky": "-rocky"}
-    },
-    {
       "key": "workstation-vm",
       "repo_suffix": "-workstation-vm",
       "context": "workstation",
@@ -92,6 +81,7 @@
     }
   ],
   "local_only": {
-    "chatterbox": "the NVIDIA voice: its build fetches several gigabytes of weights from Hugging Face, so it is built on the GPU host that runs it (docs/setup.md)"
+    "chatterbox": "the NVIDIA voice: its build fetches several gigabytes of weights from Hugging Face, so it is built on the GPU host that runs it (docs/setup.md)",
+    "workstation-rocky": "does not build yet: Rocky 9's repositories, EPEL and CRB included, have no scrot, which the workstation's screen capture runs (B2362); it joins the list above once it builds"
   }
 }
