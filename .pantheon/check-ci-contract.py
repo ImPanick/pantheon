@@ -333,7 +333,8 @@ def rule_required_checks_exist() -> tuple[list[str], dict[str, str]]:
 def repo_slug() -> str | None:
     """`owner/repo`, from the clone command a stranger is told to run. Derived
     rather than declared: a slug typed twice is a slug that will disagree."""
-    m = re.search(r"git clone https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?\s",
+    # `B2360`: the clone names a release tag, `git clone --branch vX.Y.Z <url>`.
+    m = re.search(r"git clone (?:--branch \S+ )?https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?\s",
                   README.read_text(encoding="utf-8"))
     return f"{m.group(1)}/{m.group(2)}" if m else None
 

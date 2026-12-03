@@ -12,7 +12,10 @@
 # host's numeric render group id when needed. See docker/gpu.amd.yml for details.
 services:
   pantheon:
-    image: ghcr.io/impanick/pantheon:latest
+    # `B2360`. The release this checkout is, pulled rather than built:
+    # `PANTHEON_VERSION` in `.env` overrides it, and `docker compose up -d
+    # --build` still builds this checkout's own code under the same name.
+    image: ghcr.io/impanick/pantheon:${PANTHEON_VERSION:-0.2.0}
     pull_policy: always
     build: .
     ports:
@@ -317,6 +320,7 @@ services:
   # after restarting this (`docker compose up -d`): a new namespace leaves the
   # old one with loopback only, which fails closed.
   workstation-net:
+    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.2.0}
     build:
       context: ./workstation
     entrypoint: ["/usr/bin/tini", "--", "python3", "-m", "workstation.gate"]
@@ -344,6 +348,7 @@ services:
   # away; no Pantheon volume but the pairing one and the projects folder
   # (`B1417`: one folder per person in it, never `./data` itself).
   workstation:
+    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.2.0}-phone-${WORKSTATION_PHONE:-off}
     build:
       context: ./workstation
       # `B1751`. The phone (a real Android device per person) is built in only
@@ -400,6 +405,7 @@ services:
   # pairing volume of its own, and no CAP_NET_RAW, like Ubuntu's.
   workstation-debian:
     profiles: ["debian"]
+    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.2.0}-debian
     build:
       context: ./workstation
       args:
@@ -427,6 +433,7 @@ services:
 
   workstation-fedora:
     profiles: ["fedora"]
+    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.2.0}-fedora
     build:
       context: ./workstation
       args:
@@ -454,6 +461,7 @@ services:
 
   workstation-rocky:
     profiles: ["rocky"]
+    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.2.0}-rocky
     build:
       context: ./workstation
       args:
@@ -504,6 +512,7 @@ services:
   # The browser does NOT need it: Pantheon has one of its own, and uses it
   # whenever the workstation cannot answer yet.
   workstation-vm:
+    image: ghcr.io/impanick/pantheon-workstation-vm:${PANTHEON_VERSION:-0.2.0}
     build:
       context: ./workstation
       dockerfile: vm.Dockerfile
@@ -562,6 +571,7 @@ services:
   # rule for /dev/kvm, and NET_ADMIN only to write the service's kernel rules
   # at start; then every process runs as uid 500 with no capability at all.
   android-vm:
+    image: ghcr.io/impanick/pantheon-android-vm:${PANTHEON_VERSION:-0.2.0}
     build:
       context: ./workstation
       dockerfile: android-vm.Dockerfile
