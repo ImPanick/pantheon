@@ -2168,7 +2168,7 @@ body.bg-pattern-ascii {
       color: color-mix(in oklab, var(--fg) 62%, var(--fg-muted));
       border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); border-radius: 4px;
     }
-    .session-tag-chip.is-pinned { border-color: color-mix(in srgb, var(--accent, var(--red)) 45%, transparent); }
+    .session-tag-chip.is-pinned { border-color: color-mix(in srgb, var(--ctl-accent) 45%, transparent); }
     .session-tag-more { flex: 0 0 auto; }
     .session-tag-filter { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 6px; }
     .session-tag-filter-btn {
@@ -2177,7 +2177,7 @@ body.bg-pattern-ascii {
       border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); border-radius: 4px;
     }
     .session-tag-filter-btn:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 5%, transparent); }
-    .session-tag-filter-btn.is-on { color: var(--fg); border-color: var(--accent, var(--red)); background: color-mix(in srgb, var(--accent, var(--red)) 12%, transparent); }
+    .session-tag-filter-btn.is-on { color: var(--fg); border-color: var(--ctl-accent); background: color-mix(in srgb, var(--ctl-accent) 12%, transparent); }
     .session-tag-filter-clear { border-style: dashed; }
     .session-tag-row { display: flex; align-items: center; gap: 2px; }
     .session-tag-row .session-tag-name { flex: 1; }
