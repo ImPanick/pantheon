@@ -1124,6 +1124,38 @@ def _audit_retention_for(labels: List[str]) -> int:
         return 2190
 
 
+def _label_audit_value(value: Any, depth: int = 0) -> Any:
+    """A detail value the label audit may keep: numbers, flags, short strings,
+    and small lists or maps of those. Anything else is dropped as `None`."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value[:200]
+    if depth < 2 and isinstance(value, (list, tuple, set)):
+        return [_label_audit_value(v, depth + 1) for v in list(value)[:50]]
+    if depth < 2 and isinstance(value, dict):
+        return {str(k)[:80]: _label_audit_value(v, depth + 1)
+                for k, v in list(value.items())[:50]
+                if not _label_audit_key_dropped(str(k))}
+    return None
+
+
+def _label_audit_key_dropped(key: str) -> bool:
+    low = key.lower()
+    return any(w in low for w in _SECRETISH) or any(w in low for w in _TEXTISH)
+
+
+def _label_audit_detail(detail: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """`detail` for a hash-chained label row. Its own cleaner, not
+    `_audit_detail`: a credential-shaped or text-shaped key is dropped outright
+    rather than kept as `[redacted]`, so nothing that held a secret or a message
+    ever reaches the row or its hash (`B2411`)."""
+    if not isinstance(detail, dict):
+        return {}
+    return {str(k)[:80]: _label_audit_value(v) for k, v in detail.items()
+            if not _label_audit_key_dropped(str(k))}
+
+
 def record_label_audit(action: str, *, owner: Optional[str] = None,
                        session_id: Optional[str] = None,
                        labels: Optional[Iterable[str]] = None,
@@ -1136,9 +1168,7 @@ def record_label_audit(action: str, *, owner: Optional[str] = None,
     try:
         from core.database import SessionLocal, Event, utcnow_naive
         label_list = sorted({str(x) for x in (labels or []) if x})
-        clean = _audit_detail(detail) or {}
-        clean = {k: v for k, v in clean.items()
-                 if not any(w in str(k).lower() for w in _TEXTISH)}
+        clean = _label_audit_detail(detail)
         retain = int(retain_days or _audit_retention_for(label_list))
         with _label_audit_lock:
             db = SessionLocal()

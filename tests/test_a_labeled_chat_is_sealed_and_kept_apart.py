@@ -681,3 +681,15 @@ def test_every_theme_gets_label_colours_that_match_the_stylesheet():
         got = dict(re.findall(r"'?([a-z-]+)'?:\s*'(#[0-9a-f]{6})'", body))
         assert got == want, name
     assert "LABEL_INKS.light : LABEL_INKS.dark" in js
+
+
+def test_label_audit_drops_secret_and_text_keys_outright():
+    from src import events
+    got = events._label_audit_detail({"password": "hunter2", "api_key": "k", "message": "hi",
+                                      "rows": 3, "controls": ["key_mode", "storage"],
+                                      "nested": {"token": "t", "provider": "api.openai.com"}})
+    assert got == {"rows": 3, "controls": ["key_mode", "storage"],
+                   "nested": {"provider": "api.openai.com"}}
+    src = (ROOT / "src/events.py").read_text()
+    body = src.split("def record_label_audit(", 1)[1].split("\ndef ", 1)[0]
+    assert "_label_audit_detail(detail)" in body and "_audit_detail(detail)" not in body.replace("_label_audit_detail(detail)", "")
