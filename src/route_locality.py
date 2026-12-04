@@ -32,6 +32,7 @@ inside inherits it, as the turn policy (`src/nobody_mode.py`) does.
 """
 from __future__ import annotations
 
+import asyncio
 import contextvars
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -124,5 +125,19 @@ def allowed(url: Optional[str]) -> bool:
 def check_route(url: Optional[str]) -> None:
     """Raise `RouteRefused` when the current guard refuses *url*."""
     sentence = refusal(url)
+    if sentence:
+        raise RouteRefused(sentence)
+
+
+async def check_route_async(url: Optional[str]) -> None:
+    """`check_route` for the async doors to a model. Telling a local endpoint
+    from a cloud one can read the configured endpoints from the database, so
+    that read runs on a worker thread (with this context's guard), never on
+    the event loop. With no guard, or one that allows the cloud, nothing is
+    read at all."""
+    guard = current_guard()
+    if guard is None or not guard.local_only:
+        return
+    sentence = await asyncio.to_thread(refusal, url)
     if sentence:
         raise RouteRefused(sentence)
