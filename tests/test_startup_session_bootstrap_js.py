@@ -100,6 +100,10 @@ _IMPORT_REWRITES = {
     "import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`": (
         "import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.mjs';   // `B2405`, `B2407`"
     ),
+    # `B2415`: a labeled chat's badges, banner, picker and browser title.
+    "import { fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderLabelBanner } from './chatLabels.js';   // `B2415`": (
+        "import { fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderLabelBanner } from './chatLabels.mjs';   // `B2415`"
+    ),
 }
 
 # Modules with no dependencies of their own, copied into the sandbox whole
@@ -130,6 +134,8 @@ _VERBATIM = {
     "appConfig.mjs": _REPO / "static" / "js" / "appConfig.js",
     # `B2405`. No imports of its own; the real tag helpers.
     "chatTags.mjs": _REPO / "static" / "js" / "chatTags.js",
+    # `B2415`. Its one import, `toolWindowZOrder.js`, is verbatim too.
+    "chatLabels.mjs": _REPO / "static" / "js" / "chatLabels.js",
 }
 
 

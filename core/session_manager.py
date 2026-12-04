@@ -168,6 +168,7 @@ class SessionManager:
             history=[],
             owner=getattr(db_session, "owner", None),
             is_important=getattr(db_session, "is_important", False) or False,
+            label_set=getattr(db_session, "label_set", None) or "",
         )
         session.message_count = getattr(db_session, "message_count", 0) or 0
         return session
@@ -226,6 +227,7 @@ class SessionManager:
             history=history,
             owner=getattr(db_session, 'owner', None),
             is_important=getattr(db_session, 'is_important', False) or False,
+            label_set=getattr(db_session, 'label_set', None) or "",
         )
 
         # The rows just loaded are the whole transcript, so they — not the
@@ -607,9 +609,14 @@ class SessionManager:
         endpoint_url: str,
         model: str,
         rag: bool = False,
-        owner: str = None
+        owner: str = None,
+        labels=None,
     ) -> Session:
-        """Create a new session and save to database."""
+        """Create a new session and save to database.
+
+        `B2411`. *labels* (label keys) make it a labeled chat in the same
+        transaction: its labels, its sealed flag and its data key, or nothing
+        at all when a label is refused (`label_policy.LabelRefused`)."""
         db = SessionLocal()
         try:
             db_session = DbSession(
@@ -624,7 +631,17 @@ class SessionManager:
                 updated_at=datetime.now(timezone.utc)
             )
             db.add(db_session)
+            label_set = None
+            if labels:
+                db.flush()
+                from src.chat_labels import apply_at_creation
+                label_set = apply_at_creation(db, db_session, labels)
             db.commit()
+            if label_set:
+                from src.events import record_label_audit
+                from src.label_policy import parse_set
+                record_label_audit("create", owner=owner, session_id=session_id,
+                                   labels=parse_set(label_set), actor=owner or "user")
 
             session = Session(
                 id=session_id,
@@ -634,6 +651,7 @@ class SessionManager:
                 rag=rag,
                 headers={},
                 owner=owner,
+                label_set=label_set or "",
             )
 
             self.sessions[session_id] = session
@@ -675,6 +693,14 @@ class SessionManager:
             # `B2405`: its tags and their history go with it.
             from src.chat_tags import forget_chat
             forget_chat(db, session_id)
+            # `B2411`: a labeled chat's key is shredded with it, so any copy
+            # of its sealed messages (a backup) stops opening.
+            shredded_labels = None
+            if db_session is not None and getattr(db_session, "label_set", None):
+                from src.label_crypto import shred
+                from src.label_policy import parse_set
+                shred(db, session_id)
+                shredded_labels = parse_set(db_session.label_set)
 
             # Delete session
             if db_session:
@@ -691,6 +717,11 @@ class SessionManager:
                 # the ghost had no rows) together with the session delete.
                 db.commit()
                 logger.info(f"Deleted session {session_id}")
+                if shredded_labels:
+                    from src.events import record_label_audit
+                    record_label_audit("delete", owner=getattr(db_session, "owner", None),
+                                       session_id=session_id, labels=shredded_labels,
+                                       detail={"shredded": True})
                 # `P9-15c`: its messages leave the search-by-meaning index too.
                 try:
                     from src.chat_vector import chat_index

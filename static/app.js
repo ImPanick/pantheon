@@ -3460,6 +3460,17 @@ function initializeEventListeners() {
     });
   }
 
+  // `B2415`: "New labeled chat" — the label picker, then a new chat the same
+  // way as *New chat*, carrying the labels to the server with its first message.
+  const sidebarNewLabeledBtn = el('sidebar-new-labeled-chat-btn');
+  if (sidebarNewLabeledBtn) {
+    sidebarNewLabeledBtn.addEventListener('click', async (e) => {
+      if (e) { e.preventDefault(); e.stopImmediatePropagation(); }
+      if (!sessionModule || !sessionModule.startLabeledChat) return;
+      await sessionModule.startLabeledChat(() => _handleNewChatAction());
+    });
+  }
+
   // Delete session button on icon rail
   const railDelete = el('rail-delete-session');
   if (railDelete) {

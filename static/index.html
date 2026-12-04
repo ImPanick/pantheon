@@ -1317,6 +1317,12 @@
         <svg class="sidebar-action-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="position:relative;left:-2px;"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
         <span class="grow" style="position:relative;left:-3px;">New Chat</span>
       </button>
+      <!-- `B2415`: a chat that carries sensitivity labels from its first
+           message. Opens the picker (`chatLabels.js` `openLabelPicker`). -->
+      <button type="button" class="list-item" id="sidebar-new-labeled-chat-btn" title="New labeled chat: sealed, and kept apart from memory and search">
+        <svg class="sidebar-action-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <span class="grow">New labeled chat</span>
+      </button>
       <button type="button" class="list-item" id="sidebar-search-btn" title="Search chats and commands (Ctrl+K)">
         <svg class="sidebar-action-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
         <span class="grow" style="position:relative;left:-1px;">Search</span>
@@ -1636,6 +1642,10 @@
       }).catch(function(){});
     })();
     </script>
+    <!-- `B2415`: a labeled chat's banner. Stuck above the transcript, never
+         dismissable; it names every label and what they allow together, and
+         opens the label menu. Drawn by `sessions.js` `paintLabelChrome`. -->
+    <div id="chat-label-banner" class="chat-label-banner" role="note" hidden></div>
     <div id="chat-history" class="chat-history" role="log" aria-live="polite"></div>
 
     <!-- Docked plan window (P6-11). Docked between the transcript and the
@@ -4710,6 +4720,36 @@
                   </select>
                 </div>
                 <div id="auth-audit-body" class="usage-body" role="status" aria-live="polite"></div>
+              </details>
+
+              <!-- Sensitivity labels (`B2415`). The catalog with the same
+                   controls on every label, where each label's key lives and
+                   whether it is there, key rotation, and the label audit with
+                   its chain check and CSV. Drawn by `labelsAdmin.js` on open. -->
+              <details id="labels-admin-panel" class="usage-panel admin-only">
+                <summary class="usage-summary-toggle">Sensitivity labels</summary>
+                <div id="labels-admin-body" class="labels-admin-body" role="status" aria-live="polite"></div>
+                <h4 class="usage-subhead">Label audit</h4>
+                <div class="usage-controls">
+                  <label for="labels-audit-action">Action</label>
+                  <select id="labels-audit-action">
+                    <option value="" selected>All</option>
+                    <option value="create">Chat made</option>
+                    <option value="open">Opened</option>
+                    <option value="delete">Deleted</option>
+                    <option value="admin_wipe">Admin wipe</option>
+                    <option value="catalog_change">Catalog change</option>
+                    <option value="key_rotate">Key rotation</option>
+                    <option value="audit_export">Audit export</option>
+                  </select>
+                  <label for="labels-audit-label">Label</label>
+                  <input id="labels-audit-label" type="text" placeholder="health" autocomplete="off" spellcheck="false">
+                  <label for="labels-audit-owner">Account</label>
+                  <input id="labels-audit-owner" type="text" placeholder="whose chat" autocomplete="off" spellcheck="false">
+                  <button type="button" id="labels-audit-refresh" class="btn-secondary">Show</button>
+                  <button type="button" id="labels-audit-csv" class="btn-secondary">Download CSV</button>
+                </div>
+                <div id="labels-audit-body" class="usage-body" role="status" aria-live="polite"></div>
               </details>
 
               <!-- Report a bug (P16-14). Collapsed until asked for: it is for

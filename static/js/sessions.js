@@ -19,6 +19,7 @@ import { onToolVisibilityApplied, toolShown } from './ui_visibility.js';   // `B
 import approvalModeModule from './approvalMode.js';   // `D-2026-10-09-01` §2
 import { getDefaultChat } from './appConfig.js';   // `B1228`
 import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
+import { fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderLabelBanner } from './chatLabels.js';   // `B2415`
 
 const API_BASE = window.location.origin;
 
@@ -449,6 +450,7 @@ function _deselectCurrentSession(sid) {
   try { approvalModeModule.load(null); } catch (_) {}
   uiModule.el('chat-history').innerHTML = '';
   uiModule.el('current-meta').textContent = 'Pantheon Chat';
+  paintLabelChrome(null);   // `B2415`
   Storage.remove('lastSessionId');
   history.replaceState(null, '', window.location.pathname);
   if (window.chatModule && window.chatModule.showWelcomeScreen) {
@@ -1018,7 +1020,8 @@ function createSessionItem(s) {
   let label = chatTitle;
   if (s.archived) label += ' [archived]';
   span.textContent = label;
-  span.title = (s.model ? s.model.split('/').pop() + ' · ' : '') + chatTitle;
+  // `B2415`: a labeled chat's tooltip names its labels before its title.
+  span.title = (s.model ? s.model.split('/').pop() + ' · ' : '') + labelPrefix(labelInfo(s)) + chatTitle;
   span.classList.add('text-ellipsis');
 
   // Double-click to rename (only when session is already selected)
@@ -1438,6 +1441,9 @@ function createSessionItem(s) {
     e.stopPropagation();
   });
 
+  // `B2415`: a labeled chat's labels, with a lock, read before its title.
+  const _labels = isOpenClaw ? null : labelBadges(s);
+  if (_labels) div.appendChild(_labels);
   div.appendChild(span);
   // `B2405`: two of its tags, then "+n".
   const _chips = isOpenClaw ? null : tagChips(s);
@@ -2973,6 +2979,8 @@ export function createDirectChat(url, modelId, endpointId, opts = {}) {
   if (metaEl) {
     metaEl.textContent = 'New Chat';
   }
+  // `B2415`: a new chat carries no labels until "New labeled chat" puts them on.
+  paintLabelChrome('New Chat');
 
   // Enable input
   const msgInput = document.getElementById('message');
@@ -3009,6 +3017,10 @@ export async function materializePendingSession() {
     if (pending.endpointId) {
       fd.append('endpoint_id', pending.endpointId);
     }
+    // `B2415`: "New labeled chat". The server seals the chat from its first row.
+    if (Array.isArray(pending.labels) && pending.labels.length) {
+      fd.append('labels', pending.labels.join(','));
+    }
 
     let res;
     try {
@@ -3043,6 +3055,9 @@ export async function materializePendingSession() {
     if (isIncognito && payload.id) {
       _markIncognito(payload.id);
     }
+    // `B2415`: the banner stays up across the gap before the list reloads
+    // with the new chat's labels in it.
+    if (pending.labelInfo && payload.id) _labelInfoById.set(payload.id, pending.labelInfo);
 
     // Clear any leftover document text selection from the previous session
     if (window.documentModule?.clearSelection) {
@@ -3132,6 +3147,7 @@ export function setCurrentSessionId(id) {
   try { window.__pantheonLastSelectedSessionId = id || ''; } catch (_) {}
   if (!id) {
     _suppressNextSessionLoading = true;
+    paintLabelChrome(null);   // `B2415`: no chat, no banner
     Storage.remove('lastSessionId');
     history.replaceState(null, '', window.location.pathname);
     document.querySelectorAll('.list-item.active-session, .session-item.active').forEach(el => {
@@ -3849,12 +3865,81 @@ export function paintChatName(el, name) {
     el.insertAdjacentHTML('afterbegin',
       `<span class="chat-name-fork" role="img" aria-label="Fork:">${forkIcon({ size: 12 })}</span>`);
   }
+  // `B2415`: the chat's own header carries its labels, and with it the banner
+  // and the browser tab.
+  if (el.id === 'current-meta') paintLabelChrome(title);
+}
+
+/**
+ * `B2415`. The labels of the chat on screen, everywhere they show outside the
+ * sidebar: before the header's title, the banner stuck to the top of the
+ * page, and the browser tab (`[Health] Title`). The chat on screen is the open
+ * one, or a "New labeled chat" not yet sent. No labels clears all three.
+ */
+const _labelInfoById = new Map();
+export function currentLabelInfo() {
+  if (currentSessionId) {
+    const s = sessions.find((x) => x.id === currentSessionId);
+    return labelInfo(s) || (s ? null : _labelInfoById.get(currentSessionId) || null);
+  }
+  return (_pendingChat && _pendingChat.labelInfo) || null;
+}
+
+export function paintLabelChrome(title) {
+  const info = currentLabelInfo();
+  const metaEl = document.getElementById('current-meta');
+  if (metaEl) {
+    metaEl.querySelectorAll(':scope > .chat-label-badges').forEach((n) => n.remove());
+    if (info) {
+      const badge = labelBadges({ labels: info });
+      if (badge) metaEl.insertBefore(badge, metaEl.firstChild);
+    }
+  }
+  renderLabelBanner(document.getElementById('chat-label-banner'), info, { onOpen: openLabelMenu });
+  const shown = title != null ? title
+    : (metaEl ? Array.from(metaEl.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim() : '');
+  paintBrowserTitle(shown, info);
+}
+
+/**
+ * `B2415`. "New labeled chat": pick the labels, then start a chat the way
+ * *New chat* does (`startNewChat`, the app's own handler) and put them on it.
+ * The labels go to the server with the chat's first message
+ * (`materializePendingSession`), which makes the chat sealed from its first
+ * row. Resolves true when a labeled chat is waiting for its first message.
+ */
+export async function startLabeledChat(startNewChat, { keys = null } = {}) {
+  let picked = keys;
+  let shown = [];
+  if (!picked) {
+    picked = await openLabelPicker({
+      fetchList: async () => { shown = await fetchLabels(); return shown; },
+    });
+  }
+  if (!picked || !picked.length) return false;
+  if (!shown.length) {
+    try { shown = await fetchLabels(); } catch (_) { shown = []; }
+  }
+  if (typeof startNewChat === 'function') await startNewChat();
+  if (!_pendingChat) {
+    uiModule.showError('A labeled chat needs a model to start it. Add a model, then try again.');
+    return false;
+  }
+  let pol = null;
+  try { pol = await fetchLabelPolicy(picked); } catch (_) { pol = null; }
+  _pendingChat.labels = [...picked];
+  _pendingChat.labelInfo = pendingInfo(picked, shown, pol);
+  paintLabelChrome('New chat');
+  return true;
 }
 
 // Export all functions to window for use in main app
 const sessionModule = {
   forkTitle,
   paintChatName,
+  paintLabelChrome,
+  currentLabelInfo,
+  startLabeledChat,
   confirmChatTidy,
   describeChatTidy,
   initDependencies,

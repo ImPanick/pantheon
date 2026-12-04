@@ -149,12 +149,42 @@ def policy_of(incognito: bool = False) -> TurnPolicy:
 
 def session_policy(sess) -> TurnPolicy:
     """The policy the server gives a chat from what is stored about it, never
-    from what a client sends: a chat named as Nobody's keeps nothing. (Labels
-    join this in `labels-1`.) A client's ``incognito`` can only add to it."""
-    name = getattr(sess, "name", None)
-    if name is None and isinstance(sess, dict):
-        name = sess.get("name")
-    return KEEPS_NOTHING if is_nobody_session_name(name) else OPEN
+    from what a client sends: a chat named as Nobody's keeps nothing, and a
+    labeled chat keeps its history sealed and shares nothing outward
+    (`B2411`). A client's ``incognito`` can only add to it.
+
+    *sess* is a database row, a cached session or a dict. A cached session
+    does not carry its labels, so they are read from the database by id; a
+    read that fails treats the chat as labeled, which only ever withholds."""
+    def _get(name):
+        value = getattr(sess, name, None)
+        if value is None and isinstance(sess, dict):
+            value = sess.get(name)
+        return value
+
+    if is_nobody_session_name(_get("name")):
+        return KEEPS_NOTHING
+    label_set = _get("label_set")
+    if label_set is None and _get("id"):
+        label_set = _stored_label_set(_get("id"))
+    return KEPT_APART if label_set else OPEN
+
+
+def _stored_label_set(session_id: str):
+    """A chat's stored label set (`""` for none); a failed read is answered
+    as labeled."""
+    try:
+        from core.database import SessionLocal, Session as DbSession
+        db = SessionLocal()
+        try:
+            row = db.query(DbSession.label_set).filter(DbSession.id == session_id).first()
+            return (row[0] or "") if row else ""
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning("label read failed for a chat, treating it as labeled: %s",
+                       e.__class__.__name__)
+        return "unknown"
 
 
 def keeps_nothing() -> bool:

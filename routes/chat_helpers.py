@@ -1924,7 +1924,10 @@ async def run_post_response_tasks(
     # nothing) or a compared one, and not when the person turned it off.
     _user_turns = sum(1 for m in (getattr(sess, "history", None) or ())
                       if getattr(m, "role", None) == "user")
-    if (allow_background_extraction and _policy.keeps_history and not compare_mode
+    # `B2412`: and not on a labeled chat, until the route guard holds the
+    # pass to the chat's labels (`labels-2`).
+    if (allow_background_extraction and _policy.keeps_history
+            and not _policy.seals_history and not compare_mode
             and uprefs.get("auto_tags", True) and tag_pass_due(_user_turns)):
         _extraction_jobs.append(("tags", auto_tag_session(sess, memory_manager, owner=owner)))
 

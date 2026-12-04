@@ -506,12 +506,21 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
         metadata merely mentions the word is left out; there are one or two of
         these in a compacted chat, and none in any other."""
         out = []
-        for row_id, raw in (
-            db.query(DbChatMessage.id, DbChatMessage.meta_data)
+        # `B2411`: a labeled chat's metadata is sealed, so the text match sees
+        # ciphertext; its sealed rows come back in the same read and each is
+        # opened, then checked the same way.
+        from src.label_crypto import open_columns
+        rows = []
+        for row_id, raw, sealed in (
+            db.query(DbChatMessage.id, DbChatMessage.meta_data, DbChatMessage.sealed)
             .filter(DbChatMessage.session_id == session_id,
-                    DbChatMessage.meta_data.like('%"hidden"%'))
+                    DbChatMessage.meta_data.like('%"hidden"%') | DbChatMessage.sealed.is_(True))
             .all()
         ):
+            if sealed:
+                _content, raw = open_columns(db, session_id, row_id, None, raw, True)
+            rows.append((row_id, raw))
+        for row_id, raw in rows:
             try:
                 meta = json.loads(raw) or {}
             except (json.JSONDecodeError, TypeError, ValueError):
@@ -519,6 +528,27 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
             if isinstance(meta, dict) and meta.get("hidden"):
                 out.append(row_id)
         return out
+
+    def _audit_labeled_open(request: Request, session_id: str) -> None:
+        """`B2414`. Opening a labeled chat is an access the label audit
+        records: who, which chat, which labels; never a word of it. A page
+        further back in the same chat is the same opening."""
+        db = SessionLocal()
+        try:
+            row = (db.query(DbSession.label_set, DbSession.owner)
+                   .filter(DbSession.id == session_id).first())
+        finally:
+            db.close()
+        if not row or not row[0]:
+            return
+        from src.events import record_label_audit
+        from src.label_policy import parse_set
+        try:
+            actor = effective_user(request)
+        except Exception:
+            actor = None
+        record_label_audit("open", owner=row[1], session_id=session_id,
+                           labels=parse_set(row[0]), actor=actor or "local")
 
     @router.get("/api/history/{session_id}")
     def get_session_history(
@@ -528,6 +558,8 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
         offset: Optional[int] = None,
     ) -> Dict[str, Any]:
         _verify_session_owner(request, session_id)
+        if offset is None:
+            _audit_labeled_open(request, session_id)
         if limit is not None:
             page_limit = max(1, min(int(limit), 100))
             db = SessionLocal()

@@ -468,6 +468,9 @@ def setup_session_routes(
             # `B2405`: each chat's tags, for its chips and "By tag".
             from src.chat_tags import tags_for as _tags_for
             tag_map = _tags_for(db, user, [s.id for s in page])
+            # `B2411`: each labeled chat's labels, shown with its title.
+            from src.chat_labels import describe_many as _describe_labels
+            label_info = _describe_labels(db, [getattr(s, "label_set", None) for s in page])
         finally:
             db.close()
 
@@ -483,7 +486,8 @@ def setup_session_routes(
                      "has_images": s.id in img_session_ids,
                      "mode": mode_map.get(s.id),
                      "message_count": msg_count_map.get(s.id, 0),
-                     "tags": tag_map.get(s.id, [])}
+                     "tags": tag_map.get(s.id, []),
+                     "labels": label_info.get(getattr(s, "label_set", None) or "")}
                     for s in page
                     if not s.archived
                     and (s.name or "").strip() not in NOBODY_SESSION_NAMES
@@ -501,9 +505,22 @@ def setup_session_routes(
         skip_validation: str = Form(None),
         api_key: str = Form(""),
         endpoint_id: str = Form(""),
+        labels: str = Form(""),
     ):
         skip_val = request_flag(skip_validation)  # `B97`
         user = effective_user(request)
+        # `B2411`. Labels asked for are checked before anything else, so a
+        # refused label makes no chat at all.
+        from src import label_policy as _lp
+        wanted_labels = _lp.parse_requested(labels)
+        if wanted_labels:
+            _ldb = SessionLocal()
+            try:
+                _lp.usable_labels(_ldb, wanted_labels)
+            except _lp.LabelRefused as refused:
+                raise HTTPException(400, str(refused))
+            finally:
+                _ldb.close()
         endpoint_api_key = ""
         endpoint_base_url = ""
         _reject_raw_endpoint_url_for_non_admin(request, user, endpoint_id, endpoint_url)
@@ -589,14 +606,19 @@ def setup_session_routes(
         
         sid = str(uuid.uuid4())
         user = effective_user(request)
-        session = session_manager.create_session(
-            session_id=sid,
-            name=name or "",
-            endpoint_url=endpoint_url or "",
-            model=model_to_use,
-            rag=request_flag(rag),  # `B97`
-            owner=user,
-        )
+        try:
+            session = session_manager.create_session(
+                session_id=sid,
+                name=name or "",
+                endpoint_url=endpoint_url or "",
+                model=model_to_use,
+                rag=request_flag(rag),  # `B97`
+                owner=user,
+                labels=wanted_labels or None,
+            )
+        except _lp.LabelRefused as refused:
+            raise HTTPException(400, str(refused))
+        labeled = bool(getattr(session, "label_set", None))
         # Set auth headers for custom API-key endpoints
         resolved_key = request_api_key
         resolved_base = endpoint_url
@@ -607,21 +629,24 @@ def setup_session_routes(
             from src.endpoint_resolver import build_headers
             session.headers = build_headers(resolved_key, resolved_base)
             _persist_session_headers(sid, session.headers)
-        # Fire webhook (sync-safe)
-        if webhook_manager:
+        # Fire webhook (sync-safe). `B2411`: a labeled chat leaves no trace on
+        # a webhook or an automation trigger (its policy has webhooks off).
+        if webhook_manager and not labeled:
             webhook_manager.fire_and_forget("session.created", {
                 "session_id": sid, "name": session.name, "model": model_to_use,
             })
         # Fire event for automation tasks
-        from src.event_bus import fire_event
-        fire_event("session_created", user,
-                   {"session_id": sid, "name": session.name})
+        if not labeled:
+            from src.event_bus import fire_event
+            fire_event("session_created", user,
+                       {"session_id": sid, "name": session.name})
         return SessionResponse(
             id=sid,
             name=session.name,
             model=model_to_use,
             rag=request_flag(rag),  # `B97`
-            archived=False
+            archived=False,
+            label_set=getattr(session, "label_set", None) or None,
         )    
     @router.patch("/session/{sid}")
     def rename_session(

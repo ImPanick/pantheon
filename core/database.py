@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote, urlparse
-from sqlalchemy import DDL, event, create_engine, Column, String, Text, Boolean, DateTime, Integer, Float, ForeignKey, JSON, Index, UniqueConstraint, func, inspect, text
+from sqlalchemy import DDL, event, create_engine, Column, String, Text, Boolean, DateTime, Integer, Float, ForeignKey, JSON, Index, UniqueConstraint, false, func, inspect, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import declarative_base, declared_attr
@@ -629,6 +629,12 @@ class Session(TimestampMixin, Base):
     # another chat and never what a chat starts at.
     approval_mode = Column(String, nullable=True)
     crew_member_id = Column(String, nullable=True)  # links to crew_members.id
+    # `B2411`. The chat's sensitivity labels as one canonical key, sorted and
+    # joined with "+" (`health`, `financial+health`); NULL is an unlabeled
+    # chat. A cache of `session_labels`, written in the same transaction.
+    label_set = Column(String, nullable=True, index=True)
+    # True while the chat's messages are stored sealed (`src/label_crypto.py`).
+    sealed = Column(Boolean, nullable=False, default=False, server_default=false())
 
     # Relationship to chat messages
     messages = relationship("ChatMessage", back_populates="session", cascade="all, delete-orphan")
@@ -676,6 +682,12 @@ class ChatMessage(Base):
     role = Column(String, nullable=False)
     content = Column(Text, nullable=False)
     meta_data = Column("metadata", Text, nullable=True)  # JSON string for metrics etc.
+    # `B2411`. True when ``content`` and ``metadata`` hold AES-GCM ciphertext
+    # (a labeled chat's message). Sealing and opening happen in one place, the
+    # mapper events in `src/label_crypto.py`, so every reader that loads the row
+    # gets plain text and a raw read of the file finds none.
+    # The server default lets a row written without the ORM read as plain.
+    sealed = Column(Boolean, nullable=False, default=False, server_default=false())
 
     # Timestamp
     timestamp = Column(DateTime, default=utcnow_naive)
@@ -708,6 +720,10 @@ class ChatTag(Base):
     display = Column(String, nullable=False)
     source = Column(String, nullable=False, default="user")
     pinned = Column(Boolean, nullable=False, default=True)
+    # `B2412`. On a labeled chat the tag's words are sealed here, ``display``
+    # is left empty and ``slug`` is a keyed hash, so the database holds no
+    # word of it (`src/chat_tags.py`).
+    sealed_display = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utcnow_naive)
 
     __table_args__ = (
@@ -733,7 +749,82 @@ class ChatTagEvent(Base):
     new_slug = Column(String, nullable=True)
     actor = Column(String, nullable=False, default="user")
     reason = Column(Text, nullable=True)
+    # `B2412`. On a labeled chat: the change's words and the model's reason,
+    # sealed together; the slug columns then hold keyed hashes.
+    sealed_detail = Column(Text, nullable=True)
     ts = Column(DateTime, default=utcnow_naive, index=True)
+
+
+class SensitivityLabel(Base):
+    """One sensitivity label in the admin's catalog (`B2411`).
+
+    Every label offers the same controls (plan decision 11): who it may be
+    sent to (``cloud_policy``), where its key comes from (``key_mode`` and
+    ``kek_ref``, a path or ``env:NAME``, never the key itself), whether it
+    lives apart (``isolation``, ``store_ref``), label-private memory, export,
+    how long its chats are kept and held, and how long its audit is kept. The
+    five seeded labels are only where each starts. ``level`` orders labels for
+    display; it never decides anything.
+    """
+    __tablename__ = "sensitivity_labels"
+
+    key = Column(String, primary_key=True)
+    name = Column(String, nullable=False)
+    level = Column(Integer, nullable=False, default=2)
+    color_token = Column(String, nullable=True)
+    cloud_policy = Column(String, nullable=False, default="allow")      # allow | baa_only | local_only
+    key_mode = Column(String, nullable=False, default="simple")         # simple | strict
+    kek_ref = Column(String, nullable=True)
+    kek_fingerprint = Column(String, nullable=True)
+    isolation = Column(String, nullable=False, default="standard")      # standard | airgap
+    store_ref = Column(String, nullable=True)
+    label_memory = Column(Boolean, nullable=False, default=False)
+    export_allowed = Column(Boolean, nullable=False, default=True)
+    retention_days = Column(Integer, nullable=True)
+    hold_min_days = Column(Integer, nullable=True)
+    audit_retention_days = Column(Integer, nullable=False, default=2190)
+    enabled = Column(Boolean, nullable=False, default=True)
+    builtin = Column(Boolean, nullable=False, default=False)
+
+
+class SessionLabel(Base):
+    """One label on one chat: the source of truth for a chat's labels
+    (`B2411`). ``set_by`` is ``user``, ``model:<model id>`` or ``admin``."""
+    __tablename__ = "session_labels"
+
+    session_id = Column(String, ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True)
+    label = Column(String, primary_key=True)
+    set_by = Column(String, nullable=False, default="user")
+    set_at = Column(DateTime, default=utcnow_naive)
+
+
+class LabelKey(Base):
+    """A person's key for one label, stored wrapped by that label's
+    key-encryption key (`B2411`). ``kek_id`` names which key wrapped it
+    (``simple:g<generation>`` or ``strict:<fingerprint>``), so a rotation
+    can find what it still has to rewrap."""
+    __tablename__ = "label_keys"
+
+    owner = Column(String, primary_key=True)
+    label = Column(String, primary_key=True)
+    wrapped_key = Column(Text, nullable=False)
+    kek_id = Column(String, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive)
+    rotated_at = Column(DateTime, nullable=True)
+
+
+class ChatDataKey(Base):
+    """One labeled chat's data key, wrapped by each of its label keys in turn
+    (`B2411`). ``session_id`` is a plain column, so deleting this row is a
+    crypto-shred that outlives the chat row: every copy of the chat's
+    messages, backups included, stops opening."""
+    __tablename__ = "chat_data_keys"
+
+    session_id = Column(String, primary_key=True)
+    owner = Column(String, nullable=True, index=True)
+    label_set = Column(String, nullable=False)
+    wrapped_key = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive)
 
 
 class Document(TimestampMixin, Base):
@@ -4326,6 +4417,10 @@ def init_db():
     """
     _migrate_model_endpoints()
     Base.metadata.create_all(bind=engine)
+    # `B2411`. First, before anything below reads a session through the ORM,
+    # whose SELECT names these columns.
+    _migrate_add_label_columns()
+    _seed_sensitivity_labels()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
     # + bcrypt hashes and encrypted provider keys. POSIX only; safe_chmod no-ops
     # on Windows (ACL-restricted profile dir) and the path helper returns None for
@@ -4428,6 +4523,79 @@ def init_db():
     _migrate_encrypt_mcp_env()
     _migrate_backfill_task_folders()
     _migrate_reclassify_admin_refusals()
+
+
+def _migrate_add_label_columns(bind=None):
+    """`B2411`. The label columns on ``sessions`` and ``chat_messages``, on
+    any database: added through SQLAlchemy's inspector and a plain ``ALTER
+    TABLE ... ADD COLUMN``, which SQLite and Postgres both take, so this needs
+    no PRAGMA. Idempotent: a column that is there is left alone."""
+    bind = bind or engine
+    log = logging.getLogger(__name__)
+    wanted = {
+        "sessions": (("label_set", "VARCHAR"), ("sealed", "BOOLEAN NOT NULL DEFAULT FALSE")),
+        "chat_messages": (("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),),
+        "chat_tags": (("sealed_display", "TEXT"),),
+        "chat_tag_events": (("sealed_detail", "TEXT"),),
+    }
+    try:
+        insp = inspect(bind)
+        tables = set(insp.get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, ddl in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_sessions_owner_label_set "
+                "ON sessions (owner, label_set)"))
+    except Exception as e:
+        log.warning("label columns migration failed: %s", e)
+
+
+#: `B2411`. The labels a new install starts with (plan section 3, Dec 3
+#: rulings). Every value is the admin's to change; a seed is written only
+#: when its key is missing, so an edit is never undone by a restart.
+#: Confidential and Trade Secret start off: they ship air-gapped, and
+#: separate storage arrives with `labels-4-airgap`.
+SEED_LABELS = (
+    dict(key="health", name="Health", level=2, color_token="--label-health",
+         cloud_policy="allow", key_mode="simple", isolation="standard",
+         export_allowed=True, enabled=True),
+    dict(key="legal", name="Legal", level=2, color_token="--label-legal",
+         cloud_policy="allow", key_mode="simple", isolation="standard",
+         export_allowed=True, enabled=True),
+    dict(key="financial", name="Financial", level=2, color_token="--label-financial",
+         cloud_policy="allow", key_mode="simple", isolation="standard",
+         export_allowed=True, enabled=True),
+    dict(key="confidential", name="Confidential", level=2, color_token="--label-confidential",
+         cloud_policy="local_only", key_mode="simple", isolation="airgap",
+         export_allowed=False, enabled=False),
+    dict(key="trade_secret", name="Trade Secret", level=3, color_token="--label-trade-secret",
+         cloud_policy="local_only", key_mode="strict", isolation="airgap",
+         export_allowed=False, enabled=False),
+)
+
+
+def _seed_sensitivity_labels(bind=None):
+    """Write each seed label whose key is missing (`B2411`)."""
+    factory = sessionmaker(bind=bind) if bind is not None else SessionLocal
+    db = factory()
+    try:
+        have = {k for (k,) in db.query(SensitivityLabel.key).all()}
+        for seed in SEED_LABELS:
+            if seed["key"] not in have:
+                db.add(SensitivityLabel(builtin=True, audit_retention_days=2190,
+                                        label_memory=False, **seed))
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        logging.getLogger(__name__).warning("label seed failed: %s", e)
+    finally:
+        db.close()
 
 
 def _migrate_reclassify_admin_refusals():
@@ -4537,6 +4705,12 @@ def _migrate_chat_messages_fts():
             logging.getLogger(__name__).warning(f"chat_messages FTS migration skipped; FTS5 unavailable: {e}")
             return
 
+        # `B2411`. Rows marked sealed stay out of the index. A table older than
+        # the column (one this runs on before `_migrate_add_label_columns`)
+        # has no sealed rows, so every row is indexed as it always was.
+        has_sealed = any(r[1] == "sealed" for r in conn.execute("PRAGMA table_info(chat_messages)"))
+        plain_new = "COALESCE(new.sealed, 0) = 0" if has_sealed else "1"
+        plain_cm = "COALESCE(cm.sealed, 0) = 0" if has_sealed else "1"
         conn.executescript(
             f"""
             CREATE VIRTUAL TABLE IF NOT EXISTS chat_messages_fts USING fts5(
@@ -4551,7 +4725,8 @@ def _migrate_chat_messages_fts():
             DROP TRIGGER IF EXISTS chat_messages_fts_au;
 
             CREATE TRIGGER IF NOT EXISTS chat_messages_fts_ai
-            AFTER INSERT ON chat_messages BEGIN
+            AFTER INSERT ON chat_messages
+            WHEN {plain_new} BEGIN
                 INSERT INTO chat_messages_fts(content, message_id, session_id, role)
                 VALUES ({fts_content_expr_new}, new.id, new.session_id, new.role);
             END;
@@ -4565,7 +4740,8 @@ def _migrate_chat_messages_fts():
             AFTER UPDATE ON chat_messages BEGIN
                 DELETE FROM chat_messages_fts WHERE message_id = old.id;
                 INSERT INTO chat_messages_fts(content, message_id, session_id, role)
-                VALUES ({fts_content_expr_new}, new.id, new.session_id, new.role);
+                SELECT {fts_content_expr_new}, new.id, new.session_id, new.role
+                WHERE {plain_new};
             END;
             """
         )
@@ -4594,10 +4770,17 @@ def _migrate_chat_messages_fts():
             SELECT {fts_content_expr_cm}, cm.id, cm.session_id, cm.role
             FROM chat_messages cm
             LEFT JOIN temp._pantheon_fts_message_ids known ON known.message_id = cm.id
-            WHERE known.message_id IS NULL
+            WHERE known.message_id IS NULL AND {plain_cm}
             """
         )
-        _scrub_legacy_chat_message_fts_media(conn)
+        # `B2411`. A labeled chat's messages are never in the index: whatever
+        # an older start put there for a now-sealed row goes.
+        if has_sealed:
+            conn.execute(
+                "DELETE FROM chat_messages_fts WHERE message_id IN "
+                "(SELECT id FROM chat_messages WHERE COALESCE(sealed, 0) = 1)"
+            )
+        _scrub_legacy_chat_message_fts_media(conn, has_sealed)
         conn.commit()
     except Exception as e:
         logging.getLogger(__name__).warning(f"chat_messages FTS migration failed: {e}")
@@ -4608,7 +4791,7 @@ def _migrate_chat_messages_fts():
             pass
 
 
-def _scrub_legacy_chat_message_fts_media(conn) -> None:
+def _scrub_legacy_chat_message_fts_media(conn, has_sealed: bool = True) -> None:
     """Replace already-indexed inline media rows with searchable text only."""
     try:
         from src.attachment_refs import search_index_text
@@ -4617,13 +4800,15 @@ def _scrub_legacy_chat_message_fts_media(conn) -> None:
         return
 
     try:
+        plain = "COALESCE(sealed, 0) = 0" if has_sealed else "1"
         rows = conn.execute(
-            """
+            f"""
             SELECT id, session_id, role, content
             FROM chat_messages
-            WHERE instr(COALESCE(content, ''), ';base64,') > 0
+            WHERE {plain}
+              AND (instr(COALESCE(content, ''), ';base64,') > 0
                OR instr(COALESCE(content, ''), 'data:image/') > 0
-               OR instr(COALESCE(content, ''), 'data:audio/') > 0
+               OR instr(COALESCE(content, ''), 'data:audio/') > 0)
             """
         ).fetchall()
         for message_id, session_id, role, content in rows:
@@ -5273,6 +5458,13 @@ def get_upcoming_events(owner, horizon_days: int = 60, limit: int = 40):
 # Initialize the database by creating all tables. `P23-07`: with the patient
 # wait — `uvicorn app:app` imports this inside its running loop, and a
 # migration refused for a lock is skipped until the next boot.
+
+
+# `B2411`. A labeled chat's messages are sealed and opened in ChatMessage's
+# mapper events, so every reader that loads a message gets plain text and a
+# raw read of the database finds none.
+from src.label_crypto import install_sealing as _install_sealing  # noqa: E402
+_install_sealing(ChatMessage)
 
 
 with patient_database_waits():

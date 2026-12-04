@@ -118,6 +118,8 @@ async def list_sessions(content: str, session_id: Optional[str] = None, owner: O
         for sid, sess in sessions.items():
             if (sess.name or "").startswith("SFT trace batch"):
                 continue
+            if getattr(db_rows.get(sid), "label_set", None):
+                continue   # `B2413`: a labeled chat is not listed to other chats
             if keyword and keyword not in (sess.name or "").lower():
                 continue
             db_row = db_rows.get(sid)
@@ -205,6 +207,8 @@ async def send_to_session(content: str, session_id: Optional[str] = None, owner:
     # read/write a session the other tools hide. Require an exact owner match.
     if owner and getattr(sess, "owner", None) != owner:
         return {"error": f"Session '{target_sid}' not found"}
+    if _is_labeled(sess):
+        return {"error": LABELED_CHAT}
 
     # `B994`. Never into the chat this call runs in. A message sent there is
     # persisted as that chat's newest *user* message — the place a plan reads
@@ -341,7 +345,8 @@ async def manage_session(content: str, session_id: Optional[str] = None, owner: 
     # to selectSession(). The agent's reply naturally embeds this
     # result so the user sees a single clickable line.
     def _session_query(db):
-        query = db.query(DbSession).filter(DbSession.id == target_sid)
+        query = db.query(DbSession).filter(DbSession.id == target_sid,
+                                           DbSession.label_set.is_(None))   # `B2413`
         if owner is not None:
             query = query.filter(DbSession.owner == owner)
         return query
@@ -456,6 +461,8 @@ async def manage_session(content: str, session_id: Optional[str] = None, owner: 
             source = _session_manager.get_session(target_sid)
             if not source:
                 return {"error": f"Session '{target_sid}' not found"}
+            if _is_labeled(source):
+                return {"error": LABELED_CHAT}
 
             new_sid = str(uuid.uuid4())[:8]
             _session_manager.create_session(
@@ -524,6 +531,18 @@ READ_CHAT_MESSAGE_MAX_CHARS = 6_000
 #: What a chat's reader reads: what the person and the assistant said.
 READ_CHAT_ROLES = ("user", "assistant")
 
+#: `B2413`. Said when the chat asked for carries a sensitivity label: no
+#: other chat reads, writes, forks or lists a labeled chat.
+LABELED_CHAT = ("That chat carries a sensitivity label, and a labeled chat is kept apart: "
+                "no other chat reads it, writes to it or changes it.")
+
+
+def _is_labeled(sess) -> bool:
+    """Whether a chat carries labels, from what is stored about it."""
+    from src.nobody_mode import session_policy
+    return session_policy(sess).seals_history
+
+
 NOT_YOUR_CHAT = ("There is no chat with that id among yours. Call list_sessions or search_chats "
                  "and pass the id they give.")
 NO_OWNER = ("Reading a chat needs to know whose chats it may read, and this call does not say, "
@@ -568,6 +587,8 @@ def _read_chat_page(owner: str, target: str, start: int) -> Dict:
                .filter(DbSession.id == target, DbSession.owner == owner).first())
         if row is None:
             return {"error": NOT_YOUR_CHAT, "exit_code": 1}
+        if row.label_set:
+            return {"error": LABELED_CHAT, "exit_code": 1}
         query = (db.query(DbChatMessage)
                  .filter(DbChatMessage.session_id == target, DbChatMessage.role.in_(READ_CHAT_ROLES))
                  .order_by(DbChatMessage.timestamp.asc(), DbChatMessage.id.asc()))

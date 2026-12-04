@@ -79,9 +79,16 @@ def session_image_refs(db, session_id: str) -> tuple[set[str], set[str]]:
         if img.filename:
             filenames.add(str(img.filename))
 
-    messages = db.query(ChatMessage.meta_data).filter(ChatMessage.session_id == session_id).all()
+    messages = (db.query(ChatMessage.meta_data)
+                .filter(ChatMessage.session_id == session_id,
+                        ChatMessage.sealed.isnot(True)).all())
     for row in messages:
         _add_tool_event_refs(getattr(row, "meta_data", None), image_ids, filenames)
+    # `B2411`. A labeled chat's metadata is sealed: opened here, or its
+    # pictures would outlive it.
+    from src.label_crypto import iter_sealed_rows
+    for _sid, _owner, _content, meta in iter_sealed_rows(db, session_id=session_id):
+        _add_tool_event_refs(meta, image_ids, filenames)
 
     return image_ids, filenames
 
@@ -126,6 +133,19 @@ def _shown_by_another_chat(db, session_id: str, images) -> set[str]:
             _add_tool_event_refs(raw, ids, files)
             named = [by_id.get(i) for i in ids] + [by_file.get(f) for f in files]
             for img in named:
+                if img is not None and (img.owner is None or img.owner == chat_owner):
+                    kept.add(img.id)
+    # `B2411`. A labeled chat names a picture in sealed metadata, which no
+    # LIKE finds: those rows are opened and read the same way.
+    if needles:
+        from src.label_crypto import iter_sealed_rows
+        owners = {img.owner for img in images}
+        for _sid, chat_owner, _content, raw in iter_sealed_rows(
+                db, exclude_session=session_id, owners=owners):
+            ids: set[str] = set()
+            files: set[str] = set()
+            _add_tool_event_refs(raw, ids, files)
+            for img in [by_id.get(i) for i in ids] + [by_file.get(f) for f in files]:
                 if img is not None and (img.owner is None or img.owner == chat_owner):
                     kept.add(img.id)
     return kept
@@ -213,11 +233,22 @@ def wipe_every_session(db, session_manager=None) -> dict:
     Zone's *Delete all chats* (`DELETE /api/admin/wipe/chats`) dropped only the
     rows — leaving images whose chat was gone. One function now, the thorough
     one, behind the one door. Commits; the caller owns `db`."""
-    from core.database import ChatMessage, GalleryImage, Session as DbSession
+    from core.database import ChatDataKey, ChatMessage, GalleryImage, Session as DbSession
     from sqlalchemy import or_
 
     session_ids = [row[0] for row in db.query(DbSession.id).all()]
     count = len(session_ids)
+    # `B2414`. Labeled chats are audited before they go, one row per label
+    # set (how many, never what), and their keys are shredded with them.
+    labeled: dict[str, int] = {}
+    for (label_set,) in db.query(DbSession.label_set).filter(DbSession.label_set.isnot(None)).all():
+        labeled[label_set] = labeled.get(label_set, 0) + 1
+    if labeled:
+        from src.events import record_label_audit
+        from src.label_policy import parse_set
+        for label_set, n in sorted(labeled.items()):
+            record_label_audit("admin_wipe", labels=parse_set(label_set), actor="admin",
+                               detail={"chats": n})
     image_ids: set[str] = set()
     filenames: set[str] = set()
     for sid in session_ids:
@@ -246,6 +277,7 @@ def wipe_every_session(db, session_manager=None) -> dict:
         removed_images += 1
     db.query(ChatMessage).delete()
     db.query(DbSession).delete()
+    db.query(ChatDataKey).delete()
     db.commit()
     if session_manager is not None:
         try:

@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// `B2415`. Sensitivity labels on a person's chats, in the page.
+//
+// A chat's labels arrive with it on `/api/sessions` (`labels: {label_set,
+// labels: [{key, name, color_token, level}], summary, color_token, ...}`), and
+// with a new chat's answer from `POST /api/session`. This module is what the
+// page shows of them: the names beside a title wherever a title appears
+// (sidebar rows, the chat's header, search results, the browser tab), the
+// banner stuck to the top of a labeled chat, the label menu it opens, the
+// "New labeled chat" picker, and notifications that name the label and carry
+// no message text. Every rule (which labels exist, what a set allows, who may
+// open a chat) is the server's: `src/label_policy.py`, `src/chat_labels.py`.
+//
+// Text only: label names are an admin's words, so nothing here is innerHTML.
+//
+// Reached bare, like `sessions.js` (`B780`).
+
+import { topPortalZ } from './toolWindowZOrder.js';
+
+const API_BASE = window.location.origin;
+
+/** A chat's label description, or null for an unlabeled chat. */
+export function labelInfo(session) {
+  const info = session && session.labels;
+  return info && Array.isArray(info.labels) && info.labels.length ? info : null;
+}
+
+/** The labels on a chat, strongest first, always an array. */
+export function labelsOf(session) {
+  const info = labelInfo(session);
+  return info ? info.labels : [];
+}
+
+/** "Health · Financial", or "" for none. */
+export function labelNames(info) {
+  if (!info || !Array.isArray(info.labels)) return '';
+  return info.labels.map((l) => String(l.name || l.key || '')).filter(Boolean).join(' · ');
+}
+
+/** "[Health · Financial] ", or "" for none: what goes before a title. */
+export function labelPrefix(info) {
+  const names = labelNames(info);
+  return names ? `[${names}] ` : '';
+}
+
+/** A title with its labels in front, as the browser tab and search show it. */
+export function titleWithLabels(title, info) {
+  return labelPrefix(info) + String(title || '');
+}
+
+/** The tab's title for a chat: `[Health] Title`, or the app's own name. */
+export function browserTitle(title, info, fallback = 'Pantheon Chat') {
+  if (!info) return fallback;
+  return titleWithLabels(title || 'New chat', info);
+}
+
+/** Set the browser tab for the chat on screen. */
+export function paintBrowserTitle(title, info) {
+  try { document.title = browserTitle(title, info); } catch (_) { /* no document */ }
+}
+
+/** The CSS colour for a label token, with the accent as its fallback. */
+export function labelColor(token) {
+  const t = String(token || '');
+  return /^--label-[a-z0-9_-]+$/.test(t) ? `var(${t}, var(--accent, var(--red)))` : 'var(--accent, var(--red))';
+}
+
+function _lock(size = 11) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.4');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('chat-label-lock');
+  const rect = document.createElementNS(ns, 'rect');
+  rect.setAttribute('x', '4'); rect.setAttribute('y', '11');
+  rect.setAttribute('width', '16'); rect.setAttribute('height', '10'); rect.setAttribute('rx', '2');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M8 11V7a4 4 0 0 1 8 0v4');
+  svg.append(rect, path);
+  return svg;
+}
+
+/**
+ * The names on a sidebar row: a lock, then each label in its own colour.
+ * `null` for an unlabeled chat. Goes before the row's title, so the label is
+ * read first.
+ */
+export function labelBadges(session) {
+  const info = labelInfo(session);
+  if (!info) return null;
+  const wrap = document.createElement('span');
+  wrap.className = 'chat-label-badges';
+  wrap.style.setProperty('--chat-label-color', labelColor(info.color_token));
+  wrap.title = `${labelNames(info)}: ${info.summary || ''}`.trim();
+  wrap.setAttribute('aria-label', `Labeled ${labelNames(info)}.`);
+  wrap.appendChild(_lock());
+  for (const l of info.labels) {
+    const chip = document.createElement('span');
+    chip.className = 'chat-label-name';
+    chip.dataset.label = l.key || '';
+    chip.style.setProperty('--chat-label-color', labelColor(l.color_token));
+    chip.textContent = String(l.name || l.key || '');
+    wrap.appendChild(chip);
+  }
+  return wrap;
+}
+
+/** The banner's one line: "Health · Financial: local models only, no export". */
+export function bannerText(info) {
+  if (!info) return '';
+  const names = labelNames(info);
+  return info.summary ? `${names}: ${info.summary}` : names;
+}
+
+/**
+ * Draw (or clear) the banner stuck to the top of the chat page. It is a note,
+ * never dismissable, names every label and the combined policy, takes the
+ * strongest label's colour, and opens the label menu when pressed.
+ * `onOpen` is called with `info`.
+ */
+export function renderLabelBanner(el, info, { onOpen } = {}) {
+  if (!el) return;
+  el.textContent = '';
+  if (!info) {
+    el.hidden = true;
+    el.classList.remove('is-labeled');
+    return;
+  }
+  el.hidden = false;
+  el.classList.add('is-labeled');
+  el.setAttribute('role', 'note');
+  el.setAttribute('aria-label', `This chat is labeled ${labelNames(info)}.`);
+  el.style.setProperty('--chat-label-color', labelColor(info.color_token));
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'chat-label-banner-btn';
+  btn.title = 'What these labels do';
+  btn.appendChild(_lock(13));
+  const text = document.createElement('span');
+  text.className = 'chat-label-banner-text';
+  text.textContent = bannerText(info);
+  btn.appendChild(text);
+  btn.addEventListener('click', () => {
+    if (typeof onOpen === 'function') onOpen(info);
+    else openLabelMenu(info);
+  });
+  el.appendChild(btn);
+}
+
+/**
+ * What a browser notification about a labeled chat may say: the label, never
+ * a word of the chat. `kind` is "reply" or "research". Null for an unlabeled
+ * chat, which keeps its own wording.
+ */
+export function notificationFor(info, kind = 'reply') {
+  if (!info) return null;
+  const names = labelNames(info);
+  return {
+    title: kind === 'research' ? 'Research Complete' : 'Response Complete',
+    body: `A reply is ready in a chat labeled ${names}.`,
+  };
+}
+
+/** The in-chat toast's words for a labeled chat: the label, no title or text. */
+export function toastFor(info) {
+  if (!info) return null;
+  return `Response ready in a chat labeled ${labelNames(info)}`;
+}
+
+// ── Server calls ────────────────────────────────────────────────────────────
+
+/** The labels a person can put on a new chat: `[{key, name, level, color_token, summary}]`. */
+export async function fetchLabels() {
+  const res = await fetch(`${API_BASE}/api/labels`, { credentials: 'same-origin' });
+  if (!res.ok) throw new Error(`labels ${res.status}`);
+  const data = await res.json();
+  return Array.isArray(data.labels) ? data.labels : [];
+}
+
+/** What a set of labels allows together, as `effective_policy` says it. */
+export async function fetchLabelPolicy(keys) {
+  const qs = new URLSearchParams({ labels: (keys || []).join(',') });
+  const res = await fetch(`${API_BASE}/api/labels/policy?${qs}`, { credentials: 'same-origin' });
+  if (!res.ok) throw new Error(`label policy ${res.status}`);
+  return res.json();
+}
+
+/** The combined policy in a few words, from `fetchLabelPolicy`'s answer. */
+export function policySentence(pol) {
+  if (!pol || !Array.isArray(pol.labels) || !pol.labels.length) return 'No labels: an ordinary chat.';
+  return pol.summary || '';
+}
+
+// ── Sheets ──────────────────────────────────────────────────────────────────
+
+function _sheet(titleText) {
+  const back = document.createElement('div');
+  back.className = 'chat-label-sheet-backdrop';
+  // Above every open tool window, as the other portaled sheets are.
+  try { back.style.zIndex = String(topPortalZ()); } catch (_) { /* no window stack */ }
+  const sheet = document.createElement('div');
+  sheet.className = 'chat-label-sheet';
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-modal', 'true');
+  const h = document.createElement('h3');
+  h.className = 'chat-label-sheet-title';
+  h.id = `chat-label-sheet-${Date.now()}`;
+  h.textContent = titleText;
+  sheet.setAttribute('aria-labelledby', h.id);
+  sheet.appendChild(h);
+  back.appendChild(sheet);
+  const close = () => {
+    back.remove();
+    document.removeEventListener('keydown', onKey, true);
+  };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+  document.addEventListener('keydown', onKey, true);
+  document.body.appendChild(back);
+  return { sheet, close };
+}
+
+function _button(text, cls = '') {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = `chat-label-action ${cls}`.trim();
+  b.textContent = text;
+  return b;
+}
+
+/**
+ * The label menu the banner opens: each label on the chat, what it does
+ * alone, and what the chat's set does together.
+ */
+export function openLabelMenu(info) {
+  if (!info) return null;
+  const { sheet, close } = _sheet('Labels on this chat');
+  sheet.style.setProperty('--chat-label-color', labelColor(info.color_token));
+  const list = document.createElement('ul');
+  list.className = 'chat-label-list';
+  for (const l of info.labels) {
+    const li = document.createElement('li');
+    li.className = 'chat-label-item';
+    li.style.setProperty('--chat-label-color', labelColor(l.color_token));
+    li.appendChild(_lock());
+    const name = document.createElement('span');
+    name.className = 'chat-label-name';
+    name.textContent = String(l.name || l.key || '');
+    li.appendChild(name);
+    list.appendChild(li);
+  }
+  sheet.appendChild(list);
+  const p = document.createElement('p');
+  p.className = 'chat-label-summary';
+  p.textContent = `Together: ${info.summary || ''}.`;
+  sheet.appendChild(p);
+  const note = document.createElement('p');
+  note.className = 'chat-label-note';
+  note.textContent = 'Its messages are stored encrypted, and it stays out of search across chats, memory, skills and other chats’ tools.';
+  sheet.appendChild(note);
+  const row = document.createElement('div');
+  row.className = 'chat-label-actions';
+  const done = _button('Close', 'is-primary');
+  done.addEventListener('click', close);
+  row.appendChild(done);
+  sheet.appendChild(row);
+  done.focus();
+  return { sheet, close };
+}
+
+/**
+ * "New labeled chat": a multi-select of the labels a person can use, with
+ * the combined policy shown as they pick. Resolves to the picked keys, or
+ * null if they closed it. `fetchList` and `fetchPolicy` are the server
+ * calls, passed in for the tests.
+ */
+export function openLabelPicker({ fetchList = fetchLabels, fetchPolicy = fetchLabelPolicy, preselect = [] } = {}) {
+  return new Promise((resolve) => {
+    const { sheet, close } = _sheet('New labeled chat');
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      close();
+      resolve(value);
+    };
+    const intro = document.createElement('p');
+    intro.className = 'chat-label-note';
+    intro.textContent = 'Pick every label this chat should carry. The strictest setting of each one applies.';
+    sheet.appendChild(intro);
+    const list = document.createElement('div');
+    list.className = 'chat-label-picks';
+    list.setAttribute('role', 'group');
+    list.setAttribute('aria-label', 'Labels');
+    list.textContent = 'Loading…';
+    sheet.appendChild(list);
+    const preview = document.createElement('p');
+    preview.className = 'chat-label-summary';
+    preview.setAttribute('role', 'status');
+    preview.setAttribute('aria-live', 'polite');
+    sheet.appendChild(preview);
+    const row = document.createElement('div');
+    row.className = 'chat-label-actions';
+    const cancel = _button('Cancel');
+    const start = _button('Start labeled chat', 'is-primary');
+    start.disabled = true;
+    row.append(cancel, start);
+    sheet.appendChild(row);
+    cancel.addEventListener('click', () => finish(null));
+    // A closed sheet (Escape, the backdrop) is a "no".
+    const watch = new MutationObserver(() => {
+      if (!sheet.isConnected) { watch.disconnect(); if (!settled) { settled = true; resolve(null); } }
+    });
+    watch.observe(document.body, { childList: true });
+
+    const picked = new Set(preselect);
+    let ask = 0;
+    const refresh = async () => {
+      start.disabled = picked.size === 0;
+      if (!picked.size) { preview.textContent = 'Pick at least one label.'; return; }
+      const mine = ++ask;
+      try {
+        const pol = await fetchPolicy([...picked]);
+        if (mine === ask) preview.textContent = `Together: ${policySentence(pol)}.`;
+      } catch (_) {
+        if (mine === ask) preview.textContent = 'Could not check what these labels do together.';
+      }
+    };
+    start.addEventListener('click', () => { if (picked.size) finish([...picked]); });
+
+    Promise.resolve().then(fetchList).then((labels) => {
+      list.textContent = '';
+      if (!labels.length) {
+        list.textContent = 'No labels are switched on. An admin can switch them on in Settings.';
+        return;
+      }
+      for (const l of labels) {
+        const lab = document.createElement('label');
+        lab.className = 'chat-label-pick';
+        lab.style.setProperty('--chat-label-color', labelColor(l.color_token));
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.value = l.key;
+        box.checked = picked.has(l.key);
+        box.addEventListener('change', () => {
+          if (box.checked) picked.add(l.key); else picked.delete(l.key);
+          refresh();
+        });
+        const name = document.createElement('span');
+        name.className = 'chat-label-name';
+        name.textContent = String(l.name || l.key);
+        const what = document.createElement('span');
+        what.className = 'chat-label-pick-summary';
+        what.textContent = String(l.summary || '');
+        lab.append(box, _lock(), name, what);
+        list.appendChild(lab);
+      }
+      refresh();
+      const first = list.querySelector('input');
+      if (first) first.focus();
+    }).catch(() => {
+      list.textContent = 'Could not load the labels. Try again.';
+    });
+  });
+}
+
+/**
+ * A pending chat's label description, made from the picker's keys and the
+ * list it showed, so the banner is up before the chat exists.
+ */
+export function pendingInfo(keys, labels, pol) {
+  if (!keys || !keys.length) return null;
+  const byKey = new Map((labels || []).map((l) => [l.key, l]));
+  const out = keys.map((k) => {
+    const l = byKey.get(k) || {};
+    return { key: k, name: l.name || k, color_token: l.color_token || null, level: l.level || 0 };
+  }).sort((a, b) => (b.level - a.level) || String(a.name).localeCompare(String(b.name)));
+  return {
+    label_set: [...keys].sort().join('+'),
+    labels: out,
+    summary: pol ? policySentence(pol) : '',
+    color_token: out.length ? out[0].color_token : null,
+  };
+}
+
+export default {
+  labelInfo, labelsOf, labelNames, labelPrefix, titleWithLabels, browserTitle,
+  paintBrowserTitle, labelColor, labelBadges, bannerText, renderLabelBanner,
+  notificationFor, toastFor, fetchLabels, fetchLabelPolicy, policySentence,
+  openLabelMenu, openLabelPicker, pendingInfo,
+};
