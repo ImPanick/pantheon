@@ -2058,7 +2058,7 @@ async def _execute_tool_block_impl(
 
     # `B2097`: a Nobody turn's command, query or prompt is not written to the
     # log — only which tool ran.
-    _logged = tool if nobody_mode.keeps_nothing() else desc
+    _logged = desc if nobody_mode.current_policy().log_user_text else tool   # `B2400`
     logger.info(f"Tool executed: {_logged} -> exit_code={result.get('exit_code', 'n/a')}")
     return desc, result
 

@@ -845,7 +845,10 @@ def skills_may_ship(*, incognito: bool, uprefs: dict,
       allow_tool_preprocessing off for paths that must not do retrieval at all.
       casual_low_signal        "hey", "yo mate" — a greeting pulls no catalogue.
     """
-    if incognito or not allow_tool_preprocessing or casual_low_signal:
+    from src import nobody_mode
+    if not nobody_mode.policy_of(incognito).skill_learning:   # `B2400`
+        return False
+    if not allow_tool_preprocessing or casual_low_signal:
         return False
     return bool(uprefs.get("skills_enabled", True))
 
@@ -987,6 +990,11 @@ async def build_chat_context(
     message. Its text is read from the store and framed as their own saved
     material right before their message, which stays exactly what they typed.
     """
+    # `B2400`. What this turn may keep and share: the turn's policy, made
+    # Nobody's when the caller says so. Every gate below reads its own flag.
+    from src import nobody_mode
+    _policy = nobody_mode.policy_of(incognito)
+
     # Preset
     preset = extract_preset(chat_handler, preset_id)
 
@@ -1005,7 +1013,7 @@ async def build_chat_context(
     # transcript store instead of session history so stale saved chats cannot
     # bleed into context and the turn is not persisted.
     user_message = None
-    if persist_user_message and incognito:
+    if persist_user_message and not _policy.keeps_history:
         user_meta = {"attachments": preprocessed.attachment_meta} if preprocessed.attachment_meta else None
         if user_meta:   # `B2139`
             from src.attachment_refs import SAID_WITH_ATTACHMENTS
@@ -1020,7 +1028,7 @@ async def build_chat_context(
             from_person=request_is_a_person(request))
 
     # Fire events
-    if persist_user_message and not incognito:
+    if persist_user_message and _policy.keeps_history and _policy.webhooks:
         fire_message_event(request, webhook_manager, session_id, sess, message, compare_mode)
 
     # Resolve owner-scoped prefs/context. Browser requests keep the cookie user;
@@ -1040,7 +1048,7 @@ async def build_chat_context(
     casual_low_signal = _is_casual_low_signal(context_message)
 
     # Memory enabled?
-    mem_enabled = not incognito and not no_memory and uprefs.get("memory_enabled", True)
+    mem_enabled = _policy.shared_memory_read and not no_memory and uprefs.get("memory_enabled", True)
     skills_enabled = skills_may_ship(
         incognito=incognito,
         uprefs=uprefs,
@@ -1066,7 +1074,7 @@ async def build_chat_context(
 
     # Use RAG? `B152` — see `rag_requested`.
     use_rag_val = rag_requested(use_rag)
-    if incognito or not allow_tool_preprocessing or is_research_spinoff or casual_low_signal:
+    if not _policy.rag or not allow_tool_preprocessing or is_research_spinoff or casual_low_signal:
         use_rag_val = False
 
     # If pre-fetched search context was provided (compare mode), skip live web search
@@ -1141,7 +1149,7 @@ async def build_chat_context(
     # Build messages. In Nobody/incognito mode, never read saved session
     # history: the session id may be a temporary wrapper or, in buggy clients, a
     # stale normal session id. Only the ephemeral incognito transcript is safe.
-    messages = preface + (_incognito_messages(session_id) if incognito else sess.get_context_messages())
+    messages = preface + (sess.get_context_messages() if _policy.keeps_history else _incognito_messages(session_id))
     # `B1290`. A recording goes to a model as sound on its own turn only: an
     # earlier turn's would be sent again to whatever model the chat is on now.
     from src.attachment_refs import earlier_attachments_as_references, without_sounds
@@ -1151,7 +1159,7 @@ async def build_chat_context(
     messages = earlier_attachments_as_references(messages)
     # `B1736`. The model may react to the person's message, and hears how they
     # reacted to its recent replies (`src/message_reactions.py`).
-    if offer_reactions and not incognito:
+    if offer_reactions and _policy.keeps_history:
         from src import message_reactions
         if message_reactions.wanted(uprefs, compare_mode=compare_mode):
             messages = message_reactions.with_reactions(messages)
@@ -1598,7 +1606,8 @@ def save_assistant_response(
     _reaction = None
     if message_reactions.turn_enabled():
         _content, _reaction = message_reactions.take_reaction(_content)
-    if incognito:
+    from src import nobody_mode
+    if not nobody_mode.policy_of(incognito).keeps_history:   # `B2400`
         _append_incognito_message(session_id, "assistant", _content, md)
         return None
     if _reaction:
@@ -1742,11 +1751,14 @@ async def run_post_response_tasks(
     finds them, as it did when the write blocked the loop.
     """
     _extraction_jobs: list = []
+    # `B2400`. Each job below asks the turn's policy for the flag it means.
+    from src import nobody_mode
+    _policy = nobody_mode.policy_of(incognito)
 
     # Memory extraction — only every 4th message pair to avoid excess LLM calls
     _msg_count = len(sess.history) if hasattr(sess, 'history') else 0
     _should_extract = (_msg_count >= 4) and (_msg_count % 4 == 0)
-    if allow_background_extraction and not incognito and not compare_mode and _should_extract and uprefs.get("auto_memory", True):
+    if allow_background_extraction and _policy.shared_memory_write and not compare_mode and _should_extract and uprefs.get("auto_memory", True):
         from services.memory.memory_extractor import extract_and_store
         from src.task_endpoint import resolve_side_job_endpoint   # `B2136`
 
@@ -1779,7 +1791,7 @@ async def run_post_response_tasks(
         extract_skills
         and allow_background_extraction
         and auto_skills_enabled
-        and not incognito
+        and _policy.skill_learning
         and not compare_mode
         and (agent_rounds >= 2 or agent_tool_calls >= 2)
     ):
@@ -1817,7 +1829,7 @@ async def run_post_response_tasks(
     # Webhook. `B2097`: not for a Nobody turn — the person's words and the
     # reply would leave for wherever the hook points, as `fire_message_event`
     # already refuses to send them.
-    if webhook_manager and not compare_mode and not incognito:
+    if webhook_manager and not compare_mode and _policy.webhooks:
         webhook_manager.fire_and_forget("chat.completed", {
             "session_id": session_id, "model": sess.model,
             "user_message": message, "response": full_response[:2000],

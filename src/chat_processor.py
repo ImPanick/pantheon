@@ -732,7 +732,8 @@ class ChatProcessor:
         against. Both skip the write *and* the read: with nothing observed there
         is nothing to be a deviation from.
         """
-        if incognito or not use_memory:
+        from src import nobody_mode
+        if not nobody_mode.policy_of(incognito).style_profile or not use_memory:   # `B2400`
             return None
         # The same capability check `count_memory_uses` above already uses, and for
         # the same reason: a memory manager that predates this row is a valid

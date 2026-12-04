@@ -980,6 +980,12 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
     else:
         logger.info("Image generation: model=%s, size=%s, quality=%s (Nobody: prompt not logged)",
                     model_id, size, quality)
+    # `B2401`. A picture's prompt is the person's words: a turn held to local
+    # models does not send it to a cloud image model.
+    from src import route_locality
+    _refused = route_locality.refusal(images_url)
+    if _refused:
+        return {"error": _refused}
 
     try:
         # GPT image models can take 30-120s+ depending on quality
@@ -1176,6 +1182,11 @@ async def do_edit_image(
     else:
         logger.info("Image edit: model=%s, size=%s, quality=%s (Nobody: prompt not logged)",
                     model_id, size, quality)
+    # `B2401`: the edit sends the person's picture and words, as generation's.
+    from src import route_locality
+    _refused = route_locality.refusal(base_url)
+    if _refused:
+        return {"error": _refused}
 
     def _save_edited_image_to_gallery(filename: str) -> str:
         try:
