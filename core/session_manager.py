@@ -672,6 +672,10 @@ class SessionManager:
                 # Delete messages
                 db.query(DbChatMessage).filter(DbChatMessage.session_id == session_id).delete()
 
+            # `B2405`: its tags and their history go with it.
+            from src.chat_tags import forget_chat
+            forget_chat(db, session_id)
+
             # Delete session
             if db_session:
                 db.delete(db_session)
@@ -755,9 +759,10 @@ class SessionManager:
             message, as it always was);
           * archived chats and the hidden names are not listed.
         Ordered by last activity, newest first. The first page also carries
-        every pinned chat and every chat in a folder, wherever its activity
-        falls: the sidebar counts a folder from what it holds, and its × deletes
-        what it holds — a folder half loaded would be counted and deleted half.
+        every pinned chat, every chat in a folder and every tagged chat
+        (`B2405`), wherever its activity falls: the sidebar counts a folder or
+        a tag from what it holds, and a folder's × deletes what it holds — a
+        folder half loaded would be counted and deleted half.
         """
         from sqlalchemy import or_
 
@@ -783,8 +788,12 @@ class SessionManager:
             rows = rows[:limit]
             if offset == 0:
                 on_page = [r.id for r in rows]
+                # `B2405`: and every tagged chat, so "By tag" counts a tag's
+                # chats whole, as a folder's are.
+                from core.database import ChatTag
                 kept = or_(DbSession.is_important == True,  # noqa: E712
-                           func.coalesce(DbSession.folder, "") != "")
+                           func.coalesce(DbSession.folder, "") != "",
+                           DbSession.id.in_(db.query(ChatTag.session_id)))
                 extra = q.filter(kept)
                 if on_page:
                     extra = extra.filter(DbSession.id.notin_(on_page))
