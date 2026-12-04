@@ -685,9 +685,10 @@ def test_every_theme_gets_label_colours_that_match_the_stylesheet():
 
 def test_label_audit_drops_secret_and_text_keys_outright():
     from src import events
-    got = events._label_audit_detail({"password": "hunter2", "api_key": "k", "message": "hi",
-                                      "rows": 3, "controls": ["key_mode", "storage"],
-                                      "nested": {"token": "t", "provider": "api.openai.com"}})
+    # Every credential word and every text word the cleaner knows, as keys.
+    dropped = {f"my_{w}": "x" for w in events._SECRETISH + events._TEXTISH}
+    got = events._label_audit_detail({**dropped, "rows": 3, "controls": ["key_mode", "storage"],
+                                      "nested": {**dropped, "provider": "api.openai.com"}})
     assert got == {"rows": 3, "controls": ["key_mode", "storage"],
                    "nested": {"provider": "api.openai.com"}}
     src = (ROOT / "src/events.py").read_text()
