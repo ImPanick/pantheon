@@ -49,21 +49,24 @@ Splitting the families into separate services is deliberate:
 
 | Service | What it is | Image | State it keeps | Privileges |
 |---|---|---|---|---|
-| `pantheon` | The app: web UI, API, agent loop, scheduler, mail pollers | `ghcr.io/impanick/pantheon` (published from `main`) or built from `Dockerfile` | `./data`, `./logs` (bind mounts by default) | None added. Drops to `PUID`/`PGID`. |
+| `pantheon` | The app: web UI, API, agent loop, scheduler, mail pollers | `ghcr.io/impanick/pantheon`, published by each release, or built from `Dockerfile` | `./data`, `./logs` (bind mounts by default) | None added. Drops to `PUID`/`PGID`. |
 | `chromadb` | Vector store for memory and document search | `chromadb/chroma:1.5.9`, pinned | `chromadb-data` volume | None added |
 | `searxng` | Self-hosted web search | `searxng/searxng`, pinned | `searxng-data` volume | `CHOWN`, `SETGID`, `SETUID`, `DAC_OVERRIDE` only, everything else dropped |
 | `ntfy` | Push for lock-screen approvals | `binwiederhier/ntfy:v2.38.2`, pinned | `ntfy-cache` volume | None added |
-| `workstation-net` | Owns the network namespace the container workstation runs in, and the only thing allowed to write its firewall rules | built from `workstation/` | pairing volume | `NET_ADMIN`, `CHOWN`; all else dropped |
-| `workstation` | Container backend for the desktop: one Ubuntu container, a Unix account and desktop per person. For hosts without KVM. | built from `workstation/` | `workstation-homes`, Android SDK volume | No added capability, `NET_RAW` dropped, one device-cgroup rule for `/dev/kvm` |
-| `workstation-debian` / `-fedora` / `-rocky` | The same desktop on another distro, for people who pick it. Off unless its profile is on. | built from `workstation/` | own homes and pairing volumes | as `workstation` |
-| `workstation-vm` | VM backend for the desktop: a QEMU/KVM machine per person | built from `workstation/vm.Dockerfile` | `workstation-vm` volume (each person's disk) | No added capability, no Docker socket, one device-cgroup rule for `/dev/kvm` (`c 10:232 rwm`) |
-| `android-vm` | Phones: an Android VM per person, beside the desktops, on the host's KVM | built from `workstation/android-vm.Dockerfile` | `android-vm` volume (each person's phone, SDK and keys), `android-vm-pairing` | Starts with `NET_ADMIN` only to write its own kernel rules, then every process runs as uid 500 with no capability. No Docker socket, one device-cgroup rule for `/dev/kvm` (`c 10:232 rwm`) |
+| `workstation-net` | Owns the network namespace the container workstation runs in, and the only thing allowed to write its firewall rules | `ghcr.io/impanick/pantheon-workstation`, published by each release, or built from `workstation/` | pairing volume | `NET_ADMIN`, `CHOWN`; all else dropped |
+| `workstation` | Container backend for the desktop: one Ubuntu container, a Unix account and desktop per person. For hosts without KVM. | `ghcr.io/impanick/pantheon-workstation`, published by each release, or built from `workstation/` (always built with `WORKSTATION_PHONE=on`) | `workstation-homes`, Android SDK volume | No added capability, `NET_RAW` dropped, one device-cgroup rule for `/dev/kvm` |
+| `workstation-debian` / `-fedora` / `-rocky` | The same desktop on another distro, for people who pick it. Off unless its profile is on. | `ghcr.io/impanick/pantheon-workstation:<version>-debian` (`-fedora`), published by each release, or built from `workstation/`; Rocky is built where it runs and does not build yet (`B2362`) | own homes and pairing volumes | as `workstation` |
+| `workstation-vm` | VM backend for the desktop: a QEMU/KVM machine per person | `ghcr.io/impanick/pantheon-workstation-vm`, published by each release for amd64, or built from `workstation/vm.Dockerfile` | `workstation-vm` volume (each person's disk) | No added capability, no Docker socket, one device-cgroup rule for `/dev/kvm` (`c 10:232 rwm`) |
+| `android-vm` | Phones: an Android VM per person, beside the desktops, on the host's KVM | `ghcr.io/impanick/pantheon-android-vm`, published by each release for amd64, or built from `workstation/android-vm.Dockerfile` | `android-vm` volume (each person's phone, SDK and keys), `android-vm-pairing` | Starts with `NET_ADMIN` only to write its own kernel rules, then every process runs as uid 500 with no capability. No Docker socket, one device-cgroup rule for `/dev/kvm` (`c 10:232 rwm`) |
 
 None of the workstation services mounts the Docker socket, runs privileged or publishes a port.
 The pairing token each one shares with the app lives on a named volume the app reads read-only.
 
-Only the `pantheon` image is published to a registry today. Every workstation image builds on the
-machine that runs it, which matters as soon as you leave single-host Compose (below).
+A version tag publishes every image in this table except `chatterbox` and `workstation-rocky`, tagged with the release's
+version, and the compose files pull that version (`.github/release-images.json` is the list;
+`B2360`). Anything a release does not cover is built on the machine that runs it: Chatterbox, the
+two VM images on arm64, a workstation with the phone tools on, and the Rocky workstation, which
+does not build yet (`B2362`).
 
 ---
 
@@ -222,8 +225,9 @@ What a restart of each service interrupts:
 | `workstation-net` | Recreate `workstation` right after (`docker compose up -d workstation`): a new namespace leaves the old one with loopback only, which fails closed | |
 | `chromadb`, `searxng`, `ntfy` | Memory search, web search, push, for the seconds they're down | |
 
-The workstation images build locally, so after pulling a new version run
-`docker compose build --pull` before the per-service `up`, or the old image keeps running.
+On a release install, `docker compose pull` fetches the new release's images before the
+per-service `up`. On a source checkout, run `docker compose build --pull` instead, or the old
+image keeps running.
 
 ### Updating the app with a verified deploy
 
@@ -438,8 +442,8 @@ built.
 `docker-compose.yml` as it stands. Swarm uses `docker stack deploy`, not Helm. What it will take:
 
 - **Images from a registry.** `docker stack deploy` ignores `build:`. The app image is published;
-  the workstation images aren't, so they'd be built and pushed to your registry first
-  (`docker compose build`, then tag and push each).
+  so are the workstation images (the VM images for amd64 only), so a stack can name a release's
+  tags directly.
 - **The VM services don't fit Swarm as written.** Swarm services can't take a device-cgroup rule or
   a device, so `workstation-vm` would get no KVM and fall back to TCG. `network_mode:
   "service:workstation-net"`, which the container workstation depends on to share the gate's

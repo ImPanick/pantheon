@@ -394,13 +394,17 @@ Re-measured 2026-12-03, after the wave that gave Apollo's page to the chat (`B22
 
 **Direction as of 2026-12-03, after the Apollo page wave: the open count is rising.**
 
-Re-measured 2026-12-03, after the eighth Code IDE wave (`code-ide` P8) was merged with the Apollo page wave: **9 filed, 9 closed**, open **225 → 225**, flat: as many rows were closed in the window as were filed. The ship-line composition is 0 of the last 40 `B` rows (`B2177`–`B2328`).
+Re-measured 2026-12-03, after the failed-command wave (`B2340`): **76 filed, 60 closed**, open **210 → 226**, rising by one more, the row this wave filed and built, claimed until the owner has tested it. The window moved on by one wave. The ship-line composition is 0 of the last 40 `B` rows (`B2163`–`B2340`).
 
-**Direction as of 2026-12-03, after the eighth Code IDE wave: the open count is flat.**
+**Direction as of 2026-12-03, after the failed-command wave: the open count is rising.**
 
-Re-measured 2026-12-03, after the ninth Code IDE wave (`code-ide` P9): **19 filed, 9 closed**, open **215 → 225**, rising. The window now starts before the Apollo goal-run and page waves, which filed ten rows held open until the owner has tested them. The ship-line composition is 0 of the last 40 `B` rows (`B2190`–`B2329`).
+Re-measured 2026-12-04, after the eighth Code IDE wave (`code-ide` P8) was merged with the failed-command and tagged-release waves: **9 filed, 9 closed**, open **229 → 229**, flat: as many rows were closed in the window as were filed. The ship-line composition is 0 of the last 40 `B` rows (`B2193`–`B2362`).
 
-**Direction as of 2026-12-03, after the ninth Code IDE wave: the open count is rising.**
+**Direction as of 2026-12-04, after the eighth Code IDE wave: the open count is flat.**
+
+Re-measured 2026-12-04, after the ninth Code IDE wave (`code-ide` P9), merged with the failed-command and tagged-release waves: **23 filed, 9 closed**, open **215 → 229**, rising. The window now starts before the Apollo goal-run and page waves and takes in the failed-command and tagged-release waves, whose rows are held open until the owner has tested them. The ship-line composition is 0 of the last 40 `B` rows (`B2194`–`B2362`).
+
+**Direction as of 2026-12-04, after the ninth Code IDE wave: the open count is rising.**
 
 ### A second number, which is the one that moves
 
