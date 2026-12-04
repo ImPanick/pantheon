@@ -631,10 +631,13 @@ export function refreshSkillGateHints() {
 async function syncPrefSelect(elementId, prefKey, defaultVal, said, prefs = null) {
   const select = document.getElementById(elementId);
   if (!select) return;
-  const allowed = new Set([...select.options].map((o) => o.value));
+  // A <select> lists its options; anything else bound here (a test's stub)
+  // has none, so only a known value is checked against them.
+  const allowed = new Set(Array.from(select.options || [], (o) => o.value));
   try {
     const data = await _prefValue(prefKey, prefs);
-    const v = data && allowed.has(data.value) ? data.value : defaultVal;
+    const known = data && (allowed.size === 0 ? typeof data.value === 'string' : allowed.has(data.value));
+    const v = known ? data.value : defaultVal;
     select.value = v;
   } catch (e) {
     console.error(`Failed to load ${prefKey} pref:`, e);
