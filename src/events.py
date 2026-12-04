@@ -479,7 +479,7 @@ def record_llm_round(session_id: str, metrics: Dict[str, Any], *,
             from src import nobody_mode
             db.add(Event(
                 kind="llm_round",
-                session_id=None if nobody_mode.keeps_nothing() else session_id,
+                session_id=session_id if nobody_mode.current_policy().keeps_history else None,
                 run_id=_run_id.get(),
                 owner=owner,
                 model=_safe_label(metrics.get("model") or metrics.get("actual_model")),

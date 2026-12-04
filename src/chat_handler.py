@@ -47,7 +47,7 @@ def _sync_upload_vision_to_gallery(file_info: Dict[str, Any], owner: Optional[st
     if not file_hash or not text:
         return
     from src import nobody_mode
-    if nobody_mode.keeps_nothing():   # `B2097`: a Nobody turn's reading is not kept
+    if not nobody_mode.current_policy().gallery:   # `B2097`/`B2400`: not kept in the Gallery
         return
     try:
         from core.database import GalleryImage, SessionLocal
@@ -291,7 +291,7 @@ class ChatHandler:
                             # `B2097`: a Nobody turn's description is used and
                             # not cached on disk.
                             from src import nobody_mode as _nobody
-                            if vl_desc and not vl_desc.startswith("[") and not _nobody.keeps_nothing():
+                            if vl_desc and not vl_desc.startswith("[") and _nobody.current_policy().vision_cache:
                                 try:
                                     os.makedirs(os.path.join(UPLOAD_DIR, ".vision"), exist_ok=True)
                                     with open(_vcache, "w", encoding="utf-8") as _vf:

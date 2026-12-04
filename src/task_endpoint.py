@@ -32,9 +32,13 @@ def resolve_side_job_endpoint(fallback_url=None, fallback_model=None, fallback_h
     Utility model an admin set for exactly this light work was passed over and
     the chat's own model, on a local server the one holding the conversation's
     cache, did the job."""
+    # `B2401`. A setting whose model the turn's route guard would refuse is
+    # passed over, so a chat held to local models never sends its words to a
+    # cloud model for its title or its memories.
+    from src import route_locality
     for prefix in ("task", "utility"):
         url, model, headers = resolve_endpoint(prefix, owner=owner)
-        if url and model:
+        if url and model and route_locality.allowed(url):
             return url, model, headers
     return fallback_url, fallback_model, fallback_headers
 
