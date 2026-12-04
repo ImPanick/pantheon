@@ -2092,9 +2092,12 @@ async def run_post_response_tasks(
 
     # `B2428`. A labeled chat's own memory job: it keeps what the turn taught
     # in label-private memory when its labels have that on, and does nothing
-    # otherwise (also for a chat the tag pass above labels this turn).
+    # otherwise (also for a chat the tag pass above labels this turn). Only a
+    # labeled chat, or one the tag pass may label, has such memory at all.
     if (allow_background_extraction and _policy.keeps_history and not compare_mode
-            and _should_extract and uprefs.get("auto_memory", True)):
+            and _should_extract and uprefs.get("auto_memory", True)
+            and (getattr(sess, "label_set", None)
+                 or any(name == "tags" for name, _job in _extraction_jobs))):
         from src.label_memory import extract_and_remember
         _extraction_jobs.append(("label_memory", extract_and_remember(sess, session_id, owner)))
 
