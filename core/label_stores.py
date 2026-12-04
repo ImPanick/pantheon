@@ -696,6 +696,7 @@ def backup(label_set: str, main_bind, *, dest_root: Optional[str] = None,
     Restoring it needs the key-encryption keys, by design. SQLite
     compartments only; a Postgres compartment is backed up with that
     database."""
+    _check_set(label_set)
     location = recorded_location(label_set, main_bind)
     if location is None:
         raise CompartmentError(f"there is no compartment for {label_set}")
@@ -705,8 +706,11 @@ def backup(label_set: str, main_bind, *, dest_root: Optional[str] = None,
                                "(pg_dump of its schema), not from here")
     eng = engine_for(label_set, main_bind, location=location)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    root = os.path.join(dest_root or backup_root(main_bind), label_set)
-    folder = os.path.join(root, stamp)
+    base = os.path.realpath(dest_root or backup_root(main_bind))
+    root = os.path.realpath(os.path.join(base, label_set))
+    folder = os.path.realpath(os.path.join(root, stamp))
+    if not folder.startswith(base + os.sep):
+        raise CompartmentError(f"'{label_set}' would back up outside the backup folder")
     os.makedirs(folder, exist_ok=True)
     try:
         os.chmod(root, 0o700)
@@ -801,6 +805,7 @@ def restore_check(label_set: str, main_bind, *, backup_path: Optional[str] = Non
     Records the result on the compartment and in the audit. Never touches
     the live compartment."""
     from src.label_crypto import LabelKeyMissing, open_backup_message
+    _check_set(label_set)
     path = backup_path or latest_backup(label_set, main_bind)
     result: Dict[str, Any] = {"label_set": label_set, "ok": False, "opened": 0, "sampled": 0,
                               "chain_ok": False, "why": None}
@@ -837,7 +842,8 @@ def restore_check(label_set: str, main_bind, *, backup_path: Optional[str] = Non
                 open_backup_message(keys, sid, owner, lset, mid, content, main_bind)
                 opened += 1
             except LabelKeyMissing as e:
-                result["why"] = f"a message does not open with the backup's keys: {e}"
+                logger.warning("restore check of %s: message %s does not open: %s", label_set, mid, e)
+                result["why"] = "a message does not open with the backup's keys (the server log names it)"
                 break
         result["sampled"], result["opened"] = len(rows), opened
         from src.events import label_audit_contains, verify_label_audit
@@ -916,8 +922,13 @@ def health(main_bind) -> List[Dict[str, Any]]:
                 item["chats"] = conn.execute(text("SELECT COUNT(*) FROM sessions")).scalar() or 0
                 item["messages"] = conn.execute(text("SELECT COUNT(*) FROM chat_messages")).scalar() or 0
             item["opens"], item["problem"] = True, None
-        except Exception as e:  # noqa: BLE001 — shown to the admin as it is
-            item["opens"], item["problem"] = False, str(e)
+        except Exception as e:  # noqa: BLE001 — one compartment never hides the rest
+            # The exception's own text can carry a database URL with its
+            # password, so the admin sees its kind and the log has the rest.
+            logger.warning("compartment %s does not open: %s", c["id"], e)
+            item["opens"] = False
+            item["problem"] = (f"its database does not open ({type(e).__name__}); "
+                               "the server log has the reason")
             item["chats"] = item["messages"] = None
         out.append(item)
     return out
