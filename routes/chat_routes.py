@@ -1689,7 +1689,7 @@ def setup_chat_routes(
         # chat, as `/api/chat_stream` does, and the request's `incognito` can
         # only make it stricter. The Apollo space pin holds this door too.
         turn_policy = _nobody.policy_of(bool(chat_request.incognito)).stricter(
-            _nobody.session_policy(sess))
+            await asyncio.to_thread(_nobody.session_policy, sess))
         incognito = not turn_policy.keeps_history
         _pinned_space, _route_guard = await asyncio.to_thread(_apollo_space_pin, owner, session)
         if _pinned_space:
@@ -2160,7 +2160,8 @@ def setup_chat_routes(
             # stored about the chat, made stricter (never looser) by the
             # client's `incognito`. Every gate below reads `turn_policy`; the
             # old name keeps its meaning, "this turn keeps no history".
-            turn_policy = _nobody.policy_of(incognito).stricter(_nobody.session_policy(sess))
+            turn_policy = _nobody.policy_of(incognito).stricter(
+                await asyncio.to_thread(_nobody.session_policy, sess))
             incognito = not turn_policy.keeps_history
             if tool_approval_id:
                 _reject_delegated_tool_approval(request)
