@@ -56,7 +56,10 @@ Then, each step only when it is missing, under `~/.pantheon/android-host`
    archive is recorded the first time and required on every reinstall;
    `bootstrap pins` prints them in the shape of `sdk-pins.json`, so they can be
    committed. An SDK folder Pantheon did not install is used only at the
-   pinned revision and never changed.
+   pinned revision and never changed. Google prunes old revisions from its
+   catalogue; when the pinned one is gone, the newest stable revision of the
+   same major is installed instead, checked the same way, said in the log and
+   recorded on the host, and it stays until the pin moves.
 3. `emulator -accel-check`. With no usable hypervisor it stops here and says
    what to change on this OS (`/dev/kvm` and the `kvm` group, Windows
    Hypervisor Platform, or running on the Mac rather than in a VM).

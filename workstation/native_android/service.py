@@ -228,7 +228,7 @@ def install(layout, wanted, *, token_file, bind, port):
     # Licence files the SDK checks, written from the texts the admin accepted.
     B.ensure_consent(layout, abi, catalogue, accept=set(), interactive=False)
     needs = [n for n in ('emulator', 'platform-tools')
-             if B.installed_revision(layout.sdk, n)[0] != B.load_pins()[n]['revision']]
+             if B.installed_revision(layout.sdk, n)[0] != B.target_revision(layout, n, host)]
     if needs or not layout.netsimd.exists():
         probe = layout.sdk if layout.sdk.exists() else layout.sdk.parent
         probe.mkdir(parents=True, exist_ok=True)
