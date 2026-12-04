@@ -49,7 +49,7 @@ def tools_zip() -> bytes:
 class Repo:
     """A fake dl.google.com: the catalogue, the image catalogue and archives."""
 
-    def __init__(self, archives=None, bad_sha1=()):
+    def __init__(self, archives=None, bad_sha1=(), channels=None):
         self.files: dict[str, bytes] = {}
         self.calls: list[str] = []
         archives = archives or {
@@ -72,6 +72,8 @@ class Repo:
                              + (f'<host-arch>{arch}</host-arch>' if arch else '') + '</archive>')
             packages.append(f'<remotePackage path="{path}"><revision><major>{parts[0]}</major><minor>{parts[1]}</minor>'
                             f'<micro>{parts[2]}</micro></revision><uses-license ref="android-sdk-license"/>'
+                            + (f'<channelRef ref="{(channels or {})[path, revision]}"/>'
+                               if (path, revision) in (channels or {}) else '') +
                             f'<archives>{"".join(items)}</archives></remotePackage>')
         self.files[B.CATALOGUE] = (
             '<sdk:sdk-repository xmlns:sdk="http://schemas.android.com/sdk/android/repo/repository2/03">'
