@@ -335,6 +335,13 @@ async function syncToggles({ fresh = false } = {}) {
                        'New memories are used straight away',
                        'New memories wait for you — see "proposed" in the Brain',
                        false, prefs);
+  // `B2406` / `B2409`. The model's tag pass, and how a chat's tags steer
+  // which memories it recalls.
+  await syncPrefToggle('auto-tags-toggle', 'auto_tags', 'The model tags chats as they go',
+                       'The model leaves chat tags alone', false, prefs);
+  await syncPrefSelect('tag-recall-mode-select', 'tag_recall_mode', 'boost',
+                       (v) => (v === 'strict' ? 'Only memories from chats sharing a tag'
+                         : 'Memories from chats sharing a tag come first'), prefs);
   await syncPrefSlider('skill-confidence-slider', 'skill_min_confidence', 'skill-confidence-label', 0.85, prefs);
   await syncPrefNumber('skill-max-input', 'skill_max_injected', 3, prefs);
 
@@ -615,6 +622,45 @@ export function refreshSkillGateHints() {
   });
   if (hintEl) hintEl.textContent = hints.confidence;
   if (couplingEl) couplingEl.textContent = hints.coupling;
+}
+
+/**
+ * `B2409`. Load/save a pref with a few named values, backed by a <select>.
+ * `said(value)` is the toast once it is saved.
+ */
+async function syncPrefSelect(elementId, prefKey, defaultVal, said, prefs = null) {
+  const select = document.getElementById(elementId);
+  if (!select) return;
+  const allowed = new Set([...select.options].map((o) => o.value));
+  try {
+    const data = await _prefValue(prefKey, prefs);
+    const v = data && allowed.has(data.value) ? data.value : defaultVal;
+    select.value = v;
+  } catch (e) {
+    console.error(`Failed to load ${prefKey} pref:`, e);
+  }
+  if (!select.dataset.bound) {
+    select.dataset.bound = '1';
+    let was = select.value;
+    select.addEventListener('change', async () => {
+      const v = select.value;
+      try {
+        const res = await fetch(`${window.location.origin}/api/prefs/${prefKey}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value: v })
+        });
+        if (!res.ok) { select.value = was; showError('Failed to save preference'); return; }
+        was = v;
+        _rememberPref(prefKey, v);
+        showToast(said(v));
+      } catch (e) {
+        console.error(`Failed to save ${prefKey} pref:`, e);
+        select.value = was;
+        showError('Failed to save preference');
+      }
+    });
+  }
 }
 
 /** Load/save an integer-valued pref backed by a <input type="number">. */

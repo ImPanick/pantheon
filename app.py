@@ -1153,7 +1153,7 @@ app.include_router(setup_session_routes(
 
 # `B2405`: tags on a person's chats.
 from routes.tag_routes import setup_tag_routes
-app.include_router(setup_tag_routes())
+app.include_router(setup_tag_routes(memory_manager))   # `B2408`
 
 # Admin Danger Zone wipes (Settings → System → Danger Zone)
 from routes.admin_wipe.admin_wipe_routes import setup_admin_wipe_routes

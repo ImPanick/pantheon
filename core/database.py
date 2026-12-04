@@ -728,7 +728,7 @@ class ChatTagEvent(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     session_id = Column(String, nullable=False, index=True)
     owner = Column(String, nullable=True, index=True)
-    action = Column(String, nullable=False)          # add | rename | drop | pin | unpin
+    action = Column(String, nullable=False)          # add | rename | drop | pin | unpin | refuse (`B2406`)
     old_slug = Column(String, nullable=True)
     new_slug = Column(String, nullable=True)
     actor = Column(String, nullable=False, default="user")

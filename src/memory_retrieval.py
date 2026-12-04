@@ -44,6 +44,7 @@ than anything more flattering.
 
 from __future__ import annotations
 
+import inspect
 import math
 import re
 import time
@@ -360,6 +361,31 @@ def _project_boost(project: str | None, memory: dict) -> float:
     return _PROJECT_BOOST if memory.get("project") == project else 1.0
 
 
+#: `B2409`. A memory from a chat that carries one of this chat's tags ranks
+#: ahead of one that does not, by this much on both relevance terms.
+_TAG_BOOST = 1.3
+
+
+def _tag_boost(tags, memory: dict) -> tuple:
+    """`(_TAG_BOOST, shared tags)` for a memory carrying one of `tags`, else
+    `(1.0, ())`. Like `_project_boost`, it sharpens and cannot invent: a memory
+    that matched nothing still scores nothing, and one with no tags (every
+    memory written before tags) is neutral, not demoted."""
+    if not tags:
+        return 1.0, ()
+    shared = tuple(sorted(set(tags) & set(memory.get("tags") or ())))
+    return (_TAG_BOOST, shared) if shared else (1.0, ())
+
+
+def scope_by_tags(memories: list, tags) -> list:
+    """`B2409`, the strict recall mode: only the memories carrying one of
+    `tags`. No tags, no scope."""
+    if not tags:
+        return list(memories or [])
+    want = set(tags)
+    return [m for m in memories or [] if want & set(m.get("tags") or ())]
+
+
 # ── scoring ───────────────────────────────────────────────────────────────────
 
 
@@ -379,18 +405,37 @@ def _bm25(query_tokens, mem_tokens, doc_freq, n_docs, avg_len):
     return score, shared
 
 
-def _vector_scores(query, memories, vector, k):
-    """What the index said, or nothing, plus whether it was reachable at all."""
+def _vector_scores(query, memories, vector, k, owner=None):
+    """What the index said, or nothing, plus whether it was reachable at all.
+
+    `B2410`. With an `owner`, the index is asked about these memories only
+    (`MemoryVectorStore.search(only=...)`): it holds every person's memories in
+    one collection, and the top twenty across all of them could be someone
+    else's, leaving this person's best match unranked. A store without that
+    argument (a test double, an older store) is asked as before."""
     healthy = bool(vector and getattr(vector, "healthy", False))
     if not healthy:
         return {}, False
     known = {m.get("id") for m in memories}
     out = {}
-    for row in vector.search(query, k=min(k * 3, 20)) or ():
+    n = min(k * 3, 20)
+    if owner and _takes_only(vector):
+        rows = vector.search(query, k=n, only=[i for i in known if i])
+    else:
+        rows = vector.search(query, k=n)
+    for row in rows or ():
         mid = row.get("memory_id") if isinstance(row, dict) else None
         if mid in known:
             out[mid] = max(row.get("score") or 0.0, 0.0)
     return out, True
+
+
+def _takes_only(vector) -> bool:
+    """Whether this store's `search` can be scoped to a list of ids."""
+    try:
+        return "only" in inspect.signature(vector.search).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def _admission_floor(healthy: bool) -> float:
@@ -403,7 +448,7 @@ def _admission_floor(healthy: bool) -> float:
     return _W_KEYWORD_ALONE * _MIN_KEYWORD
 
 
-def _rank(query, memories, k, vector, report, now):
+def _rank(query, memories, k, vector, report, now, tags=None, owner=None):
     """One scoring pass. Returns `[(score, memory, reason)]`, best first."""
     if report is not None:
         # Written before every early return. A report left empty by a bail-out
@@ -452,7 +497,7 @@ def _rank(query, memories, k, vector, report, now):
         return []
 
     query_tokens = set(content_tokens(query))
-    vectors, healthy = _vector_scores(query, memories, vector, k)
+    vectors, healthy = _vector_scores(query, memories, vector, k, owner=owner)
 
     if report is not None:
         # `healthy` and not `vectors`: an index that is up and matched nothing
@@ -516,6 +561,11 @@ def _rank(query, memories, k, vector, report, now):
         # verbatim match, which is what an additive second boost would do.
         boost *= _project_boost(project, memory)
         keyword = min(keyword * boost, 1.0)
+        # `B2409`. Kept apart from `boost`, whose reason names the intent.
+        tag_boost, tag_shared = _tag_boost(tags, memory)
+        if tag_boost > 1.0:
+            keyword = min(keyword * tag_boost, 1.0)
+            vector_score = min(vector_score * tag_boost, 1.0)
 
         days_old = max((now - (memory.get("timestamp") or 0)) / 86400, 0)
         recency = 1.0 / (1.0 + days_old * 0.05)
@@ -550,7 +600,7 @@ def _rank(query, memories, k, vector, report, now):
 
         row = (final, memory, _reason(
             vector_score, keyword, shared, boost, intent, healthy, days_old, verbatim,
-            int(memory.get("mention_sessions", 0) or 0)))
+            int(memory.get("mention_sessions", 0) or 0), tagged=tag_shared))
         if mid:
             pool[mid] = row
         # The gates are unchanged and still decide what RANKS. What changed is
@@ -785,7 +835,7 @@ def _verbatim(query: str, memory: dict) -> bool:
 
 
 def _reason(vector_score, keyword, shared, boost, intent, healthy, days_old,
-            verbatim=False, sessions=0) -> str:
+            verbatim=False, sessions=0, tagged=()) -> str:
     """Why this memory was chosen, from what the code did.
 
     `H11`'s discipline. A reason reverse-engineered from a final score is a
@@ -810,6 +860,9 @@ def _reason(vector_score, keyword, shared, boost, intent, healthy, days_old,
     if boost > 1.0:
         parts.append(f"reads as a {intent} question and this memory answers that kind"
                      f" (×{boost:g} on the wording score)")
+    if tagged:
+        parts.append(f"from a chat tagged {', '.join(tagged[:3])}, like this one"
+                     f" (×{_TAG_BOOST:g})")
     if not healthy:
         parts.append("matched on wording alone — semantic search was unavailable")
     if sessions > 1:
@@ -823,7 +876,8 @@ def _reason(vector_score, keyword, shared, boost, intent, healthy, days_old,
 
 
 def retrieve(query: str, memories: list, k: int = 5, *,
-             vector=None, report: dict | None = None, now: float | None = None) -> list:
+             vector=None, report: dict | None = None, now: float | None = None,
+             tags=None, owner: str | None = None) -> list:
     """The memories relevant to `query`, best first.
 
     `report`, when given, is filled with which engine answered (`B61`). It is an
@@ -832,11 +886,13 @@ def retrieve(query: str, memories: list, k: int = 5, *,
     read is how the `_build_base_prompt` 3-tuple broke eleven tests.
     """
     return [memory for _score, memory, _why in
-            _rank(query, memories, k, vector, report, now if now is not None else time.time())]
+            _rank(query, memories, k, vector, report, now if now is not None else time.time(),
+                  tags=tags, owner=owner)]
 
 
 def explain(query: str, memories: list, k: int = 5, *,
-            vector=None, report: dict | None = None, now: float | None = None) -> list:
+            vector=None, report: dict | None = None, now: float | None = None,
+            tags=None, owner: str | None = None) -> list:
     """The same selection, with the score and the reason kept. `H11`.
 
     Returns `[{"memory": dict, "score": float, "reason": str}]`, best first.
@@ -845,7 +901,8 @@ def explain(query: str, memories: list, k: int = 5, *,
     """
     return [{"memory": memory, "score": round(score, 4), "reason": why}
             for score, memory, why in
-            _rank(query, memories, k, vector, report, now if now is not None else time.time())]
+            _rank(query, memories, k, vector, report, now if now is not None else time.time(),
+                  tags=tags, owner=owner)]
 
 
 def query_intent(query: str) -> str | None:

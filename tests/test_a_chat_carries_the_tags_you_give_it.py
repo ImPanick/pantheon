@@ -393,4 +393,4 @@ def test_the_sidebar_wires_the_tags_in():
     assert 'data-sort="tag"' in (ROOT / "static/index.html").read_text()
     sw = (ROOT / "static/sw.js").read_text()
     assert "'/static/js/chatTags.js'" in sw
-    assert "setup_tag_routes()" in (ROOT / "app.py").read_text()
+    assert "setup_tag_routes(" in (ROOT / "app.py").read_text()

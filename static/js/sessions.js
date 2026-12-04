@@ -7,7 +7,7 @@
 // This module handles all session-related operations
 
 import Storage from './storage.js';
-import uiModule, { autoResize, styledPrompt } from './ui.js';
+import uiModule, { autoResize, styledConfirm, styledPrompt } from './ui.js';
 import chatRenderer from './chatRenderer.js?v=20261009census';
 import { STEP_LIMIT_CONTINUE_PROMPT, withdrawContinueOffers } from './agentStops.js';   // `B941`
 import { providerLogo } from './providers.js';
@@ -18,7 +18,7 @@ import backStack from './backStack.js';   // `P23-01`
 import { onToolVisibilityApplied, toolShown } from './ui_visibility.js';   // `B1194`
 import approvalModeModule from './approvalMode.js';   // `D-2026-10-09-01` §2
 import { getDefaultChat } from './appConfig.js';   // `B1228`
-import { addTag, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`
+import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
 
 const API_BASE = window.location.origin;
 
@@ -784,6 +784,30 @@ async function _tagChange(sessionId, change, done) {
 }
 
 /**
+ * `B2407`. A chat's tag history, newest first, in a dialog that only shows:
+ * who changed which tag, when, and the model's reason where it gave one.
+ */
+async function showTagHistory(s) {
+  let rows;
+  try {
+    rows = await fetchTagHistory(s.id);
+  } catch (err) {
+    uiModule.showError(err && err.message ? err.message : 'The tag history could not be read.');
+    return;
+  }
+  const display = {};
+  for (const t of tagVocabulary(sessions)) display[t.slug] = t.display;
+  const items = rows.map((ev) => describeTagEvent(ev, display));
+  await styledConfirm(items.length ? `${items.length} change${items.length === 1 ? '' : 's'}, newest first.`
+    : 'No tag on this chat has changed yet.', {
+    title: `Tag history: ${s.name || 'this chat'}`,
+    confirmText: 'Done',
+    cancelText: '',
+    details: items.length ? { items } : null,
+  });
+}
+
+/**
  * `B2405`. The chat menu's "Tags" submenu: the chat's tags, each with Pin or
  * Unpin and Remove, a click on the name to rename it; the person's other tags
  * to add in one press; and "+ New tag". A tag the person adds is pinned, so
@@ -881,6 +905,19 @@ function buildTagSubmenu(s, dropdown) {
     await _tagChange(s.id, () => addTag(s.id, text.trim()), 'Tagged');
   });
   sub.appendChild(newOpt);
+
+  // `B2407`. Every change to this chat's tags, the person's and the model's,
+  // and every change the model was stopped from making.
+  const histOpt = document.createElement('button');
+  histOpt.type = 'button';
+  histOpt.className = 'dropdown-item-compact session-tag-history';
+  histOpt.textContent = 'Tag history\u2026';
+  histOpt.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    close();
+    await showTagHistory(s);
+  });
+  sub.appendChild(histOpt);
 
   item.addEventListener('click', (e) => {
     e.stopPropagation();

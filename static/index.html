@@ -656,6 +656,23 @@
             </div>
             <p class="memory-desc" id="auto-approve-memories-hint" style="margin:6px 0 0;"></p>
           </div>
+          <!-- `B2406` / `B2409`. Chat tags: whether the model tags a chat as it
+               goes (it never touches a tag you put on), and how a chat's tags
+               steer the memories it recalls. -->
+          <div class="admin-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px">
+              <h2 style="margin:0;display:inline-flex;align-items:center;gap:6px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--accent, var(--red))" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>Model tags chats</h2>
+              <label class="admin-switch" style="flex-shrink:0"><input type="checkbox" id="auto-tags-toggle" aria-label="Model tags chats" checked /><span class="admin-slider"></span></label>
+            </div>
+            <p class="memory-desc" style="margin:6px 0 0;">Every few turns the model adds, renames or drops its own tags on a chat. Tags you put on are pinned and it leaves them alone.</p>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;margin-top:8px">
+              <label for="tag-recall-mode-select" style="margin:0">Recall by tag</label>
+              <select id="tag-recall-mode-select" class="memory-sort-select" aria-label="Recall by tag">
+                <option value="boost">Prefer memories from chats sharing a tag</option>
+                <option value="strict">Only memories from chats sharing a tag</option>
+              </select>
+            </div>
+          </div>
         </div>
       </div>
     </div>

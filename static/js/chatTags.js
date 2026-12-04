@@ -175,7 +175,59 @@ export function removeTag(sid, slug) {
   return _send(`${API_BASE}/api/session/${_sid(sid)}/tags/${_slug(slug)}`, 'DELETE');
 }
 
+/**
+ * `B2407`. A chat's tag history, newest first: `[{action, old_slug, new_slug,
+ * actor, reason, ts}]`. Every change is there, the person's and the model's,
+ * and so is every change the model asked for and was refused.
+ */
+export async function fetchTagHistory(sid) {
+  const res = await fetch(`${API_BASE}/api/session/${_sid(sid)}/tags/history`);
+  let data = {};
+  try { data = await res.json(); } catch (_) { /* an empty answer */ }
+  if (!res.ok) {
+    const why = (data && data.detail) || `The tag history could not be read (${res.status}).`;
+    throw new Error(typeof why === 'string' ? why : 'The tag history could not be read.');
+  }
+  return Array.isArray(data.history) ? data.history : [];
+}
+
+/** Who made a change, in words: "You", or the model by its name. */
+export function tagActor(actor) {
+  const a = String(actor || '');
+  if (!a || a === 'user') return 'You';
+  if (a.startsWith('model:')) return a.slice(6) ? `The model (${a.slice(6)})` : 'The model';
+  if (a === 'model') return 'The model';
+  return a;
+}
+
+/**
+ * One history row as a line a person reads: `{label, note}`, the label what
+ * happened and who did it, the note when and why. `display` maps a slug to
+ * the words the sidebar shows for it, where it still has them.
+ */
+export function describeTagEvent(ev, display = {}) {
+  const name = (slug) => (slug && display[slug]) || slug || '';
+  const who = tagActor(ev && ev.actor);
+  const oldT = name(ev && ev.old_slug);
+  const newT = name(ev && ev.new_slug);
+  let what;
+  switch (ev && ev.action) {
+    case 'add': what = `${who} added "${newT}"`; break;
+    case 'rename': what = `${who} renamed "${oldT}" to "${newT}"`; break;
+    case 'drop': what = `${who} removed "${oldT}"`; break;
+    case 'pin': what = `${who} pinned "${newT || oldT}"`; break;
+    case 'unpin': what = `${who} unpinned "${newT || oldT}"`; break;
+    case 'refuse': what = `${who} was stopped from changing "${oldT || newT}"`; break;
+    default: what = `${who} changed "${newT || oldT}"`;
+  }
+  let when = '';
+  const t = ev && ev.ts ? new Date(ev.ts) : null;
+  if (t && !Number.isNaN(t.getTime())) when = t.toLocaleString();
+  const note = [when, ev && ev.reason ? String(ev.reason) : ''].filter(Boolean).join(' \u00b7 ');
+  return { label: what, note };
+}
+
 export default {
   ROW_CHIPS, tagsOf, tagVocabulary, filterByTags, groupByTag, tagChips, tagFilterBar,
-  addTag, renameTag, pinTag, removeTag,
+  addTag, renameTag, pinTag, removeTag, fetchTagHistory, tagActor, describeTagEvent,
 };
