@@ -956,6 +956,55 @@ def _apollo_space_pin(owner, session_id):
         return None, None
 
 
+_LABEL_GUARD_UNREAD = ("This chat's labels could not be read, so it keeps to local models "
+                       "for now. Switch to a local model to go on.")
+
+
+def _label_route_guard(owner, session_id):
+    """`B2416`. The route guard a labeled chat's turn runs under
+    (`src/chat_labels.route_guard`), or None for an unlabeled chat. Reads the
+    database: call it off the event loop. A read that fails holds the turn to
+    local models, which only ever withholds."""
+    if not session_id:
+        return None
+    try:
+        from src.chat_labels import route_guard
+        _ldb = SessionLocal()
+        try:
+            return route_guard(_ldb, session_id, owner)
+        finally:
+            _ldb.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("label route guard unread, holding the turn local: %s", type(exc).__name__)
+        return _route_locality.RouteGuard(local_only=True, sentence=_LABEL_GUARD_UNREAD,
+                                          session_id=session_id, owner=owner, label_set="unknown")
+
+
+def _turn_route_guard(owner, session_id):
+    """``(space name, route guard)``: the Apollo space pin (`B2400`) and the
+    chat's labels (`B2416`), the stricter of the two. Off the event loop."""
+    name, space_guard = _apollo_space_pin(owner, session_id)
+    label_guard = _label_route_guard(owner, session_id)
+    if label_guard is None:
+        return name, space_guard
+    return name, label_guard.stricter(space_guard)
+
+
+def _refuse_for_route(guard, url) -> None:
+    """`B2418`. Before a labeled chat's turn starts: the chat's own model,
+    asked of the turn's guard. A cloud provider not yet named to the owner
+    answers 409 with the notice the composer shows (`B2419`); a model the
+    labels keep out answers 409 with the sentence that says why. Off the
+    event loop (it reads the configured endpoints and the chat's notices)."""
+    if guard is None or guard.reach == "allow":
+        return
+    sentence, notice = _route_locality.screen(guard, url)
+    if notice is not None:
+        raise HTTPException(409, {"sentence": sentence, "notice": notice, "reason": "cloud_notice"})
+    if sentence:
+        raise HTTPException(409, sentence)
+
+
 def _ensure_current_request_is_latest_user(
     messages: List[Dict[str, Any]], current_message: str, *, incognito: bool = False,
 ) -> List[Dict[str, Any]]:
@@ -1691,7 +1740,9 @@ def setup_chat_routes(
         turn_policy = _nobody.policy_of(bool(chat_request.incognito)).stricter(
             _nobody.session_policy(sess))
         incognito = not turn_policy.keeps_history
-        _pinned_space, _route_guard = await asyncio.to_thread(_apollo_space_pin, owner, session)
+        _pinned_space, _route_guard = await asyncio.to_thread(_turn_route_guard, owner, session)
+        # `B2418`: a labeled chat's own model, held to its labels before anything is sent.
+        await asyncio.to_thread(_refuse_for_route, _route_guard, sess.endpoint_url)
         if _pinned_space:
             from src.apollo import spaces as _spaces
 
@@ -1879,6 +1930,12 @@ def setup_chat_routes(
                 ),
             )
             _nonstream_metadata.setdefault("context_trimmed", False)
+            # `B2420`: a labeled chat's reply says where it was answered; an
+            # unlabeled one carries no badge, as on the stream door.
+            _badge = (actual_route.get("locality")
+                      if getattr(_route_guard, "label_set", "") else None)
+            if _badge:
+                _nonstream_metadata["locality"] = _badge
             _clean_reply, _clean_md = clean_thinking_for_save(
                 reply,
                 _nonstream_metadata,
@@ -1913,6 +1970,7 @@ def setup_chat_routes(
                 "requested_endpoint_label": requested_route.get("endpoint_label"),
                 "endpoint_id": actual_route.get("endpoint_id"),
                 "endpoint_label": actual_route.get("endpoint_label"),
+                **({"locality": _badge} if _badge else {}),   # `B2420`
             }
 
         with _nobody.turn_scope(turn_policy), _route_locality.guard_scope(_route_guard):
@@ -2385,8 +2443,14 @@ def setup_chat_routes(
         # chat's model, a fallback, a side job, a picture and an embedding are
         # all held to local models — read before the context is built, which
         # embeds the message to recall memory.
+        # `B2416`: and a labeled chat's labels, the stricter of the two.
         _pinned_space, _route_guard = await asyncio.to_thread(
-            _apollo_space_pin, owner, session)
+            _turn_route_guard, owner, session)
+        # `B2418`. Before the message is kept: a labeled chat's model, asked of
+        # its labels, so a notice or a refusal leaves the message in the
+        # composer and nothing in the chat.
+        if not tool_approval_continuation:
+            await asyncio.to_thread(_refuse_for_route, _route_guard, sess.endpoint_url)
 
         # Build shared context (stream path uses enhanced_message for context preface).
         # `B2097`: inside a Nobody turn's scope, so an attachment read here
@@ -2831,6 +2895,9 @@ def setup_chat_routes(
         # to skip this). The pin was read before the context was built, and
         # is the turn's route guard there; here the chat's model, as it
         # stands now that any summoned agent is settled, is held to it.
+        # `B2418`: so is a labeled chat's, to its labels: a cloud provider not
+        # yet named to the owner answers with the notice, and nothing is sent.
+        await asyncio.to_thread(_refuse_for_route, _route_guard, sess.endpoint_url)
         if _pinned_space:
             from src.apollo import spaces as _spaces
 
@@ -3184,6 +3251,7 @@ def setup_chat_routes(
                 "model": sess.model,
                 "endpoint_id": _selected_route.get("endpoint_id"),
                 "endpoint_label": _selected_route.get("endpoint_label"),
+                "locality": _selected_route.get("locality"),   # `B2420`
             }
             if _model_suffix:
                 _model_info["suffix"] = _model_suffix
@@ -3444,6 +3512,7 @@ def setup_chat_routes(
                                     data["requested_endpoint_label"] = _requested_route.get("endpoint_label")
                                     data["endpoint_id"] = _actual_route.get("endpoint_id")
                                     data["endpoint_label"] = _actual_route.get("endpoint_label")
+                                    data["locality"] = _actual_route.get("locality")   # `B2420`
                                     yield f'data: {json.dumps(data)}\n\n'
                                 elif data.get("type") == "usage":
                                     if _commit_chat_compaction(_actual_candidate_index):
@@ -3465,6 +3534,7 @@ def setup_chat_routes(
                                     last_metrics["requested_endpoint_label"] = _requested_route.get("endpoint_label")
                                     last_metrics["endpoint_id"] = _actual_route.get("endpoint_id")
                                     last_metrics["endpoint_label"] = _actual_route.get("endpoint_label")
+                                    last_metrics["locality"] = _actual_route.get("locality")   # `B2420`
                                     if isinstance(
                                         _actual_route.get("endpoint_cost_tracked"),
                                         bool,
@@ -3566,6 +3636,7 @@ def setup_chat_routes(
                                     "requested_model": _requested_model,
                                     "endpoint_id": _actual_route.get("endpoint_id"),
                                     "endpoint_label": _actual_route.get("endpoint_label"),
+                                    "locality": _actual_route.get("locality"),   # `B2420`
                                     "requested_endpoint_id": _requested_route.get("endpoint_id"),
                                     "requested_endpoint_label": _requested_route.get("endpoint_label"),
                                 })
@@ -3621,6 +3692,7 @@ def setup_chat_routes(
                                     "requested_model": _requested_model,
                                     "endpoint_id": _actual_route.get("endpoint_id"),
                                     "endpoint_label": _actual_route.get("endpoint_label"),
+                                    "locality": _actual_route.get("locality"),   # `B2420`
                                     "requested_endpoint_id": _requested_route.get("endpoint_id"),
                                     "requested_endpoint_label": _requested_route.get("endpoint_label"),
                                 }
@@ -3672,6 +3744,7 @@ def setup_chat_routes(
                                     "requested_endpoint_label": _requested_route.get("endpoint_label"),
                                     "endpoint_id": _actual_route.get("endpoint_id"),
                                     "endpoint_label": _actual_route.get("endpoint_label"),
+                                    "locality": _actual_route.get("locality"),   # `B2420`
                                     "usage_source": "estimated",
                                 }
                                 if isinstance(
@@ -3753,6 +3826,7 @@ def setup_chat_routes(
                                 "requested_model": _requested_model,
                                 "endpoint_id": _actual_route.get("endpoint_id"),
                                 "endpoint_label": _actual_route.get("endpoint_label"),
+                                "locality": _actual_route.get("locality"),   # `B2420`
                                 "requested_endpoint_id": _requested_route.get("endpoint_id"),
                                 "requested_endpoint_label": _requested_route.get("endpoint_label"),
                             },

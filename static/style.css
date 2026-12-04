@@ -2278,6 +2278,27 @@ body.bg-pattern-ascii {
     .labels-admin-field { display: flex; flex-direction: column; gap: 2px; font-size: 0.82em; }
     .labels-admin-field input[type="checkbox"] { align-self: flex-start; }
     .labels-admin-msg { font-size: 0.82em; margin-right: auto; }
+    /* `B2419`: the cloud notice above the composer of a labeled chat. A card,
+       not a modal: the message stays in the box until it is answered. */
+    .cloud-notice {
+      margin: 0 12px 8px; padding: 10px 12px; color: var(--fg);
+      background: color-mix(in srgb, var(--chat-label-color, var(--ctl-accent)) 10%, var(--panel, var(--bg)));
+      border: 1px solid var(--border); border-left: 3px solid var(--chat-label-color, var(--ctl-accent));
+      border-radius: 8px; box-shadow: 0 4px 16px color-mix(in srgb, #000 18%, transparent);
+    }
+    .cloud-notice[hidden] { display: none; }
+    .cloud-notice-title { margin: 0 0 4px; font-size: 0.92em; font-weight: 600; }
+    .cloud-notice-text { margin: 0; font-size: 0.86em; }
+    .cloud-notice .chat-label-actions { margin-top: 8px; }
+    /* `B2420`: where a labeled chat's reply was answered, always shown. */
+    .reply-locality {
+      display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 0 5px;
+      font-size: 0.78em; font-weight: 600; line-height: 1.5; white-space: nowrap; vertical-align: middle;
+      color: var(--fg); border: 1px solid color-mix(in srgb, var(--fg) 22%, transparent); border-radius: 4px;
+    }
+    .reply-locality.is-cloud { border-color: var(--chat-label-color, var(--ctl-accent)); }
+    .adm-ep-baa-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; white-space: normal; overflow: visible; margin-top: 2px; }
+    .adm-ep-baa-label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
     .folder-drag-handle {
       cursor: grab; opacity: 0.3; font-size: 0.8em; padding: 0 2px;
       transition: opacity 0.08s;

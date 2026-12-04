@@ -1753,6 +1753,17 @@ def save_assistant_response(
     # (`AgentNotes` in `src/agent_stops.py`). Absent when there were none.
     if agent_notes:
         md["agent_notes"] = agent_notes
+    # `B2420`. A labeled chat's reply says where it was answered, local or
+    # cloud, so its badge is drawn on a reload as it was live.
+    # Only a labeled chat's: elsewhere the route's locality is not kept.
+    from src import route_locality
+    _guard = route_locality.current_guard()
+    if _guard is None or not _guard.label_set:
+        md.pop("locality", None)
+    elif "locality" not in md:
+        from src.model_context import endpoint_url_for_id
+        _url = endpoint_url_for_id(md.get("endpoint_id")) or getattr(sess, "endpoint_url", "")
+        md["locality"] = route_locality.locality(_url)
 
     # Extract thinking into metadata (don't pollute message content with <think> tags)
     _think_info = _extract_thinking_meta(full_response)

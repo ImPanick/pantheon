@@ -1742,6 +1742,12 @@
       </div>
     </section>
 
+    <!-- `B2419`. A labeled chat's first send to a cloud provider: the notice
+         naming it, whether a BAA is on file, and "Send to <provider>" /
+         "Switch to a local model". The message waits in the box below until
+         it is answered. Drawn by static/js/chatLabels.js (`renderCloudNotice`). -->
+    <section id="cloud-notice" class="cloud-notice" role="region" aria-label="Before this chat uses a cloud model" hidden></section>
+
     <!-- Attachments strip -->
     <div id="attach-strip" class="attach-strip"></div>
 

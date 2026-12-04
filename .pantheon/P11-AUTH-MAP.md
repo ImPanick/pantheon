@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 84 · Depends 14 · total 98
+derived: direct 85 · Depends 14 · total 99
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 77 |
+| `superuser` | 78 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **77 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **78 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -170,6 +170,7 @@ derived: direct 84 · Depends 14 · total 98
 | `routes/label_routes.py` | `admin_change` | `PUT /api/admin/labels/{key}` | changes any control of a label: cloud policy, storage, key mode and its external key, retention. `B2415` |
 | `routes/label_routes.py` | `admin_rotate` | `POST /api/admin/labels/rotate-key` | rotates the key-encryption key every simple-mode label key is wrapped under. `B2415` |
 | `routes/label_routes.py` | `admin_audit` | `GET /api/admin/labels/audit` | the label audit — every user's labeled-chat openings, deletions and admin acts — and its CSV export. `B2415` |
+| `routes/model_routes.py` | `set_model_endpoint_baa` | `PUT /api/model-endpoints/{ep_id}/baa` | whether this deployment has a BAA with the endpoint's provider, which decides where every user's labeled chats may send. Its own route so the operator's toggle stays the operator's (§ G). `B2417` |
 
 ### `operator` — **0 operator sites.** Running the box: endpoints, models, probes, logs, webhooks, storage. A person who keeps the instance up needs all of it and needs none of the tier above. **Retired from `require_admin` by `B683`**: every site that stood here asks `require_operator` now, which also lets through a person an admin granted `can_run_instance` — per person in Settings → Users, or through a role. They are § G's table, where the checker holds them to the tree the way it holds this one.
 
@@ -560,11 +561,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **77 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **78 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  77 superuser sites moved. The only way to let someone keep the instance up was to make
+  78 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

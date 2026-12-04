@@ -861,6 +861,13 @@ async function loadEndpoints() {
             </select>
             <span class="adm-ep-tools-hint">${toolsHint}</span>
           </div>
+          ${ep.locality === 'cloud' ? `<div class="admin-ep-detail adm-ep-baa-row">
+            <label class="adm-ep-baa-label" title="A labeled chat that allows the cloud only where a BAA is on file can use this endpoint once this is on. Pantheon records your word; it does not check it.">
+              <input type="checkbox" data-adm-ep-baa="${ep.id}"${ep.baa_on_file ? ' checked' : ''}>
+              <span>BAA on file</span>
+            </label>
+            <span class="adm-ep-tools-hint">${ep.baa_on_file ? 'Labeled chats that need a BAA may use it.' : 'Cloud: labeled chats name it before sending.'}</span>
+          </div>` : ''}
           <div class="admin-ep-detail">${esc(ep.base_url)}${category === 'local' ? `<button type="button" class="admin-ep-copy-btn" data-adm-copy-url="${esc(ep.base_url)}" title="Copy URL" aria-label="Copy URL" style="background:none;border:none;padding:0 2px;margin-left:6px;cursor:pointer;color:inherit;opacity:0.45;vertical-align:-2px;line-height:1;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>` : ''}${keyLabel}</div>
           ${hasModels ? `<div class="mcp-tools-panel hidden" data-adm-ep-models-panel="${ep.id}"></div>` : ''}
         </div>`;
@@ -978,6 +985,27 @@ async function loadEndpoints() {
           return;
         }
         await _refreshAfterEndpointChange();
+        loadEndpoints();
+      });
+    });
+    // `B2417`. Whether this deployment has a BAA with the endpoint's
+    // provider: the admin's word, which a label that allows the cloud only
+    // with a BAA reads, and the cloud notice reports.
+    queryAll('[data-adm-ep-baa]').forEach(box => {
+      box.addEventListener('click', (e) => e.stopPropagation());
+      box.addEventListener('change', async (e) => {
+        e.stopPropagation();
+        try {
+          const res = await fetch(`/api/model-endpoints/${encodeURIComponent(box.dataset.admEpBaa)}/baa`, {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ baa_on_file: box.checked }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        } catch (err) {
+          if (uiModule && uiModule.showError) uiModule.showError('Could not save BAA on file. Only an admin can change it.');
+        }
         loadEndpoints();
       });
     });

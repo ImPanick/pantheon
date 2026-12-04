@@ -390,9 +390,79 @@ export function pendingInfo(keys, labels, pol) {
   };
 }
 
+// ── A labeled chat and the cloud (`B2416`–`B2420`) ──────────────────────────
+
+/**
+ * What the chat's next turn meets at its model, asked before the message
+ * leaves the box: `{ok}`, `{ok:false, notice}` for a cloud provider not yet
+ * named to the owner, or `{ok:false, sentence}` for a model its labels keep
+ * out. The model's own call asks the same guard again on the server.
+ */
+export async function checkRoute(sessionId, url = '') {
+  const qs = url ? `?${new URLSearchParams({ url })}` : '';
+  const res = await fetch(`${API_BASE}/api/session/${encodeURIComponent(sessionId)}/route${qs}`,
+    { credentials: 'same-origin' });
+  if (!res.ok) throw new Error(`route ${res.status}`);
+  return res.json();
+}
+
+/** "Send to <provider>": kept for this chat and provider on the server. */
+export async function sendToProvider(sessionId, url) {
+  const res = await fetch(`${API_BASE}/api/session/${encodeURIComponent(sessionId)}/disclosures`, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: String(url || '') }),
+  });
+  let body = null;
+  try { body = await res.json(); } catch (_) { body = null; }
+  if (!res.ok) {
+    const d = body && body.detail;
+    throw new Error(typeof d === 'string' ? d : `The notice was not kept (${res.status}).`);
+  }
+  return body;
+}
+
+/** The notice's heading: "Before this chat goes to OpenAI". */
+export function cloudNoticeTitle(notice) {
+  return `Before this chat goes to ${(notice && notice.provider_label) || 'a cloud provider'}`;
+}
+
+/**
+ * Draw (or clear) the cloud notice above the composer: who the words go to,
+ * that the provider keeps them under its own retention policy, whether a BAA
+ * is on file, and the two answers. A card, not a modal; text only. `onSend`
+ * and `onSwitch` are called when pressed; the message stays in the box.
+ */
+export function renderCloudNotice(el, notice, { info = null, onSend, onSwitch } = {}) {
+  if (!el) return;
+  el.textContent = '';
+  if (!notice) { el.hidden = true; return; }
+  el.hidden = false;
+  if (info) el.style.setProperty('--chat-label-color', labelColor(info.color_token));
+  const title = document.createElement('p');
+  title.className = 'cloud-notice-title';
+  title.textContent = cloudNoticeTitle(notice);
+  const text = document.createElement('p');
+  text.className = 'cloud-notice-text';
+  text.textContent = notice.sentence || '';
+  const actions = document.createElement('div');
+  actions.className = 'chat-label-actions';
+  const sw = _button('Switch to a local model');
+  const send = _button(`Send to ${notice.provider_label || 'this provider'}`, 'is-primary');
+  sw.addEventListener('click', () => { if (typeof onSwitch === 'function') onSwitch(notice); });
+  send.addEventListener('click', async () => {
+    send.disabled = true;
+    try { if (typeof onSend === 'function') await onSend(notice); }
+    finally { send.disabled = false; }
+  });
+  actions.append(sw, send);
+  el.append(title, text, actions);
+}
+
 export default {
   labelInfo, labelsOf, labelNames, labelPrefix, titleWithLabels, browserTitle,
   paintBrowserTitle, labelColor, labelBadges, bannerText, renderLabelBanner,
   notificationFor, toastFor, fetchLabels, fetchLabelPolicy, policySentence,
   openLabelMenu, openLabelPicker, pendingInfo,
+  checkRoute, sendToProvider, cloudNoticeTitle, renderCloudNotice,
 };

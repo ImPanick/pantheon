@@ -19,7 +19,7 @@ import { onToolVisibilityApplied, toolShown } from './ui_visibility.js';   // `B
 import approvalModeModule from './approvalMode.js';   // `D-2026-10-09-01` §2
 import { getDefaultChat } from './appConfig.js';   // `B1228`
 import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
-import { fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderLabelBanner } from './chatLabels.js';   // `B2415`
+import { checkRoute, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419`
 
 const API_BASE = window.location.origin;
 
@@ -3902,6 +3902,59 @@ export function paintLabelChrome(title) {
 }
 
 /**
+ * `B2419`. Before a labeled chat's message leaves the box: ask the server
+ * whether its model may take it. Resolves true when the send must wait (the
+ * cloud notice is up, or the labels keep this model out and the box says
+ * why); the message stays where it is. `resend` runs the send again once the
+ * owner chose "Send to <provider>". An unlabeled chat, or a check that cannot
+ * be made, never holds a send: the server asks the same guard on every call.
+ */
+export async function labeledRouteHold(sessionId, resend) {
+  const host = document.getElementById('cloud-notice');
+  const info = currentLabelInfo();
+  if (!sessionId || !info) {
+    renderCloudNotice(host, null);
+    return false;
+  }
+  let answer = null;
+  try { answer = await checkRoute(sessionId); } catch (_) { return false; }
+  if (!answer || answer.ok) {
+    renderCloudNotice(host, null);
+    return false;
+  }
+  if (answer.notice) {
+    renderCloudNotice(host, answer.notice, {
+      info,
+      onSend: async (notice) => {
+        try {
+          await sendToProvider(sessionId, notice.url);
+        } catch (e) {
+          if (uiModule && uiModule.showError) uiModule.showError(e.message);
+          return;
+        }
+        renderCloudNotice(host, null);
+        if (typeof resend === 'function') resend();
+      },
+      onSwitch: () => {
+        renderCloudNotice(host, null);
+        const picker = document.getElementById('model-picker-btn');
+        if (picker) picker.click();
+      },
+    });
+    return true;
+  }
+  renderCloudNotice(host, null);
+  if (answer.sentence && uiModule && uiModule.showError) uiModule.showError(answer.sentence);
+  return Boolean(answer.sentence);
+}
+
+/** `B2420`. The badge beside a labeled chat's reply: local or cloud. */
+export function paintReplyBadge(roleEl, locality, where = '') {
+  if (!currentLabelInfo()) return null;
+  return chatRenderer.paintReplyLocality(roleEl, locality, where);
+}
+
+/**
  * `B2415`. "New labeled chat": pick the labels, then start a chat the way
  * *New chat* does (`startNewChat`, the app's own handler) and put them on it.
  * The labels go to the server with the chat's first message
@@ -3939,6 +3992,8 @@ const sessionModule = {
   paintChatName,
   paintLabelChrome,
   currentLabelInfo,
+  labeledRouteHold,    // `B2419`
+  paintReplyBadge,     // `B2420`
   startLabeledChat,
   confirmChatTidy,
   describeChatTidy,

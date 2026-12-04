@@ -9,6 +9,11 @@
     POST /api/admin/labels/rotate-key  rotate the simple key-encryption key
     GET  /api/admin/labels/audit       the label audit: filters, chain check,
                                        ``?format=csv`` for a download
+    GET  /api/session/{sid}/route?url= whether a labeled chat may send to a
+                                       model now: the notice or the refusal
+    GET  /api/session/{sid}/disclosures  the providers named to its owner
+    POST /api/session/{sid}/disclosures  ``{"url": ...}``: the owner sends
+                                       this chat to that provider (`B2416`)
 
 Every rule is in `src/label_policy.py` (the catalog and the combined policy),
 `src/label_crypto.py` (keys) and `src/events.py` (the audit); these routes
@@ -35,6 +40,10 @@ from src.events import label_audit_rows, record_label_audit, verify_label_audit
 
 class LabelChanges(BaseModel):
     changes: Dict[str, Any] = Field(default_factory=dict)
+
+
+class DisclosureIn(BaseModel):
+    url: str = Field(..., max_length=2048)
 
 
 class NewLabel(BaseModel):
@@ -76,6 +85,84 @@ def setup_label_routes() -> APIRouter:
         try:
             pol = label_policy.effective_policy(label_policy.rows_for(db, keys))
             return pol.to_dict()
+        finally:
+            db.close()
+
+    # ── A labeled chat and the cloud (`B2416`–`B2419`) ──────────────────────
+
+    def _own_chat(db, sid: str, user: str):
+        from core.database import Session as DbSession
+        row = (db.query(DbSession.id, DbSession.owner, DbSession.label_set, DbSession.endpoint_url)
+               .filter(DbSession.id == sid).first())
+        if row is None or (row.owner and row.owner != user):
+            raise HTTPException(404, "No such chat.")
+        return row
+
+    @router.get("/session/{sid}/route")
+    def chat_route(sid: str, url: str = "", user: str = Depends(require_user)):
+        """What the chat's next turn meets at its model, asked before the
+        message leaves the composer: ``ok``, or the notice naming a cloud
+        provider (`B2419`), or the sentence a label refuses it with
+        (`B2418`). The model's own call asks the same guard again."""
+        from src import route_locality
+        from src.chat_labels import route_guard
+        db = SessionLocal()
+        try:
+            row = _own_chat(db, sid, user)
+            target = (url or row.endpoint_url or "").strip()
+            guard = route_guard(db, sid, user) if row.label_set else None
+        finally:
+            db.close()
+        locality = route_locality.locality(target)
+        if guard is None:
+            return {"ok": True, "locality": locality}
+        sentence, notice = route_locality._verdict(guard, target)
+        if notice is not None:
+            return {"ok": False, "locality": locality, "sentence": sentence, "notice": notice}
+        if sentence:
+            return {"ok": False, "locality": locality, "sentence": sentence}
+        return {"ok": True, "locality": locality}
+
+    @router.get("/session/{sid}/disclosures")
+    def chat_disclosures(sid: str, user: str = Depends(require_user)):
+        from src import chat_disclosures as _disclosures
+        db = SessionLocal()
+        try:
+            _own_chat(db, sid, user)
+            return {"disclosures": _disclosures.for_session(db, sid)}
+        finally:
+            db.close()
+
+    @router.post("/session/{sid}/disclosures")
+    def acknowledge_disclosure(sid: str, body: DisclosureIn, user: str = Depends(require_user)):
+        """The owner chose "Send to <provider>" on the notice: kept for this
+        chat and provider, and audited. Only a labeled chat's owner can, and
+        only for a cloud model its labels let it reach."""
+        from src import chat_disclosures as _disclosures
+        from src import route_locality
+        from src.chat_labels import route_guard
+        url = body.url.strip()
+        if route_locality.locality(url) != route_locality.CLOUD:
+            raise HTTPException(400, "That model runs on this server; there is nothing to name.")
+        db = SessionLocal()
+        try:
+            row = _own_chat(db, sid, user)
+            if not row.label_set:
+                raise HTTPException(400, "This chat has no labels, so it needs no notice.")
+            guard = route_guard(db, sid, user)
+            if guard is None or guard.reach != "notice":
+                sentence = route_locality._verdict(guard, url)[0] if guard is not None else None
+                raise HTTPException(409, sentence or "This chat's labels keep it from that model.")
+            try:
+                out = _disclosures.acknowledge(db, session_id=sid, owner=user, url=url,
+                                               label_set=row.label_set)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+            db.commit()
+            _disclosures.audit_ack(out, session_id=sid, owner=user, label_set=row.label_set)
+            return {"ok": True, "disclosure": {k: out[k] for k in
+                                               ("provider", "provider_label", "baa_on_file",
+                                                "acknowledged_at")}}
         finally:
             db.close()
 

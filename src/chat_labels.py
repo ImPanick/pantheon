@@ -81,5 +81,55 @@ def audit_labels(label_set: Optional[str]) -> List[str]:
     return parse_set(label_set)
 
 
+def _names_sentence(names) -> str:
+    names = [n for n in names if n]
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def route_guard(db, session_id: Optional[str], owner: Optional[str]):
+    """`B2416`–`B2418`. The route guard a labeled chat's turn runs under
+    (`src/route_locality.py`), or None for an unlabeled chat. Its labels'
+    combined model locality decides how far a call may reach:
+
+    * ``local_only``: local models only, every call;
+    * ``baa_only``: local models and cloud endpoints an admin marked *BAA on
+      file*;
+    * ``allow``: any model, but a cloud provider only after the chat's owner
+      has read the notice naming it for this chat.
+
+    A label the catalog no longer has counts as local only, so a chat never
+    loosens because an admin deleted its label. Reads the database: call it
+    off the event loop."""
+    from core.database import Session as DbSession
+    from src.label_policy import policy_for_set
+    from src.route_locality import RouteGuard
+    if not session_id:
+        return None
+    row = db.query(DbSession.label_set, DbSession.owner).filter(DbSession.id == session_id).first()
+    label_set = row[0] if row else None
+    if not label_set:
+        return None
+    pol = policy_for_set(db, label_set)
+    cloud = pol.cloud_policy if len(pol.labels) == len(parse_set(label_set)) else "local_only"
+    names = _names_sentence(pol.names) or _names_sentence(
+        [k.replace("_", " ").title() for k in parse_set(label_set)])
+    who = owner or (row[1] if row else None)
+    if cloud == "local_only":
+        return RouteGuard(local_only=True, session_id=session_id, owner=who, label_set=label_set,
+                          sentence=(f"This chat is labeled {names}, so it keeps to local models "
+                                    "and nothing in it leaves this server. Switch to a local "
+                                    "model to go on."))
+    if cloud == "baa_only":
+        return RouteGuard(local_only=False, cloud="baa_only", session_id=session_id, owner=who,
+                          label_set=label_set,
+                          sentence=(f"This chat is labeled {names}, so it keeps to local models "
+                                    "and to cloud endpoints with a BAA on file."))
+    return RouteGuard(local_only=False, cloud="notice", session_id=session_id, owner=who,
+                      label_set=label_set,
+                      sentence=f"This chat is labeled {names}.")
+
+
 __all__ = ["LabelRefused", "apply_at_creation", "describe", "describe_many",
-           "labels_of", "audit_labels"]
+           "labels_of", "audit_labels", "route_guard"]

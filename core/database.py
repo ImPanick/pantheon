@@ -798,6 +798,23 @@ class SessionLabel(Base):
     set_at = Column(DateTime, default=utcnow_naive)
 
 
+class ChatDisclosure(Base):
+    """`B2416`. The owner of a labeled chat read the notice naming a cloud
+    provider for it: one row per chat and provider. Until it exists, a turn
+    in that chat that would reach the provider is stopped before anything
+    leaves and the composer shows the notice. ``baa_on_file`` is what the
+    notice said at the time."""
+    __tablename__ = "chat_disclosures"
+
+    session_id = Column(String, ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True)
+    provider = Column(String, primary_key=True)
+    owner = Column(String, nullable=True, index=True)
+    provider_label = Column(String, nullable=True)
+    endpoint_id = Column(String, nullable=True)
+    baa_on_file = Column(Boolean, nullable=False, default=False, server_default=false())
+    acknowledged_at = Column(DateTime, default=utcnow_naive)
+
+
 class LabelKey(Base):
     """A person's key for one label, stored wrapped by that label's
     key-encryption key (`B2411`). ``kek_id`` names which key wrapped it
@@ -1186,6 +1203,11 @@ class ModelEndpoint(TimestampMixin, Base):
     # gave (Add Models, the server scan, `manage_endpoints add`, a rename in
     # Settings) survives every later launch. NULL = the Forge never named it.
     forge_name = Column(String, nullable=True)
+    # `B2417`: an admin marked that this deployment has a BAA with the
+    # endpoint's provider. A label whose model locality is ``baa_only`` lets
+    # a cloud endpoint through only when this is set; the cloud notice shows
+    # it. Pantheon records the admin's word and never checks it.
+    baa_on_file = Column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class ProviderAuthSession(TimestampMixin, Base):
@@ -4537,6 +4559,7 @@ def _migrate_add_label_columns(bind=None):
         "chat_messages": (("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),),
         "chat_tags": (("sealed_display", "TEXT"),),
         "chat_tag_events": (("sealed_detail", "TEXT"),),
+        "model_endpoints": (("baa_on_file", "BOOLEAN NOT NULL DEFAULT FALSE"),),   # `B2417`
     }
     try:
         insp = inspect(bind)
