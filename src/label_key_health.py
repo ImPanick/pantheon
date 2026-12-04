@@ -96,7 +96,7 @@ def check(db=None) -> Dict[str, List[str]]:
         logger.warning("label key health check did not run: %s", type(e).__name__)
         try:
             db.rollback()
-        except Exception:
+        except Exception:  # the check already failed and said so; nothing was written
             pass
     finally:
         if owns:
