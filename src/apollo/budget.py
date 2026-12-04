@@ -45,11 +45,10 @@ def billed(endpoint_url: Optional[str]) -> bool:
     url = str(endpoint_url or "").strip()
     if not url:
         return False
-    try:
-        from src.model_context import is_local_endpoint
-        return not is_local_endpoint(url)
-    except Exception:
-        return True      # unknown is treated as paid: the cautious side
+    # `B2401`: the one locality answer, which fails closed (unknown is
+    # treated as paid: the cautious side).
+    from src.route_locality import CLOUD, locality
+    return locality(url) == CLOUD
 
 
 def check_person_budget(value: Any, *, cap: Optional[int] = None) -> Optional[int]:

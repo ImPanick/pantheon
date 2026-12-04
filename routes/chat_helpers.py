@@ -367,6 +367,165 @@ async def auto_name_session(session_manager, sess):
         logger.error(f"Auto-name failed for {sess.id}: {e}\n{traceback.format_exc()}")
 
 
+#: `B2406`. The tag pass's instructions. The answer is held to
+#: `chat_tags.parse_model_ops`'s schema on the server, whatever this says.
+TAG_PASS_PROMPT = (
+    "You keep the tags on one chat so its person can find and group their chats. "
+    "Read the conversation and say which tags to add, rename or drop.\n"
+    "Rules:\n"
+    "- A tag is one to three plain words naming what the chat is about (a project, a topic, a place).\n"
+    "- Reuse a tag from the person's existing tags whenever one fits; invent a new one only when none does.\n"
+    "- Tags marked pinned are the person's own: never rename or drop them.\n"
+    "- Keep it to a few tags. Change nothing if the tags already fit.\n"
+    "Reply with ONLY a JSON object, no prose: "
+    '{"ops": [{"op": "add", "slug": "tag", "reason": "short why"}, '
+    '{"op": "rename", "slug": "old-tag", "to": "new tag", "reason": "short why"}, '
+    '{"op": "drop", "slug": "tag", "reason": "short why"}]}. '
+    'An empty list, {"ops": []}, is a good answer when nothing should change.'
+)
+
+
+def _chat_tag_slugs(owner, session_id) -> list:
+    """`B2409`. The chat's tag slugs for recall, or none when they cannot be
+    read: recall without tags is recall as it was before them."""
+    if not session_id:
+        return []
+    try:
+        from src.chat_tags import slugs_for
+        db = SessionLocal()
+        try:
+            return slugs_for(db, owner, session_id)
+        finally:
+            db.close()
+    except Exception:
+        logger.warning("Could not read chat %s's tags for recall", session_id, exc_info=True)
+        return []
+
+
+def tag_pass_due(user_turns: int, every: int | None = None) -> bool:
+    """`B2406`. The tag pass runs on a chat's second turn, then every
+    `tag_pass_every_n_turns` turns after it (4 unless the admin set another)."""
+    if every is None:
+        from src.settings import get_setting
+        try:
+            every = int(get_setting("tag_pass_every_n_turns", 4) or 4)
+        except (TypeError, ValueError):
+            every = 4
+    every = max(1, every)
+    return user_turns == 2 or (user_turns > 2 and (user_turns - 2) % every == 0)
+
+
+def _message_plain_text(content) -> str:
+    if isinstance(content, list):
+        return " ".join(str(i.get("text", "")) for i in content
+                        if isinstance(i, dict) and i.get("type") == "text")
+    return str(content or "")
+
+
+async def auto_tag_session(sess, memory_manager=None, *, owner=None) -> dict | None:
+    """`B2406`. The model's tag pass over one chat.
+
+    Runs on the task model through the side-job endpoint, so the turn's route
+    guard (`B2401`) holds it to the same models as the chat. It is shown the
+    last turns, the chat's tags (the person's marked pinned) and the person's
+    50 most used tags, and answers with ops that `chat_tags.apply_model_ops`
+    carries out: an op on a pinned tag is refused and written into the tag
+    history, never applied. The memories this chat produced then carry its new
+    tags (`B2408`). Returns what was applied, refused and skipped, or `None`
+    when the pass did not run.
+    """
+    from src import chat_tags
+    from src.llm_core import llm_call_async
+    from src.task_endpoint import resolve_side_job_endpoint
+    from src.text_helpers import strip_think
+
+    sid = getattr(sess, "id", None) or getattr(sess, "session_id", None)
+    if not sid:
+        return None
+    try:
+        lines = []
+        for msg in list(getattr(sess, "history", []) or [])[-8:]:
+            role = getattr(msg, "role", "")
+            if role not in ("user", "assistant"):
+                continue
+            text = _message_plain_text(getattr(msg, "content", "")).strip()
+            if text:
+                lines.append(f"{role}: {text[:600]}")
+        if not lines:
+            return None
+
+        def _read():
+            db = SessionLocal()
+            try:
+                current = chat_tags.tags_for(db, owner, [sid]).get(sid, [])
+                return current, chat_tags.vocabulary(db, owner, limit=50)
+            finally:
+                db.close()
+
+        current, vocab = await asyncio.to_thread(_read)
+        t_url, t_model, t_headers = await asyncio.to_thread(
+            resolve_side_job_endpoint, sess.endpoint_url, sess.model, sess.headers, owner=owner,
+        )
+        if not t_model:
+            logger.debug("[auto-tag] no model for the tag pass, skipping")
+            return None
+        tags_line = ", ".join(
+            f"{t['slug']}{' (pinned)' if t['pinned'] else ''}" for t in current) or "none"
+        vocab_line = ", ".join(v["slug"] for v in vocab) or "none yet"
+        raw = await llm_call_async(
+            t_url, t_model,
+            [
+                {"role": "system", "content": TAG_PASS_PROMPT},
+                {"role": "user", "content": (
+                    f"This chat's tags: {tags_line}\n"
+                    f"The person's existing tags: {vocab_line}\n\n"
+                    "Conversation:\n" + "\n".join(lines))},
+            ],
+            temperature=0.2,
+            max_tokens=4096,
+            headers=t_headers,
+            timeout=60,
+            thinking=False,
+        )
+        try:
+            ops = chat_tags.parse_model_ops(strip_think(str(raw or ""), prose=False, prompt_echo=False))
+        except ValueError as e:
+            logger.info("[auto-tag] the tag pass's answer was not used for %s: %s", sid, e)
+            return {"applied": [], "refused": [], "skipped": [], "rejected": str(e)}
+        if not ops:
+            return {"applied": [], "refused": [], "skipped": []}
+
+        from src.settings import get_setting
+        try:
+            cap = max(0, int(get_setting("tag_model_max", chat_tags.MAX_MODEL_TAGS)))
+        except (TypeError, ValueError):
+            cap = chat_tags.MAX_MODEL_TAGS
+
+        def _write():
+            db = SessionLocal()
+            try:
+                done = chat_tags.apply_model_ops(db, owner, sid, ops, model_id=t_model, max_model_tags=cap)
+                slugs = chat_tags.slugs_for(db, owner, sid)
+            finally:
+                db.close()
+            if done["applied"] and memory_manager is not None:
+                chat_tags.sync_memories(memory_manager, owner, sid, slugs)
+            return done
+
+        done = await asyncio.to_thread(_write)
+        if done["applied"] or done["refused"]:
+            logger.info("[auto-tag] %s: %d applied, %d refused",
+                        sid, len(done["applied"]), len(done["refused"]))
+        return done
+    except chat_tags.TagRefused as refused:
+        # A Nobody chat, or one that is no longer this person's.
+        logger.debug("[auto-tag] %s: %s", sid, refused.sentence)
+        return None
+    except Exception as e:
+        logger.error("Auto-tag failed for %s: %s", sid, e, exc_info=True)
+        return None
+
+
 def explicit_sampling_params(temperature) -> frozenset:
     """``{"temperature"}`` when the preset's temperature is the person's choice.
 
@@ -845,7 +1004,10 @@ def skills_may_ship(*, incognito: bool, uprefs: dict,
       allow_tool_preprocessing off for paths that must not do retrieval at all.
       casual_low_signal        "hey", "yo mate" — a greeting pulls no catalogue.
     """
-    if incognito or not allow_tool_preprocessing or casual_low_signal:
+    from src import nobody_mode
+    if not nobody_mode.policy_of(incognito).skill_learning:   # `B2400`
+        return False
+    if not allow_tool_preprocessing or casual_low_signal:
         return False
     return bool(uprefs.get("skills_enabled", True))
 
@@ -987,6 +1149,11 @@ async def build_chat_context(
     message. Its text is read from the store and framed as their own saved
     material right before their message, which stays exactly what they typed.
     """
+    # `B2400`. What this turn may keep and share: the turn's policy, made
+    # Nobody's when the caller says so. Every gate below reads its own flag.
+    from src import nobody_mode
+    _policy = nobody_mode.policy_of(incognito)
+
     # Preset
     preset = extract_preset(chat_handler, preset_id)
 
@@ -1005,7 +1172,7 @@ async def build_chat_context(
     # transcript store instead of session history so stale saved chats cannot
     # bleed into context and the turn is not persisted.
     user_message = None
-    if persist_user_message and incognito:
+    if persist_user_message and not _policy.keeps_history:
         user_meta = {"attachments": preprocessed.attachment_meta} if preprocessed.attachment_meta else None
         if user_meta:   # `B2139`
             from src.attachment_refs import SAID_WITH_ATTACHMENTS
@@ -1020,7 +1187,7 @@ async def build_chat_context(
             from_person=request_is_a_person(request))
 
     # Fire events
-    if persist_user_message and not incognito:
+    if persist_user_message and _policy.keeps_history and _policy.webhooks:
         fire_message_event(request, webhook_manager, session_id, sess, message, compare_mode)
 
     # Resolve owner-scoped prefs/context. Browser requests keep the cookie user;
@@ -1040,7 +1207,7 @@ async def build_chat_context(
     casual_low_signal = _is_casual_low_signal(context_message)
 
     # Memory enabled?
-    mem_enabled = not incognito and not no_memory and uprefs.get("memory_enabled", True)
+    mem_enabled = _policy.shared_memory_read and not no_memory and uprefs.get("memory_enabled", True)
     skills_enabled = skills_may_ship(
         incognito=incognito,
         uprefs=uprefs,
@@ -1066,7 +1233,7 @@ async def build_chat_context(
 
     # Use RAG? `B152` — see `rag_requested`.
     use_rag_val = rag_requested(use_rag)
-    if incognito or not allow_tool_preprocessing or is_research_spinoff or casual_low_signal:
+    if not _policy.rag or not allow_tool_preprocessing or is_research_spinoff or casual_low_signal:
         use_rag_val = False
 
     # If pre-fetched search context was provided (compare mode), skip live web search
@@ -1102,6 +1269,11 @@ async def build_chat_context(
     # `B152` / `B1788` / `B2141`: the answer is always said, so the preface's
     # own default never decides a turn.
     _preface_kwargs["use_rag"] = use_rag_val
+    # `B2409`. The chat's tags scope its memory recall: boosted by default,
+    # only them when the person chose strict. Read off the event loop.
+    if mem_enabled:
+        _preface_kwargs["chat_tags"] = await asyncio.to_thread(_chat_tag_slugs, user, session_id)
+        _preface_kwargs["tag_recall_mode"] = uprefs.get("tag_recall_mode", "boost")
     # `B2138`. The web search query is asked here, awaited: through the local
     # model gate as this turn's foreground work, and without holding the event
     # loop while the model answers. The preface asked it with the sync call.
@@ -1141,7 +1313,7 @@ async def build_chat_context(
     # Build messages. In Nobody/incognito mode, never read saved session
     # history: the session id may be a temporary wrapper or, in buggy clients, a
     # stale normal session id. Only the ephemeral incognito transcript is safe.
-    messages = preface + (_incognito_messages(session_id) if incognito else sess.get_context_messages())
+    messages = preface + (sess.get_context_messages() if _policy.keeps_history else _incognito_messages(session_id))
     # `B1290`. A recording goes to a model as sound on its own turn only: an
     # earlier turn's would be sent again to whatever model the chat is on now.
     from src.attachment_refs import earlier_attachments_as_references, without_sounds
@@ -1151,7 +1323,7 @@ async def build_chat_context(
     messages = earlier_attachments_as_references(messages)
     # `B1736`. The model may react to the person's message, and hears how they
     # reacted to its recent replies (`src/message_reactions.py`).
-    if offer_reactions and not incognito:
+    if offer_reactions and _policy.keeps_history:
         from src import message_reactions
         if message_reactions.wanted(uprefs, compare_mode=compare_mode):
             messages = message_reactions.with_reactions(messages)
@@ -1598,7 +1770,8 @@ def save_assistant_response(
     _reaction = None
     if message_reactions.turn_enabled():
         _content, _reaction = message_reactions.take_reaction(_content)
-    if incognito:
+    from src import nobody_mode
+    if not nobody_mode.policy_of(incognito).keeps_history:   # `B2400`
         _append_incognito_message(session_id, "assistant", _content, md)
         return None
     if _reaction:
@@ -1742,11 +1915,23 @@ async def run_post_response_tasks(
     finds them, as it did when the write blocked the loop.
     """
     _extraction_jobs: list = []
+    # `B2400`. Each job below asks the turn's policy for the flag it means.
+    from src import nobody_mode
+    _policy = nobody_mode.policy_of(incognito)
+
+    # `B2406`. The tag pass, first in the queue: it runs on a chat's second
+    # turn and every few after it, never on a Nobody turn (which keeps
+    # nothing) or a compared one, and not when the person turned it off.
+    _user_turns = sum(1 for m in (getattr(sess, "history", None) or ())
+                      if getattr(m, "role", None) == "user")
+    if (allow_background_extraction and _policy.keeps_history and not compare_mode
+            and uprefs.get("auto_tags", True) and tag_pass_due(_user_turns)):
+        _extraction_jobs.append(("tags", auto_tag_session(sess, memory_manager, owner=owner)))
 
     # Memory extraction — only every 4th message pair to avoid excess LLM calls
     _msg_count = len(sess.history) if hasattr(sess, 'history') else 0
     _should_extract = (_msg_count >= 4) and (_msg_count % 4 == 0)
-    if allow_background_extraction and not incognito and not compare_mode and _should_extract and uprefs.get("auto_memory", True):
+    if allow_background_extraction and _policy.shared_memory_write and not compare_mode and _should_extract and uprefs.get("auto_memory", True):
         from services.memory.memory_extractor import extract_and_store
         from src.task_endpoint import resolve_side_job_endpoint   # `B2136`
 
@@ -1779,7 +1964,7 @@ async def run_post_response_tasks(
         extract_skills
         and allow_background_extraction
         and auto_skills_enabled
-        and not incognito
+        and _policy.skill_learning
         and not compare_mode
         and (agent_rounds >= 2 or agent_tool_calls >= 2)
     ):
@@ -1817,7 +2002,7 @@ async def run_post_response_tasks(
     # Webhook. `B2097`: not for a Nobody turn — the person's words and the
     # reply would leave for wherever the hook points, as `fire_message_event`
     # already refuses to send them.
-    if webhook_manager and not compare_mode and not incognito:
+    if webhook_manager and not compare_mode and _policy.webhooks:
         webhook_manager.fire_and_forget("chat.completed", {
             "session_id": session_id, "model": sess.model,
             "user_message": message, "response": full_response[:2000],

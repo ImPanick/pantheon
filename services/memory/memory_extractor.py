@@ -81,6 +81,35 @@ def _tidy_state_path(memory_manager) -> str:
     return os.path.join(os.path.dirname(memory_manager.memory_file), "memory_tidy_state.json")
 
 
+def _chat_id_of(session):
+    """`B2408`. The id of the chat a memory came from: ``session_id`` where a
+    caller's object has one, else the chat's ``id``. The chat's name is the
+    last resort, for an object with neither, as before."""
+    return (getattr(session, "session_id", None) or getattr(session, "id", None)
+            or getattr(session, "name", None))
+
+
+def _chat_tag_slugs(session, owner) -> list:
+    """`B2408`. The tag slugs of the chat a memory is extracted from, or
+    ``[]`` when it has none or they cannot be read (a memory without tags is
+    what every memory was before tags; failing to read them must not cost the
+    person the fact)."""
+    sid = getattr(session, "id", None) or getattr(session, "session_id", None)
+    if not sid:
+        return []
+    try:
+        from core.database import SessionLocal
+        from src.chat_tags import slugs_for
+        db = SessionLocal()
+        try:
+            return slugs_for(db, owner, sid)
+        finally:
+            db.close()
+    except Exception:
+        logger.warning("Could not read the tags of chat %s for its memories", sid, exc_info=True)
+        return []
+
+
 def _fingerprint_entries(entries) -> str:
     """Stable hash of an owner's memories — order-independent, depends
     only on id+text+category. Any add/edit/delete invalidates it."""
@@ -417,7 +446,7 @@ def _note_restatement(memory_manager, entry, session, fact_text: str) -> None:
     """
     if not isinstance(entry, dict) or not entry.get("id"):
         return
-    session_id = getattr(session, "session_id", None) or getattr(session, "name", None)
+    session_id = _chat_id_of(session)   # `B2408`: its id, not its name
     try:
         memory_manager.record_mention(entry["id"], session_id)
     except Exception as e:  # pragma: no cover - a counter is never worth a failure
@@ -922,6 +951,10 @@ async def extract_and_store(
 
         # Get owner from session
         _owner = getattr(session, 'owner', None)
+        # `B2408`. What this chat is tagged now: each memory it produces
+        # carries those tags, so recall can rank or scope by them. Read off the
+        # event loop, as the endpoint is (`B1598`).
+        _chat_tags = await asyncio.to_thread(_chat_tag_slugs, session, _owner)
 
         # Strict load: this is a read-modify-write. Degrading to [] here would
         # save only the newly extracted facts and drop the entire store.
@@ -1058,10 +1091,13 @@ async def extract_and_store(
             # effect at the moment of commitment rather than being lost.
             if category == "identity":
                 entry["pinned"] = True
-            if hasattr(session, "session_id"):
-                entry["session_id"] = session.session_id
-            elif hasattr(session, "name"):
-                entry["session_id"] = session.name
+            # `B2408`. The chat's id. A chat (`core.models.Session`) has no
+            # `session_id` attribute, so this wrote the chat's *name* (often
+            # "New chat"), and nothing could find a memory's chat from it.
+            _sid = _chat_id_of(session)
+            if _sid:
+                entry["session_id"] = _sid
+            entry["tags"] = list(_chat_tags)
 
             existing.append(entry)
 

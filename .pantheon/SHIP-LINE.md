@@ -398,11 +398,11 @@ Re-measured 2026-12-03, after the failed-command wave (`B2340`): **76 filed, 60 
 
 **Direction as of 2026-12-03, after the failed-command wave: the open count is rising.**
 
-Re-measured 2026-12-04, after the eighth Code IDE wave (`code-ide` P8) was merged with the failed-command and tagged-release waves: **9 filed, 9 closed**, open **229 → 229**, flat: as many rows were closed in the window as were filed. The ship-line composition is 0 of the last 40 `B` rows (`B2193`–`B2362`).
+Re-measured 2026-12-04, after the eighth Code IDE wave (`code-ide` P8) was merged with the failed-command, tagged-release and chat-tag waves: **9 filed, 9 closed**, open **240 → 240**, flat: as many rows were closed in the window as were filed. The ship-line composition is 0 of the last 40 `B` rows (`B2216`–`B2410`).
 
 **Direction as of 2026-12-04, after the eighth Code IDE wave: the open count is flat.**
 
-Re-measured 2026-12-04, after the ninth Code IDE wave (`code-ide` P9), merged with the failed-command and tagged-release waves: **23 filed, 9 closed**, open **215 → 229**, rising. The window now starts before the Apollo goal-run and page waves and takes in the failed-command and tagged-release waves, whose rows are held open until the owner has tested them. The ship-line composition is 0 of the last 40 `B` rows (`B2194`–`B2362`).
+Re-measured 2026-12-04, after the ninth Code IDE wave (`code-ide` P9), merged with the failed-command, tagged-release and chat-tag waves: **34 filed, 9 closed**, open **215 → 240**, rising. The window now starts before the Apollo goal-run and page waves and takes in the failed-command, tagged-release and chat-tag waves, whose rows are held open until the owner has tested them. The ship-line composition is 0 of the last 40 `B` rows (`B2217`–`B2410`).
 
 **Direction as of 2026-12-04, after the ninth Code IDE wave: the open count is rising.**
 

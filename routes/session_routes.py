@@ -465,6 +465,9 @@ def setup_session_routes(
                     GalleryImage, user)
                 .distinct().all()
             )
+            # `B2405`: each chat's tags, for its chips and "By tag".
+            from src.chat_tags import tags_for as _tags_for
+            tag_map = _tags_for(db, user, [s.id for s in page])
         finally:
             db.close()
 
@@ -479,7 +482,8 @@ def setup_session_routes(
                      "has_documents": s.id in doc_session_ids,
                      "has_images": s.id in img_session_ids,
                      "mode": mode_map.get(s.id),
-                     "message_count": msg_count_map.get(s.id, 0)}
+                     "message_count": msg_count_map.get(s.id, 0),
+                     "tags": tag_map.get(s.id, [])}
                     for s in page
                     if not s.archived
                     and (s.name or "").strip() not in NOBODY_SESSION_NAMES
