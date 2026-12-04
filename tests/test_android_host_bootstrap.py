@@ -71,7 +71,7 @@ class Repo:
                              f'<url>{name}</url></complete><host-os>{os_name}</host-os>'
                              + (f'<host-arch>{arch}</host-arch>' if arch else '') + '</archive>')
             packages.append(f'<remotePackage path="{path}"><revision><major>{parts[0]}</major><minor>{parts[1]}</minor>'
-                            f'<micro>{parts[2]}</micro></revision><uses-license ref="{(licences or {}).get((path, revision), 'android-sdk-license')}"/>'
+                            f'<micro>{parts[2]}</micro></revision><uses-license ref="{(licences or {}).get((path, revision), "android-sdk-license")}"/>'
                             + (f'<channelRef ref="{(channels or {})[path, revision]}"/>'
                                if (path, revision) in (channels or {}) else '') +
                             f'<archives>{"".join(items)}</archives></remotePackage>')
