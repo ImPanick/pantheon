@@ -168,8 +168,8 @@ def run_sync(owner: str, args: Dict[str, Any], session_id: Any = None) -> Tuple[
 async def apollo(content: Any, session_id: Any = None, owner: Any = None) -> Dict[str, Any]:
     if not owner:
         return {"error": NO_OWNER, "exit_code": 1}
-    from src.nobody_mode import keeps_nothing
-    if keeps_nothing():
+    from src.nobody_mode import current_policy, keeps_nothing
+    if keeps_nothing() or not current_policy().cross_chat_tools:   # `B2400`
         return {"error": "Nobody mode keeps nothing, so Apollo keeps nothing from it.", "exit_code": 1}
     args = parse(content)
     result, run = await asyncio.to_thread(run_sync, owner, args, session_id)

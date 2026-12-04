@@ -7,7 +7,7 @@
 // This module handles all session-related operations
 
 import Storage from './storage.js';
-import uiModule, { autoResize, styledPrompt } from './ui.js';
+import uiModule, { autoResize, styledConfirm, styledPrompt } from './ui.js';
 import chatRenderer from './chatRenderer.js?v=20261009census';
 import { STEP_LIMIT_CONTINUE_PROMPT, withdrawContinueOffers } from './agentStops.js';   // `B941`
 import { providerLogo } from './providers.js';
@@ -18,6 +18,7 @@ import backStack from './backStack.js';   // `P23-01`
 import { onToolVisibilityApplied, toolShown } from './ui_visibility.js';   // `B1194`
 import approvalModeModule from './approvalMode.js';   // `D-2026-10-09-01` §2
 import { getDefaultChat } from './appConfig.js';   // `B1228`
+import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
 
 const API_BASE = window.location.origin;
 
@@ -59,6 +60,11 @@ function _showOlderChatsRow() {
 }
 let _expandedFolders = {};  // folderName -> true if "show more" clicked
 let _sortMode = Storage.get('pantheon-session-sort') || 'active'; // default to last active
+// `B2405`. The tags the list is narrowed to (every one must be on a chat),
+// kept across reloads; a tag no chat carries any more drops out of it.
+const TAG_FILTER_KEY = 'pantheon-session-tag-filter';
+const TAG_GROUP_STATE_KEY = 'pantheon-session-tag-groups';
+let _tagFilter = Storage.getJSON(TAG_FILTER_KEY, []);
 const DATE_SECTION_COLLAPSE_KEY = 'pan-session-date-section-collapsed';
 let _autoCreateInProgress = false; // guard against recursive auto-create
 const _INCOGNITO_SESSIONS_KEY = 'pan-incognito-sessions'; // sessionStorage key for incognito session IDs
@@ -704,45 +710,7 @@ function buildFolderSubmenu(sessionId, currentFolder, dropdown) {
 
   moveItem.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (sub.style.display === 'block') {
-      sub.style.display = 'none';
-    } else {
-      const rect = moveItem.getBoundingClientRect();
-      const isMobile = window.innerWidth <= 768;
-      sub.style.top = '-9999px';
-      // `P3-24`: one above the dropdown this flies out of, which took the
-      // same reading — `topPortalZ()` does not count either of them, so a
-      // bare call would tie and DOM order would put the submenu behind.
-      sub.style.zIndex = String(topPortalZ() + 1);
-      sub.style.display = 'block';
-      const subRect = sub.getBoundingClientRect();
-
-      if (isMobile) {
-        // On mobile: position below the dropdown, centered
-        const ddRect = dropdown.getBoundingClientRect();
-        sub.style.left = Math.max(8, ddRect.left) + 'px';
-        sub.style.width = Math.min(ddRect.width, window.innerWidth - 16) + 'px';
-        const topBelow = ddRect.bottom + 4;
-        if (topBelow + subRect.height > window.innerHeight) {
-          sub.style.top = Math.max(8, ddRect.top - subRect.height - 4) + 'px';
-        } else {
-          sub.style.top = topBelow + 'px';
-        }
-      } else {
-        // Desktop: to the right
-        sub.style.left = rect.right + 2 + 'px';
-        sub.style.width = '';
-        if (rect.top + subRect.height > window.innerHeight) {
-          sub.style.top = Math.max(2, window.innerHeight - subRect.height - 4) + 'px';
-        } else {
-          sub.style.top = rect.top + 'px';
-        }
-        // Clamp right edge
-        if (rect.right + 2 + subRect.width > window.innerWidth - 8) {
-          sub.style.left = Math.max(8, rect.left - subRect.width - 2) + 'px';
-        }
-      }
-    }
+    _toggleFlyOut(moveItem, sub, dropdown);
   });
 
   sub.addEventListener('click', (e) => e.stopPropagation());
@@ -750,6 +718,215 @@ function buildFolderSubmenu(sessionId, currentFolder, dropdown) {
   document.body.appendChild(sub);
 
   return moveItem;
+}
+
+/**
+ * Open (or close) `sub` beside the menu item `item` of `dropdown`: to the
+ * right on a desktop, under the menu on a phone, kept inside the window. The
+ * folder and tag submenus share it (`B2405`).
+ */
+function _toggleFlyOut(item, sub, dropdown) {
+  if (sub.style.display === 'block') {
+    sub.style.display = 'none';
+  } else {
+    const rect = item.getBoundingClientRect();
+    const isMobile = window.innerWidth <= 768;
+    sub.style.top = '-9999px';
+    // `P3-24`: one above the dropdown this flies out of, which took the
+    // same reading — `topPortalZ()` does not count either of them, so a
+    // bare call would tie and DOM order would put the submenu behind.
+    sub.style.zIndex = String(topPortalZ() + 1);
+    sub.style.display = 'block';
+    const subRect = sub.getBoundingClientRect();
+
+    if (isMobile) {
+      // On mobile: position below the dropdown, centered
+      const ddRect = dropdown.getBoundingClientRect();
+      sub.style.left = Math.max(8, ddRect.left) + 'px';
+      sub.style.width = Math.min(ddRect.width, window.innerWidth - 16) + 'px';
+      const topBelow = ddRect.bottom + 4;
+      if (topBelow + subRect.height > window.innerHeight) {
+        sub.style.top = Math.max(8, ddRect.top - subRect.height - 4) + 'px';
+      } else {
+        sub.style.top = topBelow + 'px';
+      }
+    } else {
+      // Desktop: to the right
+      sub.style.left = rect.right + 2 + 'px';
+      sub.style.width = '';
+      if (rect.top + subRect.height > window.innerHeight) {
+        sub.style.top = Math.max(2, window.innerHeight - subRect.height - 4) + 'px';
+      } else {
+        sub.style.top = rect.top + 'px';
+      }
+      // Clamp right edge
+      if (rect.right + 2 + subRect.width > window.innerWidth - 8) {
+        sub.style.left = Math.max(8, rect.left - subRect.width - 2) + 'px';
+      }
+    }
+  }
+}
+
+/** `B2405`. Keep what the server says a chat's tags now are, and redraw. */
+function _setTags(sessionId, tags) {
+  const s = sessions.find(x => x.id === sessionId);
+  if (s) s.tags = tags;
+  renderSessionList();
+}
+
+async function _tagChange(sessionId, change, done) {
+  try {
+    _setTags(sessionId, await change());
+    if (done) uiModule.showToast(done);
+  } catch (err) {
+    uiModule.showError(err && err.message ? err.message : 'The tag could not be saved.');
+  }
+}
+
+/**
+ * `B2407`. A chat's tag history, newest first, in a dialog that only shows:
+ * who changed which tag, when, and the model's reason where it gave one.
+ */
+async function showTagHistory(s) {
+  let rows;
+  try {
+    rows = await fetchTagHistory(s.id);
+  } catch (err) {
+    uiModule.showError(err && err.message ? err.message : 'The tag history could not be read.');
+    return;
+  }
+  const display = {};
+  for (const t of tagVocabulary(sessions)) display[t.slug] = t.display;
+  const items = rows.map((ev) => describeTagEvent(ev, display));
+  await styledConfirm(items.length ? `${items.length} change${items.length === 1 ? '' : 's'}, newest first.`
+    : 'No tag on this chat has changed yet.', {
+    title: `Tag history: ${s.name || 'this chat'}`,
+    confirmText: 'Done',
+    cancelText: '',
+    details: items.length ? { items } : null,
+  });
+}
+
+/**
+ * `B2405`. The chat menu's "Tags" submenu: the chat's tags, each with Pin or
+ * Unpin and Remove, a click on the name to rename it; the person's other tags
+ * to add in one press; and "+ New tag". A tag the person adds is pinned, so
+ * the model's tag pass leaves it alone.
+ */
+function buildTagSubmenu(s, dropdown) {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.className = 'dropdown-item-compact';
+  item.style.position = 'relative';
+  const _tagIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>';
+  item.innerHTML = '<span class="dropdown-icon">' + _tagIcon + '</span><span>Tags</span>';
+
+  const sub = document.createElement('div');
+  sub.className = 'dropdown session-folder-submenu session-tag-submenu';
+  const close = () => { dropdown.style.display = 'none'; sub.style.display = 'none'; };
+
+  const mine = tagsOf(s);
+  for (const t of mine) {
+    const row = document.createElement('div');
+    row.className = 'session-tag-row';
+    const name = document.createElement('button');
+    name.type = 'button';
+    name.className = 'dropdown-item-compact session-tag-name';
+    name.textContent = t.display;
+    name.title = 'Rename this tag';
+    name.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      close();
+      const next = await styledPrompt('Rename this tag:', {
+        title: 'Rename tag', defaultValue: t.display, confirmText: 'Rename', maxLength: 40,
+      });
+      if (!next || !next.trim() || next.trim() === t.display) return;
+      await _tagChange(s.id, () => renameTag(s.id, t.slug, next.trim()), 'Tag renamed');
+    });
+    const pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = 'session-tag-action';
+    pin.setAttribute('aria-pressed', t.pinned ? 'true' : 'false');
+    pin.textContent = t.pinned ? 'Unpin' : 'Pin';
+    pin.title = t.pinned ? 'Let the model change this tag' : 'Keep this tag as yours';
+    pin.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      close();
+      await _tagChange(s.id, () => pinTag(s.id, t.slug, !t.pinned));
+    });
+    const drop = document.createElement('button');
+    drop.type = 'button';
+    drop.className = 'session-tag-action session-tag-remove';
+    drop.textContent = '\u00d7';
+    drop.title = `Remove "${t.display}"`;
+    drop.setAttribute('aria-label', `Remove tag ${t.display}`);
+    drop.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      close();
+      await _tagChange(s.id, () => removeTag(s.id, t.slug), 'Tag removed');
+    });
+    row.append(name, pin, drop);
+    sub.appendChild(row);
+  }
+
+  const have = new Set(mine.map(t => t.slug));
+  const offered = tagVocabulary(sessions).filter(t => !have.has(t.slug)).slice(0, 6);
+  if (mine.length && offered.length) {
+    const sep = document.createElement('div');
+    sep.className = 'dropdown-divider';
+    sub.appendChild(sep);
+  }
+  for (const t of offered) {
+    const opt = document.createElement('button');
+    opt.type = 'button';
+    opt.className = 'dropdown-item-compact session-tag-offer';
+    opt.textContent = t.display;
+    opt.title = `Add "${t.display}" to this chat`;
+    opt.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      close();
+      await _tagChange(s.id, () => addTag(s.id, t.display), 'Tagged');
+    });
+    sub.appendChild(opt);
+  }
+
+  const newOpt = document.createElement('button');
+  newOpt.type = 'button';
+  newOpt.className = 'dropdown-item-compact session-tag-new';
+  newOpt.style.color = 'var(--accent, var(--red))';
+  newOpt.textContent = '+ New tag';
+  newOpt.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    close();
+    const text = await styledPrompt('Tag this chat:', {
+      title: 'New tag', placeholder: 'e.g. Taxes, House move, Pantheon', confirmText: 'Add', maxLength: 40,
+    });
+    if (!text || !text.trim()) return;
+    await _tagChange(s.id, () => addTag(s.id, text.trim()), 'Tagged');
+  });
+  sub.appendChild(newOpt);
+
+  // `B2407`. Every change to this chat's tags, the person's and the model's,
+  // and every change the model was stopped from making.
+  const histOpt = document.createElement('button');
+  histOpt.type = 'button';
+  histOpt.className = 'dropdown-item-compact session-tag-history';
+  histOpt.textContent = 'Tag history\u2026';
+  histOpt.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    close();
+    await showTagHistory(s);
+  });
+  sub.appendChild(histOpt);
+
+  item.addEventListener('click', (e) => {
+    e.stopPropagation();
+    _toggleFlyOut(item, sub, dropdown);
+  });
+  sub.addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', () => { sub.style.display = 'none'; });
+  document.body.appendChild(sub);
+  return item;
 }
 
 /** Create a single session list-item element. */
@@ -1091,6 +1268,7 @@ function createSessionItem(s) {
   dropdown.appendChild(copyItem);
   dropdown.appendChild(memoryItem);
   dropdown.appendChild(folderItem);
+  if (!isOpenClaw) dropdown.appendChild(buildTagSubmenu(s, dropdown));   // `B2405`
 
   // Separator before destructive actions
   const _sep = document.createElement('div');
@@ -1261,6 +1439,9 @@ function createSessionItem(s) {
   });
 
   div.appendChild(span);
+  // `B2405`: two of its tags, then "+n".
+  const _chips = isOpenClaw ? null : tagChips(s);
+  if (_chips) div.appendChild(_chips);
 
   // Apply processing/completed state to the star dot
   var _isProcessing = _researchingSessions.has(s.id) || _streamingSessions.has(s.id);
@@ -1423,10 +1604,29 @@ function _renderSessionListImpl() {
     }
   }
 
+  // `B2405`: the list narrowed to the picked tags. A tag no chat carries any
+  // more is not picked; the bar offers every tag the person has.
+  const _vocab = tagVocabulary(orderedSessions);
+  const _known = new Set(_vocab.map(t => t.slug));
+  const _picked = (_tagFilter || []).filter(slug => _known.has(slug));
+  orderedSessions = filterByTags(orderedSessions, _picked);
+
   // Clean up any previous session dropdowns and folder submenus from body
-  document.querySelectorAll('.session-dropdown, .folder-submenu').forEach(d => d.remove());
+  document.querySelectorAll('.session-dropdown, .folder-submenu, .session-tag-submenu').forEach(d => d.remove());
 
   const _frag = document.createDocumentFragment();
+  const _tagBar = tagFilterBar(_vocab, _picked, _setTagFilter);
+  if (_tagBar) _frag.appendChild(_tagBar);
+
+  // ── "By tag" (`B2405`): a group per tag, a chat under each of its tags. ──
+  if (_sortMode === 'tag') {
+    _appendTagGroups(_frag, orderedSessions);
+    if (_moreChats) _frag.appendChild(_showOlderChatsRow());
+    list.innerHTML = '';
+    list.appendChild(_frag);
+    _postRenderSessionList(list);
+    return;
+  }
 
   // ── Flat sort modes: ignore folders, show one ordered list. ──
   // Folders are only shown when _sortMode === 'group' (or null/empty
@@ -1746,14 +1946,96 @@ function _renderSessionListImpl() {
   _postRenderSessionList(list);
 }
 
+/** `B2405`. Narrow the list to chats carrying every tag in `slugs`. */
+function _setTagFilter(slugs) {
+  _tagFilter = [...(slugs || [])];
+  if (_tagFilter.length) Storage.setJSON(TAG_FILTER_KEY, _tagFilter);
+  else Storage.remove(TAG_FILTER_KEY);
+  renderSessionList();
+}
+
+function _byLastActive(a, b) {
+  const av = a.last_message_at || a.updated_at || a.created_at || '';
+  const bv = b.last_message_at || b.updated_at || b.created_at || '';
+  return bv.localeCompare(av);
+}
+
+/**
+ * `B2405`. "By tag": one group per tag, by name, each a header that opens
+ * and closes it and counts its chats, then its chats (favorites first, then
+ * by last activity); a chat with two tags is under both. The chats with no
+ * tag come last, under "No tag". Every tagged chat is on the server's first
+ * page (`list_page`), so a tag's count is whole.
+ */
+function _appendTagGroups(frag, items) {
+  const { groups, untagged } = groupByTag(items);
+  const state = Storage.getJSON(TAG_GROUP_STATE_KEY, {});
+  const all = [...groups];
+  if (untagged.length) all.push({ slug: '', display: 'No tag', sessions: untagged });
+  for (const g of all) {
+    const key = g.slug || '\u0000untagged';
+    const collapsed = state[key] === false;
+    const box = document.createElement('div');
+    box.className = 'session-folder session-tag-group';
+    box.dataset.tag = g.slug;
+    const header = document.createElement('div');
+    header.className = 'session-folder-header session-tag-group-header';
+    header.tabIndex = 0;
+    header.dataset.a11yActivatable = '1';
+    header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    const toggle = document.createElement('span');
+    toggle.className = 'folder-toggle';
+    toggle.textContent = collapsed ? '\u25B6' : '\u25BC';
+    const name = document.createElement('span');
+    name.className = 'folder-name';
+    name.textContent = g.display;
+    const count = document.createElement('span');
+    count.className = 'folder-count';
+    count.textContent = `(${g.sessions.length})`;
+    header.append(toggle, name, count);
+    header.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = Storage.getJSON(TAG_GROUP_STATE_KEY, {});
+      if (next[key] === false) delete next[key]; else next[key] = false;
+      Storage.setJSON(TAG_GROUP_STATE_KEY, next);
+      renderSessionList();
+    });
+    box.appendChild(header);
+    if (!collapsed) {
+      const content = document.createElement('div');
+      content.className = 'session-folder-content';
+      const ordered = [...g.sessions].sort(_byLastActive);
+      const chats = [...ordered.filter(x => x.is_important), ...ordered.filter(x => !x.is_important)];
+      const expanded = _expandedFolders['tag:' + key];
+      const shown = expanded ? chats : chats.slice(0, FOLDER_MAX_VISIBLE);
+      const active = chats.find(x => x.id === currentSessionId);
+      if (active && !shown.includes(active)) shown.push(active);
+      for (const x of shown) content.appendChild(createSessionItem(x));
+      if (chats.length > FOLDER_MAX_VISIBLE) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'session-show-more-btn';
+        more.textContent = expanded ? 'Show less' : `Show ${chats.length - FOLDER_MAX_VISIBLE} more`;
+        more.addEventListener('click', (e) => {
+          e.stopPropagation();
+          _expandedFolders['tag:' + key] = !expanded;
+          renderSessionList();
+        });
+        content.appendChild(more);
+      }
+      box.appendChild(content);
+    }
+    frag.appendChild(box);
+  }
+}
+
 /** Shared post-render: highlight, keyboard nav, swipe hint, drag sort */
 function _postRenderSessionList(list) {
   if (currentSessionId) {
-    const activeEl = document.querySelector(`.list-item[data-session-id="${currentSessionId}"]`);
-    if (activeEl) {
-      activeEl.classList.add('active-session');
-      if (_sessionListFocused) activeEl.focus();
-    }
+    // `B2405`: "By tag" draws a chat once under each of its tags; each is it.
+    const activeEls = document.querySelectorAll(`.list-item[data-session-id="${currentSessionId}"]`);
+    activeEls.forEach(el => el.classList.add('active-session'));
+    if (activeEls[0] && _sessionListFocused) activeEls[0].focus();
   }
   _syncSessionTabStop(list);
 
@@ -2336,8 +2618,8 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
 
     // Highlight active session in sidebar
     document.querySelectorAll('.list-item.active-session').forEach(el => el.classList.remove('active-session'));
-    const activeEl = document.querySelector(`.list-item[data-session-id="${id}"]`);
-    if (activeEl) activeEl.classList.add('active-session');
+    document.querySelectorAll(`.list-item[data-session-id="${id}"]`)   // `B2405`: once per tag in "By tag"
+      .forEach(el => el.classList.add('active-session'));
 
     const currentMetaEl = uiModule.el('current-meta');
     if (currentMetaEl) {

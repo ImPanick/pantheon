@@ -546,6 +546,12 @@ def setup_memory_routes(memory_manager: MemoryManager, session_manager: SessionM
         except KeyError:
             raise HTTPException(404, CHAT_GONE)
         _assert_session_owner(sess, _owner(request))
+        # `B2404`. A chat whose policy keeps nothing in shared memory (Nobody,
+        # and a labeled chat later) is not read for memories either: the
+        # suggestions would be its words, on their way to the Brain.
+        from src import nobody_mode
+        if not nobody_mode.session_policy(sess).shared_memory_write:
+            raise HTTPException(403, "This chat keeps nothing in your memory, so it isn't read for memories.")
 
         system_msg = {
             "role": "system",
