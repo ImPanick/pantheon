@@ -2703,7 +2703,7 @@ async def llm_call_async(
     it, a length refusal that states what the server can serve is sent once
     more asking for that, even below the preset.
     """
-    _route_locality.check_route(url)   # `B2401`: before anything is sent
+    await _route_locality.check_route_async(url)   # `B2401`: before anything is sent
     if workload is None:
         workload = _DEFAULT_WORKLOAD.get()   # `B2136`
     # `P4-25` — the non-streaming path. `/api/chat` reaches the model through
@@ -3480,7 +3480,7 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
     before. With it too, a server that has stated its window is asked for at
     most what fits it, never below this number on that estimate
     (`fitted_max_tokens`, `B1089`)."""
-    _route_locality.check_route(url)   # `B2401`: before anything is sent
+    await _route_locality.check_route_async(url)   # `B2401`: before anything is sent
     target_url = _stream_target_url(url)
     # `B1106`. The length the payload will carry, the local profile's included,
     # so the fit below and the resend inside judge the number that is sent.
