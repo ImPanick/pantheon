@@ -396,9 +396,11 @@ def setup_label_routes(session_manager=None, memory_manager=None, memory_vector=
                 d["blocker"] = label_policy.enable_blocker(r)
                 d["summary"] = label_policy.effective_policy([r]).summary()
                 out.append(d)
+            from core.label_stores import health
             return {"labels": out, "controls": list(label_policy.CONTROLS),
                     "keys": kek_status(db), "conflicts": _conflicts(rows),
-                    "chain": verify_label_audit()}
+                    "chain": verify_label_audit(),
+                    "compartments": health(db.get_bind())}   # `B2427`
         finally:
             db.close()
 
@@ -452,10 +454,54 @@ def setup_label_routes(session_manager=None, memory_manager=None, memory_vector=
             if changed:
                 record_label_audit("catalog_change", labels=[key], actor=_actor(actor),
                                    detail={"controls": changed})
+            moved = None
+            if "isolation" in changed:
+                # `B2427`. The label's chats and label-private memories follow
+                # its storage into or out of their compartments.
+                from src.chat_labels import follow_isolation
+                moved = follow_isolation(db, key, _actor(actor))
             d = label_policy.row_dict(row)
+            if moved is not None:
+                d["moved"] = moved
             d["blocker"] = label_policy.enable_blocker(row)
             d["summary"] = label_policy.effective_policy([row]).summary()
             return d
+        finally:
+            db.close()
+
+    @router.post("/admin/labels/compartments/{label_set}/backup")
+    def admin_compartment_backup(label_set: str, request: Request):
+        """`B2427`. Back up one compartment now: its database, its chats'
+        wrapped keys and a checksum file, in the label backup folder. The
+        nightly run does the same for every compartment."""
+        require_admin(request)
+        actor = _who(request)
+        from core import label_stores as ls
+        db = SessionLocal()
+        try:
+            try:
+                out = ls.backup(label_set, db.get_bind(), actor=_actor(actor))
+            except ls.CompartmentError as e:
+                raise HTTPException(400, str(e))
+            return {"ok": True, "chats": out["chats"], "data_keys": out["data_keys"],
+                    "label_keys": out["label_keys"]}
+        finally:
+            db.close()
+
+    @router.post("/admin/labels/compartments/{label_set}/restore-check")
+    def admin_compartment_restore_check(label_set: str, request: Request):
+        """`B2427`. Restore the compartment's newest backup into a scratch
+        folder and prove it opens: checksums, a sample of messages opened
+        with the backup's own keys, and the audit chain."""
+        require_admin(request)
+        actor = _who(request)
+        from core import label_stores as ls
+        db = SessionLocal()
+        try:
+            try:
+                return ls.restore_check(label_set, db.get_bind(), actor=_actor(actor))
+            except ls.CompartmentError as e:
+                raise HTTPException(400, str(e))
         finally:
             db.close()
 

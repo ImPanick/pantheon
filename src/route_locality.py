@@ -86,6 +86,11 @@ class RouteGuard:
     #: missing or changed): the sentence the person reads, and the turn is
     #: refused before anything is kept or sent.
     locked: str = ""
+    #: `B2427`. False when a label of the chat keeps it from reaching outside
+    #: Pantheon (every air-gapped label ships that way): the web, MCP servers,
+    #: email and every other tool with an outside effect are withheld from the
+    #: turn (`src/nobody_mode.withheld_external`).
+    external_tools: bool = True
     #: What this turn has already put in the label audit, so a turn of ten
     #: model calls writes one ``cloud_send`` per provider, not ten.
     audited: Set[Tuple[str, str]] = field(default_factory=set, compare=False, hash=False, repr=False)
@@ -102,9 +107,10 @@ class RouteGuard:
             return self
         pick = other if CLOUD_ORDER.index(other.reach) > CLOUD_ORDER.index(self.reach) else self
         lock = self.locked or other.locked
-        if lock and not pick.locked:
+        reach_out = self.external_tools and other.external_tools
+        if (lock and not pick.locked) or pick.external_tools != reach_out:
             from dataclasses import replace
-            pick = replace(pick, locked=lock)
+            pick = replace(pick, locked=lock or pick.locked, external_tools=reach_out)
         return pick
 
 

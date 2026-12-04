@@ -260,6 +260,50 @@ def withheld_writes() -> frozenset:
     return frozenset(bare | qualified)
 
 
+def _reaches_outside() -> frozenset:
+    """`B2427`. The effects a chat held inside Pantheon may not have: reading
+    the public web, reaching the network, and acting outside under the
+    person's name."""
+    from src.tool_capabilities import ToolEffect
+
+    return frozenset({
+        ToolEffect.READ_PUBLIC,
+        ToolEffect.BROKERED_NETWORK_READ,
+        ToolEffect.NETWORK_EGRESS,
+        ToolEffect.EXTERNAL_SIDE_EFFECT,
+    })
+
+
+def withheld_external() -> frozenset:
+    """`B2427`. Every tool that reaches outside Pantheon (`_reaches_outside`):
+    what a turn whose labels allow no outside tools withholds. A built-in
+    server's tool goes by both spellings; an MCP server the person added is
+    withheld whole by the agent loop (`internal_mcp_tools`)."""
+    from src.tool_capabilities import TOOL_CAPABILITIES
+    from src.tool_execution import _MCP_TOOL_MAP
+
+    outside = _reaches_outside()
+    bare = {name for name, caps in TOOL_CAPABILITIES.items() if caps.effects & outside}
+    qualified = {
+        f"mcp__{server}__{tool}" for name, (server, tool) in _MCP_TOOL_MAP.items()
+        if name in bare
+    }
+    return frozenset(bare | qualified)
+
+
+def internal_mcp_tools() -> frozenset:
+    """`B2427`. The MCP tools a turn with no outside tools keeps: a built-in
+    server's tools whose own effects stay inside Pantheon. Every other MCP
+    tool, every tool of a server the person added among them, is withheld."""
+    from src.tool_capabilities import TOOL_CAPABILITIES
+    from src.tool_execution import _MCP_TOOL_MAP
+
+    outside = _reaches_outside()
+    return frozenset(
+        f"mcp__{server}__{tool}" for name, (server, tool) in _MCP_TOOL_MAP.items()
+        if name in TOOL_CAPABILITIES and not (TOOL_CAPABILITIES[name].effects & outside))
+
+
 def is_nobody_session_name(name: Optional[str]) -> bool:
     return (name or "").strip() in NOBODY_SESSION_NAMES
 

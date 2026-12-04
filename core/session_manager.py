@@ -17,6 +17,7 @@ from typing import Dict, Optional
 
 from sqlalchemy import func
 
+from .label_stores import session_db as _session_db, forget_chat as _forget_compartment_chat
 from .database import Session as DbSession, ChatMessage as DbChatMessage, Document as DbDocument, SessionLocal, utcnow_naive
 from .models import Session, ChatMessage
 from src.attachment_refs import persistable_message_content
@@ -262,8 +263,9 @@ class SessionManager:
         self._persist_message(session_id, message)
 
     def _persist_message(self, session_id: str, message: ChatMessage):
-        """Persist a single message to the database."""
-        db = SessionLocal()
+        """Persist a single message to the database (`B2427`: the chat's
+        compartment, when it is in one)."""
+        db = _session_db(session_id, SessionLocal)
         try:
             db_session = db.query(DbSession).filter(DbSession.id == session_id).first()
             if db_session is None:
@@ -336,7 +338,7 @@ class SessionManager:
         if keep_count < 0:
             return False
 
-        db = SessionLocal()
+        db = _session_db(session_id, SessionLocal)
         try:
             db_messages = db.query(DbChatMessage).filter(
                 DbChatMessage.session_id == session_id
@@ -374,7 +376,7 @@ class SessionManager:
     def replace_messages(self, session_id: str, messages: list) -> bool:
         """Replace a session's persisted and in-memory history atomically."""
         session = self.get_session(session_id)
-        db = SessionLocal()
+        db = _session_db(session_id, SessionLocal)
         try:
             db_session = db.query(DbSession).filter(DbSession.id == session_id).first()
             if db_session is None:
@@ -521,7 +523,7 @@ class SessionManager:
         session = self.sessions.get(session_id)
         if session is None:
             return False
-        db = SessionLocal()
+        db = _session_db(session_id, SessionLocal)
         try:
             if row is not None and getattr(row, "id", None) == session_id:
                 db_session = row
@@ -563,7 +565,7 @@ class SessionManager:
 
     def _load_session_from_db(self, session_id: str):
         """Hydrate a single session (with messages) from the database."""
-        db = SessionLocal()
+        db = _session_db(session_id, SessionLocal)
         try:
             db_session = db.query(DbSession).filter(DbSession.id == session_id).first()
             if db_session is None:
@@ -636,6 +638,9 @@ class SessionManager:
                 db.flush()
                 from src.chat_labels import apply_at_creation
                 label_set = apply_at_creation(db, db_session, labels)
+                # `B2427`: an air-gapped label set's chat lives in its compartment.
+                from core.label_stores import place_new_chat
+                place_new_chat(db, db_session)
             db.commit()
             if label_set:
                 from src.events import record_label_audit
@@ -667,8 +672,10 @@ class SessionManager:
     def delete_session(self, session_id: str) -> bool:
         """Permanently delete a session and all its messages."""
         db = SessionLocal()
+        compartment = None
         try:
             db_session = db.query(DbSession).filter(DbSession.id == session_id).first()
+            compartment = getattr(db_session, "compartment", None) if db_session is not None else None
             from src import nobody_mode
             if db_session is not None and nobody_mode.is_nobody_session_name(db_session.name):
                 # `B2097`. A Nobody chat keeps nothing, so what it left goes
@@ -717,6 +724,9 @@ class SessionManager:
                 # the ghost had no rows) together with the session delete.
                 db.commit()
                 logger.info(f"Deleted session {session_id}")
+                # `B2427`: and its rows in its compartment. Its key is already
+                # shredded, so what a failure here leaves cannot be read.
+                _forget_compartment_chat(db.get_bind(), session_id, compartment)
                 if shredded_labels:
                     from src.events import record_label_audit
                     record_label_audit("delete", owner=getattr(db_session, "owner", None),
@@ -810,6 +820,8 @@ class SessionManager:
             known = [sid for sid, s in self.sessions.items()
                      if not username or s.owner == username]
             listed = DbSession.messages.any()
+            # `B2427`: a chat in a compartment has its messages there.
+            listed = or_(listed, DbSession.compartment.isnot(None))
             if known:
                 listed = or_(listed, DbSession.id.in_(known))
             q = q.filter(listed)

@@ -2196,7 +2196,28 @@ async def _startup_event():
                 await asyncio.to_thread(label_retention.run, session_manager)
             except Exception as e:  # noqa: BLE001
                 logger.warning("Label retention run failed: %s", type(e).__name__)
+            # `B2427`. Then each compartment is backed up apart from the main
+            # backup, and the audit chain's head is copied into every one.
+            try:
+                from core import label_stores
+                from core.database import engine as _main_engine
+                await asyncio.to_thread(label_stores.nightly, _main_engine)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Compartment backup run failed: %s", type(e).__name__)
 
+    # `B2427`. Rows a move or delete left in a compartment when it stopped
+    # between its two commits are swept once at startup, before any chat opens.
+    async def _label_compartment_sweep():
+        try:
+            from core import label_stores
+            from core.database import engine as _main_engine
+            n = await asyncio.to_thread(label_stores.sweep_strays, _main_engine)
+            if n:
+                logger.info("Swept %d stray compartment chat(s)", n)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Compartment sweep failed: %s", type(e).__name__)
+
+    _startup_tasks.append(asyncio.create_task(_label_compartment_sweep()))
     _startup_tasks.append(asyncio.create_task(_label_retention_nightly_loop()))
 
     # Forge serve lifecycle — kills scheduler-launched serves whose

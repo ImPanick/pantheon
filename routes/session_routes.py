@@ -989,8 +989,10 @@ def setup_session_routes(
                     )
                 if only_if_empty:
                     from core.database import ChatMessage as _StoredMessage
-                    stored = db.query(_StoredMessage.id).filter(
-                        _StoredMessage.session_id == sid).first() is not None
+                    from core.label_stores import chat_rows   # `B2427`
+                    with chat_rows(db, sid) as rows_db:
+                        stored = rows_db.query(_StoredMessage.id).filter(
+                            _StoredMessage.session_id == sid).first() is not None
                     live = getattr(session_manager, "sessions", {}).get(sid)
                     if stored or (live is not None and getattr(live, "history", None)):
                         raise HTTPException(409, "This chat has messages, so it stays.")
@@ -1161,6 +1163,16 @@ def setup_session_routes(
         stitch back together is an export that can be cut (`Law 14`).
         """
         _verify_session_owner(request, sid)
+        # `B2427`. A label set that keeps its chats from leaving refuses here,
+        # before a byte is read; one that allows export audits it.
+        from src.chat_labels import export_refusal
+        _db = SessionLocal()
+        try:
+            refused = export_refusal(_db, sid, effective_user(request))
+        finally:
+            _db.close()
+        if refused:
+            raise HTTPException(403, refused)
         try:
             session = session_manager.get_session(sid)
         except KeyError:
@@ -1440,6 +1452,11 @@ def setup_session_routes(
                         session_manager.delete_session(row.id)
                     continue
                 if is_session_recently_active(row, now=cleanup_now):
+                    continue
+                # `B2427`. An air-gapped chat's messages are in its compartment,
+                # out of these counts' reach: never taken for empty or trivial
+                # here. Its labels' retention purge is what ends it.
+                if getattr(row, "compartment", None):
                     continue
                 msg_count = _counts.get(row.id, 0)
                 should_delete = False

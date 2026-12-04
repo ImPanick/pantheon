@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Request, HTTPException
 
 from core.models import ChatMessage, is_unanswered_reply
 from core.database import SessionLocal, ChatMessage as DbChatMessage, Session as DbSession
+from core.label_stores import session_db as _session_db
 from src.auth_helpers import effective_user, require_chat_api_token_scope
 from src.chat_helpers import CHAT_GONE   # `B1216`
 from src.tool_approval_scopes import sanitize_client_message_metadata
@@ -529,6 +530,17 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                 out.append(row_id)
         return out
 
+    def _stored_labels(session_id: str) -> list:
+        """The labels the database holds for *session_id* (none for an
+        unlabeled chat). Reads the database: call it off the event loop."""
+        from src.label_policy import parse_set
+        db = SessionLocal()
+        try:
+            row = db.query(DbSession.label_set).filter(DbSession.id == session_id).first()
+        finally:
+            db.close()
+        return parse_set(row[0]) if row and row[0] else []
+
     def _audit_labeled_open(request: Request, session_id: str) -> None:
         """`B2414`. Opening a labeled chat is an access the label audit
         records: who, which chat, which labels; never a word of it. A page
@@ -562,7 +574,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
             _audit_labeled_open(request, session_id)
         if limit is not None:
             page_limit = max(1, min(int(limit), 100))
-            db = SessionLocal()
+            db = _session_db(session_id, SessionLocal)
             try:
                 db_session = db.query(DbSession).filter(DbSession.id == session_id).first()
                 if db_session is None:
@@ -639,7 +651,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
         # into session.history — rebuilding it from raw rows would overwrite
         # parsed multimodal content and the _db_id edit/delete keys it just set.
         if not history_dict:
-            db = SessionLocal()
+            db = _session_db(session_id, SessionLocal)
             try:
                 db_messages = (
                     db.query(DbChatMessage)
@@ -765,7 +777,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                     raise HTTPException(400, _NOTHING_NAMED_TO_DELETE)
 
                 session = session_manager.get_session(session_id)
-                db = SessionLocal()
+                db = _session_db(session_id, SessionLocal)
                 try:
                     if msg_ids:
                         # New ID-based delete
@@ -839,7 +851,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                 _reserve_message_uploads(request, content)
 
                 session = session_manager.get_session(session_id)
-                db = SessionLocal()
+                db = _session_db(session_id, SessionLocal)
                 try:
                     db_msg = db.query(DbChatMessage).filter(
                         DbChatMessage.id == msg_id,
@@ -905,7 +917,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
 
         def _off_the_loop():
             session = session_manager.get_session(session_id)
-            db = SessionLocal()
+            db = _session_db(session_id, SessionLocal)
             try:
                 row = db.query(DbChatMessage).filter(
                     DbChatMessage.id == msg_id,
@@ -950,7 +962,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
             _db_id = meta_now.get('_db_id')
             # Also update in DB — the same row: by its id when the history has
             # it, else the last assistant row, which is the one found above.
-            db = SessionLocal()
+            db = _session_db(session_id, SessionLocal)
             try:
                 import json as _json
                 _rows = db.query(DbChatMessage).filter(
@@ -1006,7 +1018,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                         break
 
                 # Update in DB
-                db = SessionLocal()
+                db = _session_db(session_id, SessionLocal)
                 try:
                     import json as _json
                     db_msg = (
@@ -1101,7 +1113,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                     session.history.pop(ri)
 
                 # Update DB
-                db = SessionLocal()
+                db = _session_db(session_id, SessionLocal)
                 try:
                     import json as _json
                     db_messages = (
@@ -1188,14 +1200,24 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
             # the two doors now name a fork one way; the client draws the mark
             # (`sessions.js` `forkTitle`, which still reads the old prefix).
             fork_name = f"Fork: {source.name}"
-            new_session = session_manager.create_session(
-                session_id=new_id,
-                name=fork_name,
-                endpoint_url=source.endpoint_url,
-                model=source.model,
-                rag=False,
-                owner=getattr(source, 'owner', None),
-            )
+            # `B2427`. A fork of a labeled chat carries every one of its labels,
+            # so the copy is sealed, kept apart and stored where the original
+            # is; an unlabeled copy of a labeled chat would be a way out.
+            fork_labels = await asyncio.to_thread(_stored_labels, session_id)
+            from src.label_policy import LabelRefused
+            label_kw = {"labels": fork_labels} if fork_labels else {}
+            try:
+                new_session = session_manager.create_session(
+                    session_id=new_id,
+                    name=fork_name,
+                    endpoint_url=source.endpoint_url,
+                    model=source.model,
+                    rag=False,
+                    owner=getattr(source, 'owner', None),
+                    **label_kw,
+                )
+            except LabelRefused as e:
+                raise HTTPException(400, f"This chat cannot be forked now: {e}")
 
             # Copy messages up to keep_count
             msgs_to_copy = source.history[:keep_count]

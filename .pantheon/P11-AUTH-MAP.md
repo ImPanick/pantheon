@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 90 · Depends 14 · total 104
+derived: direct 92 · Depends 14 · total 106
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 83 |
+| `superuser` | 85 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **83 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **85 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -175,6 +175,8 @@ derived: direct 90 · Depends 14 · total 104
 | `routes/label_routes.py` | `admin_key_health` | `POST /api/admin/labels/key-health` | locks or unlocks a label for every user whose chats it holds, by whether its strict key is present. `B2425` |
 | `routes/label_routes.py` | `admin_retention_preview` | `GET /api/admin/labels/retention` | which of every user's labeled chats the next purge deletes (ids and counts, no text). `B2423` |
 | `routes/label_routes.py` | `admin_retention_run` | `POST /api/admin/labels/retention/run` | deletes every user's labeled chats past their purge window, shredding their keys. `B2423` |
+| `routes/label_routes.py` | `admin_compartment_backup` | `POST /api/admin/labels/compartments/{label_set}/backup` | copies every user's chats in an air-gapped compartment, with their wrapped keys, into the label backup folder. Audited. `B2427` |
+| `routes/label_routes.py` | `admin_compartment_restore_check` | `POST /api/admin/labels/compartments/{label_set}/restore-check` | restores a compartment's newest backup into a scratch folder and opens a sample of every user's messages in it with the backup's keys. Audited. `B2427` |
 | `routes/model_routes.py` | `set_model_endpoint_baa` | `PUT /api/model-endpoints/{ep_id}/baa` | whether this deployment has a BAA with the endpoint's provider, which decides where every user's labeled chats may send. Its own route so the operator's toggle stays the operator's (§ G). `B2417` |
 
 ### `operator` — **0 operator sites.** Running the box: endpoints, models, probes, logs, webhooks, storage. A person who keeps the instance up needs all of it and needs none of the tier above. **Retired from `require_admin` by `B683`**: every site that stood here asks `require_operator` now, which also lets through a person an admin granted `can_run_instance` — per person in Settings → Users, or through a role. They are § G's table, where the checker holds them to the tree the way it holds this one.
@@ -566,11 +568,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **83 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **85 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  83 superuser sites moved. The only way to let someone keep the instance up was to make
+  85 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

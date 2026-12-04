@@ -389,7 +389,8 @@ def _persist_message_metadata(session_id: str, message_id: Any, metadata: dict) 
     if not message_id:
         return False
     payload = {key: value for key, value in metadata.items() if key != "_db_id"}
-    db = SessionLocal()
+    from core.label_stores import session_db   # `B2427`
+    db = session_db(str(session_id or ""), SessionLocal)
     try:
         db_message = db.query(DBChatMessage).filter(
             DBChatMessage.id == message_id,
@@ -977,7 +978,8 @@ def _label_route_guard(owner, session_id):
     except Exception as exc:  # noqa: BLE001
         logger.warning("label route guard unread, holding the turn local: %s", type(exc).__name__)
         return _route_locality.RouteGuard(local_only=True, sentence=_LABEL_GUARD_UNREAD,
-                                          session_id=session_id, owner=owner, label_set="unknown")
+                                          session_id=session_id, owner=owner, label_set="unknown",
+                                          external_tools=False)
 
 
 def _turn_route_guard(owner, session_id):
@@ -2744,6 +2746,11 @@ def setup_chat_routes(
             # from the effects register (`src/nobody_mode.withheld_writes`);
             # `generate_image` still runs, and keeps nothing.
             _withholds.deny(_nobody.withheld_writes(), WITHHELD_BY_POLICY)
+        if _route_guard is not None and not _route_guard.external_tools:
+            # `B2427`. A chat whose labels keep it inside Pantheon: no web, no
+            # email, no tool that acts outside (the agent loop withholds the
+            # MCP servers the person added).
+            _withholds.deny(_nobody.withheld_external(), WITHHELD_BY_POLICY)
 
         # Active email reader open → strip the tools that let the agent drift
         # away from the visible email or skip review. The only allowed compose
@@ -4692,7 +4699,8 @@ def setup_chat_routes(
                                         msg['content'] = full_response
                                     break
                             # Update in DB too
-                            db = SessionLocal()
+                            from core.label_stores import session_db   # `B2427`
+                            db = session_db(session_id, SessionLocal)
                             try:
                                 db_msg = (
                                     db.query(DBChatMessage)

@@ -425,6 +425,11 @@ def _chat_state(conn, orm_session, session_id: str):
     if session_id in memo:
         return memo[session_id]
     from sqlalchemy import text
+    # `B2427`. A message row written in a compartment arrives on the
+    # compartment's connection; the chat's row and its keys are in the main
+    # database, read in the same transaction so a key made a moment ago is seen.
+    from core.label_stores import main_connection
+    conn = main_connection(conn, orm_session)
     row = conn.execute(text("SELECT owner, label_set FROM sessions WHERE id = :sid"),
                        {"sid": session_id}).first()
     if row is None or not row[1]:
@@ -604,4 +609,47 @@ def iter_sealed_rows(db, *, session_id: Optional[str] = None,
     for mid, sid, owner, content, meta in q.yield_per(500):
         c, m = open_columns(db, sid, mid, content, meta, True)
         yield sid, owner, c, m
+    # `B2427`. And every compartment's: its rows are not in this database,
+    # and a check that keeps an upload alive must still count them.
+    from core.label_stores import iter_compartment_messages
+    wanted = None if owners is None else set(owners)
+    for mid, sid, owner, content, meta in iter_compartment_messages(
+            db.get_bind(), session_id=session_id, exclude_session=exclude_session):
+        if wanted is not None and owner not in wanted:
+            continue
+        c, m = open_columns(db, sid, mid, content, meta, True)
+        yield sid, owner, c, m
+
+
+def open_backup_message(keys: Dict[str, Any], session_id: str, owner: Optional[str],
+                        label_set: str, message_id: str, content: Optional[str],
+                        main_bind) -> Optional[str]:
+    """`B2427`. Open one message of a compartment backup with the wrapped keys
+    the backup carries (``keys.json``), unwrapped by today's key-encryption
+    keys: what a restore would need. Raises `LabelKeyMissing` when it does
+    not open."""
+    from sqlalchemy import text
+    who = owner or ""
+    dk = next((k for k in keys.get("data_keys", []) if k.get("session_id") == session_id), None)
+    if dk is None or dk.get("label_set") != label_set:
+        raise LabelKeyMissing("the backup has no key for this chat")
+    blob = _unb64(dk["wrapped_key"])
+    with main_bind.connect() as conn:
+        for label in reversed(parse_set(label_set)):
+            lk = next((k for k in keys.get("label_keys", [])
+                       if k.get("owner") == who and k.get("label") == label), None)
+            if lk is None:
+                raise LabelKeyMissing(f"the backup has no {label} key for this chat's owner")
+            cat = conn.execute(text("SELECT kek_ref FROM sensitivity_labels WHERE key = :l"),
+                               {"l": label}).first()
+            label_key = _open_label_key(lk["wrapped_key"], lk["kek_id"], who, label,
+                                        cat[0] if cat else None)
+            try:
+                blob = _decrypt(label_key, blob, _chat_key_aad(session_id, label_set, label))
+            except Exception:
+                raise LabelKeyMissing("this chat's key does not open with its label keys") from None
+    try:
+        return open_sealed(content, blob, message_aad(session_id, message_id, label_set, "content"))
+    except Exception:
+        raise LabelKeyMissing("the message does not open with its chat's key") from None
 

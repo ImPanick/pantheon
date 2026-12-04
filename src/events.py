@@ -1269,6 +1269,41 @@ def verify_label_audit() -> Dict[str, Any]:
         db.close()
 
 
+def label_audit_head() -> Dict[str, Any]:
+    """`B2427`. The newest label audit row's id and hash: the chain's head,
+    which each compartment and each compartment backup keeps a copy of."""
+    from core.database import SessionLocal, Event
+    db = SessionLocal()
+    try:
+        ev = (db.query(Event).filter(Event.kind == LABEL_AUDIT_KIND)
+              .order_by(Event.id.desc()).first())
+        if ev is None:
+            return {"id": None, "row_hash": None}
+        try:
+            row_hash = json.loads(ev.detail or "{}").get("row_hash")
+        except (TypeError, ValueError):
+            row_hash = None
+        return {"id": ev.id, "row_hash": row_hash}
+    finally:
+        db.close()
+
+
+def label_audit_contains(row_hash: str) -> bool:
+    """`B2427`. Whether a row with *row_hash* is still in the label audit: a
+    head copied out earlier that is gone means the audit was rewritten (or
+    pruned past it, which the retention window rules out for a recent one)."""
+    from core.database import SessionLocal, Event
+    if not row_hash:
+        return False
+    db = SessionLocal()
+    try:
+        needle = f'"row_hash": "{row_hash}"'
+        return db.query(Event.id).filter(Event.kind == LABEL_AUDIT_KIND,
+                                          Event.detail.contains(needle)).first() is not None
+    finally:
+        db.close()
+
+
 def prune_label_audit(*, budget_seconds: float = _PRUNE_BUDGET_SECONDS,
                       batch_rows: int = _PRUNE_BATCH_ROWS) -> int:
     """Delete label audit rows past their own `retain_days`. Rows are only

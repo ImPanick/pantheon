@@ -45,6 +45,21 @@ per label under **Settings → Sensitivity labels**.
 - **Model locality.** Each label sets which models may see the chat: any
   model with notice, only cloud providers with a BAA on file, or local models
   only. A refused model is refused before anything leaves the server.
+- **Separate storage.** Any label can be set to air-gapped. A chat with an
+  air-gapped label keeps its messages in a database of its own, one per set of
+  labels (`data/labels/`, or a path or Postgres schema the admin names), never
+  in the main database. Adding such a label moves the chat there and removes
+  every copy from the main database. An air-gapped chat cannot be exported or
+  shared, and its model gets no tool that reaches outside the server. Its
+  label-private memory, off unless every label on the chat switches it on,
+  recalls only from chats whose labels are the same or fewer (no read up), and
+  what it learns is kept under the chat's full set (no write down). Each
+  compartment is backed up nightly, apart from the main backup, with its
+  wrapped keys; the panel's **Restore check** restores the newest backup into
+  a scratch folder, opens a sample of messages with the backup's own keys and
+  verifies the audit chain. Not yet covered: files and images uploaded to
+  such a chat still sit in the main upload folder, and the chat's name stays
+  in the main database's chat list.
 
 ## 164.312(b) Audit controls
 
@@ -99,4 +114,5 @@ per label under **Settings → Sensitivity labels**.
 - Business associate agreements, TLS, host hardening, backups, policies and
   training, which are the operator's.
 - **Confidential** and **Trade Secret** are company confidentiality labels,
-  not HIPAA controls; their separate storage arrives with the air-gap phase.
+  not HIPAA controls. Both ship air-gapped: their chats live in a separate
+  database of their own (see Separate storage above).

@@ -246,23 +246,16 @@ def public_label(row: Any) -> Dict[str, Any]:
             "color_token": row.color_token, "summary": pol.summary()}
 
 
-#: Why a label cannot be switched on yet, when it cannot.
-AIRGAP_PENDING = ("Separate storage for this label arrives with the air-gap "
-                  "phase; until then it stays off. Set its storage to standard "
-                  "to use it now.")
-
-
 RECOVERY_PENDING = ("This label uses its own key. Save its recovery copy somewhere safe "
                     "and type the copy's fingerprint back before switching it on: if the "
                     "key is ever lost with no copy, every chat under this label is gone.")
 
 
 def enable_blocker(row: Any) -> Optional[str]:
-    """Why *row* cannot be on now, or None. An air-gapped label waits for
-    compartments (`labels-4-airgap`); a strict label waits for its external
-    key to be present and readable (decision 5)."""
-    if _get(row, "isolation") == "airgap":
-        return AIRGAP_PENDING
+    """Why *row* cannot be on now, or None. A strict label waits for its
+    external key to be present and readable (decision 5). An air-gapped label
+    has its compartment (`core/label_stores.py`, `B2427`) and waits for
+    nothing more."""
     if _get(row, "key_mode") == "strict":
         from src.label_crypto import strict_kek_status
         status = strict_kek_status(_get(row, "kek_ref"))

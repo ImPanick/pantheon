@@ -635,6 +635,9 @@ class Session(TimestampMixin, Base):
     label_set = Column(String, nullable=True, index=True)
     # True while the chat's messages are stored sealed (`src/label_crypto.py`).
     sealed = Column(Boolean, nullable=False, default=False, server_default=false())
+    # `B2427`. Where the chat's messages are: the label set of the compartment
+    # holding them (`core/label_stores.py`), or NULL for this database.
+    compartment = Column(String, nullable=True)
 
     # Relationship to chat messages
     messages = relationship("ChatMessage", back_populates="session", cascade="all, delete-orphan")
@@ -864,6 +867,44 @@ class LabelQuarantine(Base):
     owner = Column(String, nullable=True, index=True)
     label_set = Column(String, nullable=False)
     sealed_entry = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive)
+
+
+class LabelCompartment(Base):
+    """`B2427`. A compartment: the separate store of one air-gapped label set
+    (`core/label_stores.py`). The main database has a row per compartment,
+    and each compartment holds its own row, where the label audit chain's
+    head is written nightly so a rewrite of the main audit shows up."""
+    __tablename__ = "label_compartments"
+
+    id = Column(String, primary_key=True)            # the canonical label set
+    location = Column(String, nullable=False)        # the database URL it lives at
+    schema_version = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, default=utcnow_naive)
+    last_backup_at = Column(DateTime, nullable=True)
+    last_backup_path = Column(String, nullable=True)
+    last_restore_check_at = Column(DateTime, nullable=True)
+    last_restore_ok = Column(Boolean, nullable=True)
+    last_restore_detail = Column(String, nullable=True)
+    chain_head = Column(String, nullable=True)
+    chain_head_at = Column(DateTime, nullable=True)
+
+
+class LabelMemory(Base):
+    """`B2428`. A label-private memory: a line a labeled chat kept for chats
+    that hold every one of its labels (the clearance rule, plan decision 12).
+    It carries the full label set of the chat that wrote it, is sealed with
+    its owner's key for that set (``key_id`` names it in `chat_data_keys`),
+    and lives in that set's compartment when the set is air-gapped, else
+    here. ``session_id`` is plain, so it outlives the chat."""
+    __tablename__ = "label_memories"
+
+    id = Column(String, primary_key=True)
+    owner = Column(String, nullable=True, index=True)
+    label_set = Column(String, nullable=False, index=True)
+    session_id = Column(String, nullable=True, index=True)
+    key_id = Column(String, nullable=True)
+    content = Column(Text, nullable=False)
     created_at = Column(DateTime, default=utcnow_naive)
 
 
@@ -4466,6 +4507,7 @@ def init_db():
     # whose SELECT names these columns.
     _migrate_add_label_columns()
     _seed_sensitivity_labels()
+    _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
     # + bcrypt hashes and encrypted provider keys. POSIX only; safe_chmod no-ops
     # on Windows (ACL-restricted profile dir) and the path helper returns None for
@@ -4578,7 +4620,8 @@ def _migrate_add_label_columns(bind=None):
     bind = bind or engine
     log = logging.getLogger(__name__)
     wanted = {
-        "sessions": (("label_set", "VARCHAR"), ("sealed", "BOOLEAN NOT NULL DEFAULT FALSE")),
+        "sessions": (("label_set", "VARCHAR"), ("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                     ("compartment", "VARCHAR")),                          # `B2427`
         "chat_messages": (("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),),
         "chat_tags": (("sealed_display", "TEXT"),),
         "chat_tag_events": (("sealed_detail", "TEXT"),),
@@ -4621,7 +4664,7 @@ SEED_LABELS = (
          export_allowed=True, enabled=True),
     dict(key="confidential", name="Confidential", level=2, color_token="--label-confidential",
          cloud_policy="local_only", key_mode="simple", isolation="airgap",
-         export_allowed=False, enabled=False),
+         export_allowed=False, enabled=True),
     dict(key="trade_secret", name="Trade Secret", level=3, color_token="--label-trade-secret",
          cloud_policy="local_only", key_mode="strict", isolation="airgap",
          export_allowed=False, enabled=False),
@@ -4644,6 +4687,39 @@ def _seed_sensitivity_labels(bind=None):
         logging.getLogger(__name__).warning("label seed failed: %s", e)
     finally:
         db.close()
+
+
+def _migrate_switch_on_confidential(bind=None):
+    """`B2427`. Confidential shipped off, waiting for separate storage; with
+    compartments here it is on, as a new install seeds it. Once only: the
+    switch is written to the label audit as a catalog change, and any catalog
+    change to Confidential (this one, or an admin's) means it is left as it
+    is. A label an admin set to standard storage, or one already on, is not
+    touched."""
+    factory = sessionmaker(bind=bind) if bind is not None else SessionLocal
+    db = factory()
+    try:
+        row = db.get(SensitivityLabel, "confidential")
+        if row is None or row.enabled or not row.builtin or row.isolation != "airgap":
+            return False
+        touched = (db.query(Event.id)
+                   .filter(Event.kind == "label_audit", Event.name == "catalog_change",
+                           Event.detail.like('%"confidential"%'))
+                   .first())
+        if touched is not None:
+            return False
+        row.enabled = True
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        logging.getLogger(__name__).warning("switching Confidential on failed: %s", e)
+        return False
+    finally:
+        db.close()
+    from src.events import record_label_audit
+    record_label_audit("catalog_change", labels=["confidential"], actor="system",
+                       detail={"changed": ["enabled"], "why": "separate storage arrived"})
+    return True
 
 
 def _migrate_reclassify_admin_refusals():

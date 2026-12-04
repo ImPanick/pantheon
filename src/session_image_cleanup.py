@@ -277,7 +277,10 @@ def wipe_every_session(db, session_manager=None) -> dict:
         removed_images += 1
     db.query(ChatMessage).delete()
     db.query(DbSession).delete()
-    db.query(ChatDataKey).delete()
+    # A label-private memory's key is not a chat's: those lines outlive the
+    # chats they came from (`B2428`).
+    db.query(ChatDataKey).filter(~ChatDataKey.session_id.startswith("mem|")).delete(
+        synchronize_session=False)
     db.commit()
     if session_manager is not None:
         try:

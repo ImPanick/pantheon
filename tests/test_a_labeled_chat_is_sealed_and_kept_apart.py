@@ -150,9 +150,11 @@ def test_every_label_offers_every_control(world):
             for c in label_policy.CONTROLS:
                 assert hasattr(r, c), (r.key, c)
         by = {r.key: r for r in rows}
-        # Confidential and Trade Secret wait for separate storage; the other three are on.
-        assert [k for k in ("health", "legal", "financial") if by[k].enabled] == ["health", "legal", "financial"]
-        assert not by["confidential"].enabled and not by["trade_secret"].enabled
+        # Trade Secret waits for its own key; the other four are on, Confidential
+        # in its compartment (`B2427`).
+        assert [k for k in ("health", "legal", "financial", "confidential") if by[k].enabled] == \
+            ["health", "legal", "financial", "confidential"]
+        assert not by["trade_secret"].enabled
         # Any control on any label, Health as much as the rest.
         changes = {"name": "Health", "level": 3, "color_token": "--label-legal",
                    "cloud_policy": "local_only", "label_memory": True, "export_allowed": False,
@@ -163,9 +165,10 @@ def test_every_label_offers_every_control(world):
             label_policy.apply_changes(by["health"], {"cloud_policy": "sometimes"})
         with pytest.raises(label_policy.LabelRefused):
             label_policy.apply_changes(by["health"], {"enabled": "yes"})
-        # An air gap or a strict key without its key cannot be on.
-        with pytest.raises(label_policy.LabelRefused):
-            label_policy.apply_changes(by["legal"], {"isolation": "airgap", "enabled": True})
+        # Any label can be air-gapped and stay on (`B2427`); a strict key
+        # without its key cannot be on.
+        assert label_policy.apply_changes(by["legal"], {"isolation": "airgap", "enabled": True})
+        assert by["legal"].isolation == "airgap" and by["legal"].enabled
         with pytest.raises(label_policy.LabelRefused):
             label_policy.apply_changes(by["financial"], {"key_mode": "strict", "kek_ref": "env:PANTHEON_NO_SUCH_KEY"})
     finally:
@@ -479,16 +482,16 @@ def _client(world, admin=True):
 def test_label_routes_list_policy_and_refuse(world):
     c = _client(world)
     names = [lab["name"] for lab in c.get("/api/labels").json()["labels"]]
-    assert names == ["Financial", "Health", "Legal"] or sorted(names) == ["Financial", "Health", "Legal"]
+    assert sorted(names) == ["Confidential", "Financial", "Health", "Legal"]
     pol = c.get("/api/labels/policy", params={"labels": "health,financial"}).json()
     assert pol["label_set"] == "financial+health" and pol["export_allowed"] is True
     cat = c.get("/api/admin/labels").json()
     assert {lab["key"] for lab in cat["labels"]} >= {"confidential", "trade_secret"}
     assert "beside the data" in cat["keys"]["simple_warning"]
     assert cat["chain"]["ok"] is True
-    # Turning an air-gapped label on waits for separate storage.
+    # An air-gapped label is on with nothing to wait for: it has its compartment.
     r = c.put("/api/admin/labels/confidential", json={"changes": {"enabled": True}})
-    assert r.status_code == 400 and "Separate storage" in r.json()["detail"]
+    assert r.status_code == 200 and r.json()["enabled"] is True
     # A strict label without its key stays off.
     r = c.put("/api/admin/labels/legal", json={"changes": {"key_mode": "strict", "kek_ref": "env:PANTHEON_NOPE"}})
     assert r.status_code == 400
@@ -515,7 +518,7 @@ def test_a_label_that_is_off_cannot_start_a_chat(world):
     db = world.db()
     try:
         with pytest.raises(label_policy.LabelRefused):
-            label_policy.usable_labels(db, ["confidential"])
+            label_policy.usable_labels(db, ["trade_secret"])
         with pytest.raises(label_policy.LabelRefused):
             label_policy.usable_labels(db, ["no_such_label"])
     finally:

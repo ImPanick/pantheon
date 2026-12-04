@@ -2070,6 +2070,20 @@ class McpManager:
                     qualified.add(qualify_mcp_tool_name(server_id, tool["name"]))
         return disabled_map, qualified
 
+    def blocked_unless(self, keep) -> Tuple[Dict[str, Set[str]], Set[str]]:
+        """`B2427`. Every MCP tool whose qualified name is not in *keep*, in
+        `plan_mode_blocked_mcp`'s two shapes: a turn whose labels allow no
+        tools that reach outside Pantheon keeps only the internal ones."""
+        disabled_map: Dict[str, Set[str]] = {}
+        qualified: Set[str] = set()
+        for server_id, tools in self._tools.items():
+            for tool in tools:
+                name = qualify_mcp_tool_name(server_id, tool["name"])
+                if name not in keep:
+                    disabled_map.setdefault(server_id, set()).add(tool["name"])
+                    qualified.add(name)
+        return disabled_map, qualified
+
     def is_builtin(self, server_id: str) -> bool:
         """Check if a server is a built-in (auto-registered) server.
 

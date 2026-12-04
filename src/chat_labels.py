@@ -14,11 +14,14 @@ owner in their own browser after confirming it (`change_labels`, `B2421`).
 """
 from __future__ import annotations
 
+import logging
 from typing import Dict, Iterable, List, Optional
 
 from src.label_policy import (
     LabelRefused, canonical_set, effective_policy, parse_set, rows_for, usable_labels,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def apply_at_creation(db, session_row, keys: Iterable[str], *, set_by: str = "user") -> Optional[str]:
@@ -82,13 +85,8 @@ def change_labels(db, session_id: str, *, owner: Optional[str], add: Iterable[st
     nothing: what was kept apart stays apart.
 
     Raises `LabelRefused` with the sentence the person reads."""
-    from sqlalchemy import text
-    from core.database import ChatMessage, SessionLabel, Session as DbSession, utcnow_naive
-    from src.label_crypto import (
-        LabelKeyMissing, chat_key_for, create_chat_key, forget_cached_keys,
-        forget_session_memo, message_aad, open_columns, seal, shred,
-    )
-    from src.chat_tags import TagRefused, reseal, seal_for
+    from core.database import Session as DbSession
+    from src.label_crypto import LabelKeyMissing, chat_key_for
     chat = db.query(DbSession).filter(DbSession.id == session_id).first()
     if chat is None or (owner is not None and chat.owner not in (owner, None)):
         raise LabelRefused("There is no such chat.")
@@ -114,7 +112,45 @@ def change_labels(db, session_id: str, *, owner: Optional[str], add: Iterable[st
         except LabelKeyMissing:
             raise LabelRefused("This chat's key is not available here, so its labels "
                                "cannot change until it is.")
-    conn = db.connection()
+    # `B2427`. A chat in a compartment has its messages there: they are read
+    # and resealed on the compartment's connection, whose transaction commits
+    # only once the main one has.
+    from core import label_stores as _ls
+    main_bind = db.get_bind()
+    source = getattr(chat, "compartment", None) or None
+    cconn = ctrans = None
+    if source:
+        cconn = _ls.engine_for(source, main_bind).connect()
+        ctrans = cconn.begin()
+    try:
+        return _change_in_place(
+            db, chat, session_id, cconn if cconn is not None else db.connection(),
+            source=source, cconn=cconn, ctrans=ctrans, main_bind=main_bind,
+            owner=owner, set_by=set_by, before_keys=before_keys, want_add=want_add,
+            want_remove=want_remove, added_rows=added_rows, after_rows=after_rows,
+            before_set=before_set, after_set=after_set, old_key=old_key,
+            memory_manager=memory_manager, memory_vector=memory_vector)
+    finally:
+        if cconn is not None:
+            if ctrans is not None and ctrans.is_active:
+                ctrans.rollback()
+            cconn.close()
+
+
+def _change_in_place(db, chat, session_id, conn, *, source, cconn, ctrans, main_bind,
+                     owner, set_by, before_keys, want_add, want_remove, added_rows,
+                     after_rows, before_set, after_set, old_key, memory_manager,
+                     memory_vector) -> LabelChange:
+    """The body of `change_labels` once the chat's messages are reachable on
+    *conn* (the main database, or the chat's compartment)."""
+    from sqlalchemy import text
+    from core import label_stores as _ls
+    from core.database import SessionLabel, utcnow_naive
+    from src.label_crypto import (
+        create_chat_key, forget_cached_keys, forget_session_memo, message_aad,
+        open_columns, seal, shred,
+    )
+    from src.chat_tags import TagRefused, reseal, seal_for
     rows = conn.execute(text(
         "SELECT id, content, metadata, sealed FROM chat_messages WHERE session_id = :sid"),
         {"sid": session_id}).all()
@@ -168,7 +204,38 @@ def change_labels(db, session_id: str, *, owner: Optional[str], add: Iterable[st
         _requarantine(db, session_id, before_set, old_key, None, None)
     else:
         _requarantine(db, session_id, before_set, old_key, after_set, new_key)
-    db.commit()
+    # `B2427`. Where the chat lives follows its labels: into the compartment of
+    # its new set when that set is air-gapped, out of its old one when not.
+    from src import label_memory as _lm
+    target = _ls.target_for(db, after_set)
+    moved = 0
+    if target != source:
+        current = _ls.read_rows(conn, session_id)
+        moved = len(current)
+        if target is not None:
+            _ls.copy_into(main_bind, target, current, session_id=session_id,
+                          owner=chat.owner, label_set=after_set, main_db=db)
+        else:
+            _ls.write_rows(db.connection(), current)
+        if source is None:
+            _ls.delete_rows(conn, session_id, mirror=False)
+        chat.compartment = target
+    elif source is not None:
+        conn.execute(text("UPDATE sessions SET label_set = :l WHERE id = :sid"),
+                     {"l": after_set, "sid": session_id})
+    # `B2428`. What the chat kept in label-private memory follows a raise.
+    followed = _lm.follow_raise(db, chat.owner, session_id, before_set, after_set) \
+        if (want_add and before_set) else 0
+    try:
+        db.commit()
+    except Exception:
+        if target != source:
+            _ls.undo_copy(main_bind, session_id, target)
+        raise
+    if cconn is not None:
+        if target != source:
+            _ls.delete_rows(cconn, session_id, mirror=True)
+        ctrans.commit()
     forget_session_memo(db, session_id)
     forget_cached_keys()
     if finish is not None:
@@ -188,7 +255,13 @@ def change_labels(db, session_id: str, *, owner: Optional[str], add: Iterable[st
                        actor=set_by, detail={"added": want_add, "removed": want_remove,
                                              "before": parse_set(before_set),
                                              "quarantined": quarantined,
-                                             "resealed": len(plain)})
+                                             "resealed": len(plain),
+                                             "memories_followed": followed})
+    if target != source:
+        record_label_audit("compartment_move", owner=chat.owner, session_id=session_id,
+                           labels=parse_set(after_set or before_set), actor=set_by,
+                           detail={"from": source or "main", "to": target or "main",
+                                   "messages": moved})
     return change
 
 
@@ -326,6 +399,57 @@ def _names_sentence(names) -> str:
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def follow_isolation(db, label_key: str, actor: Optional[str]) -> Dict[str, int]:
+    """`B2427`. An admin air-gapped *label_key*, or took its air gap off:
+    every chat holding it, and every label-private memory whose set holds it,
+    moves to where its set's policy now says. Each chat moves in its own
+    commit, audited (`core/label_stores.relocate`). Returns the counts."""
+    from core import label_stores as _ls
+    from core.database import Session as DbSession
+    from src import label_memory as _lm
+    chats = memories = failed = 0
+    sids = [sid for sid, ls_ in db.query(DbSession.id, DbSession.label_set)
+            .filter(DbSession.label_set.isnot(None)).all()
+            if label_key in parse_set(ls_)]
+    for sid in sids:
+        try:
+            before = _ls.compartment_of(db, sid)
+            if _ls.relocate(db, sid, actor=actor or "admin") != before:
+                chats += 1
+        except Exception as e:  # noqa: BLE001 — one chat that cannot move keeps its place
+            db.rollback()
+            failed += 1
+            logger.warning("a chat could not follow its label's storage: %s", e.__class__.__name__)
+    for label_set in _lm.known_sets(db):
+        if label_key in parse_set(label_set):
+            memories += _lm.relocate_set(db, label_set)
+    return {"chats": chats, "memories": memories, "failed": failed}
+
+
+def export_refusal(db, session_id: str, actor: Optional[str]) -> Optional[str]:
+    """`B2427`. Why chat *session_id* may not be exported, or None. A label
+    set whose policy says no export (every air-gapped label ships that way)
+    refuses, naming its labels; one that allows it records the export in the
+    label audit. An unlabeled chat exports as it always has."""
+    from core.database import Session as DbSession
+    from src.events import record_label_audit
+    from src.label_policy import policy_for_set
+    row = db.query(DbSession.label_set, DbSession.owner).filter(DbSession.id == session_id).first()
+    if not row or not row[0]:
+        return None
+    labels = parse_set(row[0])
+    pol = policy_for_set(db, row[0])
+    names = _names_sentence(pol.names) or _names_sentence(
+        [k.replace("_", " ").title() for k in labels])
+    if not pol.export_allowed or len(pol.labels) != len(labels):
+        record_label_audit("export", owner=row[1], session_id=session_id,
+                           labels=labels, actor=actor or "user", detail={"refused": True})
+        return f"This chat carries {names}, whose labels keep it from being exported."
+    record_label_audit("export", owner=row[1], session_id=session_id, labels=labels,
+                       actor=actor or "user")
+    return None
+
+
 def route_guard(db, session_id: Optional[str], owner: Optional[str]):
     """`B2416`–`B2418`. The route guard a labeled chat's turn runs under
     (`src/route_locality.py`), or None for an unlabeled chat. Its labels'
@@ -356,20 +480,24 @@ def route_guard(db, session_id: Optional[str], owner: Optional[str]):
     who = owner or (row[1] if row else None)
     from src.label_key_health import locked_sentence
     locked = locked_sentence(db, label_set) or ""   # `B2425`
+    # `B2427`. Outside tools only when every label allows them, and a label
+    # the catalog no longer has allows none.
+    outside = bool(pol.external_tools) and len(pol.labels) == len(parse_set(label_set))
     if cloud == "local_only":
         return RouteGuard(local_only=True, session_id=session_id, owner=who, label_set=label_set,
-                          locked=locked, sentence=(f"This chat is labeled {names}, so it keeps to local models "
+                          locked=locked, external_tools=outside, sentence=(f"This chat is labeled {names}, so it keeps to local models "
                                     "and nothing in it leaves this server. Switch to a local "
                                     "model to go on."))
     if cloud == "baa_only":
         return RouteGuard(local_only=False, cloud="baa_only", session_id=session_id, owner=who,
-                          label_set=label_set, locked=locked,
+                          label_set=label_set, locked=locked, external_tools=outside,
                           sentence=(f"This chat is labeled {names}, so it keeps to local models "
                                     "and to cloud endpoints with a BAA on file."))
     return RouteGuard(local_only=False, cloud="notice", session_id=session_id, owner=who,
-                      label_set=label_set, locked=locked,
+                      label_set=label_set, locked=locked, external_tools=outside,
                       sentence=f"This chat is labeled {names}.")
 
 
 __all__ = ["LabelChange", "LabelRefused", "apply_at_creation", "change_labels", "describe",
-           "describe_many", "labels_of", "audit_labels", "quarantine_of", "route_guard"]
+           "describe_many", "labels_of", "audit_labels", "quarantine_of", "route_guard",
+           "export_refusal"]

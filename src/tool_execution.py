@@ -176,9 +176,11 @@ def _is_install_record(resolved: str) -> bool:
     if parent == data and not os.path.isdir(resolved):
         return True
     # `ssh/` holds the install's keys; `mcp_oauth/` holds the Gmail OAuth
-    # client secret and refresh token (`MCP_OAUTH_DIR`). Neither is the
-    # agent's to read, list or search.
-    for private in (os.path.join(data, "ssh"), os.path.join(data, "mcp_oauth")):
+    # client secret and refresh token (`MCP_OAUTH_DIR`); `labels/` and
+    # `label-backups/` hold the label compartments and their backups
+    # (`B2427`). None is the agent's to read, list or search.
+    for private in (os.path.join(data, "ssh"), os.path.join(data, "mcp_oauth"),
+                    os.path.join(data, "labels"), os.path.join(data, "label-backups")):
         try:
             if target == private or os.path.commonpath([target, private]) == private:
                 return True

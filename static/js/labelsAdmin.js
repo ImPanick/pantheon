@@ -7,7 +7,8 @@
 // there, rotation of the simple key, retention conflicts, and the label audit
 // with its chain check and a CSV download. `B2423`–`B2425` add a strict key's
 // recovery copy and its confirmation, the key check and the retention dry run
-// with a purge button. Every rule is the server's
+// with a purge button; `B2427` adds each compartment's health, backup and
+// restore check. Every rule is the server's
 // (`src/label_policy.py`); a control the server refuses comes back with its
 // sentence, shown beside the label.
 //
@@ -314,6 +315,74 @@ function _health(onChanged) {
   return box;
 }
 
+/** `B2427`: each air-gapped compartment, whether it opens, its chats, its
+ *  last backup and restore check, with Back up now and Restore check. The
+ *  nightly run backs every one up on its own. */
+function _when(iso) {
+  return iso ? new Date(iso).toLocaleString() : 'never';
+}
+
+function _compartments(list, onChanged) {
+  const box = _el('div', 'labels-admin-compartments');
+  box.appendChild(_el('h4', 'usage-subhead', 'Separate storage'));
+  if (!list.length) {
+    box.appendChild(_el('p', 'labels-admin-summary',
+      'No compartment yet. One is made the first time a chat takes an air-gapped label.'));
+    return box;
+  }
+  for (const c of list) {
+    const card = _el('div', 'labels-admin-card labels-admin-compartment');
+    const names = (c.id || '').split('+').join(' · ');
+    card.appendChild(_el('p', 'chat-label-name', names));
+    card.appendChild(_el('p', c.opens ? 'labels-admin-summary' : 'labels-admin-blocker',
+      c.opens ? `${c.chats} chat${c.chats === 1 ? '' : 's'}, ${c.messages} message${c.messages === 1 ? '' : 's'}, at ${c.location}.`
+        : `Does not open: ${c.problem || 'unknown'}. Its chats are listed, never deleted.`));
+    const restore = c.last_restore_check_at
+      ? `${c.last_restore_ok ? 'passed' : 'failed'} ${_when(c.last_restore_check_at)}${c.last_restore_detail ? ` (${c.last_restore_detail})` : ''}`
+      : 'never run';
+    card.appendChild(_el('p', c.last_restore_check_at && !c.last_restore_ok ? 'labels-admin-blocker' : 'labels-admin-summary',
+      `Last backup ${_when(c.last_backup_at)}. Restore check ${restore}.`));
+    const row = _el('div', 'chat-label-actions');
+    const msg = _el('span', 'labels-admin-msg');
+    msg.setAttribute('role', 'status');
+    const backup = _el('button', 'chat-label-action', 'Back up now');
+    backup.type = 'button';
+    const check = _el('button', 'chat-label-action', 'Restore check');
+    check.type = 'button';
+    const path = encodeURIComponent(c.id);
+    backup.addEventListener('click', async () => {
+      backup.disabled = true;
+      try {
+        const r = await _json(`/api/admin/labels/compartments/${path}/backup`, { method: 'POST' });
+        uiModule.showToast(`Backed up ${r.chats} chat${r.chats === 1 ? '' : 's'} with their keys.`);
+        onChanged();
+      } catch (e) {
+        msg.textContent = e.message;
+        backup.disabled = false;
+      }
+    });
+    check.addEventListener('click', async () => {
+      check.disabled = true;
+      msg.textContent = 'Restoring the newest backup into a scratch folder…';
+      try {
+        const r = await _json(`/api/admin/labels/compartments/${path}/restore-check`, { method: 'POST' });
+        msg.textContent = r.ok
+          ? `Passed: ${r.opened} of ${r.sampled} messages opened, audit chain intact.`
+          : `Failed: ${r.why || 'see the audit'}.`;
+        onChanged();
+      } catch (e) {
+        msg.textContent = e.message;
+      } finally {
+        check.disabled = false;
+      }
+    });
+    row.append(msg, backup, check);
+    card.appendChild(row);
+    box.appendChild(card);
+  }
+  return box;
+}
+
 /** What any set of labels allows together. */
 function _preview(labels) {
   const box = _el('div', 'labels-admin-preview');
@@ -424,6 +493,7 @@ export async function load() {
   body.appendChild(add);
   body.appendChild(_preview(data.labels || []));
   body.appendChild(_health(() => load()));
+  body.appendChild(_compartments(data.compartments || [], () => load()));
   return data;
 }
 

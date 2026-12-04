@@ -281,6 +281,11 @@ def _enforce_chat_privileges(request, sess) -> None:
                     _Cm.timestamp >= utcnow_naive() - _td(days=1))
             .count()
         )
+        # `B2427`. And what they sent in air-gapped chats, which a cap must
+        # count too: their messages are in compartments.
+        from core.label_stores import message_counts
+        count += sum(message_counts(db.get_bind(), role="user", owner=user,
+                                    since=utcnow_naive() - _td(days=1)).values())
     finally:
         db.close()
     if count >= cap:
@@ -1300,6 +1305,11 @@ async def build_chat_context(
 
     # If pre-fetched search context was provided (compare mode), skip live web search
     skip_web = bool(search_context) or not allow_tool_preprocessing or casual_low_signal
+    # `B2427`. A chat whose labels keep it inside Pantheon searches no web.
+    from src import route_locality as _rl
+    _held = _rl.current_guard()
+    if _held is not None and not _held.external_tools:
+        skip_web = True
 
     # Build context preface
     # The stream path uses enhanced_message (with CoT/preprocessing applied),
@@ -1356,6 +1366,17 @@ async def build_chat_context(
     # YouTube transcripts
     for transcript in preprocessed.youtube_transcripts:
         preface.append(untrusted_context_message("youtube transcript", transcript))
+
+    # `B2428`. A labeled chat recalls no shared memory; when its labels keep
+    # label-private memory, it recalls the lines chats holding every one of
+    # their labels kept (the clearance rule), and nothing else.
+    if (_policy.seals_history and allow_tool_preprocessing and not no_memory
+            and not casual_low_signal and not is_research_spinoff
+            and uprefs.get("memory_enabled", True)):
+        _label_note = await asyncio.to_thread(_label_recall, sess, session_id, _ctx_msg)
+        if _label_note:
+            from src.prompt_security import own_context_message
+            preface.append(own_context_message("label-private memory", _label_note))
 
     # Normalize model ID. Prefer cached endpoint models so group chat does not
     # re-hit slow local /models endpoints on every participant turn.
@@ -1943,6 +1964,26 @@ async def count_turn_memories(chat_processor, used_memories) -> None:
         logger.warning("B1653: counting this turn's memories failed", exc_info=True)
 
 
+def _label_recall(sess, session_id, query) -> str:
+    """`B2428`. The label-private memory a labeled chat's turn recalls, as
+    one note, or ``""``. Reads the database: call it off the event loop."""
+    try:
+        from src.label_memory import recall_block
+        db = SessionLocal()
+        try:
+            sid = session_id or getattr(sess, "id", None)
+            row = (db.query(DBSession.label_set, DBSession.owner)
+                   .filter(DBSession.id == sid).first()) if sid else None
+            if not row or not row[0]:
+                return ""
+            return recall_block(db, row[1], row[0], query or "")
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001 — a turn without recall still answers
+        logger.warning("label-private memory recall failed: %s", e.__class__.__name__)
+        return ""
+
+
 def _labeled_now(sess, session_id) -> bool:
     """`B2422`. Whether the chat carries a label now (the tag pass may have
     raised one after the turn's policy was read, and sets it on *sess*; the
@@ -2048,6 +2089,14 @@ async def run_post_response_tasks(
             await extract_and_store(sess, memory_manager, memory_vector, t_url, t_model, t_headers)
 
         _extraction_jobs.append(("memory", _memory_job()))
+
+    # `B2428`. A labeled chat's own memory job: it keeps what the turn taught
+    # in label-private memory when its labels have that on, and does nothing
+    # otherwise (also for a chat the tag pass above labels this turn).
+    if (allow_background_extraction and _policy.keeps_history and not compare_mode
+            and _should_extract and uprefs.get("auto_memory", True)):
+        from src.label_memory import extract_and_remember
+        _extraction_jobs.append(("label_memory", extract_and_remember(sess, session_id, owner)))
 
     # Skill extraction from complex agent runs. Only when the user actually
     # chose agent mode — not a chat we auto-escalated for a notes/calendar
