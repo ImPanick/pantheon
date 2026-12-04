@@ -147,6 +147,7 @@ from src.agent_tools import (
     MAX_AGENT_ROUNDS,
 )
 from src.active_plan import ActivePlan, bind_active_plan   # `B1415`
+from src.failure_explain import FAILURE_KEY   # `B2340`
 from src.agent_tools.document_tools import bind_turn_document, new_turn_document  # `B1599`
 from src.agent_tools.document_tools import normalize_document_language  # `B2026`
 from src.run_files import RunFiles, bind_run_files   # `B1660`
@@ -432,6 +433,19 @@ def _stream_fields(result: Any) -> Dict[str, Any]:
 _MCP_DOWN_NOTED: "collections.OrderedDict[str, tuple]" = collections.OrderedDict()
 _MCP_DOWN_NOTED_MAX = 512
 
+
+
+def _failure_fields(result: Any) -> Dict[str, Any]:
+    """`B2340`. Why a failed run failed, for the card that shows it.
+
+    Worked out once, by `execute_tool_block`, and carried on the result; this
+    only lifts it onto the event, and only when there is one — the same shape
+    `_stream_fields` uses, so a run that worked carries no new key.
+    """
+    if not isinstance(result, dict):
+        return {}
+    f = result.get(FAILURE_KEY)
+    return {FAILURE_KEY: f} if isinstance(f, dict) and f else {}
 
 def _mcp_unavailable_note(mcp_mgr, session_id: Optional[str]) -> Optional[Dict[str, Any]]:
     """`B1326`. The chat's line about a registered MCP server that is down.
@@ -10284,6 +10298,7 @@ async def stream_agent_loop(
                 approved_shot_fields["screenshot_caption"] = str(
                     approved_result["screenshot_caption"])[:200]
         approved_event.update(approved_shot_fields)
+        approved_event.update(_failure_fields(approved_result))   # `B2340`
         yield "data: " + json.dumps(approved_event) + "\n\n"
         if approved_result.get("image_url"):
             yield (
@@ -10369,6 +10384,7 @@ async def stream_agent_loop(
             approved_tool_event["doc_id"] = approved_result["doc_id"]
             approved_tool_event["doc_title"] = approved_result.get("title", "")
         approved_tool_event.update(approved_shot_fields)   # `P20-04`
+        approved_tool_event.update(_failure_fields(approved_result))   # `B2340`
         tool_events.append(approved_tool_event)
         if approved.tool_name in _VERIFIER_EFFECTFUL_TOOLS:
             _effectful_used = True
@@ -12722,7 +12738,7 @@ async def stream_agent_loop(
             # rewrite that draws the result had only the truncated line.
             # `D-2026-10-09-01` §2: `**_auto_fields` rides here too, so the
             # finished step says it ran under Auto and not only the start of it.
-            tool_output_data = {"type": "tool_output", "tool": block.tool_type, "command": cmd_display, "round": round_num, **_step_fields(_step_offset), **_command_fields(cmd_display, full_command), "output": output_text, "exit_code": result.get("exit_code"), "status": tool_outcome(result), **_stream_fields(result), **block_effects, **_auto_fields}
+            tool_output_data = {"type": "tool_output", "tool": block.tool_type, "command": cmd_display, "round": round_num, **_step_fields(_step_offset), **_command_fields(cmd_display, full_command), "output": output_text, "exit_code": result.get("exit_code"), "status": tool_outcome(result), **_stream_fields(result), **_failure_fields(result), **block_effects, **_auto_fields}
             if is_doc_tool and "action" in result:
                 tool_output_data.update({
                     "doc_id": result.get("doc_id"),
@@ -13048,6 +13064,7 @@ async def stream_agent_loop(
                 # `P4-19`. Carried so the reloaded card can put the error in
                 # its own pane, exactly as the live one does.
                 **_stream_fields(result),
+                **_failure_fields(result),   # `B2340`
                 # `P4-20`. A refused call and a failed one are different things
                 # — one was attempted and one was not — and after a reload they
                 # looked identical, because both arrive as a non-zero exit code

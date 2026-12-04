@@ -407,19 +407,19 @@ CLAIMS: Tuple[Claim, ...] = (
     Claim(
         id="checkers",
         area="Verification apparatus",
-        headline="Twenty-nine checkers in CI, each one built from a defect that actually shipped.",
+        headline="Thirty checkers in CI, each one built from a defect that actually shipped.",
         stock="No repository-level checkers.",
         pantheon=(
-            "`.pantheon/release-gate.py` runs all twenty-nine, reading the list from "
+            "`.pantheon/release-gate.py` runs all thirty, reading the list from "
             "`ci.yml` rather than keeping a second copy of it."
         ),
         before="0",
-        after="29",
+        after="30",
         provenance="counted",
         repro="python3 .pantheon/release-gate.py --fast",
         evidence=(".pantheon/release-gate.py", ".github/workflows/ci.yml"),
         rows=("P1-10", "P3-13", "P3-14", "P3-17", "P3-23", "P10-04",
-              "P11-02b", "B74", "B111", "B161", "B320", "B330",
+              "P11-02b", "B74", "B111", "B161", "B320", "B330", "B2360",
               "D-2026-09-08-01", "D-2026-09-10-03"),
         how=(
             "**Not one of these was designed in advance.** Each replaced a paragraph "
@@ -443,12 +443,12 @@ CLAIMS: Tuple[Claim, ...] = (
     Claim(
         id="tests",
         area="Verification apparatus",
-        headline="Test files 792 -> 2361, and a suite of 20,309 passing with nothing red.",
+        headline="Test files 792 -> 2363, and a suite of 20,309 passing with nothing red.",
         stock="792 test files.",
-        pantheon=("2361 test files, and 20,309 tests passing, 0 failing, 113 skipped, "
+        pantheon=("2363 test files, and 20,309 tests passing, 0 failing, 113 skipped, "
                   "0 xfailed when the suite was last run whole — 2026-10-18, at `c66fe54`."),
         before="792 test files",
-        after="2361 test files · 20,309",
+        after="2363 test files · 20,309",
         provenance="diffed",
         repro=f"git ls-tree -r --name-only {FORK_POINT} | grep -c '^tests/test_.*\\.py$' && python3 -m pytest -q",
         evidence=("tests",),

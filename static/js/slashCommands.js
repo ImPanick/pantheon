@@ -24,6 +24,7 @@ window.cancelActiveTour = function cancelActiveTour(_why) {
 };
 
 import Storage from './storage.js';
+import { failureOf, failureExplanationHtml } from './agentThread.js';   // `B2340`
 import uiModule from './ui.js';
 import sessionModule from './sessions.js';
 import modelsModule from './models.js?v=20260715startupcalm2';
@@ -2010,7 +2011,10 @@ async function _cmdShell(args, ctx) {
     if (data.stderr) out += (out ? '\n' : '') + data.stderr;
     if (!out) out = '(no output)';
     const code = data.exit_code != null ? data.exit_code : '?';
-    slashReply(`<pre>$ ${ctx.esc(cmd)}\n${ctx.esc(out)}\n[exit ${code}]</pre>`);
+    // `B2340`. A failed command says why, under the block, as the agent's card does.
+    const why = failureOf(data);
+    slashReply(`<pre>$ ${ctx.esc(cmd)}\n${ctx.esc(out)}\n[exit ${code}${why ? ' · ' + ctx.esc(why.meaning) : ''}]</pre>`
+      + (why ? failureExplanationHtml(why) : ''));
   } catch (e) {
     slashReply(`<pre>$ ${ctx.esc(cmd)}\nError: ${ctx.esc(e.message)}</pre>`);
   }

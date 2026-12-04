@@ -688,6 +688,11 @@ html.cockpit .agent-thread-cmd-block, html.cockpit .agent-thread-cmd, html.cockp
 }
 html.cockpit .agent-tool-output summary { font-size: 11.5px; color: var(--ck-text-3); }
 html.cockpit .agent-thread-exit-code { font-size: 11.5px; color: var(--ck-danger); }
+html.cockpit .agent-thread-exit-why { font-size: 12.5px; color: var(--ck-text-2); border-left-color: color-mix(in oklab, var(--ck-danger) 55%, transparent); background: color-mix(in oklab, var(--ck-danger) 7%, transparent); border-radius: 0 10px 10px 0; }
+html.cockpit .agent-thread-exit-why-quiet { border-left-color: var(--ck-text-3); background: var(--ck-tint); }
+html.cockpit .agent-thread-exit-why code, html.cockpit .agent-thread-exit-evidence { font-family: var(--ck-font-mono); background: var(--ck-tint) !important; color: var(--ck-text) !important; border: 0 !important; }
+html.cockpit .agent-thread-exit-evidence { font-size: 11.5px !important; border-radius: 8px !important; }
+html.cockpit .agent-thread-exit-label { color: var(--ck-text); }
 html.cockpit .agent-thread-cmd-copy, html.cockpit .agent-tool-output-copy { border: 0 !important; background: transparent !important; color: var(--ck-text-3) !important; height: 22px !important; }
 
 /* ───────────────────────── ready: a preflight, not a prompt ───────────────────────── */
