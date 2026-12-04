@@ -465,19 +465,31 @@ def route_guard(db, session_id: Optional[str], owner: Optional[str]):
     loosens because an admin deleted its label. Reads the database: call it
     off the event loop."""
     from core.database import Session as DbSession
-    from src.label_policy import policy_for_set
-    from src.route_locality import RouteGuard
     if not session_id:
         return None
     row = db.query(DbSession.label_set, DbSession.owner).filter(DbSession.id == session_id).first()
     label_set = row[0] if row else None
     if not label_set:
         return None
+    return guard_for_set(db, label_set, session_id=session_id,
+                         owner=owner or (row[1] if row else None))
+
+
+def guard_for_set(db, label_set: Optional[str], *, session_id: Optional[str] = None,
+                  owner: Optional[str] = None):
+    """`B2429`. The route guard for *label_set* itself, whatever chat holds it:
+    what `route_guard` gives a labeled chat, and what an Apollo run holds once
+    it has read content with those labels (`src/apollo/label_scope.py`). None
+    for no labels."""
+    from src.label_policy import policy_for_set
+    from src.route_locality import RouteGuard
+    if not label_set:
+        return None
     pol = policy_for_set(db, label_set)
     cloud = pol.cloud_policy if len(pol.labels) == len(parse_set(label_set)) else "local_only"
     names = _names_sentence(pol.names) or _names_sentence(
         [k.replace("_", " ").title() for k in parse_set(label_set)])
-    who = owner or (row[1] if row else None)
+    who = owner
     from src.label_key_health import locked_sentence
     locked = locked_sentence(db, label_set) or ""   # `B2425`
     # `B2427`. Outside tools only when every label allows them, and a label
@@ -499,5 +511,5 @@ def route_guard(db, session_id: Optional[str], owner: Optional[str]):
 
 
 __all__ = ["LabelChange", "LabelRefused", "apply_at_creation", "change_labels", "describe",
-           "describe_many", "labels_of", "audit_labels", "quarantine_of", "route_guard",
+           "describe_many", "labels_of", "audit_labels", "quarantine_of", "route_guard", "guard_for_set",
            "export_refusal"]

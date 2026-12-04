@@ -134,8 +134,14 @@ _turn_policy: contextvars.ContextVar[TurnPolicy] = contextvars.ContextVar(
 
 
 def current_policy() -> TurnPolicy:
-    """The policy of the work running now (`OPEN` outside any turn)."""
-    return _turn_policy.get()
+    """The policy of the work running now (`OPEN` outside any turn), made
+    stricter by the labels an Apollo run has read so far (`B2429`,
+    `src/apollo/label_scope.py`): a read inside a tool call widens the turn
+    that made it, not a copy."""
+    policy = _turn_policy.get()
+    from src.apollo.label_scope import held_policy
+    held = held_policy()
+    return policy.stricter(held) if held is not None else policy
 
 
 def policy_of(incognito: bool = False) -> TurnPolicy:

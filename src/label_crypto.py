@@ -445,10 +445,46 @@ def _chat_state(conn, orm_session, session_id: str):
     return state
 
 
+class _SealSpec:
+    """How one model's rows are sealed: which fields, which chat's key, and
+    the id its associated data names."""
+
+    def __init__(self, fields, sid_of=None, ident_of=None):
+        self.fields = tuple(fields)
+        self.sid_of = sid_of
+        self.ident_of = ident_of
+
+
+#: `ChatMessage` by default; `install_sealing` adds the rest (`B2429`).
+_SPECS: dict = {}
+_DEFAULT_SPEC = _SealSpec(("content", "meta_data"))
+
+
+def _spec(target) -> "_SealSpec":
+    return _SPECS.get(type(target), _DEFAULT_SPEC)
+
+
+def _sid(spec, conn, orm_session, target) -> Optional[str]:
+    if spec.sid_of is None:
+        return target.__dict__.get("session_id") or getattr(target, "session_id", None)
+    return spec.sid_of(conn, orm_session, target)
+
+
+def _ident(spec, target, *, assign: bool) -> Optional[str]:
+    if spec.ident_of is not None:
+        return spec.ident_of(target)
+    if assign and not getattr(target, "id", None):
+        target.id = str(uuid.uuid4())
+    return target.__dict__.get("id") or getattr(target, "id", None)
+
+
 def _seal_target(conn, orm_session, target, *, insert: bool) -> None:
     from sqlalchemy import inspect as sa_inspect
-    sid = getattr(target, "session_id", None)
+    spec = _spec(target)
+    sid = _sid(spec, conn, orm_session, target)
     if not sid:
+        if insert:
+            target.sealed = False
         return
     label_set, key, err = _chat_state(conn, orm_session, sid)
     if not label_set:
@@ -456,22 +492,25 @@ def _seal_target(conn, orm_session, target, *, insert: bool) -> None:
             target.sealed = False
         return
     if not insert:
+        if spec is not _DEFAULT_SPEC and not getattr(target, "sealed", False):
+            # A goal record written plain (its goal was not labeled) stays
+            # plain: half a row sealed would open as neither.
+            return
         state = sa_inspect(target)
-        changed = [f for f in ("content", "meta_data")
+        changed = [f for f in spec.fields
                    if state.attrs[f].history.has_changes()]
         if not changed:
             return
     else:
-        changed = ["content", "meta_data"]
+        changed = list(spec.fields)
     if key is None:
         raise LabelKeyMissing(err or "this chat's key is not available")
-    if not getattr(target, "id", None):
-        target.id = str(uuid.uuid4())
+    ident = _ident(spec, target, assign=True)
     plain = {}
     for f in changed:
         value = getattr(target, f)
         plain[f] = value
-        setattr(target, f, seal(value, key, message_aad(sid, target.id, label_set, f)))
+        setattr(target, f, seal(value, key, message_aad(sid, ident, label_set, f)))
     if insert:
         # Unchanged fields of an update are already sealed in the row.
         target.sealed = True
@@ -500,26 +539,26 @@ def _open_target(target, orm_session, attrs=None) -> None:
     from sqlalchemy.orm.attributes import set_committed_value
     if not target.__dict__.get("sealed"):
         return
-    fields = [f for f in ("content", "meta_data")
+    spec = _spec(target)
+    fields = [f for f in spec.fields
               if f in target.__dict__ and (attrs is None or f in attrs)]
     if not fields:
         return
-    sid = target.__dict__.get("session_id")
     try:
         conn = orm_session.connection()
+        sid = _sid(spec, conn, orm_session, target)
         label_set, key, err = _chat_state(conn, orm_session, sid)
         if key is None:
             raise LabelKeyMissing(err or "no key")
+        ident = _ident(spec, target, assign=False)
         for f in fields:
             set_committed_value(target, f, open_sealed(
-                target.__dict__[f], key, message_aad(sid, target.id, label_set, f)))
+                target.__dict__[f], key, message_aad(sid, ident, label_set, f)))
     except Exception as e:
-        logger.warning("sealed message %s did not open: %s", target.__dict__.get("id"),
+        logger.warning("sealed row %s did not open: %s", type(target).__name__,
                        e.__class__.__name__)
-        if "content" in fields:
-            set_committed_value(target, "content", SEALED_PLACEHOLDER)
-        if "meta_data" in fields:
-            set_committed_value(target, "meta_data", None)
+        for f in fields:
+            set_committed_value(target, f, None if f == "meta_data" else SEALED_PLACEHOLDER)
         target.__dict__["_pv_unopened"] = True
 
 
@@ -534,12 +573,19 @@ def _on_refresh(target, context, attrs):
 _installed = set()
 
 
-def install_sealing(model) -> None:
-    """Seal and open *model* (`ChatMessage`) rows in its mapper events. Called
-    once, where the model is defined."""
+def install_sealing(model, fields=None, *, sid_of=None, ident_of=None) -> None:
+    """Seal and open *model*'s rows in its mapper events. Called once, where
+    the model is defined. `ChatMessage` seals ``content`` and ``meta_data``
+    with its own chat's key; `B2429` adds the Apollo goal records, whose
+    *fields* are sealed with their goal's labeled chat's key (*sid_of*:
+    ``(connection, orm session, row) -> chat id or None``), named in the
+    associated data by *ident_of* (``row -> id``). Each model needs a
+    ``sealed`` column."""
     from sqlalchemy import event
     if model in _installed:
         return
+    if fields is not None:
+        _SPECS[model] = _SealSpec(fields, sid_of, ident_of)
     event.listen(model, "before_insert", _before_insert)
     event.listen(model, "before_update", _before_update)
     event.listen(model, "after_insert", _after_write)

@@ -140,7 +140,14 @@ _guard: contextvars.ContextVar[Optional[RouteGuard]] = contextvars.ContextVar(
 
 
 def current_guard() -> Optional[RouteGuard]:
-    return _guard.get()
+    """The guard of the work running now, made stricter by the labels an
+    Apollo run has read so far (`B2429`, `src/apollo/label_scope.py`)."""
+    guard = _guard.get()
+    from src.apollo.label_scope import held_guard
+    held = held_guard()
+    if held is None:
+        return guard
+    return held.stricter(guard)
 
 
 @contextmanager

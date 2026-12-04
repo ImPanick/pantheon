@@ -2311,6 +2311,12 @@ class ApolloTask(TimestampMixin, Base):
     #: Who started it: `person` or `apollo`.
     started_by  = Column(String, nullable=False, default="person")
     done_at     = Column(DateTime, nullable=True)
+    #: `B2429`. The labels a goal made under labels carries (Apollo had read
+    #: labeled content, `src/apollo/label_scope.py`), or NULL. Its chat holds
+    #: the same labels, and its brief, next step, question and outcome are
+    #: sealed with that chat's key.
+    label_set   = Column(String, nullable=True)
+    sealed      = Column(Boolean, nullable=False, default=False, server_default=false())
 
     __table_args__ = (
         Index('ix_apollo_tasks_owner_state', 'owner', 'state', 'updated_at'),
@@ -2462,6 +2468,8 @@ class ApolloMessage(Base):
     child_id   = Column(String, nullable=True)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     seen_at    = Column(DateTime, nullable=True)
+    #: `B2429`. Sealed with its task's chat key when its task carries labels.
+    sealed     = Column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class ApolloProgress(Base):
@@ -2501,6 +2509,8 @@ class ApolloProgress(Base):
     #: A goal that reads Working after it is owed its next run (`runs.settle`).
     landed_run = Column(String, nullable=True)
     updated_at = Column(DateTime, nullable=True)
+    #: `B2429`. Sealed with its task's chat key when its task carries labels.
+    sealed     = Column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class ApolloAgentProposal(Base):
@@ -4628,6 +4638,10 @@ def _migrate_add_label_columns(bind=None):
         "model_endpoints": (("baa_on_file", "BOOLEAN NOT NULL DEFAULT FALSE"),),   # `B2417`
         "sensitivity_labels": (("recovery_confirmed_at", "TIMESTAMP"),     # `B2424`
                                ("key_locked_at", "TIMESTAMP")),            # `B2425`
+        # `B2429`. Apollo goals made under labels.
+        "apollo_tasks": (("label_set", "VARCHAR"), ("sealed", "BOOLEAN NOT NULL DEFAULT FALSE")),
+        "apollo_messages": (("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),),
+        "apollo_progress": (("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),),
     }
     try:
         insp = inspect(bind)
@@ -5589,6 +5603,18 @@ def get_upcoming_events(owner, horizon_days: int = 60, limit: int = 40):
 # raw read of the database finds none.
 from src.label_crypto import install_sealing as _install_sealing  # noqa: E402
 _install_sealing(ChatMessage)
+# `B2429`. An Apollo goal made under labels: its words are sealed with its
+# labeled chat's key, as that chat's messages are.
+from src.apollo import label_scope as _apollo_label_scope  # noqa: E402
+_install_sealing(ApolloTask, ("brief", "next_step", "question", "outcome"),
+                 sid_of=_apollo_label_scope.task_chat_of_task,
+                 ident_of=lambda t: f"apollo_task:{t.id}")
+_install_sealing(ApolloProgress, ("plan", "said", "asked"),
+                 sid_of=_apollo_label_scope.task_chat_of_child,
+                 ident_of=lambda t: f"apollo_progress:{t.task_id}")
+_install_sealing(ApolloMessage, ("body",),
+                 sid_of=_apollo_label_scope.task_chat_of_child,
+                 ident_of=lambda t: f"apollo_message:{t.id}")
 
 
 with patient_database_waits():

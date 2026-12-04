@@ -2,6 +2,7 @@
 """Chat routes — /api/chat, /api/chat_stream, /api/search."""
 
 import asyncio
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -2725,6 +2726,7 @@ def setup_chat_routes(
                 "manage_skills",      # skill presets tied to user
                 "use_skill",          # the same, read (`B1737`)
             }, WITHHELD_BY_POLICY)
+        _labeled_apollo_chat = False
         if not turn_policy.cross_chat_tools:
             _withholds.deny({
                 "search_chats",       # past chat history
@@ -2737,6 +2739,27 @@ def setup_chat_routes(
                 "send_to_session",
                 "chat_with_model",
             }, WITHHELD_BY_POLICY)
+            # `B2429`. The person's own Apollo chat once it carries labels: it
+            # keeps Apollo's reach (its tool, its fleet, the chat readers),
+            # held to those labels by the run's scope; it still writes into
+            # no other chat. Never in Nobody, a summoned agent's turn or for a
+            # minted token.
+            if (turn_policy.seals_history and not incognito and not summoned_agent
+                    and ctx.user and not _delegated_credential):
+                def _labeled_apollo_off_the_loop():
+                    from src.apollo.frame import apollo_session_for
+                    _ldb = SessionLocal()
+                    try:
+                        return apollo_session_for(_ldb, ctx.user, session) is not None
+                    finally:
+                        _ldb.close()
+                try:
+                    _labeled_apollo_chat = await asyncio.to_thread(_labeled_apollo_off_the_loop)
+                except Exception as _apollo_err:   # unread: the chat keeps to its labels' list
+                    logger.warning("Apollo chat unread for a labeled turn: %s", _apollo_err)
+                if _labeled_apollo_chat:
+                    from src.apollo.label_scope import APOLLO_REACH
+                    _withholds.allow(APOLLO_REACH)
         if incognito:
             # `B2097`. And every tool that writes into what Pantheon keeps for
             # them — documents, notes, calendar, tasks, todos, research, RAG,
@@ -2924,7 +2947,7 @@ def setup_chat_routes(
         # loops), read off the loop. Nobody keeps nothing and reads nothing
         # personal, and a summoned agent's brief is the turn's own frame.
         _apollo_frame = []
-        if turn_policy.cross_chat_tools and not _summoned and _user:
+        if (turn_policy.cross_chat_tools or _labeled_apollo_chat) and not _summoned and _user:
             from src.apollo import frame as _apollo
 
             def _apollo_off_the_loop():
@@ -4327,6 +4350,16 @@ def setup_chat_routes(
                 finally:
                     _active_streams.pop(session, None)
 
+        def _apollo_run_scope():
+            """`B2429`. A turn in the person's own Apollo chat is one Apollo
+            run: a labeled chat it reads widens the run and raises this chat
+            (`src/apollo/label_scope.py`). Every other turn holds no scope."""
+            if not _apollo_frame or not _user:
+                return nullcontext()
+            from src.apollo import label_scope as _label_scope
+            return _label_scope.scope(_user, session,
+                                      label_set=getattr(sess, "label_set", None) or None)
+
         async def _safe_stream() -> AsyncGenerator[str, None]:
             """Wrapper that guarantees _active_streams cleanup even if stream_with_save
             raises before reaching a mode-specific finally block."""
@@ -4337,7 +4370,8 @@ def setup_chat_routes(
                 with _reasoning_effort.turn_scope(_turn_reasoning_level), \
                         _message_reactions.turn_scope(_reactions_on), \
                         _nobody.turn_scope(turn_policy), \
-                        _route_locality.guard_scope(_route_guard):   # `B2097` / `B2400`
+                        _route_locality.guard_scope(_route_guard), \
+                        _apollo_run_scope():   # `B2097` / `B2400` / `B2429`
                     async for chunk in stream_with_save():
                         if _reaction_filter is None:
                             yield chunk
