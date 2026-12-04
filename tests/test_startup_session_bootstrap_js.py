@@ -38,8 +38,9 @@ _IMPORT_REWRITES = {
     "import { chevronIcon, forkIcon } from './icons.js';": (
         "import { chevronIcon, forkIcon } from './icons.mjs';"
     ),
-    "import uiModule, { autoResize, styledPrompt } from './ui.js';": (
-        "import uiModule, { autoResize, styledPrompt } from './ui.mjs';"
+    # `B2407`: the tag history sheet opens as a styled dialog.
+    "import uiModule, { autoResize, styledConfirm, styledPrompt } from './ui.js';": (
+        "import uiModule, { autoResize, styledConfirm, styledPrompt } from './ui.mjs';"
     ),
     # Follows the specifier unification of 2026-08-29: sessions.js was the one
     # consumer still on the pre-approval-control string, which meant it received
@@ -94,9 +95,10 @@ _IMPORT_REWRITES = {
     "import { getDefaultChat } from './appConfig.js';   // `B1228`": (
         "import { getDefaultChat } from './appConfig.mjs';   // `B1228`"
     ),
-    # `B2405`: a chat's tags — chips on each row, the filter bar, By tag.
-    "import { addTag, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`": (
-        "import { addTag, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.mjs';   // `B2405`"
+    # `B2405`: a chat's tags — chips on each row, the filter bar, By tag;
+    # `B2407`: its tag history.
+    "import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`": (
+        "import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.mjs';   // `B2405`, `B2407`"
     ),
 }
 
@@ -161,6 +163,7 @@ export default Storage;
     "ui.mjs": r"""
 export const autoResize = () => {};
 export const styledPrompt = async () => null;
+export const styledConfirm = async () => true;
 const ui = {
   el: (id) => document.getElementById(id),
   showError: (message) => globalThis.__sessionErrors.push(String(message)),
