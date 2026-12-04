@@ -2160,6 +2160,34 @@ body.bg-pattern-ascii {
     .folder-toggle { font-size: 0.7em; width: 10px; text-align: center; }
     .folder-name { font-weight: inherit; flex: 1; }
     .folder-count { font-size: 0.85em; color: color-mix(in oklab, var(--fg) 50%, var(--fg-muted)); }
+    /* ── Chat tags (`B2405`): chips on a row, the filter bar, the Tags submenu ── */
+    .session-tag-chips { display: inline-flex; gap: 3px; flex: 0 1 auto; min-width: 0; overflow: hidden; margin-left: 4px; }
+    .session-tag-chip {
+      flex: 0 1 auto; min-width: 0; max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      padding: 0 5px; font-size: 0.72em; line-height: 1.6;
+      color: color-mix(in oklab, var(--fg) 62%, var(--fg-muted));
+      border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); border-radius: 4px;
+    }
+    .session-tag-chip.is-pinned { border-color: color-mix(in srgb, var(--accent, var(--red)) 45%, transparent); }
+    .session-tag-more { flex: 0 0 auto; }
+    .session-tag-filter { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 6px; }
+    .session-tag-filter-btn {
+      padding: 1px 8px; font: inherit; font-size: 0.78em; line-height: 1.6; cursor: pointer;
+      color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); background: transparent;
+      border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); border-radius: 4px;
+    }
+    .session-tag-filter-btn:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 5%, transparent); }
+    .session-tag-filter-btn.is-on { color: var(--fg); border-color: var(--accent, var(--red)); background: color-mix(in srgb, var(--accent, var(--red)) 12%, transparent); }
+    .session-tag-filter-clear { border-style: dashed; }
+    .session-tag-row { display: flex; align-items: center; gap: 2px; }
+    .session-tag-row .session-tag-name { flex: 1; }
+    .session-tag-action {
+      padding: 2px 6px; font: inherit; font-size: 0.8em; cursor: pointer; background: transparent;
+      color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); border: 1px solid transparent; border-radius: 4px;
+    }
+    .session-tag-action:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg) 18%, transparent); }
+    .session-tag-action[aria-pressed="true"] { color: var(--fg); }
+    .session-tag-remove:hover { color: var(--red); }
     .folder-drag-handle {
       cursor: grab; opacity: 0.3; font-size: 0.8em; padding: 0 2px;
       transition: opacity 0.08s;
