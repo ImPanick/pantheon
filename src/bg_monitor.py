@@ -128,6 +128,8 @@ async def _drain_agent(sess, messages):
                 # and `_stream_fields` use — because a `status: None` on the
                 # record is a key that reads as an answer and is not one.
                 **({"status": d["status"]} if d.get("status") else {}),
+                # `B2340`. Why a failed run failed, as the live card has it.
+                **({"failure": d["failure"]} if isinstance(d.get("failure"), dict) else {}),
                 # `P20-04`. The picture the card draws, and what it is of —
                 # saved by the live path too, so a background continuation's
                 # screenshot survives a reload the same way.

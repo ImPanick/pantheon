@@ -1,0 +1,87 @@
+{
+  "_comment": [
+    "`B2360`. Every image a Pantheon release publishes, read by two things and written by none:",
+    "`.github/workflows/docker-publish.yml` builds from it, and `.pantheon/check-release.py` holds",
+    "the three compose files to it, so an install pulls exactly what a release pushed.",
+    "repo_suffix: appended to the repository's own name (`ghcr.io/<owner>/<repo><repo_suffix>`).",
+    "tag_suffixes: each is appended to the version (and to `latest` on a full release).",
+    "services: compose service -> the suffix its `image:` carries after the version.",
+    "every_push: built on every push to main as well as on a release tag.",
+    "local_only: compose services that build on the host and are never published, and why."
+  ],
+  "images": [
+    {
+      "key": "pantheon",
+      "repo_suffix": "",
+      "context": ".",
+      "file": "Dockerfile",
+      "build_arg": "",
+      "platforms": ["amd64", "arm64"],
+      "every_push": true,
+      "tag_suffixes": [""],
+      "services": {"pantheon": ""}
+    },
+    {
+      "key": "workstation",
+      "repo_suffix": "-workstation",
+      "context": "workstation",
+      "file": "workstation/Dockerfile",
+      "build_arg": "",
+      "platforms": ["amd64", "arm64"],
+      "every_push": false,
+      "tag_suffixes": ["", "-phone-off"],
+      "services": {
+        "workstation-net": "",
+        "workstation": "-phone-${WORKSTATION_PHONE:-off}"
+      }
+    },
+    {
+      "key": "workstation-debian",
+      "repo_suffix": "-workstation",
+      "context": "workstation",
+      "file": "workstation/Dockerfile",
+      "build_arg": "WORKSTATION_OS=debian",
+      "platforms": ["amd64", "arm64"],
+      "every_push": false,
+      "tag_suffixes": ["-debian"],
+      "services": {"workstation-debian": "-debian"}
+    },
+    {
+      "key": "workstation-fedora",
+      "repo_suffix": "-workstation",
+      "context": "workstation",
+      "file": "workstation/Dockerfile",
+      "build_arg": "WORKSTATION_OS=fedora",
+      "platforms": ["amd64", "arm64"],
+      "every_push": false,
+      "tag_suffixes": ["-fedora"],
+      "services": {"workstation-fedora": "-fedora"}
+    },
+    {
+      "key": "workstation-vm",
+      "repo_suffix": "-workstation-vm",
+      "context": "workstation",
+      "file": "workstation/vm.Dockerfile",
+      "build_arg": "",
+      "platforms": ["amd64"],
+      "every_push": false,
+      "tag_suffixes": [""],
+      "services": {"workstation-vm": ""}
+    },
+    {
+      "key": "android-vm",
+      "repo_suffix": "-android-vm",
+      "context": "workstation",
+      "file": "workstation/android-vm.Dockerfile",
+      "build_arg": "",
+      "platforms": ["amd64"],
+      "every_push": false,
+      "tag_suffixes": [""],
+      "services": {"android-vm": ""}
+    }
+  ],
+  "local_only": {
+    "chatterbox": "the NVIDIA voice: its build fetches several gigabytes of weights from Hugging Face, so it is built on the GPU host that runs it (docs/setup.md)",
+    "workstation-rocky": "does not build yet: Rocky 9's repositories, EPEL and CRB included, have no scrot, which the workstation's screen capture runs (B2362); it joins the list above once it builds"
+  }
+}

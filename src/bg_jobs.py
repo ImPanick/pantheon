@@ -559,4 +559,11 @@ def result_text(rec: Dict[str, Any]) -> str:
         head = "Background job process died unexpectedly (no exit code)."
     else:
         head = f"Background job finished with exit code {rec.get('exit_code')}."
+        # `B2340`. What the code means and the likely cause, from the job's own
+        # log, so the follow-up turn fixes the cause rather than rerunning it.
+        from src.failure_explain import explain_failure, failure_text
+        why_failed = failure_text(explain_failure(rec.get("exit_code"), output=out or "",
+                                                  command=rec.get("command")))
+        if why_failed:
+            head += "\n" + why_failed
     return f"{head}\nCommand: {rec.get('command')}\n\nOutput:\n{out or '(no output)'}"

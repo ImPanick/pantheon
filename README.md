@@ -246,18 +246,24 @@ You need Docker with the Compose v2 plugin (`docker compose`, not `docker-compos
 app serves is in the image.
 
 ```bash
-git clone https://github.com/ImPanick/pantheon.git
+git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
 cd pantheon
 cp .env.example .env
-docker compose up -d --build
+docker compose pull --ignore-pull-failures
+docker compose up -d
 ```
+
+Use the newest version on the [Releases page](https://github.com/ImPanick/pantheon/releases); each
+release ships its images ready-built for amd64 and arm64, so `pull` downloads them instead of
+compiling.
 
 Open `http://localhost:7000` once the containers are healthy. The app binds to `127.0.0.1` unless
 you set `APP_BIND`, and the port is `APP_PORT`. The first visit asks you to create the admin
 account, or set `PANTHEON_ADMIN_PASSWORD` in `.env` first and it's made for you.
 
-`.env.example` is commented and works as it is. The workstation images build on your machine, so
-after pulling a new version run `docker compose build --pull` too.
+`.env.example` is commented and works as it is. To update, check out the next release's tag and
+pull again: `git fetch --tags`, `git checkout <tag>`, `docker compose pull --ignore-pull-failures`, `docker compose up -d`
+([details](docs/setup.md#deploying-an-update)).
 
 Each person's Android phone is a VM of its own, run by the `android-vm` service beside the
 desktop VMs, never inside them. Before the first phone starts, an admin accepts Google's Android
@@ -290,7 +296,7 @@ lands and test it on my own machines. The repository is the evidence:
   who asked for it has tested it, not when the code lands.
 - **A test has to fail first.** A new test earns its place by failing on the tree as it stood before
   the fix, and mutation testing checks that it would catch the bug coming back.
-- **Twenty-nine checkers run in CI**, each added after a specific defect got through: unwired
+- **Thirty checkers run in CI**, each added after a specific defect got through: unwired
   buttons, licence gaps, missing SPDX headers, unpinned versions, outbound calls, stale claims.
 - **Security gates every merge.** CodeQL, secret scanning, workflow security, dependency review with
   `pip-audit`, and Trivy on the container image.
@@ -300,11 +306,11 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2249 tracked tasks, 2024 done.** Over the last ten waves, done went **90.4% → 90.0%** and open
-went **215 → 225**: 19 rows filed against 9 closed, a file-to-close ratio of **2.111**. That's new
+**2253 tracked tasks, 2024 done.** Over the last ten waves, done went **90.4% → 89.8%** and open
+went **215 → 229**: 23 rows filed against 9 closed, a file-to-close ratio of **2.556**. That's new
 work held open until it's been tested by hand, not a pile of defects; on 2026-11-11 I closed 177 rows
 on CI evidence, every test each one names passing. Of the last 40 rows filed
-(`B2191`–`B2330`), **none** is on the ship line, the short list of things that would stop a
+(`B2195`–`B2362`), **none** is on the ship line, the short list of things that would stop a
 stranger relying on this repository ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so

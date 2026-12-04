@@ -563,6 +563,15 @@ jobs:
       - name: check-pins
         run: python3 .pantheon/check-pins.py
 
+      # `B2360`. A release publishes the images that .github/release-images.json
+      # lists, and every compose file pulls them by
+      # `${PANTHEON_VERSION:-<APP_VERSION>}`. This holds the two together: a
+      # compose default that is not the version, a service that names an image
+      # the release never pushes, or a buildable service nobody publishes is a
+      # pull that fails on someone's machine.
+      - name: check-release
+        run: python3 .pantheon/check-release.py
+
       # `B330`. A vendored library's version lived in CREDITS.md prose and
       # nowhere a machine looked, so the versions drifted and the only way
       # anyone learned how far was a hand research pass — which on 2026-09-16

@@ -86,6 +86,7 @@ html.cockpit[data-ck-finish="hairline"] .agent-thread-expand-all { border-radius
 html.cockpit[data-ck-finish="hairline"] .agent-thread-node { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .agent-thread-node.running > .agent-thread-dot { box-shadow: none !important; }
 html.cockpit[data-ck-finish="hairline"] .agent-thread-cmd-block, html.cockpit[data-ck-finish="hairline"] .agent-thread-cmd, html.cockpit[data-ck-finish="hairline"] .agent-tool-output pre { border-radius: 6px !important; }
+html.cockpit[data-ck-finish="hairline"] .agent-thread-exit-why { border-radius: 0 6px 6px 0; }
 html.cockpit[data-ck-finish="hairline"] .ck-lo > svg { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .ck-lo .go { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .ck-stab { border-radius: 6px; }
