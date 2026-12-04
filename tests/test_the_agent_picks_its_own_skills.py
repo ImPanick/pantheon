@@ -247,7 +247,11 @@ def test_the_web_only_turn_and_incognito_withhold_it_as_they_withhold_the_editor
     text = (REPO / "routes" / "chat_routes.py").read_text(encoding="utf-8")
     web = text[text.index("if _explicit_web_intent:"):text.index("if _search_enabled:")]
     assert '"use_skill"' in web and '"manage_skills"' in web
-    inc = text[text.index("if incognito:\n            _withholds.deny({"):]
+    # `B2400`: the incognito block became one per flag of the turn's policy;
+    # a Nobody turn's policy has no skill learning, so its block withholds it.
+    from src.nobody_mode import KEEPS_NOTHING
+    assert KEEPS_NOTHING.skill_learning is False
+    inc = text[text.index("if not turn_policy.skill_learning:\n            _withholds.deny({"):]
     inc = inc[:inc.index("}, WITHHELD_BY_POLICY)")]
     assert '"use_skill"' in inc
 
