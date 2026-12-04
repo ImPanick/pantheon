@@ -326,7 +326,15 @@ def test_a_refused_call_in_a_run_says_why(world):
     asyncio.run(agent_runs._drain("s", run, refused()))
     assert run.status == "error"
     assert any('"refused": true' in c and "named first" in c for c in published)
-    assert any("api.openai.com" in c for c in published)
+    notices = []
+    for c in published:
+        for line in c.splitlines():
+            if line.startswith("data: "):
+                try:
+                    notices.append(json.loads(line[len("data: "):]).get("notice"))
+                except (ValueError, AttributeError):
+                    continue  # a heartbeat or plain-text chunk carries no notice
+    assert {"provider": "api.openai.com"} in notices
 
 
 # ── the provider badge (`B2420`) ───────────────────────────────────────────
