@@ -2264,6 +2264,36 @@ body.bg-pattern-ascii {
     .chat-label-action:hover { border-color: var(--ctl-accent); }
     .chat-label-action.is-primary { color: var(--on-accent, #fff); background: var(--ctl-accent); border-color: var(--ctl-accent); }
     .chat-label-action:disabled { color: color-mix(in oklab, var(--fg) 62%, var(--fg-muted)); cursor: default; }
+    /* `B2421` / `B2425`: take a label off, add one, the model's note and the lock. */
+    .chat-label-action.is-quiet { font-weight: 500; padding: 2px 8px; font-size: 0.8em; background: transparent; box-shadow: none; }
+    .chat-label-action.is-danger { color: var(--on-accent, #fff); background: var(--red); border-color: var(--red); }
+    .chat-label-action.is-danger:disabled { color: var(--fg); background: transparent; border-color: color-mix(in srgb, var(--fg) 20%, transparent); }
+    .chat-label-subhead { margin: 12px 0 4px; font-size: 0.86em; font-weight: 600; }
+    .chat-label-status { margin: 6px 0; font-size: 0.84em; }
+    .chat-label-locked, .chat-label-banner-locked {
+      margin: 6px 0; padding: 6px 10px; font-size: 0.84em; font-weight: 600;
+      color: var(--fg); border-left: 3px solid var(--red);
+      background: color-mix(in srgb, var(--red) 12%, transparent); border-radius: 4px;
+    }
+    .chat-label-banner-locked { margin: 0; border-radius: 0; }
+    .chat-label-banner-raised {
+      display: flex; align-items: center; gap: 8px; padding: 4px 14px; font-size: 0.82em;
+      box-shadow: inset 3px 0 0 var(--chat-label-color, var(--ctl-accent));
+    }
+    .chat-label-banner-undo {
+      padding: 2px 10px; font: inherit; font-size: 0.95em; font-weight: 600; cursor: pointer;
+      color: var(--fg); background: transparent; border-radius: 5px;
+      border: 1px solid var(--chat-label-color, var(--ctl-accent));
+    }
+    .chat-label-banner-undo:hover { background: color-mix(in srgb, var(--chat-label-color, var(--ctl-accent)) 14%, transparent); }
+    .chat-label-held .chat-label-actions { justify-content: flex-start; margin-top: 4px; }
+    .chat-label-held-list { margin: 6px 0 0; padding-left: 18px; font-size: 0.84em; }
+    .chat-label-confirm { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; font-size: 0.86em; }
+    .chat-label-confirm-input {
+      padding: 6px 8px; font: inherit; color: var(--fg); background: var(--bg);
+      border: 1px solid var(--border); border-radius: 6px;
+    }
+    .chat-label-confirm-input:focus { outline: 2px solid var(--red); outline-offset: 1px; }
     .labels-admin-body { display: flex; flex-direction: column; gap: 8px; }
     .labels-admin-list { display: flex; flex-direction: column; gap: 10px; }
     .labels-admin-card {

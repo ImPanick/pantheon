@@ -14,11 +14,21 @@
     GET  /api/session/{sid}/disclosures  the providers named to its owner
     POST /api/session/{sid}/disclosures  ``{"url": ...}``: the owner sends
                                        this chat to that provider (`B2416`)
+    GET    /api/session/{sid}/labels   its labels, who put each on (`B2421`)
+    PATCH  /api/session/{sid}/labels   ``{add, remove, confirm}``: raise, or
+                                       lower with the names typed
+    GET    /api/session/{sid}/labels/quarantine  what its raise set aside
+    DELETE /api/session/{sid}/labels/quarantine  delete that
+    GET  /api/admin/labels/{key}/recovery-copy   a strict key's copy (`B2424`)
+    POST /api/admin/labels/{key}/recovery-confirm  ``{fingerprint}``
+    POST /api/admin/labels/key-health  run the key check now (`B2425`)
+    GET  /api/admin/labels/retention   the purge dry run (`B2423`)
+    POST /api/admin/labels/retention/run  purge now
 
 Every rule is in `src/label_policy.py` (the catalog and the combined policy),
 `src/label_crypto.py` (keys) and `src/events.py` (the audit); these routes
 only say who is asking. Labels are put on a chat when it is made
-(`POST /api/session` with ``labels``).
+(`POST /api/session` with ``labels``) and changed with ``PATCH``.
 """
 from __future__ import annotations
 
@@ -46,6 +56,18 @@ class DisclosureIn(BaseModel):
     url: str = Field(..., max_length=2048)
 
 
+class LabelEdit(BaseModel):
+    """`B2421`. Labels to add and to take off one chat. Taking one off needs
+    ``confirm``: the names of the labels coming off, typed by the person."""
+    add: list = Field(default_factory=list, max_length=20)
+    remove: list = Field(default_factory=list, max_length=20)
+    confirm: str = Field("", max_length=400)
+
+
+class RecoveryConfirm(BaseModel):
+    fingerprint: str = Field(..., max_length=80)
+
+
 class NewLabel(BaseModel):
     name: str = Field(..., max_length=40)
     changes: Dict[str, Any] = Field(default_factory=dict)
@@ -65,7 +87,17 @@ def _conflicts(rows) -> list:
     return out
 
 
-def setup_label_routes() -> APIRouter:
+def _confirmed(typed: str, rows) -> bool:
+    """Whether *typed* names exactly the labels in *rows*, by name or key,
+    in any order and case."""
+    got = set(label_policy.parse_requested(
+        str(typed or "").replace(" and ", ",").replace(";", ",")))
+    want = {r.key for r in rows}
+    names = {label_policy.label_key(r.name): r.key for r in rows}
+    return {names.get(g, g) for g in got} == want
+
+
+def setup_label_routes(session_manager=None, memory_manager=None, memory_vector=None) -> APIRouter:
     router = APIRouter(prefix="/api", tags=["labels"])
 
     @router.get("/labels")
@@ -165,6 +197,191 @@ def setup_label_routes() -> APIRouter:
                                                 "acknowledged_at")}}
         finally:
             db.close()
+
+    # ── Raising and lowering a chat's labels (`B2421`) ─────────────────────
+
+    def _chat_owner(request: Request) -> str:
+        from src.auth_helpers import effective_user
+        who = effective_user(request)
+        if not who:
+            raise HTTPException(401, "Sign in first.")
+        return who
+
+    @router.get("/session/{sid}/labels")
+    def chat_labels(sid: str, request: Request):
+        """The chat's labels, who put each on (the person or the model), the
+        combined policy and how many memories its raise set aside."""
+        from core.database import LabelQuarantine, SessionLabel
+        from src import chat_labels as _cl
+        user = _chat_owner(request)
+        db = SessionLocal()
+        try:
+            row = _own_chat(db, sid, user)
+            labels = [{"key": r.label, "set_by": r.set_by,
+                       "set_at": r.set_at.isoformat() + "Z" if r.set_at else None}
+                      for r in db.query(SessionLabel).filter(SessionLabel.session_id == sid)
+                      .order_by(SessionLabel.label).all()]
+            info = _cl.describe(db, row.label_set)
+            held = (db.query(LabelQuarantine).filter(LabelQuarantine.session_id == sid).count())
+            return {"label_set": row.label_set, "labels": labels, "info": info,
+                    "quarantined": held}
+        finally:
+            db.close()
+
+    @router.patch("/session/{sid}/labels")
+    def edit_chat_labels(sid: str, body: LabelEdit, request: Request):
+        """Add labels to a chat (its owner, from any of their clients), or take
+        labels off (its owner only, in their own browser, with the labels'
+        names typed as ``confirm``). An API token or an agent can never take
+        a label off."""
+        from src import chat_labels as _cl
+        from src.auth_helpers import _is_api_token_request
+        user = _chat_owner(request)
+        add = label_policy.parse_requested(body.add)
+        remove = label_policy.parse_requested(body.remove)
+        if not add and not remove:
+            raise HTTPException(400, "Name a label to add or to take off.")
+        db = SessionLocal()
+        try:
+            row = _own_chat(db, sid, user)
+            may_lower = False
+            if remove:
+                if _is_api_token_request(request):
+                    raise HTTPException(403, "A label can only be taken off by the chat's owner "
+                                             "in their own browser, never with an API token.")
+                current = set(label_policy.parse_set(row.label_set))
+                off = label_policy.rows_for(db, [k for k in remove if k in current])
+                if not off:
+                    raise HTTPException(400, "This chat does not carry that label.")
+                if not _confirmed(body.confirm, off):
+                    names = ", ".join(r.name for r in off)
+                    raise HTTPException(428, f"Type the label names to confirm taking them off: {names}.")
+                may_lower = True
+            try:
+                change = _cl.change_labels(db, sid, owner=user, add=add, remove=remove,
+                                           set_by="user", may_lower=may_lower,
+                                           memory_manager=memory_manager,
+                                           memory_vector=memory_vector)
+            except label_policy.LabelRefused as e:
+                db.rollback()
+                raise HTTPException(409, str(e))
+            if session_manager is not None:
+                cached = getattr(session_manager, "sessions", {}).get(sid)
+                if cached is not None:
+                    cached.label_set = change.after
+            return {"ok": True, **change.as_dict(), "info": _cl.describe(db, change.after)}
+        finally:
+            db.close()
+
+    @router.get("/session/{sid}/labels/quarantine")
+    def chat_quarantine(sid: str, request: Request):
+        """The memories this chat's raise set aside, for its owner to read."""
+        from src.chat_labels import quarantine_of
+        user = _chat_owner(request)
+        db = SessionLocal()
+        try:
+            _own_chat(db, sid, user)
+            return {"memories": quarantine_of(db, sid)}
+        finally:
+            db.close()
+
+    @router.delete("/session/{sid}/labels/quarantine")
+    def clear_quarantine(sid: str, request: Request):
+        """Delete what this chat's raise set aside. Nothing puts it back into
+        shared memory."""
+        from core.database import LabelQuarantine
+        user = _chat_owner(request)
+        db = SessionLocal()
+        try:
+            row = _own_chat(db, sid, user)
+            owner, label_set = row.owner, row.label_set
+            n = (db.query(LabelQuarantine).filter(LabelQuarantine.session_id == sid)
+                 .delete(synchronize_session=False))
+            db.commit()
+        finally:
+            db.close()
+        if n:
+            record_label_audit("quarantine_delete", owner=owner, session_id=sid,
+                               labels=label_policy.parse_set(label_set), actor=user,
+                               detail={"memories": n})
+        return {"ok": True, "deleted": n}
+
+    # ── Strict keys, key health and retention (`B2423`–`B2425`) ────────────
+
+    @router.get("/admin/labels/{key}/recovery-copy")
+    def admin_recovery_copy(key: str, request: Request):
+        """The recovery copy of a strict label's key, as a text file. Audited."""
+        require_admin(request)
+        actor = _who(request)
+        from src.label_crypto import recovery_copy
+        db = SessionLocal()
+        try:
+            row = db.query(SensitivityLabel).filter(SensitivityLabel.key == key).first()
+            if row is None:
+                raise HTTPException(404, "There is no such label.")
+            if row.key_mode != "strict":
+                raise HTTPException(400, "Only a label with its own key has a recovery copy.")
+            text_ = recovery_copy(row.key, row.name, row.kek_ref)
+        finally:
+            db.close()
+        if text_ is None:
+            raise HTTPException(409, "This label's key is not readable, so there is nothing to copy.")
+        record_label_audit("recovery_copy", labels=[key], actor=_actor(actor))
+        return Response(text_, media_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition":
+                                 f'attachment; filename="pantheon-{key}-key-recovery.txt"',
+                                 "Cache-Control": "no-store"})
+
+    @router.post("/admin/labels/{key}/recovery-confirm")
+    def admin_recovery_confirm(key: str, body: RecoveryConfirm, request: Request):
+        """The admin types back the fingerprint on the recovery copy they
+        saved: the label may then be switched on."""
+        require_admin(request)
+        actor = _who(request)
+        db = SessionLocal()
+        try:
+            row = db.query(SensitivityLabel).filter(SensitivityLabel.key == key).first()
+            if row is None:
+                raise HTTPException(404, "There is no such label.")
+            try:
+                fp = label_policy.confirm_recovery(row, body.fingerprint)
+            except label_policy.LabelRefused as e:
+                db.rollback()
+                raise HTTPException(400, str(e))
+            db.commit()
+            d = label_policy.row_dict(row)
+            d["blocker"] = label_policy.enable_blocker(row)
+        finally:
+            db.close()
+        record_label_audit("recovery_confirm", labels=[key], actor=_actor(actor),
+                           detail={"fingerprint": fp})
+        return d
+
+    @router.post("/admin/labels/key-health")
+    def admin_key_health(request: Request):
+        """Run the key health check now."""
+        require_admin(request)
+        from src import label_key_health
+        return label_key_health.check()
+
+    @router.get("/admin/labels/retention")
+    def admin_retention_preview(request: Request):
+        """The retention dry run: what a purge would delete now."""
+        require_admin(request)
+        from src import label_retention
+        db = SessionLocal()
+        try:
+            return label_retention.preview(db)
+        finally:
+            db.close()
+
+    @router.post("/admin/labels/retention/run")
+    def admin_retention_run(request: Request):
+        """Run the retention purge now, as the nightly run would."""
+        require_admin(request)
+        actor = _who(request)
+        from src import label_retention
+        return label_retention.run(session_manager, actor=_actor(actor))
 
     @router.get("/admin/labels")
     def admin_catalog(request: Request):

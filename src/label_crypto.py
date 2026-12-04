@@ -186,6 +186,31 @@ def strict_kek_status(kek_ref: Optional[str]) -> Dict[str, Any]:
     return {"present": True, "fingerprint": fp, "detail": "present"}
 
 
+def recovery_copy(label_key: str, label_name: str, kek_ref: Optional[str]) -> Optional[str]:
+    """`B2424`. The text of a strict label's recovery copy: the external key
+    itself (base64), where it is read from, and its fingerprint, which the
+    admin types back to confirm they saved it. None when the key is not
+    readable. Only the admin route that audits the download calls this."""
+    material, _why = _read_strict_material(kek_ref)
+    if material is None:
+        return None
+    fp = strict_kek_status(kek_ref)["fingerprint"]
+    return "\n".join([
+        "Pantheon sensitivity label: recovery copy of a strict key",
+        f"Label: {label_name} ({label_key})",
+        f"Read from: {kek_ref}",
+        f"Fingerprint: {fp}",
+        "Key (base64 of the key's bytes exactly as stored):",
+        base64.b64encode(material).decode("ascii"),
+        "",
+        "Keep this somewhere other than the Pantheon server and its backups.",
+        "Anyone holding it can open this label's chats wherever the data is copied.",
+        "To restore: write the decoded bytes back to the same file, or set the same",
+        "environment variable to them, and restart Pantheon.",
+        "",
+    ])
+
+
 def _kek(kek_id: str, label: str, kek_ref: Optional[str]) -> bytes:
     """The KEK *kek_id* names, for *label*."""
     if kek_id.startswith("simple:g"):
@@ -356,7 +381,10 @@ def kek_status(db) -> Dict[str, Any]:
                            "present": st["present"], "detail": st["detail"],
                            "fingerprint": st["fingerprint"],
                            "fingerprint_matches": (not r.kek_fingerprint
-                                                   or r.kek_fingerprint == st["fingerprint"])})
+                                                   or r.kek_fingerprint == st["fingerprint"]),
+                           # `B2424` / `B2425`
+                           "recovery_confirmed": bool(getattr(r, "recovery_confirmed_at", None)),
+                           "locked": bool(getattr(r, "key_locked_at", None))})
         else:
             labels.append({"key": r.key, "name": r.name, "mode": "simple", "present": True,
                            "detail": "derived from the app key, which sits beside the data"})

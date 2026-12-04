@@ -143,6 +143,53 @@ def _seal_of(db, chat) -> Optional[_Seal]:
     return _Seal(chat.id, label_set, key)
 
 
+def seal_for(session_id: str, label_set: Optional[str], key: Optional[bytes]) -> Optional[_Seal]:
+    """The seal a chat's tags are kept under for *label_set* and *key*, or
+    None for an unlabeled chat."""
+    return _Seal(session_id, label_set, key) if label_set and key else None
+
+
+def reseal(db, session_id: str, old: Optional[_Seal], new: Optional[_Seal]) -> int:
+    """`B2421`. When a chat's labels change, keep its tags and their history
+    under the new seal: sealed with the new key and its label set, or plain
+    again when the last label comes off. In the caller's transaction; returns
+    how many rows were rewritten."""
+    n = 0
+    for row in db.query(ChatTag).filter(ChatTag.session_id == session_id).all():
+        display = _display(row, old)
+        if display == "(sealed)":
+            raise TagRefused("This chat's tags do not open with its key, so its labels cannot change.", 423)
+        plain = slugify(display) or row.slug
+        row.slug = _stored_slug(new, plain)
+        row.display = "" if new else display
+        row.sealed_display = new.box(display, "display") if new else None
+        n += 1
+    for ev in db.query(ChatTagEvent).filter(ChatTagEvent.session_id == session_id).all():
+        if ev.sealed_detail:
+            try:
+                detail = old.unbox(ev.sealed_detail, "event") if old else {}
+            except Exception:
+                detail = {}
+            old_words, new_words = detail.get("old"), detail.get("new")
+            reason = detail.get("reason")
+            old_plain = slugify(old_words) if old_words else None
+            new_plain = slugify(new_words) if new_words else None
+        else:
+            old_words, new_words, reason = ev.old_slug, ev.new_slug, ev.reason
+            old_plain, new_plain = ev.old_slug, ev.new_slug
+        if new is not None:
+            ev.sealed_detail = new.box({"old": old_words, "new": new_words, "reason": reason}, "event")
+            ev.reason = None
+            ev.old_slug = new.slug(old_plain) if old_plain else None
+            ev.new_slug = new.slug(new_plain) if new_plain else None
+        else:
+            ev.sealed_detail = None
+            ev.reason = reason
+            ev.old_slug, ev.new_slug = old_plain, new_plain
+        n += 1
+    return n
+
+
 def _stored_slug(seal: Optional[_Seal], slug: str) -> str:
     return seal.slug(slug) if seal else slug
 
@@ -407,6 +454,45 @@ def parse_model_ops(raw) -> list[dict]:
         ops.append({"op": op, "slug": slug, "to": to if op == "rename" else None,
                     "reason": (reason or "").strip()[:280] or None})
     return ops
+
+
+def parse_label_ops(raw) -> dict:
+    """`B2422`. The labels the tag pass asks to add, and anything in its
+    answer that asks to take a label off.
+
+    The model may only raise: ``"label_add": ["health", ...]`` is the one
+    label field it has. Any other field naming labels (``label_remove``,
+    ``labels: {"remove": ...}``, an op such as ``unlabel``) is a lowering
+    attempt, which nothing a model reads should ever produce, so it is
+    reported for the audit, never carried out. Returns ``{"add": [...],
+    "lower": [...]}``; an answer that is not JSON gives two empty lists."""
+    data = raw
+    if not isinstance(raw, (dict, list)):
+        text = str(raw or "").strip()
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            return {"add": [], "lower": []}
+        try:
+            data = json.loads(text[start:end + 1])
+        except json.JSONDecodeError:
+            return {"add": [], "lower": []}
+    if not isinstance(data, dict):
+        return {"add": [], "lower": []}
+    from src.label_policy import label_key
+    adds, lower = [], []
+    for k, v in data.items():
+        name = str(k).lower()
+        if name == "label_add":
+            for item in (v if isinstance(v, list) else [v])[:10]:
+                key = label_key(item) if isinstance(item, str) else ""
+                if key and key not in adds:
+                    adds.append(key)
+        elif "label" in name:
+            lower.append(name[:40])
+    for item in data.get("ops") or []:
+        if isinstance(item, dict) and "label" in str(item.get("op", "")).lower():
+            lower.append(str(item.get("op"))[:40])
+    return {"add": adds, "lower": lower}
 
 
 def apply_model_ops(db, owner: Optional[str], session_id: str, ops: list[dict], *,

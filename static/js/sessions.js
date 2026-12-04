@@ -19,7 +19,7 @@ import { onToolVisibilityApplied, toolShown } from './ui_visibility.js';   // `B
 import approvalModeModule from './approvalMode.js';   // `D-2026-10-09-01` §2
 import { getDefaultChat } from './appConfig.js';   // `B1228`
 import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
-import { checkRoute, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419`
+import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`
 
 const API_BASE = window.location.origin;
 
@@ -1272,6 +1272,19 @@ function createSessionItem(s) {
   dropdown.appendChild(memoryItem);
   dropdown.appendChild(folderItem);
   if (!isOpenClaw) dropdown.appendChild(buildTagSubmenu(s, dropdown));   // `B2405`
+  if (!isOpenClaw) {
+    // `B2421`. Labels, on any chat: add one, or take one off with its name typed.
+    const labelsItem = document.createElement('button');
+    labelsItem.type = 'button';
+    labelsItem.className = 'dropdown-item-compact';
+    labelsItem.innerHTML = _icon('<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>') + '<span>Labels…</span>';
+    labelsItem.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dropdown.style.display = 'none';
+      openChatLabels(s.id);
+    });
+    dropdown.appendChild(labelsItem);
+  }
 
   // Separator before destructive actions
   const _sep = document.createElement('div');
@@ -3885,6 +3898,42 @@ export function currentLabelInfo() {
   return (_pendingChat && _pendingChat.labelInfo) || null;
 }
 
+/**
+ * `B2421`. A chat's labels changed: keep the row, the banner and the title
+ * in step with what the server now says.
+ */
+function _labelsChanged(sessionId, info) {
+  const s = sessions.find((x) => x.id === sessionId);
+  if (s) {
+    s.labels = info || null;
+    delete s.labels_by_model;
+  }
+  if (sessionId === currentSessionId) paintLabelChrome(null);
+  loadSessions().catch(() => {});
+}
+
+/** The label menu for one chat (labeled or not): add, or confirmed take-off. */
+export function openChatLabels(sessionId, info = undefined) {
+  const s = sessions.find((x) => x.id === sessionId);
+  const current = info === undefined ? labelInfo(s) : info;
+  return openLabelMenu(current, {
+    sessionId,
+    onChanged: (next) => _labelsChanged(sessionId, next),
+  });
+}
+
+/** `B2422`. The banner's Undo on a label the model added: the same confirmed removal. */
+async function undoModelLabels(sessionId, labels) {
+  const typed = await confirmLowering(labels.map((l) => String(l.name || l.key)));
+  if (typed == null) return;
+  try {
+    const data = await editChatLabels(sessionId, { remove: labels.map((l) => l.key), confirm: typed });
+    _labelsChanged(sessionId, data && data.info);
+  } catch (e) {
+    uiModule.showError(e.message);
+  }
+}
+
 export function paintLabelChrome(title) {
   const info = currentLabelInfo();
   const metaEl = document.getElementById('current-meta');
@@ -3895,7 +3944,12 @@ export function paintLabelChrome(title) {
       if (badge) metaEl.insertBefore(badge, metaEl.firstChild);
     }
   }
-  renderLabelBanner(document.getElementById('chat-label-banner'), info, { onOpen: openLabelMenu });
+  const s = currentSessionId ? sessions.find((x) => x.id === currentSessionId) : null;
+  renderLabelBanner(document.getElementById('chat-label-banner'), info, {
+    onOpen: (i) => openChatLabels(currentSessionId, i),
+    raisedByModel: (s && s.labels_by_model) || [],
+    onUndo: currentSessionId ? (labels) => undoModelLabels(currentSessionId, labels) : null,
+  });
   const shown = title != null ? title
     : (metaEl ? Array.from(metaEl.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim() : '');
   paintBrowserTitle(shown, info);

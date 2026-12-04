@@ -125,7 +125,7 @@ export function bannerText(info) {
  * strongest label's colour, and opens the label menu when pressed.
  * `onOpen` is called with `info`.
  */
-export function renderLabelBanner(el, info, { onOpen } = {}) {
+export function renderLabelBanner(el, info, { onOpen, raisedByModel = [], onUndo } = {}) {
   if (!el) return;
   el.textContent = '';
   if (!info) {
@@ -152,6 +152,31 @@ export function renderLabelBanner(el, info, { onOpen } = {}) {
     else openLabelMenu(info);
   });
   el.appendChild(btn);
+  // `B2422`. A label the model put on says so, with an undo that goes
+  // through the same confirmed removal as any other.
+  const byModel = (info.labels || []).filter((l) => (raisedByModel || []).includes(l.key));
+  if (byModel.length) {
+    const note = document.createElement('span');
+    note.className = 'chat-label-banner-raised';
+    const names = byModel.map((l) => l.name).join(' and ');
+    note.textContent = `The model added ${names}.`;
+    el.appendChild(note);
+    if (typeof onUndo === 'function') {
+      const undo = document.createElement('button');
+      undo.type = 'button';
+      undo.className = 'chat-label-banner-undo';
+      undo.textContent = 'Undo';
+      undo.title = `Take ${names} off this chat`;
+      undo.addEventListener('click', () => onUndo(byModel));
+      el.appendChild(undo);
+    }
+  }
+  if (info.locked) {
+    const lock = document.createElement('span');
+    lock.className = 'chat-label-banner-locked';
+    lock.textContent = info.locked;
+    el.appendChild(lock);
+  }
 }
 
 /**
@@ -235,36 +260,307 @@ function _button(text, cls = '') {
   return b;
 }
 
+/** `B2421`. A chat's labels as the server keeps them: who put each on. */
+export async function fetchChatLabels(sessionId) {
+  const res = await fetch(`${API_BASE}/api/session/${encodeURIComponent(sessionId)}/labels`,
+    { credentials: 'same-origin' });
+  if (!res.ok) throw new Error(`chat labels ${res.status}`);
+  return res.json();
+}
+
 /**
- * The label menu the banner opens: each label on the chat, what it does
- * alone, and what the chat's set does together.
+ * `B2421`. Add labels to a chat, or take them off with their names typed as
+ * `confirm`. Resolves to the server's answer (`info` is the chat's new label
+ * description); rejects with the sentence the server gave.
  */
-export function openLabelMenu(info) {
-  if (!info) return null;
-  const { sheet, close } = _sheet('Labels on this chat');
-  sheet.style.setProperty('--chat-label-color', labelColor(info.color_token));
-  const list = document.createElement('ul');
-  list.className = 'chat-label-list';
-  for (const l of info.labels) {
-    const li = document.createElement('li');
-    li.className = 'chat-label-item';
-    li.style.setProperty('--chat-label-color', labelColor(l.color_token));
-    li.appendChild(_lock());
-    const name = document.createElement('span');
-    name.className = 'chat-label-name';
-    name.textContent = String(l.name || l.key || '');
-    li.appendChild(name);
-    list.appendChild(li);
+export async function editChatLabels(sessionId, { add = [], remove = [], confirm = '' } = {}) {
+  const res = await fetch(`${API_BASE}/api/session/${encodeURIComponent(sessionId)}/labels`, {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ add, remove, confirm }),
+  });
+  let data = null;
+  try { data = await res.json(); } catch (_) { data = null; }
+  if (!res.ok) {
+    const why = data && (typeof data.detail === 'string' ? data.detail : data.detail && data.detail.sentence);
+    throw new Error(why || `labels ${res.status}`);
   }
-  sheet.appendChild(list);
-  const p = document.createElement('p');
-  p.className = 'chat-label-summary';
-  p.textContent = `Together: ${info.summary || ''}.`;
-  sheet.appendChild(p);
-  const note = document.createElement('p');
-  note.className = 'chat-label-note';
-  note.textContent = 'Its messages are stored encrypted, and it stays out of search across chats, memory, skills and other chats’ tools.';
-  sheet.appendChild(note);
+  return data;
+}
+
+/**
+ * `B2421`. The memories a chat's raise set aside (its quarantine), opened for
+ * its owner, and their deletion. Nothing puts them back into shared memory.
+ */
+export async function fetchQuarantine(sessionId) {
+  const res = await fetch(`${API_BASE}/api/session/${encodeURIComponent(sessionId)}/labels/quarantine`,
+    { credentials: 'same-origin' });
+  if (!res.ok) throw new Error(`set-aside memories ${res.status}`);
+  return (await res.json()).memories || [];
+}
+
+export async function clearQuarantine(sessionId) {
+  const res = await fetch(`${API_BASE}/api/session/${encodeURIComponent(sessionId)}/labels/quarantine`,
+    { method: 'DELETE', credentials: 'same-origin' });
+  if (!res.ok) throw new Error(`set-aside memories ${res.status}`);
+  return res.json();
+}
+
+/** The set-aside memories under the label menu: read them, or delete them
+ *  with a second press. */
+function _quarantinePanel(sessionId, count, { fetchHeld = fetchQuarantine, clearHeld = clearQuarantine } = {}) {
+  const box = document.createElement('div');
+  box.className = 'chat-label-held';
+  const row = document.createElement('div');
+  row.className = 'chat-label-actions';
+  const show = _button('Show them', 'is-quiet');
+  const del = _button('Delete them', 'is-quiet');
+  const list = document.createElement('ul');
+  list.className = 'chat-label-held-list';
+  list.hidden = true;
+  const msg = document.createElement('span');
+  msg.className = 'chat-label-status';
+  msg.setAttribute('role', 'status');
+  show.addEventListener('click', async () => {
+    if (!list.hidden) { list.hidden = true; show.textContent = 'Show them'; return; }
+    show.disabled = true;
+    try {
+      const held = await fetchHeld(sessionId);
+      list.textContent = '';
+      for (const m of held) {
+        const li = document.createElement('li');
+        li.textContent = m.text == null ? '(sealed: its key is not available here)' : String(m.text);
+        list.appendChild(li);
+      }
+      list.hidden = false;
+      show.textContent = 'Hide them';
+    } catch (e) {
+      msg.textContent = e.message;
+    } finally {
+      show.disabled = false;
+    }
+  });
+  let armed = false;
+  del.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      del.textContent = `Delete ${count} for good`;
+      del.classList.remove('is-quiet');
+      del.classList.add('is-danger');
+      return;
+    }
+    del.disabled = true;
+    try {
+      const done = await clearHeld(sessionId);
+      msg.textContent = `Deleted ${done.deleted}.`;
+      list.hidden = true;
+      show.hidden = true;
+      del.hidden = true;
+    } catch (e) {
+      msg.textContent = e.message;
+      del.disabled = false;
+    }
+  });
+  row.append(show, del, msg);
+  box.append(row, list);
+  return box;
+}
+
+/** The labels a model added, from a chat's `set_by` list. */
+export function modelRaised(labels) {
+  return (labels || []).filter((l) => String(l.set_by || '').startsWith('model')).map((l) => l.key);
+}
+
+/**
+ * The confirmation for taking labels off: what it does, and a box where the
+ * person types the labels' names. Resolves to the typed text, or null.
+ */
+export function confirmLowering(names) {
+  return new Promise((resolve) => {
+    const list = names.join(' and ');
+    const { sheet, close } = _sheet(`Take ${list} off this chat?`);
+    let settled = false;
+    const finish = (v) => { if (settled) return; settled = true; close(); resolve(v); };
+    const what = document.createElement('p');
+    what.className = 'chat-label-note';
+    what.textContent = names.length > 1
+      ? 'These labels’ protection ends for this chat: its messages are sealed again under the labels left, or stored as an ordinary chat if none are. Nothing that was kept apart goes back into shared memory.'
+      : 'This label’s protection ends for this chat: its messages are sealed again under the labels left, or stored as an ordinary chat if none are. Nothing that was kept apart goes back into shared memory.';
+    sheet.appendChild(what);
+    const lab = document.createElement('label');
+    lab.className = 'chat-label-confirm';
+    lab.textContent = `Type ${list} to confirm`;
+    const box = document.createElement('input');
+    box.type = 'text';
+    box.className = 'chat-label-confirm-input';
+    box.autocomplete = 'off';
+    box.spellcheck = false;
+    lab.appendChild(box);
+    sheet.appendChild(lab);
+    const row = document.createElement('div');
+    row.className = 'chat-label-actions';
+    const cancel = _button('Keep the labels');
+    const go = _button('Take off', 'is-danger');
+    go.disabled = true;
+    const want = names.map((n) => n.toLowerCase()).sort().join('|');
+    box.addEventListener('input', () => {
+      const typed = box.value.toLowerCase().split(/\s*(?:,|\band\b|\+)\s*/).map((t) => t.trim()).filter(Boolean).sort().join('|');
+      go.disabled = typed !== want;
+    });
+    cancel.addEventListener('click', () => finish(null));
+    go.addEventListener('click', () => { if (!go.disabled) finish(box.value); });
+    row.append(cancel, go);
+    sheet.appendChild(row);
+    const watch = new MutationObserver(() => {
+      if (!sheet.isConnected) { watch.disconnect(); if (!settled) { settled = true; resolve(null); } }
+    });
+    watch.observe(document.body, { childList: true });
+    box.focus();
+  });
+}
+
+/**
+ * The label menu the banner and a chat's row open: each label on the chat,
+ * who put it on, what the set does together; with a chat id, labels to add
+ * and a way to take one off (confirmed by typing its name). `onChanged` gets
+ * the chat's new label description (null once the last label is off).
+ */
+export function openLabelMenu(info, { sessionId = null, onChanged = null,
+  fetchList = fetchLabels, fetchMine = fetchChatLabels, edit = editChatLabels,
+  fetchHeld = fetchQuarantine, clearHeld = clearQuarantine } = {}) {
+  const opts = { fetchHeld, clearHeld };
+  if (!info && !sessionId) return null;
+  const { sheet, close } = _sheet(info ? 'Labels on this chat' : 'Label this chat');
+  if (info) sheet.style.setProperty('--chat-label-color', labelColor(info.color_token));
+  const status = document.createElement('p');
+  status.className = 'chat-label-status';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  const changed = async (data) => {
+    close();
+    if (typeof onChanged === 'function') onChanged(data ? data.info || null : null, data);
+  };
+  if (info) {
+    const list = document.createElement('ul');
+    list.className = 'chat-label-list';
+    for (const l of info.labels) {
+      const li = document.createElement('li');
+      li.className = 'chat-label-item';
+      li.dataset.labelKey = l.key;
+      li.style.setProperty('--chat-label-color', labelColor(l.color_token));
+      li.appendChild(_lock());
+      const name = document.createElement('span');
+      name.className = 'chat-label-name';
+      name.textContent = String(l.name || l.key || '');
+      li.appendChild(name);
+      if (sessionId) {
+        const off = _button('Take off', 'is-quiet');
+        off.addEventListener('click', async () => {
+          const typed = await confirmLowering([String(l.name || l.key)]);
+          if (typed == null) return;
+          try {
+            changed(await edit(sessionId, { remove: [l.key], confirm: typed }));
+          } catch (e) {
+            status.textContent = e.message;
+          }
+        });
+        li.appendChild(off);
+      }
+      list.appendChild(li);
+    }
+    sheet.appendChild(list);
+    const p = document.createElement('p');
+    p.className = 'chat-label-summary';
+    p.textContent = `Together: ${info.summary || ''}.`;
+    sheet.appendChild(p);
+    if (info.locked) {
+      const lock = document.createElement('p');
+      lock.className = 'chat-label-locked';
+      lock.textContent = info.locked;
+      sheet.appendChild(lock);
+    }
+    const note = document.createElement('p');
+    note.className = 'chat-label-note';
+    note.textContent = 'Its messages are stored encrypted, and it stays out of search across chats, memory, skills and other chats’ tools.';
+    sheet.appendChild(note);
+  } else {
+    const note = document.createElement('p');
+    note.className = 'chat-label-note';
+    note.textContent = 'A label seals this chat’s messages, takes it out of search across chats and shared memory, and sets which models may see it. Only you can take a label off again.';
+    sheet.appendChild(note);
+  }
+  if (sessionId) {
+    const addWrap = document.createElement('div');
+    addWrap.className = 'chat-label-picks';
+    addWrap.setAttribute('role', 'group');
+    addWrap.setAttribute('aria-label', 'Labels to add');
+    sheet.appendChild(addWrap);
+    const who = document.createElement('p');
+    who.className = 'chat-label-note';
+    sheet.appendChild(who);
+    const picked = new Set();
+    const addBtn = _button('Add labels', 'is-primary');
+    addBtn.disabled = true;
+    addBtn.addEventListener('click', async () => {
+      if (!picked.size) return;
+      addBtn.disabled = true;
+      try {
+        changed(await edit(sessionId, { add: [...picked] }));
+      } catch (e) {
+        status.textContent = e.message;
+        addBtn.disabled = false;
+      }
+    });
+    Promise.resolve().then(() => Promise.all([fetchList(), info ? fetchMine(sessionId) : null]))
+      .then(([labels, mine]) => {
+        const on = new Set(((mine && mine.labels) || []).map((l) => l.key));
+        const byModel = modelRaised(mine && mine.labels);
+        if (byModel.length) {
+          const names = (info ? info.labels : []).filter((l) => byModel.includes(l.key)).map((l) => l.name);
+          who.textContent = `Added by the model: ${names.join(', ') || byModel.join(', ')}.`;
+        }
+        if (mine && mine.quarantined) {
+          who.textContent += `${who.textContent ? ' ' : ''}${mine.quarantined} memor${mine.quarantined === 1 ? 'y' : 'ies'} from before the label are set aside, not in shared memory.`;
+          who.after(_quarantinePanel(sessionId, mine.quarantined, opts));
+        }
+        const free = (labels || []).filter((l) => !on.has(l.key) && !(info && info.labels.some((x) => x.key === l.key)));
+        if (!free.length) { addWrap.hidden = true; return; }
+        const h = document.createElement('p');
+        h.className = 'chat-label-subhead';
+        h.textContent = info ? 'Add a label' : 'Pick the labels this chat should carry';
+        addWrap.appendChild(h);
+        for (const l of free) {
+          const lab = document.createElement('label');
+          lab.className = 'chat-label-pick';
+          lab.style.setProperty('--chat-label-color', labelColor(l.color_token));
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.value = l.key;
+          box.addEventListener('change', () => {
+            if (box.checked) picked.add(l.key); else picked.delete(l.key);
+            addBtn.disabled = picked.size === 0;
+          });
+          const name = document.createElement('span');
+          name.className = 'chat-label-name';
+          name.textContent = String(l.name || l.key);
+          const what = document.createElement('span');
+          what.className = 'chat-label-pick-summary';
+          what.textContent = String(l.summary || '');
+          lab.append(box, _lock(), name, what);
+          addWrap.appendChild(lab);
+        }
+      })
+      .catch(() => { addWrap.textContent = 'Could not load the labels. Try again.'; });
+    const row = document.createElement('div');
+    row.className = 'chat-label-actions';
+    const done = _button('Close');
+    done.addEventListener('click', close);
+    row.append(done, addBtn);
+    sheet.append(status, row);
+    done.focus();
+    return { sheet, close };
+  }
   const row = document.createElement('div');
   row.className = 'chat-label-actions';
   const done = _button('Close', 'is-primary');
@@ -463,6 +759,6 @@ export default {
   labelInfo, labelsOf, labelNames, labelPrefix, titleWithLabels, browserTitle,
   paintBrowserTitle, labelColor, labelBadges, bannerText, renderLabelBanner,
   notificationFor, toastFor, fetchLabels, fetchLabelPolicy, policySentence,
-  openLabelMenu, openLabelPicker, pendingInfo,
-  checkRoute, sendToProvider, cloudNoticeTitle, renderCloudNotice,
+  openLabelMenu, openLabelPicker, pendingInfo, fetchChatLabels, editChatLabels,
+  fetchQuarantine, clearQuarantine, modelRaised, confirmLowering, checkRoute, sendToProvider, cloudNoticeTitle, renderCloudNotice,
 };

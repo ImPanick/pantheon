@@ -672,6 +672,13 @@
                 <option value="strict">Only memories from chats sharing a tag</option>
               </select>
             </div>
+            <!-- `B2422`. The same pass may add a sensitivity label to a chat
+                 that turns out to hold what one protects. It can only add. -->
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;margin-top:8px">
+              <label for="auto-label-raise-toggle" style="margin:0">Model adds sensitivity labels</label>
+              <label class="admin-switch" style="flex-shrink:0"><input type="checkbox" id="auto-label-raise-toggle" aria-label="Model adds sensitivity labels" checked /><span class="admin-slider"></span></label>
+            </div>
+            <p class="memory-desc" style="margin:6px 0 0;">When a chat turns to health, legal or money matters the model can label it, which only adds protection. Only you can take a label off.</p>
           </div>
         </div>
       </div>

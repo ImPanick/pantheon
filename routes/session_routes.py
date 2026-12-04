@@ -471,6 +471,15 @@ def setup_session_routes(
             # `B2411`: each labeled chat's labels, shown with its title.
             from src.chat_labels import describe_many as _describe_labels
             label_info = _describe_labels(db, [getattr(s, "label_set", None) for s in page])
+            # `B2422`: which of them the model put on, for the banner's undo.
+            from core.database import SessionLabel as _SessionLabel
+            _labeled_ids = [s.id for s in page if getattr(s, "label_set", None)]
+            by_model: dict = {}
+            if _labeled_ids:
+                for _sid, _key in (db.query(_SessionLabel.session_id, _SessionLabel.label)
+                                   .filter(_SessionLabel.session_id.in_(_labeled_ids),
+                                           _SessionLabel.set_by.like("model%")).all()):
+                    by_model.setdefault(_sid, []).append(_key)
         finally:
             db.close()
 
@@ -487,7 +496,8 @@ def setup_session_routes(
                      "mode": mode_map.get(s.id),
                      "message_count": msg_count_map.get(s.id, 0),
                      "tags": tag_map.get(s.id, []),
-                     "labels": label_info.get(getattr(s, "label_set", None) or "")}
+                     "labels": label_info.get(getattr(s, "label_set", None) or ""),
+                     **({"labels_by_model": sorted(by_model[s.id])} if s.id in by_model else {})}
                     for s in page
                     if not s.archived
                     and (s.name or "").strip() not in NOBODY_SESSION_NAMES

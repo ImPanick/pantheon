@@ -785,6 +785,14 @@ class SensitivityLabel(Base):
     audit_retention_days = Column(Integer, nullable=False, default=2190)
     enabled = Column(Boolean, nullable=False, default=True)
     builtin = Column(Boolean, nullable=False, default=False)
+    #: `B2424`. When an admin confirmed holding a recovery copy of a strict
+    #: label's key, for the fingerprint pinned in ``kek_fingerprint``. A
+    #: strict label stays off until it is set.
+    recovery_confirmed_at = Column(DateTime, nullable=True)
+    #: `B2425`. When the key health check found a strict label's key missing,
+    #: or not the one its data was sealed with. While set, chats holding the
+    #: label list but refuse sends and reads, and their purges wait.
+    key_locked_at = Column(DateTime, nullable=True)
 
 
 class SessionLabel(Base):
@@ -841,6 +849,21 @@ class ChatDataKey(Base):
     owner = Column(String, nullable=True, index=True)
     label_set = Column(String, nullable=False)
     wrapped_key = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive)
+
+
+class LabelQuarantine(Base):
+    """`B2421`. A memory a chat produced before it was labeled, set aside
+    when the label was raised: out of the shared store, sealed with the
+    chat's key, for its owner to review or delete. Nothing puts it back into
+    shared memory, even when the label is taken off again."""
+    __tablename__ = "label_quarantine"
+
+    id = Column(String, primary_key=True)
+    session_id = Column(String, ForeignKey("sessions.id", ondelete="CASCADE"), index=True)
+    owner = Column(String, nullable=True, index=True)
+    label_set = Column(String, nullable=False)
+    sealed_entry = Column(Text, nullable=False)
     created_at = Column(DateTime, default=utcnow_naive)
 
 
@@ -4560,6 +4583,8 @@ def _migrate_add_label_columns(bind=None):
         "chat_tags": (("sealed_display", "TEXT"),),
         "chat_tag_events": (("sealed_detail", "TEXT"),),
         "model_endpoints": (("baa_on_file", "BOOLEAN NOT NULL DEFAULT FALSE"),),   # `B2417`
+        "sensitivity_labels": (("recovery_confirmed_at", "TIMESTAMP"),     # `B2424`
+                               ("key_locked_at", "TIMESTAMP")),            # `B2425`
     }
     try:
         insp = inspect(bind)

@@ -5,7 +5,9 @@
 // label (Health and Financial as much as an added one), what any set of
 // labels allows together, where each label's key lives and whether it is
 // there, rotation of the simple key, retention conflicts, and the label audit
-// with its chain check and a CSV download. Every rule is the server's
+// with its chain check and a CSV download. `B2423`–`B2425` add a strict key's
+// recovery copy and its confirmation, the key check and the retention dry run
+// with a purge button. Every rule is the server's
 // (`src/label_policy.py`); a control the server refuses comes back with its
 // sentence, shown beside the label.
 //
@@ -115,6 +117,11 @@ function _labelCard(label, keyInfo, onSaved) {
         : `Strict key missing: ${keyInfo.detail || 'not found'}.`)
       : 'Simple key: derived from the app key.';
     card.appendChild(_el('p', 'labels-admin-key', k));
+    if (keyInfo.locked) {
+      card.appendChild(_el('p', 'labels-admin-blocker',
+        'Its chats are locked until the key is back. Nothing in them is lost, and purges wait.'));
+    }
+    if (keyInfo.mode === 'strict' && keyInfo.present) card.appendChild(_recoveryRow(label, keyInfo, onSaved));
   }
   const grid = _el('div', 'labels-admin-grid');
   const inputs = [];
@@ -157,6 +164,154 @@ function _labelCard(label, keyInfo, onSaved) {
   row.append(save, msg);
   card.appendChild(row);
   return card;
+}
+
+/** `B2424`: a strict key's recovery copy, downloaded and then confirmed by
+ *  typing back its fingerprint, before the label can be switched on. */
+function _recoveryRow(label, keyInfo, onSaved) {
+  const box = _el('div', 'labels-admin-recovery');
+  box.appendChild(_el('p', keyInfo.recovery_confirmed ? 'labels-admin-ok' : 'labels-admin-warning',
+    keyInfo.recovery_confirmed
+      ? 'Recovery copy confirmed.'
+      : 'Save the recovery copy somewhere off this server, then type its fingerprint to confirm. The label stays off until you do.'));
+  const row = _el('div', 'chat-label-actions');
+  const msg = _el('span', 'labels-admin-msg');
+  msg.setAttribute('role', 'status');
+  const dl = _el('button', 'chat-label-action', 'Download recovery copy');
+  dl.type = 'button';
+  dl.addEventListener('click', async () => {
+    dl.disabled = true;
+    try {
+      const res = await fetch(`/api/admin/labels/${encodeURIComponent(label.key)}/recovery-copy`,
+        { credentials: 'same-origin' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error((data && data.detail) || `${res.status}`);
+      }
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `pantheon-${label.key}-key-recovery.txt`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+      msg.textContent = 'Downloaded. Keep it off this server.';
+    } catch (e) {
+      msg.textContent = e.message;
+    } finally {
+      dl.disabled = false;
+    }
+  });
+  row.appendChild(dl);
+  if (!keyInfo.recovery_confirmed) {
+    const fp = document.createElement('input');
+    fp.type = 'text'; fp.placeholder = 'Fingerprint from the copy'; fp.maxLength = 80;
+    fp.autocomplete = 'off'; fp.spellcheck = false;
+    fp.setAttribute('aria-label', `Fingerprint for ${label.name}`);
+    const ok = _el('button', 'chat-label-action is-primary', 'Confirm');
+    ok.type = 'button';
+    ok.addEventListener('click', async () => {
+      const typed = fp.value.trim();
+      if (!typed) return;
+      ok.disabled = true;
+      try {
+        await _json(`/api/admin/labels/${encodeURIComponent(label.key)}/recovery-confirm`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fingerprint: typed }),
+        });
+        uiModule.showToast(`Recovery copy confirmed for ${label.name}.`);
+        onSaved();
+      } catch (e) {
+        msg.textContent = e.message;
+      } finally {
+        ok.disabled = false;
+      }
+    });
+    row.append(fp, ok);
+  }
+  row.appendChild(msg);
+  box.appendChild(row);
+  return box;
+}
+
+/** `B2425` / `B2423`: check the keys now, and the retention dry run with a
+ *  purge button. The nightly run does the same purge on its own. */
+function _health(onChanged) {
+  const box = _el('div', 'labels-admin-health');
+  box.appendChild(_el('h4', 'usage-subhead', 'Keys and retention'));
+  const keyRow = _el('div', 'chat-label-actions');
+  const keyMsg = _el('span', 'labels-admin-msg');
+  keyMsg.setAttribute('role', 'status');
+  const check = _el('button', 'chat-label-action', 'Check keys now');
+  check.type = 'button';
+  check.addEventListener('click', async () => {
+    check.disabled = true;
+    try {
+      const r = await _json('/api/admin/labels/key-health', { method: 'POST' });
+      const locked = [...(r.locked || []), ...(r.still_locked || [])];
+      keyMsg.textContent = locked.length
+        ? `Locked: ${locked.join(', ')}.${(r.restored || []).length ? ` Back: ${r.restored.join(', ')}.` : ''}`
+        : ((r.restored || []).length ? `Back: ${r.restored.join(', ')}. Every key is present.` : 'Every key is present.');
+      if ((r.locked || []).length || (r.restored || []).length) onChanged();
+    } catch (e) {
+      keyMsg.textContent = e.message;
+    } finally {
+      check.disabled = false;
+    }
+  });
+  keyRow.append(keyMsg, check);
+  box.appendChild(keyRow);
+
+  const out = _el('div', 'labels-admin-retention');
+  const runRow = _el('div', 'chat-label-actions');
+  const runMsg = _el('span', 'labels-admin-msg');
+  runMsg.setAttribute('role', 'status');
+  const run = _el('button', 'chat-label-action', 'Purge due chats now');
+  run.type = 'button';
+  const draw = (plan) => {
+    out.textContent = '';
+    const sets = (plan && plan.sets) || [];
+    const withRule = sets.filter((e) => e.retention_days || e.paused || e.conflict);
+    if (!withRule.length) {
+      out.appendChild(_el('p', 'labels-admin-summary', 'No labeled chat has a purge rule.'));
+    }
+    for (const e of withRule) {
+      const names = (e.names || []).join(' · ') || e.label_set;
+      let line = `${names}: `;
+      if (e.paused) line += e.paused;
+      else if (!e.retention_days) line += 'kept until deleted.';
+      else line += `${e.due_count} chat${e.due_count === 1 ? '' : 's'} due (idle ${e.retention_days} days`
+        + `${e.hold_min_days ? `, held ${e.hold_min_days}` : ''}).`;
+      if (e.conflict) line += ' The purge comes before the hold, so the hold wins.';
+      out.appendChild(_el('p', e.paused ? 'labels-admin-blocker' : 'labels-admin-summary', line));
+    }
+    run.disabled = !(plan && plan.due_total);
+    runMsg.textContent = plan && plan.due_total
+      ? `${plan.due_total} chat${plan.due_total === 1 ? '' : 's'} due. The nightly run purges them anyway.`
+      : 'Nothing due.';
+  };
+  const refresh = async () => {
+    try { draw(await _json('/api/admin/labels/retention')); } catch (e) { runMsg.textContent = e.message; }
+  };
+  run.addEventListener('click', async () => {
+    const ok = await uiModule.styledConfirm(
+      'Purge the chats now due? They are deleted with their keys and cannot be brought back.',
+      { confirmText: 'Purge', danger: true });
+    if (!ok) return;
+    run.disabled = true;
+    try {
+      const done = await _json('/api/admin/labels/retention/run', { method: 'POST' });
+      uiModule.showToast(`Purged ${done.purged_total} chat${done.purged_total === 1 ? '' : 's'}.`);
+      refresh();
+    } catch (e) {
+      uiModule.showError(`Could not purge: ${e.message}`);
+      run.disabled = false;
+    }
+  });
+  runRow.append(runMsg, run);
+  box.append(out, runRow);
+  refresh();
+  return box;
 }
 
 /** What any set of labels allows together. */
@@ -268,6 +423,7 @@ export async function load() {
   add.append(name, addBtn);
   body.appendChild(add);
   body.appendChild(_preview(data.labels || []));
+  body.appendChild(_health(() => load()));
   return data;
 }
 

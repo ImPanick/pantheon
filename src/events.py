@@ -1094,7 +1094,7 @@ LABEL_AUDIT_ACTIONS = (
     "cloud_send", "local_only_refused", "retention_purge", "retention_conflict",
     "admin_wipe", "key_rotate", "key_missing", "key_restored", "backup",
     "restore_check", "apollo_read", "apollo_write", "audit_export",
-    "catalog_change",
+    "catalog_change", "recovery_copy", "recovery_confirm", "quarantine_delete",
 )
 _TEXTISH = ("content", "text", "message", "body", "prompt", "reply", "title",
             "name", "summary", "query")

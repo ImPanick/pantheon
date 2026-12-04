@@ -8,9 +8,9 @@ labeled chat is ``sealed``: its messages are stored as ciphertext
 (`src/label_crypto.py`) and its turns run `KEPT_APART`
 (`src/nobody_mode.session_policy`).
 
-In this phase labels are set when a chat is made ("New labeled chat").
-Raising a label on an existing chat, and the confirmed lowering only a person
-can do, come with `labels-3`.
+Labels are set when a chat is made ("New labeled chat"), raised on a chat
+that already exists by its owner or by the model, and lowered only by the
+owner in their own browser after confirming it (`change_labels`, `B2421`).
 """
 from __future__ import annotations
 
@@ -43,6 +43,242 @@ def apply_at_creation(db, session_row, keys: Iterable[str], *, set_by: str = "us
     return label_set
 
 
+class LabelChange:
+    """What `change_labels` did: the set before and after, what was added
+    and removed, and what the raise set aside."""
+
+    def __init__(self, before, after, added, removed, quarantined=0, resealed=0):
+        self.before, self.after = before, after
+        self.added, self.removed = list(added), list(removed)
+        self.quarantined, self.resealed = quarantined, resealed
+
+    @property
+    def lowered(self) -> bool:
+        return bool(self.removed)
+
+    def as_dict(self) -> Dict:
+        return {"before": self.before, "after": self.after, "added": self.added,
+                "removed": self.removed, "quarantined": self.quarantined,
+                "resealed": self.resealed}
+
+
+def change_labels(db, session_id: str, *, owner: Optional[str], add: Iterable[str] = (),
+                  remove: Iterable[str] = (), set_by: str = "user",
+                  may_lower: bool = False, memory_manager=None,
+                  memory_vector=None) -> LabelChange:
+    """`B2421`. Raise or lower a chat's labels, in one transaction.
+
+    Adding a label is a raise; taking one off, or swapping one for another,
+    is a lowering, and only a person in their own browser who typed the
+    confirmation may lower (*may_lower*: the route decides). Every message is
+    opened with the chat's old key and sealed again with a new key for the
+    new set (the old key is overwritten, so it is shredded); a chat whose
+    last label comes off is stored plain again. Its tags follow.
+
+    A raise also takes the chat out of everything that may have copied it
+    while it was unlabeled: its search rows go (the sealed update drops them),
+    its meaning-search vectors go, and the shared memories it produced are
+    moved into the chat's quarantine, sealed with its key. A lowering backfills
+    nothing: what was kept apart stays apart.
+
+    Raises `LabelRefused` with the sentence the person reads."""
+    from sqlalchemy import text
+    from core.database import ChatMessage, SessionLabel, Session as DbSession, utcnow_naive
+    from src.label_crypto import (
+        LabelKeyMissing, chat_key_for, create_chat_key, forget_cached_keys,
+        forget_session_memo, message_aad, open_columns, seal, shred,
+    )
+    from src.chat_tags import TagRefused, reseal, seal_for
+    chat = db.query(DbSession).filter(DbSession.id == session_id).first()
+    if chat is None or (owner is not None and chat.owner not in (owner, None)):
+        raise LabelRefused("There is no such chat.")
+    before_keys = labels_of(db, session_id)
+    want_add = [k for k in (str(x) for x in add or ()) if k and k not in before_keys]
+    want_remove = [k for k in (str(x) for x in remove or ()) if k in before_keys]
+    if not want_add and not want_remove:
+        return LabelChange(chat.label_set, chat.label_set, [], [])
+    if want_remove and not may_lower:
+        raise LabelRefused("Only the chat's owner can take a label off, from their own "
+                           "browser and after confirming it.")
+    after_keys = sorted((set(before_keys) | set(want_add)) - set(want_remove))
+    added_rows = usable_labels(db, want_add) if want_add else []
+    kept_rows = rows_for(db, [k for k in after_keys if k not in want_add])
+    after_rows = sorted(list(kept_rows) + list(added_rows), key=lambda r: r.key)
+    if len(after_rows) != len(after_keys):
+        raise LabelRefused("A label on this chat is no longer in the catalog. Ask an admin.")
+    before_set, after_set = chat.label_set, canonical_set(after_keys)
+    old_key = None
+    if before_set:
+        try:
+            _, old_key = chat_key_for(db, session_id)
+        except LabelKeyMissing:
+            raise LabelRefused("This chat's key is not available here, so its labels "
+                               "cannot change until it is.")
+    conn = db.connection()
+    rows = conn.execute(text(
+        "SELECT id, content, metadata, sealed FROM chat_messages WHERE session_id = :sid"),
+        {"sid": session_id}).all()
+    plain = []
+    for mid, content, meta, sealed in rows:
+        if sealed:
+            c, m = open_columns(db, session_id, mid, content, meta, True)
+            if c is None:
+                raise LabelRefused("A message in this chat does not open with its key, so "
+                                   "its labels cannot change.")
+        else:
+            c, m = content, meta
+        plain.append((mid, c, m))
+    old_seal = seal_for(session_id, before_set, old_key)
+    for k in want_remove:
+        db.query(SessionLabel).filter(SessionLabel.session_id == session_id,
+                                      SessionLabel.label == k).delete(synchronize_session=False)
+    for r in added_rows:
+        db.add(SessionLabel(session_id=session_id, label=r.key, set_by=set_by,
+                            set_at=utcnow_naive()))
+    chat.label_set = after_set
+    chat.sealed = bool(after_set)
+    db.flush()
+    new_key = None
+    if after_set:
+        new_key = create_chat_key(db, session_id, chat.owner, after_rows)
+    else:
+        shred(db, session_id)
+    forget_session_memo(db, session_id)
+    for mid, c, m in plain:
+        if new_key is not None:
+            c2 = seal(c, new_key, message_aad(session_id, mid, after_set, "content"))
+            m2 = seal(m, new_key, message_aad(session_id, mid, after_set, "meta_data"))
+        else:
+            c2, m2 = c, m
+        conn.execute(text("UPDATE chat_messages SET content = :c, metadata = :m, sealed = :s "
+                          "WHERE id = :id"),
+                     {"c": c2, "m": m2, "s": bool(new_key is not None), "id": mid})
+    try:
+        reseal(db, session_id, old_seal, seal_for(session_id, after_set, new_key))
+    except TagRefused as e:
+        raise LabelRefused(e.sentence)
+    quarantined, finish = 0, None
+    if want_add and not before_set:
+        quarantined, finish = _quarantine_memories(db, chat, after_set, new_key, memory_manager)
+    elif want_add:
+        _requarantine(db, session_id, before_set, old_key, after_set, new_key)
+    elif not after_set:
+        # The last label is off: the quarantine stays the owner's to review,
+        # opened back to plain rather than shredded with the key.
+        _requarantine(db, session_id, before_set, old_key, None, None)
+    else:
+        _requarantine(db, session_id, before_set, old_key, after_set, new_key)
+    db.commit()
+    forget_session_memo(db, session_id)
+    forget_cached_keys()
+    if finish is not None:
+        # Only once the quarantine is kept do the memories leave the store.
+        finish(memory_vector)
+    if want_add:
+        try:
+            from src.chat_vector import chat_index
+            chat_index().forget_session(session_id)
+        except Exception:  # noqa: BLE001 — a hit is read back through the database anyway
+            pass
+    db.expire_all()
+    change = LabelChange(before_set, after_set, want_add, want_remove, quarantined, len(plain))
+    from src.events import record_label_audit
+    record_label_audit("label_lower" if want_remove else "label_raise", owner=chat.owner,
+                       session_id=session_id, labels=parse_set(after_set or before_set),
+                       actor=set_by, detail={"added": want_add, "removed": want_remove,
+                                             "before": parse_set(before_set),
+                                             "quarantined": quarantined,
+                                             "resealed": len(plain)})
+    return change
+
+
+_QUARANTINE_AAD = "pantheon-quarantine|{sid}|{label_set}|{qid}"
+
+
+def _quarantine_memories(db, chat, label_set, key, memory_manager):
+    """Copy every shared memory *chat* produced into its quarantine, sealed
+    with the chat's new key, in the caller's transaction. Returns how many,
+    and the step that takes them out of the shared store and drops their
+    vectors, to run once the quarantine is committed."""
+    import json
+    import uuid
+    from core.database import LabelQuarantine, utcnow_naive
+    from src.label_crypto import seal
+    if memory_manager is None:
+        return 0, None
+    entries = memory_manager.load_all_for_update()
+    moved = [e for e in entries if e.get("session_id") == chat.id
+             and e.get("owner") in (chat.owner, None)]
+    if not moved:
+        return 0, None
+    for e in moved:
+        qid = str(uuid.uuid4())
+        db.add(LabelQuarantine(id=qid, session_id=chat.id, owner=chat.owner, label_set=label_set,
+                               sealed_entry=seal(json.dumps(e), key, _QUARANTINE_AAD.format(
+                                   sid=chat.id, label_set=label_set, qid=qid)),
+                               created_at=utcnow_naive()))
+    db.flush()
+    gone = {e.get("id") for e in moved if e.get("id")}
+
+    def finish(memory_vector) -> None:
+        fresh = memory_manager.load_all_for_update()
+        memory_manager.save([e for e in fresh if not (e.get("session_id") == chat.id
+                                                      and e.get("owner") in (chat.owner, None))])
+        if memory_vector is not None and getattr(memory_vector, "healthy", False):
+            for mid in gone:
+                try:
+                    memory_vector.remove(mid)
+                except Exception:  # noqa: BLE001 — the JSON store is the source of truth
+                    pass
+    return len(moved), finish
+
+
+def _requarantine(db, session_id, old_set, old_key, new_set, new_key) -> None:
+    """Keep a chat's quarantine under its new key and set (or plain JSON when
+    the last label came off)."""
+    from core.database import LabelQuarantine
+    from src.label_crypto import open_sealed, seal
+    for q in db.query(LabelQuarantine).filter(LabelQuarantine.session_id == session_id).all():
+        raw = open_sealed(q.sealed_entry, old_key,
+                          _QUARANTINE_AAD.format(sid=session_id, label_set=old_set, qid=q.id)) \
+            if old_key else q.sealed_entry
+        if new_key is not None:
+            q.sealed_entry = seal(raw, new_key, _QUARANTINE_AAD.format(
+                sid=session_id, label_set=new_set, qid=q.id))
+            q.label_set = new_set
+        else:
+            q.sealed_entry = raw
+            q.label_set = ""
+
+
+def quarantine_of(db, session_id: str) -> List[Dict]:
+    """The memories a chat's raise set aside, opened for its owner."""
+    import json
+    from core.database import LabelQuarantine
+    from src.label_crypto import LabelKeyMissing, chat_key_for, open_sealed
+    rows = (db.query(LabelQuarantine).filter(LabelQuarantine.session_id == session_id)
+            .order_by(LabelQuarantine.created_at).all())
+    if not rows:
+        return []
+    try:
+        label_set, key = chat_key_for(db, session_id)
+    except LabelKeyMissing:
+        return [{"id": q.id, "text": None, "sealed": True} for q in rows]
+    out = []
+    for q in rows:
+        try:
+            raw = (open_sealed(q.sealed_entry, key, _QUARANTINE_AAD.format(
+                sid=session_id, label_set=q.label_set, qid=q.id)) if q.label_set and key
+                else q.sealed_entry)
+            entry = json.loads(raw)
+        except Exception:
+            entry = {}
+        out.append({"id": q.id, "text": entry.get("text") or entry.get("content"),
+                    "category": entry.get("category"),
+                    "created_at": q.created_at.isoformat() + "Z" if q.created_at else None})
+    return out
+
+
 def describe(db, label_set: Optional[str]) -> Optional[Dict]:
     """What a title, the banner and the label menu show for a label set:
     each label's name and colour, and the combined policy in a few words."""
@@ -58,9 +294,11 @@ def describe(db, label_set: Optional[str]) -> Optional[Dict]:
                        "color_token": r.color_token if r else None,
                        "level": r.level if r else 0})
     labels.sort(key=lambda d: (-int(d["level"] or 0), d["name"]))
+    from src.label_key_health import locked_sentence
     return {"label_set": label_set, "labels": labels, "summary": pol.summary(),
             "color_token": pol.color_token, "export_allowed": pol.export_allowed,
-            "cloud_policy": pol.cloud_policy}
+            "cloud_policy": pol.cloud_policy,
+            "locked": locked_sentence(db, label_set)}   # `B2425`
 
 
 def describe_many(db, label_sets: Iterable[Optional[str]]) -> Dict[str, Dict]:
@@ -116,20 +354,22 @@ def route_guard(db, session_id: Optional[str], owner: Optional[str]):
     names = _names_sentence(pol.names) or _names_sentence(
         [k.replace("_", " ").title() for k in parse_set(label_set)])
     who = owner or (row[1] if row else None)
+    from src.label_key_health import locked_sentence
+    locked = locked_sentence(db, label_set) or ""   # `B2425`
     if cloud == "local_only":
         return RouteGuard(local_only=True, session_id=session_id, owner=who, label_set=label_set,
-                          sentence=(f"This chat is labeled {names}, so it keeps to local models "
+                          locked=locked, sentence=(f"This chat is labeled {names}, so it keeps to local models "
                                     "and nothing in it leaves this server. Switch to a local "
                                     "model to go on."))
     if cloud == "baa_only":
         return RouteGuard(local_only=False, cloud="baa_only", session_id=session_id, owner=who,
-                          label_set=label_set,
+                          label_set=label_set, locked=locked,
                           sentence=(f"This chat is labeled {names}, so it keeps to local models "
                                     "and to cloud endpoints with a BAA on file."))
     return RouteGuard(local_only=False, cloud="notice", session_id=session_id, owner=who,
-                      label_set=label_set,
+                      label_set=label_set, locked=locked,
                       sentence=f"This chat is labeled {names}.")
 
 
-__all__ = ["LabelRefused", "apply_at_creation", "describe", "describe_many",
-           "labels_of", "audit_labels", "route_guard"]
+__all__ = ["LabelChange", "LabelRefused", "apply_at_creation", "change_labels", "describe",
+           "describe_many", "labels_of", "audit_labels", "quarantine_of", "route_guard"]

@@ -1,0 +1,102 @@
+# HIPAA-ready controls in Pantheon
+
+Pantheon has controls that help an operator meet the technical safeguards of
+the HIPAA Security Rule (45 CFR 164.312) for chats that hold protected health
+information. **Pantheon is not "HIPAA compliant" on its own, and nothing in
+this document says it is.** Compliance depends on the operator: business
+associate agreements with every cloud model provider used, TLS in front of
+the server, host and backup security, written policies, workforce training
+and a risk analysis. Product copy says "HIPAA-ready controls" and nothing
+stronger.
+
+The controls below apply to a chat that carries a sensitivity label such as
+**Health**. Every label offers the same controls, and an admin sets each one
+per label under **Settings → Sensitivity labels**.
+
+## 164.312(a) Access control
+
+- **Unique accounts.** Every person signs in with their own account; chats,
+  tags and labels belong to one owner, and no other user can open them.
+- **Encryption at rest.** A labeled chat's messages, tags and tag history are
+  stored as AES-256-GCM ciphertext. Each chat has its own data key, wrapped by
+  a key per owner and label, wrapped in turn by the label's key-encryption key
+  (KEK). A chat with several labels needs every one of its keys to open.
+- **Where the KEK lives** is set per label. *Simple* derives it from the
+  server's app key, which sits beside the data (the panel says so). *Strict*
+  reads it from a file or environment variable outside the data volume. A
+  strict label stays off until an admin has downloaded its **recovery copy**
+  and typed its fingerprint back, because a lost strict key with no copy means
+  that label's chats can never be opened again.
+- **Key health.** At startup and every hour Pantheon checks each strict key.
+  If one goes missing, or is not the key the data was sealed with, its label
+  is **locked**: chats still list, sends and reads are refused with the
+  reason, retention purges wait, and the label audit records `key_missing`.
+  Everything resumes, with a `key_restored` row, when the key is back.
+- **Kept apart.** A labeled chat is never written into shared memory, skills,
+  the search index or the meaning-search index, and tools that read other
+  chats skip it.
+- **Raising and lowering.** The chat's owner, or the model, may add a label at
+  any time. Adding one re-encrypts the chat with a new key, removes its search
+  and meaning-search entries, and moves the shared memories it produced into a
+  sealed quarantine only its owner can read or delete. Only the owner can take
+  a label off, in their own browser, after typing the label's name; an API
+  token, an agent or the model cannot. A model's attempt to remove a label is
+  refused and audited.
+- **Model locality.** Each label sets which models may see the chat: any
+  model with notice, only cloud providers with a BAA on file, or local models
+  only. A refused model is refused before anything leaves the server.
+
+## 164.312(b) Audit controls
+
+- Every create, open, send, export, label raise or lowering, quarantine
+  deletion, cloud send, refused send, retention purge, key rotation, key loss
+  or return, recovery-copy download and admin wipe touching a labeled chat is
+  one row of the **label audit**: who or what did it, the chat's labels and
+  never the message text.
+- Rows are kept for the longest audit retention of their labels (six years by
+  default, matching the documentation-retention period of 164.316(b)(2)).
+- Admins can filter the audit and download it as CSV from the panel.
+
+## 164.312(c) Integrity
+
+- AES-GCM authenticates every sealed message with the chat id, message id and
+  label set bound in, so a changed, swapped or moved message fails to open
+  rather than reading wrong.
+- The label audit is hash-chained: each row carries the hash of the one
+  before it, and the panel's chain check says where an edit or deletion broke
+  the chain.
+
+## 164.312(d) Person or entity authentication
+
+- Pantheon's own accounts and API tokens authenticate every request.
+- Taking a label off needs an interactive browser session and a typed
+  confirmation; API tokens are refused.
+- Multi-factor sign-in and single sign-on are the operator's choice in their
+  identity setup; Pantheon does not loosen them.
+
+## 164.312(e) Transmission security
+
+- Pantheon does not terminate TLS itself; put it behind a TLS reverse proxy.
+- Before the first message of a labeled chat goes to a cloud model provider,
+  its owner sees a notice naming the provider and whether a BAA is on file,
+  and their answer is kept per chat and provider and audited. Every reply in a
+  labeled chat shows whether it was answered locally or by which cloud
+  provider.
+
+## Retention and disposal
+
+- Each label may set a purge window (delete after this many days without
+  activity) and a minimum hold (never delete before this age). For a chat with
+  several labels the shortest window and the longest hold apply, and the hold
+  always wins; a conflict is flagged in the panel and the audit.
+- A purge deletes the chat and destroys its data key, so every copy of it,
+  backups included, stops opening. The panel shows a dry run before anything
+  is deleted, and each purge is audited by label set with a count.
+
+## Not covered by these controls
+
+- Automatic log-off of idle sessions for labeled chats.
+- Business associate agreements, TLS, host hardening, backups, policies and
+  training, which are the operator's.
+- **Confidential** and **Trade Secret** are company confidentiality labels,
+  not HIPAA controls; their separate storage arrives with the air-gap phase.

@@ -996,7 +996,12 @@ def _refuse_for_route(guard, url) -> None:
     answers 409 with the notice the composer shows (`B2419`); a model the
     labels keep out answers 409 with the sentence that says why. Off the
     event loop (it reads the configured endpoints and the chat's notices)."""
-    if guard is None or guard.reach == "allow":
+    if guard is None:
+        return
+    if getattr(guard, "locked", ""):
+        # `B2425`. A label of this chat is locked: its key is not here.
+        raise HTTPException(423, guard.locked)
+    if guard.reach == "allow":
         return
     sentence, notice = _route_locality.screen(guard, url)
     if notice is not None:

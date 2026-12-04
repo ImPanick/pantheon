@@ -82,6 +82,10 @@ class RouteGuard:
     session_id: Optional[str] = None
     owner: Optional[str] = None
     label_set: Optional[str] = None
+    #: `B2425`. Set when a label of the chat is locked (its strict key is
+    #: missing or changed): the sentence the person reads, and the turn is
+    #: refused before anything is kept or sent.
+    locked: str = ""
     #: What this turn has already put in the label audit, so a turn of ten
     #: model calls writes one ``cloud_send`` per provider, not ten.
     audited: Set[Tuple[str, str]] = field(default_factory=set, compare=False, hash=False, repr=False)
@@ -96,9 +100,12 @@ class RouteGuard:
     def stricter(self, other: Optional["RouteGuard"]) -> "RouteGuard":
         if other is None:
             return self
-        if CLOUD_ORDER.index(other.reach) > CLOUD_ORDER.index(self.reach):
-            return other
-        return self
+        pick = other if CLOUD_ORDER.index(other.reach) > CLOUD_ORDER.index(self.reach) else self
+        lock = self.locked or other.locked
+        if lock and not pick.locked:
+            from dataclasses import replace
+            pick = replace(pick, locked=lock)
+        return pick
 
 
 class RouteRefused(RuntimeError):

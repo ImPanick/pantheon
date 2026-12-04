@@ -178,8 +178,15 @@ def test_strict_key_turns_on_only_with_its_key_outside_the_data(world, monkeypat
     try:
         row = {r.key: r for r in label_policy.catalog(db)}["legal"]
         monkeypatch.setenv("PANTHEON_TEST_LEGAL_KEK", "x" * 32)
-        label_policy.apply_changes(row, {"key_mode": "strict", "kek_ref": "env:PANTHEON_TEST_LEGAL_KEK"})
-        assert row.enabled and row.kek_fingerprint
+        # `B2424`: on, it waits for the recovery copy; off, it takes the key.
+        with pytest.raises(label_policy.LabelRefused):
+            label_policy.apply_changes(row, {"key_mode": "strict", "kek_ref": "env:PANTHEON_TEST_LEGAL_KEK"})
+        label_policy.apply_changes(row, {"enabled": False, "key_mode": "strict",
+                                         "kek_ref": "env:PANTHEON_TEST_LEGAL_KEK"})
+        fp = label_crypto.strict_kek_status("env:PANTHEON_TEST_LEGAL_KEK")["fingerprint"]
+        label_policy.confirm_recovery(row, fp)
+        label_policy.apply_changes(row, {"enabled": True})
+        assert row.enabled and row.kek_fingerprint == fp
         monkeypatch.delenv("PANTHEON_TEST_LEGAL_KEK")
         assert label_policy.enable_blocker(row)
         assert label_crypto.strict_kek_status("env:PANTHEON_TEST_LEGAL_KEK")["present"] is False

@@ -1155,7 +1155,7 @@ app.include_router(setup_session_routes(
 from routes.tag_routes import setup_tag_routes
 app.include_router(setup_tag_routes(memory_manager))   # `B2408`
 from routes.label_routes import setup_label_routes
-app.include_router(setup_label_routes())               # `B2411`
+app.include_router(setup_label_routes(session_manager, memory_manager, memory_vector))   # `B2411` / `B2421`
 
 # Admin Danger Zone wipes (Settings → System → Danger Zone)
 from routes.admin_wipe.admin_wipe_routes import setup_admin_wipe_routes
@@ -2160,6 +2160,44 @@ async def _startup_event():
                 logger.warning(f"Nightly skill audit failed: {e}")
 
     _startup_tasks.append(asyncio.create_task(_skill_audit_nightly_loop()))
+
+    # `B2425`. Strict label keys: checked now and every hour. A key that went
+    # missing, or is not the one its data was sealed with, locks its label
+    # (listed, never deleted) until it is back.
+    async def _label_key_health_loop():
+        from src import label_key_health
+        from src.jitter import sleep_jittered
+        while True:
+            try:
+                await asyncio.to_thread(label_key_health.check)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Label key health check failed: %s", type(e).__name__)
+            await sleep_jittered(label_key_health.CHECK_EVERY_SECONDS)
+
+    _startup_tasks.append(asyncio.create_task(_label_key_health_loop()))
+
+    # `B2423`. Labeled chats past their label set's purge window and hold are
+    # deleted once a night (their keys shredded); a set whose key is locked
+    # waits. Hour via `label_retention_hour` (default 3).
+    async def _label_retention_nightly_loop():
+        from src.jitter import next_daily_run
+        from src.settings import get_setting
+        while True:
+            try:
+                raw = get_setting("label_retention_hour", 3)
+                hour = int(raw) if raw not in (None, "") else 3
+                if not 0 <= hour <= 23:
+                    hour = 3
+            except (TypeError, ValueError):
+                hour = 3
+            await asyncio.sleep(max(60, next_daily_run(hour)))
+            try:
+                from src import label_retention
+                await asyncio.to_thread(label_retention.run, session_manager)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Label retention run failed: %s", type(e).__name__)
+
+    _startup_tasks.append(asyncio.create_task(_label_retention_nightly_loop()))
 
     # Forge serve lifecycle — kills scheduler-launched serves whose
     # window-end has passed. Paired with the cookbook_serve builtin

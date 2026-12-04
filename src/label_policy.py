@@ -231,6 +231,10 @@ def row_dict(row: Any) -> Dict[str, Any]:
     for c in CONTROLS:
         out[c] = getattr(row, c)
     out["kek_fingerprint"] = row.kek_fingerprint
+    confirmed = getattr(row, "recovery_confirmed_at", None)
+    locked = getattr(row, "key_locked_at", None)
+    out["recovery_confirmed_at"] = confirmed.isoformat() + "Z" if confirmed else None
+    out["key_locked_at"] = locked.isoformat() + "Z" if locked else None
     return out
 
 
@@ -248,6 +252,11 @@ AIRGAP_PENDING = ("Separate storage for this label arrives with the air-gap "
                   "to use it now.")
 
 
+RECOVERY_PENDING = ("This label uses its own key. Save its recovery copy somewhere safe "
+                    "and type the copy's fingerprint back before switching it on: if the "
+                    "key is ever lost with no copy, every chat under this label is gone.")
+
+
 def enable_blocker(row: Any) -> Optional[str]:
     """Why *row* cannot be on now, or None. An air-gapped label waits for
     compartments (`labels-4-airgap`); a strict label waits for its external
@@ -260,6 +269,14 @@ def enable_blocker(row: Any) -> Optional[str]:
         if not status["present"]:
             return ("This label uses its own key, and that key is not readable: "
                     + status["detail"])
+        # `B2424`. A lost strict key with no copy means the label's chats are
+        # gone for good, so the label stays off until an admin has saved the
+        # recovery copy and typed its fingerprint back, for this very key.
+        if not _get(row, "recovery_confirmed_at") or not _get(row, "kek_fingerprint"):
+            return RECOVERY_PENDING
+        if _get(row, "kek_fingerprint") != status["fingerprint"]:
+            return ("This label's key is not the one whose recovery copy was confirmed. "
+                    "Save the recovery copy of the key now in place and confirm it.")
     return None
 
 
@@ -311,14 +328,75 @@ def apply_changes(row: Any, changes: Dict[str, Any]) -> List[str]:
         if getattr(row, name) != value:
             setattr(row, name, value)
             changed.append(name)
-    if row.key_mode == "strict" and row.kek_ref:
-        from src.label_crypto import strict_kek_status
-        row.kek_fingerprint = strict_kek_status(row.kek_ref).get("fingerprint")
+    # `B2424`. Only the recovery confirmation pins a strict key's fingerprint
+    # (`confirm_recovery`); pointing the label at another key, or changing its
+    # mode, unpins it, so the new key needs its own recovery copy first.
+    if "kek_ref" in changed or "key_mode" in changed:
+        row.kek_fingerprint = None
+        row.recovery_confirmed_at = None
+        shared = _shared_kek(row)
+        if shared:
+            raise LabelRefused(shared)
     if row.enabled:
         why = enable_blocker(row)
         if why:
             raise LabelRefused(why)
     return changed
+
+
+def _shared_kek(row: Any) -> Optional[str]:
+    """Decision 5: one external key per strict label, so one label's key
+    never opens another's. The sentence refusing *row* when another strict
+    label already points at the same key (the same reference, or a
+    different reference that reads the same key), else None."""
+    if _get(row, "key_mode") != "strict" or not _get(row, "kek_ref"):
+        return None
+    try:
+        from sqlalchemy.orm import object_session
+        db = object_session(row)
+    except Exception:  # noqa: BLE001 — a plain object (a test row) has no siblings
+        db = None
+    if db is None:
+        return None
+    from core.database import SensitivityLabel
+    from src.label_crypto import strict_kek_status
+    mine = strict_kek_status(_get(row, "kek_ref"))
+    for other in (db.query(SensitivityLabel)
+                  .filter(SensitivityLabel.key != _get(row, "key"),
+                          SensitivityLabel.key_mode == "strict").all()):
+        if not other.kek_ref:
+            continue
+        same = other.kek_ref.strip() == str(_get(row, "kek_ref")).strip()
+        if not same and mine["present"]:
+            theirs = strict_kek_status(other.kek_ref)
+            same = theirs["present"] and theirs["fingerprint"] == mine["fingerprint"]
+        if same:
+            return (f"{other.name} already uses this key. Each label with its own key needs "
+                    "a different one, so one label's key never opens another's chats")
+    return None
+
+
+def confirm_recovery(row: Any, fingerprint: str) -> str:
+    """`B2424`. An admin says they hold the recovery copy of a strict
+    label's key by typing back its fingerprint. Pins that fingerprint and the
+    time; raises `LabelRefused` when the label is not strict, its key is not
+    readable, or the fingerprint is not this key's. Returns the fingerprint."""
+    from core.database import utcnow_naive
+    from src.label_crypto import strict_kek_status
+    if _get(row, "key_mode") != "strict":
+        raise LabelRefused("Only a label with its own key has a recovery copy")
+    status = strict_kek_status(_get(row, "kek_ref"))
+    if not status["present"]:
+        raise LabelRefused("This label's key is not readable: " + status["detail"])
+    typed = re.sub(r"[^0-9a-f]", "", str(fingerprint or "").lower())
+    if typed != status["fingerprint"]:
+        raise LabelRefused("That is not this key's fingerprint. Check the recovery copy you saved")
+    shared = _shared_kek(row)
+    if shared:
+        raise LabelRefused(shared)
+    row.kek_fingerprint = status["fingerprint"]
+    row.recovery_confirmed_at = utcnow_naive()
+    return status["fingerprint"]
 
 
 def usable_labels(db, keys: Sequence[str]) -> list:
