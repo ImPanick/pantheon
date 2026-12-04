@@ -13,6 +13,10 @@ class ChatRequest(BaseModel):
     time_filter: Optional[str] = Field(default=None, description="Time filter for search")
     preset_id: Optional[str] = Field(default=None, description="Preset identifier")
     selected_endpoint_id: Optional[str] = Field(default=None, description="Selected model endpoint ID")
+    # `B2402`. Nobody mode on the non-streaming door too: the turn keeps and
+    # shares nothing, as on `/api/chat_stream`. Only ever stricter than what
+    # the server decides from the chat itself.
+    incognito: Optional[bool] = Field(default=False, description="Nobody mode: keep and share nothing")
     
     @field_validator('message')
     @classmethod

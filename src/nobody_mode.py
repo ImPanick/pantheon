@@ -36,6 +36,7 @@ import base64
 import contextvars
 import logging
 from contextlib import contextmanager
+from dataclasses import dataclass, fields
 from typing import Iterator, Optional
 
 logger = logging.getLogger(__name__)
@@ -55,29 +56,131 @@ KEPT_RUNNING = frozenset({"generate_image", "edit_image"})
 #: Said to the model in place of a picture's data (`format_tool_result`).
 SHOWN_NOT_SAVED = "(shown to the person in this chat; Nobody mode saves no file)"
 
-_keeps_nothing: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "pantheon_nobody_turn", default=False
+@dataclass(frozen=True)
+class TurnPolicy:
+    """`B2400`. What a turn may keep and share, one flag for each thing it
+    could leave behind or reach outside its own chat.
+
+    Nobody mode was one boolean that thirty gates read, each for its own
+    reason. A labeled chat (Health, Legal, Confidential, ...) needs most of
+    Nobody's "shares nothing" and the opposite of its "keeps nothing": its
+    history is kept, sealed. So the boolean became this: every gate reads the
+    flag it means, and Nobody is the policy with every flag off.
+
+      keeps_history          the chat's own transcript is written to storage
+      seals_history          what is kept is sealed (labels, `labels-1`)
+      shared_memory_read     the person's shared memory is read into the turn
+      shared_memory_write    the turn's words can become shared memory
+      skill_learning         the shared skill library is read, and learned into
+                             (extraction, teacher escalation)
+      rag                    personal documents are retrieved into the turn
+      style_profile          the turn feeds the person's writing-style profile
+      webhooks               the turn's words leave on a webhook
+      gallery                a picture or upload is promoted to the Gallery
+      library                an attachment becomes a Library document
+      tts_cache              speech is cached on disk
+      vision_cache           a photo's description is cached on disk
+      cross_chat_tools       tools that read or start other chats (search_chats,
+                             read_chat, sessions, Apollo, fleet)
+      external_side_effects  tools that act outside Pantheon or leave a trace
+                             (writes, code, MCP servers that are not read-only)
+      log_user_text          the person's words and a tool's arguments may be
+                             written to the server log
+    """
+
+    keeps_history: bool = True
+    seals_history: bool = False
+    shared_memory_read: bool = True
+    shared_memory_write: bool = True
+    skill_learning: bool = True
+    rag: bool = True
+    style_profile: bool = True
+    webhooks: bool = True
+    gallery: bool = True
+    library: bool = True
+    tts_cache: bool = True
+    vision_cache: bool = True
+    cross_chat_tools: bool = True
+    external_side_effects: bool = True
+    log_user_text: bool = True
+
+    def stricter(self, other: "TurnPolicy") -> "TurnPolicy":
+        """Both policies at once: a thing is allowed only if both allow it, and
+        sealing holds if either seals. Two scopes never loosen each other."""
+        merged = {}
+        for f in fields(self):
+            a, b = getattr(self, f.name), getattr(other, f.name)
+            merged[f.name] = (a or b) if f.name == "seals_history" else (a and b)
+        return TurnPolicy(**merged)
+
+
+#: An ordinary chat: everything as it always was.
+OPEN = TurnPolicy()
+#: A labeled chat: history kept and sealed, nothing shared outward.
+KEPT_APART = TurnPolicy(
+    keeps_history=True, seals_history=True,
+    shared_memory_read=False, shared_memory_write=False, skill_learning=False,
+    rag=False, style_profile=False, webhooks=False, gallery=False, library=False,
+    tts_cache=False, vision_cache=False, cross_chat_tools=False,
+    external_side_effects=True, log_user_text=False,
+)
+#: Nobody: every flag off. History is held only in the request-local
+#: transcript, which ends with the chat.
+KEEPS_NOTHING = TurnPolicy(**{f.name: False for f in fields(TurnPolicy)})
+
+_turn_policy: contextvars.ContextVar[TurnPolicy] = contextvars.ContextVar(
+    "pantheon_turn_policy", default=OPEN
 )
 
 
+def current_policy() -> TurnPolicy:
+    """The policy of the work running now (`OPEN` outside any turn)."""
+    return _turn_policy.get()
+
+
+def policy_of(incognito: bool = False) -> TurnPolicy:
+    """The policy a gate goes by: the turn's, made Nobody's when the caller
+    says this is a Nobody turn. Only ever stricter than the turn's own, so a
+    caller that passes ``incognito=False`` inside a stricter scope stays inside
+    it."""
+    policy = current_policy()
+    return policy.stricter(KEEPS_NOTHING) if incognito else policy
+
+
+def session_policy(sess) -> TurnPolicy:
+    """The policy the server gives a chat from what is stored about it, never
+    from what a client sends: a chat named as Nobody's keeps nothing. (Labels
+    join this in `labels-1`.) A client's ``incognito`` can only add to it."""
+    name = getattr(sess, "name", None)
+    if name is None and isinstance(sess, dict):
+        name = sess.get("name")
+    return KEEPS_NOTHING if is_nobody_session_name(name) else OPEN
+
+
 def keeps_nothing() -> bool:
-    """Whether the work running now is a Nobody turn's."""
-    return _keeps_nothing.get()
+    """Whether the work running now is a Nobody turn's: it keeps no history."""
+    return not current_policy().keeps_history
 
 
 @contextmanager
-def turn_scope(enabled: bool) -> Iterator[None]:
-    """Mark the work inside as a Nobody turn's when *enabled*.
+def turn_scope(policy) -> Iterator[None]:
+    """Run the work inside under *policy*, made stricter than any scope it is
+    already in. ``True`` is Nobody (`KEEPS_NOTHING`) and ``False`` adds nothing,
+    so a caller that still passes the old flag keeps its meaning.
 
-    A task or a worker thread started inside inherits the mark (`asyncio`
+    A task or a worker thread started inside inherits the policy (`asyncio`
     copies the context), which is how a picture made in a task the stream
     awaits still knows."""
-    token = _keeps_nothing.set(bool(enabled))
+    if isinstance(policy, TurnPolicy):
+        wanted = policy
+    else:
+        wanted = KEEPS_NOTHING if policy else OPEN
+    token = _turn_policy.set(current_policy().stricter(wanted))
     try:
         yield
     finally:
         try:
-            _keeps_nothing.reset(token)
+            _turn_policy.reset(token)
         except ValueError:
             # Ended in another context (a streamed reply's generator closed
             # elsewhere); that context's copy goes with it.

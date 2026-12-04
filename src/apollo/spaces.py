@@ -479,3 +479,14 @@ def require_local(name: Optional[str], endpoint_url: Optional[str]) -> None:
     from src.apollo import budget as B
     if B.billed(endpoint_url):
         raise ApolloRefused(LOCAL_ONLY.format(name=name), 409)
+
+
+def route_guard_for(name: Optional[str]):
+    """`B2400`. The route guard a chat in local-only space *name* runs under
+    (`src/route_locality.py`), or None when nothing pins it: the same sentence
+    `require_local` refuses with, for every call the turn makes — a fallback,
+    a side job, a picture, an embedding — not only the chat's own model."""
+    if not name:
+        return None
+    from src.route_locality import RouteGuard
+    return RouteGuard(local_only=True, sentence=LOCAL_ONLY.format(name=name))
