@@ -36,6 +36,7 @@ from src.constants import MAX_OUTPUT_CHARS, MAX_READ_CHARS, MAX_DIFF_LINES, DATA
 from src.owner_identity import normalize_owner
 from src import nobody_mode   # `B2097`
 from src.result_shaping import compact_json, shape_terminal_output   # `B2135`
+from src.failure_explain import FAILURE_KEY, failure_fields, failure_text   # `B2340`
 from src.tool_utils import _truncate, get_mcp_manager
 
 
@@ -1234,6 +1235,27 @@ def _refused(block: Any, result: Dict, *, session_id, owner) -> Tuple[str, Dict]
     return (f"{getattr(block, 'tool_type', None)}: BLOCKED", result)
 
 
+def _failure_command(block: Any) -> Optional[str]:
+    """The command line a block ran, for `B2340`'s explainer: the block's text,
+    or the `command` argument when a native tool call sent its arguments as a
+    JSON object. Used only to tell `grep` finding nothing from a failure."""
+    content = getattr(block, "content", None)
+    if not isinstance(content, str):
+        return None
+    stripped = content.strip()
+    if stripped.startswith("{"):
+        try:
+            args = json.loads(stripped)
+        except ValueError:
+            return content
+        if isinstance(args, dict):
+            for key in ("command", "cmd"):
+                if isinstance(args.get(key), str):
+                    return args[key]
+            return None
+    return content
+
+
 async def execute_tool_block(
     block: Any,
     session_id: Optional[str] = None,
@@ -1479,6 +1501,11 @@ async def execute_tool_block(
         # common way a tool fails in this codebase — which is exactly the sort
         # of metric that is worse than none.
         result = output[1] if isinstance(output, tuple) and len(output) > 1 else None
+        # `B2340`. A failed run says why, once, here: every tool passes through
+        # this wrapper, and the card, the reloaded card and the text the model
+        # reads back (`format_tool_result`) all take it from the result.
+        if isinstance(result, dict) and FAILURE_KEY not in result:
+            result.update(failure_fields(result, _failure_command(block)))
         if isinstance(result, dict) and (result.get("error") or result.get("exit_code")):
             # `P17-07`. "Refused" and "ran and failed" are different facts and
             # the column could not tell them apart, so a gap analysis reading it
@@ -2082,6 +2109,8 @@ _FORMATTER_HANDLED_KEYS = {
     # `B1885`. And its headers, for a workflow's HTTP step that hands them on;
     # a model that asks for a structured reply is not handed them as text.
     "response_headers",
+    # `B2340`. Said in words below, not echoed as JSON.
+    FAILURE_KEY,
 }
 
 
@@ -2129,6 +2158,12 @@ def format_tool_result(description: str, result: Dict) -> str:
             parts.append(f'Document edited: "{result.get("title", "")}" (v{result.get("version", "?")}, {result.get("applied", 0)} edit(s) applied)')
     elif "error" in result:
         parts.append(f"**Error:** {result['error']}")
+
+    # `B2340`. Why it failed and what to try, from the exit code and the error
+    # output, so the next attempt fixes the cause instead of repeating the call.
+    explained = failure_text(result.get(FAILURE_KEY) if isinstance(result.get(FAILURE_KEY), dict) else None)
+    if explained:
+        parts.append(explained)
 
     # Surface any additional structured payload (events, tasks, notes, calendars,
     # documents, attachments, etc.) that the dedicated branches above don't show.

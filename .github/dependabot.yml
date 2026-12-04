@@ -124,8 +124,8 @@ updates:
   # One directory covers all three files. `chromadb/chroma`'s tag is held equal
   # to requirements.txt's `chromadb-client` pin by that test, so a chroma bump
   # here goes red until the client moves with it: the two are one change.
-  # `ghcr.io/impanick/pantheon:latest` is this project's own image and moves by
-  # release, not by Dependabot.
+  # `ghcr.io/impanick/pantheon*:${PANTHEON_VERSION:-<APP_VERSION>}` are this
+  # project's own images and move by release (`B2360`), not by Dependabot.
   - package-ecosystem: docker-compose
     directory: "/"
     target-branch: dev
