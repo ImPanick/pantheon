@@ -709,7 +709,7 @@ def backup(label_set: str, main_bind, *, dest_root: Optional[str] = None,
     base = os.path.realpath(dest_root or backup_root(main_bind))
     root = os.path.realpath(os.path.join(base, label_set))
     folder = os.path.realpath(os.path.join(root, stamp))
-    if not folder.startswith(base + os.sep):
+    if not (root.startswith(base + os.sep) and folder.startswith(root + os.sep)):
         raise CompartmentError(f"'{label_set}' would back up outside the backup folder")
     os.makedirs(folder, exist_ok=True)
     try:
