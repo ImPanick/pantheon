@@ -179,9 +179,11 @@ const [BASE, MODEL] = process.argv.slice(2);
     for (let i = 0; i < 240 && (await replies()) < n; i++) await page.waitForTimeout(250);
     await page.waitForTimeout(1500);
   };
+  // `B2263`: the pills (Reply, and Fork beside it) sit in one bar, which is
+  // what is shown and hidden.
   const popShown = () => page.evaluate(() => {
-    const p = document.querySelector('.reply-quote-pop');
-    return !!p && !p.hidden;
+    const p = document.querySelector('.reply-quote-bar');
+    return !!p && !p.hidden && !!document.querySelector('.reply-quote-bar .reply-quote-pop');
   });
   // Select a node's words the way a drag does, and let go of the mouse.
   const selectIn = async (selector, index) => {

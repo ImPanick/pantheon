@@ -8419,7 +8419,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     }
   }
 
-  export async function forkFrom(aiMsgElement) {
+  // `B2263`. `quote` ({role, text}) is a highlight forked from: the fork opens
+  // with it in the reply-to tray, ready to reply to (`replyQuotes.js`).
+  export async function forkFrom(aiMsgElement, { quote = null } = {}) {
     const box = document.getElementById('chat-history');
     const allMsgs = Array.from(box.querySelectorAll('.msg'));
     if (allMsgs.indexOf(aiMsgElement) < 0) return;
@@ -8457,6 +8459,12 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
 
       await sessionModule.loadSessions();
       await sessionModule.selectSession(data.id);
+      // After the switch: a chat change empties the tray, and this tray
+      // belongs to the fork.
+      if (quote && replyQuotes.add(quote.role, quote.text)) {
+        const input = document.getElementById('message');
+        if (input && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) input.focus();
+      }
       // `B1530`: the chat's name without its prefix — "Forked" already says
       // it, and the prefix used to be a glyph whose look depended on the font.
       if (uiModule) uiModule.showToast(`Forked → ${sessionModule.forkTitle(data.name).title}`);

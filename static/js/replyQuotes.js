@@ -28,6 +28,13 @@
  *
  *     Why one rule per grammar line?
  *
+ * `B2263`. A Fork pill sits beside Reply. It forks the chat through the
+ * exchange the highlight sits in (the reply that holds it, or the reply that
+ * answered the person's own message that holds it) and opens the fork with
+ * the words already in its tray, so the next message there replies to them.
+ * The fork itself is the one a reply's own Fork makes (`chat.js` `forkFrom`,
+ * `B1986`); this module only says which reply it goes through.
+ *
  * This module touches no other module's state; `chat.js` asks it for the
  * passages (`list`) and empties the tray once the message is on its way
  * (`clear`).
@@ -136,8 +143,10 @@ export function renderQuoteCards(quotes, doc = document) {
 
 let _quotes = [];
 let _tray = null;
-let _pop = null;
-let _pending = null;   // the passage the button would add
+let _bar = null;      // holds the two pills, placed by the selection
+let _pop = null;      // Reply
+let _forkBtn = null;  // Fork (`B2263`)
+let _pending = null;  // the passage the pills would act on
 let _timer = 0;
 
 /** The passages waiting in the tray, oldest first (copies). */
@@ -237,28 +246,50 @@ export function selectionTarget(sel) {
   if (!role) return null;
   const text = cleanQuote(sel.toString());
   if (!text) return null;
-  return { role, text, rect: range.getBoundingClientRect() };
+  return { role, text, msg, rect: range.getBoundingClientRect() };
+}
+
+/** `B2263`. The reply a highlight-fork goes through: the last reply bubble
+ *  before the person's next message, starting at the message that holds the
+ *  highlight. So a highlight in a reply forks through that whole reply (an
+ *  agent reply drawn as several bubbles included), and a highlight in the
+ *  person's own message forks through the reply that answered it. Null when
+ *  there is no such reply yet, or it is still being written. */
+export function forkTarget(msg) {
+  if (!msg || !msg.classList) return null;
+  let last = msg.classList.contains('msg-ai') ? msg : null;
+  for (let el = msg.nextElementSibling; el; el = el.nextElementSibling) {
+    if (!el.classList) continue;
+    if (el.classList.contains('msg-user')) break;
+    if (el.classList.contains('msg-ai')) {
+      if (el.classList.contains('streaming')) return null;
+      last = el;
+    }
+  }
+  return last;
 }
 
 function _hidePop() {
   _pending = null;
-  if (_pop) _pop.hidden = true;
+  if (_bar) _bar.hidden = true;
 }
 
 function _placePop(target) {
-  if (!_pop) return;
-  _pending = { role: target.role, text: target.text };
-  _pop.hidden = false;
+  if (!_bar) return;
+  const through = forkTarget(target.msg);
+  _pending = { role: target.role, text: target.text, through };
+  if (_forkBtn) _forkBtn.hidden = !through;
+  _bar.hidden = false;
   const r = target.rect;
   const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-  const w = _pop.offsetWidth || 84;
-  const h = _pop.offsetHeight || 32;
+  const w = _bar.offsetWidth || 84;
+  const h = _bar.offsetHeight || 32;
   const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
   let top = touch ? r.bottom + 10 : r.top - h - 8;
   if (top < 8) top = r.bottom + 8;
   if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 8);
-  _pop.style.left = `${Math.round(left)}px`;
-  _pop.style.top = `${Math.round(top)}px`;
+  _bar.style.left = `${Math.round(left)}px`;
+  _bar.style.top = `${Math.round(top)}px`;
 }
 
 function _check() {
@@ -284,32 +315,57 @@ function _take() {
   if (input && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) input.focus();
 }
 
+/** `B2263`. Fork through the highlight's exchange; the fork opens with the
+ *  words in its tray (`chat.js` adds them once the fork is the open chat). */
+function _fork() {
+  if (!_pending || !_pending.through) return;
+  const { role, text, through } = _pending;
+  _hidePop();
+  try { document.getSelection()?.removeAllRanges(); } catch (_) {}
+  const fork = window.chatModule && window.chatModule.forkFrom;
+  if (fork) fork(through, { quote: { role, text } });
+}
+
+function _pill(doc, cls, title, label, icon, text, onPress) {
+  const b = doc.createElement('button');
+  b.type = 'button';
+  b.className = cls;
+  b.title = title;
+  b.setAttribute('aria-label', label);
+  b.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    + 'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + icon + '</svg><span>' + text + '</span>';
+  // Pressing must not clear the selection before the click reads it.
+  b.addEventListener('mousedown', (ev) => ev.preventDefault());
+  b.addEventListener('pointerdown', (ev) => { if (ev.pointerType === 'mouse') ev.preventDefault(); });
+  b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); onPress(); });
+  return b;
+}
+
 /** Wire the tray and the button once; safe to call again. */
 export function initReplyQuotes(doc = document) {
   if (initReplyQuotes._done) return;
   initReplyQuotes._done = true;
   _tray = doc.getElementById('reply-quotes');
-  _pop = doc.createElement('button');
-  _pop.type = 'button';
-  _pop.className = 'reply-quote-pop';
-  _pop.hidden = true;
-  _pop.title = 'Reply to this part';
-  _pop.setAttribute('aria-label', 'Reply to the highlighted words');
-  _pop.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-    + 'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-    + '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Reply</span>';
-  // Pressing must not clear the selection before the click reads it.
-  _pop.addEventListener('mousedown', (ev) => ev.preventDefault());
-  _pop.addEventListener('pointerdown', (ev) => { if (ev.pointerType === 'mouse') ev.preventDefault(); });
-  _pop.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); _take(); });
-  doc.body.appendChild(_pop);
+  _bar = doc.createElement('div');
+  _bar.className = 'reply-quote-bar';
+  _bar.hidden = true;
+  _pop = _pill(doc, 'reply-quote-pop', 'Reply to this part', 'Reply to the highlighted words',
+    '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>', 'Reply', _take);
+  _forkBtn = _pill(doc, 'reply-quote-pop reply-quote-fork', 'Fork the chat here and reply to this part',
+    'Fork the chat here and reply to the highlighted words',
+    '<circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/>'
+    + '<path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7"/><path d="M12 12v5"/>', 'Fork', _fork);
+  _bar.appendChild(_pop);
+  _bar.appendChild(_forkBtn);
+  doc.body.appendChild(_bar);
 
   doc.addEventListener('selectionchange', () => _schedule());
   doc.addEventListener('pointerup', () => _schedule(30));
-  doc.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && _pop && !_pop.hidden) _hidePop(); });
+  doc.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && _bar && !_bar.hidden) _hidePop(); });
   const history = doc.getElementById('chat-history');
-  if (history) history.addEventListener('scroll', () => { if (_pop && !_pop.hidden) _schedule(60); }, { passive: true });
-  window.addEventListener('resize', () => { if (_pop && !_pop.hidden) _schedule(60); });
+  if (history) history.addEventListener('scroll', () => { if (_bar && !_bar.hidden) _schedule(60); }, { passive: true });
+  window.addEventListener('resize', () => { if (_bar && !_bar.hidden) _schedule(60); });
   // A tray belongs to the chat it was filled in.
   // (`chat.js` reads the tray before a send's first await, so a first message
   // that makes its chat does not lose its quotes to this.)
@@ -321,6 +377,6 @@ export function initReplyQuotes(doc = document) {
 const replyQuotes = {
   MAX_QUOTES, MAX_QUOTE_CHARS, whoLabel, cleanQuote, formatQuotes, withQuotes, splitQuotes,
   queueLabel, renderQuoteCards, list, count, clear, add, restore, remove, selectionTarget,
-  initReplyQuotes,
+  forkTarget, initReplyQuotes,
 };
 export default replyQuotes;

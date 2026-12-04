@@ -402,6 +402,10 @@ Re-measured 2026-12-03, after the reply-to-a-highlight wave (`B2260`–`B2262`) 
 
 **Direction as of 2026-12-03, after the reply-to-a-highlight wave: the open count is rising.**
 
+Re-measured 2026-12-04, after the highlight-to-fork wave (`B2263`): **48 filed, 26 closed**, open **211 → 233**, rising by the one row this wave filed and built, claimed until the owner has tested it. Nothing was reopened. The window moved on by one wave. The ship-line composition is 0 of the last 40 `B` rows (`B2176`–`B2362`).
+
+**Direction as of 2026-12-04, after the highlight-to-fork wave: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus

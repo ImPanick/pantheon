@@ -3691,13 +3691,18 @@ html.cockpit .apo-earlier-when { color: var(--ck-text-2, var(--fg)); white-space
    passages wait in the box as chips — the passage's own one line, who wrote
    it, and its × — and the sent message carries them as quote cards above the
    person's words. Quiet glass and the accent's thin edge; no new colour. */
-html.cockpit .reply-quote-pop {
+/* `B2263`: the bar holds Reply and Fork side by side and is what is placed. */
+html.cockpit .reply-quote-bar {
   position: fixed; z-index: var(--ck-z-float); display: inline-flex; align-items: center; gap: 6px;
+  animation: ck-quote-in var(--ck-t) var(--ck-ease);
+}
+html.cockpit .reply-quote-bar[hidden] { display: none; }
+html.cockpit .reply-quote-pop {
+  display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 12px 6px 10px; border-radius: 999px; border: 1px solid var(--ck-edge);
   background: var(--ck-glass-solid); color: var(--ck-text); font: 600 12.5px/1 var(--ck-font-ui);
   -webkit-backdrop-filter: blur(var(--ck-blur)) saturate(1.4); backdrop-filter: blur(var(--ck-blur)) saturate(1.4);
   box-shadow: inset 0 1px 0 var(--ck-edge-hi), var(--ck-lift-1); cursor: pointer;
-  animation: ck-quote-in var(--ck-t) var(--ck-ease);
 }
 html.cockpit .reply-quote-pop[hidden] { display: none; }
 html.cockpit .reply-quote-pop svg { color: var(--ck-accent); }
@@ -3735,5 +3740,5 @@ html.cockpit .msg-user .reply-quote.open .reply-quote-text { display: block; -we
   html.cockpit .reply-quote-remove { width: 32px; height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  html.cockpit .reply-quote-pop { animation: none; }
+  html.cockpit .reply-quote-bar { animation: none; }
 }
