@@ -426,3 +426,24 @@ def test_compartment_panel_is_wired():
     assert "_compartments(data.compartments" in js
     app = open(os.path.join(here, "..", "app.py"), encoding="utf-8").read()
     assert "label_stores.nightly" in app and "label_stores.sweep_strays" in app
+
+
+def test_a_compartment_name_never_leaves_its_folder(world, stores, tmp_path, monkeypatch):
+    """`B2427`. Backup and restore check take only a label set's own name, and
+    a compartment that does not open is named to the admin by kind, never by
+    the exception's text (it can hold a database URL with its password)."""
+    import pytest
+    for bad in ("../confidential", "confidential/../../x", "Confidential", ""):
+        with pytest.raises(stores.CompartmentError):
+            stores.backup(bad, world.engine, dest_root=str(tmp_path / "bk"))
+        with pytest.raises(stores.CompartmentError):
+            stores.restore_check(bad, world.engine)
+    assert not (tmp_path / "bk").exists()
+    _airgap_chat(world, "c1")
+
+    def broken(*_a, **_k):
+        raise RuntimeError("postgresql://pantheon:s3cret@db/labels")
+    monkeypatch.setattr(stores, "engine_for", broken)
+    item = next(c for c in stores.health(world.engine) if c["id"] == "confidential")
+    assert item["opens"] is False and "s3cret" not in item["problem"]
+    assert "RuntimeError" in item["problem"]
