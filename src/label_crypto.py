@@ -166,6 +166,7 @@ def _read_strict_material(kek_ref: Optional[str]) -> Tuple[Optional[bytes], str]
         if path.resolve() == data_dir or data_dir in path.resolve().parents:
             return None, "the key file sits inside the data folder; keep it on another volume"
     except Exception:
+        # A path that won't resolve (an unmounted volume) is reported by the read below.
         pass
     try:
         raw = path.read_bytes().strip()

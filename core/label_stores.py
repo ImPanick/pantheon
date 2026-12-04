@@ -158,6 +158,7 @@ def _new_engine(location: str, label_set: str) -> Engine:
         try:
             os.chmod(Path(path).parent, 0o700)
         except OSError:
+            # Windows and some mounts ignore POSIX modes; the folder still works.
             pass
         eng = create_engine(location, connect_args={"check_same_thread": False})
         with eng.begin() as conn:
@@ -165,6 +166,7 @@ def _new_engine(location: str, label_set: str) -> Engine:
         try:
             os.chmod(path, 0o600)
         except OSError:
+            # Same as the folder above: tightening is best effort, not a gate.
             pass
         return eng
     schema = schema_for(label_set)
@@ -710,6 +712,7 @@ def backup(label_set: str, main_bind, *, dest_root: Optional[str] = None,
         os.chmod(root, 0o700)
         os.chmod(folder, 0o700)
     except OSError:
+        # Best effort on filesystems without POSIX modes; the backup still runs.
         pass
     db_copy = os.path.join(folder, "compartment.db")
     eng.dispose()
@@ -766,6 +769,7 @@ def backup(label_set: str, main_bind, *, dest_root: Optional[str] = None,
         try:
             os.chmod(os.path.join(folder, name), 0o600)
         except OSError:
+            # Best effort, as for the folder; the file is written either way.
             pass
     from core.database import LabelCompartment, utcnow_naive
     with OrmSession(bind=main_bind) as db:
