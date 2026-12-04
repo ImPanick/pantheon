@@ -319,14 +319,39 @@ def target_for(db, label_set: Optional[str]) -> Optional[str]:
     return label_set if policy_for_set(db, label_set).isolation == "airgap" else None
 
 
+_UNKNOWN = object()
+
+
+def _loaded_compartment(db, session_id: str):
+    """The chat's ``compartment`` from *db*'s identity map when its row is
+    already loaded there, with no statement; ``_UNKNOWN`` otherwise."""
+    if not isinstance(db, OrmSession):
+        return _UNKNOWN
+    from sqlalchemy.orm.util import identity_key
+    from core.database import Session as DbSession
+    obj = db.identity_map.get(identity_key(DbSession, session_id))
+    if obj is None:
+        return _UNKNOWN
+    state = inspect(obj).dict
+    if "compartment" not in state:
+        return _UNKNOWN
+    value = state["compartment"]
+    return value if isinstance(value, str) and value else None
+
+
 def compartment_of(db, session_id: str) -> Optional[str]:
-    """Where *session_id*'s rows are now: a label set, or None for main."""
+    """Where *session_id*'s rows are now: a label set, or None for main. Read
+    from the chat's row when *db* has already loaded it."""
+    known_value = _loaded_compartment(db, session_id)
+    if known_value is not _UNKNOWN:
+        return known_value
     try:
         row = db.execute(text("SELECT compartment FROM sessions WHERE id = :sid"),
                          {"sid": session_id}).first()
     except Exception:  # noqa: BLE001 — an older main schema has no compartments
         return None
-    return (row[0] or None) if row else None
+    value = row[0] if row else None
+    return value if isinstance(value, str) and value else None
 
 
 class RoutedSession(OrmSession):
@@ -334,11 +359,28 @@ class RoutedSession(OrmSession):
     read and written in the compartment, everything else in the main
     database. Commit commits both."""
 
-    def __init__(self, *, main_bind, compartment_bind, compartment: str, **kw):
+    def __init__(self, *, main_bind, compartment_bind=None, compartment: Optional[str] = None,
+                 session_id: Optional[str] = None, **kw):
         super().__init__(bind=main_bind, **kw)
         self.compartment_bind = compartment_bind
         self.compartment = compartment
         self.main_bind = main_bind
+        # Given only the chat's id, where its rows are is worked out the first
+        # time a message table is touched: from the chat's row when this
+        # session has loaded it (no statement), else with one read.
+        self._chat_id = session_id
+        self._resolved = compartment_bind is not None or session_id is None
+
+    def _routed_bind(self):
+        if not self._resolved:
+            key = _loaded_compartment(self, self._chat_id)
+            if key is _UNKNOWN:
+                conn = self.connection(bind_arguments={"bind": self.main_bind})
+                key = compartment_of(conn, self._chat_id)
+            self.compartment = key
+            self.compartment_bind = engine_for(key, self.main_bind) if key else None
+            self._resolved = True
+        return self.compartment_bind
 
     def get_bind(self, mapper=None, clause=None, bind=None, **kw):  # noqa: D401
         if bind is not None:
@@ -358,27 +400,36 @@ class RoutedSession(OrmSession):
             except Exception:  # noqa: BLE001 — anything else is the main database's
                 table = None
         if table in ROUTED_TABLES:
-            return self.compartment_bind
+            routed = self._routed_bind()
+            if routed is not None:
+                return routed
         return super().get_bind(mapper=mapper, clause=clause, **kw)
 
 
-def session_db(session_id: Optional[str], factory=None):
+def session_db(session_id: Optional[str], factory=None, *, row=None):
     """An ORM session for reading or writing *session_id*: the plain main
     session, or a `RoutedSession` when the chat is in a compartment. The
-    caller closes it like any other."""
+    caller closes it like any other. *row*, the chat's row as the caller
+    already read it, settles where its rows are with no statement."""
     if factory is None:
         from core.database import SessionLocal as factory
     db = factory()
-    if not session_id:
-        return db
-    key = compartment_of(db, session_id)
-    if not key:
+    if not session_id or not isinstance(db, OrmSession):
         return db
     main_bind = db.get_bind()
     db.close()
-    eng = engine_for(key, main_bind)
-    return RoutedSession(main_bind=main_bind, compartment_bind=eng, compartment=key,
-                         autoflush=False)
+    # Where the chat's rows are is settled when a message table is first
+    # touched, so a read that loads the chat's row first costs no extra
+    # statement (`P23-07`: a warm read is two).
+    routed = RoutedSession(main_bind=main_bind, session_id=session_id, autoflush=False)
+    if row is not None and getattr(row, "id", None) == session_id:
+        state = inspect(row).dict
+        if "compartment" in state:
+            key = state["compartment"] if isinstance(state["compartment"], str) else None
+            routed.compartment = key or None
+            routed.compartment_bind = engine_for(key, main_bind) if key else None
+            routed._resolved = True
+    return routed
 
 
 @contextmanager

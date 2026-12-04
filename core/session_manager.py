@@ -523,7 +523,7 @@ class SessionManager:
         session = self.sessions.get(session_id)
         if session is None:
             return False
-        db = _session_db(session_id, SessionLocal)
+        db = _session_db(session_id, SessionLocal, row=row)
         try:
             if row is not None and getattr(row, "id", None) == session_id:
                 db_session = row
