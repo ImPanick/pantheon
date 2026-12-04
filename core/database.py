@@ -688,6 +688,54 @@ class ChatMessage(Base):
         Index('ix_messages_session_time', 'session_id', 'timestamp'),  # Composite for efficient message retrieval
     )
 
+class ChatTag(Base):
+    """A tag on one chat (`B2405`).
+
+    Tags group a person's chats in the sidebar and, from the next phase on,
+    scope what memory recall reads. A tag belongs to one chat and its owner;
+    the same word on two chats is two rows with one ``slug``. ``source`` says
+    who added it: ``user`` or ``model``. A tag the person set is ``pinned``,
+    and the model's tag pass never touches a pinned tag. Deleting the chat
+    deletes its tags (the foreign key cascades, and ``delete_session`` removes
+    them itself as well).
+    """
+    __tablename__ = "chat_tags"
+
+    id = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    session_id = Column(String, ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner = Column(String, nullable=True, index=True)
+    slug = Column(String, nullable=False)
+    display = Column(String, nullable=False)
+    source = Column(String, nullable=False, default="user")
+    pinned = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=utcnow_naive)
+
+    __table_args__ = (
+        UniqueConstraint("session_id", "slug", name="uq_chat_tags_session_slug"),
+        Index("ix_chat_tags_owner_slug", "owner", "slug"),
+    )
+
+
+class ChatTagEvent(Base):
+    """One change to a chat's tags: the chat's tag history (`B2405`).
+
+    ``session_id`` is a plain column rather than a foreign key, so a dropped
+    tag's history stays. The rows go when the chat is deleted.
+    ``actor`` is ``user`` or ``model:<model id>``.
+    """
+    __tablename__ = "chat_tag_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    session_id = Column(String, nullable=False, index=True)
+    owner = Column(String, nullable=True, index=True)
+    action = Column(String, nullable=False)          # add | rename | drop | pin | unpin
+    old_slug = Column(String, nullable=True)
+    new_slug = Column(String, nullable=True)
+    actor = Column(String, nullable=False, default="user")
+    reason = Column(Text, nullable=True)
+    ts = Column(DateTime, default=utcnow_naive, index=True)
+
+
 class Document(TimestampMixin, Base):
     """Living document that the AI can create and edit in-place."""
     __tablename__ = "documents"

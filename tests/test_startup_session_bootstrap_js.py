@@ -94,6 +94,10 @@ _IMPORT_REWRITES = {
     "import { getDefaultChat } from './appConfig.js';   // `B1228`": (
         "import { getDefaultChat } from './appConfig.mjs';   // `B1228`"
     ),
+    # `B2405`: a chat's tags — chips on each row, the filter bar, By tag.
+    "import { addTag, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`": (
+        "import { addTag, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.mjs';   // `B2405`"
+    ),
 }
 
 # Modules with no dependencies of their own, copied into the sandbox whole
@@ -122,6 +126,8 @@ _VERBATIM = {
     "pickerKeys.mjs": _REPO / "static" / "js" / "pickerKeys.js",
     # `B1228`. No imports of its own; the real shared reads.
     "appConfig.mjs": _REPO / "static" / "js" / "appConfig.js",
+    # `B2405`. No imports of its own; the real tag helpers.
+    "chatTags.mjs": _REPO / "static" / "js" / "chatTags.js",
 }
 
 
