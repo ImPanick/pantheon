@@ -2529,6 +2529,22 @@ class CodeChildSession(Base):
     created_at  = Column(DateTime, nullable=False, default=utcnow_naive)
 
 
+class CodeGoalBinding(Base):
+    """One of a person's Apollo goals bound to a project in their workstation
+    (`code-ide` P11, `B2331`): the goal's leads and every teammate under them
+    work in that project, so each write they make lands in the Code window's
+    checkpoints, its review pane and its undo, as the Code chat's own do. One
+    project per goal; binding again moves it. A new table, so `create_all` is
+    its whole migration."""
+    __tablename__ = "code_goal_bindings"
+
+    goal_id    = Column(String, primary_key=True)
+    owner      = Column(String, nullable=False, index=True)
+    #: The project, as the workstation names it.
+    workspace  = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
 class ApolloMessage(Base):
     """One typed message on a goal's log (phase 5): `ask`, `delegate`,
     `review`, `report` or `escalate`, from one agent (or the person) to

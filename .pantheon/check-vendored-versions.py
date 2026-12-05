@@ -523,7 +523,7 @@ VENDORED = [
         "v6.44.2",
         build="cd scripts/codemirror && npm ci && npm run build",
         files={"static/lib/codemirror/codemirror.min.js":
-               "65dc10ed78bd0fbfb0cf872a298072096fec3236f09737f900396682d24b178d"},
+               "d7c88301c690a14bf3ddcb2bcb71e6fa5f4f9905047ecddc6c4cf1bdca855a91"},
         note="`code-ide` P2 (B2321), the Code surface's editor. Built, not "
              "upstream's bytes: CodeMirror 6 ships ES modules that import "
              "each other by package name, so esbuild bundles "
@@ -539,7 +539,10 @@ VENDORED = [
              "`Marked` class and synchronous `parse` lsp-client calls are "
              "unchanged. The same bytes on every `npm ci && npm run build` "
              "(measured twice). No legal comment survives minification, so "
-             "the record is the only witness of what is inside.",
+             "the record is the only witness of what is inside. `code-ide` "
+             "P13 (B2333) added @codemirror/collab 6.1.1 (latest on "
+             "2026-12-05), CodeMirror's own protocol for editing one "
+             "document together.",
     ),
     Vendored(
         "xterm.js", "@xterm/xterm", "6.0.0", "2026-12-02",

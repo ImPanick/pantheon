@@ -1212,7 +1212,7 @@ def _where(result: Dict, account: str) -> Dict:
 
 
 async def _checkpoint_around(st: "_Station", tool: str, session_id: Optional[str],
-                             when: str) -> bool:
+                             when: str, agent: Optional[str] = None) -> bool:
     """`code-ide` P4 (`B2323`). Record the workspace's files before and after a
     tool that can change them (`code_checkpoints.WRITE_TOOLS`), so the Code
     window can show what the agent changed and put it back. Only with a
@@ -1225,7 +1225,7 @@ async def _checkpoint_around(st: "_Station", tool: str, session_id: Optional[str
         return False
     try:
         await C.checkpoint(st.client, st.account, await st.home(), st.workspace, when=when,
-                           session=session_id or "", tool=tool)
+                           session=session_id or "", tool=tool, agent=agent or "")
     except (C.CheckpointError, WorkstationError) as e:
         logger.warning("checkpoint %s %s skipped: %s", when, tool,
                        getattr(e, "message", type(e).__name__))
@@ -1275,12 +1275,30 @@ async def _background(st: "_Station", command: str, session_id: str,
     }
 
 
+async def _live_turn(account: str, owner: Optional[str], agent: Optional[str]):
+    """The live documents' hold around one tool (`src/code_live.py`)."""
+    from src import code_live
+    name = "Code chat"
+    if code_live.docs_of(account):
+        try:
+            from src.code_children import name_of
+            name = name_of(owner, agent)
+        except Exception:  # noqa: BLE001 — an agent that can't be named is shown by its id
+            name = str(agent or "Code chat")
+    return await code_live.agent_turn(account, agent, name).__aenter__()
+
+
 async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
                              session_id: Optional[str] = None,
                              progress_cb: Optional[Callable[[Dict], Awaitable[None]]] = None,
                              workspace: Optional[str] = None,
+                             agent: Optional[str] = None,
                              ) -> Tuple[str, Dict]:
     """Run one of `WORKSTATION_TOOLS` in the person's workstation: `(desc, result)`.
+
+    `agent` is the agent whose tool this is (`ToolPolicy.agent_id`), written
+    on its checkpoints so the Code window can say who changed a file
+    (`code-ide` P11, `B2331`); None for the chat's own agent.
 
     `workspace` is the folder picked in the composer — a folder in the
     person's workstation home (`B968`); `session_id` is the chat, whose shell
@@ -1325,7 +1343,7 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
     st.jailed = (daemon or {}).get("sudo") is not True
     st.network = network_held(daemon)   # `B977`
     st.refused_before, st.refused_by = refusals_from(daemon)   # `B1021`
-    marked = await _checkpoint_around(st, tool, session_id, "before")   # `B2323`
+    marked = await _checkpoint_around(st, tool, session_id, "before", agent)   # `B2323`
     if bg_cmd is not None:
         # What it changes lands after this turn; the next write's checkpoint
         # records it, and the one just made is where it started from.
@@ -1335,36 +1353,43 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
             result = e.as_result()
         short = bg_cmd.strip().split("\n")[0][:80]
         return f"bash (background): {short}", _where(result, account)
+    # `code-ide` P13 (`B2333`): files open live in the Code window are written
+    # out and held while the tool runs, and what it wrote is merged into them
+    # after, so a person typing in the same file keeps every keystroke.
+    turn = await _live_turn(st.account, owner, agent)
     try:
-        result = await _HANDLERS[tool](content, st)
-    except WorkstationError as e:
-        result = e.as_result()
-    except Exception as e:  # noqa: BLE001 — the same catch `_direct_fallback` gives the host tools
-        logger.warning("workstation %s failed: %s", tool, type(e).__name__)
-        result = {"error": f"{tool}: {e}", "exit_code": 1}
-    if st.workspace and st.written and not result.get("error"):
-        for path in st.written:   # `B2326`: the map leans towards them, and is built afresh
-            code_repomap.note(st.chat, path, wrote=True)
-        # `B2324`: the project's own formatter, before the checkpoint records
-        # the file, so what the review pane shows is what is on disk.
-        from src import code_format
-        said_format = code_format.note(await code_format.format_written(
-            st.client, st.account, st.workspace, st.written))
-        if said_format:
-            sp.add_note(result, said_format)
-        # `B2325`: what the project's language servers say about the files
-        # now — the same server, and so the same errors, the editor shows.
-        # A broken type comes back with the edit that broke it.
-        from src import code_lsp
         try:
-            said_lsp = await code_lsp.after_write(st.client, st.account, st.workspace, st.written)
-        except Exception as e:  # noqa: BLE001 — diagnostics never undo a write
-            logger.info("language server after %s: %s", tool, type(e).__name__)
-            said_lsp = ""
-        if said_lsp:
-            sp.add_note(result, said_lsp)
+            result = await _HANDLERS[tool](content, st)
+        except WorkstationError as e:
+            result = e.as_result()
+        except Exception as e:  # noqa: BLE001 — the same catch `_direct_fallback` gives the host tools
+            logger.warning("workstation %s failed: %s", tool, type(e).__name__)
+            result = {"error": f"{tool}: {e}", "exit_code": 1}
+        if st.workspace and st.written and not result.get("error"):
+            for path in st.written:   # `B2326`: the map leans towards them, and is built afresh
+                code_repomap.note(st.chat, path, wrote=True)
+            # `B2324`: the project's own formatter, before the checkpoint records
+            # the file, so what the review pane shows is what is on disk.
+            from src import code_format
+            said_format = code_format.note(await code_format.format_written(
+                st.client, st.account, st.workspace, st.written))
+            if said_format:
+                sp.add_note(result, said_format)
+            # `B2325`: what the project's language servers say about the files
+            # now — the same server, and so the same errors, the editor shows.
+            # A broken type comes back with the edit that broke it.
+            from src import code_lsp
+            try:
+                said_lsp = await code_lsp.after_write(st.client, st.account, st.workspace, st.written)
+            except Exception as e:  # noqa: BLE001 — diagnostics never undo a write
+                logger.info("language server after %s: %s", tool, type(e).__name__)
+                said_lsp = ""
+            if said_lsp:
+                sp.add_note(result, said_lsp)
+    finally:
+        await turn.finish(st.written)
     if marked:
-        await _checkpoint_around(st, tool, session_id, "after")
+        await _checkpoint_around(st, tool, session_id, "after", agent)
     if tool == "edit_file":
         desc = result.get("output") or result.get("error") or "edit_file"
     if said:

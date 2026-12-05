@@ -1996,8 +1996,8 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         '"prompt": "List every place a route checks who is signed in, with file and line."}\n'
         "```\n"
         "A child session for one part of the work, in the background, in this project: agent "
-        "explore (reads and searches, changes nothing) or general (edits and runs, each asked "
-        "about); description, prompt (the whole brief). Its report comes to you once, at your "
+        "explore (reads and searches, changes nothing), general (edits and runs, each asked "
+        "about) or a saved agent's id; description, prompt (the whole brief). Its report comes to you once, at your "
         "next turn after it finishes. wait (seconds) waits for the reports inside this turn; "
         "list says where each stands."
     ),

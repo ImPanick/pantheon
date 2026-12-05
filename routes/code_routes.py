@@ -123,6 +123,41 @@ Trying the app (`code-ide` P10, `B2330`, `src/code_try.py`):
   POST /api/code/try/android   install the newest built app on the person's
                                Android VM and open it.
 
+Every agent in the Code window (`code-ide` P11, `B2331`, `src/code_presence.py`):
+
+  GET  /api/code/agents        also the person's saved agents and the leads of
+                               their open Apollo goals, for the chat's picker.
+  GET  /api/code/presence      who is working in the project and what each is
+                               doing, and which files an agent just wrote.
+  GET  /api/code/goals         goals bound to the project, and open ones that
+                               could be.
+  POST /api/code/goals/bind    bind one of the person's goals to the project:
+                               its leads and teammates work there, each write
+                               a checkpoint the window reviews and undoes.
+  POST /api/code/goals/unbind  let it go.
+
+Code as its own page (`code-ide` P12, `B2332`, `static/js/codePage.js`):
+
+  GET  /api/code/tree          (above) leaves out dotfiles and what `.gitignore`
+                               hides unless `?all=1`, which marks each `hidden`.
+  GET  /api/code/projects      the switcher's list: the folders in the person's
+                               own projects folders in their workstation.
+
+Live editing together (`code-ide` P13, `B2333`, `src/code_live.py`): one
+shared document per open file, held here, edited by every editor of the file
+and by agents, speaking `@codemirror/collab`'s protocol. Each takes
+`{project, path, client}`; `client` is the editor's own id.
+
+  POST /api/code/live/join     open the file's live document: its text, version
+                               and who else is in it (made from disk the first
+                               time). Only the caller's own workstation account.
+  POST /api/code/live/push     this editor's changes, built on `version`;
+                               `ok: false` when it is behind (pull, rebase, push).
+  POST /api/code/live/pull     the changes after `version`, waiting up to
+                               `wait_ms`, and the other editors' cursors.
+  POST /api/code/live/save     write the document to disk now.
+  POST /api/code/live/leave    this editor closed the file.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -144,6 +179,7 @@ from typing import Any, Dict, Optional, Tuple
 from fastapi import APIRouter, HTTPException, Request
 
 from src.auth_helpers import require_user
+from src import code_live as LV
 from src.workstation_client import WorkstationError
 from workstation import protocol as P
 
@@ -378,28 +414,96 @@ def _label(value: Any) -> str:
     return value
 
 
+
+#: The most projects the switcher lists from one folder.
+PROJECTS_MAX = 200
+
+
+async def workstation_projects(client, account: str, roots) -> list:
+    """`code-ide` P12 (`B2332`). The folders directly in each of `roots`, in
+    the account's own workstation, as the switcher lists them: `{name, path,
+    root}`, sorted by name, dotfolders left out; a root that is not there is
+    skipped."""
+    out, seen = [], set()
+    for root in roots:
+        try:
+            listing = await client.list(account, root)
+        except WorkstationError:
+            continue
+        base = str(listing.get("path") or root)
+        dirs = sorted((str(e.get("path") or "") for e in listing.get("entries") or ()
+                       if e.get("type") == "dir"), key=str.lower)
+        for name in dirs[:PROJECTS_MAX]:
+            if not name or "/" in name or name.startswith("."):
+                continue
+            path = posixpath.join(base, name)
+            if path not in seen:
+                seen.add(path)
+                out.append({"name": name, "path": path, "root": base})
+    return out
+
 def setup_code_routes() -> APIRouter:
     router = APIRouter(prefix="/api/code", tags=["code"])
 
     @router.get("/tree")
-    async def code_tree(request: Request, project: str = "", path: str = ""):
+    async def code_tree(request: Request, project: str = "", path: str = "", all: bool = False):
+        """One folder of the project. `code-ide` P12 (`B2332`): a dotfile and
+        what `.gitignore` hides are left out unless `all` asks for everything,
+        when each comes back marked `hidden` so the tree can draw it dimmed;
+        `hidden_count` says how many were left out either way."""
         place = await _place(request, project)
         full = place.path(_rel(path))
         try:
             listing = await place.client.list(place.account, full)
         except WorkstationError as e:
             raise _http(e)
+        names = [str(e.get("path") or "") for e in listing.get("entries") or ()]
+        from src import code_git as GV
+        try:
+            ignored = await GV.ignored_here(place.client, place.account, full) \
+                if any(n and "/" not in n and not n.startswith(".") for n in names) else set()
+        except WorkstationError:
+            ignored = set()   # git could not answer: the tree hides only dotfiles
         entries = []
+        hidden = 0
         for e in listing.get("entries") or ():
             name = str(e.get("path") or "")
             if not name or "/" in name:
                 continue
             kind = e.get("type") if e.get("type") in P.ENTRY_TYPES else "other"
-            entries.append({"name": name, "type": kind, "size": e.get("size"),
-                            "mtime": e.get("mtime")})
+            out = {"name": name, "type": kind, "size": e.get("size"), "mtime": e.get("mtime")}
+            if name.startswith(".") or name in ignored:
+                hidden += 1
+                if not all:
+                    continue
+                out["hidden"] = True
+                out["ignored"] = name in ignored
+            entries.append(out)
         entries.sort(key=lambda e: (e["type"] != "dir", e["name"].lower()))
         return {"project": place.root, "path": place.rel(str(listing.get("path") or full)),
-                "entries": entries, "truncated": bool(listing.get("truncated"))}
+                "entries": entries, "truncated": bool(listing.get("truncated")),
+                "hidden_count": hidden, "all": bool(all)}
+
+    @router.get("/projects")
+    async def code_projects(request: Request):
+        """`code-ide` P12 (`B2332`): the switcher's list. The folders in the
+        caller's own projects folders in their own workstation (their mounted
+        projects folder, and `~/projects`), each `{name, path}`; never another
+        person's, since the workstation and the account are the caller's."""
+        from src.agent_tools.workstation_tools import _home_path, projects_folder
+        from src.workstation_access import sync_config, workstation_for
+        owner = require_user(request)
+        auth = getattr(getattr(request.app, "state", None), "auth_manager", None)
+        try:
+            client, account = workstation_for(owner, auth_manager=auth)
+            await sync_config(client)
+            home = await _home_path(client, account)
+            daemon = await client.health()
+        except WorkstationError as e:
+            raise _http(e)
+        there, mounted = projects_folder(daemon, account)
+        roots = ([there] if there and mounted else []) + [posixpath.join(home, "projects")]
+        return {"home": home, "projects": await workstation_projects(client, account, roots)}
 
     @router.get("/file")
     async def code_file(request: Request, project: str = "", path: str = ""):
@@ -637,8 +741,11 @@ def setup_code_routes() -> APIRouter:
                                limit: int = 100):
         from src import code_checkpoints as C
         place = await _place(request, project)
+        from src import code_presence as CP
         rows = await _checkpoint_call(place, C.list_checkpoints, session=session or None,
                                       limit=max(1, min(int(limit), C.LIST_MAX)))
+        # `code-ide` P11 (`B2331`): each checkpoint names the agent whose tool made it.
+        rows = await asyncio.to_thread(CP.named_rows, require_user(request), rows)
         return {"project": place.root, "checkpoints": rows}
 
     @router.post("/checkpoints")
@@ -667,9 +774,14 @@ def setup_code_routes() -> APIRouter:
     async def code_checkpoint_diff(request: Request):
         from src import code_checkpoints as C
         body = await _json(request)
+        from src import code_presence as CP
         place = await _place(request, body.get("project"))
-        return await _checkpoint_call(place, C.diff, body.get("base"), body.get("head"),
-                                      names_only=body.get("names_only") is True)
+        got = await _checkpoint_call(place, C.diff, body.get("base"), body.get("head"),
+                                     names_only=body.get("names_only") is True)
+        if got.get("files") and body.get("names_only") is not True:
+            # `code-ide` P11 (`B2331`): who wrote each file, in words.
+            got["files"] = await asyncio.to_thread(CP.named_authors, require_user(request), got["files"])
+        return got
 
     @router.post("/checkpoints/restore")
     async def code_checkpoint_restore(request: Request):
@@ -722,7 +834,101 @@ def setup_code_routes() -> APIRouter:
             listed = await A.read_agents(place.client, place.account, home, place.root)
         except WorkstationError as e:
             raise _http(e)
-        return {"agents": [a.listed() for a in listed]}
+        # `code-ide` P11 (`B2331`): the person's saved agents and the leads of
+        # their open Apollo goals, picked as the project's own are.
+        from core.database import SessionLocal
+        from src import code_children as K
+
+        def _roster():
+            db = SessionLocal()
+            try:
+                return K.roster(db, require_user(request))
+            finally:
+                db.close()
+        team = await asyncio.to_thread(_roster)
+        return {"agents": [a.listed() for a in listed], "saved": team["saved"], "leads": team["leads"]}
+
+    # ── who's working where, goals bound to a project (`code-ide` P11, `B2331`) ──
+
+    @router.get("/presence")
+    async def code_presence(request: Request, project: str = ""):
+        from core.database import SessionLocal
+        from src import code_acp as ACP
+        from src import code_checkpoints as C
+        from src import code_presence as CP
+        place = await _place(request, project)
+        owner = require_user(request)
+        writes = await _checkpoint_call(place, C.recent_writes, seconds=C.RECENT_MAX_S)
+        acp = ACP.sessions(place.account, place.root)
+
+        def _strip():
+            db = SessionLocal()
+            try:
+                return CP.strip(db, owner, place.root, writes=writes, acp=acp, now=time.time())
+            finally:
+                db.close()
+        return {"project": place.root, **(await asyncio.to_thread(_strip))}
+
+    @router.get("/goals")
+    async def code_goals(request: Request, project: str = ""):
+        """The person's goals bound to this project, and their open goals that
+        could be: what the Code window's "Bind a goal" lists."""
+        from sqlalchemy import or_
+        from core.database import ApolloTask, SessionLocal
+        from src import code_children as K
+        place = await _place(request, project)
+        owner = require_user(request)
+
+        def _read():
+            db = SessionLocal()
+            try:
+                bound = K.bound_goals(db, owner, place.root)
+                taken = {g["goal"] for g in bound}
+                open_ = (db.query(ApolloTask)
+                         .filter(ApolloTask.owner == owner, ApolloTask.parent_id.is_(None),
+                                 ApolloTask.state != "done",
+                                 or_(ApolloTask.kind.is_(None), ApolloTask.kind != K.KIND))
+                         .order_by(ApolloTask.updated_at.desc()).limit(50).all())
+                return {"bound": bound,
+                        "open": [{"goal": t.id, "title": t.title, "state": t.state}
+                                 for t in open_ if t.id not in taken]}
+            finally:
+                db.close()
+        return {"project": place.root, **(await asyncio.to_thread(_read))}
+
+    async def _goal_call(request: Request, fn_name: str):
+        from core.database import SessionLocal
+        from src import code_children as K
+        body = await _json(request)
+        owner = require_user(request)
+        place = await _place(request, body.get("project")) if fn_name == "bind_goal" else None
+
+        def _do():
+            db = SessionLocal()
+            try:
+                if place is not None:
+                    got = K.bind_goal(db, owner, body.get("goal"), place.root)
+                else:
+                    got = {"unbound": K.unbind_goal(db, owner, body.get("goal"))}
+                db.commit()
+                return got
+            except K.ChildRefused:
+                db.rollback()
+                raise
+            finally:
+                db.close()
+        try:
+            return await asyncio.to_thread(_do)
+        except K.ChildRefused as refused:
+            raise HTTPException(refused.status, refused.sentence)
+
+    @router.post("/goals/bind")
+    async def code_goal_bind(request: Request):
+        return await _goal_call(request, "bind_goal")
+
+    @router.post("/goals/unbind")
+    async def code_goal_unbind(request: Request):
+        return await _goal_call(request, "unbind_goal")
 
     # ── Source Control (`code-ide` P5) ─────────────────────────────────────
 
@@ -1446,8 +1652,82 @@ def setup_code_routes() -> APIRouter:
         return {**got, "results": [{**r, "handover": T.failure_text(r)} if r["status"] == "failed"
                                    else r for r in got["results"]]}
 
+    # ── live editing together (`code-ide` P13, `B2333`, `src/code_live.py`) ──
+
+    async def _live_place(request: Request, body: Dict[str, Any]):
+        rel = _rel(body.get("path"))
+        if not rel:
+            raise HTTPException(400, "Name the file.")
+        place = await _place(request, body.get("project"))
+        return place, place.path(rel), require_user(request)
+
+    def _live_http(e: "LV.LiveError") -> HTTPException:
+        return HTTPException(e.status, e.message)
+
+    @router.post("/live/join")
+    async def code_live_join(request: Request):
+        body = await _json(request)
+        place, full, owner = await _live_place(request, body)
+        try:
+            return await LV.join(place.client, place.account, full, user=owner, name=owner,
+                                 client_id=body.get("client"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/live/push")
+    async def code_live_push(request: Request):
+        body = await _json(request)
+        place, full, owner = await _live_place(request, body)
+        try:
+            return await LV.push(place.account, full, user=owner, client_id=body.get("client"),
+                                 version=body.get("version"), updates=body.get("updates"),
+                                 sel=body.get("sel"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+
+    @router.post("/live/pull")
+    async def code_live_pull(request: Request):
+        body = await _json(request)
+        place, full, owner = await _live_place(request, body)
+        try:
+            wait_s = max(0.0, min(float(body.get("wait_ms") or 0) / 1000.0, LV.PULL_WAIT_MAX_S))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "“wait_ms” is how long to wait, in milliseconds.")
+        try:
+            return await LV.pull(place.account, full, user=owner, client_id=body.get("client"),
+                                 version=body.get("version"), wait_s=wait_s, sel=body.get("sel"),
+                                 seen_peers=body.get("peers_sig"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/live/save")
+    async def code_live_save(request: Request):
+        body = await _json(request)
+        place, full, owner = await _live_place(request, body)
+        try:
+            return await LV.save(place.account, full, user=owner, client_id=body.get("client"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/live/leave")
+    async def code_live_leave(request: Request):
+        body = await _json(request)
+        place, full, owner = await _live_place(request, body)
+        try:
+            return await LV.leave(place.account, full, user=owner, client_id=body.get("client"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+        except WorkstationError as e:
+            raise _http(e)
+
     return router
 
 
-__all__ = ["setup_code_routes", "checked_settings", "DEFAULT_SETTINGS", "EDITOR_MAX_BYTES",
+__all__ = ["setup_code_routes", "workstation_projects", "checked_settings", "DEFAULT_SETTINGS", "EDITOR_MAX_BYTES",
            "ENTRY_ACTIONS", "TERM_TITLE_MAX", "TERM_WRITE_MAX_B64"]

@@ -1,0 +1,749 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Live editing together: people and agents in one file (`code-ide` P13, `B2333`).
+
+**One live document per open file.** While anyone has a file open in the Code
+window, Pantheon holds its text here, in memory, keyed by the workstation
+account and the file's path. Every editor of that file, in any tab, browser or
+person, edits the same document; nothing locks. The editors speak
+`@codemirror/collab`'s protocol (CodeMirror's own, MIT): each sends its changes
+with the version it built them on, this module takes them only at the current
+version (an editor that is behind pulls what it missed, rebases its own
+changes over them, and sends again), and every editor pulls the changes it has
+not seen. So edits merge character by character and every editor converges on
+the same text. An editor's undo undoes its own edits only (CodeMirror's history
+never records a change that came from elsewhere).
+
+**Disk is written from the document**, a moment after the last change
+(`FLUSH_DELAY_S`), or at once when someone saves; a file nobody has open is
+written as before.
+
+**Agents edit the document too.** Before an agent's tool runs in a workstation
+(`run_in_workstation`), the account's live documents are written out and held,
+so the agent reads what the people see; after it, each file it wrote is merged
+into its document three ways (what was on disk before the tool, what the
+people have typed since, what the agent wrote), so a person typing elsewhere in
+the file keeps every keystroke and sees the agent's change land where it was
+made. The change is attributed to the agent, and its cursor shows there for a
+while.
+
+**Outside changes.** A change made on disk by anything else (a terminal, `git
+checkout`, an outside agent) is noticed while the document is open (it is read
+again every `DISK_CHECK_S`) and merged in the same way, attributed to "your
+workstation". It never replaces what the people typed.
+
+**Who may join.** A document belongs to one workstation account. Only a person
+whose workstation is that account (their own, or a shared VM an admin gave
+them, the 2026-11-17 ruling) reaches it; `workstation_for` decides, as it
+decides every Code route. A document id is never accepted from a caller: the
+account comes from who is asking.
+
+Positions on the wire are CodeMirror's: UTF-16 code units, with lines joined by
+"\\n" (the editor's own save writes "\\n" too). Text here is a Python string.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import difflib
+import hashlib
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+logger = logging.getLogger(__name__)
+
+#: The largest file edited live, in bytes; a bigger one opens as before.
+LIVE_MAX_BYTES = 2_000_000
+#: How long after the last change the document is written to disk.
+FLUSH_DELAY_S = 0.6
+#: How often an open document's file is read again for outside changes.
+DISK_CHECK_S = 1.5
+#: The longest a pull waits for something new.
+PULL_WAIT_MAX_S = 25.0
+#: Changes kept for an editor that is behind; one further behind starts over.
+LOG_MAX = 4000
+#: An editor that has not pulled for this long has left.
+PEER_GONE_S = 45.0
+#: How long an agent's cursor stays where it last wrote.
+AGENT_SHOWN_S = 20.0
+#: The most people and agents shown in one document.
+PEERS_MAX = 32
+#: Updates one push may carry.
+PUSH_MAX = 200
+
+#: The name an outside change is attributed to.
+WORKSTATION = "your workstation"
+
+_PALETTE = 8   # colours the editor draws; a peer gets one by the order it joined
+
+
+class LiveError(Exception):
+    """A request the live document refuses; `status` is the HTTP answer."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+# ── positions: UTF-16 on the wire, code points here ──────────────────────────
+
+def _u16_len(s: str) -> int:
+    if s.isascii():
+        return len(s)
+    return len(s.encode("utf-16-le")) // 2
+
+
+def _cp_at(text: str, u16: int) -> int:
+    """The code-point index of UTF-16 offset `u16` in `text`."""
+    if text.isascii():
+        return u16
+    n = 0
+    for i, ch in enumerate(text):
+        if n >= u16:
+            return i
+        n += 2 if ord(ch) > 0xFFFF else 1
+    return len(text)
+
+
+def apply_json(text: str, changes: Any) -> Tuple[str, List[Tuple[int, int, str]]]:
+    """Apply a CodeMirror `ChangeSet.toJSON()` to `text`: the new text and the
+    edits as `(from, to, insert)` in `text`'s code points. Refuses a change set
+    that doesn't cover the text exactly (it was built on another version)."""
+    if not isinstance(changes, list):
+        raise LiveError(400, "“changes” is a change set.")
+    total = 0
+    for part in changes:
+        if isinstance(part, int) and part >= 0:
+            total += part
+        elif (isinstance(part, list) and part and isinstance(part[0], int) and part[0] >= 0
+              and all(isinstance(x, str) for x in part[1:])):
+            total += part[0]
+        else:
+            raise LiveError(400, "A change set is made of lengths and replacements.")
+    if total != _u16_len(text):
+        raise LiveError(409, "That change was made on another version of the file.")
+    out: List[str] = []
+    edits: List[Tuple[int, int, str]] = []
+    pos_u16 = 0
+    pos = 0
+    for part in changes:
+        n = part if isinstance(part, int) else part[0]
+        end = _cp_at(text, pos_u16 + n) if not text.isascii() else pos + n
+        if isinstance(part, int):
+            out.append(text[pos:end])
+        else:
+            ins = "\n".join(part[1:]) if len(part) > 1 else ""
+            out.append(ins)
+            edits.append((pos, end, ins))
+        pos, pos_u16 = end, pos_u16 + n
+    return "".join(out), edits
+
+
+def to_json(text: str, edits: Sequence[Tuple[int, int, str]]) -> List[Any]:
+    """`edits` on `text` (sorted, apart, code points) as a CodeMirror change set."""
+    parts: List[Any] = []
+    pos = 0
+    for a, b, ins in edits:
+        if a > pos:
+            parts.append(_u16_len(text[pos:a]))
+        part: List[Any] = [_u16_len(text[a:b])]
+        if ins:
+            part.extend(ins.split("\n"))
+        parts.append(part)
+        pos = b
+    if pos < len(text) or not parts:
+        parts.append(_u16_len(text[pos:]))
+    return parts
+
+
+def apply_edits(text: str, edits: Sequence[Tuple[int, int, str]]) -> str:
+    out: List[str] = []
+    pos = 0
+    for a, b, ins in edits:
+        out.append(text[pos:a])
+        out.append(ins)
+        pos = b
+    out.append(text[pos:])
+    return "".join(out)
+
+
+# ── diff and the three-way merge ─────────────────────────────────────────────
+
+_TOKEN = re.compile(r"\w+|\s+|[^\w\s]", re.UNICODE)
+
+def diff(a: str, b: str) -> List[Tuple[int, int, str]]:
+    """The edits that make `a` into `b`: lines first, then the characters of
+    each changed run of lines, so an edit is as small as what changed."""
+    if a == b:
+        return []
+    la = a.splitlines(keepends=True)
+    lb = b.splitlines(keepends=True)
+    starts = [0]
+    for line in la:
+        starts.append(starts[-1] + len(line))
+    edits: List[Tuple[int, int, str]] = []
+    sm = difflib.SequenceMatcher(None, la, lb, autojunk=False)
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal":
+            continue
+        old = "".join(la[i1:i2])
+        new = "".join(lb[j1:j2])
+        at = starts[i1]
+        if op == "replace" and len(old) + len(new) <= 40_000:
+            # Words, runs of spaces and single marks: an edit ends where a
+            # word does, not inside one that merely shares letters.
+            ta, tb = _TOKEN.findall(old), _TOKEN.findall(new)
+            offs = [0]
+            for tok in ta:
+                offs.append(offs[-1] + len(tok))
+            cm = difflib.SequenceMatcher(None, ta, tb, autojunk=False)
+            for op2, x1, x2, y1, y2 in cm.get_opcodes():
+                if op2 != "equal":
+                    edits.append((at + offs[x1], at + offs[x2], "".join(tb[y1:y2])))
+        else:
+            edits.append((at, at + len(old), new))
+    return _tidy(edits)
+
+
+def _tidy(edits: Iterable[Tuple[int, int, str]]) -> List[Tuple[int, int, str]]:
+    """Sorted, with touching edits joined and empty ones dropped."""
+    out: List[Tuple[int, int, str]] = []
+    for a, b, ins in sorted(edits, key=lambda e: (e[0], e[1])):
+        if a == b and not ins:
+            continue
+        if out and out[-1][1] == a:
+            pa, _pb, pins = out[-1]
+            out[-1] = (pa, b, pins + ins)
+        else:
+            out.append((a, b, ins))
+    return out
+
+
+def _map(ours: Sequence[Tuple[int, int, str]], p: int, after: bool) -> int:
+    """Base position `p` in the text `ours` made of it. `after`: past an
+    insertion made exactly there (theirs lands after ours)."""
+    delta = 0
+    for a, b, ins in ours:
+        if b < p or (b == p and (a < b or after)):
+            delta += len(ins) - (b - a)
+        elif a < p < b:
+            return a + delta + (len(ins) if after else 0)
+        else:
+            break
+    return p + delta
+
+
+def merge3(base: str, ours: str, theirs: str) -> List[Tuple[int, int, str]]:
+    """The edits that bring `theirs`' changes to `base` into `ours`, keeping
+    every change `ours` made: what both deleted is gone once; text `ours`
+    wrote inside a span `theirs` replaced stays, and theirs lands after it."""
+    mine = diff(base, ours)
+    out: List[Tuple[int, int, str]] = []
+    for f, t, ins in diff(base, theirs):
+        # The base text theirs removed that ours left alone, piece by piece.
+        cuts = sorted({f, t} | {x for a, b, _ in mine for x in (a, b) if f < x < t})
+        for x, y in zip(cuts, cuts[1:]):
+            if any(a <= x and y <= b and a < b for a, b, _ in mine):
+                continue   # ours changed this piece already
+            out.append((_map(mine, x, True), _map(mine, y, False), ""))
+        if ins:
+            at = _map(mine, t, True)
+            out.append((at, at, ins))
+    return _tidy(out)
+
+
+# ── the documents ────────────────────────────────────────────────────────────
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class Peer:
+    client_id: str
+    who: str           # the person's user name, or "agent:<id>", or the workstation
+    name: str          # what the editor shows
+    kind: str          # "person", "agent" or "workstation"
+    color: int
+    sel: Optional[Dict[str, int]] = None   # {"anchor", "head", "version"}
+    seen: float = field(default_factory=time.monotonic)
+
+    def public(self) -> Dict[str, Any]:
+        return {"id": self.client_id, "name": self.name, "kind": self.kind,
+                "color": self.color, "sel": self.sel}
+
+
+class LiveDoc:
+    """One file's live text, shared by everyone editing it."""
+
+    def __init__(self, account: str, path: str, client, text: str):
+        self.account = account
+        self.path = path
+        self.client = client
+        self.text = text
+        self.version = 0
+        self.log: List[Dict[str, Any]] = []   # the changes since `log_start`
+        self.log_start = 0
+        self.disk_text = text                 # what the file holds, as far as this knows
+        self.disk_sha = _sha(text)
+        self.peers: Dict[str, Peer] = {}
+        self._colors = 0
+        self.hold = 0                         # agents at work: no flush, no disk check
+        self.last_check = time.monotonic()
+        self.dirty_at: Optional[float] = None
+        self.gone = False
+        self._lock: Optional[asyncio.Lock] = None
+        self._event: Optional[asyncio.Event] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._flush_task: Optional[asyncio.Task] = None
+
+    # Loop-bound objects are made on the loop that uses them.
+    def _bind(self) -> None:
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._loop = loop
+            self._lock = asyncio.Lock()
+            self._event = asyncio.Event()
+            self._flush_task = None
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        self._bind()
+        assert self._lock is not None
+        return self._lock
+
+    def _bump(self) -> None:
+        self._bind()
+        assert self._event is not None
+        self._event.set()
+        self._event = asyncio.Event()
+
+    def color_for(self) -> int:
+        c = self._colors % _PALETTE
+        self._colors += 1
+        return c
+
+    def peer_list(self, me: str = "") -> List[Dict[str, Any]]:
+        now = time.monotonic()
+        out = []
+        for p in self.peers.values():
+            if p.client_id == me:
+                continue
+            if p.kind == "person" and now - p.seen > PEER_GONE_S:
+                continue
+            if p.kind != "person" and now - p.seen > AGENT_SHOWN_S:
+                continue
+            out.append(p.public())
+        return out
+
+    def _forget_old(self) -> None:
+        now = time.monotonic()
+        for cid, p in list(self.peers.items()):
+            limit = PEER_GONE_S if p.kind == "person" else AGENT_SHOWN_S
+            if now - p.seen > limit * 2:
+                del self.peers[cid]
+
+    def people(self) -> int:
+        now = time.monotonic()
+        return sum(1 for p in self.peers.values()
+                   if p.kind == "person" and now - p.seen <= PEER_GONE_S)
+
+    # ── changes ──
+
+    def _take(self, edits: List[Tuple[int, int, str]], client_id: str, who: str) -> Dict[str, Any]:
+        """Apply `edits` (on the current text) as one change by `client_id`."""
+        changes = to_json(self.text, edits)
+        self.text = apply_edits(self.text, edits)
+        entry = {"changes": changes, "clientID": client_id, "who": who}
+        self.log.append(entry)
+        self.version += 1
+        if len(self.log) > LOG_MAX:
+            drop = len(self.log) - LOG_MAX
+            self.log = self.log[drop:]
+            self.log_start += drop
+        self.dirty_at = time.monotonic()
+        return entry
+
+    def since(self, version: int) -> Optional[List[Dict[str, Any]]]:
+        """The changes after `version`, or None when they are no longer kept."""
+        if version < self.log_start or version > self.version:
+            return None
+        return self.log[version - self.log_start:]
+
+    def push(self, version: int, updates: List[Dict[str, Any]], peer: Peer) -> bool:
+        """An editor's changes, built on `version`; False when it is behind."""
+        if version != self.version:
+            return False
+        text = self.text
+        staged: List[Tuple[List[Any], List[Tuple[int, int, str]], str]] = []
+        for u in updates:
+            if not isinstance(u, dict) or u.get("clientID") != peer.client_id:
+                raise LiveError(400, "Each change names the editor that made it.")
+            text_after, edits = apply_json(text, u.get("changes"))
+            staged.append((u.get("changes"), edits, text))
+            text = text_after
+        if len(text.encode("utf-8")) > LIVE_MAX_BYTES:
+            raise LiveError(413, f"A file edited live holds up to {LIVE_MAX_BYTES:,} bytes.")
+        for changes, edits, before in staged:
+            self.text = apply_edits(before, edits)
+            self.log.append({"changes": changes, "clientID": peer.client_id, "who": peer.who})
+            self.version += 1
+        if len(self.log) > LOG_MAX:
+            drop = len(self.log) - LOG_MAX
+            self.log = self.log[drop:]
+            self.log_start += drop
+        if staged:
+            self.dirty_at = time.monotonic()
+            self._bump()
+        return True
+
+    def merge_disk(self, base: str, disk: str, *, client_id: str, who: str, name: str,
+                   kind: str) -> bool:
+        """Bring a change made on disk (from `base` to `disk`) into the document,
+        keeping what the people typed meanwhile. True when anything changed."""
+        edits = merge3(base, self.text, disk)
+        self.disk_text = disk
+        self.disk_sha = _sha(disk)
+        if not edits:
+            return False
+        self._take(edits, client_id, who)
+        peer = self.peers.get(client_id)
+        if peer is None:
+            peer = self.peers[client_id] = Peer(client_id, who, name, kind, self.color_for())
+        peer.seen = time.monotonic()
+        last = edits[-1]
+        at = _u16_len(self.text[: _map(edits, last[1], True)])
+        peer.sel = {"anchor": at, "head": at, "version": self.version}
+        self._bump()
+        return True
+
+
+_docs: Dict[Tuple[str, str], LiveDoc] = {}
+
+
+def doc_for(account: str, path: str) -> Optional[LiveDoc]:
+    d = _docs.get((account, path))
+    return None if d is None or d.gone else d
+
+
+def docs_of(account: str) -> List[LiveDoc]:
+    return [d for (a, _p), d in list(_docs.items()) if a == account and not d.gone]
+
+
+async def _read_disk(client, account: str, path: str) -> Optional[str]:
+    """The file's text now; None when it isn't there, isn't text or is too big."""
+    from src.workstation_client import WorkstationError
+    try:
+        got = await client.read(account, path, max_bytes=LIVE_MAX_BYTES + 1)
+    except WorkstationError as e:
+        if e.code == "not_found":
+            return None
+        raise
+    data: bytes = got["data"]
+    if got.get("truncated") or len(data) > LIVE_MAX_BYTES or b"\0" in data[:8000]:
+        return None
+    try:
+        return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError:
+        return None
+
+
+async def flush(doc: LiveDoc) -> bool:
+    """Write the document to disk if it differs; True when it wrote."""
+    async with doc.lock:
+        return await _flush_locked(doc)
+
+
+async def _flush_locked(doc: LiveDoc) -> bool:
+    doc.dirty_at = None
+    if doc.text == doc.disk_text:
+        return False
+    text = doc.text
+    await doc.client.write(doc.account, doc.path, text.encode("utf-8"), make_dirs=True)
+    doc.disk_text = text
+    doc.disk_sha = _sha(text)
+    return True
+
+
+def _schedule_flush(doc: LiveDoc) -> None:
+    doc._bind()
+    if doc._flush_task is not None and not doc._flush_task.done():
+        return
+
+    async def later():
+        try:
+            while True:
+                await asyncio.sleep(FLUSH_DELAY_S)
+                if doc.gone:
+                    return
+                if doc.hold:
+                    continue
+                if doc.dirty_at is None:
+                    return
+                if time.monotonic() - doc.dirty_at < FLUSH_DELAY_S:
+                    continue
+                await flush(doc)
+                return
+        except Exception as e:  # noqa: BLE001 — the next change or save writes it
+            logger.info("live document %s: not written: %s", doc.path, type(e).__name__)
+
+    doc._flush_task = asyncio.get_running_loop().create_task(later())
+
+
+async def check_disk(doc: LiveDoc, *, force: bool = False) -> bool:
+    """Read the file again and merge in a change made outside the editor."""
+    if doc.hold or (not force and time.monotonic() - doc.last_check < DISK_CHECK_S):
+        return False
+    doc.last_check = time.monotonic()
+    async with doc.lock:
+        disk = await _read_disk(doc.client, doc.account, doc.path)
+        if disk is None or _sha(disk) == doc.disk_sha:
+            return False
+        return doc.merge_disk(doc.disk_text, disk, client_id="workstation", who=WORKSTATION,
+                              name=WORKSTATION, kind="workstation")
+
+
+# ── what the routes call ─────────────────────────────────────────────────────
+
+def _client_id(raw: Any) -> str:
+    cid = str(raw or "").strip()
+    if not cid or len(cid) > 40 or not all(c.isalnum() or c in "-_" for c in cid):
+        raise LiveError(400, "“client” names this editor: letters, digits, - and _.")
+    return cid
+
+
+async def join(client, account: str, path: str, *, user: str, name: str, client_id: Any) -> Dict[str, Any]:
+    """Open `path`'s live document for `user`'s editor (made from disk the
+    first time): its text and version, and who else is in it."""
+    cid = _client_id(client_id)
+    doc = doc_for(account, path)
+    if doc is None:
+        text = await _read_disk(client, account, path)
+        if text is None:
+            raise LiveError(415, "This file isn't text the editor can share live.")
+        doc = _docs.setdefault((account, path), LiveDoc(account, path, client, text))
+        if doc.gone:
+            doc = _docs[(account, path)] = LiveDoc(account, path, client, text)
+    async with doc.lock:
+        doc._forget_old()
+        peer = doc.peers.get(cid)
+        if peer is None:
+            if sum(1 for p in doc.peers.values() if p.kind == "person") >= PEERS_MAX:
+                raise LiveError(429, "Too many editors have this file open.")
+            peer = doc.peers[cid] = Peer(cid, user, name or user, "person", doc.color_for())
+        elif peer.who != user:
+            raise LiveError(403, "That editor belongs to someone else.")
+        peer.seen = time.monotonic()
+        doc._bump()
+        return {"version": doc.version, "text": doc.text, "client": cid, "color": peer.color,
+                "peers": doc.peer_list(cid)}
+
+
+def _peer(doc: LiveDoc, cid: str, user: str) -> Peer:
+    peer = doc.peers.get(cid)
+    if peer is None or peer.who != user or peer.kind != "person":
+        raise LiveError(409, "Open the file again: this editor isn't in it.")
+    peer.seen = time.monotonic()
+    return peer
+
+
+def _sel(raw: Any, version: int) -> Optional[Dict[str, int]]:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        a, h = int(raw.get("anchor")), int(raw.get("head"))
+    except (TypeError, ValueError):
+        return None
+    if a < 0 or h < 0:
+        return None
+    return {"anchor": a, "head": h, "version": version}
+
+
+async def push(account: str, path: str, *, user: str, client_id: Any, version: Any,
+               updates: Any, sel: Any = None) -> Dict[str, Any]:
+    doc = doc_for(account, path)
+    if doc is None:
+        raise LiveError(409, "Open the file again: nobody has it open live.")
+    cid = _client_id(client_id)
+    if not isinstance(updates, list) or len(updates) > PUSH_MAX:
+        raise LiveError(400, f"“updates” is a list of up to {PUSH_MAX} changes.")
+    try:
+        v = int(version)
+    except (TypeError, ValueError):
+        raise LiveError(400, "“version” is the version the changes were made on.")
+    async with doc.lock:
+        peer = _peer(doc, cid, user)
+        ok = doc.push(v, updates, peer)
+        if ok:
+            s = _sel(sel, doc.version)
+            if s is not None:
+                peer.sel = s
+                doc._bump()
+    if ok and updates:
+        _schedule_flush(doc)
+    return {"ok": ok, "version": doc.version}
+
+
+async def pull(account: str, path: str, *, user: str, client_id: Any, version: Any,
+               wait_s: float = 0.0, sel: Any = None, seen_peers: Any = None) -> Dict[str, Any]:
+    """The changes after `version` (waiting up to `wait_s` for some), and who
+    is in the file. `{"reset": true, ...}` when the editor is too far behind."""
+    doc = doc_for(account, path)
+    if doc is None:
+        raise LiveError(409, "Open the file again: nobody has it open live.")
+    cid = _client_id(client_id)
+    try:
+        v = int(version)
+    except (TypeError, ValueError):
+        raise LiveError(400, "“version” is the version this editor has.")
+    async with doc.lock:
+        peer = _peer(doc, cid, user)
+        if sel is not None:
+            s = _sel(sel, v)
+            if s is not None and s != peer.sel:
+                peer.sel = s
+                doc._bump()
+    deadline = time.monotonic() + max(0.0, min(float(wait_s or 0), PULL_WAIT_MAX_S))
+    marker = str(seen_peers or "")
+    while True:
+        try:
+            await check_disk(doc)
+        except Exception as e:  # noqa: BLE001 — the next look tries again
+            logger.info("live document %s: disk not read: %s", doc.path, type(e).__name__)
+        got = doc.since(v)
+        if got is None:
+            return {"reset": True, "version": doc.version, "text": doc.text,
+                    "peers": doc.peer_list(cid)}
+        peers = doc.peer_list(cid)
+        sig = _peers_sig(peers)
+        if got or sig != marker or time.monotonic() >= deadline:
+            return {"updates": got, "version": doc.version, "peers": peers, "peers_sig": sig}
+        doc._bind()
+        ev = doc._event
+        assert ev is not None
+        left = deadline - time.monotonic()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(ev.wait(), timeout=max(0.05, min(left, DISK_CHECK_S)))
+        _peer(doc, cid, user)
+
+
+def _peers_sig(peers: List[Dict[str, Any]]) -> str:
+    return hashlib.sha1(repr(sorted((p["id"], p["kind"], repr(p["sel"])) for p in peers))
+                        .encode()).hexdigest()[:16]
+
+
+async def save(account: str, path: str, *, user: str, client_id: Any) -> Dict[str, Any]:
+    """Write the document to disk now (Ctrl+S)."""
+    doc = doc_for(account, path)
+    if doc is None:
+        raise LiveError(409, "Open the file again: nobody has it open live.")
+    async with doc.lock:
+        _peer(doc, _client_id(client_id), user)
+        await check_disk_locked(doc)
+        await _flush_locked(doc)
+        return {"version": doc.version, "sha256": doc.disk_sha}
+
+
+async def check_disk_locked(doc: LiveDoc) -> None:
+    disk = await _read_disk(doc.client, doc.account, doc.path)
+    doc.last_check = time.monotonic()
+    if disk is not None and _sha(disk) != doc.disk_sha:
+        doc.merge_disk(doc.disk_text, disk, client_id="workstation", who=WORKSTATION,
+                       name=WORKSTATION, kind="workstation")
+
+
+async def leave(account: str, path: str, *, user: str, client_id: Any) -> Dict[str, Any]:
+    """This editor closed the file. The last person out writes it and lets it go."""
+    doc = doc_for(account, path)
+    if doc is None:
+        return {"left": True}
+    cid = _client_id(client_id)
+    async with doc.lock:
+        peer = doc.peers.get(cid)
+        if peer is not None and peer.who == user:
+            del doc.peers[cid]
+            doc._bump()
+        if not doc.people():
+            try:
+                await _flush_locked(doc)
+            finally:
+                doc.gone = True
+                _docs.pop((account, path), None)
+    return {"left": True}
+
+
+# ── agents (`run_in_workstation`) ────────────────────────────────────────────
+
+class AgentTurn:
+    """An agent's tool at work in `account`: the documents are written out and
+    held before it, and each file it wrote is merged into its document after."""
+
+    def __init__(self, account: str, agent_key: str, agent_name: str):
+        self.account = account
+        self.key = agent_key
+        self.name = agent_name
+        self.docs: List[Tuple[LiveDoc, str]] = []   # each held document, and its disk text
+
+    async def __aenter__(self) -> "AgentTurn":
+        for doc in docs_of(self.account):
+            try:
+                async with doc.lock:
+                    await check_disk_locked(doc)
+                    await _flush_locked(doc)
+                    doc.hold += 1
+                    self.docs.append((doc, doc.disk_text))
+            except Exception as e:  # noqa: BLE001 — an unwritable document is left as it is
+                logger.info("live document %s: not written before a tool: %s",
+                            doc.path, type(e).__name__)
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.finish(())
+
+    async def finish(self, written: Iterable[str]) -> None:
+        wrote = set(written or ())
+        docs, self.docs = self.docs, []
+        for doc, before in docs:
+            try:
+                async with doc.lock:
+                    disk = await _read_disk(doc.client, doc.account, doc.path)
+                    doc.last_check = time.monotonic()
+                    if disk is not None and _sha(disk) != doc.disk_sha:
+                        if doc.path in wrote:
+                            doc.merge_disk(before, disk, client_id=f"agent-{_slug(self.key)}",
+                                           who=f"agent:{self.key}", name=self.name, kind="agent")
+                        else:
+                            doc.merge_disk(before, disk, client_id="workstation", who=WORKSTATION,
+                                           name=WORKSTATION, kind="workstation")
+                    # What the people typed while the tool ran goes to disk too.
+                    await _flush_locked(doc)
+            except Exception as e:  # noqa: BLE001 — the disk check merges it later
+                logger.info("live document %s: not merged after a tool: %s",
+                            doc.path, type(e).__name__)
+            finally:
+                doc.hold = max(0, doc.hold - 1)
+
+
+def _slug(s: str) -> str:
+    out = "".join(c if c.isalnum() or c in "-_" else "-" for c in (s or "chat"))[:32]
+    return out or "chat"
+
+
+def agent_turn(account: str, agent: Optional[str], name: str) -> AgentTurn:
+    return AgentTurn(account, agent or "chat", name)
+
+
+def _reset_for_tests() -> None:
+    _docs.clear()
+
+
+__all__ = [
+    "LIVE_MAX_BYTES", "FLUSH_DELAY_S", "DISK_CHECK_S", "PULL_WAIT_MAX_S", "WORKSTATION",
+    "LiveError", "LiveDoc", "Peer", "AgentTurn",
+    "apply_json", "to_json", "apply_edits", "diff", "merge3",
+    "doc_for", "docs_of", "join", "push", "pull", "save", "leave", "flush", "check_disk",
+    "agent_turn",
+]

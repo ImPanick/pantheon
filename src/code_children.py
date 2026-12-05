@@ -36,6 +36,14 @@ that chat.
     lead, so after a hand-off the goal is set back to working, and
     `fleet._done` then starts no run for it when its last child finishes.
 
+`code-ide` P11 (`B2331`) adds the rest of the person's team. `subtask` takes
+one of their saved agents by id as well as the two kinds (`saved_agent`): the
+fleet hands it the work with its own kit and steps, cut to the chat's goal as
+any child is. `roster` is what the Code chat's picker adds (saved agents and
+the leads of their open Apollo goals), and a goal can be bound to a project
+(`bind_goal`, `CodeGoalBinding`), so its leads and teammates work there and
+each write they make is a checkpoint the Code window can review and undo.
+
 Every function takes the owner and finds a chat, a goal or a child only among
 that person's own.
 """
@@ -192,25 +200,40 @@ def hand_off(db, owner: str, session_id: str, *, agent: Any, description: Any, p
     from src.apollo import runs
     from src.apollo import tasks as T
     from src.apollo.errors import ApolloRefused
-    agent = str(agent or "general").strip().lower()
-    if agent not in tuple(kinds) or agent not in KINDS:
+    asked = str(agent or "general").strip()
+    agent = asked.lower()
+    saved = None
+    if agent not in KINDS:
+        # `code-ide` P11 (`B2331`): one of the person's saved agents, by id,
+        # where the caller offers saved agents (`subtask` does; the reviewer
+        # is never one). The fleet cuts it to the chat's goal (`fleet.narrow`).
+        saved = saved_agent(owner, asked) if tuple(kinds) == AGENTS else None
+        if saved is None:
+            raise ChildRefused("A sub-task's agent is general, explore, or the id of one of your "
+                               "saved agents.")
+        agent = saved.id
+    elif agent not in tuple(kinds):
         raise ChildRefused("A sub-task's agent is general or explore.")
     description = _clean(description, DESCRIPTION_MAX, "a short description")
     prompt = _clean(prompt, PROMPT_MAX, "a prompt: what to do and what to bring back")
     sess = _chat(owner, session_id)
     goal = _goal(db, owner, session_id, name=name or getattr(sess, "name", "") or "", disabled=disabled)
-    tools = list({"explore": EXPLORE_TOOLS, REVIEW: REVIEW_TOOLS}.get(agent, GENERAL_TOOLS))
     brief = prompt if not workspace else f"{prompt}\n\nThe project: {workspace}"
     try:
-        child = F.hand_off(db, owner, goal, from_agent=goal.lead_agent, to_agent=None, brief=brief,
-                           via="delegate", title=f"{_NAME[agent]}: {description}",
-                           lead={"name": _NAME[agent], "role": _ROLE[agent], "steps": _STEPS[agent],
-                                 "tools": tools})
+        if saved is not None:
+            child = F.hand_off(db, owner, goal, from_agent=goal.lead_agent, to_agent=saved.id,
+                               brief=brief, via="delegate", title=f"{saved.name}: {description}")
+        else:
+            tools = list({"explore": EXPLORE_TOOLS, REVIEW: REVIEW_TOOLS}.get(agent, GENERAL_TOOLS))
+            child = F.hand_off(db, owner, goal, from_agent=goal.lead_agent, to_agent=None, brief=brief,
+                               via="delegate", title=f"{_NAME[agent]}: {description}",
+                               lead={"name": _NAME[agent], "role": _ROLE[agent], "steps": _STEPS[agent],
+                                     "tools": tools})
     except ApolloRefused as refused:
         raise ChildRefused(refused.sentence, refused.status)
     # The chat leads its goal, so the fleet never runs the goal itself: back
     # to working, and `fleet._done` starts nothing for it when this lands.
-    T.set_state(goal, "working", next_step=f"In the Code window; {_NAME[agent]} is on "
+    T.set_state(goal, "working", next_step=f"In the Code window; {name_of(owner, agent)} is on "
                                            f"“{description}”.")
     db.add(CodeChildSession(task_id=child.id, owner=owner, session_id=str(session_id),
                             goal_id=goal.id, agent=agent, description=description,
@@ -235,7 +258,7 @@ def workspace_for_hire(db, hire_id: Optional[str]) -> Optional[str]:
     the workstation names it; None for every other hire."""
     if not hire_id:
         return None
-    from core.database import ApolloTask, CodeChildSession
+    from core.database import ApolloTask, CodeChildSession, CodeGoalBinding
     from src.apollo.fleet import chain
     task = db.query(ApolloTask).filter(ApolloTask.hire_id == hire_id).first()
     if task is None:
@@ -246,7 +269,146 @@ def workspace_for_hire(db, hire_id: Optional[str]) -> Optional[str]:
                                                 CodeChildSession.owner == task.owner).first()
         if row is not None:
             return row.workspace or None
-    return None
+    # `code-ide` P11 (`B2331`): a goal bound to a project (`bind_goal`) has
+    # its leads and every teammate under them work there.
+    ids = [t.id for t in chain(db, task)]
+    bound = (db.query(CodeGoalBinding)
+             .filter(CodeGoalBinding.owner == task.owner, CodeGoalBinding.goal_id.in_(ids)).first()
+             if ids else None)
+    return bound.workspace if bound is not None else None
+
+
+# ── saved agents, goals bound to a project (`code-ide` P11, `B2331`) ───────
+
+def saved_agent(owner: Optional[str], agent_id: Any):
+    """One of the person's saved agents, by id, as the agents hall lists it
+    (`catalogue.get_agent`: their own, the shipped ones and the ones an admin
+    approved; a draft waiting for approval is none of these), or None. A lead
+    Apollo wrote for a goal belongs to that goal and is never a sub-task."""
+    from src.agents.catalogue import get_agent
+    from src.apollo.goal_lead import is_goal_lead
+    agent_id = str(agent_id or "").strip()
+    if not agent_id or agent_id in KINDS or is_goal_lead(agent_id) or agent_id.startswith("project:"):
+        return None
+    try:
+        return get_agent(owner, agent_id)
+    except Exception:  # noqa: BLE001 — an unreadable file is no agent
+        return None
+
+
+def name_of(owner: Optional[str], agent: Any) -> str:
+    """The words for an agent in the Code window: a child's kind, a saved
+    agent's name, a goal lead's name as Apollo's lead, a project agent's
+    file name; the chat's own agent when there is none."""
+    agent = str(agent or "").strip()
+    if not agent:
+        return "Code chat"
+    if agent in _NAME:
+        return _NAME[agent]
+    if agent.startswith("project:"):
+        return agent.split(":", 1)[1] or "Project agent"
+    from src.agents.catalogue import get_agent
+    from src.apollo.goal_lead import is_goal_lead
+    try:
+        m = get_agent(owner, agent)
+    except Exception:  # noqa: BLE001 — a file that can't be read is named by its id
+        m = None
+    if is_goal_lead(agent):
+        return f"Apollo's lead{f' ({m.name})' if m is not None else ''}"
+    return m.name if m is not None else agent
+
+
+def roster(db, owner: str) -> Dict[str, List[Dict[str, Any]]]:
+    """What the Code chat's picker adds to its project agents: the person's
+    saved agents, in the hall's order, and the leads of their open Apollo
+    goals, newest goal first. Only theirs: `catalogue` reads their own files
+    and the server's approved ones, and goals are filtered by owner."""
+    from sqlalchemy import or_
+    from core.database import ApolloTask
+    from src.agents.catalogue import catalogue, get_agent
+    from src.apollo.goal_lead import is_goal_lead
+    try:
+        agents, _broken = catalogue(owner)
+    except Exception:  # noqa: BLE001 — no hall to read is an empty list
+        agents = []
+    saved = [{"id": m.id, "name": m.name, "tagline": getattr(m, "tagline", "") or "",
+              "kind": "saved"} for m in agents if not is_goal_lead(m.id)]
+    goals = (db.query(ApolloTask)
+             .filter(ApolloTask.owner == owner, ApolloTask.parent_id.is_(None),
+                     ApolloTask.state != "done",
+                     or_(ApolloTask.kind.is_(None), ApolloTask.kind != KIND),   # NULL != x is NULL
+                     ApolloTask.lead_agent.isnot(None))
+             .order_by(ApolloTask.updated_at.desc()).limit(50).all())
+    leads, seen = [], set()
+    for g in goals:
+        if g.lead_agent in seen:
+            continue
+        m = get_agent(owner, g.lead_agent)
+        if m is None:
+            continue
+        seen.add(g.lead_agent)
+        leads.append({"id": m.id, "name": m.name, "tagline": getattr(m, "tagline", "") or "",
+                      "kind": "lead", "goal": g.id, "goal_title": g.title})
+    return {"saved": saved, "leads": leads}
+
+
+def _own_goal(db, owner: str, goal_id: Any):
+    from core.database import ApolloTask
+    goal = (db.query(ApolloTask)
+            .filter(ApolloTask.id == str(goal_id or ""), ApolloTask.owner == owner).first())
+    if goal is None:
+        raise ChildRefused("That goal isn't one of yours.", 404)
+    if goal.parent_id:
+        raise ChildRefused("Bind the goal itself; its teammates follow it.", 409)
+    return goal
+
+
+def bind_goal(db, owner: str, goal_id: Any, workspace: str) -> Dict[str, Any]:
+    """Bind one of the person's goals to a project, as the workstation names
+    it: its leads and teammates work there from their next run. Binding a
+    bound goal again moves it."""
+    from core.database import CodeGoalBinding
+    goal = _own_goal(db, owner, goal_id)
+    if not workspace:
+        raise ChildRefused("A goal is bound to a project in your workstation.")
+    row = (db.query(CodeGoalBinding)
+           .filter(CodeGoalBinding.goal_id == goal.id, CodeGoalBinding.owner == owner).first())
+    if row is None:
+        row = CodeGoalBinding(goal_id=goal.id, owner=owner, workspace=workspace)
+        db.add(row)
+    else:
+        row.workspace = workspace
+    db.flush()
+    return {"goal": goal.id, "title": goal.title, "project": workspace}
+
+
+def unbind_goal(db, owner: str, goal_id: Any) -> bool:
+    from core.database import CodeGoalBinding
+    goal = _own_goal(db, owner, goal_id)
+    n = (db.query(CodeGoalBinding)
+         .filter(CodeGoalBinding.goal_id == goal.id, CodeGoalBinding.owner == owner).delete())
+    db.flush()
+    return bool(n)
+
+
+def bound_goals(db, owner: str, workspace: Optional[str] = None) -> List[Dict[str, Any]]:
+    """The person's goals bound to a project (to `workspace` when given), with
+    each goal's state and lead: what the Code window's strip lists."""
+    from core.database import ApolloTask, CodeGoalBinding
+    q = db.query(CodeGoalBinding).filter(CodeGoalBinding.owner == owner)
+    if workspace:
+        q = q.filter(CodeGoalBinding.workspace == workspace)
+    out = []
+    for row in q.order_by(CodeGoalBinding.created_at).all():
+        goal = (db.query(ApolloTask)
+                .filter(ApolloTask.id == row.goal_id, ApolloTask.owner == owner).first())
+        if goal is None:
+            continue
+        out.append({"goal": goal.id, "title": goal.title, "project": row.workspace,
+                    "state": goal.state, "state_words": STATE_WORDS.get(goal.state, goal.state),
+                    "next_step": goal.next_step, "lead": goal.lead_agent,
+                    "lead_name": name_of(owner, goal.lead_agent) if goal.lead_agent else None})
+    return out
 
 
 # ── what the chat sees ─────────────────────────────────────────────────────
@@ -279,7 +441,8 @@ def children(db, owner: str, session_id: str) -> List[Dict[str, Any]]:
         t = db.query(ApolloTask).filter(ApolloTask.id == r.task_id, ApolloTask.owner == owner).first()
         if t is None:
             continue
-        out.append({"id": t.id, "agent": r.agent, "description": r.description or t.title,
+        out.append({"id": t.id, "agent": r.agent, "agent_name": name_of(owner, r.agent),
+                    "description": r.description or t.title,
                     "title": t.title, "state": t.state, "state_words": STATE_WORDS.get(t.state, t.state),
                     "question": t.question, "outcome": t.outcome, "next_step": t.next_step,
                     "chat": _child_chat(db, t),
@@ -395,6 +558,7 @@ def take_reports(db, owner: str, session_id: str) -> List[Dict[str, Any]]:
             continue
         kid = names.get(m.get("child_id") or "")
         got.append({"child": m.get("child_id"), "agent": (kid or {}).get("agent") or "general",
+                    "agent_name": (kid or {}).get("agent_name"),
                     "description": (kid or {}).get("description") or "",
                     "body": str(m.get("body") or "")[:REPORT_CLIP]})
     F.mark_seen(db, owner, goal)
@@ -405,7 +569,7 @@ def take_reports(db, owner: str, session_id: str) -> List[Dict[str, Any]]:
 
 
 def _report_words(r: Dict[str, Any]) -> str:
-    return f"{_NAME.get(r['agent'], 'A child session')} on “{r['description']}”"
+    return f"{r.get('agent_name') or _NAME.get(r['agent'], 'A child session')} on “{r['description']}”"
 
 
 def context_messages_now(owner: Optional[str], session_id: Optional[str]) -> List[Dict[str, Any]]:
@@ -461,7 +625,7 @@ def _list_words(kids: List[Dict[str, Any]]) -> str:
         return "No sub-tasks yet."
     lines = []
     for k in kids:
-        line = f"- {_NAME.get(k['agent'], k['agent'])}: {k['description']} — {k['state_words']}"
+        line = f"- {k.get('agent_name') or _NAME.get(k['agent'], k['agent'])}: {k['description']} — {k['state_words']}"
         if k["state"] == "needs_you" and k.get("question"):
             line += f" (needs the person: {k['question']})"
         elif k["state"] == "done" and k.get("outcome"):

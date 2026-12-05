@@ -2368,11 +2368,14 @@ export async function loadSessions() {
     const _isTransient = (s) => !!s && (s.folder === 'Assistant' || s.folder === 'Tasks');
     const _realSessions = activeSessions.filter(s => !_isTransient(s));
     let hashId = window.location.hash.replace('#', '');
-    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId)) {
+    // `code-ide` P12: on the Code page (`#/code…`, `codePage.js`) the last
+    // chat is restored behind the page, as on a reload of any other window.
+    const _onCodePage = /^\/code(\/|$)/.test(hashId);
+    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage) {
       hashId = '';
     }
     const _isFirstLoad = !sessionStorage.getItem('pan-session-active');
-    const _freshRootLoad = !_rootFreshChatApplied && !hashId && !currentSessionId && !_pendingChat;
+    const _freshRootLoad = !_rootFreshChatApplied && !hashId && !_onCodePage && !currentSessionId && !_pendingChat;
     if (_freshRootLoad) {
       _rootFreshChatApplied = true;
       Storage.remove('lastSessionId');
@@ -2525,6 +2528,10 @@ export function chatSwitchIsAnEntry(prevSessionId, id, { fromHistory = false, re
  *  written by the back stack (`backStack.chatSwitched`). */
 function _writeChatUrl(id, prevSessionId, { fromHistory = false, replace = false } = {}) {
   if (window.location.hash === '#' + id) return;
+  // `code-ide` P12: a chat Pantheon restores behind the Code page leaves the
+  // page's address alone; a chat the person picks is a new entry, and the
+  // page steps aside for it (`codePage.js`, on `pantheon:session-changed`).
+  if ((replace || fromHistory) && /^#\/code(\/|$)/.test(window.location.hash)) return;
   backStack.chatSwitched(id, { push: chatSwitchIsAnEntry(prevSessionId, id, { fromHistory, replace }) });
 }
 
@@ -3300,6 +3307,7 @@ export function initDragSort() {
 function _onHashChange() {
   const hashId = window.location.hash.replace('#', '');
   if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId)) return;
+  if (/^\/code(\/|$)/.test(hashId)) return;   // the Code page routes itself (`codePage.js`)
   if (!hashId) {
     // `B1240`. Back (or Forward) onto an entry the back stack wrote with no
     // chat in it: the welcome screen the first chat was opened from. Only

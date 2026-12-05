@@ -16,7 +16,8 @@
 // and is a full-screen sheet at phone width. Apollo points at code through
 // `window.pantheonCode` (open, reveal, highlight, clear): it opens a file,
 // marks lines, and hands back where on screen they are so the orb can go
-// there.
+// there; `project` (P11) opens a project and binds one of the person's goals
+// to it, so the goal's leads work there.
 //
 // No server string is parsed as HTML: markup is built with `createElement`
 // and text goes in as `textContent`. The one exception is a Markdown
@@ -33,6 +34,9 @@ import { createReviewPane } from './codeReview.js';
 import { createTryIt } from './codeTry.js';
 import { createScmPane } from './codeScm.js';
 import { createDebugPane } from './codeDebug.js';
+import { createPresence } from './codePresence.js';
+import { codePage } from './codePage.js';
+import * as LV from './codeLive.js';
 import * as LS from './codeLsp.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
 
@@ -41,6 +45,8 @@ const PREF = '/api/prefs/code_editor';
 const WATCH_WAIT_MS = 25000;
 const TABS_LS = 'pantheon-code-tabs:';
 const CHAT_LS = 'pantheon-code-chat-shown';
+// `code-ide` P12: whether the tree shows dotfiles and what .gitignore hides.
+const ALL_LS = 'pantheon-code-tree-all';
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 'svg'];
 const PHONE = '(max-width: 768px)';
 
@@ -83,6 +89,11 @@ const SVG = {
   redo: '<path d="M15 7.5l4.5 4.5-4.5 4.5"/><path d="M19.5 12H9a4.5 4.5 0 000 9h2"/>',
   review: '<path d="M6 3.5v17M18 3.5v17"/><path d="M9.5 8h-7M14.5 16h7M12 5v14"/>',
   minus: '<path d="M5.5 12h13"/>',
+  // `code-ide` P12: the page, the tree's "show everything" and "reveal".
+  page: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 8.5h17M8.5 8.5v11"/>',
+  dock: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M13.5 4.5v15"/><path d="M16 10l2 2-2 2"/>',
+  eyeOff: '<path d="M2.5 12s3.5-6.5 9.5-6.5c1.6 0 3 .4 4.2 1M21.5 12s-3.5 6.5-9.5 6.5c-1.6 0-3-.4-4.2-1"/><path d="M4.5 19.5l15-15"/>',
+  locate: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
   branch: '<circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8.5" r="2"/><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6"/>',
 };
 function _svg(name, size = 16) {
@@ -124,6 +135,9 @@ let _review = null;      // the review pane (`codeReview.js`, P4)
 let _try = null;         // Run → Try the app (`codeTry.js`, P10)
 let _scm = null;         // the Source Control view (`codeScm.js`, P5)
 let _debug = null;       // Run and Debug, and Testing (`codeDebug.js`, P7)
+let _presence = null;    // who is working where (`codePresence.js`, P11)
+let _showAll = false;    // the tree shows dotfiles and ignored files (P12)
+try { _showAll = localStorage.getItem(ALL_LS) === '1'; } catch (_) { /* private mode */ }
 let _stopAt = null;      // where the program is paused: {path, line}
 // `code-ide` P6: the file endings a language server was found for in this
 // project (null until asked), and what the servers say, for the Problems tab.
@@ -218,6 +232,8 @@ function _build() {
   acts.appendChild(projectBtn);
   acts.appendChild(_ibtn('agent', 'Show or hide the agent (Ctrl+Alt+I)', () => _chat && _chat.toggle(), 'cde-agent-toggle'));
   acts.appendChild(_ibtn('gear', 'Editor settings', () => _openSettings()));
+  const pageBtn = _ibtn('page', 'Open Code as its own page', () => _togglePage(), 'cde-page-toggle');
+  acts.appendChild(pageBtn);
   const close = _el('button', 'close-btn');
   close.type = 'button';
   close.title = 'Close';
@@ -261,12 +277,15 @@ function _build() {
   const filesBar = _el('div', 'cde-files-bar');
   // The header hides when the window docks, so the project and the
   // settings are reachable from the files bar and the status bar too.
-  const projectName = _btn('No project', () => _pickProject(), 'cde-project-name');
+  const projectName = _btn('No project', () => _switchProject(), 'cde-project-name');
   filesBar.appendChild(projectName);
   filesBar.appendChild(_ibtn('newFile', 'New file', () => _newEntry('new_file')));
   filesBar.appendChild(_ibtn('newFolder', 'New folder', () => _newEntry('new_folder')));
   filesBar.appendChild(_ibtn('refresh', 'Read the folder again', () => _refreshTree()));
   filesBar.appendChild(_ibtn('collapse', 'Collapse folders', () => { for (const [k, v] of _tree) if (k) v.open = false; _renderTree(); }));
+  filesBar.appendChild(_ibtn('locate', 'Reveal the open file in the tree', () => revealInTree()));
+  const allBtn = _ibtn('eyeOff', '', () => _setShowAll(!_showAll), 'cde-tree-all');
+  filesBar.appendChild(allBtn);
   const tree = _el('ul', 'cde-tree');
   tree.setAttribute('role', 'tree');
   tree.setAttribute('aria-label', 'Files');
@@ -326,6 +345,9 @@ function _build() {
   bar.appendChild(enc);
   bar.appendChild(lang);
   bar.appendChild(_ibtn('gear', 'Editor settings', () => _openSettings(), 'cde-bar-ibtn'));
+  // The header hides when the window docks, so the page is a press away here too.
+  const barPage = _ibtn('page', 'Open Code as its own page', () => _togglePage(), 'cde-bar-ibtn cde-page-toggle');
+  bar.appendChild(barPage);
 
   const layer = _el('div', 'cde-layer');
   layer.hidden = true;
@@ -340,7 +362,7 @@ function _build() {
   return {
     modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
     files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
-    termBtn, agentBtn,
+    termBtn, agentBtn, allBtn, pageBtns: [pageBtn, barPage],
   };
 }
 
@@ -455,6 +477,10 @@ function _renderTabs(g) {
     tab.classList.toggle('is-dirty', _dirty(doc));
     tab.classList.toggle('is-gone', !!doc.gone);
     tab.title = doc.preview ? `Preview of ${doc.of}` : path;
+    // `B2331`: an agent is writing this file now.
+    const writer = _presence && !doc.preview ? _presence.writer(path) : '';
+    tab.classList.toggle('is-agent', !!writer);
+    if (writer) tab.title = `${path}: ${writer} is changing it`;
     const name = _el('button', 'cde-tab-name', _docLabel(doc));
     name.type = 'button';
     name.addEventListener('click', () => _show(gi, path));
@@ -466,6 +492,19 @@ function _renderTabs(g) {
     x.appendChild(_svg('x', 12));
     x.addEventListener('click', (e) => { e.stopPropagation(); _closeTab(gi, path); });
     tab.appendChild(name);
+    if (writer) {
+      const badge = _el('span', 'cde-tab-agent', writer);
+      badge.setAttribute('aria-label', `${writer} is changing this file`);
+      tab.appendChild(badge);
+    }
+    // `B2333`: who else is in this file now.
+    const others = LV.peerNames((doc.peers || []).filter((p) => p.kind === 'person'));
+    if (others.length) {
+      const here = _el('span', 'cde-tab-peers', String(others.length));
+      here.title = `Also editing: ${others.join(', ')}`;
+      here.setAttribute('aria-label', here.title);
+      tab.appendChild(here);
+    }
     tab.appendChild(x);
     g.tabs.appendChild(tab);
   }
@@ -512,6 +551,7 @@ function _textState(doc) {
 
 function _dirty(doc) {
   if (doc.kind !== 'text') return false;
+  if (doc.live && doc.live.isLive()) return doc.live.pending();   // `B2333`: the server writes it
   const st = _textState(doc);
   return !!(st && doc.saved && !st.doc.eq(doc.saved));
 }
@@ -539,6 +579,11 @@ function _edFor(doc, gi) {
     onBlur: () => { if (_settings.autosave === 'focus' && _dirty(doc)) _save(doc); },
     extra: [
       ...(_lspFor(doc.path) ? LS.lspExtensions(_cm, _lspBridge(doc)) : []),
+      // `code-ide` P13: the others in the file, and where this person is.
+      LV.peersField(_cm).field,
+      _cm.view.EditorView.updateListener.of((u) => {
+        if (u.selectionSet && doc.live) { const r = u.state.selection.main; doc.live.select(r.anchor, r.head); }
+      }),
       // `code-ide` P7: the breakpoint gutter and the paused line.
       ...E.debugExtensions(_cm, {
         toggle: (line) => _debug && _debug.toggleBreakpoint(doc.path, line),
@@ -561,6 +606,7 @@ function _edFor(doc, gi) {
 function _changed(doc, gi, u) {
   const synced = u.transactions.some((tr) => tr.annotation(_sync));
   if (!synced) {
+    if (doc.live) doc.live.local(u.changes);   // `B2333`: to everyone else in the file
     // The same file in the other group follows.
     for (let h = 0; h < _groups.length; h += 1) {
       if (h === gi || !doc.ed[h]) continue;
@@ -721,6 +767,7 @@ function _dropDoc(path) {
   const doc = _docs.get(path);
   if (!doc) return;
   if (doc.blob) URL.revokeObjectURL(doc.blob);
+  if (doc.live) { doc.live.leave(); doc.live = null; }   // `B2333`: what's typed goes first
   // The server's copy goes back to the file on disk (the agent may still ask).
   if (doc.kind === 'text' && _project && _lspFor(path)) {
     _api('/api/code/lsp/closed', { method: 'POST', body: { project: _project, path } }).catch(() => {});
@@ -779,7 +826,7 @@ async function _open(path, gi = _focus) {
       doc.saved = _cm.state.Text.of(String(got.text).split(/\r\n|\r|\n/));
     }
     if (_docs.has(path)) doc = _docs.get(path);   // opened meanwhile
-    else { _docs.set(path, doc); if (doc.kind === 'text') _loadBase(doc); }
+    else { _docs.set(path, doc); if (doc.kind === 'text') { _loadBase(doc); _goLive(doc); } }
     _status('');
   }
   _show(Math.min(gi, Math.max(0, _groups.length - 1)), path);
@@ -790,6 +837,7 @@ async function _save(doc) {
   if (!doc || doc.kind !== 'text') return false;
   const st = _textState(doc);
   if (!st) return false;
+  if (doc.live && doc.live.isLive()) return _saveLive(doc);
   const text = st.doc.toString();
   _status(`Saving ${_base(doc.path)}…`);
   try {
@@ -838,6 +886,118 @@ function _replaceText(doc, text, sha) {
   doc.gone = false;
   _paintDirty(doc);
   _refreshPreviews(doc.path);
+}
+
+/* ───────────── live editing together (`code-ide` P13, `B2333`) ───────────── */
+
+/** Every editor's state of `doc`, given `spec` (a change made elsewhere, or an effect). */
+function _toEveryGroup(doc, spec) {
+  for (let i = 0; i < _groups.length; i += 1) {
+    const e = doc.ed[i];
+    if (!e) continue;
+    const g = _groups[i];
+    if (g.active === doc.path && g.view) g.view.dispatch(spec);
+    else e.state = e.state.update(spec).state;
+  }
+}
+
+/** Join the file's live document. A file that can't be shared live stays as before. */
+async function _goLive(doc) {
+  const gen = _gen;
+  const live = LV.createLive({
+    cm: _cm,
+    api: _api,
+    project: _project,
+    path: doc.path,
+    onRemote: (changes, names) => {
+      if (doc.live !== live) return;
+      const T = _cm.state.Transaction;
+      if (!doc.ed.some((e) => e)) doc.initial = changes.apply(_cm.state.Text.of(String(doc.initial).split('\n'))).toString();
+      _toEveryGroup(doc, { changes, annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)] });
+      _paintDirty(doc);
+      clearTimeout(doc.previewTimer);
+      doc.previewTimer = setTimeout(() => _refreshPreviews(doc.path), 300);
+      const agents = names.filter((n) => n && (n.startsWith('agent:') || n === 'your workstation'));
+      if (agents.length) {
+        const who = _livePeerName(doc, agents[0]);
+        _status(`${who} changed ${_base(doc.path)}`);
+      }
+    },
+    onPeers: (peers) => {
+      if (doc.live !== live) return;
+      doc.peers = peers;
+      _toEveryGroup(doc, { effects: LV.peersField(_cm).setPeers.of(peers) });
+      for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
+    },
+    onReset: (text) => {
+      if (doc.live !== live) return;
+      const st = _textState(doc);
+      const T = _cm.state.Transaction;
+      if (st) _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: text },
+        annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)] });
+      _paintDirty(doc);
+    },
+    onLost: () => {
+      if (doc.live !== live) return;
+      doc.live = null;
+      doc.peers = [];
+      _toEveryGroup(doc, { effects: LV.peersField(_cm).setPeers.of([]) });
+      const st = _textState(doc);
+      if (st) doc.saved = st.doc;   // the server wrote what it had
+      _paintDirty(doc);
+      _status(`${_base(doc.path)} is no longer shared live; saving works as before.`, 'warn');
+    },
+  });
+  doc.live = live;
+  let got;
+  try {
+    got = await live.start();
+  } catch (_) {
+    if (doc.live === live) doc.live = null;   // too big, not text, or no workstation: as before
+    return;
+  }
+  if (gen !== _gen || doc.live !== live) { live.leave(); return; }
+  // What the editor shows becomes the shared text (someone else may have it open already).
+  const st = _textState(doc);
+  const shared = String(got.text);
+  if (st && st.doc.toString() !== shared) {
+    const T = _cm.state.Transaction;
+    _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: shared },
+      annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)] });
+  } else if (!st) {
+    doc.initial = shared;
+  }
+  doc.saved = _cm.state.Text.of(shared.split('\n'));
+  _paintDirty(doc);
+}
+
+/** What an agent's or the workstation's change is called on the status line. */
+function _livePeerName(doc, who) {
+  const want = who === 'your workstation' ? 'workstation' : 'agent';
+  const hit = (doc.peers || []).find((p) => p.kind === want);
+  if (hit) return hit.name;
+  return who === 'your workstation' ? 'Your workstation' : who.replace(/^agent:/, '');
+}
+
+async function _saveLive(doc) {
+  _status(`Saving ${_base(doc.path)}…`);
+  try {
+    const got = await doc.live.save();
+    const st = _textState(doc);
+    if (st) doc.saved = st.doc;
+    doc.sha = got.sha256;
+    doc.gone = false;
+    doc.stale = false;
+    _status(`Saved ${_base(doc.path)}`, 'ok');
+    if (_scm) _scm.changed();
+    if (_lspFor(doc.path)) _api('/api/code/lsp/saved', { method: 'POST', body: { project: _project, path: doc.path } }).catch(() => {});
+    _paintDirty(doc);
+    _refreshPreviews(doc.path);
+    return true;
+  } catch (e) {
+    _status(e.message, 'error');
+    return false;
+  }
 }
 
 /** The server refused a save because the file changed under it. */
@@ -921,7 +1081,7 @@ async function _compare(doc, theirs) {
 /* ───────────── the file tree ───────────── */
 
 async function _loadDir(dir) {
-  const got = await _api(`/api/code/tree?project=${_q(_project)}&path=${_q(dir)}`);
+  const got = await _api(`/api/code/tree?project=${_q(_project)}&path=${_q(dir)}${_showAll ? '&all=1' : ''}`);
   const prev = _tree.get(dir);
   _tree.set(dir, { entries: got.entries || [], truncated: !!got.truncated, open: prev ? prev.open : dir === '' });
   return got;
@@ -962,6 +1122,7 @@ function _renderTree() {
       row.style.paddingLeft = `${6 + depth * 14}px`;
       row.tabIndex = path === _sel || (!_sel && parent === ul && !ul.querySelector('.cde-row')) ? 0 : -1;
       row.classList.toggle('is-sel', path === _sel);
+      if (e.hidden) row.classList.add('is-hidden');
       const open = e.type === 'dir' && _tree.get(path)?.open;
       if (e.type === 'dir') {
         li.setAttribute('aria-expanded', String(!!open));
@@ -1051,6 +1212,7 @@ function _rowMenu(path, type, x, y) {
     ['Rename…', () => _rename(path)],
     ['Delete…', () => _delete(path, type)],
     ['Copy path', () => { uiModule.copyToClipboard(`${_project}/${path}`); }],
+    [_showAll ? 'Hide ignored files and dotfiles' : 'Show ignored files and dotfiles', () => _setShowAll(!_showAll)],
   ];
   _menu(items, x, y);
 }
@@ -1252,12 +1414,19 @@ async function _recheck(doc) {
   }
   doc.gone = false;
   if (doc.kind !== 'text' || got.binary || got.too_large || got.sha256 === doc.sha) return;
+  // `B2333`: a live file's outside change is merged into it by the server,
+  // and arrives as a change like anyone's.
+  if (doc.live && doc.live.isLive()) { doc.sha = got.sha256; return; }
+  // `B2331`: the agent whose tool wrote it, when its checkpoint names one.
+  const who = _presence ? _presence.writer(doc.path) || _presence.writer(_relPath(doc.path))
+    || ((await _presence.refresh()) && _presence.writer(doc.path)) : '';
+  const what = who ? `${who} changed ${_base(doc.path)}` : `${_base(doc.path)} changed in your workstation`;
   if (!_dirty(doc)) {
     _replaceText(doc, got.text, got.sha256);
-    _status(`${_base(doc.path)} changed in your workstation and was reloaded`);
+    _status(`${what} and it was reloaded`);
   } else {
     doc.stale = true;
-    _status(`${_base(doc.path)} changed in your workstation. Saving will ask what to keep.`, 'warn');
+    _status(`${what}. Saving will ask what to keep.`, 'warn');
   }
 }
 
@@ -1882,6 +2051,10 @@ function _commands() {
     ['Split the editor / join', 'Ctrl+\\', () => _split()],
     ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
     ['Open project…', '', () => _pickProject()],
+    ['Switch project…', 'Ctrl+Alt+O', () => _switchProject()],
+    ['Reveal in tree', 'Ctrl+Alt+R', () => revealInTree()],
+    ['Show or hide ignored files and dotfiles', '', () => _setShowAll(!_showAll)],
+    ['Code as its own page / beside the chat', '', () => _togglePage()],
     ['Editor settings…', 'Ctrl+,', () => _openSettings()],
     ['Change language mode…', '', () => _pickLanguage()],
     ['Toggle word wrap', 'Alt+Z', flip('word_wrap')],
@@ -2377,6 +2550,7 @@ async function _setProject(path) {
   _syncTitle();
   _watchLoop(gen);
   _problemsLoop(gen);
+  if (_presence) _presence.start();
   // Which files have a language server here, before the tabs open, so each
   // opens with its own; a slow answer does not hold the tabs up for long.
   await Promise.race([_loadLsp(gen), new Promise((r) => setTimeout(r, 3000))]);
@@ -2441,6 +2615,7 @@ function _syncTitle() {
   _win.projectName.textContent = _project ? _base(_project) : 'No project';
   _win.projectName.title = _project || '';
   _win.projectBtn.lastChild.textContent = _project ? _base(_project) : 'Open project';
+  codePage().follow({ project: _project, path: g && g.active && !g.active.startsWith('preview:') ? g.active : '' });
   const dirty = [..._docs.values()].filter(_dirty).length;
   if (dirty && !_win.status.classList.contains('cde-tone-error') && !_win.status.classList.contains('cde-tone-warn')) {
     _status(`${dirty} ${dirty === 1 ? 'file has' : 'files have'} unsaved changes`);
@@ -2481,6 +2656,8 @@ function _keys(e) {
   else if (mod && e.shiftKey && k === 'o') act = () => _symbolsInFile();
   else if (e.ctrlKey && e.altKey && k === 't') act = () => _symbolsInProject();
   else if (e.ctrlKey && e.altKey && k === 'g') act = () => _toggleBlame();
+  else if (e.ctrlKey && e.altKey && k === 'o') act = () => _switchProject();
+  else if (e.ctrlKey && e.altKey && k === 'r') act = () => revealInTree();
   else if (mod && !e.shiftKey && !e.altKey && k === 'g') act = () => _goToLine();
   else if (mod && !e.shiftKey && k === 'b') act = () => _toggleSide();
   else if (mod && e.key === '\\') act = () => _split();
@@ -2518,6 +2695,7 @@ function _teardown() {
   _try = null;
   _scm = null;
   if (_debug) { _debug.destroy(); _debug = null; }
+  if (_presence) { _presence.destroy(); _presence = null; }
   _stopAt = null;
   for (const p of [..._docs.keys()]) _dropDoc(p);
   _tree.clear();
@@ -2526,6 +2704,8 @@ function _teardown() {
   const modal = _win.modal;
   _win = null;
   if (modal.parentNode) modal.parentNode.removeChild(modal);
+  // Closed on the page: the chat comes back where the page was.
+  if (modal.classList.contains('cde-paged')) codePage().dock();
 }
 
 let _barFrame = 0;
@@ -2555,6 +2735,8 @@ export async function openCode(opts = {}) {
   if (!_sync) _sync = _cm.state.Annotation.define();
   if (_win) return true;   // opened while the editor loaded
   _win = _build();
+  _paintShowAll();
+  placed('dock');
   _term = createTerminalPanel({
     api: _api,
     project: () => _project,
@@ -2661,6 +2843,15 @@ export async function openCode(opts = {}) {
     },
   });
   _win.main.appendChild(_chat.node);
+  // `B2331`: who is working in the project, under the status line.
+  _presence = createPresence({
+    api: _api,
+    project: () => _project,
+    status: _status,
+    dialog: _dialog,
+    onChange: () => { for (const g of _groups) _renderTabs(g); },
+  });
+  _win.content.insertBefore(_presence.node, _win.main);
   document.body.appendChild(_win.modal);
   Modals.register(MODAL_ID, { restoreFn: () => _syncBar(), closeFn: _teardown });
   Modals.injectMinimizeButton(_win.modal, MODAL_ID);
@@ -2712,6 +2903,124 @@ export async function closeCode() {
 }
 
 export function isCodeOpen() { return !!_win; }
+
+/* ───────────── the page, and the whole tree (`code-ide` P12) ───────────── */
+
+/** The window's own node, which the page (`codePage.js`) and the workspace
+ *  column seat; null while the window is closed. */
+export function windowNode() { return _win ? _win.modal : null; }
+
+/** Where the window now sits, `page` or `dock`: its two page buttons say what
+ *  a press does next. */
+export function placed(where) {
+  if (!_win) return;
+  const paged = where === 'page';
+  for (const b of _win.pageBtns) {
+    const label = paged ? 'Put Code back beside the chat' : 'Open Code as its own page';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.setAttribute('aria-pressed', String(paged));
+    b.replaceChildren(_svg(paged ? 'dock' : 'page', b.classList.contains('cde-bar-ibtn') ? 14 : 16));
+  }
+  // Moving between hosts changes the editors' size; each measures again.
+  requestAnimationFrame(() => { for (const g of _groups) if (g.view) g.view.requestMeasure(); });
+}
+
+function _togglePage() {
+  const page = codePage();
+  if (page.isShown()) return page.dock();
+  const g = _groups[_focus];
+  return page.go({ project: _project, path: g && g.active && !g.active.startsWith('preview:') ? g.active : '' });
+}
+
+function _paintShowAll() {
+  if (!_win) return;
+  const b = _win.allBtn;
+  const label = _showAll ? 'Hide ignored files and dotfiles' : 'Show ignored files and dotfiles';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.setAttribute('aria-pressed', String(_showAll));
+  b.replaceChildren(_svg(_showAll ? 'preview' : 'eyeOff'));
+  _win.tree.classList.toggle('cde-tree-showing-all', _showAll);
+}
+
+/** Show or hide dotfiles and what `.gitignore` hides, remembered on this device. */
+async function _setShowAll(on) {
+  _showAll = !!on;
+  try { localStorage.setItem(ALL_LS, _showAll ? '1' : '0'); } catch (_) { /* private mode */ }
+  _paintShowAll();
+  await _refreshTree();
+}
+
+/**
+ * Show a file in the tree: its folders opened, the row selected and scrolled
+ * to, the Files tab in front. A file the tree hides (a dotfile, an ignored
+ * one) turns on "show everything" first. With no path, the file in front.
+ */
+export async function revealInTree(path = '') {
+  if (!_win || !_project) return false;
+  const g = _groups[_focus];
+  const want = String(path || (g && g.active) || '');
+  if (!want || want.startsWith('preview:')) return false;
+  const parts = want.split('/').filter(Boolean);
+  const name = parts[parts.length - 1];
+  const dirs = parts.slice(0, -1).map((_p, i) => parts.slice(0, i + 1).join('/'));
+  if (!_showAll && parts.some((p) => p.startsWith('.'))) await _setShowAll(true);
+  const load = async () => {
+    if (!_tree.has('')) await _loadDir('');
+    for (const d of dirs) {
+      if (!_tree.has(d)) await _loadDir(d);
+      _tree.get(d).open = true;
+    }
+  };
+  try {
+    await load();
+    const parent = _tree.get(dirs.length ? dirs[dirs.length - 1] : '');
+    const listed = (n, d) => !!(n && n.entries.some((e) => e.name === d));
+    let hiddenSomewhere = !listed(parent, name);
+    for (let i = 0; i < dirs.length && !hiddenSomewhere; i += 1) {
+      hiddenSomewhere = !listed(_tree.get(i ? dirs[i - 1] : ''), parts[i]);
+    }
+    if (hiddenSomewhere && !_showAll) { await _setShowAll(true); await load(); }
+  } catch (e) {
+    _status(e.message, 'error');
+    return false;
+  }
+  _sel = want;
+  _sidePane('files');
+  _toggleSide(true);
+  _renderTree();
+  const row = _win.tree.querySelector(`.cde-row[data-path="${CSS.escape(want)}"]`);
+  if (row) { row.scrollIntoView({ block: 'center' }); row.focus(); }
+  return !!row;
+}
+
+/** The project switcher: recent projects, then every folder in the person's
+ *  projects folders in their workstation; "Browse…" opens the folder picker. */
+async function _switchProject() {
+  if (!_win) return;
+  let found = null;
+  const source = async (q) => {
+    if (!found) {
+      try { found = (await _api('/api/code/projects')).projects || []; } catch (e) { found = []; _status(e.message, 'error'); }
+    }
+    const recent = (_settings.recent_projects || []);
+    const seen = new Set();
+    const all = [];
+    for (const p of recent) { if (!seen.has(p)) { seen.add(p); all.push({ name: _base(p), path: p, recent: true }); } }
+    for (const p of found) { if (!seen.has(p.path)) { seen.add(p.path); all.push({ name: p.name, path: p.path, recent: false }); } }
+    const needle = q.toLowerCase();
+    const items = all.filter((p) => !needle || p.name.toLowerCase().includes(needle) || p.path.toLowerCase().includes(needle))
+      .map((p) => ({
+        label: p.path === _project ? `${p.name} (open)` : p.name,
+        detail: p.recent ? `${p.path}, recent` : p.path,
+        run: () => (p.path === _project ? null : _setProject(p.path)),
+      }));
+    items.push({ label: 'Browse for a folder…', detail: 'Any folder in your workstation home', run: () => _pickProject() });
+    return items;
+  };
+  return _palette('', source, 'Switch project: type a name');
+}
 
 /* ───────────── what Apollo uses ───────────── */
 
@@ -2819,6 +3128,31 @@ export function state() {
   };
 }
 
-window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, openWindow: openCode });
+/**
+ * `code-ide` P11 (`B2331`). Open a project in the Code window and, with
+ * `goal`, bind that Apollo goal of the person's to it, so its leads and
+ * teammates work there and each change they make is a checkpoint the window
+ * reviews and undoes. What Apollo's "work on this in Code" calls. Answers
+ * `{ project, goal }` (goal null when none was bound), or null when the
+ * window could not open the project.
+ */
+export async function project({ name, path, goal } = {}) {
+  const where = String(path || name || '');
+  const ok = await openCode(where ? { project: where } : {});
+  if (!ok || !_project || (where && _project !== where)) return null;
+  let bound = null;
+  if (goal) {
+    try {
+      bound = await _api('/api/code/goals/bind', { method: 'POST', body: { goal: String(goal), project: _project } });
+      _status(`“${bound.title}” now works in this project.`, 'ok');
+      if (_presence) _presence.refresh();
+    } catch (e) {
+      _status(e.message, 'error');
+    }
+  }
+  return { project: _project, goal: bound ? bound.goal : null };
+}
 
-export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, MODAL_ID };
+window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, project, openWindow: openCode, revealInTree });
+
+export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, project, windowNode, placed, revealInTree, MODAL_ID };
