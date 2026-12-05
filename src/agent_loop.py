@@ -17,7 +17,7 @@ import threading
 import logging
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, AsyncGenerator, Iterable, List, Dict, NamedTuple, Optional, Set
+from typing import Any, AsyncGenerator, Callable, Iterable, List, Dict, NamedTuple, Optional, Set
 from urllib.parse import urlparse
 
 from src.llm_core import (
@@ -7616,6 +7616,18 @@ def run_is_unlimited(endpoint_url: str) -> bool:
 AGENT_METER_EVENT_TYPES = ("agent_prep", "agent_budget")
 
 
+def _told_model_call(callback, round_num: int, messages, tool_schemas=None) -> None:
+    """Apollo. ``stream_agent_loop``'s ``on_model_call``, with the request's
+    size; never raises into the run."""
+    if callback is None:
+        return
+    try:
+        size = estimate_tokens(messages) + len(json.dumps(tool_schemas or [])) // 4
+        callback(int(round_num), int(size))
+    except Exception:
+        logger.debug("on_model_call failed", exc_info=True)
+
+
 def _agent_prep_frame(prep_timings: Dict[str, float], running: Optional[str] = None) -> str:
     """One `agent_prep` SSE frame. `P4-08`.
 
@@ -7811,8 +7823,15 @@ async def stream_agent_loop(
     approval_ttl_seconds: Optional[int] = None,
     approval_held_by_run: bool = False,
     pinned_tools: Optional[Set[str]] = None,
+    on_model_call: Optional[Callable[[int, int], None]] = None,
 ) -> AsyncGenerator[str, None]:
     """Streaming agent loop generator.
+
+    ``on_model_call`` (Apollo): called with the step and the request's size in
+    tokens (messages and tool schemas, estimated) just before each request goes
+    to the model, so a goal's board can say the model is reading a prompt of
+    that size (`apollo.watch`). ``None`` for every other caller; a callback that
+    raises changes nothing.
 
     ``pinned_tools`` (`B1372`): names the turn's suite plan keeps whatever the
     room (`plan_turn_tool_suite`'s `pinned_tools`). A scheduled task passes its
@@ -8425,6 +8444,7 @@ async def stream_agent_loop(
                 )
             return f'data: {json.dumps({"type": "agent_terminal", "data": terminal_metadata})}\n\n'
 
+        _told_model_call(on_model_call, 1, direct_messages)
         try:
             async for chunk in stream_llm_with_fallback(
                 [(endpoint_url, model, headers)] + list(fallbacks or []),
@@ -10914,6 +10934,7 @@ async def stream_agent_loop(
         )
         _retry_round_in_words = False   # `B1281`
         _retry_round_without_tools = False   # `B1989`
+        _told_model_call(on_model_call, round_num, messages, all_tool_schemas)
         async for chunk in stream_llm_with_fallback(
             _candidates,
             messages,

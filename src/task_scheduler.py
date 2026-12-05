@@ -4770,9 +4770,11 @@ class TaskScheduler:
             try:
                 # Persist the actual exception message so the UI can show it
                 err_text = f"{type(exec_exc).__name__}: {exec_exc}"
+                from src.apollo.watch import ModelStalled
                 from src.endpoint_resolver import NoUsableModel
-                if isinstance(exec_exc, NoUsableModel):
+                if isinstance(exec_exc, (NoUsableModel, ModelStalled)):
                     # `D-2026-10-07-02` §1: why it did not run, as a sentence.
+                    # A goal's model that stopped says so the same way.
                     err_text = str(exec_exc)
                 run_obj = db.query(TaskRun).filter(TaskRun.id == run_id).first()
                 if run_obj and run_obj.status in ("running", "success"):
@@ -6171,6 +6173,11 @@ class TaskScheduler:
         # which model actually produced the output). `P8-27`: against this run,
         # not against the scheduler.
         self.set_run_model(run_id, model)
+        # An agent's run on an Apollo goal is on the goal's model or none
+        # (`_goal_pin`). The owner's test on Cybertooth, 2026-12-04: the picked
+        # model failed to load and the Background Tasks model did the goal.
+        if agent_plan is not None and run_id is not None and self._leads_apollo_goal(task.id):
+            self._state_for(run_id)["goal_model"] = True
         # `B1448`. A hired agent's declared needs against the route it actually
         # got: a line in the run, not a refusal — the fit badge is the
         # measurement, this is the warning.
@@ -6325,6 +6332,11 @@ class TaskScheduler:
                 **({"pinned_tools": pinned_tools} if pinned_tools else {}),   # `B1372`
             )
         except Exception as e:
+            from src.apollo.watch import ModelStalled
+            if isinstance(e, ModelStalled):
+                # The goal's model stopped. A simple call to the same model
+                # would stop the same way, or answer for a run that did nothing.
+                raise
             logger.warning(f"Agent loop failed for task '{task.name}', falling back to simple call: {e}")
             from src.task_endpoint import task_llm_call_async
             messages: list = [{"role": "system", "content": system_prompt}]
@@ -6338,13 +6350,14 @@ class TaskScheduler:
                 messages.append(_trigger_msg)
             messages.extend(_context_msgs)
             messages.append({"role": "user", "content": task.prompt})
-            result = await task_llm_call_async(
-                messages,
-                fallback_url=endpoint_url,
-                fallback_model=model,
-                owner=task.owner,
-                timeout=120,
-            )
+            with self._goal_pin(run_id, endpoint_url, model, task.owner):
+                result = await task_llm_call_async(
+                    messages,
+                    fallback_url=endpoint_url,
+                    fallback_model=model,
+                    owner=task.owner,
+                    timeout=120,
+                )
 
         # Strip the model's chain-of-thought before saving/delivering. Task
         # output is LLM-only, so prose=True (which also removes untagged
@@ -6505,14 +6518,20 @@ class TaskScheduler:
 
     def run_live(self, run_id) -> dict:
         """What a run that is going now is saying: its last words, whether the
-        model is thinking, how much has streamed, and its steps so far. Empty
-        for a run that is not going in this process."""
+        model is thinking, how much has streamed, and its steps so far, and for
+        a goal's run its phase (reading the prompt, writing, a tool). Empty for
+        a run that is not going in this process."""
         state = self._runs().get(run_id)
         if not state:
             return {}
-        return {"saying": state.get("saying") or "", "thinking": bool(state.get("thinking")),
-                "streamed_tokens": int(state.get("live_chars") or 0) // 4,
-                "model": state.get("model"), "steps": list(state.get("steps") or [])}
+        out = {"saying": state.get("saying") or "", "thinking": bool(state.get("thinking")),
+               "streamed_tokens": int(state.get("live_chars") or 0) // 4,
+               "model": state.get("model"), "steps": list(state.get("steps") or [])}
+        # Apollo. What a goal's model is doing right now (`apollo.watch`).
+        if state.get("phase"):
+            from src.apollo.watch import live as _phase_live
+            out["phase"] = _phase_live(state)
+        return out
 
     async def _start_apollo_after(self, run_id, next_task_id: str, *, wait: float = 120.0) -> bool:
         """Phase 5. The fleet's next run for an Apollo goal — a delegate, a
@@ -6599,6 +6618,25 @@ class TaskScheduler:
     #: to the scheduler's own retry. A goal that is owed its next run is given
     #: as many (`_settle_apollo`), then asks the person.
     APOLLO_SETTLE_TRIES = 30
+
+    def _goal_pin(self, run_id, endpoint_url, model, owner, headers=None):
+        """Inside it, a run of an Apollo goal has its model as the only
+        background-task candidate (`task_endpoint.task_model_pinned`): no
+        fallback, no grace call and no simple call on another model. Any
+        other run: the chain as it was.
+
+        The owner's test on Cybertooth (2026-12-04): GLM was the goal's model
+        and failed to load, and the run moved to qwen3.8-27b (the Background
+        Tasks model) without a word, while the model he had picked sat idle.
+        A goal's run that can't reach its model stops and says so instead.
+        """
+        slot = (self._runs().get(run_id) or {}) if run_id else {}
+        if not (slot.get("goal_model") and endpoint_url and model):
+            return contextlib.nullcontext()
+        from src.task_endpoint import task_model_pinned
+        if headers is None:
+            headers = _registered_endpoint_headers(endpoint_url, owner or None)
+        return task_model_pinned(endpoint_url, model, headers)
 
     def _leads_apollo_goal(self, task_id: str) -> bool:
         """Whether this scheduled task is the run of an Apollo task's lead.
@@ -7002,6 +7040,15 @@ class TaskScheduler:
         _slot["apollo_live"] = (_live, endpoint_url)
         _slot["saying"] = ""
         _slot["live_chars"] = int(_slot.get("live_chars") or 0)
+        # Apollo. What a goal's model is doing (reading its prompt, writing, a
+        # tool), read from this run's own events, and the watch that cuts the
+        # run when the model stops (`apollo.watch`). The owner's test on
+        # Cybertooth, 2026-12-04: GLM stopped at 170 tokens and the board said
+        # "Thinking…" for as long as he left it.
+        from src.apollo import watch as _apollo_watch
+        _watch = _apollo_watch.RunWatch(_slot, model) if _slot.get("goal_model") else None
+        if _watch is not None:
+            _loop_extra["on_model_call"] = _watch.sent
 
         # Honor per-task max_steps (defense against runaway agent loops).
         # Falls back to 20 if not set — the historical default.
@@ -7022,12 +7069,13 @@ class TaskScheduler:
             elif _waits == "chat":
                 await wait_for_chat_quiet(f"agent task {task.name}")
             from src.task_endpoint import resolve_task_candidates
-            _task_fallbacks = resolve_task_candidates(
-                fallback_url=endpoint_url,
-                fallback_model=model,
-                fallback_headers=headers,
-                owner=task.owner or None,
-            )[1:]
+            with self._goal_pin(run_id, endpoint_url, model, task.owner, headers):
+                _task_fallbacks = resolve_task_candidates(
+                    fallback_url=endpoint_url,
+                    fallback_model=model,
+                    fallback_headers=headers,
+                    owner=task.owner or None,
+                )[1:]
         except Exception:
             _task_fallbacks = []
         # `B2241`. The reasoning cache consults the run and, when it finished
@@ -7057,197 +7105,206 @@ class TaskScheduler:
         _cache_request = "\n\n".join(
             _reasoning_cache.latest_request([m]) for m in messages[1:]
             if isinstance(m, dict) and m.get("role") == "user")
-        async for event_str in _reasoning_cache.around(stream_agent_loop(
-            endpoint_url=endpoint_url,
-            model=model,
-            messages=messages,
-            max_rounds=_task_max_rounds,
-            session_id=session_id,
-            owner=task.owner,
-            headers=headers,
-            disabled_tools=disabled_tools,
-            relevant_tools=relevant_tools,
-            fallbacks=_task_fallbacks,
-            workload=_workload,
-            **_loop_extra,
-        ), owner=task.owner, scope=_cache_scope, messages=messages, workload=_workload,
-                session_id=session_id, disabled_tools=disabled_tools,
-                untrusted_seen=bool(trigger_context_msg or context_msgs),
-                build_from=True, local_only=_cache_local, consult=_cache_consult,
-                request=_cache_request):
-            if event_str.startswith("data: ") and not event_str.startswith("data: [DONE]"):
-                try:
-                    data = json.loads(event_str[6:])
-                    # Capture text from all event types, not just delta
-                    if "delta" in data:
-                        _n = len(str(data.get("delta") or ""))
-                        _live["chars"] += _n
-                        _slot["live_chars"] = int(_slot.get("live_chars") or 0) + _n
-                        if data.get("thinking"):
-                            _slot["thinking"] = True
-                            continue
-                        if data.get("link"):
-                            # `B1603`. A link the loop adds for a chat to
-                            # click (a new note, a research job) — not the
-                            # model's words, so not the run's answer.
-                            continue
-                        full_text += data["delta"]
-                        _slot["thinking"] = False
-                        _slot["saying"] = full_text[-400:]
-                    elif data.get("type") == "plan_update":
-                        # The lead wrote (or ticked) its plan: the goal's
-                        # board draws it. Dropped until now.
-                        await self._note_apollo_run(
-                            _slot, plan=(data.get("data") or {}).get("plan"))
-                    elif data.get("type") == "metrics":
-                        _m = data.get("data") or {}
+        try:
+            async with _apollo_watch.watching(_watch):
+                async for event_str in _reasoning_cache.around(stream_agent_loop(
+                    endpoint_url=endpoint_url,
+                    model=model,
+                    messages=messages,
+                    max_rounds=_task_max_rounds,
+                    session_id=session_id,
+                    owner=task.owner,
+                    headers=headers,
+                    disabled_tools=disabled_tools,
+                    relevant_tools=relevant_tools,
+                    fallbacks=_task_fallbacks,
+                    workload=_workload,
+                    **_loop_extra,
+                ), owner=task.owner, scope=_cache_scope, messages=messages, workload=_workload,
+                        session_id=session_id, disabled_tools=disabled_tools,
+                        untrusted_seen=bool(trigger_context_msg or context_msgs),
+                        build_from=True, local_only=_cache_local, consult=_cache_consult,
+                        request=_cache_request):
+                    if event_str.startswith("data: ") and not event_str.startswith("data: [DONE]"):
                         try:
-                            _in = max(0, int(_m.get("input_tokens") or 0))
-                            _out = max(0, int(_m.get("output_tokens") or 0))
-                        except (TypeError, ValueError):
-                            _in = _out = 0
-                        _live["metered"] = True
-                        await self._note_apollo_run(_slot, tokens=(_in, _out), endpoint_url=endpoint_url)
-                    elif data.get("type") == "tool_start":
-                        # A tool call is the model's output too, and arrives
-                        # with no delta: counted here, so a run that only calls
-                        # tools doesn't read as nothing streamed (`run_live`).
-                        _n = len(str(data.get("command") or "")) + len(str(data.get("tool") or ""))
-                        _live["chars"] += _n
-                        _slot["live_chars"] = int(_slot.get("live_chars") or 0) + _n
-                        # `P8-25`. The run's step log. These events already
-                        # carried everything an Activity row needs to say what
-                        # a task did, and nothing read them.
-                        self._record_run_step(
-                            run_id,
-                            kind="tool",
-                            tool=data.get("tool") or "?",
-                            round=data.get("round"),
-                            detail=data.get("command") or "",
-                            status="running",
-                            # `D-2026-10-29-01` §1 (`B1605`). A hire's step
-                            # that ran after outside content without a card,
-                            # because the hire allows it: the run says so.
-                            **({"hire_approved": True} if data.get("hire_approved") else {}),
-                        )
-                    elif data.get("type") == "tool_blocked":
-                        # Refused by policy — it never ran, and that is the most
-                        # useful line in the log when a task did less than asked.
-                        self._record_run_step(
-                            run_id,
-                            kind="tool",
-                            tool=data.get("tool") or "?",
-                            round=data.get("round"),
-                            detail=data.get("command") or "",
-                            status="blocked",
-                            output=data.get("reason") or "",
-                        )
-                    elif data.get("type") == "tool_output":
-                        # Tool results — capture summary so we have SOMETHING even
-                        # if the model never produces a final text response
-                        tool_summary = data.get("stdout") or data.get("output") or data.get("result") or ""
-                        # `B600`. This read `"error" if data.get("exit_code")
-                        # else "ok"`, and only the shell and python branches ever
-                        # set `exit_code` — so ~70 tools reported `ok` whatever
-                        # happened, including a `web_fetch` that 404'd. The event
-                        # states its own outcome now (`agent_loop.tool_outcome`);
-                        # the fallback keeps an older event readable rather than
-                        # calling it an error for lacking a field it predates.
-                        _status = data.get("status")
-                        if _status not in ("ok", "error"):
-                            _status = "error" if data.get("exit_code") else "ok"
-                        approval = data.get("ask_user")
-                        _asked = (isinstance(approval, dict)
-                                  and approval.get("kind") == "tool_approval")
-                        self._close_run_step(
-                            run_id,
-                            tool=data.get("tool") or "?",
-                            round_=data.get("round"),
-                            status=_status,
-                            output=tool_summary if isinstance(tool_summary, str) else "",
-                            asked=_asked,   # `B1648`
-                        )
-                        if isinstance(tool_summary, str) and tool_summary.strip():
-                            tool_results.append(f"[{data.get('tool', '?')}] {tool_summary[:500]}")
-                        if _asked:
-                            approval_pause = {
-                                "tool": data.get("tool") or "tool",
-                                "approval_id": approval.get("approval_id"),
-                                # `B899`. Why the card exists, in the card's own
-                                # words. `public_payload`'s `description` is
-                                # `reason or default_reason()` (`P4-04`), already
-                                # derived from the card's own state — so it says
-                                # "Untrusted context influenced this run" only
-                                # when the run was tainted, and says something
-                                # else (a strict-rung confirm, `P7-03`; a
-                                # self-escalation the assistant asked for,
-                                # `P7-02`) when it was not. Reused here rather
-                                # than re-asserting "after untrusted context" for
-                                # every card (`Law 7`/`Law 14`), which blamed
-                                # untrusted content on cards that never saw any
-                                # (`Law 10`).
-                                "reason": (approval.get("description") or "").strip(),
-                            }
-                            if _may_wait:
-                                # `P22-17`. A workflow step parks on the card:
-                                # it stays pending (its own deadline, above),
-                                # the person answers it from a notification,
-                                # and Allow resumes this step ONCE. Raised, a
-                                # `BaseException`, so `_execute_llm_task`'s
-                                # fallback cannot answer around it.
-                                from src.builtin_actions import WAIT_KIND_APPROVAL, TaskWaiting
-                                # Marked counted before the write, not after: a
-                                # Stop that lands during it must not have the
-                                # run's way out count this stretch a second
-                                # time (`_note_apollo_cut`).
-                                _live["noted"] = True
-                                await self._note_apollo_run(_slot, tokens=self._streamed_tokens(_live),
-                                                      endpoint_url=endpoint_url)
-                                raise TaskWaiting(
-                                    f"Waiting for your yes on {approval_pause['tool']}",
-                                    kind=WAIT_KIND_APPROVAL,
-                                    approval_id=approval_pause["approval_id"],
-                                    session_id=session_id,
-                                    tool=approval_pause["tool"],
-                                    reason=approval_pause["reason"],
-                                    until=approval.get("expires_at"),
-                                    card=approval,
+                            data = json.loads(event_str[6:])
+                            if _watch is not None and isinstance(data, dict):
+                                _watch.saw(data)
+                            # Capture text from all event types, not just delta
+                            if "delta" in data:
+                                _n = len(str(data.get("delta") or ""))
+                                _live["chars"] += _n
+                                _slot["live_chars"] = int(_slot.get("live_chars") or 0) + _n
+                                if data.get("thinking"):
+                                    _slot["thinking"] = True
+                                    continue
+                                if data.get("link"):
+                                    # `B1603`. A link the loop adds for a chat to
+                                    # click (a new note, a research job) — not the
+                                    # model's words, so not the run's answer.
+                                    continue
+                                full_text += data["delta"]
+                                _slot["thinking"] = False
+                                _slot["saying"] = full_text[-400:]
+                            elif data.get("type") == "plan_update":
+                                # The lead wrote (or ticked) its plan: the goal's
+                                # board draws it. Dropped until now.
+                                await self._note_apollo_run(
+                                    _slot, plan=(data.get("data") or {}).get("plan"))
+                            elif data.get("type") == "metrics":
+                                _m = data.get("data") or {}
+                                try:
+                                    _in = max(0, int(_m.get("input_tokens") or 0))
+                                    _out = max(0, int(_m.get("output_tokens") or 0))
+                                except (TypeError, ValueError):
+                                    _in = _out = 0
+                                _live["metered"] = True
+                                await self._note_apollo_run(_slot, tokens=(_in, _out), endpoint_url=endpoint_url)
+                            elif data.get("type") == "tool_start":
+                                # A tool call is the model's output too, and arrives
+                                # with no delta: counted here, so a run that only calls
+                                # tools doesn't read as nothing streamed (`run_live`).
+                                _n = len(str(data.get("command") or "")) + len(str(data.get("tool") or ""))
+                                _live["chars"] += _n
+                                _slot["live_chars"] = int(_slot.get("live_chars") or 0) + _n
+                                # `P8-25`. The run's step log. These events already
+                                # carried everything an Activity row needs to say what
+                                # a task did, and nothing read them.
+                                self._record_run_step(
+                                    run_id,
+                                    kind="tool",
+                                    tool=data.get("tool") or "?",
+                                    round=data.get("round"),
+                                    detail=data.get("command") or "",
+                                    status="running",
+                                    # `D-2026-10-29-01` §1 (`B1605`). A hire's step
+                                    # that ran after outside content without a card,
+                                    # because the hire allows it: the run says so.
+                                    **({"hire_approved": True} if data.get("hire_approved") else {}),
                                 )
-                            # Scheduled tasks have no interactive surface that
-                            # can safely resume a one-use grant. Retire the
-                            # record immediately instead of leaving it pending
-                            # and report an explicit manual-action boundary.
-                            try:
-                                from src.tool_approvals import tool_approval_store
-                                tool_approval_store.consume(
-                                    approval_pause["approval_id"],
-                                    decision="deny",
-                                    owner=task.owner,
-                                    session_id=session_id,
+                            elif data.get("type") == "tool_blocked":
+                                # Refused by policy — it never ran, and that is the most
+                                # useful line in the log when a task did less than asked.
+                                self._record_run_step(
+                                    run_id,
+                                    kind="tool",
+                                    tool=data.get("tool") or "?",
+                                    round=data.get("round"),
+                                    detail=data.get("command") or "",
+                                    status="blocked",
+                                    output=data.get("reason") or "",
                                 )
-                            except Exception:
-                                logger.debug(
-                                    "Could not retire scheduled-task approval",
-                                    exc_info=True,
+                            elif data.get("type") == "tool_output":
+                                # Tool results — capture summary so we have SOMETHING even
+                                # if the model never produces a final text response
+                                tool_summary = data.get("stdout") or data.get("output") or data.get("result") or ""
+                                # `B600`. This read `"error" if data.get("exit_code")
+                                # else "ok"`, and only the shell and python branches ever
+                                # set `exit_code` — so ~70 tools reported `ok` whatever
+                                # happened, including a `web_fetch` that 404'd. The event
+                                # states its own outcome now (`agent_loop.tool_outcome`);
+                                # the fallback keeps an older event readable rather than
+                                # calling it an error for lacking a field it predates.
+                                _status = data.get("status")
+                                if _status not in ("ok", "error"):
+                                    _status = "error" if data.get("exit_code") else "ok"
+                                approval = data.get("ask_user")
+                                _asked = (isinstance(approval, dict)
+                                          and approval.get("kind") == "tool_approval")
+                                self._close_run_step(
+                                    run_id,
+                                    tool=data.get("tool") or "?",
+                                    round_=data.get("round"),
+                                    status=_status,
+                                    output=tool_summary if isinstance(tool_summary, str) else "",
+                                    asked=_asked,   # `B1648`
                                 )
-                            # `B1648`. Retired as a denial, so the call never
-                            # ran: its step says so, with its arguments, as a
-                            # refused call's does — it was an `ok` step with
-                            # the card's "Waiting for…" as its output.
-                            self._record_run_step(
-                                run_id,
-                                kind="tool",
-                                tool=data.get("tool") or "?",
-                                round=data.get("round"),
-                                detail=data.get("command") or "",
-                                status="blocked",
-                                output=approval_pause["reason"] or (
-                                    "It needs a person to approve it, and this run "
-                                    "cannot wait for one."),
-                            )
-                            break
-                except (json.JSONDecodeError, KeyError):
-                    pass
+                                if isinstance(tool_summary, str) and tool_summary.strip():
+                                    tool_results.append(f"[{data.get('tool', '?')}] {tool_summary[:500]}")
+                                if _asked:
+                                    approval_pause = {
+                                        "tool": data.get("tool") or "tool",
+                                        "approval_id": approval.get("approval_id"),
+                                        # `B899`. Why the card exists, in the card's own
+                                        # words. `public_payload`'s `description` is
+                                        # `reason or default_reason()` (`P4-04`), already
+                                        # derived from the card's own state — so it says
+                                        # "Untrusted context influenced this run" only
+                                        # when the run was tainted, and says something
+                                        # else (a strict-rung confirm, `P7-03`; a
+                                        # self-escalation the assistant asked for,
+                                        # `P7-02`) when it was not. Reused here rather
+                                        # than re-asserting "after untrusted context" for
+                                        # every card (`Law 7`/`Law 14`), which blamed
+                                        # untrusted content on cards that never saw any
+                                        # (`Law 10`).
+                                        "reason": (approval.get("description") or "").strip(),
+                                    }
+                                    if _may_wait:
+                                        # `P22-17`. A workflow step parks on the card:
+                                        # it stays pending (its own deadline, above),
+                                        # the person answers it from a notification,
+                                        # and Allow resumes this step ONCE. Raised, a
+                                        # `BaseException`, so `_execute_llm_task`'s
+                                        # fallback cannot answer around it.
+                                        from src.builtin_actions import WAIT_KIND_APPROVAL, TaskWaiting
+                                        # Marked counted before the write, not after: a
+                                        # Stop that lands during it must not have the
+                                        # run's way out count this stretch a second
+                                        # time (`_note_apollo_cut`).
+                                        _live["noted"] = True
+                                        await self._note_apollo_run(_slot, tokens=self._streamed_tokens(_live),
+                                                              endpoint_url=endpoint_url)
+                                        raise TaskWaiting(
+                                            f"Waiting for your yes on {approval_pause['tool']}",
+                                            kind=WAIT_KIND_APPROVAL,
+                                            approval_id=approval_pause["approval_id"],
+                                            session_id=session_id,
+                                            tool=approval_pause["tool"],
+                                            reason=approval_pause["reason"],
+                                            until=approval.get("expires_at"),
+                                            card=approval,
+                                        )
+                                    # Scheduled tasks have no interactive surface that
+                                    # can safely resume a one-use grant. Retire the
+                                    # record immediately instead of leaving it pending
+                                    # and report an explicit manual-action boundary.
+                                    try:
+                                        from src.tool_approvals import tool_approval_store
+                                        tool_approval_store.consume(
+                                            approval_pause["approval_id"],
+                                            decision="deny",
+                                            owner=task.owner,
+                                            session_id=session_id,
+                                        )
+                                    except Exception:
+                                        logger.debug(
+                                            "Could not retire scheduled-task approval",
+                                            exc_info=True,
+                                        )
+                                    # `B1648`. Retired as a denial, so the call never
+                                    # ran: its step says so, with its arguments, as a
+                                    # refused call's does — it was an `ok` step with
+                                    # the card's "Waiting for…" as its output.
+                                    self._record_run_step(
+                                        run_id,
+                                        kind="tool",
+                                        tool=data.get("tool") or "?",
+                                        round=data.get("round"),
+                                        detail=data.get("command") or "",
+                                        status="blocked",
+                                        output=approval_pause["reason"] or (
+                                            "It needs a person to approve it, and this run "
+                                            "cannot wait for one."),
+                                    )
+                                    break
+                        except (json.JSONDecodeError, KeyError):
+                            pass
+        except asyncio.CancelledError:
+            # The watch cut a model that stopped; a person's Stop goes on out.
+            if _watch is None or not _watch.cut():
+                raise
+            raise _apollo_watch.ModelStalled(_watch.stalled) from None
 
         if not _live["metered"]:
             _live["noted"] = True       # before the write, as where a run parks (above)
@@ -7280,17 +7337,18 @@ class TaskScheduler:
                 else:
                     grace_context += "No tool results were captured."
                 grace_context += "\n\nSummarize what you accomplished and what's still pending. Be concise."
-                full_text = await task_llm_call_async(
-                    messages=[
-                        {"role": "system", "content": system_content},
-                        {"role": "user", "content": grace_context},
-                    ],
-                    fallback_url=endpoint_url,
-                    fallback_model=model,
-                    fallback_headers=headers,
-                    owner=task.owner or None,
-                    timeout=30,
-                )
+                with self._goal_pin(run_id, endpoint_url, model, task.owner, headers):
+                    full_text = await task_llm_call_async(
+                        messages=[
+                            {"role": "system", "content": system_content},
+                            {"role": "user", "content": grace_context},
+                        ],
+                        fallback_url=endpoint_url,
+                        fallback_model=model,
+                        fallback_headers=headers,
+                        owner=task.owner or None,
+                        timeout=30,
+                    )
                 full_text = (full_text or "").strip()
             except Exception as e:
                 logger.warning(f"Grace summarization failed: {e}")
