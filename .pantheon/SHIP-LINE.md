@@ -430,6 +430,10 @@ Re-measured 2026-12-05, after the thirteenth Code IDE wave (`code-ide` P13, `B23
 
 **Direction as of 2026-12-05, after the thirteenth Code IDE wave: the open count is rising.**
 
+Re-measured 2026-12-05, after the fourteenth Code IDE wave (`code-ide` P14, `B2334`, accept or deny what an agent wrote): **21 filed, 16 closed**, open **258 → 263**, rising, for the same reason as the twelfth. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2329`–`B2429`).
+
+**Direction as of 2026-12-05, after the fourteenth Code IDE wave: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus

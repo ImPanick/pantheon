@@ -52998,3 +52998,30 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
   .cde-minimap { display: none; }
   .cde-host .cm-editor.cde-has-minimap .cm-scroller { padding-right: 0; }
 }
+
+/* `code-ide` P14 (`B2334`): accept or deny what an agent wrote, inline. The
+   merge view's own red and green mark the hunk; its buttons are ours. */
+.cde-host .cm-merge-b .cm-chunkButtons { display: flex; gap: 6px; padding: 3px 6px; }
+.cde-hunk-btn { font: 600 11.5px/1.4 var(--font-ui, system-ui, sans-serif); padding: 2px 10px; border-radius: 999px; border: 1px solid var(--ctl-edge); background: var(--ctl-tint); color: var(--ctl-text); cursor: pointer; }
+.cde-hunk-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cde-hunk-accept { border-color: color-mix(in oklab, var(--success, #3fb950) 55%, var(--ctl-edge)); color: light-dark(#1a7f37, #3fb950); }
+.cde-hunk-accept:hover { background: color-mix(in oklab, var(--success, #3fb950) 16%, var(--ctl-tint)); }
+.cde-hunk-deny { border-color: color-mix(in oklab, var(--danger, #f85149) 50%, var(--ctl-edge)); color: light-dark(#cf222e, #ff7b72); }
+.cde-hunk-deny:hover { background: color-mix(in oklab, var(--danger, #f85149) 14%, var(--ctl-tint)); }
+.cde-tab-pending { font-size: 10px; min-width: 16px; padding: 1px 5px; border-radius: 999px; text-align: center; background: color-mix(in oklab, var(--warning, #d29922) 22%, var(--ctl-tint)); color: var(--ctl-text); }
+.cde-mine-line { box-shadow: inset 3px 0 0 light-dark(#8250df, #bc8cff); background: color-mix(in oklab, light-dark(#8250df, #bc8cff) 7%, transparent); }
+.cde-deny { position: absolute; z-index: var(--ctl-z-pop); width: min(380px, calc(100% - 16px)); padding: 10px; display: flex; flex-direction: column; gap: 8px; border-radius: 10px; border: 1px solid var(--ctl-edge); background: var(--panel); color: var(--fg); box-shadow: 0 12px 32px var(--shadow-ink-3); }
+.cde-deny-t { margin: 0; font-weight: 600; font-size: 12.5px; }
+.cde-deny-why { width: 100%; box-sizing: border-box; resize: vertical; min-height: 64px; font: inherit; }
+.cde-deny-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.cde-deny-note { margin: 0; font-size: 12px; color: light-dark(#cf222e, #ff7b72); }
+.cde-deny-note:empty { display: none; }
+.cde-review-pending { padding: 8px 10px; border-bottom: 1px solid var(--ctl-edge); display: flex; flex-direction: column; gap: 6px; max-height: 40%; overflow: auto; }
+.cde-review-pending[hidden] { display: none; }
+.cde-review-pend-head { display: flex; align-items: center; gap: 8px; }
+.cde-review-pend-t { margin: 0; font-size: 12px; font-weight: 600; color: var(--ctl-text-2); }
+.cde-review-pend-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.cde-review-pend-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cde-review-pend-row .cde-review-pick { flex: 1 1 200px; min-width: 0; }
+.cde-review-asked { font-size: 11px; color: var(--ctl-text-2); font-style: italic; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cde-review-mine .cde-review-path { color: light-dark(#8250df, #bc8cff); }

@@ -158,6 +158,24 @@ and by agents, speaking `@codemirror/collab`'s protocol. Each takes
   POST /api/code/live/save     write the document to disk now.
   POST /api/code/live/leave    this editor closed the file.
 
+Accept or deny what an agent wrote (`code-ide` P14, `B2334`,
+`src/code_pending.py`): each file an agent changed has a base, the text as the
+person last accepted it, and the editor shows the difference hunk by hunk.
+
+  GET  /api/code/pending            the pending files with their bases, the
+                                    person's own lines ("I'll fix it myself")
+                                    and the last denials.
+  POST /api/code/pending/base       a file's new base (hunks accepted, the
+                                    person's typing folded in), over the base
+                                    the editor read (`expect`, its sha256).
+  POST /api/code/pending/accept     every hunk of `paths` accepted as it is.
+  POST /api/code/pending/deny       a deny with `reason` for `lines`: recorded,
+                                    and the message the Code chat sends the
+                                    agent that wrote them. The file is unchanged.
+  POST /api/code/pending/mine       "I'll fix it myself": `lines` go on the
+                                    person's own list; the agent leaves them.
+  POST /api/code/pending/mine/clear take entries off that list.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -1725,6 +1743,102 @@ def setup_code_routes() -> APIRouter:
             raise _live_http(e)
         except WorkstationError as e:
             raise _http(e)
+
+    # ── accept or deny what an agent wrote (`code-ide` P14, `B2334`) ──────
+
+    async def _pending_call(place: _Place, fn, *args, **kwargs):
+        from src import code_checkpoints as C
+        from src import code_pending as PD
+        from src.agent_tools.workstation_tools import _home_path
+        try:
+            home = await _home_path(place.client, place.account)
+            return await fn(place.client, place.account, home, place.root, *args, **kwargs)
+        except WorkstationError as e:
+            raise _http(e)
+        except PD.PendingError as e:
+            raise HTTPException(e.status, e.message)
+        except C.CheckpointError as e:
+            raise HTTPException(e.status, e.message)
+
+    def _pending_rel(place: _Place, raw: Any) -> str:
+        rel = _rel(raw)
+        if not rel:
+            raise HTTPException(400, "Name a file in the project.")
+        place.path(rel)   # a private folder is refused here as everywhere
+        return rel
+
+    @router.get("/pending")
+    async def code_pending_list(request: Request, project: str = ""):
+        from src import code_pending as PD
+        from src import code_presence as CP
+        owner = require_user(request)
+        place = await _place(request, project)
+        got = await _pending_call(place, PD.listing)
+        ids = [a for f in got["files"] for a in f.get("by") or []]
+        ids += [a for ask in got["asks"] for a in ask.get("by") or []]
+        said = await asyncio.to_thread(CP.names, owner, ids)
+        for f in got["files"]:
+            f["agents"] = list(f.get("by") or [])
+            f["names"] = [said.get(str(a), str(a)) for a in f["agents"]]
+            f["by"] = list(dict.fromkeys(f["names"]))
+        for ask in got["asks"]:
+            ask["by"] = [said.get(str(a), str(a)) for a in ask.get("by") or []]
+        return {"project": place.root, **got}
+
+    @router.post("/pending/base")
+    async def code_pending_base(request: Request):
+        from src import code_pending as PD
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        rel = _pending_rel(place, body.get("path"))
+        return await _pending_call(place, PD.set_base, rel, base=body.get("base"),
+                                   expect=body.get("expect"))
+
+    @router.post("/pending/accept")
+    async def code_pending_accept(request: Request):
+        from src import code_pending as PD
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        paths = body.get("paths")
+        if not isinstance(paths, list) or not paths or len(paths) > 500:
+            raise HTTPException(400, "“paths” lists the files to accept.")
+        rels = [_pending_rel(place, p) for p in paths]
+        return await _pending_call(place, PD.accept_all, rels)
+
+    @router.post("/pending/deny")
+    async def code_pending_deny(request: Request):
+        from src import code_pending as PD
+        from src import code_presence as CP
+        owner = require_user(request)
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        rel = _pending_rel(place, body.get("path"))
+        agent = body.get("agent")
+        name = ""
+        if isinstance(agent, str) and agent and len(agent) <= 120:
+            name = (await asyncio.to_thread(CP.names, owner, [agent])).get(agent, "")
+        return await _pending_call(place, PD.deny, rel, reason=body.get("reason"),
+                                   lines=body.get("lines"), removed=body.get("removed"),
+                                   agent_name=name)
+
+    @router.post("/pending/mine")
+    async def code_pending_mine(request: Request):
+        from src import code_pending as PD
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        rel = _pending_rel(place, body.get("path"))
+        return await _pending_call(place, PD.add_mine, rel, lines=body.get("lines"),
+                                   note=body.get("note"))
+
+    @router.post("/pending/mine/clear")
+    async def code_pending_mine_clear(request: Request):
+        from src import code_pending as PD
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        ids = body.get("ids")
+        if not isinstance(ids, list) or len(ids) > 500:
+            raise HTTPException(400, "“ids” lists the entries to clear.")
+        return await _pending_call(place, PD.clear_mine, [str(i)[:40] for i in ids])
 
     return router
 

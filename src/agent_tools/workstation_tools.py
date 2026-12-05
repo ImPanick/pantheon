@@ -1275,6 +1275,19 @@ async def _background(st: "_Station", command: str, session_id: str,
     }
 
 
+async def _note_pending(st: "_Station", session_id: Optional[str], agent: Optional[str]) -> None:
+    """`code-ide` P14 (`B2334`): each file the tool changed gets a base in the
+    pending list (`src/code_pending.py`), so the Code window shows its hunks
+    with Accept and Deny. Never stops the tool: a list that can't be written
+    leaves the review pane to show the change."""
+    from src import code_pending
+    try:
+        await code_pending.note_agent_writes(st.client, st.account, await st.home(), st.workspace,
+                                             agent=agent, session=session_id)
+    except Exception as e:  # noqa: BLE001 — the change stands; only its review is missing
+        logger.info("pending changes not noted: %s", type(e).__name__)
+
+
 async def _live_turn(account: str, owner: Optional[str], agent: Optional[str]):
     """The live documents' hold around one tool (`src/code_live.py`)."""
     from src import code_live
@@ -1343,20 +1356,23 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
     st.jailed = (daemon or {}).get("sudo") is not True
     st.network = network_held(daemon)   # `B977`
     st.refused_before, st.refused_by = refusals_from(daemon)   # `B1021`
+    # `code-ide` P13 (`B2333`): files open live in the Code window are written
+    # out and held while the tool runs, and what it wrote is merged into them
+    # after, so a person typing in the same file keeps every keystroke. Taken
+    # before the checkpoint (P14, `B2334`), so what the person typed is in it
+    # and never shows as the agent's change.
+    turn = await _live_turn(st.account, owner, agent)
     marked = await _checkpoint_around(st, tool, session_id, "before", agent)   # `B2323`
     if bg_cmd is not None:
         # What it changes lands after this turn; the next write's checkpoint
         # records it, and the one just made is where it started from.
+        await turn.finish(())
         try:
             result = await _background(st, bg_cmd, session_id, owner)
         except WorkstationError as e:
             result = e.as_result()
         short = bg_cmd.strip().split("\n")[0][:80]
         return f"bash (background): {short}", _where(result, account)
-    # `code-ide` P13 (`B2333`): files open live in the Code window are written
-    # out and held while the tool runs, and what it wrote is merged into them
-    # after, so a person typing in the same file keeps every keystroke.
-    turn = await _live_turn(st.account, owner, agent)
     try:
         try:
             result = await _HANDLERS[tool](content, st)
@@ -1387,6 +1403,11 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
             if said_lsp:
                 sp.add_note(result, said_lsp)
     finally:
+        if marked:
+            # `B2334`: what the tool changed is pending until the person
+            # accepts it, read while the live documents are still held, so the
+            # typing that went on meanwhile isn't counted as the agent's.
+            await _note_pending(st, session_id, agent)
         await turn.finish(st.written)
     if marked:
         await _checkpoint_around(st, tool, session_id, "after", agent)

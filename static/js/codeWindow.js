@@ -38,6 +38,7 @@ import { createPresence } from './codePresence.js';
 import { codePage } from './codePage.js';
 import * as LV from './codeLive.js';
 import * as LS from './codeLsp.js';
+import * as PD from './codePending.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
 
 export const MODAL_ID = 'code-ide-modal';
@@ -143,6 +144,10 @@ let _stopAt = null;      // where the program is paused: {path, line}
 // project (null until asked), and what the servers say, for the Problems tab.
 let _lspEnds = null;
 let _problems = { files: {}, seq: 0, servers: [] };
+// `code-ide` P14 (`B2334`): what agents wrote that waits for the person's Accept
+// or Deny (`src/code_pending.py`): path → {base, base_sha, agents, names…}.
+let _pending = { files: new Map(), mine: [], asks: [] };
+let _pendingTimer = 0;
 
 function _el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -505,6 +510,14 @@ function _renderTabs(g) {
       here.setAttribute('aria-label', here.title);
       tab.appendChild(here);
     }
+    // `B2334`: changes an agent made here that wait for Accept or Deny.
+    const waiting = doc.kind === 'text' && _pending.files.has(path) ? _pendingCount(doc) : 0;
+    if (waiting) {
+      const pend = _el('span', 'cde-tab-pending', String(waiting));
+      pend.title = `${waiting} change${waiting === 1 ? '' : 's'} to accept or deny`;
+      pend.setAttribute('aria-label', pend.title);
+      tab.appendChild(pend);
+    }
     tab.appendChild(x);
     g.tabs.appendChild(tab);
   }
@@ -584,6 +597,10 @@ function _edFor(doc, gi) {
       _cm.view.EditorView.updateListener.of((u) => {
         if (u.selectionSet && doc.live) { const r = u.state.selection.main; doc.live.select(r.anchor, r.head); }
       }),
+      // `code-ide` P14: the agent's pending hunks, inline, and the person's own lines.
+      PD.kit(_cm).comp.of(_pendingExt(doc)),
+      PD.kit(_cm).mineField,
+      _cm.view.EditorView.updateListener.of((u) => _pendingUpdate(doc, gi, u)),
       // `code-ide` P7: the breakpoint gutter and the paused line.
       ...E.debugExtensions(_cm, {
         toggle: (line) => _debug && _debug.toggleBreakpoint(doc.path, line),
@@ -599,6 +616,10 @@ function _edFor(doc, gi) {
     dbg.setBreakpoints.of(_debug ? _debug.breakpointsFor(doc.path) : []),
     dbg.setStop.of(_stopAt && _stopAt.path === doc.path ? _stopAt.line : null),
   ] }).state;
+  if (doc.ed.every((x) => !x)) {
+    const mine = PD.mineRanges(state.doc.toString(), _pending.mine, doc.path);
+    if (mine.length) state = state.update({ effects: PD.kit(_cm).setMine.of(mine) }).state;
+  }
   doc.ed[gi] = { state, settingsGen: _settingsGen };
   return doc.ed[gi];
 }
@@ -767,6 +788,7 @@ function _dropDoc(path) {
   const doc = _docs.get(path);
   if (!doc) return;
   if (doc.blob) URL.revokeObjectURL(doc.blob);
+  if (doc.baseTimer) { clearTimeout(doc.baseTimer); doc.baseTimer = 0; _postBase(doc); }
   if (doc.live) { doc.live.leave(); doc.live = null; }   // `B2333`: what's typed goes first
   // The server's copy goes back to the file on disk (the agent may still ask).
   if (doc.kind === 'text' && _project && _lspFor(path)) {
@@ -874,7 +896,7 @@ function _replaceText(doc, text, sha) {
     const g = _groups[i];
     const live = g.active === doc.path && g.view;
     const st = live ? g.view.state : e.state;
-    const spec = { changes: { from: 0, to: st.doc.length, insert: text }, annotations: _sync.of(true) };
+    const spec = { changes: { from: 0, to: st.doc.length, insert: text }, annotations: [_sync.of(true), PD.kit(_cm).notTyped.of(true)] };
     if (live) g.view.dispatch(spec);
     else e.state = st.update(spec).state;
   }
@@ -886,6 +908,282 @@ function _replaceText(doc, text, sha) {
   doc.gone = false;
   _paintDirty(doc);
   _refreshPreviews(doc.path);
+}
+
+/* ───────────── accept or deny what an agent wrote (`code-ide` P14, `B2334`) ───────────── */
+
+/** The merge view a pending file's editors carry, or nothing. */
+function _pendingExt(doc) {
+  const entry = _pending.files.get(doc.path);
+  doc.pendingSha = entry ? entry.base_sha : '';
+  if (!entry) return [];
+  return PD.mergeExtension(_cm, entry.base, {
+    controls: (type, action) => {
+      const b = _el('button', `cde-hunk-btn cde-hunk-${type === 'accept' ? 'accept' : 'deny'}`, type === 'accept' ? 'Accept' : 'Deny…');
+      b.type = 'button';
+      if (type === 'accept') {
+        b.title = 'Keep this change (Ctrl+Alt+Y)';
+        b.addEventListener('mousedown', (e) => { e.preventDefault(); action(e); });
+      } else {
+        b.title = 'Say what’s wrong with it. Nothing is removed unless you choose to (Ctrl+Alt+N)';
+        b.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          const view = _cm.view.EditorView.findFromDOM(b);
+          if (!view) return;
+          const host = b.closest('.cm-deletedChunk') || b;
+          _denyAt(doc, view, view.posAtDOM(host), b.getBoundingClientRect());
+        });
+      }
+      return b;
+    },
+    keys: { accept: (view) => _acceptAt(doc, view), deny: (view) => _denyAt(doc, view) },
+  });
+}
+
+/** How many hunks wait in `doc`. */
+function _pendingCount(doc) {
+  const st = _textState(doc);
+  return st ? PD.count(_cm, st) : 0;
+}
+
+/** Read the list again soon (an agent wrote, a turn ended). */
+function _pendingSoon() {
+  clearTimeout(_pendingTimer);
+  _pendingTimer = setTimeout(() => { _loadPending(); }, 500);
+}
+
+async function _loadPending() {
+  if (!_project || !_win) return;
+  const gen = _gen;
+  let got;
+  try {
+    got = await _api(`/api/code/pending?project=${_q(_project)}`);
+  } catch (_) { return; }   // no workstation: no pending list, the review pane still shows changes
+  if (gen !== _gen) return;
+  const before = new Set(_pending.files.keys());
+  _pending = { files: new Map((got.files || []).map((f) => [f.path, f])), mine: got.mine || [], asks: got.asks || [] };
+  for (const doc of _docs.values()) if (doc.kind === 'text') _applyPending(doc);
+  const fresh = [..._pending.files.values()].filter((f) => !before.has(f.path));
+  if (fresh.length) {
+    const who = (fresh[0].by || [])[0] || 'The agent';
+    _status(fresh.length === 1 ? `${who} changed ${_base(fresh[0].path)}: accept or deny each change`
+      : `${who} changed ${fresh.length} files: accept or deny each change`);
+  }
+  _paintPending();
+}
+
+/** Put `doc`'s editors on the list's base for it (or off the list). */
+function _applyPending(doc, force = false) {
+  if (!doc.ed.some((e) => e)) return;
+  const entry = _pending.files.get(doc.path);
+  const K = PD.kit(_cm);
+  if (!doc.baseTimer && !doc.basePosting && (force || (entry ? entry.base_sha : '') !== doc.pendingSha)) {
+    _toEveryGroup(doc, { effects: K.comp.reconfigure(_pendingExt(doc)), annotations: K.fromServer.of(true) });
+  }
+  const st = _textState(doc);
+  if (st) _toEveryGroup(doc, { effects: K.setMine.of(PD.mineRanges(st.doc.toString(), _pending.mine, doc.path)), annotations: K.fromServer.of(true) });
+}
+
+function _paintPending() {
+  for (const g of _groups) _renderTabs(g);
+  if (_review) _review.pendingChanged();
+}
+
+/** An editor's update: a base that moved (accepted, or typing folded in) is saved. */
+function _pendingUpdate(doc, gi, u) {
+  const K = PD.kit(_cm);
+  if (!_cm.merge.getChunks(u.startState) || !_cm.merge.getChunks(u.state)) return;
+  if (u.transactions.some((tr) => tr.annotation(K.fromServer))) return;
+  const was = _cm.merge.getOriginalDoc(u.startState);
+  const now = _cm.merge.getOriginalDoc(u.state);
+  const accepted = u.transactions.filter((tr) => tr.isUserEvent('accept') && !tr.annotation(_sync));
+  for (const tr of accepted) {
+    // The same file in the other group takes the same accept.
+    const effects = tr.effects.filter((e) => e.is(_cm.merge.updateOriginalDoc));
+    for (let h = 0; h < _groups.length; h += 1) {
+      if (h === gi || !doc.ed[h]) continue;
+      const g = _groups[h];
+      const spec = { effects, annotations: _sync.of(true) };
+      if (g.active === doc.path && g.view) g.view.dispatch(spec);
+      else doc.ed[h].state = doc.ed[h].state.update(spec).state;
+    }
+  }
+  if (was !== now && !now.eq(was)) {
+    clearTimeout(doc.baseTimer);
+    doc.baseTimer = setTimeout(() => { doc.baseTimer = 0; _postBase(doc); }, accepted.length ? 0 : 700);
+  }
+  if (accepted.length || u.docChanged) {
+    for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
+  }
+}
+
+/** Save `doc`'s base as its editor holds it now. */
+async function _postBase(doc) {
+  const entry = _pending.files.get(doc.path);
+  const st = _textState(doc);
+  if (!entry || !st || !_cm.merge.getChunks(st) || !_project) return;
+  const base = _cm.merge.getOriginalDoc(st).toString();
+  const left = PD.count(_cm, st);
+  doc.basePosting = true;
+  try {
+    const got = await _api('/api/code/pending/base', { method: 'POST', body: { project: _project, path: doc.path, base, expect: entry.base_sha } });
+    entry.base = base;
+    if (got.base_sha) entry.base_sha = got.base_sha;
+    doc.pendingSha = entry.base_sha;
+    if (!got.pending || !left) _pending.files.delete(doc.path);
+  } catch (e) {
+    doc.basePosting = false;
+    if (e.status === 409) { _loadPending(); return; }
+    _status(`What you accepted in ${_base(doc.path)} was not saved: ${e.message}`, 'warn');
+    return;
+  }
+  doc.basePosting = false;
+  if (!_pending.files.has(doc.path)) _applyPending(doc, true);
+  _paintPending();
+}
+
+function _acceptAt(doc, view) {
+  const chunk = PD.chunkAt(_cm, view.state);
+  if (!chunk) { _status('No pending change at the cursor.', 'warn'); return true; }
+  view.dispatch(PD.acceptSpec(_cm, view.state, chunk));
+  return true;
+}
+
+function _whoWrote(doc) {
+  const entry = _pending.files.get(doc.path) || {};
+  return {
+    agent: (entry.agents || []).slice(-1)[0] || '',
+    who: (entry.names || []).slice(-1)[0] || 'the agent',
+  };
+}
+
+function _lineWords(r) {
+  return r.from === r.to ? `line ${r.from}` : `lines ${r.from}–${r.to}`;
+}
+
+/** Deny the hunk at `pos` (or the cursor): ask why; never delete unless asked. */
+function _denyAt(doc, view, pos, rect) {
+  const chunk = PD.chunkAt(_cm, view.state, pos);
+  if (!chunk) { _status('No pending change at the cursor.', 'warn'); return true; }
+  const lines = PD.chunkLines(_cm, view.state, chunk);
+  const { agent, who } = _whoWrote(doc);
+  let at = rect ? { left: rect.left, top: rect.bottom + 4 } : null;
+  if (!at) { const c = view.coordsAtPos(chunk.fromB) || { left: 80, bottom: 120 }; at = { left: c.left, top: c.bottom + 4 }; }
+  const where = _lineWords(lines);
+  const again = () => {
+    const c = PD.chunkAt(_cm, view.state, Math.min(chunk.fromB, view.state.doc.length));
+    if (!c) throw new Error('That change is no longer pending.');
+    return c;
+  };
+  PD.openDenyBox({
+    host: _win.content,
+    at, who, canKeep: lines.added, lines: `${_base(doc.path)}, ${where}`,
+    on: {
+      send: async (reason) => {
+        if (!_chat) throw new Error('The agent is not open in this window.');
+        const got = await _api('/api/code/pending/deny', { method: 'POST', body: {
+          project: _project, path: doc.path, reason, lines: { from: lines.from, to: lines.to }, removed: lines.removed, agent,
+        } });
+        _pending.asks.push(got.ask);
+        _chat.handOver(got.message);
+        _status(`Sent to ${who}. The lines stay as they are until it revises them.`, 'ok');
+        _paintPending();
+      },
+      mine: async (reason) => {
+        const c = again();
+        const now = PD.chunkLines(_cm, view.state, c);
+        const got = await _api('/api/code/pending/mine', { method: 'POST', body: {
+          project: _project, path: doc.path, lines: { from: now.from, to: now.to }, note: reason,
+        } });
+        _pending.mine.push(got.mine);
+        view.dispatch(PD.acceptSpec(_cm, view.state, c));
+        _applyPending(doc);
+        _status(`Kept ${_lineWords(now)} for you to fix. ${who} leaves them alone.`, 'ok');
+        _paintPending();
+      },
+      revert: async () => {
+        view.dispatch(PD.revertSpec(_cm, view.state, again()));
+        _status(`Put the old lines back in ${_base(doc.path)}.`, 'ok');
+      },
+    },
+  });
+  return true;
+}
+
+/** Deny every hunk in `doc` with one reason. */
+function _denyAll(doc, view) {
+  const got = _cm.merge.getChunks(view.state);
+  if (!got || !got.chunks.length) { _status(`Nothing in ${_base(doc.path)} waits for you.`); return; }
+  const all = got.chunks.map((c) => PD.chunkLines(_cm, view.state, c));
+  const { agent, who } = _whoWrote(doc);
+  const c0 = view.coordsAtPos(got.chunks[0].fromB) || { left: 80, bottom: 120 };
+  PD.openDenyBox({
+    host: _win.content,
+    at: { left: c0.left, top: c0.bottom + 4 }, who, canKeep: all.some((r) => r.added),
+    lines: `every change in ${_base(doc.path)} (${all.length})`,
+    on: {
+      send: async (reason) => {
+        if (!_chat) throw new Error('The agent is not open in this window.');
+        const res = await _api('/api/code/pending/deny', { method: 'POST', body: {
+          project: _project, path: doc.path, reason, agent,
+          lines: all.map((r) => ({ from: r.from, to: r.to })), removed: all.map((r) => r.removed).join('\n'),
+        } });
+        _pending.asks.push(res.ask);
+        _chat.handOver(res.message);
+        _status(`Sent to ${who}. The lines stay as they are until it revises them.`, 'ok');
+        _paintPending();
+      },
+      mine: async (reason) => {
+        for (const r of all.filter((x) => x.added)) {
+          const res = await _api('/api/code/pending/mine', { method: 'POST', body: {
+            project: _project, path: doc.path, lines: { from: r.from, to: r.to }, note: reason,
+          } });
+          _pending.mine.push(res.mine);
+        }
+        view.dispatch(PD.acceptAllSpec(_cm, view.state));
+        _applyPending(doc);
+        _status(`Kept every change in ${_base(doc.path)} for you to fix.`, 'ok');
+        _paintPending();
+      },
+      revert: async () => {
+        // From the last hunk up, so the earlier ones stay where they are.
+        const now = _cm.merge.getChunks(view.state);
+        for (const c of [...(now ? now.chunks : [])].reverse()) view.dispatch(PD.revertSpec(_cm, view.state, c));
+        _status(`Put the old lines back everywhere in ${_base(doc.path)}.`, 'ok');
+      },
+    },
+  });
+}
+
+/** Accept every hunk in `paths`, as the files are now. */
+async function _acceptFiles(paths) {
+  const want = (paths || []).filter((p) => _pending.files.has(p));
+  if (!want.length || !_project) return;
+  try {
+    await _api('/api/code/pending/accept', { method: 'POST', body: { project: _project, paths: want } });
+  } catch (e) {
+    _status(e.message, 'error');
+    return;
+  }
+  for (const p of want) {
+    _pending.files.delete(p);
+    const doc = _docs.get(p);
+    if (doc) _applyPending(doc, true);
+  }
+  _status(want.length === 1 ? `Accepted every change in ${_base(want[0])}` : `Accepted every change in ${want.length} files`, 'ok');
+  _paintPending();
+}
+
+async function _clearMine(ids) {
+  try {
+    await _api('/api/code/pending/mine/clear', { method: 'POST', body: { project: _project, ids } });
+  } catch (e) {
+    _status(e.message, 'error');
+    return;
+  }
+  _pending.mine = _pending.mine.filter((r) => !ids.includes(r.id));
+  for (const doc of _docs.values()) if (doc.kind === 'text') _applyPending(doc);
+  _paintPending();
 }
 
 /* ───────────── live editing together (`code-ide` P13, `B2333`) ───────────── */
@@ -913,11 +1211,16 @@ async function _goLive(doc) {
       if (doc.live !== live) return;
       const T = _cm.state.Transaction;
       if (!doc.ed.some((e) => e)) doc.initial = changes.apply(_cm.state.Text.of(String(doc.initial).split('\n'))).toString();
-      _toEveryGroup(doc, { changes, annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)] });
+      const agents = names.filter((n) => n && (n.startsWith('agent:') || n === 'your workstation'));
+      // `B2334`: a person's typing elsewhere folds into the base, as this
+      // person's does; an agent's change shows as its pending hunk.
+      const ann = [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)];
+      if (agents.length) ann.push(PD.kit(_cm).notTyped.of(true));
+      _toEveryGroup(doc, { changes, annotations: ann });
       _paintDirty(doc);
       clearTimeout(doc.previewTimer);
       doc.previewTimer = setTimeout(() => _refreshPreviews(doc.path), 300);
-      const agents = names.filter((n) => n && (n.startsWith('agent:') || n === 'your workstation'));
+      if (agents.length) _pendingSoon();
       if (agents.length) {
         const who = _livePeerName(doc, agents[0]);
         _status(`${who} changed ${_base(doc.path)}`);
@@ -934,7 +1237,7 @@ async function _goLive(doc) {
       const st = _textState(doc);
       const T = _cm.state.Transaction;
       if (st) _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: text },
-        annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)] });
+        annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false), PD.kit(_cm).notTyped.of(true)] });
       _paintDirty(doc);
     },
     onLost: () => {
@@ -963,7 +1266,7 @@ async function _goLive(doc) {
   if (st && st.doc.toString() !== shared) {
     const T = _cm.state.Transaction;
     _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: shared },
-      annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)] });
+      annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false), PD.kit(_cm).notTyped.of(true)] });
   } else if (!st) {
     doc.initial = shared;
   }
@@ -1648,6 +1951,7 @@ async function _changedByAgent(paths) {
   if (!_win || !_project) return;
   _files = null;
   if (_scm) _scm.changed();
+  _pendingSoon();
   try { await _refreshTree(); } catch (_) { /* the watch loop catches up */ }
   for (const doc of [..._docs.values()]) {
     if (doc.kind !== 'text') continue;
@@ -2075,6 +2379,14 @@ function _commands() {
     ['Toggle agent', 'Ctrl+Alt+I', () => _chat && _chat.toggle()],
     ['Ask the agent about the selection', 'Ctrl+Alt+L', () => _chat && _chat.askAboutSelection()],
     ['Review changes', '', () => _review && _review.show('')],
+    ['Next pending change', 'Alt+F5', run((view) => _cm.merge.goToNextChunk(view))],
+    ['Previous pending change', 'Shift+Alt+F5', run((view) => _cm.merge.goToPreviousChunk(view))],
+    ['Accept the change at the cursor', 'Ctrl+Alt+Y', () => { const d = _docs.get(g()?.active); if (d && g().view) _acceptAt(d, g().view); }],
+    ['Deny the change at the cursor…', 'Ctrl+Alt+N', () => { const d = _docs.get(g()?.active); if (d && g().view) _denyAt(d, g().view); }],
+    ['Accept every change in this file', '', () => { const d = _docs.get(g()?.active); if (d) _acceptFiles([d.path]); }],
+    ['Deny every change in this file…', '', () => { const d = _docs.get(g()?.active); if (d && g().view) _denyAll(d, g().view); }],
+    ['Accept every pending change', '', () => _acceptFiles([..._pending.files.keys()])],
+    ['Pending changes and lines yours to fix', '', () => _review && _review.show('')],
     ['Undo the agent’s last changes', '', () => _chat && _chat.undo()],
     ['Redo the agent’s changes', '', () => _chat && _chat.redo()],
     ['Checkpoint the project now', '', () => _checkpointNow()],
@@ -2557,6 +2869,7 @@ async function _setProject(path) {
   if (gen !== _gen) return;
   if (_chat) _chat.setProject(path);
   if (_scm) _scm.refresh();
+  await _loadPending();
   if (_debug) _debug.setProject();
   if (_review && _review.isShown()) _review.hide();
   // The tabs this project had open last time on this device.
@@ -2585,6 +2898,8 @@ function _reset() {
   _searchState.results = null;
   _lspEnds = null;
   _problems = { files: {}, seq: 0, servers: [] };
+  clearTimeout(_pendingTimer);
+  _pending = { files: new Map(), mine: [], asks: [] };
   if (_win) {
     _ensureGroups(1);
     _renderResults();
@@ -2758,6 +3073,13 @@ export async function openCode(opts = {}) {
     onSaved: (path) => _changedByAgent([path]),
     open: (path, line) => open({ path, line }),
     onShown: (on) => { if (_win) _win.center.classList.toggle('cde-reviewing', on); },
+    // `code-ide` P14: what waits for Accept or Deny, and the person's own lines.
+    pending: {
+      state: () => _pending,
+      accept: (paths) => _acceptFiles(paths),
+      deny: async (path) => { const got = await _viewFor(path); if (got) _denyAll(got.doc, got.view); },
+      clearMine: (ids) => _clearMine(ids),
+    },
   });
   _win.center.insertBefore(_review.node, _win.groups);
   _scm = createScmPane({
@@ -2849,7 +3171,7 @@ export async function openCode(opts = {}) {
     project: () => _project,
     status: _status,
     dialog: _dialog,
-    onChange: () => { for (const g of _groups) _renderTabs(g); },
+    onChange: () => { for (const g of _groups) _renderTabs(g); _pendingSoon(); },
   });
   _win.content.insertBefore(_presence.node, _win.main);
   document.body.appendChild(_win.modal);
