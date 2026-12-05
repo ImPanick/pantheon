@@ -52415,7 +52415,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-presence-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); max-width: 320px; }
 .cde-presence-chip.is-active { color: var(--ctl-text); }
 .cde-presence-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ctl-text-3); flex: none; }
-.cde-presence-chip.is-active .cde-presence-dot { background: var(--accent, var(--red)); }
+.cde-presence-chip.is-active .cde-presence-dot { background: currentColor; }
 .cde-presence-name { font-weight: 600; white-space: nowrap; }
 .cde-presence-doing { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ctl-text-3); }
 .cde-presence-goal { flex: none; font-size: 11px; }
@@ -52645,7 +52645,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-tab.is-dirty .cde-tab-x:hover svg { display: block; }
 .cde-tab.is-dirty .cde-tab-x:hover::before { display: none; }
 /* `code-ide` P11 (`B2331`): an agent is writing this file now. */
-.cde-tab.is-agent { box-shadow: inset 0 -2px 0 var(--accent, var(--red)); }
+.cde-tab.is-agent { box-shadow: inset 0 -2px 0 currentColor; }
 .cde-tab-agent { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
 .cde-tab-act { margin-left: auto; align-self: center; }
 .cde-tab-act + .cde-tab-act { margin-left: 0; }
