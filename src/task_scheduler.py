@@ -7038,6 +7038,18 @@ class TaskScheduler:
         _watch = _apollo_watch.RunWatch(_slot, model) if _slot.get("goal_model") else None
         if _watch is not None:
             _loop_extra["on_model_call"] = _watch.sent
+            # A goal's lead works on the person's workstation: the server's
+            # coding-mode block (its project folder, tools it isn't offered) is
+            # left out of its prompt. Measured on a goal's first call: 1,617
+            # characters of a 14,102-character system prompt.
+            if _loop_extra.get("workspace"):
+                try:
+                    from src.workstation_access import routes_tools as _on_workstation
+                    if _on_workstation(task.owner or None):
+                        _loop_extra["workspace_rules"] = False
+                except Exception:
+                    logger.debug("Could not tell whether %s's tools go to the workstation",
+                                 task.owner, exc_info=True)
 
         # Honor per-task max_steps (defense against runaway agent loops).
         # Falls back to 20 if not set — the historical default.

@@ -4627,6 +4627,7 @@ def _build_system_prompt(
     approved_plan: Optional[str] = None,
     computer_use: bool = False,
     skills_on_demand: bool = False,
+    workspace_rules: bool = True,
 ) -> List[Dict]:
     """Build agent system prompt, inject MCP/document context, merge consecutive system msgs.
 
@@ -5057,8 +5058,11 @@ def _build_system_prompt(
     # line guard as the rules and the sections.
     _avail_for_rules = set(relevant_tools or set())
     if workspace and not suppress_local_context:
-        agent_prompt += prune_rules_to_available_tools(
-            _workspace_coding_rules(workspace), _avail_for_rules)
+        # Apollo: not for a goal's run on the person's workstation, whose
+        # files are not in the server's project folder (`workspace_rules`).
+        if workspace_rules:
+            agent_prompt += prune_rules_to_available_tools(
+                _workspace_coding_rules(workspace), _avail_for_rules)
     elif (
         relevant_tools
         and not suppress_local_context
@@ -7752,6 +7756,7 @@ async def stream_agent_loop(
     approval_held_by_run: bool = False,
     pinned_tools: Optional[Set[str]] = None,
     on_model_call: Optional[Callable[[int, int], None]] = None,
+    workspace_rules: bool = True,
 ) -> AsyncGenerator[str, None]:
     """Streaming agent loop generator.
 
@@ -7760,6 +7765,11 @@ async def stream_agent_loop(
     to the model, so a goal's board can say the model is reading a prompt of
     that size (`apollo.watch`). ``None`` for every other caller; a callback that
     raises changes nothing.
+
+    ``workspace_rules`` (Apollo): ``False`` drops the *Workspace coding mode*
+    block for a run whose shell and files are the person's workstation. That
+    block names the server's project folder as the place to work, which a
+    goal's lead is told it is not on. ``True`` for every other caller.
 
     ``pinned_tools`` (`B1372`): names the turn's suite plan keeps whatever the
     room (`plan_turn_tool_suite`'s `pinned_tools`). A scheduled task passes its
@@ -9517,6 +9527,7 @@ async def stream_agent_loop(
             skills_on_demand=SKILLS_ON_DEMAND,   # `B2130`
             active_email=active_email,
             workspace=workspace,
+            workspace_rules=workspace_rules,
             context_report=_prompt_report,
             schema_offer=_schema_offer,
             tool_suite=_tool_suite,
