@@ -246,7 +246,7 @@ def test_completions_are_off_until_a_model_is_picked_and_the_admin_default_is_sh
         with pytest.raises(ValueError):
             CA.checked_default(bad)
     routes = (ROOT / "routes" / "auth_routes.py").read_text(encoding="utf-8")
-    assert 'if key == "code_complete_default":' in routes and "checked_default(val)" in routes
+    assert 'if key == "code_complete_default":' in routes and "to_thread(checked_default, val)" in routes
     from src.settings import DEFAULT_SETTINGS
     assert DEFAULT_SETTINGS["code_complete_default"] == ""
 
