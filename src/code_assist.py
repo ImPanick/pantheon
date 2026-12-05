@@ -319,11 +319,13 @@ class FimRefused(Exception):
 
 async def _fim_call(url: str, model: str, headers: Dict[str, str], prefix: str, suffix: str, *,
                     max_tokens: int, timeout: int) -> str:
-    """One fill-in-the-middle request (tests replace it)."""
-    from src.llm_core import _client_for
+    """One fill-in-the-middle request (tests replace it). It goes out through
+    the model call's own door, `httpx_post_kimi_aware_async` on the routed
+    client, like every other completion: routed, not paced (`Law 16`)."""
+    from src.llm_core import _client_for, httpx_post_kimi_aware_async
     body = {"model": model, "prompt": prefix, "suffix": suffix, "max_tokens": max_tokens,
             "temperature": 0.1, "stream": False}
-    r = await _client_for(url).post(url, json=body, headers=headers, timeout=timeout)
+    r = await httpx_post_kimi_aware_async(_client_for(url), url, headers, json=body, timeout=timeout)
     if r.status_code in (400, 404, 405, 415, 422, 501):
         raise FimRefused(f"{r.status_code}")
     r.raise_for_status()
