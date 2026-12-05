@@ -380,6 +380,47 @@ class _Place:
     def rel(self, full: str) -> str:
         return "" if full == self.root else posixpath.relpath(full, self.root)
 
+    def landed(self, rel: str, resolved: str) -> None:
+        """`code-ide` P19 (`B2433`): refuse a path whose links led it into
+        Pantheon's own folders or a private one. The workstation answers with
+        the path it resolved, so a symlink in the project that points at
+        `~/.local/share/pantheon` is caught here even though its own name is
+        harmless."""
+        from src.agent_tools.workstation_tools import _sensitive, _sensitive_message
+        if resolved and _sensitive(str(resolved)):
+            raise HTTPException(403, "The Code surface does not open this: "
+                                     + _sensitive_message(str(resolved)) + ".")
+
+    async def real(self, rel: str, full: str) -> str:
+        """Where `full` really is in the workstation, following its links,
+        and refused by `landed` when that is a folder no project reaches. A
+        path not made yet is judged by the nearest folder above it that is
+        there, since that is where the write would land."""
+        probe = full
+        while True:
+            try:
+                got = await self.client.read(self.account, probe, max_bytes=0)
+                resolved = str(got.get("path") or probe)
+                break
+            except WorkstationError as e:
+                if e.code != "not_found":
+                    raise _http(e)
+            try:
+                got = await self.client.list(self.account, probe, max_entries=1)
+                resolved = str(got.get("path") or probe)
+                break
+            except WorkstationError as e:
+                if e.code != "not_found":
+                    raise _http(e)
+            up = posixpath.dirname(probe)
+            if probe == self.root or up == probe:
+                return full
+            probe = up
+        if probe != full:
+            resolved = posixpath.join(resolved, posixpath.relpath(full, probe))
+        self.landed(rel, resolved)
+        return resolved
+
 
 async def _place(request: Request, project: Any) -> _Place:
     from src.agent_tools.workstation_tools import vet_workspace
@@ -498,8 +539,10 @@ async def workstation_projects(client, account: str, roots) -> list:
         base = str(listing.get("path") or root)
         dirs = sorted((str(e.get("path") or "") for e in listing.get("entries") or ()
                        if e.get("type") == "dir"), key=str.lower)
+        from src.agent_tools.workstation_tools import is_system_folder
         for name in dirs[:PROJECTS_MAX]:
-            if not name or "/" in name or name.startswith("."):
+            # `code-ide` P19 (`B2433`): a system folder is not a project.
+            if not name or "/" in name or is_system_folder(name):
                 continue
             path = posixpath.join(base, name)
             if path not in seen:
@@ -568,7 +611,10 @@ def setup_code_routes() -> APIRouter:
             raise _http(e)
         there, mounted = projects_folder(daemon, account)
         roots = ([there] if there and mounted else []) + [posixpath.join(home, "projects")]
-        return {"home": home, "projects": await workstation_projects(client, account, roots)}
+        # `code-ide` P19 (`B2433`): the folders that hold projects, which the
+        # window never opens as one.
+        return {"home": home, "roots": roots,
+                "projects": await workstation_projects(client, account, roots)}
 
     @router.get("/file")
     async def code_file(request: Request, project: str = "", path: str = ""):
@@ -583,6 +629,7 @@ def setup_code_routes() -> APIRouter:
             got = await place.client.read(place.account, full, max_bytes=limit)
         except WorkstationError as e:
             raise _http(e)
+        place.landed(rel, str(got.get("path") or ""))   # `B2433`: a link into Pantheon's own
         data: bytes = got["data"]
         size = int(got.get("size") or len(data))
         truncated = bool(got.get("truncated")) or size > len(data)
@@ -617,6 +664,7 @@ def setup_code_routes() -> APIRouter:
             raise HTTPException(400, "“base” is the fingerprint the file was opened at.")
         place = await _place(request, body.get("project"))
         full = place.path(rel)
+        await place.real(rel, full)   # `B2433`: never through a link into Pantheon's own
         if base is not None:
             now = await _current(place, full)
             if now is None or _sha256(now) != base:
@@ -644,6 +692,7 @@ def setup_code_routes() -> APIRouter:
             raise HTTPException(400, "The project's own folder is not renamed or deleted here.")
         place = await _place(request, body.get("project"))
         full = place.path(rel)
+        await place.real(rel, full)   # `B2433`: never through a link into Pantheon's own
         q = shlex.quote
         if action == "new_file":
             if await _current(place, full) is not None:
@@ -728,7 +777,10 @@ def setup_code_routes() -> APIRouter:
         if not isinstance(title, str) or not title.strip() or len(title) > TERM_TITLE_MAX:
             raise HTTPException(400, f"A terminal's title is text, up to {TERM_TITLE_MAX} "
                                      "characters.")
-        ask: Dict[str, Any] = {"kind": "pty", "cwd": place.path(_rel(body.get("path"))),
+        rel = _rel(body.get("path"))
+        # `B2433`: the terminal starts in the project, never through a link
+        # into Pantheon's own folders.
+        ask: Dict[str, Any] = {"kind": "pty", "cwd": await place.real(rel, place.path(rel)),
                                "title": title.strip()}
         for k in ("cols", "rows"):
             if k in body:
@@ -933,6 +985,15 @@ def setup_code_routes() -> APIRouter:
             finally:
                 db.close()
         return {"project": place.root, **(await asyncio.to_thread(_strip))}
+
+    @router.get("/focus")
+    async def code_focus_latest(request: Request, since: int = 0):
+        """`code-ide` P19 (`B2433`): the project an agent of the caller's is
+        working in now, newer than `since`, or null. The Code window opens it
+        when no project is open and offers to switch when another one is."""
+        from src import code_focus as CF
+        owner = require_user(request)
+        return {"focus": CF.latest(owner, since=max(0, int(since or 0)))}
 
     @router.get("/goals")
     async def code_goals(request: Request, project: str = ""):
@@ -1733,6 +1794,7 @@ def setup_code_routes() -> APIRouter:
     async def code_live_join(request: Request):
         body = await _json(request)
         place, full, owner = await _live_place(request, body)
+        await place.real(_rel(body.get("path")), full)   # `B2433`
         try:
             return await LV.join(place.client, place.account, full, user=owner, name=owner,
                                  client_id=body.get("client"))
@@ -1773,6 +1835,7 @@ def setup_code_routes() -> APIRouter:
     async def code_live_save(request: Request):
         body = await _json(request)
         place, full, owner = await _live_place(request, body)
+        await place.real(_rel(body.get("path")), full)   # `B2433`
         try:
             return await LV.save(place.account, full, user=owner, client_id=body.get("client"))
         except LV.LiveError as e:
