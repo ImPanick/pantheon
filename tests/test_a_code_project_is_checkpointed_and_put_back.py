@@ -144,7 +144,7 @@ def test_the_agents_writes_are_checkpointed_before_and_after(code):
                json={"project": root, "base": before["id"], "head": after["id"]})
     assert d.status_code == 200, d.text
     files = d.json()["files"]
-    assert files == [{"path": "app.py", "status": "M", "before": "x = 1\n", "after": "x = 2\n"}]
+    assert files == [{"path": "app.py", "status": "M", "before": "x = 1\n", "after": "x = 2\n", "by": ["Code chat"]}]
     # The project's own repository is not in the checkpoint and not changed.
     assert _cat("ann", root, ".git/HEAD").strip() == "ref: refs/heads/main"
 

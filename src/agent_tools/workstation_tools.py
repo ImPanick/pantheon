@@ -1212,7 +1212,7 @@ def _where(result: Dict, account: str) -> Dict:
 
 
 async def _checkpoint_around(st: "_Station", tool: str, session_id: Optional[str],
-                             when: str) -> bool:
+                             when: str, agent: Optional[str] = None) -> bool:
     """`code-ide` P4 (`B2323`). Record the workspace's files before and after a
     tool that can change them (`code_checkpoints.WRITE_TOOLS`), so the Code
     window can show what the agent changed and put it back. Only with a
@@ -1225,7 +1225,7 @@ async def _checkpoint_around(st: "_Station", tool: str, session_id: Optional[str
         return False
     try:
         await C.checkpoint(st.client, st.account, await st.home(), st.workspace, when=when,
-                           session=session_id or "", tool=tool)
+                           session=session_id or "", tool=tool, agent=agent or "")
     except (C.CheckpointError, WorkstationError) as e:
         logger.warning("checkpoint %s %s skipped: %s", when, tool,
                        getattr(e, "message", type(e).__name__))
@@ -1279,8 +1279,13 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
                              session_id: Optional[str] = None,
                              progress_cb: Optional[Callable[[Dict], Awaitable[None]]] = None,
                              workspace: Optional[str] = None,
+                             agent: Optional[str] = None,
                              ) -> Tuple[str, Dict]:
     """Run one of `WORKSTATION_TOOLS` in the person's workstation: `(desc, result)`.
+
+    `agent` is the agent whose tool this is (`ToolPolicy.agent_id`), written
+    on its checkpoints so the Code window can say who changed a file
+    (`code-ide` P11, `B2331`); None for the chat's own agent.
 
     `workspace` is the folder picked in the composer — a folder in the
     person's workstation home (`B968`); `session_id` is the chat, whose shell
@@ -1325,7 +1330,7 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
     st.jailed = (daemon or {}).get("sudo") is not True
     st.network = network_held(daemon)   # `B977`
     st.refused_before, st.refused_by = refusals_from(daemon)   # `B1021`
-    marked = await _checkpoint_around(st, tool, session_id, "before")   # `B2323`
+    marked = await _checkpoint_around(st, tool, session_id, "before", agent)   # `B2323`
     if bg_cmd is not None:
         # What it changes lands after this turn; the next write's checkpoint
         # records it, and the one just made is where it started from.
@@ -1364,7 +1369,7 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
         if said_lsp:
             sp.add_note(result, said_lsp)
     if marked:
-        await _checkpoint_around(st, tool, session_id, "after")
+        await _checkpoint_around(st, tool, session_id, "after", agent)
     if tool == "edit_file":
         desc = result.get("output") or result.get("error") or "edit_file"
     if said:

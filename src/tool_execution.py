@@ -1739,7 +1739,7 @@ async def _execute_tool_block_impl(
         from src.agent_tools.workstation_tools import run_in_workstation
         desc, result = await run_in_workstation(
             tool, content, owner=owner, session_id=session_id, progress_cb=progress_cb,
-            workspace=station_workspace)
+            workspace=station_workspace, agent=getattr(tool_policy, "agent_id", None))
         logger.info(f"Tool executed in the workstation: {desc} -> exit_code={result.get('exit_code', 'n/a')}")
         return desc, result
 

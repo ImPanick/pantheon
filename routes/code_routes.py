@@ -123,6 +123,19 @@ Trying the app (`code-ide` P10, `B2330`, `src/code_try.py`):
   POST /api/code/try/android   install the newest built app on the person's
                                Android VM and open it.
 
+Every agent in the Code window (`code-ide` P11, `B2331`, `src/code_presence.py`):
+
+  GET  /api/code/agents        also the person's saved agents and the leads of
+                               their open Apollo goals, for the chat's picker.
+  GET  /api/code/presence      who is working in the project and what each is
+                               doing, and which files an agent just wrote.
+  GET  /api/code/goals         goals bound to the project, and open ones that
+                               could be.
+  POST /api/code/goals/bind    bind one of the person's goals to the project:
+                               its leads and teammates work there, each write
+                               a checkpoint the window reviews and undoes.
+  POST /api/code/goals/unbind  let it go.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -637,8 +650,11 @@ def setup_code_routes() -> APIRouter:
                                limit: int = 100):
         from src import code_checkpoints as C
         place = await _place(request, project)
+        from src import code_presence as CP
         rows = await _checkpoint_call(place, C.list_checkpoints, session=session or None,
                                       limit=max(1, min(int(limit), C.LIST_MAX)))
+        # `code-ide` P11 (`B2331`): each checkpoint names the agent whose tool made it.
+        rows = await asyncio.to_thread(CP.named_rows, require_user(request), rows)
         return {"project": place.root, "checkpoints": rows}
 
     @router.post("/checkpoints")
@@ -667,9 +683,14 @@ def setup_code_routes() -> APIRouter:
     async def code_checkpoint_diff(request: Request):
         from src import code_checkpoints as C
         body = await _json(request)
+        from src import code_presence as CP
         place = await _place(request, body.get("project"))
-        return await _checkpoint_call(place, C.diff, body.get("base"), body.get("head"),
-                                      names_only=body.get("names_only") is True)
+        got = await _checkpoint_call(place, C.diff, body.get("base"), body.get("head"),
+                                     names_only=body.get("names_only") is True)
+        if got.get("files") and body.get("names_only") is not True:
+            # `code-ide` P11 (`B2331`): who wrote each file, in words.
+            got["files"] = await asyncio.to_thread(CP.named_authors, require_user(request), got["files"])
+        return got
 
     @router.post("/checkpoints/restore")
     async def code_checkpoint_restore(request: Request):
@@ -722,7 +743,101 @@ def setup_code_routes() -> APIRouter:
             listed = await A.read_agents(place.client, place.account, home, place.root)
         except WorkstationError as e:
             raise _http(e)
-        return {"agents": [a.listed() for a in listed]}
+        # `code-ide` P11 (`B2331`): the person's saved agents and the leads of
+        # their open Apollo goals, picked as the project's own are.
+        from core.database import SessionLocal
+        from src import code_children as K
+
+        def _roster():
+            db = SessionLocal()
+            try:
+                return K.roster(db, require_user(request))
+            finally:
+                db.close()
+        team = await asyncio.to_thread(_roster)
+        return {"agents": [a.listed() for a in listed], "saved": team["saved"], "leads": team["leads"]}
+
+    # ── who's working where, goals bound to a project (`code-ide` P11, `B2331`) ──
+
+    @router.get("/presence")
+    async def code_presence(request: Request, project: str = ""):
+        from core.database import SessionLocal
+        from src import code_acp as ACP
+        from src import code_checkpoints as C
+        from src import code_presence as CP
+        place = await _place(request, project)
+        owner = require_user(request)
+        writes = await _checkpoint_call(place, C.recent_writes, seconds=C.RECENT_MAX_S)
+        acp = ACP.sessions(place.account, place.root)
+
+        def _strip():
+            db = SessionLocal()
+            try:
+                return CP.strip(db, owner, place.root, writes=writes, acp=acp, now=time.time())
+            finally:
+                db.close()
+        return {"project": place.root, **(await asyncio.to_thread(_strip))}
+
+    @router.get("/goals")
+    async def code_goals(request: Request, project: str = ""):
+        """The person's goals bound to this project, and their open goals that
+        could be: what the Code window's "Bind a goal" lists."""
+        from sqlalchemy import or_
+        from core.database import ApolloTask, SessionLocal
+        from src import code_children as K
+        place = await _place(request, project)
+        owner = require_user(request)
+
+        def _read():
+            db = SessionLocal()
+            try:
+                bound = K.bound_goals(db, owner, place.root)
+                taken = {g["goal"] for g in bound}
+                open_ = (db.query(ApolloTask)
+                         .filter(ApolloTask.owner == owner, ApolloTask.parent_id.is_(None),
+                                 ApolloTask.state != "done",
+                                 or_(ApolloTask.kind.is_(None), ApolloTask.kind != K.KIND))
+                         .order_by(ApolloTask.updated_at.desc()).limit(50).all())
+                return {"bound": bound,
+                        "open": [{"goal": t.id, "title": t.title, "state": t.state}
+                                 for t in open_ if t.id not in taken]}
+            finally:
+                db.close()
+        return {"project": place.root, **(await asyncio.to_thread(_read))}
+
+    async def _goal_call(request: Request, fn_name: str):
+        from core.database import SessionLocal
+        from src import code_children as K
+        body = await _json(request)
+        owner = require_user(request)
+        place = await _place(request, body.get("project")) if fn_name == "bind_goal" else None
+
+        def _do():
+            db = SessionLocal()
+            try:
+                if place is not None:
+                    got = K.bind_goal(db, owner, body.get("goal"), place.root)
+                else:
+                    got = {"unbound": K.unbind_goal(db, owner, body.get("goal"))}
+                db.commit()
+                return got
+            except K.ChildRefused:
+                db.rollback()
+                raise
+            finally:
+                db.close()
+        try:
+            return await asyncio.to_thread(_do)
+        except K.ChildRefused as refused:
+            raise HTTPException(refused.status, refused.sentence)
+
+    @router.post("/goals/bind")
+    async def code_goal_bind(request: Request):
+        return await _goal_call(request, "bind_goal")
+
+    @router.post("/goals/unbind")
+    async def code_goal_unbind(request: Request):
+        return await _goal_call(request, "unbind_goal")
 
     # ── Source Control (`code-ide` P5) ─────────────────────────────────────
 

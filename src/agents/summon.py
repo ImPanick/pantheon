@@ -48,13 +48,20 @@ class Summoned:
     skill_lines: List[str] = field(default_factory=list)
 
     def policy(self, base):
-        """`base` (the turn's own policy) narrowed to the agent's kit and table."""
+        """`base` (the turn's own policy) narrowed to the agent's kit and table.
+
+        `code-ide` P11 (`B2331`): cut to the chat's ceiling the way a fleet
+        hand-off is (`fleet.narrow`): a tool the chat doesn't hold goes, and
+        what the chat's own table asks or refuses stays asked or refused, so
+        a summoned agent never holds more than the chat it was summoned into.
+        A plain chat's own table is empty, so its summons read as before."""
         allowed = frozenset(self.tools)
         if getattr(base, "allowed_tools", None) is not None:
             allowed = allowed & base.allowed_tools
+        never = frozenset(self.never_effects) | frozenset(getattr(base, "never_effects", ()) or ())
+        ask = (frozenset(self.ask_effects) | frozenset(getattr(base, "ask_effects", ()) or ())) - never
         return replace(base, allowed_tools=allowed, allowed_owner="this agent's",
-                       ask_effects=self.ask_effects, never_effects=self.never_effects,
-                       agent_id=self.agent_id)
+                       ask_effects=ask, never_effects=never, agent_id=self.agent_id)
 
     def into(self, messages: List[dict]) -> List[dict]:
         """The agent's brief and skills, after the leading system messages."""
@@ -110,6 +117,11 @@ def summon(owner: Optional[str], agent_id: str, *, mode: str = "agent", db=None)
         if hire is not None:
             grants = H.hire_grants(hire)
     effects = H.held_effects(manifest, grants)      # `B1662`: the hired run's table too
+    # `code-ide` P11 (`B2331`). A lead Apollo wrote for one of the person's
+    # goals works unasked only inside their own workstation, summoned or run
+    # (`goal_lead.held_now`, as `runtime.plan` and `fleet._held` hold it).
+    from src.apollo.goal_lead import held_now
+    effects = held_now(owner, manifest.id, effects)
     never = frozenset(e for e, r in effects.items() if r == "never")
     ask = frozenset(e for e, r in effects.items() if r == "ask")
     tools = H.kit(manifest, never)      # `B1619`: the hired run's own rule

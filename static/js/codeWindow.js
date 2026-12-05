@@ -16,7 +16,8 @@
 // and is a full-screen sheet at phone width. Apollo points at code through
 // `window.pantheonCode` (open, reveal, highlight, clear): it opens a file,
 // marks lines, and hands back where on screen they are so the orb can go
-// there.
+// there; `project` (P11) opens a project and binds one of the person's goals
+// to it, so the goal's leads work there.
 //
 // No server string is parsed as HTML: markup is built with `createElement`
 // and text goes in as `textContent`. The one exception is a Markdown
@@ -33,6 +34,7 @@ import { createReviewPane } from './codeReview.js';
 import { createTryIt } from './codeTry.js';
 import { createScmPane } from './codeScm.js';
 import { createDebugPane } from './codeDebug.js';
+import { createPresence } from './codePresence.js';
 import * as LS from './codeLsp.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
 
@@ -124,6 +126,7 @@ let _review = null;      // the review pane (`codeReview.js`, P4)
 let _try = null;         // Run → Try the app (`codeTry.js`, P10)
 let _scm = null;         // the Source Control view (`codeScm.js`, P5)
 let _debug = null;       // Run and Debug, and Testing (`codeDebug.js`, P7)
+let _presence = null;    // who is working where (`codePresence.js`, P11)
 let _stopAt = null;      // where the program is paused: {path, line}
 // `code-ide` P6: the file endings a language server was found for in this
 // project (null until asked), and what the servers say, for the Problems tab.
@@ -455,6 +458,10 @@ function _renderTabs(g) {
     tab.classList.toggle('is-dirty', _dirty(doc));
     tab.classList.toggle('is-gone', !!doc.gone);
     tab.title = doc.preview ? `Preview of ${doc.of}` : path;
+    // `B2331`: an agent is writing this file now.
+    const writer = _presence && !doc.preview ? _presence.writer(path) : '';
+    tab.classList.toggle('is-agent', !!writer);
+    if (writer) tab.title = `${path}: ${writer} is changing it`;
     const name = _el('button', 'cde-tab-name', _docLabel(doc));
     name.type = 'button';
     name.addEventListener('click', () => _show(gi, path));
@@ -466,6 +473,11 @@ function _renderTabs(g) {
     x.appendChild(_svg('x', 12));
     x.addEventListener('click', (e) => { e.stopPropagation(); _closeTab(gi, path); });
     tab.appendChild(name);
+    if (writer) {
+      const badge = _el('span', 'cde-tab-agent', writer);
+      badge.setAttribute('aria-label', `${writer} is changing this file`);
+      tab.appendChild(badge);
+    }
     tab.appendChild(x);
     g.tabs.appendChild(tab);
   }
@@ -1252,12 +1264,16 @@ async function _recheck(doc) {
   }
   doc.gone = false;
   if (doc.kind !== 'text' || got.binary || got.too_large || got.sha256 === doc.sha) return;
+  // `B2331`: the agent whose tool wrote it, when its checkpoint names one.
+  const who = _presence ? _presence.writer(doc.path) || _presence.writer(_relPath(doc.path))
+    || ((await _presence.refresh()) && _presence.writer(doc.path)) : '';
+  const what = who ? `${who} changed ${_base(doc.path)}` : `${_base(doc.path)} changed in your workstation`;
   if (!_dirty(doc)) {
     _replaceText(doc, got.text, got.sha256);
-    _status(`${_base(doc.path)} changed in your workstation and was reloaded`);
+    _status(`${what} and it was reloaded`);
   } else {
     doc.stale = true;
-    _status(`${_base(doc.path)} changed in your workstation. Saving will ask what to keep.`, 'warn');
+    _status(`${what}. Saving will ask what to keep.`, 'warn');
   }
 }
 
@@ -2377,6 +2393,7 @@ async function _setProject(path) {
   _syncTitle();
   _watchLoop(gen);
   _problemsLoop(gen);
+  if (_presence) _presence.start();
   // Which files have a language server here, before the tabs open, so each
   // opens with its own; a slow answer does not hold the tabs up for long.
   await Promise.race([_loadLsp(gen), new Promise((r) => setTimeout(r, 3000))]);
@@ -2518,6 +2535,7 @@ function _teardown() {
   _try = null;
   _scm = null;
   if (_debug) { _debug.destroy(); _debug = null; }
+  if (_presence) { _presence.destroy(); _presence = null; }
   _stopAt = null;
   for (const p of [..._docs.keys()]) _dropDoc(p);
   _tree.clear();
@@ -2661,6 +2679,15 @@ export async function openCode(opts = {}) {
     },
   });
   _win.main.appendChild(_chat.node);
+  // `B2331`: who is working in the project, under the status line.
+  _presence = createPresence({
+    api: _api,
+    project: () => _project,
+    status: _status,
+    dialog: _dialog,
+    onChange: () => { for (const g of _groups) _renderTabs(g); },
+  });
+  _win.content.insertBefore(_presence.node, _win.main);
   document.body.appendChild(_win.modal);
   Modals.register(MODAL_ID, { restoreFn: () => _syncBar(), closeFn: _teardown });
   Modals.injectMinimizeButton(_win.modal, MODAL_ID);
@@ -2819,6 +2846,31 @@ export function state() {
   };
 }
 
-window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, openWindow: openCode });
+/**
+ * `code-ide` P11 (`B2331`). Open a project in the Code window and, with
+ * `goal`, bind that Apollo goal of the person's to it, so its leads and
+ * teammates work there and each change they make is a checkpoint the window
+ * reviews and undoes. What Apollo's "work on this in Code" calls. Answers
+ * `{ project, goal }` (goal null when none was bound), or null when the
+ * window could not open the project.
+ */
+export async function project({ name, path, goal } = {}) {
+  const where = String(path || name || '');
+  const ok = await openCode(where ? { project: where } : {});
+  if (!ok || !_project || (where && _project !== where)) return null;
+  let bound = null;
+  if (goal) {
+    try {
+      bound = await _api('/api/code/goals/bind', { method: 'POST', body: { goal: String(goal), project: _project } });
+      _status(`“${bound.title}” now works in this project.`, 'ok');
+      if (_presence) _presence.refresh();
+    } catch (e) {
+      _status(e.message, 'error');
+    }
+  }
+  return { project: _project, goal: bound ? bound.goal : null };
+}
 
-export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, MODAL_ID };
+window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, project, openWindow: openCode });
+
+export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, project, MODAL_ID };
