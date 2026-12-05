@@ -88,6 +88,10 @@ ALLOWED = {
         "A watchdog inside one task run, polling LOCAL foreground state at "
         "0.25s. Spreading it would make 'background means background' arrive "
         "late, which is the behaviour it exists to guarantee.",
+    ("src/code_dap_relay.py", "_connect"):
+        "Runs in the workstation, standard library only, waiting at most a "
+        "minute for a debug adapter on 127.0.0.1 to open its port. Nothing "
+        "shared is called; spreading it only delays the debugger's start.",
 }
 
 _SCANNED = ("app.py", "src", "services", "routes", "core")

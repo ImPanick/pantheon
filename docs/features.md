@@ -50,6 +50,17 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
   Every palette at a glance: [desktop](review/palette-picker-1400.png),
   [phone](review/palette-picker-390.png). These five are earlier captures, before the cockpit's material.
 
+## Code
+- The Code window: a CodeMirror 6 editor on a project in your workstation, with its terminal,
+  language servers, Git, Run and Debug, and Testing
+- The agent beside it, in Plan or Build, with a checkpoint before each message so any message can be
+  undone, and a review pane of what it changed
+- Sub-tasks the agent hands to child sessions, and outside agents (OpenCode, Claude Agent, Codex,
+  Goose, Gemini CLI, OpenHands) on Pantheon's own approval card ([`acp.md`](acp.md))
+- A reviewer reads every change before it counts as done, and sends "changes" back to the agent
+- Try the app: the project's dev server opens in the workstation's browser for the agent to check,
+  and an Android build installs on your phone for the agent to tap through
+
 ## Voice
 - Voice chat like a call, dictation that says *Listening . . .* and *Transcribing . . .*, and a
   per-person *Conversation* switch that reads every reply aloud — Kokoro, Chatterbox or Piper, Whisper

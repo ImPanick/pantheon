@@ -42,10 +42,12 @@ const SURFACES = {
   // Apollo's pane. Its tab shows only while the Apollo chat is open
   // (`html.apollo-chat`, set by `assistant.js`); agent chats keep the rest.
   apollo: { label: 'Apollo', icon: 'spark', node: () => document.querySelector('.modal.apo-modal') },
+  // The Code window (`codeWindow.js`, `code-ide` P2): a project's files in the workstation.
+  code: { label: 'Code', icon: 'code', node: () => document.querySelector('.modal.cde-modal') },
 };
-const ORDER = ['apollo', 'doc', 'vm', 'browser', 'phone'];
+const ORDER = ['apollo', 'doc', 'code', 'vm', 'browser', 'phone'];
 const LAYOUTS = [['one', 'l1', 'One at a time'], ['cols', 'lcols', 'Side by side'], ['rows', 'lrows', 'Stacked'], ['main', 'lmain', 'One large, the rest below']];
-const MODAL_IDS = { vm: 'workstation-screen-modal', browser: 'agent-browser-modal', phone: 'phone-modal', apollo: 'apollo-pane-modal' };
+const MODAL_IDS = { vm: 'workstation-screen-modal', browser: 'agent-browser-modal', phone: 'phone-modal', apollo: 'apollo-pane-modal', code: 'code-ide-modal' };
 
 const W = {
   layout: 'rows', focus: 'doc', max: null,
@@ -96,7 +98,21 @@ function openSurface(key) {
     import('./phoneWindow.js').then((m) => m.openPhone()).catch(() => {});
   } else if (key === 'apollo') {
     import('./apolloPane.js').then((m) => m.openApolloPane()).catch(() => {});
+  } else if (key === 'code') {
+    import('./codeWindow.js').then((m) => m.openCode()).catch(() => {});
   }
+}
+
+// Apollo points at code through `window.pantheonCode` (`codeWindow.js`).
+// Until the Code window has loaded once, these load it and pass the call on;
+// the window then puts its own in their place.
+if (!window.pantheonCode) {
+  const pass = (name) => (...args) => import('./codeWindow.js').then((m) => m[name](...args));
+  window.pantheonCode = {
+    open: pass('open'), reveal: pass('reveal'), highlight: pass('highlight'), clear: pass('clearMarks'),
+    openWindow: pass('openCode'),
+    state: () => ({ open: false, project: '', files: [], active: '', unsaved: [] }),
+  };
 }
 
 function closeSurface(key) {
@@ -172,6 +188,11 @@ function syncHeader(key) {
       const st = $('.phw-bezel', node)?.dataset.state || 'checking';
       hold = { on: 'Watching', starting: 'Starting', off: 'Off', installing: 'Installing', unavailable: 'Unavailable' }[st] || 'Checking';
     }
+  } else if (key === 'code') {
+    // The file in front, and the window's own line on saving.
+    title = $('.cde-heading-file', node)?.textContent?.trim() || title;
+    hold = $('.cde-status', node)?.textContent?.trim() || '';
+    if ($('.cde-status', node)?.classList.contains('cde-tone-warn')) cls = 'you';
   } else if (key === 'apollo') {
     // What Apollo is doing now, in the pane's own words.
     const st = $('.apo-status', node);

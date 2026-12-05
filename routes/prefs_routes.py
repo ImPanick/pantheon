@@ -173,6 +173,14 @@ def setup_prefs_routes():
                 value = checked_system(value)
             except ValueError as e:
                 raise HTTPException(400, str(e))
+        elif key == "code_editor":
+            # `B2321`. The Code surface's editor: keymap, sizes and
+            # switches, and the projects opened last (`code_routes`).
+            from routes.code_routes import checked_settings
+            try:
+                value = checked_settings(value)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
         elif key == "reasoning_cache":
             # `B2241`. This person's reasoning cache: off, shadow or live.
             from src.reasoning_cache.roles import checked_mode

@@ -6,17 +6,35 @@ and the seam between them is one callable, `(tool_name, content) -> bool`, built
 once per run by :func:`allow_rule_lookup_for` and handed to
 `ToolRunSecurityContext.allow_rule_lookup` by `src/agent_loop.py`.
 
-Nothing here decides whether an action may run. The gate consults a rule only
-for an action it would otherwise refuse, so a rule can turn a refusal into an
-allow and can do nothing else — there is no deny rule, because `src/tool_policy.py`
-already decides what may run at all and a second, weaker copy of that here would
-be a fork where one side goes stale.
+An **allow** rule decides nothing about whether an action may run. The gate
+consults one only for an action it would otherwise refuse, so it can turn a
+refusal into an allow and can do nothing else.
 
-Three match kinds, and deliberately no fourth:
+`B2328` (`code-ide` P8) adds the two rules a person writes the other way,
+which only ever narrow: **deny** (never run it; no approval and no Auto lifts
+it) and **ask** (always ask first, on every rung, in Auto too). Neither is a
+second copy of `src/tool_policy.py`, which still decides what may run at all:
+a deny rule refuses part of what policy allows, and can never allow anything
+policy refuses. Strictest wins: a deny beats an ask, and an ask beats an allow.
+
+A rule may be **for one project** (`project`, the run's workspace folder) or
+for everywhere (empty). A project rule answers only inside that folder.
+
+Four match kinds:
 
     any     every action of this tool
     exact   the normalised content equals the stored pattern
     prefix  the normalised content starts with the stored pattern
+    glob    the pattern, where `*` is any run of characters and `?` any one
+            (`git push *`, `src/*.py`); a trailing ` *` also matches with
+            nothing after it, so `git push *` is `git push` too
+
+A command tool's call is held against each command it runs, and a file tool's
+against the paths it names (`tool_capabilities.rule_subjects`): an allow covers
+a compound command only when it covers every command in it, and a deny or an
+ask matches when any one of them matches. A command that cannot be read whole
+is never covered by an allow, and a deny or ask is then looked for anywhere in
+its text.
 
 There is no regex kind and there must not be one. Users cannot write a regex
 that means what they think it means, which in an allow-list means granting more
@@ -44,6 +62,13 @@ logger = logging.getLogger(__name__)
 MATCH_ANY = "any"
 MATCH_EXACT = "exact"
 MATCH_PREFIX = "prefix"
+MATCH_GLOB = "glob"
+
+EFFECT_ALLOW = "allow"
+EFFECT_ASK = "ask"
+EFFECT_DENY = "deny"
+#: `B2328`. What a rule does, narrowest grant first.
+EFFECTS: Tuple[str, ...] = (EFFECT_DENY, EFFECT_ASK, EFFECT_ALLOW)
 
 # The set of kinds that exist. This tuple is authoritative for *which* kinds a
 # chooser may offer — `GET /api/tool-allow-rules` returns it so nothing keeps a
@@ -55,13 +80,18 @@ MATCH_PREFIX = "prefix"
 # clicked without reading, and a list of permissions should widen as it goes
 # rather than open on the answer that gives the most away. Presentation order is
 # the chooser's call; membership is this tuple's.
-MATCH_KINDS: Tuple[str, ...] = (MATCH_ANY, MATCH_EXACT, MATCH_PREFIX)
+MATCH_KINDS: Tuple[str, ...] = (MATCH_ANY, MATCH_EXACT, MATCH_PREFIX, MATCH_GLOB)
 
 MAX_TOOL_NAME_LEN = 200
 # Long enough for any realistic command or argument prefix, short enough that
 # the identity index stays inside the btree row-size limit of the non-SQLite
 # backends this schema is written to survive on.
 MAX_PATTERN_LEN = 1024
+# `B2328`. A glob is matched in time proportional to the pattern times the
+# text, never worse; text past this is not looked at (a deny then looks at the
+# start, an allow does not cover it).
+MAX_GLOB_TEXT_LEN = 65536
+MAX_PROJECT_LEN = 1024
 # One owner's rules are loaded into memory for the life of a run, and the list
 # view returns all of them. Neither wants an unbounded row count.
 MAX_RULES_PER_OWNER = 200
@@ -124,6 +154,66 @@ def normalize_match_kind(value: Any) -> str:
     return kind if kind in MATCH_KINDS else ""
 
 
+def normalize_effect(value: Any) -> str:
+    effect = str(value).strip().lower() if value is not None else ""
+    return effect if effect in EFFECTS else ""
+
+
+def normalize_project(value: Any) -> str:
+    """A project folder as a rule stores it: trimmed, without a trailing `/`.
+    Empty is everywhere."""
+    text = str(value).strip() if value is not None else ""
+    while len(text) > 1 and text.endswith("/"):
+        text = text[:-1]
+    return text
+
+
+def in_project(project: str, workspace: Any) -> bool:
+    """Whether a rule for `project` answers in a run whose folder is
+    `workspace`: everywhere, that folder, or a folder inside it."""
+    if not project:
+        return True
+    here = normalize_project(workspace)
+    return bool(here) and (here == project or here.startswith(project.rstrip("/") + "/"))
+
+
+def glob_match(pattern: str, text: str) -> bool:
+    """`B2328`. `*` any run of characters, `?` any one, everything else itself.
+
+    The two-pointer walk, which backs up only to the last `*` — linear in the
+    text for each star, so no pattern a person can write makes the tool-dispatch
+    path slow. A trailing ` *` also matches with nothing after it."""
+    pattern = str(pattern)
+    text = str(text)[:MAX_GLOB_TEXT_LEN]
+    if pattern.endswith(" *") and text == pattern[:-2]:
+        return True
+    p = t = 0
+    star = mark = -1
+    while t < len(text):
+        if p < len(pattern) and (pattern[p] == "?" or pattern[p] == text[t]) and pattern[p] != "*":
+            p += 1
+            t += 1
+        elif p < len(pattern) and pattern[p] == "*":
+            star, mark = p, t
+            p += 1
+        elif star != -1:
+            p = star + 1
+            mark += 1
+            t = mark
+        else:
+            return False
+    while p < len(pattern) and pattern[p] == "*":
+        p += 1
+    return p == len(pattern)
+
+
+def glob_search(pattern: str, text: str) -> bool:
+    """Whether the glob matches anywhere in `text` — how a deny or an ask is
+    looked for in a command that cannot be read whole."""
+    core = pattern[:-2] if pattern.endswith(" *") else pattern
+    return glob_match(f"*{core}*", text)
+
+
 def rule_matches(match_kind: Any, pattern: Any, content: Any) -> bool:
     """Does one stored rule cover this action's content?
 
@@ -144,6 +234,8 @@ def rule_matches(match_kind: Any, pattern: Any, content: Any) -> bool:
     normalized = normalize_content(content)
     if kind == MATCH_EXACT:
         return normalized == stored
+    if kind == MATCH_GLOB:
+        return glob_match(stored, normalized)
     if kind == MATCH_PREFIX:
         # Literal prefix, with no token-boundary rule bolted on. A boundary rule
         # would stop `git s` matching `git shove-everything`, but it would stop
@@ -162,6 +254,8 @@ def _as_dict(row: Any) -> Dict[str, Any]:
         "tool_name": row.tool_name,
         "match_kind": row.match_kind,
         "pattern": row.pattern,
+        "effect": normalize_effect(getattr(row, "effect", None)) or EFFECT_ALLOW,
+        "project": normalize_project(getattr(row, "project", None)),
         "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
@@ -200,6 +294,8 @@ def create_rule(
     tool_name: Any,
     match_kind: Any,
     pattern: Any = "",
+    effect: Any = EFFECT_ALLOW,
+    project: Any = "",
 ) -> Dict[str, Any]:
     """Write one rule, or return the identical rule this owner already has.
 
@@ -227,6 +323,15 @@ def create_rule(
             "Match kind must be one of: " + ", ".join(MATCH_KINDS) + "."
         )
 
+    what = normalize_effect(effect if effect not in (None, "") else EFFECT_ALLOW)
+    if not what:
+        raise AllowRuleError("A rule does one of: " + ", ".join(EFFECTS) + ".")
+    where = normalize_project(project)
+    if len(where) > MAX_PROJECT_LEN:
+        raise AllowRuleError(f"Project folder is longer than {MAX_PROJECT_LEN} characters.")
+    if where and not where.startswith(("/", "~")):
+        raise AllowRuleError("A project is its folder's full path, as the Code window opens it.")
+
     stored_pattern = normalize_pattern(pattern)
     if kind == MATCH_ANY:
         # Whatever was sent alongside `any` is not consulted by the matcher, so
@@ -240,7 +345,7 @@ def create_rule(
         )
     elif len(stored_pattern) > MAX_PATTERN_LEN:
         raise AllowRuleError(f"Pattern is longer than {MAX_PATTERN_LEN} characters.")
-    elif kind == MATCH_EXACT and _widens_own_reach(tool, stored_pattern):
+    elif what == EFFECT_ALLOW and kind == MATCH_EXACT and _widens_own_reach(tool, stored_pattern):
         # `P7-02`. The gate asks before every one of these and consults no rule
         # first, so an exact rule for one could never be used — and the card's
         # chooser would still have said "Saved. Pantheon will stop asking before
@@ -263,6 +368,8 @@ def create_rule(
                 cdb.ToolAllowRule.tool_name == tool,
                 cdb.ToolAllowRule.match_kind == kind,
                 cdb.ToolAllowRule.pattern == stored_pattern,
+                cdb.ToolAllowRule.effect == what,
+                cdb.ToolAllowRule.project == where,
             )
             .first()
         )
@@ -286,6 +393,8 @@ def create_rule(
             tool_name=tool,
             match_kind=kind,
             pattern=stored_pattern,
+            effect=what,
+            project=where,
         )
         db.add(row)
         db.commit()
@@ -329,6 +438,105 @@ def delete_rule(owner: Any, rule_id: Any) -> bool:
         db.close()
 
 
+#: One rule as a run holds it: `(id, kind, pattern, effect, project)`.
+_Rule = Tuple[str, str, str, str, str]
+
+
+def _rule_covers(kind: str, pattern: str, subject: str) -> bool:
+    """One rule against one command or one spelling of a path."""
+    return rule_matches(kind, pattern, subject)
+
+
+def _allows(rules: Tuple[_Rule, ...], tool: str, content: Any, workspace: Any) -> Optional[str]:
+    """The id of the allow rule (or the first of the rules) that covers this
+    whole call, or `None`."""
+    from src.tool_capabilities import rule_subjects
+
+    grants = [r for r in rules if r[3] == EFFECT_ALLOW]
+    if not grants:
+        return None
+    for rule_id, kind, pattern, _e, _p in grants:
+        if kind == MATCH_ANY:
+            return rule_id
+    whole = normalize_content(content)
+    for rule_id, kind, pattern, _e, _p in grants:
+        # An exact rule is the call the person read, all of it: it covers that
+        # call, compound or not.
+        if kind == MATCH_EXACT and rule_matches(kind, pattern, whole):
+            return rule_id
+    subjects = rule_subjects(tool, content, workspace)
+    if subjects.runs is not None:
+        # `B2328`. Every command it runs, each covered — `git status && rm -rf
+        # ~` is not `git status`. One that cannot be read whole is covered by
+        # nothing narrower than `any`.
+        if subjects.unreadable or not subjects.runs:
+            return None
+        first = None
+        for run in subjects.runs:
+            # An exact rule is the call as the person read it, and a command
+            # read back out of a call has lost its quoting and spacing — so it
+            # covers whole calls only (above), never one command of many.
+            hit = next((r[0] for r in grants if r[1] in (MATCH_PREFIX, MATCH_GLOB)
+                        and _rule_covers(r[1], r[2], run)), None)
+            if hit is None:
+                return None
+            first = first or hit
+        return first
+    if subjects.paths:
+        hit = next((r[0] for r in grants if r[1] in (MATCH_EXACT, MATCH_PREFIX)
+                    and rule_matches(r[1], r[2], whole)), None)
+        if hit:
+            return hit
+        first = None
+        for spellings in subjects.paths:
+            hit = next((r[0] for r in grants if r[1] == MATCH_GLOB
+                        and any(glob_match(r[2], sp) for sp in spellings)), None)
+            if hit is None:
+                return None
+            first = first or hit
+        return first
+    return next((r[0] for r in grants if rule_matches(r[1], r[2], whole)), None)
+
+
+def _stops(rules: Tuple[_Rule, ...], tool: str, content: Any,
+           workspace: Any) -> Optional[Tuple[str, _Rule]]:
+    """The deny (first) or ask rule this call meets, or `None`. A rule meets
+    the call when it matches the call's text, any command it runs, or any
+    spelling of any path it names."""
+    stops = [r for r in rules if r[3] in (EFFECT_DENY, EFFECT_ASK)]
+    if not stops:
+        return None
+    from src.tool_capabilities import rule_subjects
+
+    whole = normalize_content(content)
+    subjects = rule_subjects(tool, content, workspace)
+    texts = [whole, *(subjects.runs or ()), *(sp for spellings in subjects.paths for sp in spellings)]
+    for effect in (EFFECT_DENY, EFFECT_ASK):
+        for rule in stops:
+            if rule[3] != effect:
+                continue
+            kind, pattern = rule[1], rule[2]
+            if kind == MATCH_ANY or any(rule_matches(kind, pattern, t) for t in texts):
+                return effect, rule
+            if subjects.unreadable and pattern:
+                # What it runs is not known: the rule is looked for anywhere
+                # in its text, so a deny is not dodged by `eval` or `$CMD`.
+                if (kind == MATCH_GLOB and glob_search(pattern, whole)) or (
+                        kind in (MATCH_PREFIX, MATCH_EXACT) and pattern in whole):
+                    return effect, rule
+    return None
+
+
+def rule_words(effect: str, tool: str, kind: str, pattern: str, project: str = "") -> str:
+    """`B2328`. A deny or ask rule, in the words the refusal and the card use."""
+    what = f"anything {tool} does" if kind == MATCH_ANY else f"“{pattern}”"
+    where = f" in {project}" if project else ""
+    if effect == EFFECT_DENY:
+        return (f"You told Pantheon never to run {what} with {tool}{where}, so it was not run. "
+                f"Change it in Settings, under “Rules you wrote”.")
+    return f"You told Pantheon to ask every time before {what} with {tool}{where}."
+
+
 class _OwnerAllowRules:
     """The `(tool_name, content) -> bool` callable for one owner.
 
@@ -336,16 +544,20 @@ class _OwnerAllowRules:
     it when :data:`SNAPSHOT_TTL_SECONDS` has passed. Never raises: the gate reads
     a raised exception as "no rule" already, but a store that cannot answer must
     not be able to make an agent run fail either.
+
+    `B2328`: bound to the run's folder, so a rule for one project answers only
+    there; `stop(tool, content)` is the deny-and-ask half.
     """
 
-    __slots__ = ("_owner", "_by_tool", "_loaded_at")
+    __slots__ = ("_owner", "_workspace", "_by_tool", "_loaded_at")
 
-    def __init__(self, owner: str) -> None:
+    def __init__(self, owner: str, workspace: Any = None) -> None:
         self._owner = owner
-        self._by_tool: Optional[Dict[str, Tuple[Tuple[str, str, str], ...]]] = None
+        self._workspace = normalize_project(workspace)
+        self._by_tool: Optional[Dict[str, Tuple[_Rule, ...]]] = None
         self._loaded_at = 0.0
 
-    def _load(self) -> Dict[str, Tuple[Tuple[str, str, str], ...]]:
+    def _load(self) -> Dict[str, Tuple[_Rule, ...]]:
         cdb = _database()
         db = cdb.SessionLocal()
         try:
@@ -355,22 +567,26 @@ class _OwnerAllowRules:
                 .limit(MAX_RULES_PER_OWNER)
                 .all()
             )
-            by_tool: Dict[str, List[Tuple[str, str, str]]] = {}
+            by_tool: Dict[str, List[_Rule]] = {}
             for row in rows:
                 tool = normalize_tool_name(row.tool_name)
                 kind = normalize_match_kind(row.match_kind)
-                if not tool or not kind:
+                effect = normalize_effect(getattr(row, "effect", None) or EFFECT_ALLOW)
+                project = normalize_project(getattr(row, "project", None))
+                if not tool or not kind or not effect:
                     # A row the matcher could not evaluate is skipped rather
                     # than guessed at.
                     continue
+                if not in_project(project, self._workspace):
+                    continue
                 by_tool.setdefault(tool, []).append(
-                    (str(row.id), kind, normalize_pattern(row.pattern))
+                    (str(row.id), kind, normalize_pattern(row.pattern), effect, project)
                 )
             return {tool: tuple(rules) for tool, rules in by_tool.items()}
         finally:
             db.close()
 
-    def _snapshot(self) -> Dict[str, Tuple[Tuple[str, str, str], ...]]:
+    def _snapshot(self) -> Dict[str, Tuple[_Rule, ...]]:
         now = time.monotonic()
         if self._by_tool is not None and (now - self._loaded_at) < SNAPSHOT_TTL_SECONDS:
             return self._by_tool
@@ -418,20 +634,44 @@ class _OwnerAllowRules:
             rules = self._snapshot().get(tool)
             if not rules:
                 return False
-            for rule_id, kind, pattern in rules:
-                if rule_matches(kind, pattern, content):
-                    self._record_use(rule_id)
-                    return True
+            # A deny or ask is never outranked by an allow: the gate asks the
+            # stop half first, and this half answers no to anything it meets.
+            if _stops(rules, tool, content, self._workspace) is not None:
+                return False
+            rule_id = _allows(rules, tool, content, self._workspace)
+            if rule_id:
+                self._record_use(rule_id)
+                return True
             return False
         except Exception:
             logger.debug("Allow-rule lookup failed", exc_info=True)
             return False
+
+    def stop(self, tool_name: Any, content: Any = None) -> Optional[Tuple[str, str]]:
+        """`B2328`. `(effect, sentence)` for the deny or ask rule this call
+        meets, or `None`. A store that cannot answer answers `None` here — the
+        gate's own ladder still stands behind it."""
+        try:
+            tool = normalize_tool_name(tool_name)
+            rules = self._snapshot().get(tool) if tool else None
+            if not rules:
+                return None
+            met = _stops(rules, tool, content, self._workspace)
+            if met is None:
+                return None
+            effect, rule = met
+            self._record_use(rule[0])
+            return effect, rule_words(effect, tool, rule[1], rule[2], rule[4])
+        except Exception:
+            logger.debug("Rule stop lookup failed", exc_info=True)
+            return None
 
 
 def allow_rule_lookup_for(
     *,
     owner: Any,
     session_id: Any = None,
+    workspace: Any = None,
 ) -> Optional[Callable[[Any, Any], bool]]:
     """The lookup `src/agent_loop.py` hands to `ToolRunSecurityContext`.
 
@@ -445,6 +685,8 @@ def allow_rule_lookup_for(
     created them, stay listed after it is archived, and can be revoked from
     anywhere. A session-scoped rule would be a per-session grant that nothing
     lists once the session is gone — the complaint `P7-09` exists to answer.
+    ``workspace`` (`B2328`) is the run's folder: a rule for a project answers
+    only there.
 
     Builds the callable without touching the database: an owner with no rules
     should not cost a query at run start, and a store that is unreachable at
@@ -453,4 +695,14 @@ def allow_rule_lookup_for(
     owner_key = normalize_owner(owner)
     if not owner_key:
         return None
-    return _OwnerAllowRules(owner_key)
+    return _OwnerAllowRules(owner_key, workspace)
+
+
+def rule_stop_lookup_for(*, owner: Any, workspace: Any = None):
+    """`B2328`. The `(tool_name, content) -> (effect, sentence) | None` the
+    gate asks on every rung, before anything that could let a call through:
+    the person's own deny and ask rules. `None` with no owner."""
+    owner_key = normalize_owner(owner)
+    if not owner_key:
+        return None
+    return _OwnerAllowRules(owner_key, workspace).stop

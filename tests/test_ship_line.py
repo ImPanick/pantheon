@@ -128,12 +128,18 @@ def test_the_trend_is_the_series_the_proposal_states():
     assert (a, b) == (round(100 * first[1] / first[0], 1), round(100 * last[1] / last[0], 1)), (
         f"README says done went {a}% → {b}%; the tracker says "
         f"{100 * first[1] / first[0]:.1f}% → {100 * last[1] / last[0]:.1f}% — re-measure, don't patch")
-    stated = re.findall(r"\*\*Direction as of [^:*]+: the open count is (falling|rising)\.\*\*",
+    stated = re.findall(r"\*\*Direction as of [^:*]+: the open count is (falling|rising|flat)\.\*\*",
                         SHIP_LINE_TEXT)
     assert stated, "§ 1 no longer states a direction for this test to hold it to"
     if stated[-1] == "falling":
         assert closed > filed, (
             f"§ 1 says the open count is falling and the tracker says {filed} filed, "
+            f"{closed} closed — re-measure § 1 rather than patching it")
+    elif stated[-1] == "flat":
+        # 2026-12-02 (`code-ide` P8): the window held as many rows closed as
+        # filed, and neither word above was true of it.
+        assert closed == filed, (
+            f"§ 1 says the open count is flat and the tracker says {filed} filed, "
             f"{closed} closed — re-measure § 1 rather than patching it")
     else:
         assert filed > closed, (

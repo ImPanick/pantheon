@@ -1,0 +1,1144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The Code window's agent (`code-ide` P4, `B2323`): a chat docked beside the
+// editors, bound to the open project.
+//
+// It is the product's own chat, not a second one: every turn is a
+// `POST /api/chat_stream` with the project as the turn's `workspace`, so the
+// agent's tools run in the person's workstation in that folder, under the
+// same approvals, plan mode, model routing and reasoning levels as the main
+// chat. What the Code chat adds:
+//
+//   * Plan / Build — Plan sends `plan_mode`, the server's read-only mode.
+//   * `@path#L10-40` — the lines, read from the project, go with the message;
+//     "Ask about the selection" writes the reference for the editor's
+//     selection. Typing `@` offers the project's files.
+//   * `!command` runs in the terminal in front; `/btw …` asks a side question
+//     that stays out of this chat; `/undo` and `/redo`.
+//   * A checkpoint mark before each message (`/api/code/checkpoints`), and the
+//     agent's own checkpoints around each write (`workstation_tools`), so a
+//     message can be undone, redone, or gone back to — the files, the chat,
+//     or both — and the review pane can show what a run changed.
+//   * A queue: words sent while a run works steer it when the run can take
+//     them, and wait for the run to end when it cannot.
+//   * A reviewer (`code-ide` P10, `B2330`): after a message that changed
+//     files, a review child reads the change and gives a verdict before the
+//     work counts as done. "Changes" goes back to the agent, twice at most
+//     per message of the person's; then the person decides.
+//
+// The chats are kept per project in this browser (`CHATS_LS`); each is an
+// ordinary chat of the person's, in their chat list too.
+
+import uiModule from './ui.js';
+import markdownModule from './markdown.js';
+import { renderAskUserCard } from './chatRenderer.js?v=20261009census';
+import { sseEvents, approvalOf } from './apolloPaneModel.js';
+import * as M from './codeChatModel.js';
+import { childStrip, REVIEW_MESSAGE } from './codeChildren.js';
+import { acpView, acpOptions, isAcpValue, loadAcpAgents, ACP_PREFIX } from './codeAcp.js';
+
+const CHATS_LS = 'pantheon-code-chats:';
+const PLAN_LS = 'pantheon-code-plan';
+const MODEL_LS = 'pantheon-code-model';
+const EFFORT_LS = 'pantheon-code-effort';
+const WIDTH_LS = 'pantheon-code-chat-w';
+const AGENT_LS = 'pantheon-code-agent:';
+const REDO_SS = 'pantheon-code-redo:';
+const REVIEW_LS = 'pantheon-code-review';
+// `B2330`: how many times a "changes" verdict goes back to the agent per
+// message of the person's, as Apollo's fleet allows (`fleet.REVIEW_ROUNDS`).
+const REVIEW_ROUNDS = 2;
+const MIN_W = 260;
+
+function _el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null && text !== '') e.textContent = String(text);
+  return e;
+}
+
+function _ls(key, fallback) {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch (_) { return fallback; }
+}
+function _lsSet(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* a private window keeps no choice; the chat still works */ }
+}
+
+/**
+ * opts: `api`, `project()`, `ibtn(icon, label, fn)`, `btn(text, fn, cls)`,
+ * `status(text, tone)`, `choose({title, text, buttons})` → Promise<id|null>,
+ * `files()` → Promise<string[]> (the project's files, for `@`),
+ * `readFile(path)` → Promise<string>, `selection()` → `{path, from, to}` or
+ * null, `runInTerminal(cmd)`, `review(baseId, words)`, `filesChanged()`,
+ * `open(path, line)`, `onShown(shown)`.
+ */
+export function createCodeChat(opts) {
+  const node = _el('aside', 'cde-chat');
+  node.hidden = true;
+  node.setAttribute('aria-label', 'Agent');
+  const grip = _el('div', 'cde-chat-grip');
+  grip.setAttribute('role', 'separator');
+  grip.setAttribute('aria-orientation', 'vertical');
+  grip.setAttribute('aria-label', 'Resize the agent panel');
+  grip.tabIndex = 0;
+
+  const head = _el('div', 'cde-chat-head');
+  const pick = _el('select', 'cde-input cde-chat-pick');
+  pick.setAttribute('aria-label', 'Chat');
+  const seg = _el('div', 'cde-seg');
+  seg.setAttribute('role', 'radiogroup');
+  seg.setAttribute('aria-label', 'Plan or build');
+  const planBtn = _el('button', 'cde-seg-b', 'Plan');
+  const buildBtn = _el('button', 'cde-seg-b', 'Build');
+  planBtn.title = 'Plan: the agent reads and plans, and changes nothing';
+  buildBtn.title = 'Build: the agent can change the project, with your approvals';
+  for (const b of [planBtn, buildBtn]) { b.type = 'button'; b.setAttribute('role', 'radio'); seg.appendChild(b); }
+  const undoBtn = opts.ibtn('undo', 'Undo the last message’s file changes (/undo)', () => undo());
+  const redoBtn = opts.ibtn('redo', 'Redo what Undo put back (/redo)', () => redo());
+  const reviewBtn = opts.ibtn('review', 'Review the changes', () => _openReview());
+  const hideBtn = opts.ibtn('x', 'Hide the agent', () => hide());
+  head.append(pick, seg, undoBtn, redoBtn, reviewBtn, hideBtn);
+
+  const route = _el('div', 'cde-chat-route');
+  const modelSel = _el('select', 'cde-input cde-chat-model');
+  modelSel.setAttribute('aria-label', 'Model');
+  const effortSel = _el('select', 'cde-input cde-chat-effort');
+  effortSel.setAttribute('aria-label', 'Reasoning');
+  effortSel.hidden = true;
+  // `B2324`: the project's own agents, from its Markdown agent files.
+  const agentSel = _el('select', 'cde-input cde-chat-agent');
+  agentSel.setAttribute('aria-label', 'Agent');
+  agentSel.hidden = true;
+  // `B2330`: review each change before it counts as done.
+  const reviewTick = _el('label', 'cde-check cde-chat-autoreview');
+  const reviewBox = _el('input');
+  reviewBox.type = 'checkbox';
+  reviewTick.title = 'After a message changes files, a reviewer reads the change and gives a verdict; changes it asks for go back to the agent';
+  reviewTick.append(reviewBox, _el('span', '', 'Review changes'));
+  route.append(agentSel, modelSel, effortSel, reviewTick);
+
+  const log = _el('div', 'cde-chat-log');
+  log.setAttribute('role', 'log');
+  log.setAttribute('aria-live', 'polite');
+  const ask = _el('div', 'cde-chat-ask');
+  const changes = _el('div', 'cde-chat-changes');
+  changes.hidden = true;
+  const queued = _el('div', 'cde-chat-queued');
+  queued.hidden = true;
+
+  const form = _el('form', 'cde-chat-form');
+  const complete = _el('ul', 'cde-chat-complete');
+  complete.setAttribute('role', 'listbox');
+  complete.hidden = true;
+  const input = _el('textarea', 'cde-input cde-chat-input');
+  input.rows = 3;
+  input.placeholder = 'Ask or tell the agent. @file#L10-20 adds lines, !cmd runs in the terminal, /btw asks aside.';
+  input.setAttribute('aria-label', 'Message the agent');
+  input.spellcheck = true;
+  const row = _el('div', 'cde-chat-row');
+  const selBtn = opts.btn('Ask about selection', () => askAboutSelection());
+  selBtn.title = 'Add the editor’s selection as a reference (Ctrl+L)';
+  const grow = _el('span', 'cde-bar-grow');
+  const stopBtn = opts.btn('Stop', () => stop(), 'cde-btn-danger');
+  stopBtn.hidden = true;
+  const sendBtn = opts.btn('Send', () => form.requestSubmit(), 'cde-btn-primary');
+  sendBtn.type = 'submit';
+  row.append(selBtn, grow, stopBtn, sendBtn);
+  form.append(complete, input, row);
+  // `B2329`: the chat's child sessions, where each stands.
+  const kids = childStrip({
+    api: (url) => opts.api(url),
+    session: () => _sid,
+    busy: () => _busy,
+    handOver: (text) => _send(text, text),
+    onDone: (kid) => _reviewed(kid),
+  });
+  // `B2329`: an outside agent (OpenCode, Claude Agent, …) in the workstation,
+  // picked in the agent menu; it takes the log's place while it is picked.
+  const outside = acpView({
+    api: (url, init) => opts.api(url, init),
+    project: () => _project,
+    status: (t, tone) => opts.status(t, tone),
+    filesChanged: () => opts.filesChanged(),
+    drawCard: renderAskUserCard,   // Pantheon's own approval card, for the outside agent's questions too
+    onState: (state) => { stopBtn.hidden = state !== 'working'; },
+  });
+  node.append(head, route, log, outside.node, ask, changes, kids.node, queued, form, grip);  // last, so the positioned grip paints above the rest without a z-index
+
+  let _project = '';
+  let _sid = '';
+  let _turns = [];          // M.turnsOf(history)
+  let _busy = false;
+  let _runId = '';
+  let _queue = [];
+  let _models = [];         // { endpoint_id, url, model, label }
+  let _plan = !!_ls(PLAN_LS, false);
+  let _gen = 0;
+  let _completeAt = -1;
+  let _completeItems = [];
+  let _completeKind = '';        // 'file' (an @ reference) or 'command' (a /name)
+  // `B2324`: the project's slash commands, read when `/` is typed, kept 30 s.
+  let _commands = { project: '', at: 0, list: [] };
+  // A command's own model and agent, for the one message it sends.
+  let _routeOnce = null;
+  let _agentOnce = '';
+  let _agents = [];         // the project's agents, as /api/code/agents lists them
+  let _lastMark = '';       // the checkpoint the newest message started from
+  // `B2330`: the reviewer.
+  let _autoReview = _ls(REVIEW_LS, true) !== false;
+  let _reviewBase = '';     // the mark the person's newest message started from
+  let _askText = '';        // that message, for the reviewer's brief
+  let _rounds = 0;          // "changes" handed back since that message
+  let _byReview = false;    // the message going out is the reviewer's hand-back
+  reviewBox.checked = _autoReview;
+  reviewBox.addEventListener('change', () => { _autoReview = reviewBox.checked; _lsSet(REVIEW_LS, _autoReview); });
+
+  let width = Number(_ls(WIDTH_LS, 380)) || 380;
+  node.style.setProperty('--cde-chat-w', `${Math.max(MIN_W, width)}px`);
+
+  function _paintPlan() {
+    planBtn.classList.toggle('is-on', _plan);
+    buildBtn.classList.toggle('is-on', !_plan);
+    planBtn.setAttribute('aria-checked', String(_plan));
+    buildBtn.setAttribute('aria-checked', String(!_plan));
+    node.classList.toggle('cde-chat-planning', _plan);
+  }
+  planBtn.addEventListener('click', () => { _plan = true; _lsSet(PLAN_LS, true); _paintPlan(); });
+  buildBtn.addEventListener('click', () => { _plan = false; _lsSet(PLAN_LS, false); _paintPlan(); });
+  _paintPlan();
+
+  /* ── chats, per project ── */
+
+  function _chats() { return _ls(CHATS_LS + _project, { current: '', list: [] }); }
+  function _saveChats(c) { _lsSet(CHATS_LS + _project, c); }
+
+  function _paintPick() {
+    const c = _chats();
+    pick.textContent = '';
+    for (const ch of c.list) {
+      const o = _el('option', '', ch.name || 'Chat');
+      o.value = ch.id;
+      pick.appendChild(o);
+    }
+    const fresh = _el('option', '', 'New chat');
+    fresh.value = '';
+    pick.appendChild(fresh);
+    pick.value = _sid;
+  }
+  pick.addEventListener('change', () => { _switchTo(pick.value); });
+
+  async function _switchTo(sid) {
+    const c = _chats();
+    c.current = sid;
+    _saveChats(c);
+    _sid = sid;
+    _queue = [];
+    _paintQueue();
+    changes.hidden = true;
+    ask.textContent = '';
+    _paintPick();
+    await _reload();
+    kids.refresh();
+  }
+
+  async function _newSession(name, words) {
+    const m = _route();
+    if (!m) throw new Error('Pick a model for the agent first.');
+    const fd = new FormData();
+    fd.append('name', name);
+    fd.append('endpoint_url', m.url || '');
+    fd.append('model', m.model || '');
+    fd.append('skip_validation', 'true');
+    if (m.endpoint_id) fd.append('endpoint_id', m.endpoint_id);
+    const res = await fetch('/api/session', { method: 'POST', credentials: 'same-origin', body: fd });
+    let out = null;
+    try { out = await res.json(); } catch (_) { out = null; }
+    if (!res.ok || !out || !out.id) {
+      const d = out && out.detail;
+      throw new Error(typeof d === 'string' ? d : 'A chat could not be started.');
+    }
+    if (words) {
+      const c = _chats();
+      c.list = [{ id: out.id, name: words }, ...c.list.filter((x) => x.id !== out.id)].slice(0, 30);
+      c.current = out.id;
+      _saveChats(c);
+    }
+    return out.id;
+  }
+
+  /* ── models ── */
+
+  function _route() {
+    if (_routeOnce) return _routeOnce;
+    // A picked agent's own model, when it is one of the person's.
+    const agent = _agents.find((a) => a.id === agentSel.value);
+    const own = agent && agent.model ? M.modelFor(_models, agent.model) : null;
+    if (own) return own;
+    const v = modelSel.value;
+    return _models.find((m) => `${m.endpoint_id}|${m.model}` === v) || null;
+  }
+
+  async function _loadModels() {
+    let got;
+    try { got = await opts.api('/api/models'); } catch (e) { opts.status(e.message, 'error'); return; }
+    _models = [];
+    for (const it of (got && got.items) || []) {
+      if (it.offline) continue;
+      for (const id of it.models || []) {
+        _models.push({ endpoint_id: it.endpoint_id || '', url: it.url || '', model: id, label: `${it.endpoint_name || 'Models'} · ${id}` });
+      }
+    }
+    modelSel.textContent = '';
+    for (const m of _models) {
+      const o = _el('option', '', m.label);
+      o.value = `${m.endpoint_id}|${m.model}`;
+      modelSel.appendChild(o);
+    }
+    const saved = _ls(MODEL_LS, null);
+    if (saved && _models.some((m) => `${m.endpoint_id}|${m.model}` === saved)) modelSel.value = saved;
+    if (!_models.length) {
+      const o = _el('option', '', 'No model is reachable');
+      o.value = '';
+      modelSel.appendChild(o);
+    }
+    await _loadEffort();
+    if (_agents.length) _paintAgent();
+  }
+
+  async function _loadEffort() {
+    const m = _route();
+    effortSel.textContent = '';
+    effortSel.hidden = true;
+    if (!m) return;
+    let got;
+    try {
+      got = await opts.api(`/api/chat/reasoning-effort?model=${encodeURIComponent(m.model)}&endpoint_id=${encodeURIComponent(m.endpoint_id)}&endpoint_url=${encodeURIComponent(m.url)}`);
+    } catch (_) { return; }   // no selector is the same as a model that takes none
+    if (!got || !got.supported || !Array.isArray(got.levels) || !got.levels.length) return;
+    const auto = _el('option', '', 'Reasoning: default');
+    auto.value = '';
+    effortSel.appendChild(auto);
+    for (const l of got.levels) {
+      const o = _el('option', '', `Reasoning: ${l.label}`);
+      o.value = l.id;
+      if (l.how) o.title = l.how;
+      effortSel.appendChild(o);
+    }
+    const saved = _ls(EFFORT_LS, '');
+    if ([...effortSel.options].some((o) => o.value === saved)) effortSel.value = saved;
+    effortSel.hidden = false;
+  }
+
+  modelSel.addEventListener('change', () => { _lsSet(MODEL_LS, modelSel.value); _loadEffort(); });
+  effortSel.addEventListener('change', () => { _lsSet(EFFORT_LS, effortSel.value); });
+
+  /* ── the log ── */
+
+  function _drawTurn(t, total) {
+    const b = _el('div', `cde-msg cde-msg-${t.role}`);
+    if (t.role === 'user') {
+      const top = _el('div', 'cde-msg-top');
+      top.appendChild(_el('span', 'cde-msg-who', `You · ${t.n}`));
+      const back = opts.ibtn('undo', 'Go back to before this message', () => _revertTo(t.n, total, t.text));
+      back.classList.add('cde-msg-back');
+      top.appendChild(back);
+      b.appendChild(top);
+      // What was typed, without the referenced blocks the message carried.
+      const shown = String(t.text).split('\n\nReferenced from the open project:\n\n')[0];
+      b.appendChild(_el('p', 'cde-msg-t', shown));
+    } else {
+      const body = _el('div', 'cde-msg-t cde-md');
+      body.innerHTML = markdownModule.mdToHtml(t.text || '');
+      b.appendChild(body);
+    }
+    return b;
+  }
+
+  function _drawAll() {
+    log.textContent = '';
+    const total = _turns.filter((t) => t.role === 'user').length;
+    if (!_turns.length) {
+      log.appendChild(_el('p', 'cde-chat-empty', _project
+        ? 'The agent works in this project. Plan to think it through first; Build to change files, with your approvals.'
+        : 'Open a project to talk to the agent about it.'));
+    }
+    for (const t of _turns) log.appendChild(_drawTurn(t, total));
+    log.scrollTop = log.scrollHeight;
+    undoBtn.disabled = !total;
+    redoBtn.disabled = !_redoStack().length;
+  }
+
+  async function _reload() {
+    const g = ++_gen;
+    if (!_sid) { _turns = []; _drawAll(); return; }
+    try {
+      const got = await opts.api(`/api/history/${encodeURIComponent(_sid)}?limit=100`);
+      if (g !== _gen) return;
+      _turns = M.turnsOf((got && got.history) || []);
+    } catch (e) {
+      if (g !== _gen) return;
+      if (e.status === 404) {
+        // The chat was deleted elsewhere: forget it here too.
+        const c = _chats();
+        c.list = c.list.filter((x) => x.id !== _sid);
+        c.current = '';
+        _saveChats(c);
+        _sid = '';
+        _paintPick();
+      } else {
+        opts.status(e.message, 'error');
+      }
+      _turns = [];
+    }
+    _drawAll();
+  }
+
+  function _say(text, cls = '') {
+    const p = _el('p', `cde-chat-note ${cls}`.trim(), text);
+    log.appendChild(p);
+    log.scrollTop = log.scrollHeight;
+    return p;
+  }
+
+  /* ── sending ── */
+
+  function _form(extra) {
+    const fd = new FormData();
+    fd.append('session', _sid);
+    fd.append('mode', 'agent');
+    fd.append('workspace', _project);
+    if (_plan) fd.append('plan_mode', 'true');
+    const m = _route();
+    if (m) {
+      fd.append('selected_model', m.model);
+      if (m.endpoint_id) fd.append('selected_endpoint_id', m.endpoint_id);
+      if (m.url) fd.append('selected_endpoint_url', m.url);
+    }
+    if (!effortSel.hidden && effortSel.value) fd.append('reasoning_effort', effortSel.value);
+    const agent = _agentOnce || agentSel.value;
+    if (agent) fd.append('agent', agent);
+    for (const [k, v] of Object.entries(extra)) fd.append(k, v);
+    return fd;
+  }
+
+  async function _stream(fd, { into } = {}) {
+    const live = into || _el('div', 'cde-msg cde-msg-assistant cde-msg-live');
+    const words = _el('div', 'cde-msg-t cde-md', '');
+    const tools = _el('ul', 'cde-tools');
+    live.append(tools, words);
+    if (!into) log.appendChild(live);
+    words.textContent = 'Working…';
+    log.scrollTop = log.scrollHeight;
+    const res = await fetch('/api/chat_stream', { method: 'POST', credentials: 'same-origin', body: fd });
+    if (!res.ok) {
+      let why = `The agent could not take that (${res.status}).`;
+      try { const d = (await res.json()).detail; if (typeof d === 'string') why = d; } catch (_) { /* the status says enough */ }
+      words.textContent = why;
+      live.classList.add('cde-msg-failed');
+      return null;
+    }
+    _runId = res.headers.get('X-Pantheon-Run-Id') || '';
+    let text = '';
+    let approval = null;
+    let raw = null;
+    let failed = '';
+    let paint = 0;
+    const lines = new Map();
+    const draw = () => {
+      paint = 0;
+      words.innerHTML = markdownModule.mdToHtml(text || '');
+      log.scrollTop = log.scrollHeight;
+    };
+    const take = (ev) => {
+      if (typeof ev.delta === 'string') {
+        text += ev.delta;
+        if (!paint) paint = requestAnimationFrame(draw);
+      }
+      const line = M.toolLine(ev);
+      if (line) {
+        const key = line.id || `${line.tool}#${lines.size}`;
+        let li = (line.id && lines.get(key)) || null;
+        if (!li && ev.type !== 'tool_output') {
+          li = _el('li', 'cde-tool');
+          lines.set(key, li);
+          tools.appendChild(li);
+        }
+        if (!li) li = [...lines.values()].reverse().find((x) => x.dataset.tool === line.tool && x.dataset.state === 'running') || null;
+        if (li) {
+          if (line.text) li.textContent = line.text;
+          li.dataset.tool = line.tool;
+          li.dataset.state = line.state;
+        }
+      }
+      if (ev.type === 'ask_user') raw = ev.data;
+      approval = approvalOf(ev) || approval;
+      if (ev.error && typeof ev.error === 'string' && !ev.type) failed = ev.error;
+    };
+    const reader = res.body && res.body.getReader ? res.body.getReader() : null;
+    if (reader) {
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const { events, rest } = sseEvents(buf);
+        buf = rest;
+        events.forEach(take);
+      }
+      sseEvents(`${buf}\n`).events.forEach(take);
+    } else {
+      sseEvents(`${await res.text()}\n`).events.forEach(take);
+    }
+    if (paint) cancelAnimationFrame(paint);
+    draw();
+    if (!text && !approval) words.textContent = failed || (lines.size ? '' : 'No answer came back.');
+    live.classList.remove('cde-msg-live');
+    _runId = '';
+    return approval ? (raw || approval) : null;
+  }
+
+  function _drawAsk(payload) {
+    ask.textContent = '';
+    if (!payload) return;
+    renderAskUserCard(payload, {
+      root: ask,
+      onSubmit: (d) => {
+        if (d && d.kind === 'tool_approval' && d.approval_id) {
+          _answer(d.approval_id, d.decision);
+          return true;
+        }
+        if (d && d.text) { _send(d.text); return true; }
+        return false;
+      },
+    });
+  }
+
+  async function _answer(approvalId, decision) {
+    if (_busy) return;
+    _setBusy(true);
+    try {
+      const again = await _stream(_form({ message: '', tool_approval_id: approvalId, tool_approval_decision: decision }));
+      _drawAsk(again);
+    } catch (e) {
+      opts.status(e.message, 'error');
+    } finally {
+      await _afterRun();
+    }
+  }
+
+  function _setBusy(on) {
+    _busy = on;
+    stopBtn.hidden = !on;
+    sendBtn.textContent = on ? 'Queue' : 'Send';
+    node.classList.toggle('cde-chat-busy', on);
+  }
+
+  function _paintQueue() {
+    queued.textContent = '';
+    queued.hidden = !_queue.length;
+    _queue.forEach((q, i) => {
+      const r = _el('div', 'cde-chat-q');
+      r.appendChild(_el('span', 'cde-chat-q-t', `Next: ${q}`));
+      r.appendChild(opts.ibtn('x', 'Take it out of the queue', () => { _queue.splice(i, 1); _paintQueue(); }));
+      queued.appendChild(r);
+    });
+  }
+
+  async function _steer(words) {
+    if (!_sid) return false;
+    try {
+      const res = await fetch(`/api/chat/steer/${encodeURIComponent(_sid)}`, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: words }),
+      });
+      if (!res.ok) return false;
+      const out = await res.json().catch(() => ({}));
+      return !!(out && out.accepted);
+    } catch (_) { return false; }
+  }
+
+  async function _expand(text) {
+    const refs = M.parseRefs(text);
+    const blocks = [];
+    for (const r of refs) {
+      try {
+        blocks.push(M.snippet(r, await opts.readFile(r.path)).block);
+      } catch (e) {
+        blocks.push(`${r.path} could not be read: ${e.message}`);
+      }
+    }
+    return M.withReferences(text, blocks);
+  }
+
+  /** `/name arguments`: the message the command makes, sent as the person's
+   *  with the command's own model and agent for that one message. */
+  async function _runCommand(intent) {
+    let got;
+    try {
+      got = await opts.api('/api/code/commands/expand', { method: 'POST', body: { project: _project, name: intent.name, arguments: intent.args } });
+    } catch (e) {
+      opts.status(e.message, 'error');
+      return;
+    }
+    const model = got.model ? M.modelFor(_models, got.model) : null;
+    if (got.model && !model) opts.status(`/${got.name} asks for ${got.model}, which is not one of your models; the chat's own model answers.`, 'warn');
+    _routeOnce = model;
+    _agentOnce = got.agent || '';
+    try {
+      await _send(intent.text, got.text);
+    } finally {
+      _routeOnce = null;
+      _agentOnce = '';
+    }
+  }
+
+  async function _send(text, sent) {
+    const intent = sent ? { kind: 'message', text } : M.intentOf(text);
+    if (intent.kind === 'shell') {
+      const ok = await opts.runInTerminal(intent.command);
+      if (!ok) opts.status('No terminal could start for that command.', 'error');
+      return;
+    }
+    if (intent.kind === 'undo') return undo();
+    if (intent.kind === 'redo') return redo();
+    if (intent.kind === 'side') return _side(intent.text);
+    if (!_project) { opts.status('Open a project first: the agent works in its folder.', 'warn'); return; }
+    if (outside.active()) {
+      if (intent.kind === 'command') { opts.status('Slash commands are Pantheon’s agent’s; this outside agent takes plain messages.', 'warn'); return; }
+      await outside.send(intent.text);
+      return;
+    }
+    if (intent.kind === 'command') {
+      if (_busy) { _queue.push(text); _paintQueue(); return; }
+      return _runCommand(intent);
+    }
+    if (_busy) {
+      if (await _steer(intent.text)) { _say(`The agent takes that at its next step: ${intent.text}`, 'cde-chat-steered'); return; }
+      _queue.push(intent.text);
+      _paintQueue();
+      return;
+    }
+    _setBusy(true);
+    changes.hidden = true;
+    try {
+      if (!_sid) {
+        _sid = await _newSession(`Code: ${intent.text.slice(0, 48)}`, intent.text.slice(0, 48));
+        _paintPick();
+      }
+      const n = _turns.filter((t) => t.role === 'user').length + 1;
+      // The mark this message starts from: going back to it is going back
+      // to before this message.
+      _lastMark = '';
+      try {
+        const got = await opts.api('/api/code/checkpoints', { method: 'POST', body: { project: _project, session: _sid, message: n, label: intent.text.slice(0, 60) } });
+        _lastMark = (got && got.checkpoint && got.checkpoint.id) || '';
+      } catch (e) {
+        opts.status(`No checkpoint for this message (${e.message}), so it cannot be undone from here.`, 'warn');
+      }
+      if (!_byReview) { _reviewBase = _lastMark; _askText = intent.text; _rounds = 0; }
+      _byReview = false;
+      const message = await _expand(sent || intent.text);
+      _turns.push({ role: 'user', text: intent.text, n });
+      _drawAll();
+      const approval = await _stream(_form({ message }));
+      _drawAsk(approval);
+    } catch (e) {
+      opts.status(e.message, 'error');
+    } finally {
+      await _afterRun();
+    }
+  }
+
+  async function _afterRun() {
+    _setBusy(false);
+    kids.refresh();
+    await _reload();
+    opts.filesChanged();
+    const changed = await _showChanges();
+    if (changed && _autoReview && !ask.firstChild && !_queue.length) await _startReview();
+    if (_queue.length && !ask.firstChild) {
+      const next = _queue.shift();
+      _paintQueue();
+      await _send(next);
+    }
+  }
+
+  async function _showChanges() {
+    changes.textContent = '';
+    changes.hidden = true;
+    if (!_lastMark || !_project) return 0;
+    let got;
+    try {
+      got = await opts.api('/api/code/checkpoints/diff', { method: 'POST', body: { project: _project, base: _lastMark, names_only: true } });
+    } catch (_) { return 0; }   // the line is a shortcut; Review still lists everything
+    const n = ((got && got.files) || []).length;
+    if (!n) return 0;
+    changes.appendChild(_el('span', 'cde-chat-changed', `${n} file${n === 1 ? '' : 's'} changed`));
+    changes.appendChild(opts.btn('Review', () => opts.review(_lastMark, _words())));
+    changes.appendChild(opts.btn('Undo', () => undo()));
+    changes.hidden = false;
+    return n;
+  }
+
+  /* ── the reviewer (`B2330`) ── */
+
+  /** Start a reviewer on everything changed since the person's message. */
+  async function _startReview() {
+    const base = _reviewBase || _lastMark;
+    if (!base || !_sid || !_project || outside.active()) return;
+    let got;
+    try {
+      got = await opts.api('/api/code/review', { method: 'POST', body: { session: _sid, project: _project, base, ask: _askText } });
+    } catch (e) {
+      if (!/already running|Nothing changed/.test(String(e.message))) opts.status(`No review this time: ${e.message}`, 'warn');
+      return;
+    }
+    kids.watch(got && got.child);
+    if (got && got.why) opts.status(`The reviewer can't start yet: ${got.why}`, 'warn');
+    else opts.status('A reviewer is reading the change.');
+    kids.refresh();
+  }
+
+  /** A child finished: a review's verdict passes, or goes back to the agent. */
+  function _reviewed(kid) {
+    if (!kid || kid.agent !== 'review') return;
+    if (kid.verdict === 'pass') { opts.status('The reviewer passed the change.', 'ok'); return; }
+    if (!_autoReview || _busy || outside.active()) {
+      opts.status('The reviewer asked for changes. Its report goes to the agent with your next message.', 'warn');
+      return;
+    }
+    if (_rounds >= REVIEW_ROUNDS) {
+      opts.status(`The reviewer still asks for changes after ${REVIEW_ROUNDS} rounds. Read its report in its chat, then decide.`, 'warn');
+      return;
+    }
+    _rounds += 1;
+    _byReview = true;
+    _send(REVIEW_MESSAGE, REVIEW_MESSAGE);
+  }
+
+  async function stop() {
+    if (outside.active()) { await outside.cancel(); return; }
+    if (!_busy || !_sid) return;
+    try {
+      await fetch(`/api/chat/stop/${encodeURIComponent(_sid)}`, {
+        method: 'POST', credentials: 'same-origin',
+        headers: _runId ? { 'X-Pantheon-Run-Id': _runId } : {},
+      });
+    } catch (_) { /* the stream ends when the run does */ }
+  }
+
+  /* ── a side question ── */
+
+  async function _side(question) {
+    if (!question) { opts.status('Write the question after /btw.', 'warn'); return; }
+    const key = `${CHATS_LS}${_project}:side`;
+    let sid = _ls(key, '');
+    const box = _el('div', 'cde-msg cde-msg-side');
+    box.appendChild(_el('span', 'cde-msg-who', 'Aside (not in this chat)'));
+    box.appendChild(_el('p', 'cde-msg-t', question));
+    log.appendChild(box);
+    try {
+      if (!sid) {
+        sid = await _newSession('Code: side questions', '');
+        _lsSet(key, sid);
+      }
+      const fd = new FormData();
+      fd.append('session', sid);
+      fd.append('mode', 'chat');
+      fd.append('message', question);
+      const m = _route();
+      if (m) {
+        fd.append('selected_model', m.model);
+        if (m.endpoint_id) fd.append('selected_endpoint_id', m.endpoint_id);
+        if (m.url) fd.append('selected_endpoint_url', m.url);
+      }
+      await _stream(fd, { into: box });
+    } catch (e) {
+      box.appendChild(_el('p', 'cde-msg-t', e.message));
+    }
+  }
+
+  /* ── undo, redo, go back ── */
+
+  function _redoKey() { return `${REDO_SS}${_project}:${_sid}`; }
+  function _redoStack() { try { return JSON.parse(sessionStorage.getItem(_redoKey()) || '[]'); } catch (_) { return []; } }
+  function _setRedo(list) {
+    try { sessionStorage.setItem(_redoKey(), JSON.stringify(list.slice(-20))); } catch (_) { /* no redo in a private window */ }
+    redoBtn.disabled = !list.length;
+  }
+
+  async function _mark(n) {
+    const got = await opts.api(`/api/code/checkpoints?project=${encodeURIComponent(_project)}&session=${encodeURIComponent(_sid)}`);
+    return M.markFor((got && got.checkpoints) || [], n);
+  }
+
+  async function _filesBack(n) {
+    const mark = await _mark(n);
+    if (!mark) throw new Error(`There is no checkpoint from before message ${n}, so its files cannot be put back.`);
+    const got = await opts.api('/api/code/checkpoints/restore', { method: 'POST', body: { project: _project, to: mark.id, session: _sid, revert_message: n } });
+    opts.filesChanged();
+    return got;
+  }
+
+  /** Put back the files the newest message changed. The chat stays; Redo
+   *  puts the files back as they were before Undo. */
+  async function undo() {
+    if (_busy) { opts.status('Stop the run first, or let it finish.', 'warn'); return; }
+    const total = _turns.filter((t) => t.role === 'user').length;
+    if (!total || !_sid) return;
+    try {
+      const got = await _filesBack(total);
+      _setRedo([..._redoStack(), got.undo]);
+      _say(`Put the files back as they were before message ${total}. Redo brings the changes back.`);
+      changes.hidden = true;
+    } catch (e) {
+      opts.status(e.message, 'error');
+    }
+  }
+
+  async function redo() {
+    const stack = _redoStack();
+    const to = stack.pop();
+    if (!to) return;
+    try {
+      await opts.api('/api/code/checkpoints/restore', { method: 'POST', body: { project: _project, to } });
+      _setRedo(stack);
+      opts.filesChanged();
+      _say('Brought the changes back.');
+    } catch (e) {
+      opts.status(e.message, 'error');
+    }
+  }
+
+  async function _revertTo(n, total, text) {
+    if (_busy) { opts.status('Stop the run first, or let it finish.', 'warn'); return; }
+    const how = await opts.choose({
+      title: `Go back to before message ${n}?`,
+      text: 'Files: the project’s files go back as they were. Chat: this message and everything after it leave the chat, and your message comes back to the box to edit. Both: both. The files as they are now are recorded first.',
+      buttons: [
+        { id: 'both', label: 'Files and chat', primary: true },
+        { id: 'files', label: 'Files only' },
+        { id: 'chat', label: 'Chat only' },
+        { id: 'cancel', label: 'Not now' },
+      ],
+    });
+    if (!how || how === 'cancel') return;
+    try {
+      if (how === 'files' || how === 'both') {
+        const got = await _filesBack(n);
+        _setRedo([..._redoStack(), got.undo]);
+      }
+      if (how === 'chat' || how === 'both') {
+        await opts.api(`/api/session/${encodeURIComponent(_sid)}/truncate`, { method: 'POST', body: M.cutBefore(n, total, text) });
+        input.value = String(text).split('\n\nReferenced from the open project:\n\n')[0];
+        input.focus();
+      }
+    } catch (e) {
+      opts.status(e.message, 'error');
+    }
+    changes.hidden = true;
+    await _reload();
+  }
+
+  function _words() {
+    const w = {};
+    for (const t of _turns) if (t.role === 'user') w[t.n] = t.text;
+    return w;
+  }
+
+  async function _openReview() {
+    let base = _lastMark;
+    if (!base && _sid) {
+      const total = _turns.filter((t) => t.role === 'user').length;
+      try { const m = total ? await _mark(total) : null; base = m ? m.id : ''; } catch (_) { base = ''; }
+    }
+    opts.review(base, _words());
+  }
+
+  /* ── references ── */
+
+  /** Put the editor's selection in the message as `@path#Lx-y`. */
+  function askAboutSelection() {
+    const sel = opts.selection();
+    if (!sel || !sel.path) { opts.status('Select some code in the editor first.', 'warn'); return; }
+    show();
+    const ref = M.selectionRef(sel.path, sel.from, sel.to);
+    const at = input.selectionStart ?? input.value.length;
+    const pre = input.value.slice(0, at);
+    const gap = pre && !/\s$/.test(pre) ? ' ' : '';
+    input.value = `${pre}${gap}${ref} ${input.value.slice(at)}`;
+    const caret = pre.length + gap.length + ref.length + 1;
+    input.focus();
+    input.setSelectionRange(caret, caret);
+  }
+
+  /**
+   * `code-ide` P7 (`B2327`): a failed test handed over from the Testing pane,
+   * sent as the person's message — they asked for it by pressing the button.
+   */
+  function handOver(text) {
+    const words = String(text || '').trim();
+    if (!words) return;
+    show();
+    _send(words, words);
+  }
+
+  async function _loadCommands() {
+    if (!_project) return [];
+    if (_commands.project === _project && Date.now() - _commands.at < 30000) return _commands.list;
+    try {
+      const got = await opts.api(`/api/code/commands?project=${encodeURIComponent(_project)}`);
+      _commands = { project: _project, at: Date.now(), list: (got && got.commands) || [] };
+    } catch (e) {
+      opts.status(`The project's commands could not be read: ${e.message}`, 'warn');
+      _commands = { project: _project, at: Date.now(), list: [] };
+    }
+    return _commands.list;
+  }
+
+  async function _completeCommand(at) {
+    const list = M.commandsFor(await _loadCommands(), at.query);
+    if (M.commandAt(input.value, input.selectionStart) === null) { _closeComplete(); return; }
+    complete.textContent = '';
+    _completeItems = list;
+    _completeKind = 'command';
+    if (!list.length) { _closeComplete(); return; }
+    _completeAt = 0;
+    list.forEach((c, i) => {
+      const li = _el('li', `cde-chat-opt${i === 0 ? ' is-on' : ''}`);
+      li.setAttribute('role', 'option');
+      li.append(_el('span', 'cde-chat-opt-name', `/${c.name}${c.argument_hint ? ` ${c.argument_hint}` : ''}`),
+        _el('span', 'cde-chat-opt-note', c.description || c.source));
+      li.addEventListener('mousedown', (e) => { e.preventDefault(); _takeComplete(i); });
+      complete.appendChild(li);
+    });
+    complete.hidden = false;
+  }
+
+  async function _complete() {
+    const cmd = M.commandAt(input.value, input.selectionStart);
+    if (cmd) { await _completeCommand(cmd); return; }
+    const at = M.refAt(input.value, input.selectionStart);
+    if (!at) { _closeComplete(); return; }
+    _completeKind = 'file';
+    let files = [];
+    try { files = await opts.files(); } catch (_) { files = []; }
+    const q = at.query.toLowerCase();
+    _completeItems = files
+      .map((f) => ({ f, s: q ? (f.toLowerCase().includes(q) ? 1000 - f.length : -1) : 0 }))
+      .filter((x) => x.s >= 0)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 8)
+      .map((x) => x.f);
+    complete.textContent = '';
+    if (!_completeItems.length) { _closeComplete(); return; }
+    _completeAt = 0;
+    _completeItems.forEach((f, i) => {
+      const li = _el('li', `cde-chat-opt${i === 0 ? ' is-on' : ''}`, f);
+      li.setAttribute('role', 'option');
+      li.addEventListener('mousedown', (e) => { e.preventDefault(); _takeComplete(i); });
+      complete.appendChild(li);
+    });
+    complete.hidden = false;
+  }
+
+  function _closeComplete() { complete.hidden = true; _completeItems = []; _completeAt = -1; _completeKind = ''; }
+
+  function _takeComplete(i) {
+    if (_completeKind === 'command') {
+      const c = _completeItems[i];
+      const at = M.commandAt(input.value, input.selectionStart);
+      if (!c || !at) { _closeComplete(); return; }
+      const rest = input.value.slice(at.to).replace(/^\s+/, '');
+      input.value = `/${c.name} ${rest}`;
+      const caret = c.name.length + 2;
+      input.setSelectionRange(caret, caret);
+      _closeComplete();
+      return;
+    }
+    const at = M.refAt(input.value, input.selectionStart);
+    const f = _completeItems[i];
+    if (!at || !f) { _closeComplete(); return; }
+    const ref = `@${M.escapePath(f)}`;
+    input.value = `${input.value.slice(0, at.from)}${ref} ${input.value.slice(at.to).replace(/^\s/, '')}`;
+    const caret = at.from + ref.length + 1;
+    input.setSelectionRange(caret, caret);
+    _closeComplete();
+  }
+
+  input.addEventListener('input', () => { _complete(); });
+  input.addEventListener('blur', () => setTimeout(_closeComplete, 120));
+  input.addEventListener('keydown', (e) => {
+    if (!complete.hidden && _completeItems.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        _completeAt = (_completeAt + (e.key === 'ArrowDown' ? 1 : -1) + _completeItems.length) % _completeItems.length;
+        [...complete.children].forEach((li, i) => li.classList.toggle('is-on', i === _completeAt));
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); _takeComplete(_completeAt); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closeComplete(); return; }
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = input.value;
+    if (!text.trim()) return;
+    input.value = '';
+    _closeComplete();
+    _send(text);
+  });
+
+  /* ── the grip ── */
+
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const start = node.getBoundingClientRect().width;
+    const move = (ev) => {
+      width = Math.max(MIN_W, Math.min(window.innerWidth * 0.7, start + (startX - ev.clientX)));
+      node.style.setProperty('--cde-chat-w', `${width}px`);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      _lsSet(WIDTH_LS, Math.round(width));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  });
+  grip.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    width = Math.max(MIN_W, width + (e.key === 'ArrowLeft' ? 24 : -24));
+    node.style.setProperty('--cde-chat-w', `${width}px`);
+    _lsSet(WIDTH_LS, Math.round(width));
+  });
+
+  /* ── the panel ── */
+
+  let _modelsLoaded = false;
+  function show() {
+    if (!node.hidden) return;
+    node.hidden = false;
+    if (!_modelsLoaded) { _modelsLoaded = true; _loadModels(); }
+    opts.onShown(true);
+    requestAnimationFrame(() => input.focus());
+  }
+  function hide() {
+    if (node.hidden) return;
+    node.hidden = true;
+    opts.onShown(false);
+  }
+
+  /** The window opened another project (or none). */
+  async function setProject(project) {
+    if (project === _project) return;
+    _project = project || '';
+    _queue = [];
+    _paintQueue();
+    _lastMark = '';
+    changes.hidden = true;
+    ask.textContent = '';
+    const c = _project ? _chats() : { current: '', list: [] };
+    _sid = c.current || '';
+    _paintPick();
+    kids.refresh();
+    await outside.use('');
+    _paintOutside(false);
+    await Promise.all([_reload(), _loadAgents()]);
+  }
+
+  /** The project's agents into the picker; hidden when it has none. */
+  async function _loadAgents() {
+    const project = _project;
+    _agents = [];
+    agentSel.textContent = '';
+    agentSel.hidden = true;
+    if (!project) return;
+    let got;
+    try {
+      got = await opts.api(`/api/code/agents?project=${encodeURIComponent(project)}`);
+    } catch (_e) {
+      return;   // no agents to pick: Pantheon's own answers, as before
+    }
+    if (project !== _project) return;   // another project opened meanwhile
+    _agents = (got && got.agents) || [];
+    const outsiders = acpOptions(await loadAcpAgents(opts.api, project));
+    if (project !== _project) return;
+    if (!_agents.length && !outsiders.length) return;
+    for (const o of M.agentOptions(_agents)) {
+      const el = _el('option', '', o.label);
+      el.value = o.value;
+      el.title = o.title;
+      agentSel.appendChild(el);
+    }
+    if (outsiders.length) {
+      const group = _el('optgroup');
+      group.label = 'In your workstation';
+      for (const o of outsiders) {
+        const el = _el('option', '', o.label);
+        el.value = o.value;
+        el.title = o.title;
+        el.disabled = o.disabled;
+        group.appendChild(el);
+      }
+      agentSel.appendChild(group);
+    }
+    const saved = _ls(AGENT_LS + project, '');
+    const known = _agents.some((a) => a.id === saved) || outsiders.some((o) => o.value === saved && !o.disabled);
+    agentSel.value = known ? saved : '';
+    agentSel.hidden = false;
+    _paintAgent();
+  }
+
+  /** An outside agent takes the log's place, and needs no model of Pantheon's. */
+  function _paintOutside(on) {
+    for (const part of [log, ask, kids.node]) part.classList.toggle('cde-chat-off', on);
+    modelSel.hidden = on;
+    effortSel.classList.toggle('cde-chat-off', on);
+    planBtn.disabled = on;
+    buildBtn.disabled = on;
+    node.classList.toggle('cde-chat-outside', on);
+  }
+
+  function _paintAgent() {
+    const o = agentSel.selectedOptions[0];
+    agentSel.title = o ? o.title : '';
+    const outsider = isAcpValue(agentSel.value);
+    _paintOutside(outsider);
+    outside.use(outsider ? agentSel.value.slice(ACP_PREFIX.length) : '');
+    const agent = _agents.find((a) => a.id === agentSel.value);
+    const own = agent && agent.model ? M.modelFor(_models, agent.model) : null;
+    modelSel.disabled = !!own;
+    modelSel.title = own ? `${agent.name} uses ${own.model}` : '';
+    return { agent, own };
+  }
+  agentSel.addEventListener('change', () => {
+    if (_project) _lsSet(AGENT_LS + _project, agentSel.value);
+    const { agent, own } = _paintAgent();
+    if (agent && agent.model && !own) opts.status(`${agent.name} asks for ${agent.model}, which is not one of your models; the chat's own model answers.`, 'warn');
+  });
+
+  return {
+    node,
+    show,
+    hide,
+    toggle: () => (node.hidden ? show() : hide()),
+    isShown: () => !node.hidden,
+    setProject,
+    askAboutSelection,
+    handOver,
+    undo,
+    redo,
+    focus: () => input.focus(),
+    destroy: () => { ++_gen; outside.stop(); node.remove(); },
+  };
+}
+
+export default { createCodeChat };

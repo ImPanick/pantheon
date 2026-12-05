@@ -921,6 +921,79 @@ INVENTORY = [
           "vscode-languageserver-MIT-LICENSE.txt", "vscode-languageserver",
           bundled=("vscode-jsonrpc", "vscode-languageserver-protocol",
                    "vscode-languageserver-types")),
+    # `code-ide` P2, 2026-12-02. The Code surface's editor. CodeMirror 6
+    # publishes ES modules that import each other by package name, so we build
+    # one file with esbuild (`scripts/codemirror/`); its packages come from the
+    # build record, `.pantheon/vendored-builds/codemirror.json`. Every one is
+    # Marijn Haverbeke's MIT text (the two `@replit` keymaps are forks of his
+    # CodeMirror 5 code and carry his notice); the file holds each distinct
+    # text once, under the packages that ship it.
+    Entry("CodeMirror", ["static/lib/codemirror/*"], "MIT",
+          "codemirror-MIT-LICENSE.txt", "CodeMirror",
+          contents=CONTENTS_BUILD, build="codemirror.json",
+          bundled=(
+                   "@codemirror/autocomplete",
+                   "@codemirror/commands",
+                   "@codemirror/lang-cpp",
+                   "@codemirror/lang-css",
+                   "@codemirror/lang-go",
+                   "@codemirror/lang-html",
+                   "@codemirror/lang-java",
+                   "@codemirror/lang-javascript",
+                   "@codemirror/lang-json",
+                   "@codemirror/lang-markdown",
+                   "@codemirror/lang-php",
+                   "@codemirror/lang-python",
+                   "@codemirror/lang-rust",
+                   "@codemirror/lang-sql",
+                   "@codemirror/lang-xml",
+                   "@codemirror/lang-yaml",
+                   "@codemirror/language",
+                   "@codemirror/legacy-modes",
+                   "@codemirror/lint",
+                   "@codemirror/lsp-client",
+                   "@codemirror/merge",
+                   "@codemirror/search",
+                   "@codemirror/state",
+                   "@codemirror/streamparser",
+                   "@codemirror/view",
+                   "@lezer/common",
+                   "@lezer/cpp",
+                   "@lezer/css",
+                   "@lezer/go",
+                   "@lezer/highlight",
+                   "@lezer/html",
+                   "@lezer/java",
+                   "@lezer/javascript",
+                   "@lezer/json",
+                   "@lezer/lr",
+                   "@lezer/markdown",
+                   "@lezer/php",
+                   "@lezer/python",
+                   "@lezer/rust",
+                   "@lezer/xml",
+                   "@lezer/yaml",
+                   "@marijn/find-cluster-break",
+                   "@replit/codemirror-emacs",
+                   "@replit/codemirror-vim",
+                   "@replit/codemirror-vim-core",
+                   "crelt",
+                   "style-mod",
+                   "w3c-keyname",
+          )),
+    Entry("marked", [], "MIT", "marked-MIT-LICENSE.txt", "marked",
+          bundled=("marked",)),
+    # `code-ide` P3, 2026-12-02. The Code surface's terminal. xterm.js 6 ships
+    # an ES module per package, and the four addons import the core by name,
+    # so one file is built with esbuild (`scripts/xterm/`). esbuild keeps
+    # xterm's `@license` comment and names all five packages in its
+    # `Bundled license information:` block, which is what rule 8 reads. The
+    # stylesheet is the core package's own `css/xterm.css`, copied unchanged.
+    Entry("xterm.js", ["static/lib/xterm/*"], "MIT",
+          "xterm-MIT-LICENSE.txt", "xterm.js",
+          contents=CONTENTS_ESBUILD,
+          bundled=("@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-search",
+                   "@xterm/addon-unicode11", "@xterm/addon-webgl")),
     # `B2220`, 2026-11-24. Mermaid 12 bundles ELK (`elkjs`, the Eclipse Layout
     # Kernel compiled to JavaScript) and registers it as a layout. It left no
     # module path and no legal comment, so neither rule 7 nor rule 8 can see it;
