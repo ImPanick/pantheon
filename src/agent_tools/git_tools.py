@@ -46,13 +46,18 @@ from urllib.parse import urlsplit
 logger = logging.getLogger(__name__)
 
 TOOL_NAME = "git"
-ACTIONS: Tuple[str, ...] = ("status", "diff", "log", "branch", "commit", "pull", "push", "clone")
-READ_ACTIONS = frozenset({"status", "diff", "log"})
+ACTIONS: Tuple[str, ...] = ("status", "diff", "log", "blame", "branch", "stage", "unstage", "commit",
+                             "worktree", "pull", "push", "clone")
+READ_ACTIONS = frozenset({"status", "diff", "log", "blame"})
+#: `code-ide` P5. What `worktree` does: list them, add one, remove one (never
+#: forced: git refuses a worktree with changes, and that refusal stands).
+WORKTREE_OPS = ("list", "add", "remove")
 REACHING_ACTIONS = frozenset({"pull", "push", "clone"})
 
 TIMEOUT_S = 120.0
 REACH_TIMEOUT_S = 600.0
 LOG_MAX = 50
+BLAME_LINES_MAX = 400
 OUTPUT_MAX = 20_000
 MESSAGE_MAX = 5_000
 _BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]{1,100}(?<!\.lock)(?<!/)$")
@@ -121,6 +126,28 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
         if action == "branch" and a.get("name") is not None:
             if not _BRANCH_RE.match(str(a["name"])):
                 raise _GitProblem(f"“{a['name']}” is not a branch name git accepts.")
+        if action in ("blame", "stage", "unstage") or (action == "worktree" and a.get("path") is not None):
+            a.update(_paths_of(action, a))
+        if action == "blame":
+            for k in ("start", "end"):
+                if a.get(k) is not None:
+                    v = str(a[k]).strip()
+                    if not v.isdigit() or int(v) < 1:
+                        raise _GitProblem(f"“{k}” is a line number, from 1.")
+                    a[k] = int(v)
+            if a.get("start") and a.get("end") and a["end"] < a["start"]:
+                raise _GitProblem("“end” is a line at or after “start”.")
+        if action == "worktree":
+            op = str(a.get("op") or "list").strip().lower()
+            if op not in WORKTREE_OPS:
+                raise _GitProblem(f"“{op}” is not a worktree op. It is one of {', '.join(WORKTREE_OPS)}.")
+            a["op"] = op
+            if op in ("add", "remove") and not a.get("path"):
+                raise _GitProblem(f"A worktree {op} needs “path”, the worktree's folder.")
+            if a.get("branch") is not None and not _BRANCH_RE.match(str(a["branch"])):
+                raise _GitProblem(f"“{a['branch']}” is not a branch name git accepts.")
+            if op == "add" and _bool(a.get("create")) and not a.get("branch"):
+                raise _GitProblem("A worktree on a new branch needs “branch”, the branch to make.")
         if action == "commit":
             msg = str(a.get("message") or "").strip()
             if not msg:
@@ -163,6 +190,27 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
     return a, None
 
 
+def _paths_of(action: str, a: Dict[str, Any]) -> Dict[str, Any]:
+    """`blame`'s one `path`, `stage`/`unstage`'s `files`, `worktree`'s `path`:
+    each a path that cannot be read as an option."""
+    if action in ("blame", "worktree"):
+        p = a.get("path")
+        if not isinstance(p, str) or not p.strip():
+            raise _GitProblem(f"`git {action}` needs “path”: " +
+                              ("the file to blame." if action == "blame" else "the worktree's folder."))
+        if p.strip().startswith("-"):
+            raise _GitProblem("A path does not start with “-”.")
+        return {"path": p.strip()}
+    files = a.get("files")
+    if isinstance(files, str):
+        files = [files]
+    if not isinstance(files, list) or not files or not all(isinstance(f, str) and f.strip() for f in files):
+        raise _GitProblem(f"`git {action}` needs “files”, a list of paths in the repository.")
+    if any(f.strip().startswith("-") for f in files):
+        raise _GitProblem("A path does not start with “-”.")
+    return {"files": [f.strip() for f in files][:200]}
+
+
 def describe(args: Dict[str, Any]) -> str:
     """One line a person reads on the card: *commit “Fix the footer”*."""
     action = args.get("action")
@@ -181,6 +229,19 @@ def describe(args: Dict[str, Any]) -> str:
         return f"clone {args.get('url')}"
     if action == "log":
         return f"log, last {args.get('limit', 10)}{repo}"
+    if action == "blame":
+        span = f" lines {args.get('start') or 1}–{args['end']}" if args.get("end") else (
+            f" from line {args['start']}" if args.get("start") else "")
+        return f"blame {args.get('path')}{span}{repo}"
+    if action in ("stage", "unstage"):
+        f = args.get("files") or []
+        return f"{action} {f[0] if len(f) == 1 else f'{len(f)} files'}{repo}"
+    if action == "worktree":
+        op = args.get("op", "list")
+        if op == "list":
+            return f"worktrees{repo}"
+        b = f" on {args['branch']}" if args.get("branch") else ""
+        return f"{'new' if op == 'add' else 'remove'} worktree {args.get('path')}{b}{repo}"
     if action == "diff":
         return f"diff{' (staged)' if _bool(args.get('staged')) else ''}{repo}"
     return f"{action}{repo}"
@@ -234,6 +295,32 @@ def plan(args: Dict[str, Any], identity: Optional[Dict[str, str]]) -> List[str]:
     if action == "log":
         return [_git(identity, "log", f"-{args['limit']}", "--date=short",
                      "--pretty=format:%h %ad %an  %s")]
+    if action == "blame":
+        argv = ["blame", "--date=short"]
+        start, end = args.get("start"), args.get("end")
+        if start or end:
+            s0 = start or 1
+            argv += ["-L", f"{s0},{end}" if end else f"{s0},+{BLAME_LINES_MAX}"]
+        return [_git(identity, *argv, "--", args["path"])]
+    if action == "stage":
+        return [_git(identity, "add", "--", *args["files"]),
+                _git(identity, "status", "--short")]
+    if action == "unstage":
+        return [_git(identity, "restore", "--staged", "--", *args["files"]),
+                _git(identity, "status", "--short")]
+    if action == "worktree":
+        op = args.get("op", "list")
+        if op == "list":
+            return [_git(identity, "worktree", "list")]
+        if op == "remove":
+            return [_git(identity, "worktree", "remove", "--", args["path"]),
+                    _git(identity, "worktree", "list")]
+        argv = ["worktree", "add"]
+        if _bool(args.get("create")):
+            argv += ["-b", str(args["branch"]), "--", args["path"]]
+        else:
+            argv += ["--", args["path"]] + ([str(args["branch"])] if args.get("branch") else [])
+        return [_git(identity, *argv), _git(identity, "worktree", "list")]
     if action == "branch":
         name = args.get("name")
         if not name:
@@ -244,6 +331,12 @@ def plan(args: Dict[str, Any], identity: Optional[Dict[str, str]]) -> List[str]:
     if action == "commit":
         if not identity:
             raise _GitProblem(NO_IDENTITY)
+        commit = _git(identity, "commit", "--message", args["message"])
+        tail = _git(identity, "log", "-1", "--stat", "--pretty=format:%h %s")
+        if _bool(args.get("staged")):
+            # `code-ide` P5: what is staged, and only that — the Source
+            # Control view's commit, and the agent's after `stage`.
+            return [commit, tail]
         add = (["add", "--"] + args["files"]) if args.get("files") else ["add", "--all"]
         return [_git(identity, *add), _git(identity, "commit", "--message", args["message"]),
                 _git(identity, "log", "-1", "--stat", "--pretty=format:%h %s")]
@@ -415,6 +508,12 @@ async def run_git(content: Any, *, owner: Optional[str], station_workspace: Opti
         return refused
     try:
         cwd = place.resolve(args.get("repo"))
+        if args["action"] == "worktree" and args.get("path"):
+            # The worktree's folder, from the repository's (`../app-fix`),
+            # held to the same folders the repository is (`B1647`).
+            raw = args["path"]
+            join = posixpath if place.in_workstation else os.path
+            args["path"] = place.resolve(raw if raw.startswith("~") else join.normpath(join.join(cwd, raw)))
     except _GitProblem as p:
         return {"error": str(p), "exit_code": 1, **_where(place)}
 
@@ -463,7 +562,8 @@ async def run_git(content: Any, *, owner: Optional[str], station_workspace: Opti
                     r"Authentication failed|could not read Username|403|401|terminal prompts disabled", said):
                 hint = vault_hint or (f" You have no token for {host or 'that host'} in Settings → Git "
                                       "or in your vault; add one, then try again.")
-            if args["action"] == "commit" and n == 1 and "nothing to commit" in (stdout + stderr):
+            if args["action"] == "commit" and " commit " in command and re.search(
+                    r"nothing to commit|no changes added to commit|nothing added to commit", stdout + stderr):
                 return {"output": "Nothing to commit: the working tree is clean.", "exit_code": 0,
                         **_where(place)}
             return {"error": said + hint, "output": "\n".join(out_parts), "exit_code": r.get("exit_code") or 1,

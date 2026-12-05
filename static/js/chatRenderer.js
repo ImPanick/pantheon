@@ -23,6 +23,7 @@ import { buildAllowRuleChooser } from './trustLadder.js';
 import { renderAgentStop, renderAgentNote, withdrawContinueOffers, compactionFromRecord, trimFromRecord } from './agentStops.js';
 import { scrollBehavior } from './motion.js';
 import { forkIcon } from './icons.js';
+import replyQuotes from './replyQuotes.js';   // `B2262` reply-to quotes
 import reactionsModule from './reactions.js';   // `B1736`
 import { buildReplyError } from './chatStreamErrors.js';   // `B1200`
 import { memoryConfidencePill } from './memoryFacts.js';
@@ -4917,6 +4918,17 @@ export function addMessage(role, content, modelName, metadata) {
     b.className = 'body';
 
     let text = markdownModule.squashOutsideCode(stripToolBlocks(textRaw || ''));
+    // `B2262`. A message that replies to highlighted words carries them as a
+    // preamble (`replyQuotes.withQuotes`); the bubble draws them as quote cards
+    // above the person's own words, live and after a reload alike.
+    let _replyQuotes = [];
+    if (role === 'user' && typeof textRaw === 'string') {
+      const split = replyQuotes.splitQuotes(textRaw);
+      if (split.quotes.length) {
+        _replyQuotes = split.quotes;
+        text = markdownModule.squashOutsideCode(stripToolBlocks(split.body));
+      }
+    }
     if (role === 'assistant') {
       text = resolveDocumentPlaceholderLinks(text, metadata);
     }
@@ -4955,6 +4967,9 @@ export function addMessage(role, content, modelName, metadata) {
     }
 
 	    wrap.dataset.raw = text;
+	    // `B2262`: the whole message, quotes included, is what an edit, a
+	    // re-send and the cut on the server match against.
+	    if (_replyQuotes.length) wrap.dataset.raw = textRaw;
 	    if (metadata?._db_id) wrap.dataset.dbId = metadata._db_id;
     // `B1214`: the compaction marker says what it is, so it is found by that.
     if (isCompacted && role !== 'user') wrap.dataset.compacted = 'true';
@@ -5014,6 +5029,11 @@ export function addMessage(role, content, modelName, metadata) {
         const instrMatch = b.textContent.match(/Instruction:\s*([\s\S]*)$/);
         const instrText = instrMatch ? instrMatch[1].trim() : '';
         b.innerHTML = '<span class="doc-edit-tag">Doc edit: ' + lineRef + '</span> ' + markdownModule.processWithThinking(instrText);
+      }
+
+      if (_replyQuotes.length) {
+        b.insertBefore(replyQuotes.renderQuoteCards(_replyQuotes), b.firstChild);
+        wrap.classList.add('msg-has-quotes');
       }
 
       // Render attachment cards

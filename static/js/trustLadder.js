@@ -99,6 +99,7 @@
 
 import { getSettings, invalidateSettings } from './appConfig.js';
 import uiModule from './ui.js';
+import { mountPermissionRules } from './permissionRules.js';
 
 /** The settings key `src/agent_loop.py:resolve_trust_rung()` reads. */
 export const TRUST_RUNG_KEY = 'trust_rung';
@@ -418,6 +419,16 @@ export function renderTrustLadder(host, rung) {
   // nothing, exactly as `renderAllowRuleList` does — a renderer with a side
   // effect is two places to fix when one of them is wrong.
   const paintGrants = () => { renderSessionGrantList(grants, settled); };
+
+  // `B2328` (`code-ide` P8). The rules the person writes themselves — never,
+  // ask first, and yes — on every rung, because a "never" and an "ask" are
+  // obeyed on every rung. A change there refreshes the allow list above.
+  const written = _el('div', 'permission-rules');
+  box.appendChild(written);
+  mountPermissionRules(written, {
+    known: () => (_rulesKnown ? _allRules.slice() : null),
+    onChange: (all) => { replaceAllowRules(all); paintRules(); },
+  });
   paintGrants();
   _watchSessionGrants(paintGrants);
   _repaintLadderGrants = paintGrants;
@@ -551,6 +562,9 @@ let _ruleKinds = [];
 // as the empty list and must not be drawn as one.
 let _rules = [];
 let _rulesKnown = false;
+// `B2328`. Every rule the store holds, deny and ask included, as the probe read
+// it — handed to "Rules you wrote" so opening it costs no second request.
+let _allRules = [];
 
 function _probeAllowRules() {
   if (_rulesProbe) return _rulesProbe;
@@ -579,12 +593,31 @@ function _probeAllowRules() {
       // this build can offer: it can still show and revoke what the store
       // holds, and "there are grants you cannot see" is the state being fixed
       // here.
-      _rules = Array.isArray(data && data.rules) ? data.rules.filter(Boolean) : [];
+      _allRules = Array.isArray(data && data.rules) ? data.rules.filter(Boolean) : [];
+      _rules = _allowOnly(_allRules);
       _rulesKnown = true;
       return _ruleKinds.length > 0;
     })
     .catch(() => false);
   return _rulesProbe;
+}
+
+/**
+ * `B2328` (`code-ide` P8). The store holds deny and ask rules beside the allow
+ * rules; this list and the chooser are about what Pantheon stops asking about,
+ * so they keep the allow rules alone. The other two are drawn by
+ * `permissionRules.js`, under "Rules you wrote", on every rung.
+ */
+function _allowOnly(rules) {
+  return (Array.isArray(rules) ? rules : [])
+    .filter((rule) => rule && String(rule.effect || 'allow').toLowerCase() === 'allow');
+}
+
+/** `B2328`. The allow list, replaced from a fresh read of the store. */
+export function replaceAllowRules(rules) {
+  _allRules = Array.isArray(rules) ? rules.filter(Boolean) : [];
+  _rules = _allowOnly(_allRules);
+  _rulesKnown = true;
 }
 
 /** The literal prefix a "starts with" rule would store, or '' if there is none. */
@@ -636,6 +669,21 @@ export function allowRuleWording(tool, match, pattern) {
         + `those exact letters — “${literal} …” — including things you have not `
         + `seen it do yet, except a change that gives it more reach, which asks `
         + `every time. Everything else still stops and asks you.`,
+    };
+  }
+  if (kind === 'glob' && literal) {
+    // `B2328`. `*` stands for anything and `?` for one character, as the
+    // store's `glob_match` reads them; for a command every part of a compound
+    // has to match before a "yes" rule covers it.
+    return {
+      label: `Anything matching “${literal}”`,
+      detail: literal,
+      sentence:
+        `Pantheon goes ahead without asking when what it passes to ${name || 'this tool'} `
+        + `matches “${literal}” — a * stands for anything, a ? for one character — `
+        + `except a change that gives it more reach, which asks every time. `
+        + `A command joined to another with && or | is covered only when every `
+        + `part of it matches.`,
     };
   }
   if (kind === 'any' && name) {
@@ -717,11 +765,13 @@ export async function createAllowRule(rule) {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: JSON.stringify(Object.assign({
         tool_name: rule.tool,
         match_kind: rule.match,
         pattern: rule.pattern || '',
-      }),
+      // `B2328`: "only in this project", from the card's tick — sent only when
+      // ticked, so a rule for everywhere is the body it always was.
+      }, rule.project ? { project: rule.project } : {})),
     });
   } catch (_) {
     uiModule.showError('Pantheon could not save that. It will keep asking.');
@@ -746,11 +796,14 @@ export async function createAllowRule(rule) {
     tool_name: String(data.tool_name || rule.tool || ''),
     match_kind: String(data.match_kind || rule.match || ''),
     pattern: String(data.pattern == null ? (rule.pattern || '') : data.pattern),
+    effect: 'allow',
+    project: String(data.project || rule.project || ''),
     last_used_at: data.last_used_at || null,
     created_at: data.created_at || null,
   };
   if (!_rules.some((existing) => existing && existing.id === stored.id)) {
     _rules = [stored].concat(_rules);
+    _allRules = [stored].concat(_allRules);
   }
   // CORRECTED 2026-08-29. This toast used to end at "…before it does this," and
   // the comment here explained that naming a place to undo it would be pointing
@@ -832,12 +885,26 @@ export function buildAllowRuleChooser(aq) {
 
   box.appendChild(list);
   const action = (aq && aq.action) || {};
+  // `B2328` (`code-ide` P8). A card raised inside a project offers to keep the
+  // rule to that project. A tick, not text: nothing here is typed.
+  const workspace = String(action.workspace || '').trim();
+  let onlyHere = null;
+  if (workspace) {
+    const label = _el('label', 'allow-rule-project');
+    onlyHere = document.createElement('input');
+    onlyHere.type = 'checkbox';
+    onlyHere.className = 'allow-rule-project-box';
+    label.appendChild(onlyHere);
+    label.appendChild(_el('span', 'allow-rule-project-text', `Only in this project (${workspace})`));
+    box.appendChild(label);
+  }
   box.read = () => (chosen
     ? {
       match: chosen.match,
       pattern: chosen.pattern,
       tool: String(action.tool || ''),
       content: String(action.content || ''),
+      project: onlyHere && onlyHere.checked ? workspace : '',
     }
     : null);
   box.commit = () => {
@@ -955,10 +1022,12 @@ export async function revokeAllowRule(id) {
   }
   if (res && res.ok) {
     _rules = _rules.filter((rule) => !(rule && String(rule.id) === key));
+    _allRules = _allRules.filter((rule) => !(rule && String(rule.id) === key));
     return 'revoked';
   }
   if (res && res.status === 404) {
     _rules = _rules.filter((rule) => !(rule && String(rule.id) === key));
+    _allRules = _allRules.filter((rule) => !(rule && String(rule.id) === key));
     return 'gone';
   }
   return 'failed';
@@ -1011,6 +1080,9 @@ export function renderAllowRuleList(host, rung) {
     text.appendChild(_el('span', 'allow-rule-row-label', words.label));
     if (words.detail) text.appendChild(_el('span', 'allow-rule-row-detail', words.detail));
     text.appendChild(_el('span', 'allow-rule-row-sentence', words.sentence));
+    if (rule && rule.project) {
+      text.appendChild(_el('span', 'allow-rule-row-project', `Only in ${rule.project}`));
+    }
     text.appendChild(_el('span', 'allow-rule-row-when', _storedRuleWhen(rule)));
     row.appendChild(text);
 

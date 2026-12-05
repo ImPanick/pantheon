@@ -1324,6 +1324,18 @@ async def execute_tool_block(
         )
 
     approval_claimed = False
+    if isinstance(security_context, ToolRunSecurityContext):
+        # `B2328`. A deny rule the person wrote is not a question, so no
+        # approval — however it was minted — runs what it refuses.
+        denied = security_context.denied_by_rule(
+            getattr(block, "tool_type", None), getattr(block, "content", None))
+        if denied:
+            return _refused(
+                block,
+                {"error": denied, "exit_code": 1, "blocked": True, "policy": "not_available"},
+                session_id=session_id,
+                owner=owner,
+            )
     if exact_approval is not None:
         # Split in two on 2026-08-29, and the split is the point. This used to
         # be one condition requiring untrusted content on *both* the run and the
@@ -1837,6 +1849,28 @@ async def _execute_tool_block_impl(
         desc = f"git: {_git_line(content)}"
         result = await run_git(content, owner=owner, station_workspace=station_workspace,
                                session_id=session_id, agent_id=getattr(tool_policy, "agent_id", None))
+    elif tool == "lsp":
+        # `code-ide` P6 (`B2325`). By name, with the owner and the turn's
+        # workspace: which project's language servers is the whole question.
+        from src.agent_tools.lsp_tools import command_line as _lsp_line, run_lsp
+        desc = f"lsp: {_lsp_line(content)}"
+        result = await run_lsp(content, owner=owner, station_workspace=station_workspace)
+    elif tool == "debug":
+        # `code-ide` P7 (`B2327`). By name, with the owner and the turn's
+        # workspace: whose program, in which project, is the whole question.
+        from src.agent_tools.debug_tools import command_line as _debug_line, run_debug
+        desc = f"debug: {_debug_line(content)}"
+        result = await run_debug(content, owner=owner, station_workspace=station_workspace,
+                                 session_id=session_id)
+    elif tool == "subtask":
+        # `code-ide` P9 (`B2329`). By name: whose chat hands the work on, in
+        # which project, and which of the chat's tools are switched off this
+        # turn (a child is never given one) is the whole question.
+        from src.code_children import command_line as _subtask_line, run_subtask
+        desc = f"subtask: {_subtask_line(content)}"
+        result = await run_subtask(content, owner=owner, session_id=session_id,
+                                   station_workspace=station_workspace,
+                                   disabled_tools=disabled_tools)
     elif tool == "manage_bg_jobs":
         # Inspect/kill detached `bash` jobs; needs session_id to scope to chat.
         desc = f"manage_bg_jobs: {content.split(chr(10))[0][:80]}"

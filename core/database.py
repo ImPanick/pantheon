@@ -1450,11 +1450,15 @@ class ToolAllowRule(TimestampMixin, Base):
 
     Read through the predicate `src.tool_allow_rules.allow_rule_lookup_for`
     builds, which `src/agent_loop.py` hands to
-    `ToolRunSecurityContext.allow_rule_lookup`. The gate consults it only for an
-    action it would otherwise refuse, so a row here can turn a refusal into an
-    allow and can do nothing else. There is deliberately no deny rule: what may
-    run at all is `src/tool_policy.py`'s decision, and a second, weaker copy of
-    it in this table would be a fork with no owner.
+    `ToolRunSecurityContext.allow_rule_lookup`. The gate consults an allow row
+    only for an action it would otherwise refuse, so it can turn a refusal into
+    an allow and can do nothing else.
+
+    `B2328` (`code-ide` P8): `effect` is `allow`, `ask` or `deny`. The two a
+    person writes the other way only narrow — what may run at all is still
+    `src/tool_policy.py`'s decision, and a deny row refuses part of what it
+    allows, never the reverse. `project` is the folder a rule answers in, or
+    empty for everywhere.
 
     `owner` is NOT NULL, unlike every other owner column in this file — those
     are nullable because legacy rows predate ownership. A rule with no owner is
@@ -1487,14 +1491,21 @@ class ToolAllowRule(TimestampMixin, Base):
     # With `created_at` this still separates the three states a revoke decision
     # turns on: never used (NULL), used and since gone quiet, used recently.
     last_used_at = Column(DateTime, nullable=True)
+    # `B2328`. `src.tool_allow_rules.EFFECTS`; every row before it is an allow.
+    effect       = Column(String, nullable=False, default="allow", server_default="allow")
+    # `B2328`. The folder this rule answers in; empty is everywhere.
+    project      = Column(String, nullable=False, default="", server_default="")
 
     __table_args__ = (
         # A duplicate rule is not dangerous — the twins match the same actions —
         # but it makes revocation look broken: the user deletes the rule the
-        # list showed them and the action is still allowed.
+        # list showed them and the action is still allowed. `B2328`: an allow
+        # and a deny of the same pattern, or one rule for two projects, are two
+        # rules, so both are in the identity (`_v2`; the old index is dropped
+        # by `_migrate_tool_allow_rule_effects`).
         Index(
-            'ix_tool_allow_rules_identity',
-            'owner', 'tool_name', 'match_kind', 'pattern',
+            'ix_tool_allow_rules_identity_v2',
+            'owner', 'tool_name', 'match_kind', 'pattern', 'effect', 'project',
             unique=True,
         ),
         Index('ix_tool_allow_rules_owner_tool', 'owner', 'tool_name'),
@@ -2400,6 +2411,52 @@ class ApolloGrantUse(Base):
     used_at  = Column(DateTime, nullable=False, default=utcnow_naive)
 
 
+class ReasoningCacheEntry(TimestampMixin, Base):
+    """One reasoning cache entry (`src/reasoning_cache`): a finished run kept
+    as code a small model can rerun for the next request of its kind.
+
+    Per person and per `scope` (a chat, an Apollo space, a scheduled task, a
+    hired agent), and never read outside both: one person's entry never answers
+    another, and an airgapped space's entries never leave it. `status` is
+    `shadow` (checked against the model, never served), `live` (served to a
+    person who chose Live) or `retired` (kept for the Cache page, never used).
+    `tools` are the read-only tools its code may call, and no others. A new
+    table (`create_all` is its migration)."""
+    __tablename__ = "reasoning_cache_entries"
+
+    id            = Column(String, primary_key=True)
+    owner         = Column(String, nullable=False, index=True)
+    scope         = Column(String, nullable=False, index=True)
+    applies_when  = Column(Text, nullable=False, default="")
+    request       = Column(Text, nullable=False, default="")
+    answer        = Column(Text, nullable=False, default="")
+    embedding     = Column(Text, nullable=False, default="[]")
+    parameters    = Column(Text, nullable=False, default="[]")
+    code          = Column(Text, nullable=False)
+    root          = Column(String, nullable=False, default="solve")
+    tools         = Column(Text, nullable=False, default="[]")
+    status        = Column(String, nullable=False, default="shadow")
+    agreements    = Column(Integer, nullable=False, default=0)
+    disagreements = Column(Integer, nullable=False, default=0)
+    served        = Column(Integer, nullable=False, default=0)
+    tokens_saved  = Column(Integer, nullable=False, default=0)
+    source_tokens = Column(Integer, nullable=False, default=0)
+    builder_model = Column(String, nullable=True)
+    #: The embedder `embedding` came from (`roles.embed`); a different one
+    #: re-embeds `request` before comparing, since vectors from two embedders
+    #: share no space.
+    embedder      = Column(String, nullable=True)
+    #: The target model the entry earned its agreements with; another one sends
+    #: a Live entry back to Shadow to earn them again.
+    target_model  = Column(String, nullable=True)
+    retired_why   = Column(Text, nullable=True)
+    last_used_at  = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index('ix_reasoning_cache_owner_scope_status', 'owner', 'scope', 'status'),
+    )
+
+
 class ApolloVoice(Base):
     """Apollo's dials per person (phase 4, `src/apollo/voice.py`): warmth
     (terse to warm) and play (dry to playful), -2 to 2, the preset they came
@@ -2452,6 +2509,29 @@ class ApolloFleetLink(Base):
     rounds     = Column(Integer, nullable=False, default=0)
     #: JSON `{tools, never, ask}`.
     ceiling    = Column(Text, nullable=True)
+
+
+class CodeChildSession(Base):
+    """A sub-task the Code window's chat handed to a child session
+    (`code-ide` P9, `B2329`). The child is an Apollo task on the fleet engine
+    (`src/apollo/fleet.py`), so the depth and fan-out limits, the narrowing
+    and the report up are the fleet's own; this row adds only what the fleet
+    doesn't hold: which chat handed it on, which project it works in (as the
+    workstation names it), and which kind of child it is (`general` or
+    `explore`). A new table, so `create_all` is its whole migration."""
+    __tablename__ = "code_child_sessions"
+
+    task_id     = Column(String, primary_key=True)
+    owner       = Column(String, nullable=False, index=True)
+    #: The Code chat that handed it on.
+    session_id  = Column(String, nullable=False, index=True)
+    #: The fleet goal standing for that chat (`ApolloTask.kind == "code"`).
+    goal_id     = Column(String, nullable=False, index=True)
+    agent       = Column(String, nullable=False, default="general")
+    description = Column(String, nullable=True)
+    #: The project, as the workstation names it; NULL for no project.
+    workspace   = Column(Text, nullable=True)
+    created_at  = Column(DateTime, nullable=False, default=utcnow_naive)
 
 
 class ApolloMessage(Base):
@@ -2749,6 +2829,43 @@ def _migrate_add_apollo_space_columns():
         conn.commit()
     except Exception as e:
         logging.getLogger(__name__).warning(f"apollo space_id migration failed: {e}")
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _migrate_tool_allow_rule_effects():
+    """`B2328`. `effect` and `project` on `tool_allow_rules`, and the identity
+    index that holds them.
+
+    `create_all` never alters an existing table, and an install that saved a
+    rule before this has the table without either column. Every earlier row
+    is an allow for everywhere, which is what the defaults say. Guarded on the
+    column list, so it is a no-op on a database made after this commit.
+    """
+    import sqlite3
+    db_path = DATABASE_URL.replace("sqlite:///", "")
+    if not os.path.exists(db_path):
+        return
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path)
+        if not list(conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='tool_allow_rules'")):
+            return          # create_all will build it complete
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(tool_allow_rules)")]
+        if "effect" not in columns:
+            conn.execute("ALTER TABLE tool_allow_rules ADD COLUMN effect VARCHAR NOT NULL DEFAULT 'allow'")
+            logging.getLogger(__name__).info("Migrated: added 'effect' to tool_allow_rules")
+        if "project" not in columns:
+            conn.execute("ALTER TABLE tool_allow_rules ADD COLUMN project VARCHAR NOT NULL DEFAULT ''")
+            logging.getLogger(__name__).info("Migrated: added 'project' to tool_allow_rules")
+        conn.execute("DROP INDEX IF EXISTS ix_tool_allow_rules_identity")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_tool_allow_rules_identity_v2 ON "
+                     "tool_allow_rules(owner, tool_name, match_kind, pattern, effect, project)")
+        conn.commit()
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"tool_allow_rules effect migration failed: {e}")
     finally:
         if conn is not None:
             conn.close()
@@ -4589,6 +4706,7 @@ def init_db():
     _migrate_add_last_message_at_column()
     _migrate_add_events_name_column()
     _migrate_add_apollo_space_columns()          # Apollo phase 3, Spaces
+    _migrate_tool_allow_rule_effects()           # `B2328`, code-ide P8: deny, ask, per project
     _migrate_add_folder_column()
     _migrate_add_token_columns()
     _migrate_add_mode_column()

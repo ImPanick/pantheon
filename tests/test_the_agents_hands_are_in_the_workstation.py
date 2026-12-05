@@ -698,18 +698,71 @@ def test_an_edit_of_a_file_that_is_not_text_is_refused_as_it_is_here(ws, setting
     assert _norm([_without_where(edit), _without_where(write)], home) == _norm(here, host_dir)
 
 
-def test_a_background_job_is_refused_there_with_what_to_do_instead(ws, settings, people, host_spy):
+def _jobs_here(monkeypatch, tmp_path):
+    """`bg_jobs`' store and logs in the test's own folder."""
+    from src import bg_jobs
+    monkeypatch.setattr(bg_jobs, "_JOBS_DIR", tmp_path / "bg")
+    monkeypatch.setattr(bg_jobs, "_STORE", tmp_path / "bg_jobs.json")
+    return bg_jobs
+
+
+def _follow_until(bg_jobs, job_id, done, tries=100):
+    import time as _t
+    for _ in range(tries):
+        asyncio.run(bg_jobs.sync_workstation())
+        rec = bg_jobs.get(job_id)
+        if done(rec):
+            return rec
+        _t.sleep(0.1)
+    raise AssertionError(f"job {job_id} never got there: {bg_jobs.get(job_id)}")
+
+
+def test_a_background_job_runs_in_the_workstation_and_comes_back(ws, settings, people, host_spy,
+                                                                   monkeypatch, tmp_path):
+    """`B2323`: `#!bg` starts the job in the person's workstation, as one of its
+    processes (so the Code window's terminal panel lists it read-only), never on
+    this machine; the monitor's sync copies its output and exit code back, and
+    the job is then a follow-up like any other."""
+    bg_jobs = _jobs_here(monkeypatch, tmp_path)
     _on(settings, ws)
-    # Harmless on purpose: under a mutation that drops the refusal, this
-    # really runs, as the user running the tests.
-    _, r = _call("bash", "#!bg\necho ran > bg-ran.txt", "ann", session_id="s1")
-    assert r["exit_code"] == 1 and r["ran_in"] == "workstation"
-    assert "not started" in r["error"] and "without the #!bg line" in r["error"]
-    assert "nohup" in r["error"]
-    assert host_spy == [] and not _home(ws, "ann").exists()   # the daemon was not asked either
+    desc, r = _call("bash", "#!bg\necho out; echo err >&2; touch bg-ran.txt; exit 3", "ann",
+                    session_id="s1")
+    assert r["exit_code"] == 0 and r["ran_in"] == "workstation", r
+    assert desc.startswith("bash (background):")
+    assert host_spy == []                                  # nothing ran here
+    job = r["bg_job_id"]
+    rec = _follow_until(bg_jobs, job, lambda x: x["status"] != "running")
+    assert rec["status"] == "failed" and rec["exit_code"] == 3
+    assert rec["output"].split() == ["out", "err"]        # stderr into stdout, in order
+    assert (_home(ws, "ann") / "bg-ran.txt").exists()     # as the person, in their home
+    assert [x["id"] for x in bg_jobs.pending_followups()] == [job]
+    assert "finished with exit code 3" in bg_jobs.result_text(rec)
+    # The terminal panel's list: the job, by a title it can show.
+    from src.workstation_access import workstation_for
+    client, account = workstation_for("ann", auth_manager=_Auth())
+    procs = asyncio.run(client.proc("proc_list", account))["procs"]
+    assert any(p["kind"] == "pipe" and p["title"].startswith("agent: echo out") for p in procs)
     # Without a session the marker is a comment, as here: the command runs.
     _, r = _call("bash", "#!bg\necho plain", "ann", session_id=None)
     assert r["stdout"] == "plain" and r["exit_code"] == 0
+
+
+def test_a_killed_background_job_is_closed_in_the_workstation(ws, settings, people, host_spy,
+                                                              monkeypatch, tmp_path):
+    bg_jobs = _jobs_here(monkeypatch, tmp_path)
+    _on(settings, ws)
+    _, r = _call("bash", "#!bg\necho started; sleep 120", "ann", session_id="s1")
+    job = r["bg_job_id"]
+    _follow_until(bg_jobs, job, lambda x: "started" in (x.get("output") or ""))
+    killed = bg_jobs.kill(job)
+    assert killed["killed"] and killed["status"] == "failed" and killed["followed_up"]
+    asyncio.run(bg_jobs.sync_workstation())               # the monitor's next tick
+    from src.workstation_access import workstation_for
+    client, account = workstation_for("ann", auth_manager=_Auth())
+    procs = asyncio.run(client.proc("proc_list", account))["procs"]
+    assert not any(p["running"] for p in procs if p["title"].startswith("agent: echo started"))
+    assert bg_jobs.pending_followups() == []             # stopped on purpose: no follow-up
+    assert "was killed" in bg_jobs.result_text(bg_jobs.get(job))
 
 
 # ── off is today ─────────────────────────────────────────────────────────────
