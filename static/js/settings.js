@@ -129,6 +129,9 @@ function onSettingsPanelActivated(tab) {
   // on every panel (a switch in Agent Tools changes the sidebar too, live).
   syncAppearanceOpacity(true);
 
+  // `B2242`. The Cache page reads the entries afresh each time it is opened.
+  if (tab === 'reasoning-cache') _rcRenderEntries();
+
   // AI endpoints are intentionally refreshed only when entering the AI panel,
   // or the Voice panel (`B1718`), whose speech cards list endpoints too.
   if (tab === 'ai' || tab === 'voice') refreshAiModelEndpoints();
@@ -757,10 +760,99 @@ async function initTaskModel() {
 
 /* ── `B2241` · Reasoning cache ── */
 // The person's own mode is a preference (`PUT /api/prefs/reasoning_cache`);
-// the three models and the two numbers are the admin's settings.
-async function initReasoningCache() {
+// the three models and the two numbers are the admin's settings. `B2242`:
+// Automatic is the default, and the list under the controls is the Cache
+// page (`GET /api/reasoning-cache`), each entry with a Forget.
+var _RC_STATUS_WORDS = { live: 'Live', shadow: 'Learning', retired: 'Retired' };
+
+function _rcWhen(iso) {
+  if (!iso) return '';
+  var d = new Date(iso.endsWith('Z') ? iso : iso + 'Z');
+  return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function _rcEntryMeta(e, needed) {
+  var bits = [e.scope_label || ''];
+  if (e.status === 'shadow') bits.push(e.agreements + ' of ' + needed + ' agreements');
+  if (e.served) bits.push('answered ' + e.served + (e.served === 1 ? ' time' : ' times'));
+  if (e.tokens_saved) bits.push('about ' + Number(e.tokens_saved).toLocaleString() + ' tokens saved');
+  if (e.status === 'retired' && e.retired_why) bits.push(e.retired_why);
+  var used = _rcWhen(e.last_used_at);
+  bits.push(used ? 'last used ' + used : 'kept ' + _rcWhen(e.created_at));
+  return bits.filter(Boolean).join(' · ');
+}
+
+async function _rcRenderEntries() {
+  var list = el('set-rcEntries');
+  var status = el('set-rcStatus');
+  if (!list) return;
+  var data;
+  try {
+    var res = await fetch('/api/reasoning-cache', { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    data = await res.json();
+  } catch (e) {
+    if (status) status.textContent = 'The cache\'s entries could not be read just now.';
+    return;
+  }
+  var t = data.totals || {};
+  if (status) {
+    status.textContent = (data.why || '') + (t.entries
+      ? ' ' + t.entries + (t.entries === 1 ? ' entry, ' : ' entries, ') + (t.live || 0) + ' live'
+        + (t.served ? ', ' + t.served + ' answers given' : '') + '.'
+      : ' Nothing kept yet.');
+  }
+  list.textContent = '';
+  (data.entries || []).forEach(function(e) {
+    var li = document.createElement('li');
+    li.className = 'rc-entry';
+    var what = document.createElement('div');
+    what.className = 'rc-entry-what';
+    var badge = document.createElement('span');
+    badge.className = 'rc-entry-status';
+    badge.dataset.status = e.status;
+    badge.textContent = _RC_STATUS_WORDS[e.status] || e.status;
+    what.appendChild(badge);
+    what.appendChild(document.createTextNode(e.applies_when || e.request || ''));
+    what.title = e.request || '';
+    var forget = document.createElement('button');
+    forget.type = 'button';
+    forget.className = 'rc-entry-forget';
+    forget.textContent = 'Forget';
+    forget.setAttribute('aria-label', 'Forget this entry: ' + (e.applies_when || ''));
+    forget.addEventListener('click', async function() {
+      if (forget.dataset.armed !== '1') {
+        forget.dataset.armed = '1';
+        forget.textContent = 'Forget it?';
+        setTimeout(function() { forget.dataset.armed = ''; forget.textContent = 'Forget'; }, 4000);
+        return;
+      }
+      forget.disabled = true;
+      try {
+        var res = await fetch(`/api/reasoning-cache/entries/${encodeURIComponent(e.id)}`,
+          { method: 'DELETE', credentials: 'same-origin' });
+        if (!res.ok && res.status !== 404) throw new Error('HTTP ' + res.status);
+        _rcRenderEntries();
+      } catch (err) {
+        forget.disabled = false;
+        if (status) status.textContent = _notSaved(err);
+      }
+    });
+    var meta = document.createElement('div');
+    meta.className = 'rc-entry-meta';
+    meta.textContent = _rcEntryMeta(e, data.agreements_needed || 3);
+    li.appendChild(what);
+    li.appendChild(forget);
+    li.appendChild(meta);
+    list.appendChild(li);
+  });
+}
+
+// `B2242`. The person's own half, on the Reasoning cache panel that everyone
+// sees: their mode and the entries. The admin's half below stays on Agent Tools.
+async function initReasoningCachePanel() {
   var modeSel = el('set-rcMode');
-  var msg = el('set-rcMsg');
+  var msg = el('set-rcModeMsg');
   if (!modeSel) return;
   function say(text, bad) {
     if (!msg) return;
@@ -770,8 +862,9 @@ async function initReasoningCache() {
   try {
     var pref = await fetch('/api/prefs/reasoning_cache', { credentials: 'same-origin' });
     var body = await pref.json();
-    modeSel.value = (body && body.value) || 'off';
-  } catch (e) { modeSel.value = 'off'; }
+    modeSel.value = (body && body.value) || 'auto';
+  } catch (e) { modeSel.value = 'auto'; }
+  _rcRenderEntries();
   modeSel.addEventListener('change', async function() {
     try {
       var res = await fetch('/api/prefs/reasoning_cache', {
@@ -781,10 +874,22 @@ async function initReasoningCache() {
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       say(modeSel.value === 'off' ? 'The reasoning cache is off for you.'
+        : modeSel.value === 'auto' ? 'The cache picks what to keep by itself, and runs whenever its models are all local.'
         : modeSel.value === 'shadow' ? 'Entries are built and checked; the model still answers every turn.'
         : 'An entry that has agreed with the model enough times answers in its place.');
+      _rcRenderEntries();
     } catch (e) { say(_notSaved(e), true); }
   });
+}
+
+async function initReasoningCache() {
+  var msg = el('set-rcMsg');
+  if (!el('set-rcBuilderEndpoint')) return;
+  function say(text, bad) {
+    if (!msg) return;
+    msg.textContent = text;
+    msg.style.color = bad ? 'var(--red)' : 'var(--fg)';
+  }
 
   var _endpoints = [];
   try { _endpoints = await _fetchModelEndpoints(); } catch (e) { console.warn('Failed to load endpoints for the reasoning cache', e); }
@@ -815,6 +920,7 @@ async function initReasoningCache() {
       try {
         await _postSettings(out);
         say('The ' + role + ' runs on ' + (epSel.value ? (modelSel.value || 'the endpoint default') : 'the utility model') + '.');
+        _rcRenderEntries();
       } catch (e) { say(_notSaved(e), true); }
     }
     epSel.addEventListener('change', function() { refreshModels(''); save(); });
@@ -3787,7 +3893,7 @@ function initAll() {
     initEnvBackedFlags();   // B95
     initAgentBudget();   // H18
     initTaskModel();     // H18
-    initReasoningCache();   // `B2241`
+    initReasoningCache();   // `B2241`: the models and numbers, an admin's
     initDocStyle();      // H18
     initSafesearch();    // H18
     initReminderSettings();
@@ -3795,6 +3901,7 @@ function initAll() {
   initAppearance();
   initShortcuts();
   initAccount();
+  initReasoningCachePanel();   // `B2242`: everyone's own mode and entries
   initIntegrations();
   initEmailSettings();
   initEmailAccountsSettings();

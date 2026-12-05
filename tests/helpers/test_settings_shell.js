@@ -271,6 +271,9 @@ function buildFixture(document) {
     // `B1730`, 2026-11-01. Settings → Conversation: each person's own switch
     // and the voice Pantheon speaks to them in.
     'conversation',
+    // `B2242`, 2026-12-05. Settings → Reasoning cache: each person's own
+    // cache mode and the entries it keeps for them (the Cache page).
+    'reasoning-cache',
     'account',
     // `P25-02`, 2026-10-24. Settings → Git: everyone's own identity and tokens.
     'git',
@@ -414,6 +417,7 @@ function moduleSource(relativePath) {
       'appearance',
       'shortcuts',
       'conversation', // `B1730` — see the fixture list above
+      'reasoning-cache', // `B2242` — see the fixture list above
       'account',
       'git',        // `P25-02` — see the fixture list above
       'vault',      // `P27-03` — see the fixture list above

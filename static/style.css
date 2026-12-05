@@ -52937,3 +52937,67 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   .cde-minimap { display: none; }
   .cde-host .cm-editor.cde-has-minimap .cm-scroller { padding-right: 0; }
 }
+
+/* `B2242`. The Cache page: the reasoning cache's entries, one row each, on
+   the Reasoning cache panel (`_rcRenderEntries` in settings.js). Secondary
+   text mixes the foreground toward the panel; the global ring paints focus. */
+.rc-entries {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rc-entry {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  align-items: start;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--panel) 85%, var(--bg));
+}
+.rc-entry-what {
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.rc-entry-meta {
+  grid-column: 1 / -1;
+  color: color-mix(in oklab, var(--fg) 72%, var(--bg));
+  font-size: 11px;
+}
+.rc-entry-status {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--border);
+}
+.rc-entry-status[data-status="live"] {
+  color: var(--green);
+  border-color: color-mix(in oklab, var(--green) 50%, var(--border));
+}
+.rc-entry-status[data-status="retired"] {
+  color: color-mix(in oklab, var(--fg) 60%, var(--bg));
+  text-decoration: line-through;
+}
+.rc-entry-forget {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+.rc-entry-forget[data-armed="1"] {
+  color: var(--red);
+  border-color: color-mix(in oklab, var(--red) 55%, var(--border));
+}
