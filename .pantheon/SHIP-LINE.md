@@ -410,6 +410,10 @@ Re-measured 2026-12-04, after the tenth and last Code IDE wave (`code-ide` P10),
 
 **Direction as of 2026-12-04, after the tenth Code IDE wave: the open count is rising.**
 
+Re-measured 2026-12-05, after the eleventh Code IDE wave (`code-ide` P11, `B2331`, every agent in the Code window): **34 filed, 9 closed**, open **215 → 240**, rising, for the same reason as the tenth: the rows of the Apollo, failed-command, tagged-release and chat-tag waves wait on the owner's test. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2219`–`B2410`).
+
+**Direction as of 2026-12-05, after the eleventh Code IDE wave: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
