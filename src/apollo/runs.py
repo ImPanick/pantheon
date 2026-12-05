@@ -50,7 +50,9 @@ def inputs_for(manifest, task) -> Dict[str, Any]:
     goal can't answer (an account, a folder, a web address) is refused in a
     sentence, so the person can pick another lead or say what it should be."""
     out: Dict[str, Any] = {}
-    goal = task.brief or task.title
+    # `B2429`: a hire's inputs are kept plain, so a labeled goal fills them
+    # from its title alone; its brief reaches the lead inside its sealed run.
+    goal = task.title if getattr(task, "label_set", None) else (task.brief or task.title)
     for spec in manifest.inputs:
         if spec.get("optional") or spec.get("default") is not None:
             continue
@@ -297,6 +299,11 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
     if first is not None:
         first.prompt = APOLLO_TASK_PROMPT
         _run_on(first, task, chat_url, chat_model)
+        if task.label_set and task.session_id:
+            # `B2429`: a labeled goal's lead writes into the goal's own
+            # labeled chat, so its run is held to the goal's labels
+            # (`TaskScheduler._execute_llm_task`) and its transcript is sealed.
+            first.session_id = task.session_id
     T.set_state(task, "working", next_step=f"{manifest.name} is on it.")
     from src.apollo import progress as P
     P.note(db, task, None)        # a run is being started: nothing is stalled

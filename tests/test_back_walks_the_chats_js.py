@@ -105,6 +105,7 @@ const shown = [];
 const uiModule = { el: (id) => document.getElementById(id) };
 const Storage = { remove: (k) => shown.push('forget ' + k), set() {}, get: () => null };
 const updateModelPicker = () => {};
+const paintLabelChrome = () => {};   // `B2415`: no labeled chat here
 window.chatModule = { showWelcomeScreen: () => shown.push('welcome'), detachCurrentStream: (id) => shown.push('detach ' + id) };
 window.documentModule = { isPanelOpen: () => false };
 // ── the chats ──────────────────────────────────────────────────────────────

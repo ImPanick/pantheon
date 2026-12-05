@@ -845,6 +845,98 @@ def _fit_transcript(messages: list, endpoint_url: str, model: str) -> list:
     return fitted
 
 
+async def extract_facts(session, endpoint_url: str, model: str,
+                        headers: Optional[dict] = None):
+    """The facts the model finds in *session*'s recent turns, with the plain
+    sentences the person wrote that the fallback keeps: ``(facts,
+    stripped_recent)``, or None when there is not enough to read. Raises
+    nothing the model call raises: a failed call leaves the fallback's facts.
+    `extract_and_store` files them in shared memory; a labeled chat's
+    label-private memory (`src/label_memory.py`, `B2428`) files them sealed.
+    Call it under the chat's route guard, as the turn's own jobs run."""
+    from src.llm_core import llm_call_async
+
+    # Get last N messages from session
+    messages = session.get_context_messages()
+    recent = messages[-CONTEXT_WINDOW:] if len(messages) > CONTEXT_WINDOW else messages
+
+    if len(recent) < 2:
+        return None  # Need at least a user message and assistant response
+
+    # Strip media (images/audio) from messages — background memory extraction
+    # only needs the text. The VL-generated descriptions are already in the
+    # text content of the messages. This avoids sending image tokens to
+    # non-vision models and prevents accidental "vision grounding" triggers.
+    stripped_recent = []
+    for msg in recent:
+        role = msg.get("role")
+        content = msg.get("content", "")
+        if isinstance(content, list):
+            # Filter out multimodal blocks that aren't text
+            text_only = [b for b in content if isinstance(b, dict) and b.get("type") == "text"]
+            if not text_only and content:
+                continue
+            content = text_only
+        stripped_recent.append({"role": role, "content": content})
+
+    if not stripped_recent:
+        return None
+
+    fallback_facts = _fallback_memory_candidates(stripped_recent)
+
+    # Flatten the window into a SINGLE user message instead of appending the
+    # raw alternating role messages. Passed as raw chat messages, the model
+    # treats the window as a conversation to CONTINUE rather than a transcript
+    # to ANALYZE, so it reliably extracts nothing — typically returning `[]`
+    # (and, depending on the input, sometimes an empty or <think>-only
+    # completion when the window ends on an assistant turn). This was the real
+    # cause of auto-memory logging "0 candidates" on every run. Reframing it as
+    # one "analyze this transcript, return the JSON array" user message makes
+    # the model actually extract. Controlled repro on this model: 0/6 trials
+    # with the old structure vs 6/6 with this one. The skill extractor flattens
+    # for the same reason.
+    # `B1107`: held to the room the endpoint's window leaves (`_fit_transcript`).
+    transcript = "\n\n".join(
+        _transcript_line(m)
+        for m in _fit_transcript(stripped_recent, endpoint_url, model))
+    extraction_messages = _extraction_messages(transcript)
+
+    facts = []
+    try:
+        raw = await llm_call_async(
+            endpoint_url,
+            model,
+            extraction_messages,
+            temperature=0.1,
+            # A reasoning model spends most of its budget on <think> tokens
+            # BEFORE emitting the JSON, so the old 500 truncated the response
+            # before any JSON appeared → every run logged "0 candidates". The
+            # audit path hit the same wall and raised to 16384; extraction's
+            # output (a short facts list) is small, so an ample ceiling is
+            # enough once thinking has room.
+            max_tokens=EXTRACT_MAX_TOKENS,
+            # `B1107`. `B1029`'s resend: a server with room for the
+            # transcript but not for this reply says what it can serve and
+            # is asked for that (`D-2026-10-02-01` §2), rather than the
+            # refusal ending the pass on its heuristics.
+            max_tokens_floor=EXTRACT_MAX_TOKENS,
+            headers=headers,
+        )
+
+        # Parse JSON, tolerating reasoning-model noise (<think> blocks, a
+        # ```json fence, and leading/trailing commentary). See
+        # _parse_extraction_json — returns [] rather than raising.
+        facts = _parse_extraction_json(raw)
+    except Exception as e:
+        logger.warning(f"LLM memory extraction failed; using fallback candidates if available: {e}")
+
+    if not isinstance(facts, list):
+        facts = []
+    if fallback_facts:
+        facts = list(facts) + fallback_facts
+    return facts, stripped_recent
+
+
 async def extract_and_store(
     session,
     memory_manager,
@@ -863,87 +955,10 @@ async def extract_and_store(
         return
 
     try:
-        from src.llm_core import llm_call_async
-
-        # Get last N messages from session
-        messages = session.get_context_messages()
-        recent = messages[-CONTEXT_WINDOW:] if len(messages) > CONTEXT_WINDOW else messages
-
-        if len(recent) < 2:
-            return  # Need at least a user message and assistant response
-
-        # Strip media (images/audio) from messages — background memory extraction
-        # only needs the text. The VL-generated descriptions are already in the
-        # text content of the messages. This avoids sending image tokens to
-        # non-vision models and prevents accidental "vision grounding" triggers.
-        stripped_recent = []
-        for msg in recent:
-            role = msg.get("role")
-            content = msg.get("content", "")
-            if isinstance(content, list):
-                # Filter out multimodal blocks that aren't text
-                text_only = [b for b in content if isinstance(b, dict) and b.get("type") == "text"]
-                if not text_only and content:
-                    continue
-                content = text_only
-            stripped_recent.append({"role": role, "content": content})
-
-        if not stripped_recent:
+        extracted = await extract_facts(session, endpoint_url, model, headers)
+        if extracted is None:
             return
-
-        fallback_facts = _fallback_memory_candidates(stripped_recent)
-
-        # Flatten the window into a SINGLE user message instead of appending the
-        # raw alternating role messages. Passed as raw chat messages, the model
-        # treats the window as a conversation to CONTINUE rather than a transcript
-        # to ANALYZE, so it reliably extracts nothing — typically returning `[]`
-        # (and, depending on the input, sometimes an empty or <think>-only
-        # completion when the window ends on an assistant turn). This was the real
-        # cause of auto-memory logging "0 candidates" on every run. Reframing it as
-        # one "analyze this transcript, return the JSON array" user message makes
-        # the model actually extract. Controlled repro on this model: 0/6 trials
-        # with the old structure vs 6/6 with this one. The skill extractor flattens
-        # for the same reason.
-        # `B1107`: held to the room the endpoint's window leaves (`_fit_transcript`).
-        transcript = "\n\n".join(
-            _transcript_line(m)
-            for m in _fit_transcript(stripped_recent, endpoint_url, model))
-        extraction_messages = _extraction_messages(transcript)
-
-        facts = []
-        try:
-            raw = await llm_call_async(
-                endpoint_url,
-                model,
-                extraction_messages,
-                temperature=0.1,
-                # A reasoning model spends most of its budget on <think> tokens
-                # BEFORE emitting the JSON, so the old 500 truncated the response
-                # before any JSON appeared → every run logged "0 candidates". The
-                # audit path hit the same wall and raised to 16384; extraction's
-                # output (a short facts list) is small, so an ample ceiling is
-                # enough once thinking has room.
-                max_tokens=EXTRACT_MAX_TOKENS,
-                # `B1107`. `B1029`'s resend: a server with room for the
-                # transcript but not for this reply says what it can serve and
-                # is asked for that (`D-2026-10-02-01` §2), rather than the
-                # refusal ending the pass on its heuristics.
-                max_tokens_floor=EXTRACT_MAX_TOKENS,
-                headers=headers,
-            )
-
-            # Parse JSON, tolerating reasoning-model noise (<think> blocks, a
-            # ```json fence, and leading/trailing commentary). See
-            # _parse_extraction_json — returns [] rather than raising.
-            facts = _parse_extraction_json(raw)
-        except Exception as e:
-            logger.warning(f"LLM memory extraction failed; using fallback candidates if available: {e}")
-
-        if not isinstance(facts, list):
-            facts = []
-
-        if fallback_facts:
-            facts = list(facts) + fallback_facts
+        facts, stripped_recent = extracted
 
         if not facts:
             logger.info("Auto memory extraction ran: 0 candidates")

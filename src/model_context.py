@@ -161,6 +161,48 @@ def _configured_endpoint_kind(url: str) -> Optional[str]:
         return None
 
 
+def _matching_endpoint(url: str):
+    """The enabled configured endpoint whose base address *url* is under, or
+    ``None`` (no match, or the database layer is not loaded)."""
+    target = _normalize_base_for_compare(url)
+    if not target or "core.database" not in sys.modules:
+        return None
+    try:
+        for ep in _enabled_endpoint_rows():
+            base = _normalize_base_for_compare(getattr(ep, "base_url", "") or "")
+            if base and (target == base or target.startswith(base + "/")):
+                return ep
+    except Exception:
+        return None
+    return None
+
+
+def endpoint_baa_on_file(url: str) -> bool:
+    """`B2417`. True when an admin marked the configured endpoint for *url*
+    as having a BAA on file. An address no endpoint matches has none."""
+    ep = _matching_endpoint(url)
+    return bool(getattr(ep, "baa_on_file", False)) if ep is not None else False
+
+
+def endpoint_id_for(url: str) -> Optional[str]:
+    """The id of the configured endpoint for *url*, or ``None``."""
+    ep = _matching_endpoint(url)
+    return getattr(ep, "id", None) if ep is not None else None
+
+
+def endpoint_url_for_id(endpoint_id: Optional[str]) -> Optional[str]:
+    """The base address of the enabled configured endpoint *endpoint_id*."""
+    if not endpoint_id or "core.database" not in sys.modules:
+        return None
+    try:
+        for ep in _enabled_endpoint_rows():
+            if getattr(ep, "id", None) == endpoint_id:
+                return getattr(ep, "base_url", None)
+    except Exception:
+        return None
+    return None
+
+
 def is_local_endpoint(url: str) -> bool:
     """Check if URL points to a local/private/tailscale address."""
     kind = _configured_endpoint_kind(url)

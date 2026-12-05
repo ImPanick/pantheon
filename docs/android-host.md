@@ -59,7 +59,9 @@ Then, each step only when it is missing, under `~/.pantheon/android-host`
    pinned revision and never changed. Google prunes old revisions from its
    catalogue; when the pinned one is gone, the newest stable revision of the
    same major is installed instead, checked the same way, said in the log and
-   recorded on the host, and it stays until the pin moves.
+   recorded on the host, and it stays until the pin moves. Only a revision
+   under the same licence as the pin qualifies, so the fallback never accepts
+   other terms for the operator.
 3. `emulator -accel-check`. With no usable hypervisor it stops here and says
    what to change on this OS (`/dev/kvm` and the `kvm` group, Windows
    Hypervisor Platform, or running on the Mac rather than in a VM).

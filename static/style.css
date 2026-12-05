@@ -67,6 +67,14 @@
  */
 
 :root {
+  /* `B2415`: sensitivity label colours, dark. Text on them is `--fg`; the
+     banner mixes them into `--panel`, so each meets contrast in both modes. */
+  --label-health: #5fb3a3;
+  --label-legal: #8f9bd6;
+  --label-financial: #d1a54a;
+  --label-confidential: #d9786b;
+  --label-trade-secret: #c46bd1;
+  --label-custom: #9aa5b1;
   /* Which way the browser paints its own controls, and which arm `light-dark()`
      resolves to, BEFORE `theme.js` boots and when scripting is off entirely.
      All three palette writers set this property on `documentElement` from the
@@ -394,6 +402,13 @@
 }
 
 :root.light {
+  /* `B2415`: sensitivity label colours, light. */
+  --label-health: #1f7a6b;
+  --label-legal: #4651a3;
+  --label-financial: #8a6410;
+  --label-confidential: #a8392b;
+  --label-trade-secret: #8a2f96;
+  --label-custom: #5b6670;
   --bg: #f5f5f5;
   --fg: #2b2b2b;
   --panel: #fff;
@@ -2188,6 +2203,132 @@ body.bg-pattern-ascii {
     .session-tag-action:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg) 18%, transparent); }
     .session-tag-action[aria-pressed="true"] { color: var(--fg); }
     .session-tag-remove:hover { color: var(--red); }
+    /* ── Sensitivity labels (`B2415`): names on titles, the banner, sheets ── */
+    .chat-label-badges {
+      display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; margin-right: 5px;
+      color: var(--chat-label-color, var(--ctl-accent)); font-size: 0.72em; line-height: 1.6;
+    }
+    .chat-label-badges .chat-label-name {
+      padding: 0 5px; border-radius: 4px; font-weight: 600; white-space: nowrap;
+      color: var(--fg); border: 1px solid var(--chat-label-color, var(--ctl-accent));
+      background: color-mix(in srgb, var(--chat-label-color, var(--ctl-accent)) 18%, transparent);
+    }
+    .chat-label-lock { flex: 0 0 auto; color: var(--chat-label-color, var(--ctl-accent)); }
+    #current-meta .chat-label-badges { font-size: 0.95em; vertical-align: middle; }
+    .chat-label-banner {
+      position: sticky; top: 0; flex: 0 0 auto;
+      margin: 0; padding: 0;
+      border-bottom: 1px solid var(--chat-label-color, var(--ctl-accent));
+      background: color-mix(in srgb, var(--chat-label-color, var(--ctl-accent)) 16%, var(--panel, var(--bg)));
+    }
+    .chat-label-banner[hidden] { display: none; }
+    .chat-label-banner-btn {
+      display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 14px;
+      font: inherit; font-size: 0.86em; font-weight: 600; text-align: left; cursor: pointer;
+      color: var(--fg); background: transparent; border: 0;
+      box-shadow: inset 3px 0 0 var(--chat-label-color, var(--ctl-accent));
+    }
+    .chat-label-banner-btn:hover { background: color-mix(in srgb, var(--chat-label-color, var(--ctl-accent)) 10%, transparent); }
+    .chat-label-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chat-label-sheet-backdrop {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: color-mix(in srgb, var(--bg) 55%, transparent);
+    }
+    .chat-label-sheet {
+      width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto;
+      padding: 16px 18px; color: var(--fg); background: var(--panel, var(--bg));
+      border: 1px solid var(--border); border-top: 3px solid var(--chat-label-color, var(--ctl-accent));
+      border-radius: 8px; box-shadow: 0 12px 40px color-mix(in srgb, #000 35%, transparent);
+    }
+    .chat-label-sheet-title { margin: 0 0 10px; font-size: 1.02em; }
+    .chat-label-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+    .chat-label-item { display: inline-flex; align-items: center; gap: 4px; }
+    .chat-label-item .chat-label-name, .chat-label-pick .chat-label-name { font-weight: 600; }
+    .chat-label-summary { margin: 8px 0; font-size: 0.9em; }
+    .chat-label-note { margin: 6px 0; font-size: 0.84em; color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); }
+    .chat-label-picks { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+    .chat-label-pick {
+      display: grid; grid-template-columns: auto auto auto 1fr; align-items: center; gap: 6px;
+      padding: 6px 8px; cursor: pointer; border: 1px solid var(--border); border-radius: 6px;
+      border-left: 3px solid var(--chat-label-color, var(--ctl-accent));
+    }
+    .chat-label-pick:has(input:checked) { background: color-mix(in srgb, var(--chat-label-color, var(--ctl-accent)) 12%, transparent); }
+    .chat-label-pick-summary { font-size: 0.8em; color: color-mix(in oklab, var(--fg) 65%, var(--fg-muted)); }
+    .chat-label-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+    .chat-label-action {
+      padding: 5px 12px; font: inherit; font-size: 0.86em; font-weight: 600; cursor: pointer;
+      color: var(--fg); background: color-mix(in srgb, var(--fg) 5%, var(--panel, var(--bg)));
+      border: 1px solid color-mix(in srgb, var(--fg) 20%, transparent); border-radius: 6px;
+      box-shadow: 0 1px 0 color-mix(in srgb, #000 18%, transparent);
+    }
+    .chat-label-action:hover { border-color: var(--ctl-accent); }
+    .chat-label-action.is-primary { color: var(--on-accent, #fff); background: var(--ctl-accent); border-color: var(--ctl-accent); }
+    .chat-label-action:disabled { color: color-mix(in oklab, var(--fg) 62%, var(--fg-muted)); cursor: default; }
+    /* `B2421` / `B2425`: take a label off, add one, the model's note and the lock. */
+    .chat-label-action.is-quiet { font-weight: 500; padding: 2px 8px; font-size: 0.8em; background: transparent; box-shadow: none; }
+    .chat-label-action.is-danger { color: var(--on-accent, #fff); background: var(--red); border-color: var(--red); }
+    .chat-label-action.is-danger:disabled { color: var(--fg); background: transparent; border-color: color-mix(in srgb, var(--fg) 20%, transparent); }
+    .chat-label-subhead { margin: 12px 0 4px; font-size: 0.86em; font-weight: 600; }
+    .chat-label-status { margin: 6px 0; font-size: 0.84em; }
+    .chat-label-locked, .chat-label-banner-locked {
+      margin: 6px 0; padding: 6px 10px; font-size: 0.84em; font-weight: 600;
+      color: var(--fg); border-left: 3px solid var(--red);
+      background: color-mix(in srgb, var(--red) 12%, transparent); border-radius: 4px;
+    }
+    .chat-label-banner-locked { margin: 0; border-radius: 0; }
+    .chat-label-banner-raised {
+      display: flex; align-items: center; gap: 8px; padding: 4px 14px; font-size: 0.82em;
+      box-shadow: inset 3px 0 0 var(--chat-label-color, var(--ctl-accent));
+    }
+    .chat-label-banner-undo {
+      padding: 2px 10px; font: inherit; font-size: 0.95em; font-weight: 600; cursor: pointer;
+      color: var(--fg); background: transparent; border-radius: 5px;
+      border: 1px solid var(--chat-label-color, var(--ctl-accent));
+    }
+    .chat-label-banner-undo:hover { background: color-mix(in srgb, var(--chat-label-color, var(--ctl-accent)) 14%, transparent); }
+    .chat-label-held .chat-label-actions { justify-content: flex-start; margin-top: 4px; }
+    .chat-label-held-list { margin: 6px 0 0; padding-left: 18px; font-size: 0.84em; }
+    .chat-label-confirm { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; font-size: 0.86em; }
+    .chat-label-confirm-input {
+      padding: 6px 8px; font: inherit; color: var(--fg); background: var(--bg);
+      border: 1px solid var(--border); border-radius: 6px;
+    }
+    .chat-label-confirm-input:focus { outline: 2px solid var(--red); outline-offset: 1px; }
+    .labels-admin-body { display: flex; flex-direction: column; gap: 8px; }
+    .labels-admin-list { display: flex; flex-direction: column; gap: 10px; }
+    .labels-admin-card {
+      padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+      border-left: 3px solid var(--chat-label-color, var(--ctl-accent));
+    }
+    .labels-admin-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .labels-admin-state { font-size: 0.8em; color: color-mix(in oklab, var(--fg) 65%, var(--fg-muted)); }
+    .labels-admin-summary, .labels-admin-key, .labels-admin-ok { margin: 4px 0; font-size: 0.84em; }
+    .labels-admin-blocker, .labels-admin-warning { margin: 4px 0; font-size: 0.84em; color: var(--red); }
+    .labels-admin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 12px; margin-top: 6px; }
+    .labels-admin-field { display: flex; flex-direction: column; gap: 2px; font-size: 0.82em; }
+    .labels-admin-field input[type="checkbox"] { align-self: flex-start; }
+    .labels-admin-msg { font-size: 0.82em; margin-right: auto; }
+    /* `B2419`: the cloud notice above the composer of a labeled chat. A card,
+       not a modal: the message stays in the box until it is answered. */
+    .cloud-notice {
+      margin: 0 12px 8px; padding: 10px 12px; color: var(--fg);
+      background: color-mix(in srgb, var(--chat-label-color, var(--ctl-accent)) 10%, var(--panel, var(--bg)));
+      border: 1px solid var(--border); border-left: 3px solid var(--chat-label-color, var(--ctl-accent));
+      border-radius: 8px; box-shadow: 0 4px 16px color-mix(in srgb, #000 18%, transparent);
+    }
+    .cloud-notice[hidden] { display: none; }
+    .cloud-notice-title { margin: 0 0 4px; font-size: 0.92em; font-weight: 600; }
+    .cloud-notice-text { margin: 0; font-size: 0.86em; }
+    .cloud-notice .chat-label-actions { margin-top: 8px; }
+    /* `B2420`: where a labeled chat's reply was answered, always shown. */
+    .reply-locality {
+      display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 0 5px;
+      font-size: 0.78em; font-weight: 600; line-height: 1.5; white-space: nowrap; vertical-align: middle;
+      color: var(--fg); border: 1px solid color-mix(in srgb, var(--fg) 22%, transparent); border-radius: 4px;
+    }
+    .reply-locality.is-cloud { border-color: var(--chat-label-color, var(--ctl-accent)); }
+    .adm-ep-baa-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; white-space: normal; overflow: visible; margin-top: 2px; }
+    .adm-ep-baa-label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
     .folder-drag-handle {
       cursor: grab; opacity: 0.3; font-size: 0.8em; padding: 0 2px;
       transition: opacity 0.08s;

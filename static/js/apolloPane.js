@@ -34,6 +34,7 @@ import * as M from './apolloPaneModel.js';
 import { approvalWords, planTicks, pressOnce, runWords, runningNow, tokensUsed } from './apolloDeckModel.js';
 import * as Sp from './apolloSpaces.js';
 import * as Orb from './apolloOrb.js';
+import { labelBadges } from './chatLabels.js';   // `B2429`
 
 export const MODAL_ID = 'apollo-pane-modal';
 const REFRESH_MS = 8000;
@@ -415,6 +416,8 @@ function _activitySection(tasks, spaces = []) {
     b.type = 'button';
     const { dot, words } = _dot(t.state);
     b.appendChild(dot);
+    const badges = labelBadges({ labels: M.goalLabels(t) });   // `B2429`: a labeled goal says so first
+    if (badges) b.appendChild(badges);
     b.appendChild(_el('span', 'apo-row-t', t.title));
     const where = _reach === 'all' && t.space_id ? names.get(t.space_id) : '';
     if (where) b.appendChild(_el('span', 'apo-row-sp', where));
@@ -803,6 +806,8 @@ async function _drawTask(gen) {
   const head = _el('div', 'apo-task-h');
   const { dot } = _dot(task.state);
   head.appendChild(dot);
+  const badges = labelBadges({ labels: M.goalLabels(task) });   // `B2429`
+  if (badges) head.appendChild(badges);
   head.appendChild(_el('h5', 'apo-task-t', task.title));
   // A run parked on a card, in line or put off says so instead of Working.
   head.appendChild(_el('span', 'apo-row-s', runWords(task)));

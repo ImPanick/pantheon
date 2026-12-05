@@ -108,15 +108,117 @@ def _owned_chat(db, owner: Optional[str], session_id: str) -> DbSession:
     return row
 
 
+class _Seal:
+    """`B2412`. How a labeled chat's tags are kept: the words sealed with
+    the chat's key, the slug a keyed hash of the word, so the database holds
+    no word of a labeled chat's tags. An unlabeled chat has no seal."""
+
+    def __init__(self, session_id: str, label_set: str, key: bytes):
+        self.session_id, self.label_set, self.key = session_id, label_set, key
+
+    def _aad(self, what: str) -> str:
+        return f"pantheon-tag|{self.session_id}|{self.label_set}|{what}"
+
+    def slug(self, slug: str) -> str:
+        from src.label_crypto import keyed_hash
+        return keyed_hash(self.key, slug)
+
+    def box(self, value, what: str) -> str:
+        from src.label_crypto import seal
+        return seal(json.dumps(value), self.key, self._aad(what))
+
+    def unbox(self, blob, what: str):
+        from src.label_crypto import open_sealed
+        return json.loads(open_sealed(blob, self.key, self._aad(what)))
+
+
+def _seal_of(db, chat) -> Optional[_Seal]:
+    if not getattr(chat, "label_set", None):
+        return None
+    from src.label_crypto import LabelKeyMissing, chat_key_for
+    try:
+        label_set, key = chat_key_for(db, chat.id)
+    except LabelKeyMissing:
+        raise TagRefused("This chat's label key is not available here, so its tags cannot change.", 423)
+    return _Seal(chat.id, label_set, key)
+
+
+def seal_for(session_id: str, label_set: Optional[str], key: Optional[bytes]) -> Optional[_Seal]:
+    """The seal a chat's tags are kept under for *label_set* and *key*, or
+    None for an unlabeled chat."""
+    return _Seal(session_id, label_set, key) if label_set and key else None
+
+
+def reseal(db, session_id: str, old: Optional[_Seal], new: Optional[_Seal]) -> int:
+    """`B2421`. When a chat's labels change, keep its tags and their history
+    under the new seal: sealed with the new key and its label set, or plain
+    again when the last label comes off. In the caller's transaction; returns
+    how many rows were rewritten."""
+    n = 0
+    for row in db.query(ChatTag).filter(ChatTag.session_id == session_id).all():
+        display = _display(row, old)
+        if display == "(sealed)":
+            raise TagRefused("This chat's tags do not open with its key, so its labels cannot change.", 423)
+        plain = slugify(display) or row.slug
+        row.slug = _stored_slug(new, plain)
+        row.display = "" if new else display
+        row.sealed_display = new.box(display, "display") if new else None
+        n += 1
+    for ev in db.query(ChatTagEvent).filter(ChatTagEvent.session_id == session_id).all():
+        if ev.sealed_detail:
+            try:
+                detail = old.unbox(ev.sealed_detail, "event") if old else {}
+            except Exception:
+                detail = {}
+            old_words, new_words = detail.get("old"), detail.get("new")
+            reason = detail.get("reason")
+            old_plain = slugify(old_words) if old_words else None
+            new_plain = slugify(new_words) if new_words else None
+        else:
+            old_words, new_words, reason = ev.old_slug, ev.new_slug, ev.reason
+            old_plain, new_plain = ev.old_slug, ev.new_slug
+        if new is not None:
+            ev.sealed_detail = new.box({"old": old_words, "new": new_words, "reason": reason}, "event")
+            ev.reason = None
+            ev.old_slug = new.slug(old_plain) if old_plain else None
+            ev.new_slug = new.slug(new_plain) if new_plain else None
+        else:
+            ev.sealed_detail = None
+            ev.reason = reason
+            ev.old_slug, ev.new_slug = old_plain, new_plain
+        n += 1
+    return n
+
+
+def _stored_slug(seal: Optional[_Seal], slug: str) -> str:
+    return seal.slug(slug) if seal else slug
+
+
 def _record(db, *, owner, session_id, action, old_slug=None, new_slug=None,
-            actor=USER, reason=None) -> None:
+            actor=USER, reason=None, seal: Optional[_Seal] = None,
+            old_display=None, new_display=None) -> None:
+    reason = (reason or None) and str(reason)[:280]
+    sealed_detail = None
+    if seal is not None:
+        sealed_detail = seal.box({"old": old_display, "new": new_display,
+                                  "reason": reason}, "event")
+        reason = None
     db.add(ChatTagEvent(session_id=session_id, owner=owner, action=action,
                         old_slug=old_slug, new_slug=new_slug, actor=actor,
-                        reason=(reason or None) and str(reason)[:280]))
+                        reason=reason, sealed_detail=sealed_detail))
 
 
-def _tag(row: ChatTag) -> Tag:
-    return Tag(row.slug, row.display, row.source or USER, bool(row.pinned))
+def _display(row: ChatTag, seal: Optional[_Seal]) -> str:
+    if row.sealed_display and seal is not None:
+        try:
+            return str(seal.unbox(row.sealed_display, "display"))
+        except Exception:
+            return "(sealed)"
+    return row.display if not row.sealed_display else "(sealed)"
+
+
+def _tag(row: ChatTag, seal: Optional[_Seal] = None) -> Tag:
+    return Tag(row.slug, _display(row, seal), row.source or USER, bool(row.pinned))
 
 
 def _find(db, session_id: str, slug: str) -> ChatTag:
@@ -143,8 +245,18 @@ def tags_for(db, owner: Optional[str], session_ids: Iterable[str]) -> dict[str, 
     if owner is not None:
         q = q.filter(ChatTag.owner == owner)
     out: dict[str, list[dict]] = {}
+    seals: dict[str, Optional[_Seal]] = {}
     for row in q.order_by(ChatTag.created_at, ChatTag.slug).all():
-        out.setdefault(row.session_id, []).append(_tag(row).as_dict())
+        seal = None
+        if row.sealed_display:
+            if row.session_id not in seals:
+                chat = db.query(DbSession).filter(DbSession.id == row.session_id).first()
+                try:
+                    seals[row.session_id] = _seal_of(db, chat) if chat else None
+                except TagRefused:
+                    seals[row.session_id] = None
+            seal = seals[row.session_id]
+        out.setdefault(row.session_id, []).append(_tag(row, seal).as_dict())
     return out
 
 
@@ -154,29 +266,34 @@ def add(db, owner: Optional[str], session_id: str, text: str, *,
     a tag the chat already has changes nothing, except that the person adding
     the model's tag pins it."""
     chat = _owned_chat(db, owner, session_id)
+    seal = _seal_of(db, chat)
     display = clean_display(text)
     slug = slugify(display)
     if not slug:
         raise TagRefused("A tag needs a letter or a digit.")
+    slug = _stored_slug(seal, slug)
     existing = (db.query(ChatTag)
                 .filter(ChatTag.session_id == session_id, ChatTag.slug == slug).first())
     if existing is not None:
         if actor == USER and not existing.pinned:
             existing.pinned = True
             _record(db, owner=chat.owner, session_id=session_id, action="pin",
-                    old_slug=slug, new_slug=slug, actor=actor, reason=reason)
+                    old_slug=slug, new_slug=slug, actor=actor, reason=reason,
+                    seal=seal, old_display=display, new_display=display)
             db.commit()
-        return _tag(existing)
+        return _tag(existing, seal)
     count = db.query(func.count(ChatTag.id)).filter(ChatTag.session_id == session_id).scalar() or 0
     if count >= MAX_TAGS_PER_CHAT:
         raise TagRefused(f"A chat holds at most {MAX_TAGS_PER_CHAT} tags.")
-    row = ChatTag(session_id=session_id, owner=chat.owner, slug=slug, display=display,
+    row = ChatTag(session_id=session_id, owner=chat.owner, slug=slug,
+                  display="" if seal else display,
+                  sealed_display=seal.box(display, "display") if seal else None,
                   source=USER if actor == USER else "model", pinned=(actor == USER))
     db.add(row)
     _record(db, owner=chat.owner, session_id=session_id, action="add",
-            new_slug=slug, actor=actor, reason=reason)
+            new_slug=slug, actor=actor, reason=reason, seal=seal, new_display=display)
     db.commit()
-    return _tag(row)
+    return _tag(row, seal)
 
 
 def rename(db, owner: Optional[str], session_id: str, slug: str, text: str, *,
@@ -184,14 +301,17 @@ def rename(db, owner: Optional[str], session_id: str, slug: str, text: str, *,
     """Change a tag's words on one chat. Renaming onto a tag the chat already
     has folds the two into that one."""
     chat = _owned_chat(db, owner, session_id)
+    seal = _seal_of(db, chat)
     row = _find(db, session_id, slug)
     _guard_model(row, actor)
+    old_display = _display(row, seal)
     display = clean_display(text)
     new_slug = slugify(display)
     if not new_slug:
         raise TagRefused("A tag needs a letter or a digit.")
-    if new_slug == row.slug and display == row.display:
-        return _tag(row)
+    new_slug = _stored_slug(seal, new_slug)
+    if new_slug == row.slug and display == old_display:
+        return _tag(row, seal)
     other = None
     if new_slug != row.slug:
         other = (db.query(ChatTag)
@@ -201,25 +321,30 @@ def rename(db, owner: Optional[str], session_id: str, slug: str, text: str, *,
         db.delete(row)
         kept = other
     else:
-        row.slug, row.display = new_slug, display
+        row.slug = new_slug
+        row.display = "" if seal else display
+        row.sealed_display = seal.box(display, "display") if seal else None
         if actor == USER:
             row.pinned = True
         kept = row
     _record(db, owner=chat.owner, session_id=session_id, action="rename",
-            old_slug=slug, new_slug=new_slug, actor=actor, reason=reason)
+            old_slug=slug, new_slug=new_slug, actor=actor, reason=reason,
+            seal=seal, old_display=old_display, new_display=display)
     db.commit()
-    return _tag(kept)
+    return _tag(kept, seal)
 
 
 def remove(db, owner: Optional[str], session_id: str, slug: str, *,
            actor: str = USER, reason: Optional[str] = None) -> None:
     """Take a tag off a chat."""
     chat = _owned_chat(db, owner, session_id)
+    seal = _seal_of(db, chat)
     row = _find(db, session_id, slug)
     _guard_model(row, actor)
+    old_display = _display(row, seal)
     db.delete(row)
     _record(db, owner=chat.owner, session_id=session_id, action="drop",
-            old_slug=slug, actor=actor, reason=reason)
+            old_slug=slug, actor=actor, reason=reason, seal=seal, old_display=old_display)
     db.commit()
 
 
@@ -227,13 +352,16 @@ def set_pinned(db, owner: Optional[str], session_id: str, slug: str, pinned: boo
     """Pin a tag (the model leaves it alone) or unpin it. Only the person does
     this."""
     chat = _owned_chat(db, owner, session_id)
+    seal = _seal_of(db, chat)
     row = _find(db, session_id, slug)
     if bool(row.pinned) != bool(pinned):
         row.pinned = bool(pinned)
+        shown = _display(row, seal)
         _record(db, owner=chat.owner, session_id=session_id,
-                action="pin" if pinned else "unpin", old_slug=slug, new_slug=slug)
+                action="pin" if pinned else "unpin", old_slug=slug, new_slug=slug,
+                seal=seal, old_display=shown, new_display=shown)
         db.commit()
-    return _tag(row)
+    return _tag(row, seal)
 
 
 def forget_chat(db, session_id: str) -> None:
@@ -251,6 +379,7 @@ def vocabulary(db, owner: Optional[str], limit: int = 50) -> list[dict]:
     ``[{slug, display, count}]``. The tag pass is shown this and told to
     reuse it, so the same subject gets the same tag on every chat."""
     q = (db.query(ChatTag.slug, func.min(ChatTag.display), func.count(ChatTag.id))
+         .filter(ChatTag.sealed_display.is_(None))   # `B2412`: never a labeled chat's
          .group_by(ChatTag.slug))
     if owner is not None:
         q = q.filter(ChatTag.owner == owner)
@@ -261,14 +390,28 @@ def vocabulary(db, owner: Optional[str], limit: int = 50) -> list[dict]:
 def history(db, owner: Optional[str], session_id: str, limit: int = 200) -> list[dict]:
     """A chat's tag history, newest first: every add, rename, drop, pin,
     unpin and refusal, with who made it and the model's reason."""
-    _owned_chat(db, owner, session_id)
+    chat = _owned_chat(db, owner, session_id)
+    seal = _seal_of(db, chat)
     rows = (db.query(ChatTagEvent)
             .filter(ChatTagEvent.session_id == session_id)
             .order_by(ChatTagEvent.ts.desc(), ChatTagEvent.id.desc())
             .limit(max(int(limit), 1)).all())
-    return [{"action": r.action, "old_slug": r.old_slug, "new_slug": r.new_slug,
-             "actor": r.actor, "reason": r.reason,
-             "ts": r.ts.isoformat() + "Z" if r.ts else None} for r in rows]
+    out = []
+    for r in rows:
+        old, new, reason = r.old_slug, r.new_slug, r.reason
+        if r.sealed_detail:
+            # A labeled chat's change: its words come back from the seal.
+            try:
+                detail = seal.unbox(r.sealed_detail, "event") if seal else {}
+            except Exception:
+                detail = {}
+            old = detail.get("old") or ("(sealed)" if r.old_slug else None)
+            new = detail.get("new") or ("(sealed)" if r.new_slug else None)
+            reason = detail.get("reason")
+        out.append({"action": r.action, "old_slug": old, "new_slug": new,
+                    "actor": r.actor, "reason": reason,
+                    "ts": r.ts.isoformat() + "Z" if r.ts else None})
+    return out
 
 
 def parse_model_ops(raw) -> list[dict]:
@@ -313,6 +456,45 @@ def parse_model_ops(raw) -> list[dict]:
     return ops
 
 
+def parse_label_ops(raw) -> dict:
+    """`B2422`. The labels the tag pass asks to add, and anything in its
+    answer that asks to take a label off.
+
+    The model may only raise: ``"label_add": ["health", ...]`` is the one
+    label field it has. Any other field naming labels (``label_remove``,
+    ``labels: {"remove": ...}``, an op such as ``unlabel``) is a lowering
+    attempt, which nothing a model reads should ever produce, so it is
+    reported for the audit, never carried out. Returns ``{"add": [...],
+    "lower": [...]}``; an answer that is not JSON gives two empty lists."""
+    data = raw
+    if not isinstance(raw, (dict, list)):
+        text = str(raw or "").strip()
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            return {"add": [], "lower": []}
+        try:
+            data = json.loads(text[start:end + 1])
+        except json.JSONDecodeError:
+            return {"add": [], "lower": []}
+    if not isinstance(data, dict):
+        return {"add": [], "lower": []}
+    from src.label_policy import label_key
+    adds, lower = [], []
+    for k, v in data.items():
+        name = str(k).lower()
+        if name == "label_add":
+            for item in (v if isinstance(v, list) else [v])[:10]:
+                key = label_key(item) if isinstance(item, str) else ""
+                if key and key not in adds:
+                    adds.append(key)
+        elif "label" in name:
+            lower.append(name[:40])
+    for item in data.get("ops") or []:
+        if isinstance(item, dict) and "label" in str(item.get("op", "")).lower():
+            lower.append(str(item.get("op"))[:40])
+    return {"add": adds, "lower": lower}
+
+
 def apply_model_ops(db, owner: Optional[str], session_id: str, ops: list[dict], *,
                     model_id: str = "", max_model_tags: int = MAX_MODEL_TAGS) -> dict:
     """Carry out the tag pass's ops on one chat, as the model.
@@ -330,8 +512,13 @@ def apply_model_ops(db, owner: Optional[str], session_id: str, ops: list[dict], 
     """
     actor = f"{MODEL}:{model_id}" if model_id else MODEL
     chat = _owned_chat(db, owner, session_id)
-    known = {v["slug"]: v["display"] for v in vocabulary(db, chat.owner, limit=500)}
     out = {"applied": [], "refused": [], "skipped": []}
+    if getattr(chat, "label_set", None):
+        # `B2412`. The model does not tag a labeled chat until the route
+        # guard holds its tag pass to the chat's labels (`labels-2`).
+        out["skipped"] = list(ops)
+        return out
+    known = {v["slug"]: v["display"] for v in vocabulary(db, chat.owner, limit=500)}
 
     def _refuse(op, slug, why):
         _record(db, owner=chat.owner, session_id=session_id, action=REFUSED,

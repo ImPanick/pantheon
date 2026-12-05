@@ -284,6 +284,7 @@ def test_descriptor_resolution_preserves_safe_endpoint_identity(monkeypatch):
             "endpoint_id": "backup",
             "endpoint_label": "Endpoint backup",
             "endpoint_cost_tracked": True,
+            "locality": "cloud",   # `B2420`: where the words go, for the badge
         },
     )]
 
@@ -318,6 +319,7 @@ def test_exact_id_descriptor_wins_when_routes_are_identical(monkeypatch):
         "endpoint_id": "account-two",
         "endpoint_label": "Endpoint account-two",
         "endpoint_cost_tracked": True,
+        "locality": "cloud",   # `B2420`
     }
     assert seen_owners == ["alice"]
 

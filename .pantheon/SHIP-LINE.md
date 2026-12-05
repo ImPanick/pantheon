@@ -410,7 +410,15 @@ Re-measured 2026-12-04, after the tenth and last Code IDE wave (`code-ide` P10),
 
 **Direction as of 2026-12-04, after the tenth Code IDE wave: the open count is rising.**
 
-Re-measured 2026-12-05, after the eleventh Code IDE wave (`code-ide` P11, `B2331`, every agent in the Code window): **34 filed, 9 closed**, open **215 → 240**, rising, for the same reason as the tenth: the rows of the Apollo, failed-command, tagged-release and chat-tag waves wait on the owner's test. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2219`–`B2410`).
+Re-measured 2026-12-05, after the reply-to-a-highlight wave (`B2260`–`B2262`) joined `dev` beside the failed-command, release and sensitivity-label waves: **33 filed, 0 closed**, open **229 → 262**, rising by the three rows this wave filed and built, all claimed until the owner has tested them. Nothing was reopened. The ship-line composition is 0 of the last 40 `B` rows (`B2257`–`B2429`).
+
+**Direction as of 2026-12-05, after the reply-to-a-highlight wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the highlight-to-fork wave (`B2263`): **29 filed, 0 closed**, open **234 → 263**, rising by the one row this wave filed and built, claimed until the owner has tested it. Nothing was reopened. The window moved on by one wave. The ship-line composition is 0 of the last 40 `B` rows (`B2258`–`B2429`).
+
+**Direction as of 2026-12-05, after the highlight-to-fork wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the eleventh Code IDE wave (`code-ide` P11, `B2331`, every agent in the Code window), with `dev` and its labels and highlight waves merged in: **24 filed, 1 closed**, open **240 → 263**, rising: the rows of the labels, highlight, Apollo, failed-command and tagged-release waves wait on the owner's test. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2326`–`B2429`).
 
 **Direction as of 2026-12-05, after the eleventh Code IDE wave: the open count is rising.**
 
@@ -953,6 +961,8 @@ weakest one in this document: it means nobody adjudicated them individually.
 | `B2102` | tracked | second-line | fixed 2026-11-11 (`D-2026-11-11-01` §6): every mail socket opens through `src/mail_reach.py` — one lookup, connect to the checked address, link-local and metadata refused to all, loopback, this host, private ranges and non-mail ports only with `can_reach_private_mail`, one sentence for every refusal |
 | `B1756` | tracked | security | in the native-host verification a guest reached an unauthenticated host ADB server through `10.0.2.2` and ran a marker command on that same test guest, and Netsim's cell-list RPC answered without auth: isolation between guests on a shared host, which matters once one host serves more than one person. The worker runs one VM by default, starts no shared ADB server (`-no-direct-adb`, `no_adb.py` as the SDK's adb) and keeps Netsim in its private radio container; tracked by the owner's call (2026-11-11) until multi-user hosting |
 | `B2172` | tracked | security | the rule read *privileges* in "different privileges": a list of same-bodied functions this pass left unfolded. Nothing is opened or closed; the one pair that reads a privilege (`may_use`) stays two functions because each reads its own (`can_use_browser`, `can_use_workstation`) |
+| `B2412` | tracked | security | the rule read *security* in a labeled chat's sealed tags: new work in the same phase as `B2413`; before it no chat carried a label, so no tag a stranger relies on was plaintext by mistake |
+| `B2413` | tracked | security | the rule read *security* in a new label's isolation: a labeled chat kept out of search, the vector index, memory, skills, webhooks and the cross-chat tools. Before this phase no chat carried a label, so nothing a stranger already relies on was open; it is new work, claimed until the owner has tested it |
 
 ---
 

@@ -275,7 +275,8 @@ def _version(revision: str) -> tuple[int, ...]:
         return ()
 
 
-def stable_successor(tree, path: str, pinned: str, host: tuple[str, str]) -> dict | None:
+def stable_successor(tree, path: str, pinned: str, host: tuple[str, str],
+                     licence: str = SDK_LICENSE) -> dict | None:
     """The newest stable revision of `path` in the pinned revision's major line
     that has an archive for `host`, when Google has pruned the pinned one.
 
@@ -283,7 +284,9 @@ def stable_successor(tree, path: str, pinned: str, host: tuple[str, str]) -> dic
     (37.2.13 went in December 2026, and every fresh install stopped). Only the
     stable channel (`channel-0`, or no channel named) counts, and never a newer
     major: those change what the emulator accepts. The archive is still checked
-    against the size and SHA-1 Google's own catalogue gives for it."""
+    against the size and SHA-1 Google's own catalogue gives for it. A revision
+    under another licence than the pin's is passed over: the operator accepted
+    the pin's terms, and a fallback must never accept other terms for them."""
     want = _version(pinned)
     if not want:
         return None
@@ -299,7 +302,7 @@ def stable_successor(tree, path: str, pinned: str, host: tuple[str, str]) -> dic
         if not have or have[0] != want[0] or have <= want or (best and have <= best[0]):
             continue
         spec, _ = catalogue_archive(tree, path, found, host)
-        if spec is not None:
+        if spec is not None and spec['license'] == licence:
             best = (have, spec)
     return best[1] if best else None
 
@@ -481,7 +484,7 @@ def resolve_archive(layout: Layout, name: str, host: tuple[str, str], catalogue:
     else:
         spec, offered = catalogue_archive(catalogue.main(), name, wanted, host)
         if spec is None and revision is None:
-            spec = stable_successor(catalogue.main(), name, wanted, host)
+            spec = stable_successor(catalogue.main(), name, wanted, host, pins.get('license', SDK_LICENSE))
             if spec is not None:
                 spec['pinned'] = wanted
                 say(f'Google no longer offers {name} {wanted} for {key}; installing {spec["revision"]}, the newest '
