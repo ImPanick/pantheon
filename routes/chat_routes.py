@@ -3971,6 +3971,8 @@ def setup_chat_routes(
                     # turn about an open document, email or attachment. Its scope
                     # is the Apollo space the chat works in, else the person's
                     # ordinary chats; a local-only space keeps it to local models.
+                    # `B2242`: a chat turn is learned from by itself, once a
+                    # request like it comes back (`learn_on_repeat`).
                     from src.reasoning_cache import gate as _reasoning_cache
                     _cache_consult = bool(_user) and not (
                         incognito or plan_mode or exact_tool_approval or _summoned
@@ -4058,7 +4060,8 @@ def setup_chat_routes(
                             workload="foreground", session_id=session,
                             disabled_tools=disabled_tools or None,
                             untrusted_seen=bool(external_untrusted_context_seen),
-                            local_only=_cache_local, consult=_cache_consult):
+                            local_only=_cache_local, consult=_cache_consult,
+                            learn_on_repeat=True):
                         if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                             try:
                                 data = json.loads(chunk[6:])

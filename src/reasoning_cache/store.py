@@ -15,11 +15,14 @@ import math
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from core.database import ReasoningCacheEntry, utcnow_naive
+from core.database import ReasoningCacheEntry, ReasoningCacheSeen, utcnow_naive
 
 SHADOW, LIVE, RETIRED = "shadow", "live", "retired"
 #: A disagreement resets the run of agreements; this many retire the entry.
 DISAGREEMENTS_TO_RETIRE = 2
+#: `B2242`. Chat requests seen once and waiting for a repeat, per person and
+#: scope; the oldest go first past this.
+SEEN_LIMIT = 200
 
 
 def scope_for(*, space_id: Optional[str] = None, task_id: Optional[str] = None,
@@ -192,3 +195,84 @@ def retire(db, owner: str, entry_id: str, why: str) -> bool:
     db.commit()
     return True
 
+
+
+def note_request(db, owner: str, scope: str, request: str, vector: Sequence[float],
+                 embedder: Optional[str], threshold: float) -> bool:
+    """`B2242`. Whether this chat request repeats one seen before in this
+    scope, which makes it worth building from. A repeat takes its earlier
+    sighting off the list; a first sighting goes on it. A request close to an
+    entry the cache retired is neither: that kind of request has already
+    shown the cache cannot answer it, so it is not learned again.
+
+    Sightings from another embedder are dropped rather than compared, the way
+    `best_match` never compares across two vector spaces."""
+    retired = (db.query(ReasoningCacheEntry)
+               .filter(ReasoningCacheEntry.owner == owner,
+                       ReasoningCacheEntry.scope == scope,
+                       ReasoningCacheEntry.status == RETIRED)
+               .all())
+    for row in retired:
+        if row.embedder == embedder and cosine(vector, _vec(row.embedding)) >= threshold:
+            return False
+    seen = (db.query(ReasoningCacheSeen)
+            .filter(ReasoningCacheSeen.owner == owner, ReasoningCacheSeen.scope == scope)
+            .order_by(ReasoningCacheSeen.created_at.desc())
+            .all())
+    for row in seen:
+        if row.embedder != embedder:
+            db.delete(row)
+            continue
+        if cosine(vector, _vec(row.embedding)) >= threshold:
+            db.delete(row)
+            db.commit()
+            return True
+    kept = [row for row in seen if row.embedder == embedder]
+    for row in kept[SEEN_LIMIT - 1:]:
+        db.delete(row)
+    db.add(ReasoningCacheSeen(id=str(uuid.uuid4()), owner=owner, scope=scope,
+                              request=request[:4000],
+                              embedding=json.dumps([float(x) for x in vector]),
+                              embedder=embedder, created_at=utcnow_naive()))
+    db.commit()
+    return False
+
+
+def scope_label(scope: str) -> str:
+    """What a scope is, in words, for the Cache page."""
+    kind, _, ident = (scope or "").partition(":")
+    return {"space": "An Apollo space", "apollo": "Apollo",
+            "agent": "An agent's runs", "task": "A scheduled task",
+            "chat": "Your chats"}.get(kind, scope or "Your chats")
+
+
+def entries_for(db, owner: str) -> List[Dict[str, Any]]:
+    """`B2242`. Every entry of this person's, newest first, for the Cache
+    page: what each answers and how it has done, never its code or its
+    vectors."""
+    rows = (db.query(ReasoningCacheEntry)
+            .filter(ReasoningCacheEntry.owner == owner)
+            .order_by(ReasoningCacheEntry.created_at.desc())
+            .all())
+    keep = ("id", "scope", "applies_when", "request", "status", "agreements",
+            "disagreements", "served", "tokens_saved", "target_model",
+            "retired_why", "created_at", "last_used_at")
+    out = []
+    for row in rows:
+        item = {k: v for k, v in as_dict(row).items() if k in keep}
+        item["scope_label"] = scope_label(row.scope)
+        item["parameters"] = [str(p.get("name") or "") for p in
+                              json.loads(row.parameters or "[]") if isinstance(p, dict)]
+        out.append(item)
+    return out
+
+
+def forget(db, owner: str, entry_id: str) -> bool:
+    """`B2242`. Delete one of this person's entries outright (the Cache
+    page's Forget). Someone else's entry, or none, is False."""
+    row = _owned(db, owner, entry_id)
+    if row is None:
+        return False
+    db.delete(row)
+    db.commit()
+    return True

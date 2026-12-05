@@ -3272,6 +3272,42 @@
           </div>
         </div>
 
+        <!-- ═══ REASONING CACHE TAB (`B2242`) ═══
+             The Cache page, each person's own: their reasoning cache mode
+             (`PUT /api/prefs/reasoning_cache`) and every entry it keeps for
+             them, each with a Forget (`GET /api/reasoning-cache`,
+             `routes/reasoning_cache_routes.py`). Drawn by `initReasoningCachePanel`
+             and `_rcRenderEntries` in `static/js/settings.js`. -->
+        <div data-settings-panel="reasoning-cache" class="hidden">
+          <div class="admin-card">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Reasoning cache</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">
+              Keeps work you repeat as code a small model can rerun, so the next
+              request of the same kind is answered without the big model. It
+              picks what to keep by itself: a scheduled run or Apollo goal run
+              once it finishes, and a chat request once you ask something like
+              it again. An entry answers only after it has agreed with the
+              model several times in a row, and only work that reads is kept.
+              These are yours: nobody else sees them.
+            </div>
+            <div class="settings-col">
+              <div class="settings-row">
+                <label class="settings-label" for="set-rcMode">Your cache</label>
+                <select id="set-rcMode" class="settings-select settings-control-wide">
+                  <option value="auto">Automatic: on whenever its models are local</option>
+                  <option value="off">Off</option>
+                  <option value="shadow">Shadow: learn and check, never answer</option>
+                  <option value="live">Live: answer from entries that earned it, on any model</option>
+                </select>
+              </div>
+              <div id="set-rcModeMsg" class="admin-toggle-sub" role="status" aria-live="polite"></div>
+              <div class="settings-label" style="margin-top:10px;font-weight:600;">What it keeps</div>
+              <div id="set-rcStatus" class="admin-toggle-sub" role="status" aria-live="polite"></div>
+              <ul id="set-rcEntries" class="rc-entries" aria-label="Reasoning cache entries"></ul>
+            </div>
+          </div>
+        </div>
+
         <!-- ═══ CONVERSATION TAB (`B1730`) ═══
              Each person's own: the Conversation switch (the composer's chip,
              the same switch) and the voice Pantheon speaks to them in, kept
@@ -3870,29 +3906,20 @@
               <div id="set-taskModelMsg" style="font-size:11px;color:color-mix(in oklab, var(--fg) 45%, var(--fg-muted));"></div>
             </div>
           </div>
-          <!-- `B2241`. The reasoning cache (NVIDIA's CPU-ARC): each person's
-               own Off / Shadow / Live (`PUT /api/prefs/reasoning_cache`), and
-               the three models it uses, which an admin sets for everyone
-               (`src/reasoning_cache/roles.py`). -->
+          <!-- `B2241`. The reasoning cache (NVIDIA's CPU-ARC): the three models
+               it uses and its two numbers, which an admin sets for everyone
+               (`src/reasoning_cache/roles.py`). `B2242`: each person's own mode
+               and entries moved to the Reasoning cache panel, which everyone
+               sees. -->
           <div class="admin-card" style="margin-bottom:12px;">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Reasoning cache</h2>
             <div class="admin-toggle-sub" style="margin-bottom:8px">
-              Keeps a finished scheduled run or Apollo goal run as code a small
-              model can rerun, so the next request of the same kind is answered
-              without the big model. Shadow checks each entry against the model
-              and never answers from it; Live lets an entry answer once it has
-              agreed with the model enough times in a row. Only read-only work is
-              kept. Off by default.
+              The models the reasoning cache uses for everyone. Automatic, each
+              person's default, runs the cache only while all three are local,
+              so it never costs money unasked. Each person turns it on, off or
+              to Shadow, and sees what it keeps, under Reasoning cache.
             </div>
             <div class="settings-col">
-              <div class="settings-row">
-                <label class="settings-label" for="set-rcMode">Your cache</label>
-                <select id="set-rcMode" class="settings-select settings-control-wide">
-                  <option value="off">Off</option>
-                  <option value="shadow">Shadow: learn and check, never answer</option>
-                  <option value="live">Live: answer from entries that earned it</option>
-                </select>
-              </div>
               <div class="settings-row">
                 <label class="settings-label" for="set-rcBuilderEndpoint" title="turns a finished run into an entry; your strongest model, in the background">Builder endpoint</label>
                 <select id="set-rcBuilderEndpoint" class="settings-select settings-control-wide"><option value="">Same as utility</option></select>
