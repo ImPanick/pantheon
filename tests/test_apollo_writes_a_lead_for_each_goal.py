@@ -11,8 +11,9 @@ needs no admin's approval, he said "Yes". Checked here, with the real
     roster;
   * a written lead holds only tools a person could pick, never one that
     changes the server, and everything but reading asks the person first;
-  * Apollo's name, role, steps and tools for the lead are kept, the two steps
-    that keep a yes the person's are always last, and a spec that can't be
+  * Apollo's name, role, steps and tools for the lead are kept, after the
+    step that learns the intent, the two steps that keep a yes the person's
+    are always last, and a spec that can't be
     written falls back to the plain lead;
   * the saved agent that best fits the goal is named as the teammate to hand
     to;
@@ -138,8 +139,11 @@ def test_apollos_name_role_steps_and_tools_are_kept_and_the_yes_stays_the_person
     assert (m.name, m.tagline, list(m.tools)) == ("Cert renewer", "Renews the rack's certificate",
                                                   ["web_search", "read_file"])
     lines = m.runbook.splitlines()
-    assert lines[0] == "1. Read when the certificate expires" and lines[1] == "2. Renew it"
-    assert lines[-2:] == [f"3. {G.KEEP_STEPS[0]}", f"4. {G.KEEP_STEPS[1]}"]
+    # Learning the intent always comes first (the owner, 2026-12-05); with no
+    # `use_skill` in the kit there is no skills step to name.
+    assert lines[0] == f"1. {G.INTENT_STEP}"
+    assert lines[1] == "2. Read when the certificate expires" and lines[2] == "3. Renew it"
+    assert lines[-2:] == [f"4. {G.KEEP_STEPS[0]}", f"5. {G.KEEP_STEPS[1]}"]
 
 
 def test_a_spec_that_cant_be_written_falls_back_to_the_plain_lead(no_fit, monkeypatch):

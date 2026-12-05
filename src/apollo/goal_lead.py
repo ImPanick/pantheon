@@ -58,7 +58,7 @@ TOOLS_MAX = 12
 # A lead with no kit named gets the working kit: look things up, keep a plan,
 # and do the work in the person's workstation — its shell, its files and its
 # screen. `READING_TOOLS` is the part of it that only looks.
-READING_TOOLS = ("web_search", "web_fetch", "read_file", "ls", "update_plan")
+READING_TOOLS = ("web_search", "web_fetch", "read_file", "ls", "update_plan", "use_skill")
 WORK_TOOLS = ("bash", "write_file", "edit_file", "grep", "glob", "computer")
 DEFAULT_TOOLS = READING_TOOLS + WORK_TOOLS
 READ_EFFECTS = frozenset({"read_private", "read_public", "read_workspace", "brokered_network_read",
@@ -70,8 +70,22 @@ WORK_EFFECTS = frozenset({"execute_code", "write_workspace", "network_egress"})
 ALLOWED_EFFECTS = READ_EFFECTS | WORK_EFFECTS
 BARRED_EFFECTS = frozenset({"admin_change"})
 
+# The owner's test on Keystone (2026-12-05): a lead should "almost always try
+# to gather if-not infer the intent/vision by researching extensively the
+# topic, gathering notes etc.. using skills for design/implementation/testing
+# etc. The whole loop." So every written lead starts by learning what the
+# person wants, and opens the skill for each kind of work it does: the
+# library ships `clarify-the-goal`, `design-a-web-interface`,
+# `build-a-web-page`, `test-a-web-page`, `qa-a-change` and the rest, which
+# `use_skill` reaches (read-only) and no lead was offered.
+INTENT_STEP = ("First learn what the person wants: read the goal, its brief and any project it names, "
+               "research the subject, and put the intent and what done looks like in your plan.")
+SKILLS_STEP = ("For each kind of work (design, building, testing, deploying), open its skill with "
+               "use_skill and follow it; test what you build before you report it.")
+OPEN_STEPS = (INTENT_STEP, SKILLS_STEP)
+
 DEFAULT_STEPS = (
-    "Read the goal and its brief, and decide the few steps it takes to finish it.",
+    *OPEN_STEPS,
     "Do each step with the tools you have, and stop as soon as the goal is met.",
     "When a part needs something you can't do, hand it to a teammate with the fleet tool, "
     "with a brief that says what done looks like.",
@@ -219,15 +233,17 @@ def fields(task_id: Any, *, title: Any, brief: Any = None, spec: Any = None, fit
             "icon": "bot", "inputs": [], "triggers": [{"on": "hand"}], "tools": kit,
             "delivers": [{"kind": "answer"}], "effects": _effects(kit),
             "budget": {"runs_per_day": 24, "max_steps": 30, "max_minutes": 20},
-            "memory": "own", "runbook": _runbook(spec.get("steps"), fit)}
+            "memory": "own", "runbook": _runbook(spec.get("steps"), fit, kit)}
 
 
-def _runbook(asked: Any, fit: Any) -> List[str]:
-    """Apollo's steps (or the plain ones), the saved agent to hand to, and
-    always the two that keep a yes the person's."""
-    steps = _steps(asked)
+def _runbook(asked: Any, fit: Any, kit: Any = DEFAULT_TOOLS) -> List[str]:
+    """Learning the intent and opening skills first, then Apollo's steps (or
+    the plain ones), the saved agent to hand to, and always the two that keep
+    a yes the person's. The skills step only where the kit can open one."""
+    steps = [s for s in _steps(asked) if s not in OPEN_STEPS]
+    head = [INTENT_STEP] + ([SKILLS_STEP] if "use_skill" in (kit or ()) else [])
     tail = [line for line in (_fit_line(fit), *KEEP_STEPS) if line and line not in steps]
-    return steps[:STEPS_MAX - len(tail)] + tail
+    return head + steps[:STEPS_MAX - len(head) - len(tail)] + tail
 
 
 def _best_fit(owner: Optional[str], title: Any, brief: Any) -> Optional[Dict[str, Any]]:

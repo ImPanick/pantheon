@@ -4788,8 +4788,9 @@ def _build_system_prompt(
     # standalone *user*-role message and inserted near the end of the array,
     # right alongside _doc_message / _skills_message, below.
     _datetime_message = None
+    _dt_sentences = ""
     try:
-        from src.user_time import current_datetime_context_message
+        from src.user_time import current_datetime_context_message, scheduling_sentences
         # `B1169`. Its scheduling sentences name `manage_calendar` and
         # `manage_tasks`, and are said only to a turn that has them: the set
         # the prompt's own tool list is built from (`_build_base_prompt`).
@@ -4798,6 +4799,7 @@ def _build_system_prompt(
             _prompt_tool_names(relevant_tools, _dt_access, needs_admin)
             if relevant_tools is not None else set(TOOL_SECTIONS))
         _datetime_message = current_datetime_context_message(available=_dt_available)
+        _dt_sentences = scheduling_sentences(_dt_available)
     except Exception as e:
         logger.warning("Failed to build datetime context message", exc_info=e)
 
@@ -5525,9 +5527,32 @@ def _build_system_prompt(
         merged.insert(last_user_idx, {**_report, "_agent_injected": "context"})
         last_user_idx += 1
     if _datetime_message:
-        merged.insert(last_user_idx, _datetime_message)
+        # A caller that grounds the turn in its own clock (the scheduler, in
+        # the task's time zone) has already sent the date: the owner's goal
+        # lead on Cybertooth (2026-12-05) was sent two date notes, about 110
+        # tokens apart from each other, and a light model reads every one.
+        # The caller's note stands, with the scheduling sentences this turn's
+        # tools call for added to it.
+        _theirs = _caller_date_note(merged)
+        if _theirs is None:
+            merged.insert(last_user_idx, _datetime_message)
+        elif _dt_sentences and _dt_sentences not in merged[_theirs]["content"]:
+            merged[_theirs] = {**merged[_theirs],
+                               "content": merged[_theirs]["content"].rstrip("\n") + "\n" + _dt_sentences}
 
     return merged, mcp_schemas
+
+
+def _caller_date_note(messages) -> Optional[int]:
+    """Where the date note a caller put in `messages` is, or None."""
+    from src.prompt_security import TURN_NOTE_HEADER
+    from src.user_time import DATE_NOTE_HEADING
+    for i, m in enumerate(messages):
+        content = m.get("content")
+        if (m.get("role") == "user" and isinstance(content, str)
+                and content.startswith(TURN_NOTE_HEADER) and DATE_NOTE_HEADING in content):
+            return i
+    return None
 
 
 # Tools force-INCLUDED in the prompt and in the API schema list when
