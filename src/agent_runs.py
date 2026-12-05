@@ -21,6 +21,8 @@ import logging
 import uuid
 from typing import AsyncGenerator, Dict, Optional
 
+from src.route_locality import DisclosureRequired, RouteRefused
+
 logger = logging.getLogger(__name__)
 
 
@@ -185,6 +187,16 @@ async def _drain(session_id: str, run: _Run, agen: AsyncGenerator[str, None],
                 await asyncio.shield(prev_task)
             except (asyncio.CancelledError, Exception):
                 pass
+    except RouteRefused as e:
+        # `B2418`. A model call the turn's labels (or its space) refused
+        # before anything was sent: the person reads why, not "failed".
+        run.status = "error"
+        payload = {"error": e.sentence, "text": e.sentence, "status": e.status,
+                   "refused": True, "fallback_eligible": False}
+        if isinstance(e, DisclosureRequired):
+            payload["notice"] = e.notice
+        _publish(run, f"event: error\ndata: {json.dumps(payload)}\n\n")
+        _publish(run, "data: [DONE]\n\n")
     except Exception as e:
         logger.error("[agent-run] %s failed: %s", session_id, e, exc_info=True)
         run.status = "error"

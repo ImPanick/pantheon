@@ -268,6 +268,45 @@ def catalogue_archive(tree, path: str, revision: str, host: tuple[str, str]) -> 
     return None, offered
 
 
+def _version(revision: str) -> tuple[int, ...]:
+    try:
+        return tuple(int(part) for part in revision.split('.'))
+    except ValueError:
+        return ()
+
+
+def stable_successor(tree, path: str, pinned: str, host: tuple[str, str],
+                     licence: str = SDK_LICENSE) -> dict | None:
+    """The newest stable revision of `path` in the pinned revision's major line
+    that has an archive for `host`, when Google has pruned the pinned one.
+
+    Google drops old emulator and platform-tools revisions from its catalogue
+    (37.2.13 went in December 2026, and every fresh install stopped). Only the
+    stable channel (`channel-0`, or no channel named) counts, and never a newer
+    major: those change what the emulator accepts. The archive is still checked
+    against the size and SHA-1 Google's own catalogue gives for it. A revision
+    under another licence than the pin's is passed over: the operator accepted
+    the pin's terms, and a fallback must never accept other terms for them."""
+    want = _version(pinned)
+    if not want:
+        return None
+    best: tuple[tuple[int, ...], dict] | None = None
+    for entry in tree.iter('remotePackage'):
+        if entry.get('path') != path:
+            continue
+        channel = entry.find('channelRef')
+        if channel is not None and channel.get('ref') != 'channel-0':
+            continue
+        found = revision_of(entry)
+        have = _version(found)
+        if not have or have[0] != want[0] or have <= want or (best and have <= best[0]):
+            continue
+        spec, _ = catalogue_archive(tree, path, found, host)
+        if spec is not None and spec['license'] == licence:
+            best = (have, spec)
+    return best[1] if best else None
+
+
 def licence_texts(*trees) -> dict[str, str]:
     out: dict[str, str] = {}
     for tree in trees:
@@ -411,26 +450,53 @@ def installed_revision(sdk: Path, name: str) -> tuple[str | None, bool]:
     return None, False
 
 
-def resolve_archive(layout: Layout, name: str, host: tuple[str, str], catalogue: Catalogue) -> dict:
+def target_revision(layout: Layout, name: str, host: tuple[str, str]) -> str:
+    """The revision of `name` this host should have: the repository's pin, or
+    the stable revision this host installed in its place when Google no longer
+    offered the pin (recorded with `pinned`, so a new pin moves it on)."""
+    pin = load_pins()[name]['revision']
+    if layout.pins.exists():
+        try:
+            recorded = json.loads(layout.pins.read_text()).get(name, {}).get(f'{host[0]}-{host[1]}') or {}
+        except (OSError, ValueError):
+            recorded = {}
+        if recorded.get('pinned') == pin and recorded.get('revision'):
+            return recorded['revision']
+    return pin
+
+
+def resolve_archive(layout: Layout, name: str, host: tuple[str, str], catalogue: Catalogue,
+                    revision: str | None = None) -> dict:
+    """The archive to install. `revision` asks for that exact one (netsimd's
+    Linux archive must come from the same release as the host's emulator);
+    otherwise the pin, or its stable successor when Google has pruned it."""
     pins = load_pins()[name]
     key = f'{host[0]}-{host[1]}'
-    pinned = dict(pins.get('archives', {}).get(key) or {})
+    wanted = revision or pins['revision']
+    pinned = dict(pins.get('archives', {}).get(key) or {}) if wanted == pins['revision'] else {}
     recorded = {}
     if layout.pins.exists():
         recorded = json.loads(layout.pins.read_text()).get(name, {}).get(key) or {}
     if pinned.get('url'):
-        spec = {**pinned, 'revision': pins['revision'], 'license': pins.get('license', SDK_LICENSE)}
-    elif recorded.get('revision') == pins['revision'] and recorded.get('url'):
+        spec = {**pinned, 'revision': wanted, 'license': pins.get('license', SDK_LICENSE)}
+    elif recorded.get('revision') == wanted and recorded.get('url'):
         spec = dict(recorded)
     else:
-        spec, offered = catalogue_archive(catalogue.main(), name, pins['revision'], host)
+        spec, offered = catalogue_archive(catalogue.main(), name, wanted, host)
+        if spec is None and revision is None:
+            spec = stable_successor(catalogue.main(), name, wanted, host, pins.get('license', SDK_LICENSE))
+            if spec is not None:
+                spec['pinned'] = wanted
+                say(f'Google no longer offers {name} {wanted} for {key}; installing {spec["revision"]}, the newest '
+                    f'stable {wanted.split(".")[0]}.x it offers, checked against the size and SHA-1 in its catalogue')
         if spec is None:
             raise BootstrapError(
-                f'Google\'s catalogue does not offer {name} {pins["revision"]} for {key} '
-                f'(it offers {", ".join(sorted(set(offered))) or "nothing"}). Pantheon pins that revision; '
+                f'Google\'s catalogue does not offer {name} {wanted} for {key} '
+                f'(it offers {", ".join(sorted(set(offered), key=_version)) or "nothing"}), and no stable '
+                f'{wanted.split(".")[0]}.x after it. Pantheon pins that revision; '
                 f'add its archive to workstation/native_android/sdk-pins.json to install it.')
     if pinned.get('sha256'):
-        if recorded.get('sha256') and recorded['sha256'] != pinned['sha256']:
+        if recorded.get('sha256') and recorded.get('url') == spec.get('url') and recorded['sha256'] != pinned['sha256']:
             raise BootstrapError(f'{name} recorded on this host does not match the SHA-256 pinned in the repository.')
         spec['sha256'] = pinned['sha256']
     elif recorded.get('sha256') and recorded.get('url') == spec.get('url'):
@@ -441,21 +507,25 @@ def resolve_archive(layout: Layout, name: str, host: tuple[str, str], catalogue:
 def record_pin(layout: Layout, name: str, host: tuple[str, str], spec: dict) -> None:
     records = json.loads(layout.pins.read_text()) if layout.pins.exists() else {}
     records.setdefault(name, {})[f'{host[0]}-{host[1]}'] = {k: spec[k] for k in
-                                                           ('revision', 'url', 'size', 'sha1', 'sha256', 'license') if k in spec}
+                                                           ('revision', 'pinned', 'url', 'size', 'sha1', 'sha256', 'license') if k in spec}
     write_private(layout.pins, json.dumps(records, indent=2, sort_keys=True) + '\n')
 
 
 def ensure_package(layout: Layout, name: str, host: tuple[str, str], catalogue: Catalogue) -> bool:
-    revision = load_pins()[name]['revision']
     have, managed = installed_revision(layout.sdk, name)
     folder = layout.sdk / PACKAGE_DIRS[name]
-    if have == revision:
+    if have == target_revision(layout, name, host):
         return False
+    revision = load_pins()[name]['revision']
     if folder.exists() and not managed:
         raise BootstrapError(
             f'{folder} holds an Android {name} Pantheon did not install (revision {have or "unknown"}); '
             f'Pantheon pins {revision}. Set {SDK_ENV} to an empty folder, or remove that one.')
     spec = resolve_archive(layout, name, host, catalogue)
+    revision = spec['revision']
+    if have == revision and managed:  # the pin's stable successor, already here
+        record_pin(layout, name, host, spec)
+        return False
     layout.sdk.mkdir(parents=True, exist_ok=True)
     say(f'installing {name} {revision} from Google ({spec["size"] >> 20} MiB)')
     with tempfile.TemporaryDirectory(prefix='.install-', dir=layout.sdk) as temporary:
@@ -486,8 +556,10 @@ NETSIM_MEMBERS = ('emulator/netsimd',)
 
 def ensure_netsimd(layout: Layout, host: tuple[str, str], catalogue: Catalogue) -> bool:
     """Linux x86-64 `netsimd` from the pinned emulator release, on every OS: the
-    radio helper runs it in a linux/amd64 container (`radio.py`)."""
-    revision = load_pins()['emulator']['revision']
+    radio helper runs it in a linux/amd64 container (`radio.py`). The release is
+    the one this host's emulator came from, which is the pin unless Google had
+    pruned it (`target_revision`)."""
+    revision = installed_revision(layout.sdk, 'emulator')[0] or target_revision(layout, 'emulator', host)
     marker = layout.radio / MARKER
     if layout.netsimd.is_file() and marker.exists() and json.loads(marker.read_text()).get('revision') == revision:
         return False
@@ -502,7 +574,7 @@ def ensure_netsimd(layout: Layout, host: tuple[str, str], catalogue: Catalogue) 
             shutil.copyfile(notice, layout.radio / notice.name)
         spec = {'revision': revision, 'source': str(source)}
     else:
-        spec = resolve_archive(layout, 'emulator', linux, catalogue)
+        spec = resolve_archive(layout, 'emulator', linux, catalogue, revision=revision)
         say(f'fetching Linux netsimd from the emulator {revision} archive ({spec["size"] >> 20} MiB, '
             'the radio helper runs it in a Linux container)')
         with tempfile.TemporaryDirectory(prefix='.netsim-', dir=layout.radio) as temporary:
@@ -928,7 +1000,8 @@ def up(args) -> int:
     ensure_consent(layout, abi, catalogue, accept=accept, interactive=interactive,
                    show=lambda text: print(text, file=sys.stderr))
     changed = False
-    needs_sdk = [n for n in ('emulator', 'platform-tools') if installed_revision(layout.sdk, n)[0] != load_pins()[n]['revision']]
+    needs_sdk = [n for n in ('emulator', 'platform-tools')
+                 if installed_revision(layout.sdk, n)[0] != target_revision(layout, n, host)]
     if needs_sdk or not layout.netsimd.exists():
         probe = layout.sdk if layout.sdk.exists() else layout.sdk.parent
         probe.mkdir(parents=True, exist_ok=True)

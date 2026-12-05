@@ -144,13 +144,24 @@ class MemoryVectorStore:
             except Exception as e:
                 logger.warning(f"memory remove {memory_id}: {e}")
 
-    def search(self, query: str, k: int = 8) -> List[Dict]:
+    def search(self, query: str, k: int = 8, only: Optional[List[str]] = None) -> List[Dict]:
         """Search for the most relevant memory IDs by semantic similarity.
         Returns list of {"memory_id": str, "score": float}.
 
         ChromaDB cosine distance = 1 - cosine_similarity.
         We convert back: similarity = 1.0 - distance.
+
+        `B2410`. ``only`` scopes the search to those memory ids: the
+        collection holds every person's memories, and a search across all of
+        them can fill its top ``k`` with someone else's. The scope is the
+        caller's list of the person's own memories, so it is always as current
+        as the store and needs no owner written into the index. An empty list
+        searches nothing.
         """
+        if only is not None:
+            only = [i for i in dict.fromkeys(only) if i]
+            if not only:
+                return []
         if not self._healthy or self.count() == 0:
             # P14-02 records this too. "Retrieval returned nothing because the
             # store is unavailable" and "returned nothing because there was no
@@ -165,10 +176,23 @@ class MemoryVectorStore:
             try:
                 if lane.count() == 0:
                     continue
+                scope = {}
+                n = min(k, lane.count())
+                if only is not None:
+                    # The ids this lane actually holds: a memory whose add
+                    # failed in one lane is not in it, and asking a lane for
+                    # more results than its scope holds is not an answer
+                    # every Chroma gives the same way.
+                    present = lane.collection.get(ids=only, include=[])["ids"]
+                    if not present:
+                        continue
+                    scope = {"ids": present}
+                    n = min(n, len(present))
                 results = lane.collection.query(
                     query_embeddings=lane.encode([query]),
-                    n_results=min(k, lane.count()),
+                    n_results=n,
                     include=["distances"],
+                    **scope,
                 )
                 for idx, mid in enumerate(results["ids"][0]):
                     distance = results["distances"][0][idx]

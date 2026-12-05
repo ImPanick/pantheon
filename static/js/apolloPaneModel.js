@@ -411,3 +411,13 @@ export function proofLine(p) {
     ? ` ${Math.round(Number(r.pass_rate) * n)} of ${n} runs passed.` : '';
   return `Proven on ${p.model || r.model || 'your model'}${fit ? `: ${fit}` : ''}.${passed}`;
 }
+
+/** `B2429`. A goal's labels the way the sidebar's badges read a chat's
+ *  (`chatLabels.labelBadges`): strongest first, or null for an unlabeled goal. */
+export function goalLabels(task) {
+  const labels = (task && Array.isArray(task.labels) ? task.labels : []).filter((l) => l && (l.key || l.name));
+  if (!labels.length) return null;
+  const names = labels.map((l) => l.name || l.key).join(' · ');
+  return { labels, color_token: labels[0].color_token || null,
+           summary: `this goal and its chat are kept under ${names}` };
+}

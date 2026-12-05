@@ -656,6 +656,30 @@
             </div>
             <p class="memory-desc" id="auto-approve-memories-hint" style="margin:6px 0 0;"></p>
           </div>
+          <!-- `B2406` / `B2409`. Chat tags: whether the model tags a chat as it
+               goes (it never touches a tag you put on), and how a chat's tags
+               steer the memories it recalls. -->
+          <div class="admin-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px">
+              <h2 style="margin:0;display:inline-flex;align-items:center;gap:6px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--accent, var(--red))" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>Model tags chats</h2>
+              <label class="admin-switch" style="flex-shrink:0"><input type="checkbox" id="auto-tags-toggle" aria-label="Model tags chats" checked /><span class="admin-slider"></span></label>
+            </div>
+            <p class="memory-desc" style="margin:6px 0 0;">Every few turns the model adds, renames or drops its own tags on a chat. Tags you put on are pinned and it leaves them alone.</p>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;margin-top:8px">
+              <label for="tag-recall-mode-select" style="margin:0">Recall by tag</label>
+              <select id="tag-recall-mode-select" class="memory-sort-select" aria-label="Recall by tag">
+                <option value="boost">Prefer memories from chats sharing a tag</option>
+                <option value="strict">Only memories from chats sharing a tag</option>
+              </select>
+            </div>
+            <!-- `B2422`. The same pass may add a sensitivity label to a chat
+                 that turns out to hold what one protects. It can only add. -->
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;margin-top:8px">
+              <label for="auto-label-raise-toggle" style="margin:0">Model adds sensitivity labels</label>
+              <label class="admin-switch" style="flex-shrink:0"><input type="checkbox" id="auto-label-raise-toggle" aria-label="Model adds sensitivity labels" checked /><span class="admin-slider"></span></label>
+            </div>
+            <p class="memory-desc" style="margin:6px 0 0;">When a chat turns to health, legal or money matters the model can label it, which only adds protection. Only you can take a label off.</p>
+          </div>
         </div>
       </div>
     </div>
@@ -1300,6 +1324,12 @@
         <svg class="sidebar-action-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="position:relative;left:-2px;"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
         <span class="grow" style="position:relative;left:-3px;">New Chat</span>
       </button>
+      <!-- `B2415`: a chat that carries sensitivity labels from its first
+           message. Opens the picker (`chatLabels.js` `openLabelPicker`). -->
+      <button type="button" class="list-item" id="sidebar-new-labeled-chat-btn" title="New labeled chat: sealed, and kept apart from memory and search">
+        <svg class="sidebar-action-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <span class="grow">New labeled chat</span>
+      </button>
       <button type="button" class="list-item" id="sidebar-search-btn" title="Search chats and commands (Ctrl+K)">
         <svg class="sidebar-action-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
         <span class="grow" style="position:relative;left:-1px;">Search</span>
@@ -1331,6 +1361,7 @@
               <div class="dropdown-item sort-option sort-dropdown-item" data-sort="active">Last Active</div>
               <div class="dropdown-item sort-option sort-dropdown-item" data-sort="newest">Newest First</div>
               <div class="dropdown-item sort-option sort-dropdown-item" data-sort="group">By Folder</div>
+              <div class="dropdown-item sort-option sort-dropdown-item" data-sort="tag">By Tag</div>
               <div class="dropdown-item sort-dropdown-item sort-dropdown-sep" id="auto-sort-sessions-row" style="display:flex;align-items:center;padding:0;">
                 <span id="auto-sort-sessions-btn" style="flex:1;padding:5px 10px 5px 4px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
                   <span class="auto-sort-icon"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-1px;"><path d="M12 0L14.59 8.41L23 12L14.59 15.59L12 24L9.41 15.59L1 12L9.41 8.41Z"/></svg></span>
@@ -1618,6 +1649,10 @@
       }).catch(function(){});
     })();
     </script>
+    <!-- `B2415`: a labeled chat's banner. Stuck above the transcript, never
+         dismissable; it names every label and what they allow together, and
+         opens the label menu. Drawn by `sessions.js` `paintLabelChrome`. -->
+    <div id="chat-label-banner" class="chat-label-banner" role="note" hidden></div>
     <div id="chat-history" class="chat-history" role="log" aria-live="polite"></div>
 
     <!-- Docked plan window (P6-11). Docked between the transcript and the
@@ -1713,6 +1748,12 @@
         </div>
       </div>
     </section>
+
+    <!-- `B2419`. A labeled chat's first send to a cloud provider: the notice
+         naming it, whether a BAA is on file, and "Send to <provider>" /
+         "Switch to a local model". The message waits in the box below until
+         it is answered. Drawn by static/js/chatLabels.js (`renderCloudNotice`). -->
+    <section id="cloud-notice" class="cloud-notice" role="region" aria-label="Before this chat uses a cloud model" hidden></section>
 
     <!-- Attachments strip -->
     <div id="attach-strip" class="attach-strip"></div>
@@ -4696,6 +4737,36 @@
                   </select>
                 </div>
                 <div id="auth-audit-body" class="usage-body" role="status" aria-live="polite"></div>
+              </details>
+
+              <!-- Sensitivity labels (`B2415`). The catalog with the same
+                   controls on every label, where each label's key lives and
+                   whether it is there, key rotation, and the label audit with
+                   its chain check and CSV. Drawn by `labelsAdmin.js` on open. -->
+              <details id="labels-admin-panel" class="usage-panel admin-only">
+                <summary class="usage-summary-toggle">Sensitivity labels</summary>
+                <div id="labels-admin-body" class="labels-admin-body" role="status" aria-live="polite"></div>
+                <h4 class="usage-subhead">Label audit</h4>
+                <div class="usage-controls">
+                  <label for="labels-audit-action">Action</label>
+                  <select id="labels-audit-action">
+                    <option value="" selected>All</option>
+                    <option value="create">Chat made</option>
+                    <option value="open">Opened</option>
+                    <option value="delete">Deleted</option>
+                    <option value="admin_wipe">Admin wipe</option>
+                    <option value="catalog_change">Catalog change</option>
+                    <option value="key_rotate">Key rotation</option>
+                    <option value="audit_export">Audit export</option>
+                  </select>
+                  <label for="labels-audit-label">Label</label>
+                  <input id="labels-audit-label" type="text" placeholder="health" autocomplete="off" spellcheck="false">
+                  <label for="labels-audit-owner">Account</label>
+                  <input id="labels-audit-owner" type="text" placeholder="whose chat" autocomplete="off" spellcheck="false">
+                  <button type="button" id="labels-audit-refresh" class="btn-secondary">Show</button>
+                  <button type="button" id="labels-audit-csv" class="btn-secondary">Download CSV</button>
+                </div>
+                <div id="labels-audit-body" class="usage-body" role="status" aria-live="polite"></div>
               </details>
 
               <!-- Report a bug (P16-14). Collapsed until asked for: it is for

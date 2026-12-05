@@ -84,6 +84,10 @@ class EmbeddingClient:
         """Encode texts via the API. Returns (N, dim) float32 array."""
         if not texts:
             return np.array([], dtype="float32")
+        # `B2401`. Text embedded to a cloud endpoint has left the house: a
+        # turn held to local models refuses it here, before anything is sent.
+        from src import route_locality
+        route_locality.check_route(self.url)
 
         all_vecs = []
         for i in range(0, len(texts), self._batch_size):
