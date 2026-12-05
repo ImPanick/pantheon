@@ -53002,6 +53002,6 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   border-color: color-mix(in oklab, var(--red) 55%, var(--border));
 }
 .rc-entry-forget:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid currentColor;
   outline-offset: 1px;
 }

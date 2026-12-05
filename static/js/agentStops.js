@@ -405,7 +405,7 @@ export function agentNoteNode(doc, event, opts = {}) {
         import('./settings.js?v=20261009census').then((mod) => {
           const open = (mod && mod.open) || (mod && mod.default && mod.default.open);
           if (!open) return;
-          open('tools');
+          open('reasoning-cache');
           requestAnimationFrame(() => {
             const list = d.getElementById('set-rcEntries');
             if (list) list.scrollIntoView({ block: 'center' });
