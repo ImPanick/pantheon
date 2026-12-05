@@ -1299,8 +1299,7 @@ async def _note_focus(st: "_Station", owner: Optional[str], agent: Optional[str]
     from src import code_focus
     try:
         home = await st.home()
-        there, mounted = projects_folder(daemon, st.account)
-        roots = ([there] if there and mounted else []) + [posixpath.join(home, "projects")]
+        roots = project_roots(daemon, st.account, home)
         paths = list(st.written)
         if isinstance(result, dict) and result.get("cwd"):
             paths.append(str(result["cwd"]))
@@ -1476,6 +1475,15 @@ def is_system_folder(name: str, *, in_home: bool = False) -> bool:
     if not low or low.startswith((".", "$", "~$")):
         return True
     return low in SYSTEM_FOLDERS or (in_home and low in HOME_MEDIA_FOLDERS)
+
+
+def project_roots(daemon: Optional[Dict], account: str, home: str) -> List[str]:
+    """`code-ide` P20 (`B2434`). The folders that hold the person's projects
+    in their workstation: the mounted projects folder, when there is one, and
+    `~/projects`. The Code page's list, the agent's `code` tool and the
+    project an agent is followed to all read them from here."""
+    there, mounted = projects_folder(daemon, account)
+    return ([there] if there and mounted else []) + [posixpath.join(home, "projects")]
 
 
 def projects_folder(daemon: Optional[Dict], account: str) -> Tuple[Optional[str], bool]:

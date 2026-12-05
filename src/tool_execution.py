@@ -1883,6 +1883,14 @@ async def _execute_tool_block_impl(
         from src.agent_tools.lsp_tools import command_line as _lsp_line, run_lsp
         desc = f"lsp: {_lsp_line(content)}"
         result = await run_lsp(content, owner=owner, station_workspace=station_workspace)
+    elif tool == "code":
+        # `code-ide` P20 (`B2434`). By name, with the owner, the turn's
+        # workspace and the agent: whose projects, and who the Code page
+        # follows, is the whole question.
+        from src.agent_tools.code_tools import command_line as _code_line, run_code
+        desc = f"code: {_code_line(content)}"
+        result = await run_code(content, owner=owner, station_workspace=station_workspace,
+                                session_id=session_id, agent=getattr(tool_policy, "agent_id", None))
     elif tool == "debug":
         # `code-ide` P7 (`B2327`). By name, with the owner and the turn's
         # workspace: whose program, in which project, is the whole question.

@@ -40,6 +40,7 @@ AREAS: Tuple[Tuple[str, Dict[str, str]], ...] = (
         "ls": "", "glob": "find files by name", "grep": "search inside files",
         "bash": "shell", "python": "", "git": "", "host_shell": "command on the host",
         "lsp": "definitions, references, types, errors",
+        "code": "the Code page: projects, review, problems, tests",
         "debug": "breakpoints, stepping, variables",
         "subtask": "child sessions: general, explore, agents",
         "shell_with_login": "command with a vault login", "get_workspace": "project folder",

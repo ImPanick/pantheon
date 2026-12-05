@@ -1292,6 +1292,9 @@ app.include_router(setup_workspace_routes())
 # workstation, its files, find in files and what changed in it.
 from routes.code_routes import setup_code_routes
 app.include_router(setup_code_routes())
+# `code-ide` P20 (`B2434`): the Code page as an MCP server for any model.
+from routes.mcp_code_routes import setup_mcp_code_routes
+app.include_router(setup_mcp_code_routes())
 
 # The workstation (`P20-02`): status for anyone signed in, Check now for an
 # admin, and Reset my workstation for whoever may use it.
