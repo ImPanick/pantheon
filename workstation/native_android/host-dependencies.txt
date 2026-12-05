@@ -1,5 +1,5 @@
 psutil==7.2.2
-cryptography==50.0.2
+cryptography==51.0.1
 Pillow==13.0.0
 lz4==4.4.5
 av==19.0.2; python_version >= "3.12"
