@@ -118,6 +118,34 @@ export function stepWords(tool, detail) {
 
 /** The open run, for *On it now*: where it is, the model's last words, and
  *  the last few steps it took, newest last. Empty for a task with no run. */
+/** What a goal's model is doing right now, from the run's own events
+ *  (`apollo.watch`): reading its prompt and how big it is, writing and how
+ *  much, or a tool. Nothing asks a model how it is getting on. Empty for a run
+ *  with no phase. The owner's test on Cybertooth (2026-12-04): the board said
+ *  "Thinking…" through two and a half minutes of prompt processing and
+ *  through a model that had stopped at 170 tokens. */
+export function phaseWords(phase) {
+  const p = phase || {};
+  const ago = (s) => {
+    const v = Math.max(0, Math.round(Number(s) || 0));
+    return v < 90 ? `${v} s` : `${Math.round(v / 60)} min`;
+  };
+  if (p.kind === 'reading') {
+    const size = Number(p.prompt_tokens) ? ` (about ${tokens(p.prompt_tokens)} tokens)` : '';
+    return `Reading the prompt${size}, ${ago(p.seconds)} so far`;
+  }
+  if (p.kind === 'writing') {
+    const n = Number(p.tokens) || 0;
+    const quiet = Number(p.quiet_seconds) || 0;
+    return `${p.thinking ? 'Thinking' : 'Writing'}: ${tokens(n)} token${n === 1 ? '' : 's'}`
+      + (quiet >= 30 ? `, nothing new for ${ago(quiet)}` : '');
+  }
+  if (p.kind === 'tool') return `Running ${p.tool || 'a tool'}, ${ago(p.seconds)} so far`;
+  if (p.kind === 'between') return 'Getting the next step ready';
+  if (p.kind === 'starting') return 'Getting ready';
+  return '';
+}
+
 export function liveNow(live, { steps = 5 } = {}) {
   const r = live || {};
   const words = { going: 'Working', queued: 'In line', asking: 'Waiting for your OK', deferred: 'Waiting for room' }[r.status] || '';
@@ -131,6 +159,7 @@ export function liveNow(live, { steps = 5 } = {}) {
     status: r.status || 'none', words,
     note: (r.status === 'asking' || r.status === 'deferred') ? String(r.words || '') : '',
     thinking: !!r.thinking && !said,
+    phase: r.status === 'going' ? phaseWords(r.phase) : '',
     saying: said.length > 240 ? `…${said.slice(-240)}` : said,
     model: r.model || '',
     steps: rows,
@@ -203,6 +232,9 @@ export function planSteps(team) {
       id: m.id, title: m.title || '', depth: Number(m.depth) || 0,
       owner: m.lead_name || m.lead || 'Apollo', role: teamRole(m), dot: dotOf(m.state),
       plan: ticks.words,
+      // What its model is doing right now, from its run (`GET …/team`): only
+      // a member that is working has one.
+      now: m.state === 'working' ? phaseWords(m.now) : '',
     };
   });
 }
@@ -266,6 +298,23 @@ export function chatRows(sessions, currentId, { limit = 6, incognito = () => fal
     rows: rows.slice(0, limit).map((s) => ({ id: s.id, name: String(s.name || '').trim() || 'Untitled chat', pinned: !!s.is_important })),
     more: Math.max(0, rows.length - limit),
   };
+}
+
+/** The model a goal is started on: the model the picker shows for the chat
+ *  open here, else the one last picked in the picker while this chat was open,
+ *  else a new chat's pending pick. `null` when there is none, and the goal
+ *  runs on Apollo's own model. The owner's test on Cybertooth (2026-12-04): he
+ *  picked Gemma 4 E4B and started the goal again, and it ran on the model
+ *  Apollo's chat was on, because the goal was never told what he picked. */
+export function goalPick({ sessions = [], currentId = null, pending = null, last = null } = {}) {
+  const route = (model, url) => (model ? { model: String(model), endpoint_url: String(url || '') || null } : null);
+  const open = (Array.isArray(sessions) ? sessions : []).find((x) => x && x.id === currentId);
+  if (open && open.model) return route(open.model, open.endpoint_url);
+  if (last && last.model && (!last.session_id || last.session_id === currentId)) {
+    return route(last.model, last.endpoint_url);
+  }
+  if (pending && pending.modelId) return route(pending.modelId, pending.url);
+  return null;
 }
 
 // ── the split between the deck and the conversation ─────────────────────────

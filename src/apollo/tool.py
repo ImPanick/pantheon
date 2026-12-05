@@ -10,6 +10,8 @@ Structured actions are tool calls with a schema, never parsed out of prose
   start_task    — run a task's lead now
   update_task   — move a task on: state, next step, outcome
   ask           — mark a task Needs you with its one question
+  tell          — pass the person's words to a task's lead: at its next step
+                  while it works, as their answer while it waits on them
   note          — a notebook line (open_loop, talked_through, working)
   settle_note   — close a notebook line (settled or dropped)
   remember      — a line in Brain, stated or inferred (inferred needs evidence)
@@ -41,8 +43,8 @@ from src.apollo.errors import ApolloRefused
 
 logger = logging.getLogger(__name__)
 
-ACTIONS = ("status", "create_task", "start_task", "update_task", "ask", "note", "settle_note",
-           "remember", "confirm", "forget", "knows", "nudge_voice")
+ACTIONS = ("status", "create_task", "start_task", "update_task", "ask", "tell", "note",
+           "settle_note", "remember", "confirm", "forget", "knows", "nudge_voice")
 READ_ACTIONS = frozenset({"status", "knows"})
 WRITE_ACTIONS = frozenset(ACTIONS) - READ_ACTIONS
 DESTRUCTIVE_ACTIONS = frozenset({"forget"})
@@ -76,7 +78,7 @@ def _do(db, owner: str, args: Dict[str, Any], space_id: Optional[str] = None) ->
     sc = S.scope(db, owner, space_id, "memory")
     own = [i for i in sc.reads if sc.via(i) is None]
     from src.apollo import label_scope as LS
-    if action in ("start_task", "update_task", "ask"):
+    if action in ("start_task", "update_task", "ask", "tell"):
         t0 = tasks.get(db, owner, args.get("id"))
         if (t0.space_id or None) not in own:
             raise ApolloRefused("That task lives in a space this chat can't change.", 403)
@@ -163,12 +165,60 @@ def _do(db, owner: str, args: Dict[str, Any], space_id: Optional[str] = None) ->
         change = voice.nudge(db, owner, args.get("toward"), args.get("reason"))
         return _out(f"{voice.describe(change)} Tell them in one line; they can undo it in one tap "
                     "in the pane.", change=change), None
+    if action == "tell":
+        return _tell(db, owner, args)
     if action == "forget":
         knows.forget(owner, args.get("id"), where=sc)
         return _out("Forgotten."), None
     lines = knows.what_apollo_knows(owner, sc)
     shown = "\n".join(f"- ({line['basis']}) {line['text']}" for line in lines[:40]) or "Nothing yet."
     return _out(shown, lines=lines), None
+
+
+#: How the person's words reach a lead through Apollo: the lead reads them as
+#: the person's, and knows Apollo carried them.
+PASSED_ON = "Passed on through Apollo from the person you work for: "
+
+
+def _tell(db, owner: str, args: Dict[str, Any]) -> Tuple[Dict[str, Any], Any]:
+    """The person's words to a task's lead, from Apollo's chat. A lead that is
+    working takes them at its next step, as the lead's own task chat sends
+    them; one waiting on the person takes them as the answer and runs again;
+    to one that isn't running nothing is sent, and Apollo is told so."""
+    from src import agent_runs
+    from src.agent_loop import submit_steer
+    from src.apollo import runs
+    from src.apollo.chat import lead_name
+    t = tasks.get(db, owner, args.get("id"))
+    text = " ".join(str(args.get("text") or "").split())
+    if not text:
+        raise ApolloRefused("tell needs the person's words in text.")
+    lead = lead_name(owner, t.lead_agent)
+    if t.state == "needs_you":
+        t = tasks.answer(db, owner, t.id, text)
+        moved = getattr(t, "_fleet_moved", None)
+        start = list(runs.prepare_all(db, owner, moved["start"], None)) if moved is not None else []
+        if t.lead_agent and (moved is None or moved["run_this"]):
+            run, why = runs.prepare(db, owner, t)
+            if run is None:
+                return _out(f"Answered “{t.title}” for you; {lead} didn't start: {why}",
+                            task=tasks.to_dict(t)), {"stop": [], "start": start}
+            start.append(run)
+        return (_out(f"Answered “{t.title}” for you, and {lead} is running again.", task=tasks.to_dict(t)),
+                {"stop": [], "start": start})
+    from src.apollo.chat import task_chat
+    sid = task_chat(db, owner, t.id)["session_id"] if (t.session_id or t.hire_id) else None
+    if not sid or not agent_runs.is_steerable(sid):
+        raise ApolloRefused(f"{lead} on “{t.title}” isn't running, so nothing reached it. "
+                            "Start it with start_task, or tell the person.")
+    verdict = submit_steer(sid, PASSED_ON + text)
+    if verdict.get("reason") == "too_long":
+        raise ApolloRefused(f"That's longer than a lead takes at once ({verdict.get('limit')} "
+                            "characters); nothing was sent.")
+    if not verdict.get("accepted"):
+        raise ApolloRefused(f"{lead} on “{t.title}” already has {verdict.get('pending')} messages "
+                            "waiting for its next step; nothing more was sent.")
+    return _out(f"{lead} on “{t.title}” takes that at its next step.", task=tasks.to_dict(t)), None
 
 
 def _status_line(t: Dict[str, Any]) -> str:
