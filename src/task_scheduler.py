@@ -6171,6 +6171,11 @@ class TaskScheduler:
         # which model actually produced the output). `P8-27`: against this run,
         # not against the scheduler.
         self.set_run_model(run_id, model)
+        # An agent's run on an Apollo goal is on the goal's model or none
+        # (`_goal_pin`). The owner's test on Cybertooth, 2026-12-04: the picked
+        # model failed to load and the Background Tasks model did the goal.
+        if agent_plan is not None and run_id is not None and self._leads_apollo_goal(task.id):
+            self._state_for(run_id)["goal_model"] = True
         # `B1448`. A hired agent's declared needs against the route it actually
         # got: a line in the run, not a refusal — the fit badge is the
         # measurement, this is the warning.
@@ -6338,13 +6343,14 @@ class TaskScheduler:
                 messages.append(_trigger_msg)
             messages.extend(_context_msgs)
             messages.append({"role": "user", "content": task.prompt})
-            result = await task_llm_call_async(
-                messages,
-                fallback_url=endpoint_url,
-                fallback_model=model,
-                owner=task.owner,
-                timeout=120,
-            )
+            with self._goal_pin(run_id, endpoint_url, model, task.owner):
+                result = await task_llm_call_async(
+                    messages,
+                    fallback_url=endpoint_url,
+                    fallback_model=model,
+                    owner=task.owner,
+                    timeout=120,
+                )
 
         # Strip the model's chain-of-thought before saving/delivering. Task
         # output is LLM-only, so prose=True (which also removes untagged
@@ -6599,6 +6605,25 @@ class TaskScheduler:
     #: to the scheduler's own retry. A goal that is owed its next run is given
     #: as many (`_settle_apollo`), then asks the person.
     APOLLO_SETTLE_TRIES = 30
+
+    def _goal_pin(self, run_id, endpoint_url, model, owner, headers=None):
+        """Inside it, a run of an Apollo goal has its model as the only
+        background-task candidate (`task_endpoint.task_model_pinned`): no
+        fallback, no grace call and no simple call on another model. Any
+        other run: the chain as it was.
+
+        The owner's test on Cybertooth (2026-12-04): GLM was the goal's model
+        and failed to load, and the run moved to qwen3.8-27b (the Background
+        Tasks model) without a word, while the model he had picked sat idle.
+        A goal's run that can't reach its model stops and says so instead.
+        """
+        slot = (self._runs().get(run_id) or {}) if run_id else {}
+        if not (slot.get("goal_model") and endpoint_url and model):
+            return contextlib.nullcontext()
+        from src.task_endpoint import task_model_pinned
+        if headers is None:
+            headers = _registered_endpoint_headers(endpoint_url, owner or None)
+        return task_model_pinned(endpoint_url, model, headers)
 
     def _leads_apollo_goal(self, task_id: str) -> bool:
         """Whether this scheduled task is the run of an Apollo task's lead.
@@ -7022,12 +7047,13 @@ class TaskScheduler:
             elif _waits == "chat":
                 await wait_for_chat_quiet(f"agent task {task.name}")
             from src.task_endpoint import resolve_task_candidates
-            _task_fallbacks = resolve_task_candidates(
-                fallback_url=endpoint_url,
-                fallback_model=model,
-                fallback_headers=headers,
-                owner=task.owner or None,
-            )[1:]
+            with self._goal_pin(run_id, endpoint_url, model, task.owner, headers):
+                _task_fallbacks = resolve_task_candidates(
+                    fallback_url=endpoint_url,
+                    fallback_model=model,
+                    fallback_headers=headers,
+                    owner=task.owner or None,
+                )[1:]
         except Exception:
             _task_fallbacks = []
         # `B2241`. The reasoning cache consults the run and, when it finished
@@ -7280,17 +7306,18 @@ class TaskScheduler:
                 else:
                     grace_context += "No tool results were captured."
                 grace_context += "\n\nSummarize what you accomplished and what's still pending. Be concise."
-                full_text = await task_llm_call_async(
-                    messages=[
-                        {"role": "system", "content": system_content},
-                        {"role": "user", "content": grace_context},
-                    ],
-                    fallback_url=endpoint_url,
-                    fallback_model=model,
-                    fallback_headers=headers,
-                    owner=task.owner or None,
-                    timeout=30,
-                )
+                with self._goal_pin(run_id, endpoint_url, model, task.owner, headers):
+                    full_text = await task_llm_call_async(
+                        messages=[
+                            {"role": "system", "content": system_content},
+                            {"role": "user", "content": grace_context},
+                        ],
+                        fallback_url=endpoint_url,
+                        fallback_model=model,
+                        fallback_headers=headers,
+                        owner=task.owner or None,
+                        timeout=30,
+                    )
                 full_text = (full_text or "").strip()
             except Exception as e:
                 logger.warning(f"Grace summarization failed: {e}")

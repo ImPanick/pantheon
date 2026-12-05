@@ -235,9 +235,11 @@ function _newGoalForm() {
     go.disabled = true;
     go.textContent = 'Starting…';
     try {
+      const pick = await _goalPick();
       const t = await _api('/api/apollo/tasks', {
         method: 'POST',
-        body: { title: words, brief: brief.value.trim() || null, space_id: Sp.currentSpace(), start: true },
+        body: { title: words, brief: brief.value.trim() || null, space_id: Sp.currentSpace(), start: true,
+          ...(pick || {}) },
       });
       title.value = '';
       brief.value = '';
@@ -550,9 +552,23 @@ function _drawHome(tasks, approvals) {
   board.appendChild(strip);
 }
 
+/** The model picked here, for a goal started or run again (`D.goalPick`). */
+async function _goalPick() {
+  let S = null;
+  try { S = await import('./sessions.js'); } catch (_) { S = null; }
+  let last = null;
+  try { last = window.__pantheonLastPickedRoute || null; } catch (_) { last = null; }
+  try {
+    return D.goalPick({ sessions: S?.getSessions?.() || [], currentId: S?.getCurrentSessionId?.() ?? null,
+      pending: S?.getPendingChat?.() || null, last });
+  } catch (_) { return null; }
+}
+
 async function _start(task) {
   try {
-    const out = await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/start`, { method: 'POST' });
+    const pick = await _goalPick();
+    const out = await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/start`,
+      pick ? { method: 'POST', body: pick } : { method: 'POST' });
     _say(out && out.started ? 'The lead is on it.' : (out && out.why) || 'It could not start.');
   } catch (err) { _say(err.message); }
   await refresh();

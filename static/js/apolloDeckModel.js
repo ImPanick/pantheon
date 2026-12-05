@@ -268,6 +268,23 @@ export function chatRows(sessions, currentId, { limit = 6, incognito = () => fal
   };
 }
 
+/** The model a goal is started on: the model the picker shows for the chat
+ *  open here, else the one last picked in the picker while this chat was open,
+ *  else a new chat's pending pick. `null` when there is none, and the goal
+ *  runs on Apollo's own model. The owner's test on Cybertooth (2026-12-04): he
+ *  picked Gemma 4 E4B and started the goal again, and it ran on the model
+ *  Apollo's chat was on, because the goal was never told what he picked. */
+export function goalPick({ sessions = [], currentId = null, pending = null, last = null } = {}) {
+  const route = (model, url) => (model ? { model: String(model), endpoint_url: String(url || '') || null } : null);
+  const open = (Array.isArray(sessions) ? sessions : []).find((x) => x && x.id === currentId);
+  if (open && open.model) return route(open.model, open.endpoint_url);
+  if (last && last.model && (!last.session_id || last.session_id === currentId)) {
+    return route(last.model, last.endpoint_url);
+  }
+  if (pending && pending.modelId) return route(pending.modelId, pending.url);
+  return null;
+}
+
 // ── the split between the deck and the conversation ─────────────────────────
 //
 // The deck is as tall as what it holds, up to a share of Apollo's column; the
