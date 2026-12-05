@@ -109,7 +109,10 @@ _ALIAS = re.compile(r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*document\.doc
 
 
 def _call_sites(js):
-    names = ["document\\.documentElement"]
+    # `doc.documentElement`: a module that takes its document as `doc`
+    # (defaulting to `document`, so a test can hand it another), as the Code
+    # page does (`static/js/codePage.js`).
+    names = ["document\\.documentElement", "doc\\.documentElement"]
     names += [re.escape(a) for a in _ALIAS.findall(js)]
     pattern = re.compile(
         r"(?<![\w$.])(?:" + "|".join(names) + r")\.classList\.(add|toggle)\s*\("

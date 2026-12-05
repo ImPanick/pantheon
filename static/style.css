@@ -52415,7 +52415,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-presence-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); max-width: 320px; }
 .cde-presence-chip.is-active { color: var(--ctl-text); }
 .cde-presence-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ctl-text-3); flex: none; }
-.cde-presence-chip.is-active .cde-presence-dot { background: var(--accent, var(--red)); }
+.cde-presence-chip.is-active .cde-presence-dot { background: currentColor; }
 .cde-presence-name { font-weight: 600; white-space: nowrap; }
 .cde-presence-doing { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ctl-text-3); }
 .cde-presence-goal { flex: none; font-size: 11px; }
@@ -52645,7 +52645,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-tab.is-dirty .cde-tab-x:hover svg { display: block; }
 .cde-tab.is-dirty .cde-tab-x:hover::before { display: none; }
 /* `code-ide` P11 (`B2331`): an agent is writing this file now. */
-.cde-tab.is-agent { box-shadow: inset 0 -2px 0 var(--accent, var(--red)); }
+.cde-tab.is-agent { box-shadow: inset 0 -2px 0 currentColor; }
 .cde-tab-agent { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
 /* `code-ide` P13 (`B2333`): the others in a live file. Eight hues, each
    readable on the editor in both themes; a selection is the hue, faint. */
@@ -52939,19 +52939,19 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 #code-page > .modal.cde-paged {
   position: relative !important; inset: auto !important; display: flex !important; flex: 1 1 auto; min-height: 0; min-width: 0;
   width: 100% !important; height: 100% !important; background: transparent !important; z-index: auto !important; padding: 0 !important;
-  align-items: stretch !important; justify-content: stretch !important; transform: none !important; opacity: 1 !important; animation: none !important;
+  align-items: stretch !important; justify-content: stretch !important; transform: none !important; opacity: 1 !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important; pointer-events: auto !important;
 }
 #code-page > .modal.cde-paged > .modal-content {
   position: relative !important; inset: auto !important; left: auto !important; top: auto !important; width: 100% !important; height: 100% !important;
   max-width: none !important; max-height: none !important; min-width: 0 !important; min-height: 0 !important; margin: 0 !important; transform: none !important;
-  border: 0 !important; border-radius: 0 !important; box-shadow: none !important; resize: none !important; animation: none !important;
+  border: 0 !important; border-radius: 0 !important; box-shadow: none !important; resize: none !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
 }
 #code-page > .modal.cde-paged .modal-header { cursor: default; }
 #code-page > .modal.cde-paged :is(.window-resize-handle, [class*="resize-handle"], .modal-minimize-btn, .minimize-btn) { display: none !important; }
 .cde-page-toggle[aria-pressed="true"] { color: var(--ctl-accent); }
 /* The tree's dotfiles and ignored files, shown only on request, drawn quieter. */
-.cde-row.is-hidden .cde-row-name, .cde-row.is-hidden svg { color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted)); font-style: italic; }
+.cde-row.is-hidden .cde-row-name, .cde-row.is-hidden svg { color: var(--ctl-text-3); font-style: italic; }
 .cde-tree-all[aria-pressed="true"] { color: var(--ctl-accent); }
 .cde-review-view { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; overflow: hidden; }
 .cde-review-bar { display: flex; align-items: center; gap: 6px; }
