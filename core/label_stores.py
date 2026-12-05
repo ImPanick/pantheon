@@ -172,7 +172,8 @@ def _new_engine(location: str, label_set: str) -> Engine:
     schema = schema_for(label_set)
     eng = create_engine(location, connect_args={"options": f"-csearch_path={schema}"})
     with eng.begin() as conn:
-        conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
+        quoted_schema = conn.dialect.identifier_preparer.quote(schema)
+        conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {quoted_schema}"))
     return eng
 
 
