@@ -1140,7 +1140,8 @@ def live(db, task, scheduler=None, *, whole: bool = False) -> Dict[str, Any]:
         except (TypeError, ValueError):
             steps = []
         out["model"] = getattr(row, "model", None)
-    out.update({k: seen[k] for k in ("saying", "thinking", "streamed_tokens", "model") if seen.get(k)})
+    out.update({k: seen[k] for k in ("saying", "thinking", "streamed_tokens", "model", "phase")
+                if seen.get(k)})
     shown = list(steps or []) if whole else (steps or [])[-STEPS_SHOWN:]
     out["steps"] = [_step_words(s, whole=whole) for s in shown if isinstance(s, dict)]
     return out

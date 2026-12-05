@@ -118,6 +118,34 @@ export function stepWords(tool, detail) {
 
 /** The open run, for *On it now*: where it is, the model's last words, and
  *  the last few steps it took, newest last. Empty for a task with no run. */
+/** What a goal's model is doing right now, from the run's own events
+ *  (`apollo.watch`): reading its prompt and how big it is, writing and how
+ *  much, or a tool. Nothing asks a model how it is getting on. Empty for a run
+ *  with no phase. The owner's test on Cybertooth (2026-12-04): the board said
+ *  "Thinking…" through two and a half minutes of prompt processing and
+ *  through a model that had stopped at 170 tokens. */
+export function phaseWords(phase) {
+  const p = phase || {};
+  const ago = (s) => {
+    const v = Math.max(0, Math.round(Number(s) || 0));
+    return v < 90 ? `${v} s` : `${Math.round(v / 60)} min`;
+  };
+  if (p.kind === 'reading') {
+    const size = Number(p.prompt_tokens) ? ` (about ${tokens(p.prompt_tokens)} tokens)` : '';
+    return `Reading the prompt${size}, ${ago(p.seconds)} so far`;
+  }
+  if (p.kind === 'writing') {
+    const n = Number(p.tokens) || 0;
+    const quiet = Number(p.quiet_seconds) || 0;
+    return `${p.thinking ? 'Thinking' : 'Writing'}: ${tokens(n)} token${n === 1 ? '' : 's'}`
+      + (quiet >= 30 ? `, nothing new for ${ago(quiet)}` : '');
+  }
+  if (p.kind === 'tool') return `Running ${p.tool || 'a tool'}, ${ago(p.seconds)} so far`;
+  if (p.kind === 'between') return 'Getting the next step ready';
+  if (p.kind === 'starting') return 'Getting ready';
+  return '';
+}
+
 export function liveNow(live, { steps = 5 } = {}) {
   const r = live || {};
   const words = { going: 'Working', queued: 'In line', asking: 'Waiting for your OK', deferred: 'Waiting for room' }[r.status] || '';
@@ -131,6 +159,7 @@ export function liveNow(live, { steps = 5 } = {}) {
     status: r.status || 'none', words,
     note: (r.status === 'asking' || r.status === 'deferred') ? String(r.words || '') : '',
     thinking: !!r.thinking && !said,
+    phase: r.status === 'going' ? phaseWords(r.phase) : '',
     saying: said.length > 240 ? `…${said.slice(-240)}` : said,
     model: r.model || '',
     steps: rows,

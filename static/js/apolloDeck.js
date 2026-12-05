@@ -674,8 +674,11 @@ function _drawNow(task, team, live) {
     if (!who) return;
     if (l.note) p.body.appendChild(_el('p', 'apo-card-line apo-live-note', l.note));
     else if (l.words && l.words !== 'Working') p.body.appendChild(_el('p', 'apo-card-line apo-live-note', `${l.words}.`));
+    // What the model is doing, from the run's own events: reading its prompt,
+    // writing, a tool. "Thinking…" only for a run that has no phase.
+    if (l.phase) p.body.appendChild(_el('p', 'apo-card-line apo-live-phase', `${l.phase}.`));
     if (l.saying) p.body.appendChild(_el('p', 'apo-live-say', l.saying));
-    else if (l.thinking) p.body.appendChild(_el('p', 'apo-live-say apo-live-thinking', 'Thinking…'));
+    else if (l.thinking && !l.phase) p.body.appendChild(_el('p', 'apo-live-say apo-live-thinking', 'Thinking…'));
     if (l.steps.length) {
       const ul = _el('ul', 'apo-live-steps');
       ul.setAttribute('aria-label', `What ${who.owner} just did`);
