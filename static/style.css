@@ -53024,3 +53024,9 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-review-pend-row .cde-review-pick { flex: 1 1 200px; min-width: 0; }
 .cde-review-asked { font-size: 11px; color: var(--ctl-text-2); font-style: italic; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cde-review-mine .cde-review-path { color: light-dark(#8250df, #bc8cff); }
+
+/* `code-ide` P15 (`B2335`): alongside or watching the agent, and Ctrl+K. */
+.cde-mode-btn { padding: 2px 8px; border-radius: 999px; }
+.cde-mode-btn.is-on { color: var(--ctl-accent); background: color-mix(in oklab, var(--ctl-accent) 12%, transparent); }
+.cde-ask .cde-deny-why { min-height: 44px; }
+.cde-ask .cde-deny-note.cde-ask-wait { color: var(--ctl-text-2); }

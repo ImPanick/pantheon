@@ -1148,6 +1148,8 @@ export function createCodeChat(opts) {
     setProject,
     askAboutSelection,
     handOver,
+    /** The model this chat sends to, for Ctrl+K (`B2335`): `{endpoint_id, model, label}` or null. */
+    model: () => _route(),
     undo,
     redo,
     focus: () => input.focus(),

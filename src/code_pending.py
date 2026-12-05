@@ -272,6 +272,33 @@ async def set_base(client, account: str, home: str, project: str, rel: str, *,
         return {"pending": pending, "base_sha": _sha(base)}
 
 
+async def note_inline(client, account: str, home: str, project: str, rel: str, *,
+                      base: Any, by: str) -> Dict[str, Any]:
+    """A Ctrl+K edit (`code-ide` P15, `B2335`) waits for the person like an
+    agent's: `rel` gets `base` (the file as the editor had it before the edit)
+    unless it already has a base, which stays, and `by` joins its writers."""
+    if not isinstance(base, str) or len(base.encode("utf-8")) > BASE_MAX_BYTES:
+        raise PendingError(400, "“base” is the file's text before the edit.")
+    who = str(by or "")[:120]
+    if not who:
+        raise PendingError(400, "Name who made the edit.")
+    async with _lock(account, project):
+        state = await _load(client, account, home, project)
+        now = time.time()
+        entry = state["files"].get(rel)
+        if entry is not None:
+            if who not in entry["by"]:
+                entry["by"] = (entry["by"] + [who])[-8:]
+            entry["last"] = now
+        else:
+            if len(state["files"]) >= FILES_MAX:
+                raise PendingError(409, "Too many files wait for you already: accept or deny some first.")
+            entry = {"base": _norm(base), "by": [who], "session": "", "at": now, "last": now, "new": False}
+            state["files"][rel] = entry
+        await _save(client, account, home, project, state)
+        return {"pending": True, "base_sha": _sha(entry["base"])}
+
+
 async def accept_all(client, account: str, home: str, project: str,
                      rels: Iterable[str]) -> Dict[str, Any]:
     """Every pending change in `rels` accepted as the files are now."""

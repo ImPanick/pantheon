@@ -176,6 +176,15 @@ person last accepted it, and the editor shows the difference hunk by hunk.
                                     person's own list; the agent leaves them.
   POST /api/code/pending/mine/clear take entries off that list.
 
+Ctrl+K and watching the agent (`code-ide` P15, `B2335`, `src/code_assist.py`):
+
+  POST /api/code/inline             the new text for the lines the person
+                                    picked, from the person's own model (a
+                                    paid one counts against their daily
+                                    allowance). Nothing is written.
+  POST /api/code/pending/inline     the edit joins the pending list over the
+                                    file as it was, to accept or deny.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -216,11 +225,22 @@ _vetted: Dict[Tuple[str, str], Tuple[float, str]] = {}
 
 ENTRY_ACTIONS = ("new_file", "new_folder", "rename", "delete")
 
+#: A Ctrl+K edit's writer on the pending list, before the model's name (`B2335`).
+INLINE_BY = "inline:"
+
+
+def inline_name(writer: Any) -> str:
+    """How a Ctrl+K writer is named to the person."""
+    return f"{str(writer)[len(INLINE_BY):] or 'The model'} (Ctrl+K)"
+
+
 #: `PUT /api/prefs/code_editor`. Each setting, what it may be, and its default.
 SETTING_CHOICES: Dict[str, Tuple[Any, ...]] = {
     "keymap": ("default", "vim", "emacs"),
     "autosave": ("off", "focus", "delay"),
     "whitespace": ("none", "trailing", "all"),
+    # `B2335`: work alongside the agent, or watch it work and follow it.
+    "follow_mode": ("alongside", "watch"),
 }
 SETTING_SWITCHES = ("word_wrap", "minimap", "sticky_scroll", "line_numbers",
                     "indent_with_tabs", "bracket_matching", "close_brackets",
@@ -234,7 +254,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "word_wrap": False, "minimap": True, "sticky_scroll": True, "line_numbers": True,
     "indent_with_tabs": False, "bracket_matching": True, "close_brackets": True,
     "highlight_active_line": True, "fold_gutter": True,
-    "font_size": 14, "tab_size": 4,
+    "font_size": 14, "tab_size": 4, "follow_mode": "alongside",
     "recent_projects": [],
 }
 _MAX_RECENT = 10
@@ -1776,7 +1796,8 @@ def setup_code_routes() -> APIRouter:
         got = await _pending_call(place, PD.listing)
         ids = [a for f in got["files"] for a in f.get("by") or []]
         ids += [a for ask in got["asks"] for a in ask.get("by") or []]
-        said = await asyncio.to_thread(CP.names, owner, ids)
+        said = await asyncio.to_thread(CP.names, owner, [a for a in ids if not str(a).startswith(INLINE_BY)])
+        said.update({str(a): inline_name(a) for a in ids if str(a).startswith(INLINE_BY)})
         for f in got["files"]:
             f["agents"] = list(f.get("by") or [])
             f["names"] = [said.get(str(a), str(a)) for a in f["agents"]]
@@ -1815,7 +1836,9 @@ def setup_code_routes() -> APIRouter:
         rel = _pending_rel(place, body.get("path"))
         agent = body.get("agent")
         name = ""
-        if isinstance(agent, str) and agent and len(agent) <= 120:
+        if isinstance(agent, str) and agent.startswith(INLINE_BY):
+            name = inline_name(agent)
+        elif isinstance(agent, str) and agent and len(agent) <= 120:
             name = (await asyncio.to_thread(CP.names, owner, [agent])).get(agent, "")
         return await _pending_call(place, PD.deny, rel, reason=body.get("reason"),
                                    lines=body.get("lines"), removed=body.get("removed"),
@@ -1839,6 +1862,38 @@ def setup_code_routes() -> APIRouter:
         if not isinstance(ids, list) or len(ids) > 500:
             raise HTTPException(400, "“ids” lists the entries to clear.")
         return await _pending_call(place, PD.clear_mine, [str(i)[:40] for i in ids])
+
+    # ── Ctrl+K: edit the picked lines in place (`code-ide` P15, `B2335`) ──
+
+    @router.post("/inline")
+    async def code_inline(request: Request):
+        """The model's new text for the lines the person picked. Nothing is
+        written here: the editor puts it in as a pending change."""
+        from src import code_assist as CA
+        owner = require_user(request)
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        rel = _pending_rel(place, body.get("path"))
+        try:
+            return await CA.inline_edit(owner, endpoint_id=body.get("endpoint_id"), model=body.get("model"),
+                                        path=rel, ask=body.get("ask"), text=body.get("text"),
+                                        before=body.get("before"), after=body.get("after"),
+                                        denied=body.get("denied"), reason=body.get("reason"))
+        except CA.AssistError as e:
+            raise HTTPException(e.status, e.message)
+
+    @router.post("/pending/inline")
+    async def code_pending_inline(request: Request):
+        """A Ctrl+K edit joins the pending list over the file as it was."""
+        from src import code_pending as PD
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        rel = _pending_rel(place, body.get("path"))
+        model = body.get("model")
+        if not isinstance(model, str) or not model.strip() or len(model) > 100:
+            raise HTTPException(400, "“model” names the model that made the edit.")
+        return await _pending_call(place, PD.note_inline, rel, base=body.get("base"),
+                                   by=INLINE_BY + model.strip())
 
     return router
 

@@ -39,6 +39,8 @@ import { codePage } from './codePage.js';
 import * as LV from './codeLive.js';
 import * as LS from './codeLsp.js';
 import * as PD from './codePending.js';
+import { createFollow, takesOver } from './codeFollow.js';
+import * as IN from './codeInline.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
 
 export const MODAL_ID = 'code-ide-modal';
@@ -148,6 +150,8 @@ let _problems = { files: {}, seq: 0, servers: [] };
 // or Deny (`src/code_pending.py`): path → {base, base_sha, agents, names…}.
 let _pending = { files: new Map(), mine: [], asks: [] };
 let _pendingTimer = 0;
+let _follow = null;      // alongside or watching the agent (`codeFollow.js`, P15)
+const _inlineAsks = new Map();   // path -> the last thing Ctrl+K was asked there
 
 function _el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -343,6 +347,10 @@ function _build() {
   agentBtn.title = 'Agent (Ctrl+Alt+I)';
   agentBtn.setAttribute('aria-label', 'Show or hide the agent');
   bar.appendChild(agentBtn);
+  // `code-ide` P15: work alongside the agent, or watch it and follow it.
+  const modeBtn = _btn('', () => _flipMode(), 'cde-bar-item cde-bar-btn cde-mode-btn');
+  modeBtn.setAttribute('aria-pressed', 'false');
+  bar.appendChild(modeBtn);
   bar.appendChild(cursor);
   bar.appendChild(grow);
   bar.appendChild(keys);
@@ -367,7 +375,7 @@ function _build() {
   return {
     modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
     files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
-    termBtn, agentBtn, allBtn, pageBtns: [pageBtn, barPage],
+    termBtn, agentBtn, modeBtn, allBtn, pageBtns: [pageBtn, barPage],
   };
 }
 
@@ -601,6 +609,8 @@ function _edFor(doc, gi) {
       PD.kit(_cm).comp.of(_pendingExt(doc)),
       PD.kit(_cm).mineField,
       _cm.view.EditorView.updateListener.of((u) => _pendingUpdate(doc, gi, u)),
+      // `code-ide` P15: Ctrl+K edits the picked lines with the model.
+      _cm.state.Prec.high(_cm.view.keymap.of([{ key: 'Mod-k', run: (view) => { _inlineAt(doc, view); return true; } }])),
       // `code-ide` P7: the breakpoint gutter and the paused line.
       ...E.debugExtensions(_cm, {
         toggle: (line) => _debug && _debug.toggleBreakpoint(doc.path, line),
@@ -628,12 +638,15 @@ function _changed(doc, gi, u) {
   const synced = u.transactions.some((tr) => tr.annotation(_sync));
   if (!synced) {
     if (doc.live) doc.live.local(u.changes);   // `B2333`: to everyone else in the file
-    // The same file in the other group follows.
+    // The same file in the other group follows; a change that is not the
+    // person's typing (Ctrl+K's, `B2335`) stays pending there too.
+    const ann = [_sync.of(true)];
+    if (u.transactions.some((tr) => tr.annotation(PD.kit(_cm).notTyped))) ann.push(PD.kit(_cm).notTyped.of(true));
     for (let h = 0; h < _groups.length; h += 1) {
       if (h === gi || !doc.ed[h]) continue;
       const g = _groups[h];
-      if (g.active === doc.path && g.view) g.view.dispatch({ changes: u.changes, annotations: _sync.of(true) });
-      else doc.ed[h].state = doc.ed[h].state.update({ changes: u.changes, annotations: _sync.of(true) }).state;
+      if (g.active === doc.path && g.view) g.view.dispatch({ changes: u.changes, annotations: ann });
+      else doc.ed[h].state = doc.ed[h].state.update({ changes: u.changes, annotations: ann }).state;
     }
     clearTimeout(doc.previewTimer);
     doc.previewTimer = setTimeout(() => _refreshPreviews(doc.path), 300);
@@ -1080,6 +1093,7 @@ function _denyAt(doc, view, pos, rect) {
     at, who, canKeep: lines.added, lines: `${_base(doc.path)}, ${where}`,
     on: {
       send: async (reason) => {
+        if (agent.startsWith(INLINE_BY)) { await _inlineRevise(doc, view, again(), reason, agent); return; }
         if (!_chat) throw new Error('The agent is not open in this window.');
         const got = await _api('/api/code/pending/deny', { method: 'POST', body: {
           project: _project, path: doc.path, reason, lines: { from: lines.from, to: lines.to }, removed: lines.removed, agent,
@@ -1123,6 +1137,12 @@ function _denyAll(doc, view) {
     lines: `every change in ${_base(doc.path)} (${all.length})`,
     on: {
       send: async (reason) => {
+        if (agent.startsWith(INLINE_BY)) {
+          // Last first, so each change's place holds while the others are revised.
+          const chunks = (_cm.merge.getChunks(view.state) || { chunks: [] }).chunks.slice().reverse();
+          for (const c of chunks) await _inlineRevise(doc, view, c, reason, agent);
+          return;
+        }
         if (!_chat) throw new Error('The agent is not open in this window.');
         const res = await _api('/api/code/pending/deny', { method: 'POST', body: {
           project: _project, path: doc.path, reason, agent,
@@ -1224,12 +1244,17 @@ async function _goLive(doc) {
       if (agents.length) {
         const who = _livePeerName(doc, agents[0]);
         _status(`${who} changed ${_base(doc.path)}`);
+        // `B2335`: watching, the view goes to what the agent just wrote.
+        let at = -1;
+        changes.iterChangedRanges((_fa, _ta, _fb, tb) => { at = tb; });
+        if (_follow && at >= 0) _follow.agentWrote(doc.path, at);
       }
     },
     onPeers: (peers) => {
       if (doc.live !== live) return;
       doc.peers = peers;
       _toEveryGroup(doc, { effects: LV.peersField(_cm).setPeers.of(peers) });
+      if (_follow) _follow.peersMoved(doc.path, peers);
       for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
     },
     onReset: (text) => {
@@ -1949,6 +1974,7 @@ function _selection() {
  *  every open file that is not being edited follow. `paths` null is "any". */
 async function _changedByAgent(paths) {
   if (!_win || !_project) return;
+  if (_follow && paths && paths.length) _follow.agentWrote(_relPath(paths[paths.length - 1]));
   _files = null;
   if (_scm) _scm.changed();
   _pendingSoon();
@@ -1958,6 +1984,117 @@ async function _changedByAgent(paths) {
     if (paths && !paths.includes(doc.path)) continue;
     await _recheck(doc);
   }
+}
+
+/* ───────────── alongside or watching, and Ctrl+K (`code-ide` P15) ───────────── */
+
+/** A Ctrl+K edit's writer on the pending list, before the model's name. */
+const INLINE_BY = 'inline:';
+
+/** Work alongside the agent, or watch it and follow its changes. */
+function _setMode(mode) {
+  if (_follow) {
+    if (_follow.mode() === mode && mode === 'watch') _follow.resume();
+    else _follow.setMode(mode);
+  }
+  if (_settings.follow_mode !== mode) _saveSettings({ ..._settings, follow_mode: mode });
+}
+
+function _flipMode() { _setMode(_settings.follow_mode === 'watch' ? 'alongside' : 'watch'); }
+
+function _paintMode() {
+  const b = _win && _win.modeBtn;
+  if (!b) return;
+  const watch = _follow ? _follow.mode() === 'watch' : _settings.follow_mode === 'watch';
+  const on = !!(_follow && _follow.following());
+  b.textContent = watch ? (on ? 'Watching' : 'Watching, paused') : 'Alongside';
+  b.setAttribute('aria-pressed', String(watch));
+  b.classList.toggle('is-on', watch);
+  b.title = watch
+    ? (on ? 'Watching the agent: the editor follows its changes. Type to take over. Click to work alongside.'
+      : 'You typed, so the editor stopped following. Ctrl+Alt+F follows again. Click to work alongside.')
+    : 'Working alongside the agent: its changes wait for you where they land. Click to watch it instead.';
+}
+
+/** The model Ctrl+K uses: the one picked in the Code chat. */
+function _inlineModel() {
+  const m = _chat && _chat.model ? _chat.model() : null;
+  return m && m.model && m.endpoint_id ? m : null;
+}
+
+function _inlineHere() {
+  const g = _groups[_focus];
+  const doc = g && _docs.get(g.active);
+  if (!doc || doc.kind !== 'text' || !g.view) { _status('Open a file to edit it with the model.', 'warn'); return; }
+  _inlineAt(doc, g.view);
+}
+
+/** Ctrl+K: ask the model to change the picked lines (or write new ones at the cursor). */
+function _inlineAt(doc, view) {
+  if (!_project) return true;
+  const m = _inlineModel();
+  if (!m) { _status('Pick a model in the agent panel first (Ctrl+Alt+I): Ctrl+K uses it.', 'warn'); return true; }
+  const range = IN.pickRange(view.state);
+  const ctx = IN.context(view.state, range);
+  const st = view.state.doc;
+  const la = st.lineAt(range.from).number;
+  const lb = st.lineAt(range.to).number;
+  const name = _base(doc.path);
+  const lines = range.empty ? `New code at line ${la} of ${name}` : la === lb ? `Line ${la} of ${name}` : `Lines ${la}–${lb} of ${name}`;
+  const c = view.coordsAtPos(range.from) || { left: 80, bottom: 120 };
+  IN.openAskBox({
+    host: _win.content,
+    at: { left: c.left, top: c.bottom + 4 },
+    model: m.model,
+    lines,
+    on: {
+      send: async (ask) => {
+        const got = await _api('/api/code/inline', { method: 'POST', body: {
+          project: _project, path: doc.path, endpoint_id: m.endpoint_id, model: m.model, ask, ...ctx,
+        } });
+        _inlineAsks.set(doc.path, ask);
+        await _inlinePut(doc, view, range, ctx.text, got);
+      },
+    },
+  });
+  return true;
+}
+
+/** Put the model's text in as a pending change over the file as it was. */
+async function _inlinePut(doc, view, range, was, got) {
+  const base = view.state.doc.toString();
+  const at = IN.findAgain(view.state, range, was);
+  if (!at) throw new Error('Those lines changed while the model worked. Press Ctrl+K again.');
+  let text = String(got.text || '');
+  if (was.endsWith('\n') && !text.endsWith('\n')) text += '\n';
+  if (text === was) { _status(`${got.model} left the lines as they were.`); return; }
+  view.dispatch(IN.applySpec(_cm, at, text));
+  if (doc.live) await doc.live.save();
+  else await _save(doc);
+  await _api('/api/code/pending/inline', { method: 'POST', body: { project: _project, path: doc.path, base, model: got.model } });
+  await _loadPending();
+  _status(`${got.model} changed ${_base(doc.path)}: accept it (Ctrl+Alt+Y) or deny it and say why (Ctrl+Alt+N).`, 'ok');
+}
+
+/** A Ctrl+K change denied with a reason: the model writes those lines again. */
+async function _inlineRevise(doc, view, chunk, reason, agent) {
+  const m = _inlineModel();
+  if (!m) throw new Error('Pick a model in the agent panel first: the reason goes back to it.');
+  const lines = PD.chunkLines(_cm, view.state, chunk);
+  const res = await _api('/api/code/pending/deny', { method: 'POST', body: {
+    project: _project, path: doc.path, reason, lines: { from: lines.from, to: lines.to }, removed: lines.removed, agent,
+  } });
+  _pending.asks.push(res.ask);
+  const range = { from: chunk.fromB, to: Math.min(chunk.toB, view.state.doc.length) };
+  const denied = view.state.sliceDoc(range.from, range.to);
+  const ctx = IN.context(view.state, range);
+  const got = await _api('/api/code/inline', { method: 'POST', body: {
+    project: _project, path: doc.path, endpoint_id: m.endpoint_id, model: m.model,
+    ask: _inlineAsks.get(doc.path) || 'Write this part again so it does what the file needs here.',
+    text: lines.removed, before: ctx.before, after: ctx.after, denied, reason,
+  } });
+  await _inlinePut(doc, view, range, denied, got);
+  _paintPending();
 }
 
 /* ───────────── git: the gutter's base and blame (P5) ───────────── */
@@ -2378,6 +2515,10 @@ function _commands() {
     ['New terminal', 'Ctrl+Shift+`', () => _term && _term.newTerminal()],
     ['Toggle agent', 'Ctrl+Alt+I', () => _chat && _chat.toggle()],
     ['Ask the agent about the selection', 'Ctrl+Alt+L', () => _chat && _chat.askAboutSelection()],
+    ['Edit the selection with the model…', 'Ctrl+K', () => _inlineHere()],
+    ['Work alongside the agent', '', () => _setMode('alongside')],
+    ['Watch the agent work (follow it)', '', () => _setMode('watch')],
+    ['Follow the agent again', 'Ctrl+Alt+F', () => _follow && _follow.resume()],
     ['Review changes', '', () => _review && _review.show('')],
     ['Next pending change', 'Alt+F5', run((view) => _cm.merge.goToNextChunk(view))],
     ['Previous pending change', 'Shift+Alt+F5', run((view) => _cm.merge.goToPreviousChunk(view))],
@@ -2738,6 +2879,7 @@ function _applySettings(value) {
     if (doc.ed[_groups.indexOf(g)]) doc.ed[_groups.indexOf(g)].settingsGen = _settingsGen;
   }
   if (_term) _term.restyle();
+  if (_follow && _follow.mode() !== _settings.follow_mode) _follow.setMode(_settings.follow_mode, { quiet: true });
   _syncBar();
 }
 
@@ -2920,6 +3062,7 @@ function _syncBar() {
   _win.indent.textContent = `${_settings.indent_with_tabs ? 'Tabs' : 'Spaces'}: ${_settings.tab_size}`;
   _win.keys.textContent = _settings.keymap === 'vim' ? 'Vim' : _settings.keymap === 'emacs' ? 'Emacs' : '';
   _win.keys.hidden = !_win.keys.textContent;
+  _paintMode();
 }
 
 function _syncTitle() {
@@ -2942,6 +3085,8 @@ function _syncTitle() {
 function _keys(e) {
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
+  // `B2335`: typing in the editor takes over from the agent being followed.
+  if (_follow && e.target && e.target.closest && e.target.closest('.cm-editor') && takesOver(e)) _follow.typed();
   // Ctrl+` (the key left of 1, whatever it prints) shows the terminal.
   const tick = e.code === 'Backquote' || e.key === '`';
   if (e.ctrlKey && tick) {
@@ -2981,6 +3126,8 @@ function _keys(e) {
   else if (mod && e.key === ',') act = () => _openSettings();
   else if (e.ctrlKey && e.altKey && k === 'i') act = () => _chat && _chat.toggle();
   else if (e.ctrlKey && e.altKey && k === 'l') act = () => _chat && _chat.askAboutSelection();
+  else if (e.ctrlKey && e.altKey && k === 'f') act = () => _follow && _follow.resume();
+  else if (e.ctrlKey && e.altKey && k === 'k') act = () => _inlineHere();
   else if (e.altKey && !mod && k === 'z') act = () => _saveSettings({ ..._settings, word_wrap: !_settings.word_wrap });
   else if (mod && e.shiftKey && k === 'd') act = () => _sidePane('run');
   else if (_debug && /^F(5|6|9|10|11)$/.test(e.key) && !e.altKey && !e.metaKey
@@ -3011,6 +3158,7 @@ function _teardown() {
   _scm = null;
   if (_debug) { _debug.destroy(); _debug = null; }
   if (_presence) { _presence.destroy(); _presence = null; }
+  _follow = null;
   _stopAt = null;
   for (const p of [..._docs.keys()]) _dropDoc(p);
   _tree.clear();
@@ -3166,12 +3314,26 @@ export async function openCode(opts = {}) {
   });
   _win.main.appendChild(_chat.node);
   // `B2331`: who is working in the project, under the status line.
+  // `B2335`: alongside the agent, or watching it.
+  _follow = createFollow({
+    open: (path) => _open(path, _focus),
+    reveal: (path, pos) => {
+      const g = _groups[_focus];
+      if (!g || g.active !== path || !g.view) return;
+      const at = Math.min(pos, g.view.state.doc.length);
+      g.view.dispatch({ effects: _cm.view.EditorView.scrollIntoView(at, { y: 'center' }) });
+    },
+    current: () => (_groups[_focus] ? _groups[_focus].active : ''),
+    status: _status,
+  });
+  _follow.setMode(_settings.follow_mode, { quiet: true });
+  _follow.onChange(_paintMode);
   _presence = createPresence({
     api: _api,
     project: () => _project,
     status: _status,
     dialog: _dialog,
-    onChange: () => { for (const g of _groups) _renderTabs(g); _pendingSoon(); },
+    onChange: (got) => { for (const g of _groups) _renderTabs(g); _pendingSoon(); if (_follow) _follow.presence(got); },
   });
   _win.content.insertBefore(_presence.node, _win.main);
   document.body.appendChild(_win.modal);
