@@ -11,6 +11,8 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import posixpath
+import re
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
@@ -186,7 +188,10 @@ _register(
     result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED,
 )
 _register(
-    {"bash", "manage_bg_jobs", "python"},
+    # `code-ide` P7 (`B2327`): `debug` starts the person's program, steps it and
+    # evaluates expressions in it, so it runs code as `bash` does and is asked
+    # about the same way, behind the same Shell switch.
+    {"bash", "manage_bg_jobs", "python", "debug"},
     ToolEffect.EXECUTE_CODE,
     result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED,
 )
@@ -259,11 +264,27 @@ _register(
     result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
 )
 _register(
+    # `code-ide` P6 (`B2325`). The project's language servers, asked: it only
+    # reads the workspace, and what it returns is the project's own code.
+    {"lsp"},
+    ToolEffect.READ_WORKSPACE,
+    result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED,
+)
+_register(
     {"apply_patch", "edit_file", "write_file"},
     ToolEffect.WRITE_WORKSPACE,
     # Successful writes include unified diffs that can echo arbitrary existing
     # workspace content back into the next model round.
     result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED,
+)
+_register(
+    # `code-ide` P9 (`B2329`): a child session for the chat's own work, on the
+    # fleet engine. Starting one is a write to the person's own records, as
+    # the fleet's delegate is; what it hands back is another agent's words,
+    # which may quote a page or a mail, so it is untrusted.
+    {"subtask"},
+    ToolEffect.WRITE_PRIVATE,
+    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
 )
 _register(
     {
@@ -848,6 +869,7 @@ _PRIVATE_ACTION_READS: Mapping[str, frozenset[str]] = MappingProxyType(
                                        "list_folders"}),
         "manage_memory": frozenset({"list", "search"}),
         "apollo": frozenset({"status", "knows"}),
+        "subtask": frozenset({"list", "wait"}),      # `B2329`
         "manage_notes": frozenset({"list", "search", "find", "view"}),
         "ledger_table": frozenset({"list", "sum"}),      # `P24-30`
         "manage_research": frozenset({"list", "read", "open", "view", "get"}),
@@ -874,6 +896,7 @@ _PRIVATE_ACTION_WRITES: Mapping[str, frozenset[str]] = MappingProxyType(
         "apollo": frozenset({"create_task", "start_task", "update_task", "ask", "tell", "note",
                              "settle_note", "remember", "confirm", "forget",
                              "nudge_voice"}),
+        "subtask": frozenset({"start"}),      # `B2329`
         "manage_notes": frozenset({"add", "update", "delete", "toggle_item"}),
         "ledger_table": frozenset({"add", "update", "delete", "import"}),      # `P24-30`
         "manage_research": frozenset({"delete"}),
@@ -935,6 +958,7 @@ _ACTION_DEFAULTS: Mapping[str, str] = MappingProxyType(
         "manage_workflows": "list",      # `B1878`
         "apollo": "status",
         "fleet": "roster",
+        "subtask": "start",      # `B2329`: the tool's own default
     }
 )
 
@@ -960,6 +984,8 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                            "switch_tab": "tab_switch", "close_tab": "tab_close",
                                            "refresh": "reload", "go_back": "back"}),
         "git": MappingProxyType({"st": "status", "show": "diff", "history": "log",
+                                 "annotate": "blame", "add": "stage", "reset": "unstage",
+                                 "restore_staged": "unstage", "worktrees": "worktree",
                                  "checkout": "branch", "switch": "branch", "ci": "commit",
                                  "fetch": "pull", "publish": "push"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
@@ -1205,6 +1231,16 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
                               result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
         "log": _capabilities(ToolEffect.READ_WORKSPACE,
                              result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
+        "blame": _capabilities(ToolEffect.READ_WORKSPACE,
+                               result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
+        # `code-ide` P5: staging changes the index, and a worktree is a folder
+        # made or removed beside the repository — the workspace's own writes.
+        "stage": _capabilities(ToolEffect.WRITE_WORKSPACE,
+                               result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
+        "unstage": _capabilities(ToolEffect.WRITE_WORKSPACE,
+                                 result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
+        "worktree": _capabilities(ToolEffect.WRITE_WORKSPACE,
+                                  result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
         "branch": _capabilities(ToolEffect.WRITE_WORKSPACE,
                                 result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
         "commit": _capabilities(ToolEffect.WRITE_WORKSPACE,
@@ -1428,6 +1464,105 @@ def _command_readings(tool_name: Any, content: Any) -> tuple[str | None, str | N
     if not text or not text.strip():
         return None, None
     return _command_reading(tool_name, text)[:2]
+
+
+# ── `B2328` · what a rule a person wrote is held against ────────────────────
+#
+# `src/tool_allow_rules.py` matches a rule's pattern against these, not only
+# against the call's whole text: a command tool's call against each command it
+# runs (`git status && git push` is two, and a rule about either sees its
+# own), and a file tool's against the paths it names, spelled as written and
+# as they sit in the project.
+
+#: The tools whose calls name a path, and where in the call it is.
+RULE_PATH_TOOLS = frozenset({"read_file", "write_file", "edit_file", "ls", "glob", "grep",
+                             "apply_patch"})
+_PATCH_PATH_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
+
+
+@dataclass(frozen=True)
+class RuleSubjects:
+    """`B2328`. One call, as a person's rules read it.
+
+    `whole` is the call's text; `runs` each command it runs (`None` for a tool
+    that runs no commands); `unreadable` whether any of it could not be read,
+    so a rule cannot know everything it runs; `paths` each path it names, as
+    a tuple of the spellings of that one path."""
+    whole: str
+    runs: tuple | None = None
+    unreadable: bool = False
+    paths: tuple = ()
+
+
+def _call_object(content: Any) -> Mapping | None:
+    if isinstance(content, Mapping):
+        return content
+    text = str(content or "").strip()
+    if text.startswith("{"):
+        try:
+            got = json.loads(text)
+        except (TypeError, ValueError):
+            return None
+        return got if isinstance(got, Mapping) else None
+    return None
+
+
+def _spellings(path: str, workspace: str) -> tuple:
+    """A path as written, tidied, and as it sits in the project."""
+    path = str(path or "").strip()
+    if not path:
+        return ()
+    out = [path]
+    tidy = posixpath.normpath(path)
+    out.append(tidy)
+    root = posixpath.normpath(str(workspace or "").strip()) if workspace else ""
+    if root and root != "." and posixpath.isabs(tidy):
+        if tidy == root:
+            out.append(".")
+        elif tidy.startswith(root.rstrip("/") + "/"):
+            out.append(tidy[len(root.rstrip("/")) + 1:])
+    elif root and not posixpath.isabs(tidy):
+        out.append(posixpath.normpath(posixpath.join(root, tidy)))
+    seen: list = []
+    for one in out:
+        if one not in seen:
+            seen.append(one)
+    return tuple(seen)
+
+
+def rule_subjects(tool_name: Any, content: Any, workspace: Any = "") -> RuleSubjects:
+    """`B2328`. What a person's rule about this call is held against. Never
+    raises: a call it cannot read is one whose commands are not known."""
+    try:
+        whole = content if isinstance(content, str) else (
+            json.dumps(content, ensure_ascii=False, sort_keys=True) if content is not None else "")
+    except (TypeError, ValueError):
+        whole = str(content)
+    whole = whole.strip()
+    tool = str(tool_name or "")
+    try:
+        if tool in _COMMAND_TOOLS:
+            text = _command_text(tool, content)
+            if text is None:
+                return RuleSubjects(whole, (), True)
+            from src.shell_reading import commands_run
+            runs, unread = commands_run(text, python=(tool == "python"))
+            return RuleSubjects(whole, tuple(runs), bool(unread))
+        if tool in RULE_PATH_TOOLS:
+            obj = _call_object(content)
+            if tool == "apply_patch":
+                text = str((obj or {}).get("patch_text") or "") if obj is not None else whole
+                named = [m.group(1) or m.group(2) for m in _PATCH_PATH_RE.finditer(text)]
+            elif obj is not None:
+                named = [str(obj.get("path") or ".")]
+            else:
+                named = [whole.split("\n", 1)[0].strip() or "."]
+            return RuleSubjects(whole, None, False,
+                                tuple(sp for sp in (_spellings(p, str(workspace or "")) for p in named) if sp))
+    except Exception:  # noqa: BLE001 — a reading that fails is one nobody can vouch for
+        logger.debug("rule subjects for %r could not be read", tool, exc_info=True)
+        return RuleSubjects(whole, () if tool in _COMMAND_TOOLS else None, True)
+    return RuleSubjects(whole)
 
 
 def command_writes(tool_name: Any, content: Any) -> tuple:
@@ -2487,6 +2622,11 @@ class ToolRunSecurityContext:
     # and `src/agent_loop.py` wires the two together. `None` means no rules, which
     # is what every existing caller gets without changing a line.
     allow_rule_lookup: Any = None
+    # `B2328` (`code-ide` P8). `(tool_name, content) -> (effect, sentence) |
+    # None`: the person's own deny and ask rules (`src/tool_allow_rules.
+    # rule_stop_lookup_for`). Asked on every rung, tainted or not, in Auto and
+    # under every lift — they only ever narrow. `None` means none.
+    rule_stop_lookup: Any = None
     # B70. Driven by a bearer API token rather than a person at a browser.
     # Privileged tools are refused outright and no approval can lift it.
     delegated_credential: bool = False
@@ -2663,7 +2803,49 @@ class ToolRunSecurityContext:
         # the action never ran — `P7-03`'s incident a third time. A `never` is
         # not a question, and no card lifts it.
         hired = self._hire_decision_for(tool_name, content)
-        return hired is not None and hired.classification != TOOL_CLASSIFICATION_UNAVAILABLE
+        if hired is not None and hired.classification != TOOL_CLASSIFICATION_UNAVAILABLE:
+            return True
+        # `B2328`. A rule the person wrote to be asked asks in a clean run too,
+        # so its card has to be answerable there (`B1431`'s reason, for a rule).
+        # A deny is not a question.
+        stop = self._rule_stop(tool_name, content)
+        return bool(stop and stop[0] == "ask")
+
+    def _rule_stop(self, tool_name: Any, content: Any = None):
+        """`B2328`. `(effect, sentence)` from the person's deny and ask rules,
+        or `None`. A lookup that fails is no rule: the ladder still stands."""
+        if self.rule_stop_lookup is None:
+            return None
+        try:
+            got = self.rule_stop_lookup(tool_name, content)
+        except Exception:  # noqa: BLE001 — a store that cannot answer leaves the ladder to answer
+            logger.debug("rule stop lookup failed for %r", tool_name, exc_info=True)
+            return None
+        return got if isinstance(got, tuple) and len(got) == 2 else None
+
+    def denied_by_rule(self, tool_name: Any, content: Any = None) -> str | None:
+        """`B2328`. The sentence of a deny rule this call meets, or `None` —
+        asked by the dispatcher even when an approval was claimed, so no card
+        lifts a deny."""
+        stop = self._rule_stop(tool_name, content)
+        return stop[1] if stop and stop[0] == "deny" else None
+
+    def _rule_decision_for(self, tool_name: Any, content: Any = None):
+        """`B2328`. A refusal for a deny rule (no approval lifts it), a card for
+        an ask rule, or `None`."""
+        stop = self._rule_stop(tool_name, content)
+        if stop is None:
+            return None
+        effect, sentence = stop
+        capabilities = capabilities_for_action(tool_name, content, files=self.files)
+        tripped = tuple(describe_effects(capabilities.effects).get("effects", ()))
+        if effect == "deny":
+            return ToolGateDecision(False, sentence, tripped_effects=tripped,
+                                    classification=TOOL_CLASSIFICATION_UNAVAILABLE)
+        return ToolGateDecision(False, f"{sentence} '{tool_name}' waits for your yes.",
+                                tripped_effects=tripped,
+                                classification=(TOOL_CLASSIFICATION_RECOGNISED if capabilities.known
+                                                else TOOL_CLASSIFICATION_UNRECOGNISED))
 
     def decision_for(self, tool_name: Any, content: Any = None) -> ToolGateDecision:
         """Whether this action runs, or waits for the person.
@@ -2693,6 +2875,12 @@ class ToolRunSecurityContext:
                 delegated_credential_refusal(tool_name),
                 classification=TOOL_CLASSIFICATION_UNAVAILABLE,
             )
+        ruled = self._rule_decision_for(tool_name, content)
+        if ruled is not None:
+            # `B2328`. The person's own deny and ask rules, before everything
+            # that could let the call through — a login's setting, a hire's
+            # table, Computer Use, the ladder and Auto. Each only narrows.
+            return ruled
         vault = self._vault_use_decision_for(tool_name, content)
         if vault is not None:
             # `P27-08`. Before a hire's table and before Auto: how a login may
@@ -3265,7 +3453,8 @@ class ToolRunSecurityContext:
 
 
 def authored_call_context(call: Any, *, rung: Any, run_id: str,
-                          allow_rule_lookup: Any = None) -> ToolRunSecurityContext:
+                          allow_rule_lookup: Any = None,
+                          rule_stop_lookup: Any = None) -> ToolRunSecurityContext:
     """`P22-17` (`D-2026-10-01-05` §4). ONE deterministic workflow step's call,
     whose tool and every `never` slot the author fixed at save and whose
     `value` slots `workflow_slots.render_call` filled at run — proven by the
@@ -3317,6 +3506,8 @@ def authored_call_context(call: Any, *, rung: Any, run_id: str,
         run_id=str(run_id),
         allow_rule_lookup=(allow_rule_lookup if rung_consults_allow_rules(run_rung)
                            else None),
+        # `B2328`: a person's deny and ask rules hold for a step they authored too.
+        rule_stop_lookup=rule_stop_lookup,
     )
     opened = tuple(str(field) for field in (call.opened or ()) if str(field or "").strip())
     if opened:

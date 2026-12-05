@@ -463,11 +463,15 @@ def test_the_projects_folder_it_names_is_the_protocols():
         assert f"{P.PROJECTS_DIR}/<" not in _text(name), name
 
 
-def test_no_skill_tells_the_model_to_use_a_background_job_the_workstation_refuses():
+def test_no_skill_says_the_workstation_refuses_a_background_job():
+    """`B2323`: `#!bg` runs in the workstation now, so a skill saying it is
+    refused would steer the model to the workaround for nothing; and an app
+    that stays open is still `nohup`, since a job is waited on until it ends."""
     for name in SHIPPED:
         for line in _text(name).splitlines():
             if "#!bg" in line:
-                assert "refused" in line, (name, line)
+                assert "refused" not in line, (name, line)
+                assert "nohup" in line, (name, line)
 
 
 # ── `B1426`: a shipped skill puts `manage_skills` in a turn only where it shows ─

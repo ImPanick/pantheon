@@ -17,11 +17,20 @@ Design goals:
 
 This module only owns launch + state. The monitor / agent re-invocation lives
 in the caller (so this stays import-light and unit-testable).
+
+`B2323`: with the workstation on, a job runs in the person's workstation
+instead, as one of its processes (`workstation/code_procs.py`, a "pipe"), so
+the Code window's terminal panel shows it as a read-only tab while it runs.
+Its record says `where: "workstation"`; `sync_workstation()`, which the
+monitor awaits each tick, copies its output into the same log file and writes
+the same exit file, so everything below reads it as it reads a local job.
 """
 
 from __future__ import annotations
 
+import base64
 import json
+import logging
 import os
 import re
 import shlex
@@ -43,6 +52,8 @@ from core.platform_compat import (
 )
 
 from src.constants import BG_JOBS_DIR, BG_JOBS_FILE
+
+logger = logging.getLogger(__name__)
 
 _JOBS_DIR = Path(BG_JOBS_DIR)
 _STORE = Path(BG_JOBS_FILE)
@@ -237,6 +248,149 @@ def launch(command: str, session_id: str, cwd: Optional[str] = None,
     return rec
 
 
+WORKSTATION = "workstation"
+# A workstation job's log here keeps at most this much; the rest is its
+# workstation's own ring, which the terminal panel reads.
+_WS_LOG_MAX_BYTES = 4_000_000
+
+
+def _in_workstation(rec: Dict[str, Any]) -> bool:
+    return rec.get("where") == WORKSTATION
+
+
+def launch_workstation(command: str, session_id: str, *, owner: Optional[str], account: str,
+                       proc_id: str, max_runtime_s: int = DEFAULT_MAX_RUNTIME_S) -> Dict[str, Any]:
+    """Record a job already started in `owner`'s workstation as process
+    `proc_id` (`B2323`). The caller started it; `sync_workstation` follows it."""
+    _JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    job_id = uuid.uuid4().hex[:12]
+    log_path = _JOBS_DIR / f"{job_id}.log"
+    log_path.write_bytes(b"")
+    rec = {
+        "id": job_id,
+        "session_id": session_id,
+        "command": command,
+        "status": "running",
+        "pid": None,
+        "started_at": time.time(),
+        "ended_at": None,
+        "exit_code": None,
+        "max_runtime_s": max_runtime_s,
+        "followed_up": False,
+        "log_path": str(log_path),
+        "exit_path": str(_JOBS_DIR / f"{job_id}.exit"),
+        "where": WORKSTATION,
+        "owner": owner,
+        "account": account,
+        "proc_id": proc_id,
+        "offset": 0,
+    }
+    jobs = _load()
+    jobs[job_id] = rec
+    _save(jobs)
+    return rec
+
+
+def _append_log(rec: Dict[str, Any], data: bytes) -> None:
+    path = Path(rec["log_path"])
+    with path.open("ab") as f:
+        f.write(data)
+    if path.stat().st_size > _WS_LOG_MAX_BYTES:
+        keep = path.read_bytes()[-(_WS_LOG_MAX_BYTES // 2):]
+        path.write_bytes(b"[earlier output dropped]\n" + keep)
+
+
+async def _follow_one(rec: Dict[str, Any], now: float) -> bool:
+    """Bring one workstation job's record up to date. True when it changed."""
+    from src.workstation_access import workstation_for
+    from src.workstation_client import WorkstationError
+
+    try:
+        client, account = workstation_for(rec.get("owner"))
+    except WorkstationError as e:
+        if rec.get("status") != "running":
+            return False
+        # The workstation was switched off or the person lost it: the job is
+        # out of reach, and saying so ends it rather than leaving it running.
+        _append_log(rec, f"\n[the workstation is out of reach: {e.message}]\n".encode())
+        rec.update(status="failed", exit_code=-1, ended_at=now, died=True)
+        return True
+    pid = rec.get("proc_id")
+    if rec.get("close_wanted"):
+        try:
+            await client.proc("proc_close", account, {"id": pid})
+        except WorkstationError as e:
+            if e.code != "not_found":
+                raise
+        rec.pop("close_wanted", None)
+        return True
+    if rec.get("status") != "running":
+        return False
+    changed = False
+    try:
+        for _ in range(16):   # a chatty job: at most this many reads a tick
+            got = await client.proc("proc_read", account,
+                                    {"id": pid, "since": int(rec.get("offset") or 0), "wait_ms": 0})
+            data = base64.b64decode(got.get("data_b64") or "")
+            if got.get("dropped"):
+                _append_log(rec, b"\n[some output was dropped before it was read]\n")
+            if data:
+                _append_log(rec, data)
+            if int(got.get("next") or 0) != int(rec.get("offset") or 0):
+                rec["offset"] = int(got.get("next") or 0)
+                changed = True
+            if not got.get("running"):
+                code = got.get("exit_code")
+                Path(rec["exit_path"]).write_text(str(code if isinstance(code, int) else 1),
+                                                   encoding="utf-8")
+                return True
+            if not data:
+                break
+    except WorkstationError as e:
+        if e.code != "not_found":
+            raise
+        # The workstation restarted and its processes with it.
+        _append_log(rec, b"\n[the workstation restarted while this job ran]\n")
+        rec.update(status="failed", exit_code=-1, ended_at=now, died=True)
+        return True
+    if (now - rec.get("started_at", now)) > rec.get("max_runtime_s", DEFAULT_MAX_RUNTIME_S):
+        rec.update(status="failed", exit_code=-1, ended_at=now, timed_out=True, close_wanted=True)
+        return True
+    return changed
+
+
+async def sync_workstation() -> None:
+    """Follow every workstation job (`B2323`): copy new output into its log,
+    write its exit file when it ends, close one that was killed or ran past
+    its limit. The monitor awaits this each tick before it reads the store;
+    a job whose workstation cannot be asked this tick is tried again next."""
+    jobs = _load()
+    now = time.time()
+    changed = False
+    for rec in jobs.values():
+        if not _in_workstation(rec):
+            continue
+        if rec.get("status") != "running" and not rec.get("close_wanted"):
+            continue
+        try:
+            changed = await _follow_one(rec, now) or changed
+        except Exception as e:   # noqa: BLE001 — one job's trouble is not the others'
+            logger.warning(
+                "bg job %s in the workstation not followed this tick: %s", rec.get("id"), e)
+    if changed:
+        # Merged into what is on disk now, so a job launched meanwhile stays.
+        fresh = _load()
+        for jid, rec in jobs.items():
+            if not (_in_workstation(rec) and jid in fresh):
+                continue
+            if fresh[jid].get("killed") and not rec.get("killed"):
+                # Killed while this tick read it: the kill stands.
+                fresh[jid]["offset"] = rec.get("offset", 0)
+                continue
+            fresh[jid] = rec
+        _save(fresh)
+
+
 def _read_output(rec: Dict[str, Any]) -> str:
     try:
         txt = Path(rec["log_path"]).read_text(encoding="utf-8", errors="replace")
@@ -285,6 +439,10 @@ def refresh() -> Dict[str, Dict[str, Any]]:
             rec["status"] = "done" if code == 0 else "failed"
             rec["ended_at"] = now
             changed = True
+        elif _in_workstation(rec):
+            # Followed by `sync_workstation`, which writes the exit file and
+            # reaps a runaway in the workstation; no pid here to look at.
+            continue
         elif (now - rec.get("started_at", now)) > rec.get("max_runtime_s", DEFAULT_MAX_RUNTIME_S):
             # Runaway / stuck — reap it but STILL surface a follow-up. `B1927`:
             # only while its pid is still the job; otherwise nothing is sent
@@ -362,6 +520,12 @@ def kill(job_id: str) -> Optional[Dict[str, Any]]:
     rec = jobs.get(job_id)
     if rec is None:
         return None
+    if rec.get("status") == "running" and _in_workstation(rec):
+        # Closed in the workstation by the monitor's next tick (`B2323`).
+        rec.update(status="failed", exit_code=-1, ended_at=time.time(), followed_up=True,
+                   killed=True, close_wanted=True)
+        _save(jobs)
+        return rec
     if rec.get("status") == "running":
         whose = _owned(rec)
         if whose == UNVERIFIABLE:
