@@ -23,7 +23,7 @@ GONE = f'{MAJOR}.1.0'  # stands for a pin Google pruned
 STABLE, CANARY, NEXT_MAJOR = f'{MAJOR}.3.10', f'{MAJOR}.4.2', f'{int(MAJOR) + 1}.0.1'
 
 
-def pruned(*, stable=True, platform_tools=None):
+def pruned(*, stable=True, platform_tools=None, licences=None):
     """The catalogue as Google served it on 2026-12-04: the pin gone, a stable
     and a canary revision of the same major, and a newer major."""
     archives = {('emulator', CANARY): {('linux', 'x64'): emulator_zip(marker=b'canary')},
@@ -34,7 +34,8 @@ def pruned(*, stable=True, platform_tools=None):
                                           ('macosx', 'aarch64'): emulator_zip(marker=b'stable')}
     return Repo(archives=archives, channels={('emulator', CANARY): 'channel-3',
                                              ('emulator', STABLE): 'channel-0',
-                                             ('emulator', NEXT_MAJOR): 'channel-0'})
+                                             ('emulator', NEXT_MAJOR): 'channel-0'},
+                licences=licences)
 
 
 @pytest.fixture
@@ -135,3 +136,15 @@ def test_the_android_vm_service_needs_nothing_once_the_successor_is_in(monkeypat
     B.ensure_package(layout, 'emulator', ('linux', 'x64'), B.Catalogue('x86_64'))
     source = service.install.__code__.co_names
     assert 'target_revision' in source and 'load_pins' not in source
+
+
+def test_a_successor_under_other_terms_is_never_installed(monkeypatch, layout, said):
+    """The operator accepted the pin's licence at a terminal; a fallback that
+    Google ships under other terms must not accept those for them, silently."""
+    repo = pruned(licences={('emulator', STABLE): 'android-sdk-preview-license'})
+    monkeypatch.setattr(B.urllib.request, 'urlopen', repo.urlopen)
+    pin(monkeypatch, emulator=GONE)
+    with pytest.raises(B.BootstrapError, match=f'no stable {MAJOR}.x after it'):
+        B.ensure_package(layout, 'emulator', ('linux', 'x64'), B.Catalogue('x86_64'))
+    assert repo.downloads() == []
+    assert not (layout.sdk / 'emulator').exists()

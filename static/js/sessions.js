@@ -19,6 +19,7 @@ import { onToolVisibilityApplied, toolShown } from './ui_visibility.js';   // `B
 import approvalModeModule from './approvalMode.js';   // `D-2026-10-09-01` §2
 import { getDefaultChat } from './appConfig.js';   // `B1228`
 import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
+import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`
 
 const API_BASE = window.location.origin;
 
@@ -449,6 +450,7 @@ function _deselectCurrentSession(sid) {
   try { approvalModeModule.load(null); } catch (_) {}
   uiModule.el('chat-history').innerHTML = '';
   uiModule.el('current-meta').textContent = 'Pantheon Chat';
+  paintLabelChrome(null);   // `B2415`
   Storage.remove('lastSessionId');
   history.replaceState(null, '', window.location.pathname);
   if (window.chatModule && window.chatModule.showWelcomeScreen) {
@@ -1018,7 +1020,8 @@ function createSessionItem(s) {
   let label = chatTitle;
   if (s.archived) label += ' [archived]';
   span.textContent = label;
-  span.title = (s.model ? s.model.split('/').pop() + ' · ' : '') + chatTitle;
+  // `B2415`: a labeled chat's tooltip names its labels before its title.
+  span.title = (s.model ? s.model.split('/').pop() + ' · ' : '') + labelPrefix(labelInfo(s)) + chatTitle;
   span.classList.add('text-ellipsis');
 
   // Double-click to rename (only when session is already selected)
@@ -1269,6 +1272,19 @@ function createSessionItem(s) {
   dropdown.appendChild(memoryItem);
   dropdown.appendChild(folderItem);
   if (!isOpenClaw) dropdown.appendChild(buildTagSubmenu(s, dropdown));   // `B2405`
+  if (!isOpenClaw) {
+    // `B2421`. Labels, on any chat: add one, or take one off with its name typed.
+    const labelsItem = document.createElement('button');
+    labelsItem.type = 'button';
+    labelsItem.className = 'dropdown-item-compact';
+    labelsItem.innerHTML = _icon('<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>') + '<span>Labels…</span>';
+    labelsItem.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dropdown.style.display = 'none';
+      openChatLabels(s.id);
+    });
+    dropdown.appendChild(labelsItem);
+  }
 
   // Separator before destructive actions
   const _sep = document.createElement('div');
@@ -1438,6 +1454,9 @@ function createSessionItem(s) {
     e.stopPropagation();
   });
 
+  // `B2415`: a labeled chat's labels, with a lock, read before its title.
+  const _labels = isOpenClaw ? null : labelBadges(s);
+  if (_labels) div.appendChild(_labels);
   div.appendChild(span);
   // `B2405`: two of its tags, then "+n".
   const _chips = isOpenClaw ? null : tagChips(s);
@@ -2973,6 +2992,8 @@ export function createDirectChat(url, modelId, endpointId, opts = {}) {
   if (metaEl) {
     metaEl.textContent = 'New Chat';
   }
+  // `B2415`: a new chat carries no labels until "New labeled chat" puts them on.
+  paintLabelChrome('New Chat');
 
   // Enable input
   const msgInput = document.getElementById('message');
@@ -3009,6 +3030,10 @@ export async function materializePendingSession() {
     if (pending.endpointId) {
       fd.append('endpoint_id', pending.endpointId);
     }
+    // `B2415`: "New labeled chat". The server seals the chat from its first row.
+    if (Array.isArray(pending.labels) && pending.labels.length) {
+      fd.append('labels', pending.labels.join(','));
+    }
 
     let res;
     try {
@@ -3043,6 +3068,9 @@ export async function materializePendingSession() {
     if (isIncognito && payload.id) {
       _markIncognito(payload.id);
     }
+    // `B2415`: the banner stays up across the gap before the list reloads
+    // with the new chat's labels in it.
+    if (pending.labelInfo && payload.id) _labelInfoById.set(payload.id, pending.labelInfo);
 
     // Clear any leftover document text selection from the previous session
     if (window.documentModule?.clearSelection) {
@@ -3132,6 +3160,7 @@ export function setCurrentSessionId(id) {
   try { window.__pantheonLastSelectedSessionId = id || ''; } catch (_) {}
   if (!id) {
     _suppressNextSessionLoading = true;
+    paintLabelChrome(null);   // `B2415`: no chat, no banner
     Storage.remove('lastSessionId');
     history.replaceState(null, '', window.location.pathname);
     document.querySelectorAll('.list-item.active-session, .session-item.active').forEach(el => {
@@ -3849,12 +3878,177 @@ export function paintChatName(el, name) {
     el.insertAdjacentHTML('afterbegin',
       `<span class="chat-name-fork" role="img" aria-label="Fork:">${forkIcon({ size: 12 })}</span>`);
   }
+  // `B2415`: the chat's own header carries its labels, and with it the banner
+  // and the browser tab.
+  if (el.id === 'current-meta') paintLabelChrome(title);
+}
+
+/**
+ * `B2415`. The labels of the chat on screen, everywhere they show outside the
+ * sidebar: before the header's title, the banner stuck to the top of the
+ * page, and the browser tab (`[Health] Title`). The chat on screen is the open
+ * one, or a "New labeled chat" not yet sent. No labels clears all three.
+ */
+const _labelInfoById = new Map();
+export function currentLabelInfo() {
+  if (currentSessionId) {
+    const s = sessions.find((x) => x.id === currentSessionId);
+    return labelInfo(s) || (s ? null : _labelInfoById.get(currentSessionId) || null);
+  }
+  return (_pendingChat && _pendingChat.labelInfo) || null;
+}
+
+/**
+ * `B2421`. A chat's labels changed: keep the row, the banner and the title
+ * in step with what the server now says.
+ */
+function _labelsChanged(sessionId, info) {
+  const s = sessions.find((x) => x.id === sessionId);
+  if (s) {
+    s.labels = info || null;
+    delete s.labels_by_model;
+  }
+  if (sessionId === currentSessionId) paintLabelChrome(null);
+  loadSessions().catch(() => {});
+}
+
+/** The label menu for one chat (labeled or not): add, or confirmed take-off. */
+export function openChatLabels(sessionId, info = undefined) {
+  const s = sessions.find((x) => x.id === sessionId);
+  const current = info === undefined ? labelInfo(s) : info;
+  return openLabelMenu(current, {
+    sessionId,
+    onChanged: (next) => _labelsChanged(sessionId, next),
+  });
+}
+
+/** `B2422`. The banner's Undo on a label the model added: the same confirmed removal. */
+async function undoModelLabels(sessionId, labels) {
+  const typed = await confirmLowering(labels.map((l) => String(l.name || l.key)));
+  if (typed == null) return;
+  try {
+    const data = await editChatLabels(sessionId, { remove: labels.map((l) => l.key), confirm: typed });
+    _labelsChanged(sessionId, data && data.info);
+  } catch (e) {
+    uiModule.showError(e.message);
+  }
+}
+
+export function paintLabelChrome(title) {
+  const info = currentLabelInfo();
+  const metaEl = document.getElementById('current-meta');
+  if (metaEl) {
+    metaEl.querySelectorAll(':scope > .chat-label-badges').forEach((n) => n.remove());
+    if (info) {
+      const badge = labelBadges({ labels: info });
+      if (badge) metaEl.insertBefore(badge, metaEl.firstChild);
+    }
+  }
+  const s = currentSessionId ? sessions.find((x) => x.id === currentSessionId) : null;
+  renderLabelBanner(document.getElementById('chat-label-banner'), info, {
+    onOpen: (i) => openChatLabels(currentSessionId, i),
+    raisedByModel: (s && s.labels_by_model) || [],
+    onUndo: currentSessionId ? (labels) => undoModelLabels(currentSessionId, labels) : null,
+  });
+  const shown = title != null ? title
+    : (metaEl ? Array.from(metaEl.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim() : '');
+  paintBrowserTitle(shown, info);
+}
+
+/**
+ * `B2419`. Before a labeled chat's message leaves the box: ask the server
+ * whether its model may take it. Resolves true when the send must wait (the
+ * cloud notice is up, or the labels keep this model out and the box says
+ * why); the message stays where it is. `resend` runs the send again once the
+ * owner chose "Send to <provider>". An unlabeled chat, or a check that cannot
+ * be made, never holds a send: the server asks the same guard on every call.
+ */
+export async function labeledRouteHold(sessionId, resend) {
+  const host = document.getElementById('cloud-notice');
+  const info = currentLabelInfo();
+  if (!sessionId || !info) {
+    renderCloudNotice(host, null);
+    return false;
+  }
+  let answer = null;
+  try { answer = await checkRoute(sessionId); } catch (_) { return false; }
+  if (!answer || answer.ok) {
+    renderCloudNotice(host, null);
+    return false;
+  }
+  if (answer.notice) {
+    renderCloudNotice(host, answer.notice, {
+      info,
+      onSend: async (notice) => {
+        try {
+          await sendToProvider(sessionId, notice.url);
+        } catch (e) {
+          if (uiModule && uiModule.showError) uiModule.showError(e.message);
+          return;
+        }
+        renderCloudNotice(host, null);
+        if (typeof resend === 'function') resend();
+      },
+      onSwitch: () => {
+        renderCloudNotice(host, null);
+        const picker = document.getElementById('model-picker-btn');
+        if (picker) picker.click();
+      },
+    });
+    return true;
+  }
+  renderCloudNotice(host, null);
+  if (answer.sentence && uiModule && uiModule.showError) uiModule.showError(answer.sentence);
+  return Boolean(answer.sentence);
+}
+
+/** `B2420`. The badge beside a labeled chat's reply: local or cloud. */
+export function paintReplyBadge(roleEl, locality, where = '') {
+  if (!currentLabelInfo()) return null;
+  return chatRenderer.paintReplyLocality(roleEl, locality, where);
+}
+
+/**
+ * `B2415`. "New labeled chat": pick the labels, then start a chat the way
+ * *New chat* does (`startNewChat`, the app's own handler) and put them on it.
+ * The labels go to the server with the chat's first message
+ * (`materializePendingSession`), which makes the chat sealed from its first
+ * row. Resolves true when a labeled chat is waiting for its first message.
+ */
+export async function startLabeledChat(startNewChat, { keys = null } = {}) {
+  let picked = keys;
+  let shown = [];
+  if (!picked) {
+    picked = await openLabelPicker({
+      fetchList: async () => { shown = await fetchLabels(); return shown; },
+    });
+  }
+  if (!picked || !picked.length) return false;
+  if (!shown.length) {
+    try { shown = await fetchLabels(); } catch (_) { shown = []; }
+  }
+  if (typeof startNewChat === 'function') await startNewChat();
+  if (!_pendingChat) {
+    uiModule.showError('A labeled chat needs a model to start it. Add a model, then try again.');
+    return false;
+  }
+  let pol = null;
+  try { pol = await fetchLabelPolicy(picked); } catch (_) { pol = null; }
+  _pendingChat.labels = [...picked];
+  _pendingChat.labelInfo = pendingInfo(picked, shown, pol);
+  paintLabelChrome('New chat');
+  return true;
 }
 
 // Export all functions to window for use in main app
 const sessionModule = {
   forkTitle,
   paintChatName,
+  paintLabelChrome,
+  currentLabelInfo,
+  labeledRouteHold,    // `B2419`
+  paintReplyBadge,     // `B2420`
+  startLabeledChat,
   confirmChatTidy,
   describeChatTidy,
   initDependencies,

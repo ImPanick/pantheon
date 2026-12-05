@@ -292,7 +292,7 @@ def setup_apollo_routes() -> APIRouter:
                 raise ApolloRefused(f"A task is one of: {', '.join(tasks.STATES)}.")
             names: Dict[str, str] = {}
             rows = tasks.list_for(db, owner, state=state, include_done=include_done,
-                                  space=_view(db, owner, space))
+                                  space=_view(db, owner, space), cleared="*")   # `B2429`: the person's own pane
             kept = progress.for_tasks(db, [t.id for t in rows])
             # A goal's card counts its whole team's tokens, as its board does.
             team_tokens = fleet.goal_tokens(db, owner, rows, kept)

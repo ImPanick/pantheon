@@ -84,9 +84,15 @@ def test_manage_session_fork_reaches_uuid(monkeypatch):
     # Regression for the missing `import uuid`: the fork action also mints a new
     # session id and must not NameError. Mocks the DB query layer so the fork
     # branch reaches the uuid call without a real sessions table.
+    class _Unlabeled:
+        # `B2413`: the query keeps to chats with no label (`label_set IS NULL`).
+        def is_(self, other):
+            return other is None
+
     class FakeDbSession:
         id = "id"
         owner = "owner"
+        label_set = _Unlabeled()
 
     class FakeQ:
         def filter(self, *a, **k):

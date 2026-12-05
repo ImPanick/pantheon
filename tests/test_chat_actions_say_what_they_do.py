@@ -87,6 +87,7 @@ def test_archiving_the_open_chat_leaves_it(sandbox, open_chat, expect_left):
         globalThis.fetch = async () => ({ ok: true });
         globalThis.chatModule = { detachCurrentStream: (id) => calls.detached.push(id), showWelcomeScreen: () => { calls.welcome += 1; } };
         const _forceSidebarOpen = () => {};
+        const paintLabelChrome = () => {};   // `B2415`: no labeled chat here
         const loadSessions = async () => { calls.loads += 1; };
         %s
         const handler = %s;

@@ -8,6 +8,7 @@ import Storage from './storage.js';
 import themeModule from './theme.js';
 import markdownModule from './markdown.js';
 import sessionModule from './sessions.js';
+import { labelInfo, notificationFor, toastFor } from './chatLabels.js';   // `B2415`
 import documentModule from './document.js?v=20261009approvalcensus';
 
 import { scrollBehavior } from './motion.js';
@@ -932,6 +933,23 @@ export function handleUIControl(uiData) {
 }
 
 /**
+ * `B2415`. The words a notification about a labeled chat may use, or null.
+ * A chat not yet in the list (the first reply of a new one) is the chat on
+ * screen, whose labels `currentLabelInfo` knows.
+ */
+function _labeledWords(sessionId, kind) {
+  if (!sessionModule) return null;
+  var sessions = sessionModule.getSessions ? sessionModule.getSessions() : [];
+  var sess = sessions.find(function(s) { return s.id === sessionId; });
+  var info = labelInfo(sess);
+  if (!info && !sess && sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId() === sessionId
+      && sessionModule.currentLabelInfo) {
+    info = sessionModule.currentLabelInfo();
+  }
+  return notificationFor(info, kind);
+}
+
+/**
  * Notify user when a background stream completes.
  */
 export function notifyStreamComplete(sessionId, query) {
@@ -940,8 +958,11 @@ export function notifyStreamComplete(sessionId, query) {
   if (!isHidden && !isOtherSession) return;
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   var body = query ? 'Response to "' + query.substring(0, 60) + '" is ready' : 'Your chat response has completed';
-  var notification = new Notification('Response Complete', {
-    body: body,
+  // `B2415`: a labeled chat's notification names its labels and carries no
+  // word of the chat, since it shows on a lock screen and in the OS's history.
+  var labeled = _labeledWords(sessionId, 'reply');
+  var notification = new Notification(labeled ? labeled.title : 'Response Complete', {
+    body: labeled ? labeled.body : body,
     tag: 'stream-' + sessionId,
   });
   notification.onclick = function() {
@@ -964,6 +985,30 @@ export function insertStreamDoneToast(sessionId, query) {
   var sess = sessions.find(function(s) { return s.id === sessionId; });
   var name = sess ? sess.name : 'another chat';
   var preview = query ? '"' + query.substring(0, 50) + (query.length > 50 ? '...' : '') + '"' : '';
+  // `B2415`: in another chat's view, a labeled chat shows its labels, not its words.
+  var labeledToast = toastFor(labelInfo(sess));
+  if (labeledToast) {
+    var tdiv = document.createElement('div');
+    tdiv.className = 'msg msg-system stream-done-toast';
+    tdiv.tabIndex = 0;
+    tdiv.setAttribute('role', 'button');
+    tdiv.dataset.a11yActivatable = '1';
+    var tbody = document.createElement('div');
+    tbody.className = 'body';
+    var tdot = document.createElement('span');
+    tdot.className = 'stream-done-indicator';
+    tdot.textContent = '●';
+    var tword = document.createElement('span');
+    tword.textContent = labeledToast;
+    tbody.append(tdot, tword);
+    tdiv.appendChild(tbody);
+    tdiv.addEventListener('click', function() {
+      if (sessionModule) sessionModule.selectSession(sessionId);
+    });
+    box.appendChild(tdiv);
+    uiModule.scrollHistory();
+    return;
+  }
   var div = document.createElement('div');
   div.className = 'msg msg-system stream-done-toast';
   // `B1576`. Pressing it opens the chat whose reply is ready; from the
@@ -993,8 +1038,9 @@ export function notifyResearchComplete(sessionId, query) {
   if (!isHidden && !isOtherSession) return;
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   var body = query ? 'Research on "' + query.substring(0, 60) + '" is ready' : 'Your deep research has completed';
-  var notification = new Notification('Research Complete', {
-    body: body,
+  var labeled = _labeledWords(sessionId, 'research');   // `B2415`
+  var notification = new Notification(labeled ? labeled.title : 'Research Complete', {
+    body: labeled ? labeled.body : body,
     tag: 'research-' + sessionId,
   });
   notification.onclick = function() {
