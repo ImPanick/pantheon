@@ -129,6 +129,11 @@ STORES: dict[tuple[str, str], tuple[str, str]] = {
                      "a corrupt file is never what gets copied"),
 
     # ── rebuildable: overwriting a corrupt one is the repair ─────────────────
+    # `B2335`: the Code window's paid-model tokens today, per person. A bad
+    # read is `{}`, so the write after it starts the day's count again; the
+    # most it costs is one day's allowance, and it is gone at midnight UTC.
+    ("src/code_assist.py", "_usage_path()"): (
+        REBUILDABLE, "a day's token count per person; it starts again each UTC day"),
     ("core/auth.py", "self._sessions_path"): (
         REBUILDABLE, "session tokens; the worst case is everyone logs in again"),
     ("services/memory/skills.py", "self.usage_file"): (
