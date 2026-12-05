@@ -100,6 +100,9 @@ const SVG = {
   dock: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M13.5 4.5v15"/><path d="M16 10l2 2-2 2"/>',
   eyeOff: '<path d="M2.5 12s3.5-6.5 9.5-6.5c1.6 0 3 .4 4.2 1M21.5 12s-3.5 6.5-9.5 6.5c-1.6 0-3-.4-4.2-1"/><path d="M4.5 19.5l15-15"/>',
   locate: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
+  // `code-ide` P18: the side bar's Problems and Testing tabs.
+  problems: '<path d="M12 4 3 19.5h18z"/><path d="M12 10v4.5M12 17v.01"/>',
+  flask: '<path d="M9.5 3.5h5M10.5 3.5v6L5 18.5a1.5 1.5 0 001.3 2h11.4a1.5 1.5 0 001.3-2L13.5 9.5v-6"/><path d="M7.5 15h9"/>',
   branch: '<circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8.5" r="2"/><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6"/>',
 };
 function _svg(name, size = 16) {
@@ -176,6 +179,16 @@ function _ibtn(icon, label, onClick, cls = '') {
   b.setAttribute('aria-label', label);
   b.appendChild(_svg(icon));
   b.addEventListener('click', (e) => { e.preventDefault(); onClick(e); });
+  return b;
+}
+
+/** A side bar tab (`code-ide` P18): its icon, its name and, for some, a count. */
+function _sideTab(icon, name, title, counted) {
+  const b = _el('button', 'cde-side-tab');
+  b.title = title;
+  b.appendChild(_svg(icon, 16));
+  b.appendChild(_el('span', 'cde-side-tab-l', name));
+  if (counted) b.appendChild(_el('span', 'cde-side-count', ''));
   return b;
 }
 
@@ -279,19 +292,17 @@ function _build() {
   side.setAttribute('aria-label', 'Project');
   const sideTabs = _el('div', 'cde-side-tabs');
   sideTabs.setAttribute('role', 'tablist');
-  const filesTab = _el('button', 'cde-side-tab is-on', 'Files');
-  const searchTab = _el('button', 'cde-side-tab', 'Search');
-  const scmTab = _el('button', 'cde-side-tab', 'Git');
-  scmTab.appendChild(_el('span', 'cde-side-count', ''));
-  scmTab.title = 'Source control (Ctrl+Shift+G)';
-  const problemsTab = _el('button', 'cde-side-tab', 'Problems');
-  problemsTab.appendChild(_el('span', 'cde-side-count', ''));
-  problemsTab.title = 'What the language servers report (Ctrl+Shift+M)';
-  const runTab = _el('button', 'cde-side-tab', 'Run');
-  runTab.title = 'Run and Debug (Ctrl+Shift+D)';
-  const testsTab = _el('button', 'cde-side-tab', 'Testing');
-  testsTab.appendChild(_el('span', 'cde-side-count', ''));
-  testsTab.title = 'The project\'s tests';
+  // `code-ide` P18: six named tabs did not fit a 260px side bar ("Testing"
+  // ran past its edge). Each tab is its icon, and the open one also shows
+  // its name while the bar is wide enough; every tab keeps its name for a
+  // screen reader and a tooltip.
+  const filesTab = _sideTab('files', 'Files', 'Files', false);
+  filesTab.classList.add('is-on');
+  const searchTab = _sideTab('search', 'Search', 'Find in files (Ctrl+Shift+F)', false);
+  const scmTab = _sideTab('branch', 'Git', 'Source control (Ctrl+Shift+G)', true);
+  const problemsTab = _sideTab('problems', 'Problems', 'What the language servers report (Ctrl+Shift+M)', true);
+  const runTab = _sideTab('play', 'Run', 'Run and Debug (Ctrl+Shift+D)', false);
+  const testsTab = _sideTab('flask', 'Testing', 'The project\'s tests', true);
   for (const [b, which] of [[filesTab, 'files'], [searchTab, 'search'], [scmTab, 'scm'], [problemsTab, 'problems'],
     [runTab, 'run'], [testsTab, 'tests']]) {
     b.type = 'button';
@@ -583,19 +594,18 @@ function _emptyHost(g) {
   start.appendChild(_btn('Every command', () => _palette('>')));
   box.appendChild(start);
   const recent = (_settings.recent_projects || []).filter((p) => p !== _project).slice(0, 8);
-  if (recent.length) {
-    box.appendChild(_el('p', 'cde-welcome-h', 'Recent projects'));
-    const ul = _el('ul', 'cde-welcome-recent');
-    for (const p of recent) {
-      const li = _el('li');
-      const b = _btn('', () => _setProject(p), 'cde-welcome-proj');
-      b.appendChild(_el('span', 'cde-welcome-name', _base(p)));
-      b.appendChild(_el('span', 'cde-welcome-path', p));
-      b.setAttribute('aria-label', `Open ${_base(p)}, ${p}`);
-      li.appendChild(b);
-      ul.appendChild(li);
-    }
-    box.appendChild(ul);
+  if (recent.length) box.appendChild(_projectList('Recent projects', recent));
+  // `code-ide` P18: with no project and nothing recent, the middle of the page
+  // was one line and a button; it lists the folders the workstation already
+  // holds, so the first project is a press away.
+  if (!_project && recent.length < 8) {
+    const slot = _el('div', 'cde-welcome-found');
+    box.appendChild(slot);
+    _api('/api/code/projects').then((got) => {
+      const have = new Set(recent);
+      const more = ((got && got.projects) || []).map((p) => p.path).filter((p) => p && !have.has(p)).slice(0, 8 - recent.length);
+      if (more.length && slot.isConnected) slot.replaceWith(_projectList('In your workstation', more));
+    }).catch(() => { /* the button above still opens any folder */ });
   }
   if (_project) {
     const keys = _el('ul', 'cde-empty-keys');
@@ -612,6 +622,24 @@ function _emptyHost(g) {
   const keymap = { default: 'Standard', vscode: 'VS Code', vim: 'Vim', emacs: 'Emacs' }[_settings.keymap] || 'Standard';
   box.appendChild(_btn(`Editor settings (keys: ${keymap})`, () => _openSettings(), 'cde-welcome-set'));
   g.other.appendChild(box);
+}
+
+/** A welcome page list of projects to open, under its heading. */
+function _projectList(heading, paths) {
+  const wrap = _el('div', 'cde-welcome-list');
+  wrap.appendChild(_el('p', 'cde-welcome-h', heading));
+  const ul = _el('ul', 'cde-welcome-recent');
+  for (const p of paths) {
+    const li = _el('li');
+    const b = _btn('', () => _setProject(p), 'cde-welcome-proj');
+    b.appendChild(_el('span', 'cde-welcome-name', _base(p)));
+    b.appendChild(_el('span', 'cde-welcome-path', p));
+    b.setAttribute('aria-label', `Open ${_base(p)}, ${p}`);
+    li.appendChild(b);
+    ul.appendChild(li);
+  }
+  wrap.appendChild(ul);
+  return wrap;
 }
 
 function _textState(doc) {
