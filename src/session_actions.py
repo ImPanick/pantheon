@@ -101,6 +101,11 @@ async def run_auto_sort(owner: str, skip_llm: bool = False, delete_throwaway: bo
                 continue
             if is_session_recently_active(row, now=cleanup_now):
                 continue
+            # `B2427`. An air-gapped chat's messages are in its compartment, out
+            # of this count's reach: it is never taken for empty or trivial
+            # here. Its labels' retention purge is what ends it.
+            if getattr(row, "compartment", None):
+                continue
 
             msg_count = db.query(DbMsg.id).filter(
                 DbMsg.session_id == row.id

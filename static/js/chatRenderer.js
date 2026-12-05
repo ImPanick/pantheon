@@ -23,6 +23,7 @@ import { buildAllowRuleChooser } from './trustLadder.js';
 import { renderAgentStop, renderAgentNote, withdrawContinueOffers, compactionFromRecord, trimFromRecord } from './agentStops.js';
 import { scrollBehavior } from './motion.js';
 import { forkIcon } from './icons.js';
+import replyQuotes from './replyQuotes.js';   // `B2262` reply-to quotes
 import reactionsModule from './reactions.js';   // `B1736`
 import { buildReplyError } from './chatStreamErrors.js';   // `B1200`
 import { memoryConfidencePill } from './memoryFacts.js';
@@ -859,6 +860,37 @@ export function modelRouteLabel(
     return model + ' (' + from + ' -> ' + to + ')';
   }
   return shortModel(requested) + ' -> ' + shortModel(actual);
+}
+
+/** The badge's words: "Local" or "Cloud · OpenRouter". */
+export function localityText(locality, where = '') {
+  if (locality === 'local') return 'Local';
+  if (locality === 'cloud') return where ? `Cloud · ${where}` : 'Cloud';
+  return '';
+}
+
+/**
+ * `B2420`. Put (or refresh) the badge beside a labeled chat's reply's model
+ * name: where it was answered, local or cloud, as the server said. The server
+ * saves `locality` only on a labeled chat's replies, and the live stream
+ * paints it only in one (`sessions.paintReplyBadge`).
+ */
+export function paintReplyLocality(roleEl, locality, where = '') {
+  if (!roleEl) return null;
+  const text = localityText(locality, where);
+  let badge = roleEl.querySelector(':scope > .reply-locality');
+  if (!text) { if (badge) badge.remove(); return null; }
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'reply-locality';
+    roleEl.appendChild(badge);
+  }
+  badge.classList.toggle('is-cloud', locality === 'cloud');
+  badge.textContent = text;
+  badge.title = locality === 'cloud'
+    ? 'Answered by a cloud model: this message left this server.'
+    : 'Answered by a model on this server.';
+  return badge;
 }
 
 export function replyModelPair(modelName, metadata) {
@@ -4865,6 +4897,9 @@ export function addMessage(role, content, modelName, metadata) {
       _roleText = metadata.character_name;
     }
     r.textContent = _roleText;
+    if (role !== 'user' && metadata && metadata.locality) {
+      paintReplyLocality(r, metadata.locality, replyModels.actualEndpointLabel || '');   // `B2420`
+    }
     if (role !== 'user') {
       const endpointChanged = Boolean(
         replyModels.requestedEndpointId
@@ -4883,6 +4918,17 @@ export function addMessage(role, content, modelName, metadata) {
     b.className = 'body';
 
     let text = markdownModule.squashOutsideCode(stripToolBlocks(textRaw || ''));
+    // `B2262`. A message that replies to highlighted words carries them as a
+    // preamble (`replyQuotes.withQuotes`); the bubble draws them as quote cards
+    // above the person's own words, live and after a reload alike.
+    let _replyQuotes = [];
+    if (role === 'user' && typeof textRaw === 'string') {
+      const split = replyQuotes.splitQuotes(textRaw);
+      if (split.quotes.length) {
+        _replyQuotes = split.quotes;
+        text = markdownModule.squashOutsideCode(stripToolBlocks(split.body));
+      }
+    }
     if (role === 'assistant') {
       text = resolveDocumentPlaceholderLinks(text, metadata);
     }
@@ -4921,6 +4967,9 @@ export function addMessage(role, content, modelName, metadata) {
     }
 
 	    wrap.dataset.raw = text;
+	    // `B2262`: the whole message, quotes included, is what an edit, a
+	    // re-send and the cut on the server match against.
+	    if (_replyQuotes.length) wrap.dataset.raw = textRaw;
 	    if (metadata?._db_id) wrap.dataset.dbId = metadata._db_id;
     // `B1214`: the compaction marker says what it is, so it is found by that.
     if (isCompacted && role !== 'user') wrap.dataset.compacted = 'true';
@@ -4980,6 +5029,11 @@ export function addMessage(role, content, modelName, metadata) {
         const instrMatch = b.textContent.match(/Instruction:\s*([\s\S]*)$/);
         const instrText = instrMatch ? instrMatch[1].trim() : '';
         b.innerHTML = '<span class="doc-edit-tag">Doc edit: ' + lineRef + '</span> ' + markdownModule.processWithThinking(instrText);
+      }
+
+      if (_replyQuotes.length) {
+        b.insertBefore(replyQuotes.renderQuoteCards(_replyQuotes), b.firstChild);
+        wrap.classList.add('msg-has-quotes');
       }
 
       // Render attachment cards
@@ -5146,6 +5200,8 @@ const chatRenderer = {
   sameModelName,
   modelRouteLabel,
   replyModelPair,
+  localityText,         // `B2420`
+  paintReplyLocality,   // `B2420`
   modelColor,
   applyModelColor,
   getModelCost,
