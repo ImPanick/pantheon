@@ -123,7 +123,7 @@ fastembed==0.9.1
 # `B2191`. Imported directly (`services/tts/tts_service.py` fetches the voice
 # models with it; `docker/bake_piper_voice.py` bakes them). fastembed 0.9.1 and
 # faster-whisper bring it and fastembed holds it below 2.0, so this is the
-# newest 1.x (2.4.0 is out): move it with a fastembed release that allows 2.
+# newest 1.x (2.6.0 is out, 2026-12-05): move it with a fastembed release that allows 2.
 huggingface-hub==1.33.0
 # `B1743`. Imported directly (uploads, gallery, screen marks, tool-result
 # pictures) and until now pinned only through fastembed. 13.0.0 (2026-10-16)

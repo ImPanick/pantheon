@@ -16,5 +16,5 @@ fastapi==0.163.2
 uvicorn==0.55.0
 # Fetches the weights while the image is built (`snapshot_download`); never
 # at run time (`HF_HUB_OFFLINE=1`). The newest 1.x: chatterbox-tts's
-# transformers 5.2.0 and gradio 6.8.0 both hold it below 2.0 (2.4.0 is out).
+# transformers 5.2.0 and gradio 6.8.0 both hold it below 2.0 (2.6.0 is out, 2026-12-05).
 huggingface-hub==1.33.0
