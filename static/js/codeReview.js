@@ -121,7 +121,10 @@ export function createReviewPane(opts) {
       pick.appendChild(_el('span', `cde-review-st cde-review-st-${f.status}`, f.status));
       pick.appendChild(_el('span', 'cde-review-path', f.path));
       if (f.rejected.size) pick.appendChild(_el('span', 'cde-review-undone', `${f.rejected.size} undone`));
-      pick.title = `${STATUS[f.status] || 'Changed'}: ${f.path}`;
+      // `code-ide` P11 (`B2331`): the agents whose tools wrote it, from their checkpoints.
+      const by = Array.isArray(f.by) ? f.by.filter(Boolean) : [];
+      if (by.length) pick.appendChild(_el('span', 'cde-review-by', `by ${by.join(', ')}`));
+      pick.title = `${STATUS[f.status] || 'Changed'}: ${f.path}${by.length ? `, by ${by.join(', ')}` : ''}`;
       pick.addEventListener('click', () => { _at = i; _drawList(); _drawFile(); });
       const tick = _el('input', 'cde-review-tick');
       tick.type = 'checkbox';

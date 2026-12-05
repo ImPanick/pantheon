@@ -24,7 +24,7 @@ const POLL_MS = 4000;
 /** One child in words, for its row. Pure, so a test can read it. */
 export function childLine(kid) {
   const k = kid || {};
-  const who = AGENT_WORDS[k.agent] || 'Child';
+  const who = AGENT_WORDS[k.agent] || String(k.agent_name || '').trim() || 'Child';   // P11: a saved agent by its name
   const what = String(k.description || k.title || '').trim() || 'a sub-task';
   const state = String(k.state_words || k.state || '').trim();
   let tail = '';

@@ -206,6 +206,30 @@ export function agentOptions(list) {
   return out;
 }
 
+/** `code-ide` P11 (`B2331`). The picker's groups beyond the project's own
+ *  agents: the person's saved agents (the agents hall's, approved ones
+ *  only, as `/api/code/agents` lists them) and the leads of their open
+ *  Apollo goals. Each group is `{ label, options }`, each option as
+ *  `agentOptions` makes them; an empty group is left out. */
+export function teamOptions(saved, leads) {
+  const groups = [];
+  const savedOpts = (Array.isArray(saved) ? saved : [])
+    .filter((a) => a && a.id && a.name)
+    .map((a) => ({ value: a.id, label: a.name, title: `${a.name}, one of your saved agents${a.tagline ? `: ${a.tagline}` : ''}. Its own tools and steps, never more than this chat holds.` }));
+  if (savedOpts.length) groups.push({ label: 'Your saved agents', options: savedOpts });
+  const leadOpts = (Array.isArray(leads) ? leads : [])
+    .filter((a) => a && a.id && a.name)
+    .map((a) => ({ value: a.id, label: `${a.name}${a.goal_title ? ` (${a.goal_title})` : ''}`, title: `Apollo’s lead for “${a.goal_title || 'a goal'}”. Its tools, never more than this chat holds; outside your workstation each run, write or site it reaches asks first.` }));
+  if (leadOpts.length) groups.push({ label: 'Apollo’s goal leads', options: leadOpts });
+  return groups;
+}
+
+/** The words for who changed a file, in the reload line: "Apollo's lead
+ *  (Cart fixer) changed cart.py". Without a name, the workstation did. */
+export function changedBy(name, file) {
+  return name ? `${name} changed ${file}` : `${file} changed in your workstation`;
+}
+
 /** One line for the log from a stream event, or null for an event the log
  *  does not show. */
 export function toolLine(ev) {
@@ -288,10 +312,12 @@ export function checkpointLabel(row, words) {
   if (row.when === 'revert') return `Before going back to message ${row.message} (${when})`;
   if (row.when === 'restore') return `Before a restore (${when})`;
   if (row.when === 'manual') return `Saved by you${row.tool && row.tool !== 'saved by you' ? `: ${row.tool}` : ''} (${when})`;
-  return `${row.when === 'after' ? 'After' : 'Before'} ${row.tool || 'a tool'} (${when})`;
+  const who = row.agent_name && row.agent ? ` by ${row.agent_name}` : '';
+  return `${row.when === 'after' ? 'After' : 'Before'} ${row.tool || 'a tool'}${who} (${when})`;
 }
 
 export default {
   REF_MAX_LINES, REF_MAX, parseRefs, escapePath, selectionRef, refAt, snippet, withReferences, bangCommand,
   intentOf, commandAt, commandsFor, modelFor, toolLine, turnsOf, cutBefore, markFor, applyDecisions, checkpointLabel,
+  teamOptions, changedBy,
 };
