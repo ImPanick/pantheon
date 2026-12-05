@@ -47,7 +47,7 @@ ddgs==9.16.1
 # CREDITS.md. PDF *text* extraction goes through pypdf (BSD-3-Clause) and works
 # without PyMuPDF; installing it unlocks form-filling, the PDF viewer's page
 # render, annotation fill, and fillable-PDF detection on chat attachments.
-PyMuPDF==2.1
+PyMuPDF==2.2
 
 # Office / EPUB document text extraction (chat attachments + the personal-docs
 # RAG index). markitdown (MIT, Microsoft) converts .docx/.xlsx/.pptx/.xls/.epub
@@ -71,4 +71,4 @@ PyMuPDF==2.1
 # `B2190`. 0.1.9 (2026-10-21) is 34 days old at this bump (2026-11-24), so it
 # clears the same bar. It declares Python <3.15, one more thing that holds the
 # image on 3.14 (`D-2026-11-24-03`).
-markitdown[docx,pptx,xlsx,xls]==0.1.9
+markitdown[docx,pptx,xlsx,xls]==0.1.10

@@ -40,7 +40,7 @@
 # beside the pin. They are the reason the pin may not move past a boundary, and
 # deleting them would lose that reason.
 
-fastapi==0.165.0
+fastapi==0.165.1
 # `B2191`. Imported directly (`app.py`, `core/middleware.py`, `src/`,
 # `routes/`: middleware, responses, the static mounts, the test client) and
 # until now pinned only through FastAPI, which floats it: FastAPI 0.165
@@ -51,7 +51,7 @@ starlette==1.10.0
 # hand work back to the event loop with `anyio.from_thread`); Starlette and
 # httpx bring it, which is not a promise this tree may lean on.
 anyio==4.16.0
-uvicorn==0.54.0
+uvicorn==0.55.0
 # `D-2026-10-31-01`. The live desktop is a WebSocket both ways: Uvicorn serves
 # the browser's end with it (plain `uvicorn`, not `uvicorn[standard]`, brings no
 # WebSocket library, and refuses every upgrade without one), and
@@ -63,7 +63,7 @@ websockets==17.4
 # `Form`/`File` body, and refuses to register an upload route without it.
 python-multipart==0.0.34
 python-dotenv==1.2.4
-httpx==0.28.1
+httpx==0.29.0
 # Range before pinning: >=1.0,<2.0. httpcore 2.x is a breaking rewrite of the
 # transport layer httpx sits on; do not move this pin to 2.x without moving
 # httpx with it.
@@ -86,13 +86,13 @@ pydantic==2.14.4
 # did until 2.x (`B621`). The product's own `BaseSettings` went with `B550`;
 # the pin stays so the image resolves the version this tree is tested with
 # (`B1548`).
-pydantic-settings==2.16.3
-SQLAlchemy==2.1.9
+pydantic-settings==2.16.4
+SQLAlchemy==2.1.10
 # `B1743`. 6.19.0 carries eighteen advisories (crafted PDFs that loop forever
 # in the xref, trailer, outline and object-cloning readers), each reachable
 # from an attached document; 6.21.4 (2026-10-28) is the first release with
 # none of them.
-pypdf==7.1.1
+pypdf==7.2.0
 beautifulsoup4==4.15.0
 # `B2197`: held at 3.5.1 although 3.5.3 is out. From 3.5.2 the detector ranks
 # a Japanese codec (euc_jis_2004) for a GB2312 line of Chinese that quotes
@@ -130,10 +130,10 @@ huggingface-hub==1.33.0
 # is the first release with none of the fifty-seven advisories pip-audit
 # reports against 12.3.0; it needs Python 3.11, which CI and the image have.
 pillow==13.0.0
-youtube-transcript-api==1.2.5
+youtube-transcript-api==1.2.6
 # Markdown rendering for research reports (src/visual_report.py).
 # Imported at module-top so it's a hard core dep, not optional.
-markdown==3.11.3
+markdown==3.11.4
 # HTML sanitizer for rendered research reports (src/visual_report.py). Report
 # content is untrusted (LLM output over crawled pages) and report pages run
 # under a relaxed CSP, so the rendered HTML is allowlist-sanitized.
@@ -158,8 +158,8 @@ caldav==3.7.0
 # parser, which expands entities). Only youtube-transcript-api brought it, so
 # a release of that package that dropped it would have broken contact sync.
 defusedxml==0.7.1
-cryptography==50.0.2
-bcrypt==5.0.0
+cryptography==51.0.1
+bcrypt==5.1.0
 # MCP SDK. A major version of it is a migration, not a bump: Dependabot ignores
 # semver-major for `mcp` (`.github/dependabot.yml`), and
 # `tests/test_mcp_dependency_compatibility.py` holds this pin to one major line.
@@ -189,7 +189,7 @@ mcp==2.3.0
 # arguments against the tool's input schema before the tool runs); the MCP
 # SDK and chromadb-client bring it today.
 jsonschema==4.26.0
-pyotp==2.12.1
+pyotp==2.12.4
 qrcode[pil]==8.2
 croniter==7.0.0
 # The MCP SDK's HTTP transports run on httpx2 since mcp 2.x, and
@@ -197,7 +197,7 @@ croniter==7.0.0
 # (`B621`); everything else at runtime uses `httpx` above. starlette.testclient
 # prefers it too, since Starlette 1.2.0, and warns on every TestClient import
 # when only classic httpx is present.
-httpx2==2.16.2
+httpx2==2.18.0
 # DATABASE_URL defaults to sqlite (core/database.py), but when pointed at an
 # external Postgres, SQLAlchemy's postgresql dialect imports psycopg2 inside
 # create_engine() and raises ModuleNotFoundError if missing. -binary avoids
