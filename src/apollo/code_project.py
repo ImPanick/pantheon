@@ -160,6 +160,8 @@ async def ensure(db, owner: Optional[str], task) -> Optional[str]:
         from src.code_children import bind_goal
         bind_goal(db, owner, task.id, root)
         db.commit()
+        from src import code_focus
+        code_focus.note(owner, root, agent=getattr(task, "lead_agent", None), name="Apollo")
         return root
     except Exception:  # noqa: BLE001 — the lead works in its own folder, as before
         logger.warning("Could not give goal %s a project in Code", getattr(task, "id", "?"), exc_info=True)

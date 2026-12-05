@@ -147,6 +147,19 @@ def test_with_no_project_named_one_is_made_from_the_goal(db, station):
     assert asyncio.run(CP.ensure(db, ADA, goal)) == got and len(station.ran) == 1, "made once"
 
 
+def test_the_code_page_follows_a_new_project_before_its_first_file(db, station):
+    import src.code_focus as FOCUS
+    FOCUS._reset_for_tests()
+    goal = _goal(db)
+    got = asyncio.run(CP.ensure(db, ADA, goal))
+    seen = FOCUS.latest(ADA)
+    assert seen and seen["project"] == got and seen["agent_name"] == "Apollo", "the page follows Apollo there"
+    first = seen["seq"]
+    asyncio.run(CP.ensure(db, ADA, goal))
+    assert FOCUS.latest(ADA)["seq"] == first, "noted once, when bound"
+    FOCUS._reset_for_tests()
+
+
 def test_a_goal_the_person_bound_stays_where_they_put_it(db, station):
     goal = _goal(db)
     CC.bind_goal(db, ADA, goal.id, f"{PROJECTS}/mine")
