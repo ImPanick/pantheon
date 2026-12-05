@@ -225,7 +225,10 @@ async def test_a_lead_whose_model_answers_nothing_leaves_the_goal_asking_never_d
     tid = await w.go(VENUE)
     goal = await w.task(tid)
     assert goal["state"] == "needs_you", goal
-    assert goal["question"] == "The lead's run stopped: Its model answered nothing. Run it again?"
+    # Named, with its likely cause (the owner's test on Cybertooth, 2026-12-04).
+    assert goal["question"] == ("The lead's run stopped: scripted answered nothing. A small local model "
+                                "often stops like this when the prompt fills its context; a larger "
+                                "model, or a larger context, usually gets through. Run it again?")
     assert goal["outcome"] is None
     assert [meta.get("kind") for _who, _line, meta in w.posted] == ["run_failed"]
 
@@ -242,8 +245,9 @@ async def test_a_lead_whose_model_cannot_be_reached_says_so_on_the_goal(goal_wor
     tid = await w.go(VENUE)
     goal = await w.task(tid)
     assert goal["state"] == "needs_you", goal
-    assert goal["question"] == ("The lead's run stopped: Its model stopped with an error: "
-                                "Cannot connect to host 127.0.0.1:1234. Run it again?")
+    assert goal["question"] == ("The lead's run stopped: scripted stopped with an error: "
+                                "Cannot connect to host 127.0.0.1:1234. The model server didn't answer. "
+                                "Check that it is running and Pantheon can reach it. Run it again?")
 
 
 async def test_a_lead_parked_for_coming_back_empty_runs_again_when_you_say(goal_world):

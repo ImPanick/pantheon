@@ -46,6 +46,17 @@ class TaskIn(BaseModel):
     lead_agent: Optional[str] = None
     budget_tokens: Optional[int] = None
     start: bool = True
+    #: The model picked for the goal (the deck's model picker), and where it
+    #: is served. Every agent on the goal runs on it (`runs.goal_model`).
+    model: Optional[str] = None
+    endpoint_url: Optional[str] = None
+
+
+class StartIn(BaseModel):
+    """Start (or run again) with this model picked for the goal; none keeps
+    the goal's own."""
+    model: Optional[str] = None
+    endpoint_url: Optional[str] = None
 
 
 class TaskPatch(BaseModel):
@@ -315,6 +326,9 @@ def setup_apollo_routes() -> APIRouter:
                              parent_id=body.parent_id, lead_agent=body.lead_agent,
                              budget_tokens=body.budget_tokens, started_by="person",
                              space_id=body.space_id)
+            if body.model:
+                from src.apollo import runs
+                runs.pick_model(db, owner, t, body.endpoint_url, body.model)
             if body.start and t.lead_agent:
                 from src.apollo import runs
                 holder["run"], _why = runs.prepare(db, owner, t,
@@ -464,9 +478,17 @@ def setup_apollo_routes() -> APIRouter:
         return out
 
     @router.post("/tasks/{task_id}/start")
-    async def start_task(request: Request, task_id: str):
+    async def start_task(request: Request, task_id: str, body: Optional[StartIn] = None):
         owner = _owner(request)
-        return await _start(request, owner, task_id)
+        if body is None or not body.model:
+            return await _start(request, owner, task_id)
+
+        def picked(db):
+            from src.apollo import runs
+            t = tasks.get(db, owner, task_id)
+            runs.pick_model(db, owner, t, body.endpoint_url, body.model)
+            return t
+        return await _start(request, owner, task_id, before=picked)
 
     @router.post("/tasks/{task_id}/answer")
     async def answer_task(request: Request, task_id: str, body: AnswerIn):
