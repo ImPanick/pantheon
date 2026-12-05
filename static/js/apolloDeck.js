@@ -721,7 +721,8 @@ function _drawGoal(task, team, live) {
   let note = task.state === 'working' ? String((task.progress && task.progress.note) || '') : '';
   if (note.replace(/\.$/, '') === c.dot.words) note = '';
 
-  _part('head', [task.title, task.state, c.dot.words, c.lead, note, verb, busy, asking], () => {
+  const code = task.code_project && task.code_project.path ? task.code_project : null;
+  _part('head', [task.title, task.state, c.dot.words, c.lead, note, verb, busy, asking, code && code.path], () => {
     P.top.replaceChildren();
     const t = _el('h3', 'apo-board-t');
     t.appendChild(_dot(M.dotOf(task.state)));
@@ -736,6 +737,8 @@ function _drawGoal(task, team, live) {
     if (verb) P.acts.appendChild(_actBtn('apo-primary', verb, 'Starting…', () => _start(latest()), `${verb}: ${task.title}`));
     if (busy) P.acts.appendChild(_actBtn('', 'Stop', 'Stopping…', () => _stop(latest()), `Stop: ${task.title}`));
     if (asking) P.acts.appendChild(_actBtn('', 'Mark done', '', () => _markDone(latest()), `Mark done: ${task.title}`));
+    // A goal that writes code works in a project: watch it there, live.
+    if (code) P.acts.appendChild(_actBtn('', 'Watch in Code', 'Opening…', () => _watchInCode(latest()), `Watch ${code.name} in Code: ${task.title}`));
     P.acts.hidden = !P.acts.firstChild;
   });
 
@@ -932,6 +935,36 @@ function _clearLineRows() {
   for (const row of history.querySelectorAll('.apo-line-goal')) row.remove();
 }
 
+// ── a goal that writes code, in the Code window ────────────────────────────
+
+const CODE_OPENED_SS = 'pantheon-apollo-code-opened';
+
+function _codeOpened() {
+  try { return JSON.parse(sessionStorage.getItem(CODE_OPENED_SS) || '[]'); } catch (_) { return []; }
+}
+
+/** Open the goal's project in the Code window and follow the agent there
+ *  (Watch), so each file it writes opens as it writes it. */
+async function _watchInCode(task) {
+  const code = window.pantheonCode;
+  const p = task && task.code_project;
+  if (!code || !p || !p.path || typeof code.project !== 'function') return false;
+  const got = await code.project({ path: p.path });
+  if (got && typeof code.watch === 'function') code.watch();
+  return !!got;
+}
+
+/** A goal that started writing code opens in Code by itself, once. */
+function _followCode(tasks) {
+  const phone = typeof globalThis.matchMedia === 'function'
+    && (() => { try { return globalThis.matchMedia('(max-width: 768px)').matches; } catch (_) { return false; } })();
+  const opened = _codeOpened();
+  const t = D.codeToOpen(tasks, opened, phone);
+  if (!t) return;
+  try { sessionStorage.setItem(CODE_OPENED_SS, JSON.stringify([...opened, t.id].slice(-50))); } catch (_) { /* once per page then */ }
+  _watchInCode(t).catch(() => { /* the button still opens it */ });
+}
+
 // ── the loop ───────────────────────────────────────────────────────────────
 
 /** Read everything the deck shows and redraw what changed. */
@@ -957,6 +990,7 @@ export async function refresh() {
   _showLines(tasks);
   _drawRail(tasks);
   _drawNeeds(tasks, approvals);
+  _followCode(tasks);
   _drawMail();
   _drawChats().catch(() => { /* the goals still draw */ });
   if (_goal) {

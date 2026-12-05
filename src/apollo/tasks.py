@@ -409,4 +409,16 @@ def _to_dict(task, *, budget_cap, iso) -> Dict[str, Any]:
         # on a goal that runs on Apollo's model.
         "model": getattr(task, "model", None), "endpoint_url": getattr(task, "endpoint_url", None),
         "label_set": task.label_set or None, "labels": _labels_of(task),
+        # The project a goal that writes code works in, which the Apollo page
+        # opens in the Code window (`code_project`).
+        "code_project": _code_project_of(task),
     }
+
+
+def _code_project_of(task) -> Optional[Dict[str, Any]]:
+    from sqlalchemy.orm import object_session
+    db = object_session(task)
+    if db is None:
+        return None
+    from src.apollo.code_project import shown
+    return shown(db, task)

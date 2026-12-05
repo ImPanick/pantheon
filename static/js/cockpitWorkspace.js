@@ -111,7 +111,7 @@ if (!window.pantheonCode) {
   const pass = (name) => (...args) => import('./codeWindow.js').then((m) => m[name](...args));
   window.pantheonCode = {
     open: pass('open'), reveal: pass('reveal'), highlight: pass('highlight'), clear: pass('clearMarks'),
-    openWindow: pass('openCode'),
+    openWindow: pass('openCode'), project: pass('project'), watch: pass('watch'),
     state: () => ({ open: false, project: '', files: [], active: '', unsaved: [] }),
   };
 }

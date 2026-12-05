@@ -6129,6 +6129,7 @@ class TaskScheduler:
         from src.agents.runtime import plan_for_task as _agent_plan_for
         # A caller with no session (the direct-call tests, `Law 1`) has no hire.
         agent_plan = _agent_plan_for(db, task, run_id) if db is not None else None
+        _code_where = None     # the project a coding goal works in (`apollo/code_project.py`)
         if agent_plan is not None and run_id is not None:
             _agent_slot = self._state_for(run_id)
             _agent_slot["allowed_tools"] = list(agent_plan.tools)
@@ -6146,6 +6147,20 @@ class TaskScheduler:
                 from src.agent_tools.workstation_tools import workspace_in_workstation
                 _agent_slot["workspace"] = await workspace_in_workstation(agent_plan.owner,
                                                                           agent_plan.workspace)
+            # A goal that writes code works in a project the person watches
+            # in the Code window (`apollo/code_project.py`): bound here, at
+            # its lead's run, so the binding below sends the run there.
+            try:
+                from src.apollo import code_project as _code_project
+                _coding_goal = _code_project.goal_of_hire(db, agent_plan.hire_id)
+                _code_where = (await _code_project.ensure(db, agent_plan.owner, _coding_goal)
+                               if _coding_goal is not None else None)
+            except Exception as _cp_err:  # noqa: BLE001 — the lead's own folder stands
+                logger.warning("Code project unread for task %s: %s", task.id, _cp_err)
+                _code_where = None
+            if _code_where:
+                self._record_run_step(run_id, kind="progress",
+                                      detail=f"Working in your project {_code_where}: open Code to watch it live.")
             # `code-ide` P9 (`B2329`). A Code chat's child session works in the
             # chat's project, which the workstation already named when the
             # child was handed on, wherever in the person's home it is.
@@ -6237,6 +6252,9 @@ class TaskScheduler:
         )
         if agent_plan is not None:
             system_prompt = agent_plan.system_prompt
+            if _code_where:
+                from src.apollo.code_project import project_lines as _project_lines
+                system_prompt = f"{system_prompt}\n\n{_project_lines(_code_where, agent_plan.owner)}"
         char_id = (getattr(task, "character_id", None) or "").strip()
         if char_id:
             try:
