@@ -75,7 +75,7 @@ DEFAULT_STEPS = (
     "Do each step with the tools you have, and stop as soon as the goal is met.",
     "When a part needs something you can't do, hand it to a teammate with the fleet tool, "
     "with a brief that says what done looks like.",
-    "When a decision or a yes is the person's, escalate it with the fleet tool and end the run.",
+    "Decide what you can; escalate the person's calls with the fleet tool and end the run.",
     "Never send, pay, delete or change settings without the person's yes.",
 )
 

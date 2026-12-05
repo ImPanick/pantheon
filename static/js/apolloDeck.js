@@ -475,9 +475,15 @@ function _approvalRow(a) {
   return row;
 }
 
+/** Why a goal is asking (`tasks.ASK_KINDS`): Needs more to go on, Potentially
+ *  destructive, Design shift or Run stopped. */
+function _askKind(t) {
+  return _el('span', `apo-ask-kind apo-ask-${String(t.ask_kind || '').replace(/[^a-z_]/g, '')}`, t.ask_words);
+}
+
 function _drawNeeds(tasks, approvals) {
   const asks = M.needsYou(tasks);
-  const sig = JSON.stringify([asks.map((t) => [t.id, t.title, t.question]), approvals.map((a) => a.approval_id)]);
+  const sig = JSON.stringify([asks.map((t) => [t.id, t.title, t.question, t.ask_kind]), approvals.map((a) => a.approval_id)]);
   if (_sigs.needs === sig) return;
   _sigs.needs = sig;
   const box = _deck.needsList;
@@ -502,6 +508,7 @@ function _drawNeeds(tasks, approvals) {
     const row = _el('div', 'apo-need');
     row.dataset.taskId = t.id;
     row.appendChild(_btn('apo-link apo-need-t', t.title, () => openGoal(t.id)));
+    if (t.ask_words) row.appendChild(_askKind(t));
     if (t.question) row.appendChild(_el('p', 'apo-q', t.question));
     const answer = _answerBox(t);
     const input = answer.querySelector('.apo-input');
@@ -732,7 +739,7 @@ function _drawGoal(task, team, live) {
     P.acts.hidden = !P.acts.firstChild;
   });
 
-  _part('note', [task.state, task.question, task.outcome, task.next_step], () => {
+  _part('note', [task.state, task.question, task.ask_kind, task.outcome, task.next_step], () => {
     const p = P.note;
     p.body.replaceChildren();
     p.sec.className = 'apo-deck-sec';
@@ -740,6 +747,7 @@ function _drawGoal(task, team, live) {
     if (task.state === 'needs_you' && task.question) {
       p.sec.className = 'apo-deck-sec apo-deck-ask';
       p.title.textContent = 'Needs your answer';
+      if (task.ask_words) p.body.appendChild(_askKind(task));
       p.body.appendChild(_el('p', 'apo-q', task.question));
       p.body.appendChild(_answerBox(task));
     } else if (task.state === 'done' && task.outcome) {

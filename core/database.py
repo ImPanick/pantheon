@@ -2333,6 +2333,10 @@ class ApolloTask(TimestampMixin, Base):
     #: sealed with that chat's key.
     label_set   = Column(String, nullable=True)
     sealed      = Column(Boolean, nullable=False, default=False, server_default=false())
+    #: Why a task that reads Needs you is asking (`src.apollo.tasks.ASK_KINDS`):
+    #: `needs_info`, `destructive`, `design_shift` or `run_stopped`. NULL on a
+    #: task that isn't asking, and on one the person put there themselves.
+    ask_kind    = Column(String, nullable=True)
 
     __table_args__ = (
         Index('ix_apollo_tasks_owner_state', 'owner', 'state', 'updated_at'),
@@ -2631,6 +2635,12 @@ class ApolloProgress(Base):
     updated_at = Column(DateTime, nullable=True)
     #: `B2429`. Sealed with its task's chat key when its task carries labels.
     sealed     = Column(Boolean, nullable=False, default=False, server_default=false())
+    #: How many times the lead has been sent back to its own plan since the
+    #: person last spoke (`src.apollo.runs.keep_going`), how many of those
+    #: in a row ticked no step, and how many steps were ticked at the last.
+    kept_going      = Column(Integer, nullable=False, default=0, server_default="0")
+    kept_going_idle = Column(Integer, nullable=False, default=0, server_default="0")
+    kept_going_done = Column(Integer, nullable=False, default=0, server_default="0")
 
 
 class ApolloAgentProposal(Base):
@@ -4712,6 +4722,7 @@ def init_db():
     # `B2411`. First, before anything below reads a session through the ORM,
     # whose SELECT names these columns.
     _migrate_add_label_columns()
+    _migrate_add_apollo_keep_going_columns()
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -4857,6 +4868,32 @@ def _migrate_add_label_columns(bind=None):
                 "ON sessions (owner, label_set)"))
     except Exception as e:
         log.warning("label columns migration failed: %s", e)
+
+
+def _migrate_add_apollo_keep_going_columns(bind=None):
+    """Why a goal asks (`apollo_tasks.ask_kind`) and how often its lead was
+    sent back to its own plan (`apollo_progress.kept_going*`), the owner's
+    Keystone test (2026-12-05). Same pattern as `_migrate_add_label_columns`:
+    the inspector and a plain ADD COLUMN, idempotent."""
+    bind = bind or engine
+    wanted = {
+        "apollo_tasks": (("ask_kind", "VARCHAR"),),
+        "apollo_progress": (("kept_going", "INTEGER NOT NULL DEFAULT 0"),
+                            ("kept_going_idle", "INTEGER NOT NULL DEFAULT 0"),
+                            ("kept_going_done", "INTEGER NOT NULL DEFAULT 0")),
+    }
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, ddl in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("apollo keep-going columns migration failed: %s", e)
 
 
 #: `B2411`. The labels a new install starts with (plan section 3, Dec 3

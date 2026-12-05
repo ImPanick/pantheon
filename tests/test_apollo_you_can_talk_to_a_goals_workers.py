@@ -87,7 +87,8 @@ async def test_apollo_passes_the_persons_words_to_a_working_lead(goal_world):
 @pytest.mark.asyncio
 async def test_apollo_answers_a_lead_that_waits_on_the_person_and_it_runs_again(goal_world):
     w = goal_world
-    w.says(LEAD, [report("Beds planned.")], [report("Roses kept.")])
+    # Its first two runs only talk: it is sent back once, then asks.
+    w.says(LEAD, [report("Beds planned.")], [report("Beds planned.")], [report("Roses kept.")])
     tid = await w.go(GARDEN, model="m", endpoint_url=APOLLO_URL)
     asked = await tool.apollo(json.dumps({"action": "ask", "id": tid, "question": "Keep the roses?"}),
                               session_id="apollo-chat", owner=OWNER)
@@ -97,7 +98,7 @@ async def test_apollo_answers_a_lead_that_waits_on_the_person_and_it_runs_again(
     assert out["exit_code"] == 0, out
     assert out["output"] == f"Answered “{GARDEN}” for you, and {LEAD} is running again.", out
     await w.quiet()
-    assert "Yes, keep them." in w.told(LEAD, run=1)
+    assert "Yes, keep them." in w.told(LEAD, run=2)
 
 
 @pytest.mark.asyncio
