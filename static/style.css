@@ -52938,8 +52938,9 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   .cde-host .cm-editor.cde-has-minimap .cm-scroller { padding-right: 0; }
 }
 
-/* `B2242`. The Cache page: the reasoning cache's entries, one row each, in
-   the Reasoning cache card (`initReasoningCache` in settings.js). */
+/* `B2242`. The Cache page: the reasoning cache's entries, one row each, on
+   the Reasoning cache panel (`_rcRenderEntries` in settings.js). Secondary
+   text is the foreground at a lower opacity; the global ring paints focus. */
 .rc-entries {
   list-style: none;
   margin: 6px 0 0;
@@ -52966,7 +52967,8 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 }
 .rc-entry-meta {
   grid-column: 1 / -1;
-  color: color-mix(in oklab, var(--fg) 65%, var(--fg-muted));
+  color: var(--fg);
+  opacity: 0.72;
   font-size: 11px;
 }
 .rc-entry-status {
@@ -52978,14 +52980,13 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   font-weight: 600;
   letter-spacing: 0.02em;
   border: 1px solid var(--border);
-  color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted));
 }
 .rc-entry-status[data-status="live"] {
   color: var(--green);
   border-color: color-mix(in oklab, var(--green) 50%, var(--border));
 }
 .rc-entry-status[data-status="retired"] {
-  color: var(--fg-muted);
+  opacity: 0.6;
   text-decoration: line-through;
 }
 .rc-entry-forget {
@@ -53000,8 +53001,4 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .rc-entry-forget[data-armed="1"] {
   color: var(--red);
   border-color: color-mix(in oklab, var(--red) 55%, var(--border));
-}
-.rc-entry-forget:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 1px;
 }
