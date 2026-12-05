@@ -222,6 +222,11 @@ export default {
     # with `ERR_MODULE_NOT_FOUND`. Derived from the real module so the next
     # export cannot do it again (`tests/helpers/motion_stub.py`).
     "motion.js": motion_stub(),
+    # `B2415`. `chatStream.js` names a labeled chat's label, never its text, in
+    # the reply-ready notice. The real module and the one it imports run here,
+    # so a stub cannot say less than what ships.
+    "chatLabels.js": (ROOT / "static" / "js" / "chatLabels.js").read_text(encoding="utf-8"),
+    "toolWindowZOrder.js": (ROOT / "static" / "js" / "toolWindowZOrder.js").read_text(encoding="utf-8"),
 }
 
 

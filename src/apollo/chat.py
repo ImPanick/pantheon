@@ -122,6 +122,30 @@ def _line_chat(db, owner: str, meta: Dict[str, Any]) -> Optional[str]:
     return apollo_session_id(db, owner)
 
 
+SEALED_LINE = "“{title}” has news, under its labels ({names}). It's in the goal's own chat."
+
+
+def _within_labels(db, owner: str, session_id: Optional[str], line: str,
+                   meta: Dict[str, Any]) -> str:
+    """`B2429`: a line about a labeled goal lands whole only in a chat that
+    holds every label of the goal; anywhere else it names the goal and its
+    labels, and the words stay in the goal's own (labeled) chat."""
+    task_id = meta.get("apollo_task_id") or meta.get("apollo_task")
+    if not task_id or not session_id:
+        return line
+    from core.database import ApolloTask, Session as DbSession
+    from src.label_policy import parse_set
+    task = (db.query(ApolloTask.label_set, ApolloTask.title)
+            .filter(ApolloTask.id == str(task_id), ApolloTask.owner == owner).first())
+    if task is None or not task[0]:
+        return line
+    chat = db.query(DbSession.label_set).filter(DbSession.id == session_id).first()
+    if set(parse_set(task[0])) <= set(parse_set(chat[0] if chat else None)):
+        return line
+    from src.apollo.label_scope import _names
+    return SEALED_LINE.format(title=task[1], names=_names(db, task[0]))
+
+
 def on_it_line(title: Any, lead: str) -> str:
     """Apollo's one line when a goal starts: that it is on it, and who leads."""
     return f"On it: “{title}”. {lead} is leading; I'll say when it's done or needs you."
@@ -139,6 +163,7 @@ def post_line(session_manager: Any, owner: str, line: str, meta: Optional[Dict[s
     db = SessionLocal()
     try:
         session_id = _line_chat(db, owner, meta or {})
+        line = _within_labels(db, owner, session_id, line, meta or {})
         db.commit()          # a space's chat is made the first time a line needs it
     except Exception:
         db.rollback()

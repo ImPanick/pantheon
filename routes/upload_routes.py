@@ -218,7 +218,16 @@ def _collect_persisted_upload_references() -> tuple[set[str], set[str]]:
         for content, raw_metadata in db.query(
             DbChatMessage.content,
             DbChatMessage.meta_data,
-        ).yield_per(500):
+        ).filter(DbChatMessage.sealed.isnot(True)).yield_per(500):
+            referenced_ids.update(_upload_ids_from_persisted_text(content))
+            referenced_ids.update(_upload_ids_from_message_metadata(raw_metadata))
+        # `B2411`. A labeled chat's messages are sealed: they are opened and
+        # counted, and one whose key is missing makes the scan incomplete, so
+        # the caller keeps every upload rather than deleting one it shows.
+        from src.label_crypto import iter_sealed_rows
+        for _sid, _owner, content, raw_metadata in iter_sealed_rows(db):
+            if content is None and raw_metadata is None:
+                raise RuntimeError("a labeled chat's messages could not be opened")
             referenced_ids.update(_upload_ids_from_persisted_text(content))
             referenced_ids.update(_upload_ids_from_message_metadata(raw_metadata))
 
