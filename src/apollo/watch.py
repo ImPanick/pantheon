@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """What an Apollo goal's run is doing right now, read from its own events,
 and the watch that cuts it when its model stops.
 
