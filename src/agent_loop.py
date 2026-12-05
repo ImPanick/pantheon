@@ -256,7 +256,22 @@ def _vault_use_lookup(owner, session_id, agent_id=None):
     return lookup
 
 
-def _resolve_allow_rule_lookup(owner: Any, session_id: Any):
+def _resolve_rule_stop_lookup(owner: Any, workspace: Any = None):
+    """`B2328`. The person's deny and ask rules for this run, on every rung —
+    or `None`, which is no rules (the ladder still answers). Owner resolved as
+    `_resolve_allow_rule_lookup` resolves it, for the reason it gives."""
+    try:
+        from src.owner_identity import effective_storage_owner
+        from src.tool_allow_rules import rule_stop_lookup_for
+
+        lookup = rule_stop_lookup_for(owner=effective_storage_owner(owner), workspace=workspace)
+    except Exception:
+        logger.debug("Rule store unavailable for this run's deny and ask rules", exc_info=True)
+        return None
+    return lookup if callable(lookup) else None
+
+
+def _resolve_allow_rule_lookup(owner: Any, session_id: Any, workspace: Any = None):
     """The `P7-04` rule store's lookup for this run, or None if there is none.
 
     Imported inside the call so this module does not hard-depend on a file that
@@ -269,7 +284,7 @@ def _resolve_allow_rule_lookup(owner: Any, session_id: Any):
 
     Contract for `src/tool_allow_rules.py`::
 
-        def allow_rule_lookup_for(*, owner, session_id) -> Callable | None
+        def allow_rule_lookup_for(*, owner, session_id, workspace=None) -> Callable | None
 
     whose return value is called as ``lookup(tool_name, content) -> bool``.
     Anything else here — no module, no attribute, a raise, a non-callable —
@@ -288,7 +303,8 @@ def _resolve_allow_rule_lookup(owner: Any, session_id: Any):
         # A control that reports success and does nothing is the exact `Law 13`
         # shape this module's own comments claim to prevent.
         lookup = allow_rule_lookup_for(
-            owner=effective_storage_owner(owner), session_id=session_id
+            owner=effective_storage_owner(owner), session_id=session_id,
+            workspace=workspace,   # `B2328`: a rule for a project answers there
         )
     except Exception:
         logger.debug("Allow-rule store unavailable for this run", exc_info=True)
@@ -1966,10 +1982,46 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         '{"action": "commit", "repo": "my-project", "message": "Fix the footer link"}\n'
         "```\n"
         "The person's own git, as them, where their shell runs — one action per block: "
-        "status, diff (staged, path), log (limit), branch (name, create), commit (message, "
-        "files), pull (remote, branch), push (remote, branch, set_upstream; never forced), "
+        "status, diff (staged, path), log (limit), blame (path, start, end), branch (name, "
+        "create), stage (files), unstage (files), commit (message, files or staged), worktree "
+        "(op list/add/remove, path, branch, create; never forced), pull (remote, branch), "
+        "push (remote, branch, set_upstream; never forced), "
         "clone (url, https only; into). repo is the repository's folder relative to the "
         "workspace; leave it out for the one attached to the chat. Prefer it to git in bash."
+    ),
+    # `code-ide` P9 (`B2329`). The fenced form of the `subtask` schema.
+    "subtask": (
+        "```subtask\n"
+        '{"action": "start", "agent": "explore", "description": "find the auth checks", '
+        '"prompt": "List every place a route checks who is signed in, with file and line."}\n'
+        "```\n"
+        "A child session for one part of the work, in the background, in this project: agent "
+        "explore (reads and searches, changes nothing) or general (edits and runs, each asked "
+        "about); description, prompt (the whole brief). Its report comes to you once, at your "
+        "next turn after it finishes. wait (seconds) waits for the reports inside this turn; "
+        "list says where each stands."
+    ),
+    # `code-ide` P7 (`B2327`). The fenced form of the `debug` schema.
+    "debug": (
+        "```debug\n"
+        '{"action": "break", "path": "src/app.py", "line": 12}\n'
+        "```\n"
+        "The program under its debugger, the session the person's Code window shows: "
+        "break or clear (path, line; condition, log), breakpoints, configs, start (config by "
+        "name or object, or file, program, module; args), continue, step_over, step_in, "
+        "step_out, pause, run_to (path, line), stack, variables (frame, depth), evaluate "
+        "(expression, frame), output, status (wait), stop. Each answer says where the "
+        "program is now, with the source line and the frame's variables."
+    ),
+    # `code-ide` P6 (`B2325`). The fenced form of the `lsp` schema.
+    "lsp": (
+        "```lsp\n"
+        '{"action": "references", "path": "src/app.py", "line": 12, "column": 8}\n'
+        "```\n"
+        "The project's language server, read-only: definition, type_definition, "
+        "implementation, references, hover (path, line, column from 1), incoming_calls, "
+        "outgoing_calls, symbols (path), workspace_symbols (query), diagnostics (path). "
+        "Fix what it finds with the file tools."
     ),
     # `P20-04`. The fenced form of the `computer` schema, for a model with no
     # native tool channel. The actions and the screen size are read from the
@@ -2310,7 +2362,7 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
     if WITHHELD_BY_STEP_TOOLS in why:
         return "not in this agent's own tools."
     if WITHHELD_BY_POLICY in why:
-        if name in ("computer", "bash", "host_shell", "shell_with_login", "python"):
+        if name in ("computer", "bash", "host_shell", "shell_with_login", "python", "debug"):
             return ("switched off for this chat: the Shell switch in the composer "
                     "also governs the workstation desktop. Ask the person to turn "
                     "Shell on, then try again.")
@@ -4628,8 +4680,17 @@ def _build_system_prompt(
     computer_use: bool = False,
     skills_on_demand: bool = False,
     workspace_rules: bool = True,
+    project_rules: Optional[Dict] = None,
+    repo_map: Optional[Dict] = None,
+    child_reports: Optional[List[Dict]] = None,
 ) -> List[Dict]:
     """Build agent system prompt, inject MCP/document context, merge consecutive system msgs.
+
+    `project_rules` (`B2324`): the turn's `code_rules.context_message`, the
+    project's AGENTS.md / CLAUDE.md as untrusted context; a copy goes in just
+    before the date line, beside the other per-turn context. `repo_map`
+    (`B2326`): the turn's `code_repomap.context_message`, the project's
+    ranked definitions as untrusted reference data, right after the rules.
 
     `skills_on_demand` (`B2130`): no catalogue and no matched procedure; the
     turn reaches skills through `use_skill`. A tool's manual (`B1719`) still
@@ -5451,6 +5512,17 @@ def _build_system_prompt(
         last_user_idx += 1
     if _skills_message:
         merged.insert(last_user_idx, _skills_message)
+        last_user_idx += 1
+    if project_rules:
+        merged.insert(last_user_idx, {**project_rules, "_agent_injected": "context"})
+        last_user_idx += 1
+    if repo_map:
+        merged.insert(last_user_idx, {**repo_map, "_agent_injected": "context"})
+        last_user_idx += 1
+    # `B2329`. The reports of the chat's child sessions it hasn't been handed,
+    # each once, as untrusted data (`code_children.context_messages`).
+    for _report in child_reports or ():
+        merged.insert(last_user_idx, {**_report, "_agent_injected": "context"})
         last_user_idx += 1
     if _datetime_message:
         merged.insert(last_user_idx, _datetime_message)
@@ -7964,10 +8036,12 @@ async def stream_agent_loop(
         vault_use_lookup=_vault_use_lookup(owner, session_id, getattr(tool_policy, "agent_id", None)),
         files=_run_files,   # `B1660`
         allow_rule_lookup=(
-            _resolve_allow_rule_lookup(owner, session_id)
+            _resolve_allow_rule_lookup(owner, session_id, workspace)
             if rung_consults_allow_rules(_run_rung)
             else None
         ),
+        # `B2328`. The person's deny and ask rules, on every rung.
+        rule_stop_lookup=_resolve_rule_stop_lookup(owner, workspace),
     )
     # `P7-08`. The prompt-borne half of the same question, asked here rather
     # than folded into the boolean above: it arms the gate at exactly the same
@@ -8138,6 +8212,24 @@ async def stream_agent_loop(
     # instead; its docstring carries the measurement.
     _skills_suppressed = bool(suppress_skills) or not _skills_may_ship_for_turn(_last_user)
     _casual_low_signal_turn = _is_casual_low_signal(_last_user)
+    # `B2324`. The project's AGENTS.md / CLAUDE.md, read fresh each turn so an
+    # edit holds from the next message; none on a guide-only turn, which has no
+    # project. Never raises.
+    _project_rules_msg = None
+    _repo_map_msg = None
+    # `B2329`. A chat that handed work to child sessions is handed their new
+    # reports, once each. No query at all for a chat that never did.
+    _child_reports = []
+    if session_id and owner and not guide_only:
+        from src import code_children
+        _child_reports = await code_children.context_messages(owner, session_id)
+    if workspace and not guide_only:
+        from src import code_repomap, code_rules
+        # `B2326`. The repo map is built beside the rules, not after them: a
+        # turn waits for the slower of the two, never for both in a row.
+        _project_rules_msg, _repo_map_msg = await asyncio.gather(
+            code_rules.context_message(owner, session_id, workspace),
+            code_repomap.context_message(owner, session_id, workspace))
     # `B1370` (fx10-intent). **What the direct path is gated on.** It was
     # `_low_signal_turn` — `not continuation and not domains` — so any request
     # whose words missed all eleven domain regexes was answered with no tools,
@@ -9532,6 +9624,9 @@ async def stream_agent_loop(
             schema_offer=_schema_offer,
             tool_suite=_tool_suite,
             approved_plan=approved_plan,
+            project_rules=_project_rules_msg,   # `B2324`
+            repo_map=_repo_map_msg,             # `B2326`
+            child_reports=_child_reports,       # `B2329`
         )
         # `P4-16`. Up to a dozen procedures enter a request and until now
         # nothing said which. One source since `B60`: this loop is the only

@@ -25,6 +25,14 @@
 //   node queue_status_words.js classes
 const fs = require('fs');
 const path = require('path');
+// `B2261`. A queued message's line is read through the shipped reply-quotes
+// module (a message that quotes shows its own words, marked); the sliced
+// functions below are built with `new Function`, which sees globals only.
+// Read as source rather than `require`d: CI's node 20 cannot require a module.
+globalThis.replyQuotes = new Function(
+  fs.readFileSync(path.join(__dirname, '..', '..', 'static', 'js', 'replyQuotes.js'), 'utf8')
+    .replace(/^export default [^;]*;$/m, '').replace(/^export /gm, '')
+  + '\nreturn replyQuotes;')();
 
 const JS = path.join(__dirname, '..', '..', 'static', 'js');
 const panelSrc = fs.readFileSync(path.join(JS, 'queuePanel.js'), 'utf8');

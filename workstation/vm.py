@@ -2238,6 +2238,42 @@ class VmStation(Workstation):
     def list(self, account: str, body: Dict) -> Dict:
         return self.system.forward(account, "list", body)
 
+    # `code-ide` P1: the terminals, language servers and watches live in the
+    # person's own machine, where their files are; each is a plain request.
+    def _code(self, name: str, account: str, body: Dict) -> Dict:
+        try:
+            wait = float(body.get("wait_ms") or 0) / 1000
+        except (TypeError, ValueError):
+            wait = 0.0
+        timeout = 120.0 + min(max(wait, 0.0), P.PROC_MAX_WAIT_MS / 1000)
+        if name == "search":
+            timeout = P.SEARCH_TIMEOUT_S + 60.0
+        return self.system.forward(account, name, body, timeout=timeout)
+
+    def proc_open(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_open", account, body)
+
+    def proc_read(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_read", account, body)
+
+    def proc_write(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_write", account, body)
+
+    def proc_resize(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_resize", account, body)
+
+    def proc_close(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_close", account, body)
+
+    def proc_list(self, account: str, body: Dict) -> Dict:
+        return self._code("proc_list", account, body)
+
+    def search(self, account: str, body: Dict) -> Dict:
+        return self._code("search", account, body)
+
+    def watch(self, account: str, body: Dict) -> Dict:
+        return self._code("watch", account, body)
+
     def screenshot(self, account: str, fmt: str = "png") -> Dict:
         return self.system.forward(account, "screenshot", query={"format": fmt})
 
@@ -2338,7 +2374,7 @@ class VmStation(Workstation):
             # guest a /dev/kvm node. That is not hardware acceleration: the
             # Android workload is still CPU-emulated by the outer hypervisor.
             # Navigation remains available for an explicitly opened web preview.
-            if (action in ("start", "install", "edition", "transfer")
+            if (action in ("start", "install", "edition", "transfer", "app")
                     or not self._phone_is_preview(account)):
                 raise WorkstationError("unavailable", self._phone_host_why())
             if action == "button" and body.get("button") == "power":
@@ -2349,7 +2385,7 @@ class VmStation(Workstation):
                 # Likewise, profile changes on this producer stay previews even
                 # if another request closes the old preview between the calls.
                 body = {**body, "action": "preview"}
-        return self.system.forward(account, "phone", body, timeout=120.0)
+        return self.system.forward(account, "phone", body, timeout=200.0 if action == "app" else 120.0)
 
     def _phone_host_why(self) -> str:
         detail = str(getattr(self.system, "accel_why", "") or "").strip()
