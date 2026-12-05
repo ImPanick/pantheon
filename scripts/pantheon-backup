@@ -40,6 +40,21 @@ _SKIP_PATTERNS = {
 }
 
 
+# `B2427`. Label compartments (``data/labels/``) and their own backups
+# (``data/label-backups/``) never go into the main backup: a compartment is
+# backed up on its own, nightly, so the main backup can be shared or moved
+# without carrying a label's chats with it.
+_LABEL_STORE_DIRS = ("labels", "label-backups")
+
+
+def _is_label_store(path: Path) -> bool:
+    try:
+        rel = path.relative_to(_DATA_DIR)
+    except ValueError:
+        return False
+    return bool(rel.parts) and rel.parts[0] in _LABEL_STORE_DIRS
+
+
 def _sqlite_safe_copy(src: Path, dst: Path) -> None:
     """Use SQLite's `.backup` API instead of a file copy so a write
     in-flight doesn't corrupt the snapshot. Falls back to plain copy
@@ -92,7 +107,8 @@ def cmd_snapshot(args):
     _reject_output_inside_data(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    sqlite_dbs = [p for p in _DATA_DIR.rglob("*.db") if p.is_file() and not p.is_symlink()]
+    sqlite_dbs = [p for p in _DATA_DIR.rglob("*.db")
+                  if p.is_file() and not p.is_symlink() and not _is_label_store(p)]
     files_added = 0
     total_bytes = 0
 
@@ -112,6 +128,10 @@ def cmd_snapshot(args):
                 if not p.is_file() or p.is_symlink():
                     continue
                 rel = p.relative_to(_DATA_DIR.parent)
+                # `B2427`. Label compartments are backed up apart, with
+                # their wrapped keys, by the nightly compartment backup.
+                if _is_label_store(p):
+                    continue
                 # Skip user-asked-to-skip categories
                 if not args.include_research and "deep_research" in rel.parts:
                     continue

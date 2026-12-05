@@ -8544,6 +8544,18 @@ async def stream_agent_loop(
         for _sid, _names in _mcp_block_map.items():
             _mcp_disabled_map.setdefault(_sid, set()).update(_names)
         disabled_tools.withhold(_mcp_block_q, because=WITHHELD_BY_POLICY)
+    from src import route_locality as _route_locality
+    _turn_guard = _route_locality.current_guard()
+    if _turn_guard is not None and not _turn_guard.external_tools:   # `B2427`
+        # A chat whose labels keep it inside Pantheon reaches no MCP server
+        # but the built-in tools that stay inside; the route withholds the
+        # named tools (`src/nobody_mode.withheld_external`).
+        disabled_tools.withhold(_nobody_mode.withheld_external(), because=WITHHELD_BY_POLICY)
+        if mcp_mgr:
+            _mcp_block_map, _mcp_block_q = mcp_mgr.blocked_unless(_nobody_mode.internal_mcp_tools())
+            for _sid, _names in _mcp_block_map.items():
+                _mcp_disabled_map.setdefault(_sid, set()).update(_names)
+            disabled_tools.withhold(_mcp_block_q, because=WITHHELD_BY_POLICY)
     # `P22-16`. A workflow AI step's own tool list (`ToolPolicy.allowed_tools`).
     # Every known name outside it joins the denylist, and every MCP tool
     # outside it the per-server map, because those two are what the prompt,

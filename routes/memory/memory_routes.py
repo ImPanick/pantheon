@@ -550,7 +550,7 @@ def setup_memory_routes(memory_manager: MemoryManager, session_manager: SessionM
         # and a labeled chat later) is not read for memories either: the
         # suggestions would be its words, on their way to the Brain.
         from src import nobody_mode
-        if not nobody_mode.session_policy(sess).shared_memory_write:
+        if not (await asyncio.to_thread(nobody_mode.session_policy, sess)).shared_memory_write:
             raise HTTPException(403, "This chat keeps nothing in your memory, so it isn't read for memories.")
 
         system_msg = {

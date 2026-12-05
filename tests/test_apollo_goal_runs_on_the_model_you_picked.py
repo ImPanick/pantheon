@@ -22,7 +22,6 @@ import pytest
 from tests.helpers.apollo_world import APOLLO_MODEL, APOLLO_URL, fleet, goal_world, plan, report  # noqa: F401
 from tests.helpers.apollo_world import down
 
-pytestmark = pytest.mark.asyncio
 
 PICKED = "m"            # the second model the scripted endpoint lists
 VM = "Workspace's Workstation (VM) prep-checks"
@@ -52,6 +51,7 @@ def _models_for(w, name):
     return [[m for _url, m in route] for route in calls]
 
 
+@pytest.mark.asyncio
 async def test_a_goal_started_with_a_model_runs_its_lead_on_it_alone(goal_world, monkeypatch):
     w = goal_world
     _spy(w, monkeypatch)
@@ -66,6 +66,7 @@ async def test_a_goal_started_with_a_model_runs_its_lead_on_it_alone(goal_world,
     assert goal["state"] == "done", goal
 
 
+@pytest.mark.asyncio
 async def test_starting_it_again_with_another_model_moves_the_goal_to_that_model(goal_world, monkeypatch):
     w = goal_world
     _spy(w, monkeypatch)
@@ -81,6 +82,7 @@ async def test_starting_it_again_with_another_model_moves_the_goal_to_that_model
     assert (await w.task(tid))["model"] == PICKED
 
 
+@pytest.mark.asyncio
 async def test_a_teammate_it_hands_work_to_runs_on_the_goals_model(goal_world, monkeypatch):
     w = goal_world
     _spy(w, monkeypatch)
@@ -96,6 +98,7 @@ async def test_a_teammate_it_hands_work_to_runs_on_the_goals_model(goal_world, m
     assert all(route == [PICKED] for route in teammate), teammate
 
 
+@pytest.mark.asyncio
 async def test_a_goal_with_no_pick_still_runs_on_apollos_model(goal_world, monkeypatch):
     w = goal_world
     _spy(w, monkeypatch)
@@ -106,6 +109,7 @@ async def test_a_goal_with_no_pick_still_runs_on_apollos_model(goal_world, monke
     assert goal["model"] is None, "a goal keeps only a model the person picked"
 
 
+@pytest.mark.asyncio
 async def test_when_the_picked_model_fails_nothing_else_takes_over_and_the_goal_says_so(goal_world, monkeypatch):
     """GLM was force-stopped while loading, and Qwen (the Background Tasks
     model) did the goal instead. Now the run has the picked model and no other."""
@@ -130,6 +134,7 @@ async def test_when_the_picked_model_fails_nothing_else_takes_over_and_the_goal_
     assert "Model failed to load" in goal["question"], goal["question"]
 
 
+@pytest.mark.asyncio
 async def test_a_model_no_endpoint_lists_is_refused_with_its_sentence(goal_world):
     w = goal_world
     out = await w.post("/api/apollo/tasks", {"title": VM, "start": True, "model": "gone-model",

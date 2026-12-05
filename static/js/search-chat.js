@@ -43,6 +43,7 @@
 // start a new chat.
 
 import sessionModule from './sessions.js';
+import { labelBadges } from './chatLabels.js';   // `B2415`
 import settingsModule from './settings.js?v=20261009census';
 import { doorShown, isMinimized, listWindows, showWindow } from './modalManager.js?v=20261009census';
 import { openSkillsWindow } from './skills.js';
@@ -430,6 +431,7 @@ function _titleEntries(chats) {
       kind: 'chat', title: true,
       key: 'chat-title:' + sid,
       label: (c && c.session_name) || 'Untitled chat',
+      labels: (c && c.labels) || null,   // `B2415`
       sessionId: sid,
       timestamp: c && c.last_active,
       run: () => (sessionModule && sessionModule.selectSession
@@ -556,6 +558,9 @@ function _optionNode(entry, query) {
     // it was last used.
     row.className = 'search-result-item search-palette-row';
     row.dataset.session = entry.sessionId;
+    // `B2415`: a labeled chat's labels, with their lock, before its name.
+    const badges = labelBadges({ labels: entry.labels });
+    if (badges) row.appendChild(badges);
     const label = document.createElement('span');
     label.className = 'search-palette-label';
     _highlight(label, entry.label, query);
