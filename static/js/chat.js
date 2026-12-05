@@ -78,6 +78,7 @@ import {
   INGEST_KIND_DOCUMENT,
 } from './attachmentLanguage.js';
 import agentDrafts from './agentDrafts.js';   // H01
+import replyQuotes from './replyQuotes.js';   // `B2260` reply to a highlighted part
 import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from './agentMeter.js';   // B907
 
   const RESEARCH_TIMEOUT_MS = 360000;
@@ -99,6 +100,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   const STALL_THRESHOLD_MS = 60000;
   let _sendInFlight = false;   // covers the window from click → streaming start
   let _displayOverride = null; // Override visible user bubble text (hides injected prompts)
+  // `B2261`. Set by a send whose words are already final — a queued message
+  // drained, an edit re-sent — so the reply-to tray (`replyQuotes.js`) is not
+  // folded into words that were not written with it.
+  let _composerTextIsFinal = false;
   let _hideUserBubble = false; // Skip user bubble entirely (e.g. continue after stop)
   // `B1507`. The bubble an edit or a regenerate keeps and sends again: its old
   // row is trimmed away and the send stores a new one, whose id it takes.
@@ -1191,9 +1196,15 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       if (ta && mod.initNextStepGhost) mod.initNextStepGhost(ta);
     }).catch(() => {});
 
+    // `B2260`. Highlight words in a message, press Reply, and they ride the
+    // next message as what it replies to.
+    try { replyQuotes.initReplyQuotes(); } catch (e) { console.warn('reply quotes did not start', e); }
+
     // ArrowUp on the composer recalls previous user prompts from this chat.
     const _wireArrowUpRecall = (composer) =>
-      wireArrowUpRecall(composer, () => getUserMessagesFromChatHistory(), {
+      // `B2262`: a message that quoted comes back as its own words.
+      wireArrowUpRecall(composer, () => getUserMessagesFromChatHistory()
+        .map((t) => replyQuotes.splitQuotes(t).body).filter(Boolean), {
         autoResize: uiModule?.autoResize,
       });
 
@@ -1513,7 +1524,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     else if (item.restored) label = `<span class="queued-pill">${play}${word} · click to send</span>`;
     else label = `<span class="queued-pill">${play}${word}</span>`;
     const attach = n ? ` <span class="queued-pill">${clip}${n}</span>` : '';
-    return `<div class="role">You ${label}${attach}</div><div class="body">${_escapeQueueText(item.message)}</div>`;
+    return `<div class="role">You ${label}${attach}</div><div class="body">${_escapeQueueText(replyQuotes.queueLabel(item.message))}</div>`;
   }
 
   function _paintQueuedBubble(item) {
@@ -1635,7 +1646,11 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     const input = uiModule.el('message');
     if (!input || !item) return;
     const typed = input.value || '';
-    input.value = (item.message || '') + (typed.trim() ? '\n' + typed : '');
+    // `B2261`. A queued message that quoted earlier words gives them back to
+    // the tray, and only its own words to the box.
+    const back = replyQuotes.splitQuotes(item.message || '');
+    if (back.quotes.length) replyQuotes.restore(back.quotes.concat(replyQuotes.list()));
+    input.value = back.body + (typed.trim() ? '\n' + typed : '');
     input.dispatchEvent(new Event('input', { bubbles: true }));
     if (uiModule.autoResize) uiModule.autoResize(input);
     try { window._updateSendBtnIcon && window._updateSendBtnIcon(); } catch (_) {}
@@ -1665,6 +1680,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     input.dispatchEvent(new Event('input', { bubbles: true }));
     if (uiModule.autoResize) uiModule.autoResize(input);
     setTimeout(() => {
+      _composerTextIsFinal = true;   // `B2261`: its quotes, if any, are in it
       handleChatSubmit({ preventDefault() {} }).catch(err => {
         console.error('queued send failed', err);
         try { uiModule.showError && uiModule.showError('Queued send failed: ' + (err?.message || err)); } catch (_) {}
@@ -1774,9 +1790,12 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   export function queueStreamingComposerRequest() {
     if (!isStreaming) return false;
     const queuedInput = uiModule.el('message');
-    const queuedText = (queuedInput && queuedInput.value || '').trim();
+    const typedText = (queuedInput && queuedInput.value || '').trim();
     const pendingCount = (fileHandlerModule.getPendingCount && fileHandlerModule.getPendingCount()) || 0;
-    if (!queuedText && !pendingCount) return false;
+    if (!typedText && !pendingCount) return false;
+    // `B2261`. The tray's quotes ride the queued message, in its words.
+    const queuedQuotes = replyQuotes.list();
+    const queuedText = replyQuotes.withQuotes(typedText, queuedQuotes);
 
     // P6-03. This used to refuse outright — an error toast, `return true`, and
     // every caller then skipped the submit, so Enter sent nothing at all. The
@@ -1792,6 +1811,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     });
     if (!item) return false;
     _clearComposerAfterQueue(queuedInput);
+    if (queuedQuotes.length) replyQuotes.clear();
     if (!pendingCount) return true;
 
     Promise.resolve()
@@ -1998,7 +2018,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       rows.push({
         queueId: id,
         kind: 'llm',
-        taskName: it.message || '',
+        taskName: replyQuotes.queueLabel(it.message || ''),
         taskId: '',
         action: '',
         prompt: '',
@@ -2712,6 +2732,13 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
 
     const el = uiModule.el;
     const msg = approvalForSend ? '' : el('message').value;
+    // `B2261`. The passages the person highlighted and chose to reply to, read
+    // now, before the first await (making a chat clears the tray). They are
+    // folded into the bubble and the words sent below, and the tray is emptied
+    // when the box is.
+    const _replyQuotesForSend = (!approvalForSend && !_composerTextIsFinal && !_hideUserBubble)
+      ? replyQuotes.list() : [];
+    _composerTextIsFinal = false;
     // Allow empty text when a regen carries over the original message's
     // attachment ids — a photo-only message still has something to send.
     if (!msg.trim() && !approvalForSend && !fileHandlerModule.getPendingCount() && !(_pendingRegenAttachments && _pendingRegenAttachments.length)) { _releaseSendFlag(); return; }
@@ -2987,7 +3014,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         _displayOverride = `[Doc edit: ${lineRefs.join(', ')}] ${msg}`;
       }
 
-      const userDisplay = _displayOverride || msg;
+      const userDisplay = replyQuotes.withQuotes(_displayOverride || msg, _replyQuotesForSend);
       _displayOverride = null;
       const skipBubble = _hideUserBubble || !!approvalForSend;
       // `B1507`: only a re-send names a bubble it kept (continue-after-stop
@@ -3058,6 +3085,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       }
       _sendPerf.mark('user_bubble_visible');
       messageInput.value = approvalForSend ? (approvalForSend.draft || '') : '';
+      if (_replyQuotesForSend.length) replyQuotes.clear();
       messageInput.style.height = '';
       messageInput.dispatchEvent(new Event('input'));
       // Mobile: dismiss the on-screen keyboard after sending. iOS in
@@ -3330,6 +3358,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
           finalMsg = `In the document, edit these specific sections:\n\n${parts.join('\n\n')}\n\nInstruction: ${msg}`;
         }
       }
+
+      // `B2261`. The quoted passages go first, as the person's own preamble,
+      // so the model reads what they are replying to before what they say.
+      if (_replyQuotesForSend.length) finalMsg = replyQuotes.withQuotes(finalMsg, _replyQuotesForSend);
 
       // Apply inject prefix/suffix
       const _inject = presetsModule.getInject ? presetsModule.getInject() : { prefix: '', suffix: '' };
@@ -7978,12 +8010,15 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     // are inside `.body`, which the editor replaces below, so they are read
     // now: at Send there is nothing left to read them from.
     const editAttachmentIds = _userMessageAttachmentIds(userMsgElement);
+    // `B2262`. A message that quoted earlier words is edited as its own words;
+    // the quotes stay on it and go with the edit.
+    const editQuotes = replyQuotes.splitQuotes(currentText);
 
     // Replace body with an editable textarea
     const editor = document.createElement('textarea');
     editor.className = 'edit-textarea';
-    editor.value = currentText;
-    editor.rows = Math.max(2, currentText.split('\n').length);
+    editor.value = editQuotes.body;
+    editor.rows = Math.max(2, editQuotes.body.split('\n').length);
 
     const btnRow = document.createElement('div');
     btnRow.style.cssText = 'display:flex; gap:6px; margin-top:4px;';
@@ -8022,8 +8057,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
 
     saveBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
-      const newText = editor.value.trim();
-      if (!newText) return;
+      const typed = editor.value.trim();
+      if (!typed) return;
+      const newText = replyQuotes.withQuotes(typed, editQuotes.quotes);
 
       const sessionId = sessionModule.getCurrentSessionId();
       if (!sessionId) return;
@@ -8053,6 +8089,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         // Submit the edited text
         const messageInput = uiModule.el('message');
         messageInput.value = newText;
+        _composerTextIsFinal = true;   // `B2262`: its quotes are in it
         const submitBtn = document.querySelector('.send-btn');
         if (submitBtn) submitBtn.click();
       } catch (err) {
@@ -8399,7 +8436,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     }
   }
 
-  export async function forkFrom(aiMsgElement) {
+  // `B2263`. `quote` ({role, text}) is a highlight forked from: the fork opens
+  // with it in the reply-to tray, ready to reply to (`replyQuotes.js`).
+  export async function forkFrom(aiMsgElement, { quote = null } = {}) {
     const box = document.getElementById('chat-history');
     const allMsgs = Array.from(box.querySelectorAll('.msg'));
     if (allMsgs.indexOf(aiMsgElement) < 0) return;
@@ -8437,6 +8476,12 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
 
       await sessionModule.loadSessions();
       await sessionModule.selectSession(data.id);
+      // After the switch: a chat change empties the tray, and this tray
+      // belongs to the fork.
+      if (quote && replyQuotes.add(quote.role, quote.text)) {
+        const input = document.getElementById('message');
+        if (input && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) input.focus();
+      }
       // `B1530`: the chat's name without its prefix — "Forked" already says
       // it, and the prefix used to be a glyph whose look depended on the font.
       if (uiModule) uiModule.showToast(`Forked → ${sessionModule.forkTitle(data.name).title}`);
