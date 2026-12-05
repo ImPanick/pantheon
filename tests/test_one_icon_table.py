@@ -365,6 +365,8 @@ def test_no_module_hand_writes_a_play_stop_or_chevron_svg_any_more():
         "static/js/chat.js": ["playIcon", "stopIcon"],
         # `B1530`: the drawn fork, on the message action that makes one.
         "static/js/chatRenderer.js": ["forkIcon"],
+        # `code-ide` P7: the debugger's run and stop buttons, beside its own steps.
+        "static/js/codeWindow.js": ["PLAY_GLYPH", "STOP_GLYPH"],
         "static/js/compare/icons.js": ["playIcon"],
         "static/js/compare/index.js": ["chevronIcon", "stopIcon"],
         "static/js/compare/panes.js": ["stopIcon"],

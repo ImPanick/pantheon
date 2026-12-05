@@ -202,6 +202,8 @@ async def _loop():
     while True:
         try:
             now = time.monotonic()
+            # `B2323`: jobs in a workstation are followed there first.
+            await bg_jobs.sync_workstation()
             for rec in bg_jobs.pending_followups():
                 job_id = rec.get("id")
                 if not _followup_ready(job_id, now):

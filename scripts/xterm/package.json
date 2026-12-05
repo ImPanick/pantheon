@@ -1,0 +1,17 @@
+{
+  "name": "pantheon-xterm-build",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "description": "Builds static/lib/xterm/xterm.min.js and copies xterm.css beside it. Nothing here ships but those two files.",
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-search": "0.16.0",
+    "@xterm/addon-unicode11": "0.9.0",
+    "@xterm/addon-webgl": "0.19.0",
+    "@xterm/xterm": "6.0.0",
+    "esbuild": "0.28.2"
+  },
+  "scripts": {
+    "build": "esbuild entry.mjs --bundle --format=esm --minify --target=es2022 --legal-comments=eof --charset=utf8 --outfile=../../static/lib/xterm/xterm.min.js && node -e \"require('fs').copyFileSync('node_modules/@xterm/xterm/css/xterm.css','../../static/lib/xterm/xterm.css')\""
+  }
+}

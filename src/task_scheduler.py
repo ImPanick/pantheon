@@ -6144,6 +6144,17 @@ class TaskScheduler:
                 from src.agent_tools.workstation_tools import workspace_in_workstation
                 _agent_slot["workspace"] = await workspace_in_workstation(agent_plan.owner,
                                                                           agent_plan.workspace)
+            # `code-ide` P9 (`B2329`). A Code chat's child session works in the
+            # chat's project, which the workstation already named when the
+            # child was handed on, wherever in the person's home it is.
+            try:
+                from src.code_children import workspace_for_hire as _code_child_workspace
+                _child_ws = _code_child_workspace(db, agent_plan.hire_id)
+            except Exception as _cc_err:  # noqa: BLE001 — the hire's own folder stands
+                logger.warning("Code child workspace unread for task %s: %s", task.id, _cc_err)
+                _child_ws = None
+            if _child_ws:
+                _agent_slot["workspace"] = _child_ws
             for _line in agent_plan.skill_lines:
                 self._record_run_step(run_id, kind="progress", detail=_line)
 
@@ -8812,7 +8823,7 @@ class TaskScheduler:
         """
         from src import workflow_document as wd
         from src import workflow_slots as ws
-        from src.agent_loop import _resolve_allow_rule_lookup, apply_role_floor, resolve_trust_rung
+        from src.agent_loop import _resolve_allow_rule_lookup, _resolve_rule_stop_lookup, apply_role_floor, resolve_trust_rung
         from src.builtin_actions import NODE_STATUS_ERROR, NODE_STATUS_SUCCESS, NodeResult, TaskWaiting
         from src.tool_capabilities import authored_call_context
 
@@ -8865,7 +8876,8 @@ class TaskScheduler:
         rung = apply_role_floor(resolve_trust_rung(), task.owner)
         context = authored_call_context(
             call, rung=rung, run_id=f"{run_id}:{item_part}",
-            allow_rule_lookup=_resolve_allow_rule_lookup(task.owner, ""))
+            allow_rule_lookup=_resolve_allow_rule_lookup(task.owner, ""),
+            rule_stop_lookup=_resolve_rule_stop_lookup(task.owner))
         exact = answer.exact_approval if (answer is not None and answer.decision == ANSWER_ALLOW) else None
         if exact is None:
             decision = context.decision_for(call.tool, call.content)

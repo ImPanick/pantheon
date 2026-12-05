@@ -148,6 +148,10 @@ class ToolAllowRuleCreate(BaseModel):
     tool_name: str
     match_kind: str
     pattern: Optional[str] = ""
+    # `B2328` (`code-ide` P8): what the rule does (allow, ask or deny) and the
+    # project it holds in ("" — everywhere).
+    effect: Optional[str] = "allow"
+    project: Optional[str] = ""
     # Declared only so that a client which sends one is refused, rather than
     # having it silently rewritten to the caller. The stored owner always comes
     # from `_allow_rule_owner`.
@@ -2655,7 +2659,10 @@ def setup_chat_routes(
             # `P27-07`: a command with vault logins in it is a command too.
             # `python` is an unsandboxed subprocess: `os.system` and
             # `subprocess.run` are commands, so it goes with the shell too.
-            _withholds.deny({"bash", "host_shell", "computer", "shell_with_login", "python"},
+            # `B2327`: `debug` runs the person's program and evaluates code in
+            # it, so it is a way to run commands as well.
+            _withholds.deny({"bash", "host_shell", "computer", "shell_with_login", "python",
+                             "debug"},
                             WITHHELD_BY_POLICY)
         _explicit_web_intent = _explicit_web_intent or bool(_tool_intent and _tool_intent.category == "web")
         if is_web_search_explicitly_denied(allow_web_search) or not _search_enabled:
@@ -2668,6 +2675,7 @@ def setup_chat_routes(
             # drift this list exists to stop, one tool wider.
             _withholds.deny({
                 "bash", "host_shell", "python", "computer", "shell_with_login",
+                "debug",              # `B2327`: runs the program, so a shell too
                 # `P16-20`: a network check is the same drift one tool wider.
                 "network",
                 "search_chats", "read_chat", "manage_skills", "use_skill",
@@ -2920,7 +2928,15 @@ def setup_chat_routes(
                 finally:
                     _sdb.close()
             try:
-                _summoned = await asyncio.to_thread(_summon_off_the_loop)
+                if summoned_agent.startswith("project:"):
+                    # `B2324`. A project's own agent, read from its Markdown in
+                    # the workstation: it narrows the turn's tools and keeps
+                    # the turn's approvals (`src/code_agents.py`).
+                    from src import code_agents as _code_agents
+                    _summoned = await _code_agents.summon(
+                        _user, workspace, summoned_agent, mode=chat_mode or "chat")
+                else:
+                    _summoned = await asyncio.to_thread(_summon_off_the_loop)
             except SummonRefused as _refused:
                 raise HTTPException(400, _refused.sentence)
             tool_policy = _summoned.policy(tool_policy)
@@ -3972,7 +3988,9 @@ def setup_chat_routes(
                         # whole (`P24-26`), as a hired run does, and its kit
                         # has no `manage_skills`, so the person's catalogue
                         # would cost tokens and name a tool it cannot call.
-                        suppress_skills=(not ctx.skills_enabled) or bool(_summoned),
+                        # A project's own agent (`B2324`) brings none, and
+                        # keeps the person's.
+                        suppress_skills=(not ctx.skills_enabled) or (bool(_summoned) and not getattr(_summoned, "keeps_skills", False)),
                         max_tool_calls=_tool_budget,
                         max_rounds=_max_rounds,
                         # `P7-12`. These two are Settings' `agent_max_rounds`
@@ -4001,7 +4019,7 @@ def setup_chat_routes(
                             and pending_tool_approval.selected_tools
                             # `P24-26`. A summoned agent's tools are offered as
                             # they are, not guessed from the message (`B1414`).
-                            else (set(_summoned.tools) if _summoned else None)
+                            else (set(_summoned.tools) if _summoned and _summoned.tools else None)
                         ),
                         forced_tools=_forced_tools,
                         # Apollo's chat keeps its own tools in reach on every
@@ -4942,6 +4960,7 @@ def setup_chat_routes(
             # would be a second vocabulary, and a kind added to one and not the
             # other renders as a blank option or an unsubmittable form.
             "match_kinds": list(tool_allow_rules.MATCH_KINDS),
+            "effects": list(tool_allow_rules.EFFECTS),   # `B2328`, the same reason
         }
 
     @router.post("/api/tool-allow-rules")
@@ -4962,6 +4981,8 @@ def setup_chat_routes(
                 body.tool_name,
                 body.match_kind,
                 body.pattern,
+                effect=body.effect or "allow",
+                project=body.project or "",
             )
         except tool_allow_rules.AllowRuleError as exc:
             raise HTTPException(400, str(exc))

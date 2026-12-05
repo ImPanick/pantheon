@@ -1,0 +1,318 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Checkpoints of a project in the person's workstation (`code-ide` P4, `B2323`).
+
+Every time the agent is about to change a project, and again once it has, the
+project's files are recorded in a **shadow git repository**: its own git
+directory under `~/.local/share/pantheon/checkpoints/<id>/`, with the project
+as its work tree. The person's own `.git` is never read, written or moved, a
+project with no git at all is checkpointed the same, and `.gitignore` is
+honoured because git reads it from the work tree.
+
+From the checkpoints the Code window can show what a run changed (the review
+pane), undo it, redo it, and put the project back as it was before any one
+message (`restore`). Restoring first records the project as it is now, so a
+restore can itself be undone.
+
+Everything runs in the person's workstation, as the person, through the
+daemon's `exec` (`WorkstationClient.exec`) — nothing here touches Pantheon's
+own machine.
+
+Each checkpoint is a commit whose message carries trailers the list reads
+back: `Pantheon-Session`, `Pantheon-Message`, `Pantheon-Tool`, `Pantheon-When`
+(`before` the tool ran, `after` it, or `restore`).
+"""
+from __future__ import annotations
+
+import hashlib
+import posixpath
+import re
+import shlex
+from typing import Any, Dict, List, Optional
+
+from src.workstation_client import WorkstationError
+
+#: Where the shadow repositories live, under the account's home.
+CHECKPOINT_DIR = ".local/share/pantheon/checkpoints"
+#: How many checkpoints `list_checkpoints` returns at most.
+LIST_MAX = 200
+#: The tools whose call can change a project's files, checkpointed around.
+#: `bash` and `python` can write anything; the file tools are what they say.
+WRITE_TOOLS = frozenset({"write_file", "edit_file", "apply_patch", "bash", "python"})
+#: The largest diff the review pane is handed, in characters.
+DIFF_MAX_CHARS = 2_000_000
+#: A checkpoint id is a full commit name.
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+_TRAILER = re.compile(r"^Pantheon-(Session|Message|Tool|When): (.*)$", re.M)
+_SEP = "\x1e"
+_FIELD = "\x1f"
+
+
+class CheckpointError(Exception):
+    """A checkpoint could not be made or read; `message` is for the person."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def repo_id(project: str) -> str:
+    """The shadow repository's folder name for a project: stable, no path in it."""
+    return hashlib.sha256(project.rstrip("/").encode("utf-8")).hexdigest()[:24]
+
+
+def git_dir(home: str, project: str) -> str:
+    return posixpath.join(home, CHECKPOINT_DIR, repo_id(project))
+
+
+def _clean(value: Any, limit: int = 200) -> str:
+    """A trailer value: one line, printable, bounded."""
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(value or "")).strip()
+    return text[:limit]
+
+
+def _git(gdir: str, project: str) -> str:
+    # `-c core.hooksPath=/dev/null`: no hook of the project's runs, and the
+    # shadow repository has none of its own. `safe.directory`: the work tree
+    # is the person's own folder, run as the person; this only quiets git
+    # when the folder's owner differs (a mounted projects folder).
+    return ("git --git-dir=" + shlex.quote(gdir) + " --work-tree=" + shlex.quote(project)
+            + " -c core.hooksPath=/dev/null -c commit.gpgsign=false -c core.autocrlf=false"
+            + " -c core.quotepath=false -c safe.directory='*'"
+            + " -c user.name=Pantheon -c user.email=checkpoints@pantheon.invalid")
+
+
+async def _run(client, account: str, command: str, *, cwd: str, timeout_s: float = 60.0,
+               stdin: Optional[str] = None) -> Dict:
+    try:
+        got = await client.exec(account, command, cwd=cwd, timeout_s=timeout_s, stdin=stdin,
+                                env={"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
+    except WorkstationError as e:
+        raise CheckpointError(e.message, 503 if e.code == "unavailable" else 400)
+    if got.get("timed_out"):
+        raise CheckpointError("The checkpoint took too long; the project may be very large.", 504)
+    return got
+
+
+async def _ensure(client, account: str, home: str, project: str) -> str:
+    gdir = git_dir(home, project)
+    script = (
+        f"set -e; if [ ! -f {shlex.quote(gdir)}/HEAD ]; then "
+        f"mkdir -p {shlex.quote(gdir)} && git init -q --bare {shlex.quote(gdir)} && "
+        f"git --git-dir={shlex.quote(gdir)} config core.bare false && "
+        # The project's own .git is a folder in the work tree; never record it.
+        f"mkdir -p {shlex.quote(gdir)}/info && printf '.git\\n' > {shlex.quote(gdir)}/info/exclude; fi"
+    )
+    got = await _run(client, account, script, cwd=project)
+    if got.get("exit_code") != 0:
+        raise CheckpointError("Checkpoints could not be set up in your workstation: "
+                              + (got.get("stderr") or "").strip()[:300], 500)
+    return gdir
+
+
+async def checkpoint(client, account: str, home: str, project: str, *, when: str,
+                     session: str = "", message: Any = "", tool: str = "",
+                     force: bool = False) -> Optional[Dict]:
+    """Record the project now. Returns the checkpoint, or None when nothing
+    changed since the last one (no commit is made then) — unless `force`, for
+    a mark that has to be in the history even when the files are the same (a
+    message's start, a revert)."""
+    gdir = await _ensure(client, account, home, project)
+    g = _git(gdir, project)
+    body = (f"{_clean(when, 20)}: {_clean(tool, 60) or 'checkpoint'}\n\n"
+            f"Pantheon-Session: {_clean(session, 120)}\n"
+            f"Pantheon-Message: {_clean(message, 40)}\n"
+            f"Pantheon-Tool: {_clean(tool, 60)}\n"
+            f"Pantheon-When: {_clean(when, 20)}\n")
+    script = (
+        f"{g} add -A . >/dev/null 2>&1 || {g} add -A --ignore-errors . >/dev/null 2>&1 || true; "
+        f"if {'false' if force else 'true'} && {g} rev-parse -q --verify HEAD >/dev/null "
+        f"&& {g} diff --cached --quiet HEAD; "
+        f"then echo SAME; else {g} commit -q --no-verify --allow-empty -F - && {g} rev-parse HEAD; fi"
+    )
+    got = await _run(client, account, script, cwd=project, timeout_s=120.0, stdin=body)
+    out = (got.get("stdout") or "").strip()
+    if got.get("exit_code") != 0:
+        raise CheckpointError("A checkpoint could not be recorded: "
+                              + (got.get("stderr") or "").strip()[:300], 500)
+    if out.endswith("SAME"):
+        return None
+    sha = out.splitlines()[-1].strip() if out else ""
+    if not _SHA.match(sha):
+        raise CheckpointError("A checkpoint was recorded but git did not name it.", 500)
+    return {"id": sha, "when": when, "session": _clean(session, 120), "message": _clean(message, 40),
+            "tool": _clean(tool, 60)}
+
+
+def _parse_log(text: str) -> List[Dict]:
+    out = []
+    for rec in text.split(_SEP):
+        rec = rec.strip("\n")
+        if not rec:
+            continue
+        parts = rec.split(_FIELD)
+        if len(parts) < 4:
+            continue
+        sha, parent, stamp, body = parts[0], parts[1], parts[2], _FIELD.join(parts[3:])
+        if not _SHA.match(sha):
+            continue
+        meta = {k.lower(): v.strip() for k, v in _TRAILER.findall(body)}
+        out.append({"id": sha, "parent": parent.split(" ")[0] if parent else "",
+                    "at": int(stamp) if stamp.isdigit() else 0,
+                    "session": meta.get("session", ""), "message": meta.get("message", ""),
+                    "tool": meta.get("tool", ""), "when": meta.get("when", "")})
+    return out
+
+
+def _without_reverted(rows: List[Dict]) -> List[Dict]:
+    """Rows newest first, less what a revert undid. A chat reverted to its
+    message N drops its own checkpoints made after message N started (the
+    `message` mark for N stays: it is where the revert went back to); another
+    chat's checkpoints are untouched, since a revert is one chat's."""
+    out: List[Dict] = []
+    dropping: Dict[str, str] = {}   # session -> the message number to stop at
+    for row in rows:
+        sess = row["session"]
+        if sess in dropping:
+            if row["when"] == "message" and row["message"] == dropping[sess]:
+                del dropping[sess]
+                out.append(row)
+            continue
+        out.append(row)
+        if row["when"] == "revert" and sess and row["message"]:
+            dropping[sess] = row["message"]
+    return out
+
+
+async def list_checkpoints(client, account: str, home: str, project: str, *,
+                           session: Optional[str] = None, limit: int = LIST_MAX) -> List[Dict]:
+    """The project's checkpoints, newest first; only one chat's with `session`."""
+    gdir = git_dir(home, project)
+    g = _git(gdir, project)
+    n = max(1, min(int(limit), LIST_MAX * 5))
+    script = (f"[ -f {shlex.quote(gdir)}/HEAD ] || exit 0; "
+              f"{g} rev-parse -q --verify HEAD >/dev/null || exit 0; "
+              f"{g} log -n {n} --format='%H{_FIELD}%P{_FIELD}%ct{_FIELD}%B{_SEP}'")
+    got = await _run(client, account, script, cwd=project)
+    if got.get("exit_code") != 0:
+        raise CheckpointError("The checkpoints could not be read: "
+                              + (got.get("stderr") or "").strip()[:300], 500)
+    rows = _without_reverted(_parse_log(got.get("stdout") or ""))
+    if session:
+        rows = [r for r in rows if r["session"] == session]
+    return rows[:max(1, min(int(limit), LIST_MAX))]
+
+
+def _check_id(value: Any, name: str = "checkpoint") -> str:
+    if not isinstance(value, str) or not _SHA.match(value):
+        raise CheckpointError(f"“{name}” names a checkpoint.")
+    return value
+
+
+async def diff(client, account: str, home: str, project: str, base: str,
+               head: Optional[str] = None, *, names_only: bool = False) -> Dict:
+    """What changed from checkpoint `base` to `head` (or to the files now):
+    each file's status and both texts, for the review pane — or, with
+    `names_only`, only which files and how (the chat's "3 files changed")."""
+    base = _check_id(base, "base")
+    gdir = git_dir(home, project)
+    g = _git(gdir, project)
+    if head is not None:
+        head = _check_id(head, "head")
+        target = head
+        names = f"{g} diff --no-renames --name-status -z {base} {head}"
+    else:
+        target = None
+        # The files now: stage them in a throwaway index so nothing the
+        # person sees moves.
+        names = (f"export GIT_INDEX_FILE={shlex.quote(gdir)}/index.review; "
+                 f"{g} read-tree {base} && {g} add -A . >/dev/null 2>&1; "
+                 f"{g} diff --cached --no-renames --name-status -z {base}")
+    got = await _run(client, account, names, cwd=project)
+    if got.get("exit_code") != 0:
+        raise CheckpointError("That checkpoint is not in this project's history.", 404)
+    raw = (got.get("stdout") or "").split("\x00")
+    files = []
+    for i in range(0, len(raw) - 1, 2):
+        status, path = raw[i].strip(), raw[i + 1]
+        if status and path:
+            files.append({"path": path, "status": status[0]})
+    if names_only:
+        return {"base": base, "head": head or "", "files": files, "more": 0}
+    total = 0
+    for f in files[:400]:
+        q = shlex.quote(f["path"])
+        before_cmd = f"{g} show {base}:{q} 2>/dev/null" if f["status"] != "A" else "true"
+        if f["status"] == "D":
+            after_cmd = "true"
+        elif target:
+            after_cmd = f"{g} show {target}:{q} 2>/dev/null"
+        else:
+            after_cmd = f"cat -- {shlex.quote(posixpath.join(project, f['path']))} 2>/dev/null"
+        both = await _run(client, account,
+                          f"{before_cmd} | head -c 1000001; printf '{_SEP}'; {after_cmd} | head -c 1000001",
+                          cwd=project)
+        text = both.get("stdout") or ""
+        before, _, after = text.partition(_SEP)
+        binary = "\x00" in before or "\x00" in after
+        too_big = len(before) > 1_000_000 or len(after) > 1_000_000
+        total += len(before) + len(after)
+        if binary or too_big or total > DIFF_MAX_CHARS:
+            f.update({"binary": binary, "too_big": too_big or total > DIFF_MAX_CHARS})
+            continue
+        f.update({"before": before, "after": after})
+    return {"base": base, "head": head or "", "files": files, "more": max(0, len(files) - 400)}
+
+
+async def restore(client, account: str, home: str, project: str, target: str, *,
+                  session: str = "", paths: Optional[List[str]] = None,
+                  revert_message: Optional[int] = None) -> Dict:
+    """Put the project's files back as they were at `target` — every file, or
+    only `paths`. The project as it is now is recorded first, so the restore
+    can be undone; that checkpoint's id comes back as `undo`.
+
+    With `revert_message`, this is the chat `session` going back to before
+    its message N: the mark recorded first is a `revert` to N, and the chat's
+    checkpoints after message N started stop being listed
+    (`_without_reverted`)."""
+    target = _check_id(target, "to")
+    if revert_message is not None:
+        if (isinstance(revert_message, bool) or not isinstance(revert_message, int)
+                or revert_message < 1 or not session):
+            raise CheckpointError("A revert names the chat and its message, counted from 1.")
+    if paths is not None:
+        if (not isinstance(paths, list) or not paths or len(paths) > 500
+                or not all(isinstance(p, str) and p and not p.startswith("/")
+                           and ".." not in p.split("/") and "\x00" not in p for p in paths)):
+            raise CheckpointError("“paths” lists files from the project's folder.")
+    if revert_message is not None:
+        before = await checkpoint(client, account, home, project, when="revert", session=session,
+                                  message=revert_message, tool="before revert", force=True)
+    else:
+        before = await checkpoint(client, account, home, project, when="restore", session=session,
+                                  tool="before restore")
+    gdir = git_dir(home, project)
+    g = _git(gdir, project)
+    if paths is None:
+        # The index holds the files now (the checkpoint above added them), so
+        # read-tree -u removes what the target did not have and writes what
+        # it did. Ignored files are left alone.
+        script = f"{g} cat-file -e {target}^{{commit}} && {g} read-tree -u --reset {target}"
+    else:
+        quoted = " ".join(shlex.quote(p) for p in paths)
+        script = (f"{g} cat-file -e {target}^{{commit}} || exit 3; "
+                  f"for p in {quoted}; do "
+                  f"if {g} cat-file -e {target}:\"$p\" 2>/dev/null; then {g} checkout {target} -- \"$p\" || exit 4; "
+                  f"else rm -f -- \"$p\"; fi; done")
+    got = await _run(client, account, script, cwd=project, timeout_s=120.0)
+    if got.get("exit_code") != 0:
+        raise CheckpointError("The project could not be put back to that checkpoint: "
+                              + ((got.get("stderr") or "").strip()[:300] or "it is not in this "
+                                 "project's history."), 404 if got.get("exit_code") in (1, 3, 128) else 500)
+    head = await _run(client, account, f"{g} rev-parse -q --verify HEAD", cwd=project)
+    return {"restored": target, "paths": paths or [], "undo": (before or {}).get("id")
+            or (head.get("stdout") or "").strip()}
+
+
+__all__ = ["CheckpointError", "CHECKPOINT_DIR", "WRITE_TOOLS", "LIST_MAX", "DIFF_MAX_CHARS",
+           "checkpoint", "list_checkpoints", "diff", "restore", "repo_id", "git_dir"]
