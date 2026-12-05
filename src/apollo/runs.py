@@ -185,7 +185,7 @@ def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
     task = apollo_task_for_hire(db, getattr(hire, "id", None))
     if task is None or task.state == "done":
         return None
-    reason = _first_line(why, 200) or "It stopped before it said why."
+    reason = _first_line(why, 480) or "It stopped before it said why."
     T.set_state(task, "needs_you", question=f"The lead's run stopped: {reason} Run it again?",
                 next_step=None)
     try:
@@ -219,19 +219,75 @@ EMPTY_ANSWERS = ("The model returned an empty response. Please try again or swit
 _STREAM_ERROR = re.compile(r"\*\[Stream error: (.*?)\]\*", re.S)
 
 
-def model_gave_nothing(answer: Any) -> Optional[str]:
+def model_gave_nothing(answer: Any, model: Any = None) -> Optional[str]:
     """Why, when a run's "answer" holds no word of the model's: only Pantheon's
-    own notice that the model gave none. `None` for any real answer."""
+    own notice that the model gave none, or only its reasoning. `None` for any
+    real answer. With `model`, it is named and the likely cause follows
+    (`stop_cause`): a goal never reads Done, or stops, on an empty run without
+    saying why (the owner's test on Cybertooth, 2026-12-04)."""
     text = str(answer or "").strip()
     errors = _STREAM_ERROR.findall(text)
     rest = _STREAM_ERROR.sub("", text)
     for notice in EMPTY_ANSWERS:
         rest = rest.replace(notice, "")
+    who = model_words(model)
+    # The cause follows only for a caller that knows the run (`model` given,
+    # even empty); a bare check answers the plain sentence.
+    cause = (lambda err: stop_cause(err, model)) if model is not None else (lambda err: "")
     if rest.strip():
-        return None
+        if _said_something(rest):
+            return None
+        return f"{who} only reasoned, with no answer or tool call. {cause('')}".strip()
     if errors:
-        return f"Its model stopped with an error: {_first_line(errors[-1], 140).rstrip('.')}."
-    return "Its model answered nothing."
+        err = _first_line(errors[-1], 140).rstrip(".")
+        return f"{who} stopped with an error: {err}. {cause(err)}".strip()
+    return f"{who} answered nothing. {cause('')}".strip()
+
+
+def model_words(model: Any) -> str:
+    """A model as the person picked it, short (`google/gemma-4-e4b` is
+    `gemma-4-e4b`), or "Its model" when the run's model isn't known."""
+    short = str(model or "").strip().rstrip("/").split("/")[-1]
+    return short or "Its model"
+
+
+def _said_something(text: str) -> bool:
+    """Whether `text` holds an answer once the model's reasoning is taken out
+    (`<think>` blocks): a reasoning model that stopped mid-thought said none."""
+    try:
+        from src.text_helpers import strip_think
+        return bool(strip_think(text, prose=False).strip())
+    except Exception:
+        return True
+
+
+#: What a model server's error usually means, and what to do about it. Read
+#: off the error itself, so it needs no model to explain a model that failed.
+_CAUSES = (
+    (re.compile(r"fail\w* to load|could not load|not loaded|no models? (are )?loaded|unload|out of memory|"
+                r"\boom\b|insufficient (vram|memory)", re.I),
+     "The model server couldn't load it, often because other loaded models hold the memory it "
+     "needs. Unload them in your model server, then run it again."),
+    (re.compile(r"connect|refused|unreachable|timed? ?out|reset by peer|name resolution", re.I),
+     "The model server didn't answer. Check that it is running and Pantheon can reach it."),
+    (re.compile(r"context|too (long|many tokens)|maximum.*tokens|n_ctx", re.I),
+     "The prompt is longer than the context the model is loaded with. Load it with a larger "
+     "context, or pick a model with more."),
+)
+_SMALL = ("A small local model often stops like this when the prompt fills its context; a larger "
+          "model, or a larger context, usually gets through.")
+
+
+def stop_cause(error: Any, model: Any = None) -> str:
+    """The likely cause of a run that stopped, and what to try, in a sentence
+    or two (`failure_explain`'s way: no model needed). Empty when the error
+    says nothing this knows; with no error and a known model, the cause a
+    small model's empty answer usually has."""
+    text = str(error or "")
+    for pattern, words in _CAUSES:
+        if text and pattern.search(text):
+            return words
+    return _SMALL if not text and model else ""
 
 
 NOT_STARTED = "The lead's run couldn't start. Run it again?"
@@ -624,7 +680,7 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
             except Exception:
                 logger.warning("Could not run %s's lead again with the answer", task.id, exc_info=True)
         return None
-    nothing = model_gave_nothing(answer)
+    nothing = model_gave_nothing(answer, getattr(scheduled_task, "model", None))
     if nothing and task.state == "working":
         # No report landed: the model gave none. The goal asks, as it does
         # for any run that stopped, and what the person last said stays kept
@@ -1142,6 +1198,9 @@ def stopped(db, owner: str, task_id: Any) -> Dict[str, Any]:
 CLOSED_WITH = "Closed when {who} marked “{title}” done."
 
 
+MARKED_NO_REPORT = "Marked done. Its lead left no report."
+
+
 def marked_done(db, owner: str, task_id: Any, fields: Dict[str, Any], *,
                 by: Optional[str] = None) -> Dict[str, Any]:
     """The person marked a task done (the board's and the pane's Mark done),
@@ -1171,6 +1230,11 @@ def marked_done(db, owner: str, task_id: Any, fields: Dict[str, Any], *,
     stop: List[str] = []
     for t in under:
         stop += run_task_ids(db, t)
+    if "outcome" in fields and model_gave_nothing(fields.get("outcome")):
+        # Mark done keeps the lead's last words as the outcome; where those
+        # were only Pantheon's "(no output)", the goal says what happened
+        # instead (the owner's test, 2026-12-04: a goal read Done "(no output)").
+        fields = {**fields, "outcome": MARKED_NO_REPORT}
     task = T.update(db, owner, task_id, fields)
     for t in under:
         P.note(db, t, None)
