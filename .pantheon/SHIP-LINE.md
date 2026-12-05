@@ -410,7 +410,15 @@ Re-measured 2026-12-04, after the tenth and last Code IDE wave (`code-ide` P10),
 
 **Direction as of 2026-12-04, after the tenth Code IDE wave: the open count is rising.**
 
-Re-measured 2026-12-05, after the eleventh Code IDE wave (`code-ide` P11, `B2331`, every agent in the Code window), with `dev` and its labels waves merged in: **22 filed, 3 closed**, open **240 → 259**, rising: the rows of the labels, Apollo, failed-command and tagged-release waves wait on the owner's test. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2326`–`B2429`).
+Re-measured 2026-12-05, after the reply-to-a-highlight wave (`B2260`–`B2262`) joined `dev` beside the failed-command, release and sensitivity-label waves: **33 filed, 0 closed**, open **229 → 262**, rising by the three rows this wave filed and built, all claimed until the owner has tested them. Nothing was reopened. The ship-line composition is 0 of the last 40 `B` rows (`B2257`–`B2429`).
+
+**Direction as of 2026-12-05, after the reply-to-a-highlight wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the highlight-to-fork wave (`B2263`): **29 filed, 0 closed**, open **234 → 263**, rising by the one row this wave filed and built, claimed until the owner has tested it. Nothing was reopened. The window moved on by one wave. The ship-line composition is 0 of the last 40 `B` rows (`B2258`–`B2429`).
+
+**Direction as of 2026-12-05, after the highlight-to-fork wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the eleventh Code IDE wave (`code-ide` P11, `B2331`, every agent in the Code window), with `dev` and its labels and highlight waves merged in: **24 filed, 1 closed**, open **240 → 263**, rising: the rows of the labels, highlight, Apollo, failed-command and tagged-release waves wait on the owner's test. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2326`–`B2429`).
 
 **Direction as of 2026-12-05, after the eleventh Code IDE wave: the open count is rising.**
 
