@@ -306,8 +306,8 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2290 tracked tasks, 2027 done.** Over the last ten waves, done went **89.0% → 88.5%** and open
-went **250 → 263**: 27 rows filed against 14 closed, a file-to-close ratio of **1.929**. That's new
+**2291 tracked tasks, 2028 done.** Over the last ten waves, done went **88.7% → 88.5%** and open
+went **256 → 263**: 22 rows filed against 15 closed, a file-to-close ratio of **1.467**. That's new
 work held open until it's been tested by hand, not a pile of defects; on 2026-11-11 I closed 177 rows
 on CI evidence, every test each one names passing. Of the last 40 rows filed
 (`B2328`–`B2429`), **none** is on the ship line, the short list of things that would stop a
