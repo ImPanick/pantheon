@@ -470,6 +470,14 @@ function generateHarmonyColors(accentHex, harmonyType, mode) {
 // `static/login.html`, for the same reason `--accent` is — this module has not
 // booted when those paint, and a scrollbar that flips colour after load is the
 // flash they exist to prevent.
+// `B2415`. The two sets in `style.css` (`:root` and `:root.light`), mirrored.
+export const LABEL_INKS = {
+  dark: { health: '#5fb3a3', legal: '#8f9bd6', financial: '#d1a54a',
+          confidential: '#d9786b', 'trade-secret': '#c46bd1', custom: '#9aa5b1' },
+  light: { health: '#1f7a6b', legal: '#4651a3', financial: '#8a6410',
+           confidential: '#a8392b', 'trade-secret': '#8a2f96', custom: '#5b6670' },
+};
+
 function _isLightBackground(hex) {
   const d = String(hex || '').replace('#', '');
   if (d.length !== 6) return false;
@@ -546,6 +554,12 @@ export function applyColors(colors) {
     s.setProperty('--border-control',
                   controlBorderFor(colors.border, colors.panel, colors.fg));
   }
+
+  // `B2415`. Sensitivity label colours per theme: the light set on a light
+  // background and the dark set on a dark one, whatever `.light` says, so a
+  // label chip and the banner keep their contrast on every palette.
+  const _inks = _isLightBackground(colors.bg) ? LABEL_INKS.light : LABEL_INKS.dark;
+  for (const [k, v] of Object.entries(_inks)) s.setProperty(`--label-${k}`, v);
 
   // Keep the mobile browser toolbar / status bar matched to the theme bg
   // (same as the early head-script does on first paint).

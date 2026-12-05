@@ -354,8 +354,9 @@ def persist(session_id: str, message_id: Any, role: str, emoji: Optional[str]) -
     if not message_id:
         return False
     from core.database import SessionLocal, ChatMessage as DbChatMessage
+    from core.label_stores import session_db   # `B2427`
 
-    db = SessionLocal()
+    db = session_db(str(session_id or ""), SessionLocal)
     try:
         row = db.query(DbChatMessage).filter(
             DbChatMessage.id == str(message_id),

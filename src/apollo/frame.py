@@ -70,6 +70,13 @@ def character(owner: Optional[str], name: Optional[str] = None, *, nudging: bool
 
 
 def _task_line(t) -> str:
+    from src.apollo.tasks import _labels_of, held_back
+    if held_back(t):
+        # `B2429`: a labeled goal this chat doesn't hold the labels of is
+        # named, never quoted. Acting on it opens it under its labels.
+        names = ", ".join(x["name"] for x in _labels_of(t))
+        return (f"[{t.state}] {t.title} — labeled {names}: its brief and report open under "
+                f"those labels, which this chat then takes on (id {t.id})")
     bits = [f"[{t.state}] {t.title}"]
     if t.state == "needs_you" and t.question:
         bits.append(f"asks: {t.question}")
@@ -203,7 +210,8 @@ def _granted(db, owner: str, sc, knows, tasks, S) -> List[str]:
                            + "\n".join(f"- {t}" for t in got))
     osc = S.scope(db, owner, sc.space_id, "outcomes")
     for g, src in osc.grants:
-        done = [t for t in tasks.list_for(db, owner, state="done", limit=5, space=src) if t.outcome]
+        done = [t for t in tasks.list_for(db, owner, state="done", limit=5, space=src)
+                if t.outcome and not tasks.held_back(t)]
         if done:
             S.log_use(db, owner, g, f"Apollo read {len(done)} outcome(s) for a turn")
             out.append(f"What “{osc.names.get(src)}” finished (read only):\n"
@@ -235,7 +243,13 @@ def frame_messages(db, owner: Optional[str], session_id: Optional[str]) -> List[
     if found is None:
         return []
     from src.prompt_security import own_context_message
-    head, tail = build_parts(db, owner, name=found["name"], space_id=found["space_id"])
+    from core.database import Session as DbSession
+    from src.apollo import label_scope
+    chat = db.query(DbSession.label_set).filter(DbSession.id == session_id).first()
+    # `B2429`: the frame is read as the chat's own run, so a labeled goal is
+    # listed by name and labels, and its words only when the chat holds them.
+    with label_scope.scope(owner, session_id, label_set=chat[0] if chat else None):
+        head, tail = build_parts(db, owner, name=found["name"], space_id=found["space_id"])
     db.commit()     # the grant uses `build` logged
     return [own_context_message("Apollo, your partner role", head),
             own_context_message("Apollo, what is open right now", tail)]

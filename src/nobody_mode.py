@@ -134,8 +134,14 @@ _turn_policy: contextvars.ContextVar[TurnPolicy] = contextvars.ContextVar(
 
 
 def current_policy() -> TurnPolicy:
-    """The policy of the work running now (`OPEN` outside any turn)."""
-    return _turn_policy.get()
+    """The policy of the work running now (`OPEN` outside any turn), made
+    stricter by the labels an Apollo run has read so far (`B2429`,
+    `src/apollo/label_scope.py`): a read inside a tool call widens the turn
+    that made it, not a copy."""
+    policy = _turn_policy.get()
+    from src.apollo.label_scope import held_policy
+    held = held_policy()
+    return policy.stricter(held) if held is not None else policy
 
 
 def policy_of(incognito: bool = False) -> TurnPolicy:
@@ -149,12 +155,42 @@ def policy_of(incognito: bool = False) -> TurnPolicy:
 
 def session_policy(sess) -> TurnPolicy:
     """The policy the server gives a chat from what is stored about it, never
-    from what a client sends: a chat named as Nobody's keeps nothing. (Labels
-    join this in `labels-1`.) A client's ``incognito`` can only add to it."""
-    name = getattr(sess, "name", None)
-    if name is None and isinstance(sess, dict):
-        name = sess.get("name")
-    return KEEPS_NOTHING if is_nobody_session_name(name) else OPEN
+    from what a client sends: a chat named as Nobody's keeps nothing, and a
+    labeled chat keeps its history sealed and shares nothing outward
+    (`B2411`). A client's ``incognito`` can only add to it.
+
+    *sess* is a database row, a cached session or a dict. A cached session
+    does not carry its labels, so they are read from the database by id; a
+    read that fails treats the chat as labeled, which only ever withholds."""
+    def _get(name):
+        value = getattr(sess, name, None)
+        if value is None and isinstance(sess, dict):
+            value = sess.get(name)
+        return value
+
+    if is_nobody_session_name(_get("name")):
+        return KEEPS_NOTHING
+    label_set = _get("label_set")
+    if label_set is None and _get("id"):
+        label_set = _stored_label_set(_get("id"))
+    return KEPT_APART if label_set else OPEN
+
+
+def _stored_label_set(session_id: str):
+    """A chat's stored label set (`""` for none); a failed read is answered
+    as labeled."""
+    try:
+        from core.database import SessionLocal, Session as DbSession
+        db = SessionLocal()
+        try:
+            row = db.query(DbSession.label_set).filter(DbSession.id == session_id).first()
+            return (row[0] or "") if row else ""
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning("label read failed for a chat, treating it as labeled: %s",
+                       e.__class__.__name__)
+        return "unknown"
 
 
 def keeps_nothing() -> bool:
@@ -228,6 +264,50 @@ def withheld_writes() -> frozenset:
         if name in bare
     }
     return frozenset(bare | qualified)
+
+
+def _reaches_outside() -> frozenset:
+    """`B2427`. The effects a chat held inside Pantheon may not have: reading
+    the public web, reaching the network, and acting outside under the
+    person's name."""
+    from src.tool_capabilities import ToolEffect
+
+    return frozenset({
+        ToolEffect.READ_PUBLIC,
+        ToolEffect.BROKERED_NETWORK_READ,
+        ToolEffect.NETWORK_EGRESS,
+        ToolEffect.EXTERNAL_SIDE_EFFECT,
+    })
+
+
+def withheld_external() -> frozenset:
+    """`B2427`. Every tool that reaches outside Pantheon (`_reaches_outside`):
+    what a turn whose labels allow no outside tools withholds. A built-in
+    server's tool goes by both spellings; an MCP server the person added is
+    withheld whole by the agent loop (`internal_mcp_tools`)."""
+    from src.tool_capabilities import TOOL_CAPABILITIES
+    from src.tool_execution import _MCP_TOOL_MAP
+
+    outside = _reaches_outside()
+    bare = {name for name, caps in TOOL_CAPABILITIES.items() if caps.effects & outside}
+    qualified = {
+        f"mcp__{server}__{tool}" for name, (server, tool) in _MCP_TOOL_MAP.items()
+        if name in bare
+    }
+    return frozenset(bare | qualified)
+
+
+def internal_mcp_tools() -> frozenset:
+    """`B2427`. The MCP tools a turn with no outside tools keeps: a built-in
+    server's tools whose own effects stay inside Pantheon. Every other MCP
+    tool, every tool of a server the person added among them, is withheld."""
+    from src.tool_capabilities import TOOL_CAPABILITIES
+    from src.tool_execution import _MCP_TOOL_MAP
+
+    outside = _reaches_outside()
+    return frozenset(
+        f"mcp__{server}__{tool}" for name, (server, tool) in _MCP_TOOL_MAP.items()
+        if name in TOOL_CAPABILITIES and not (TOOL_CAPABILITIES[name].effects & outside))
 
 
 def is_nobody_session_name(name: Optional[str]) -> bool:

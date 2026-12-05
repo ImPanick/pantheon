@@ -126,6 +126,7 @@ def resolve_foreground_model_policy(
                 "endpoint_id": matching_entry.get("endpoint_id"),
                 "endpoint_label": matching_entry.get("endpoint_id") or "Fallback route",
                 "endpoint_cost_tracked": endpoint_cost_tracked(candidate[0]),
+                "locality": _route_locality_of(candidate[0]),   # `B2420`
             }
             resolved_routes.append((candidate, descriptor))
     else:
@@ -205,3 +206,9 @@ def build_foreground_route_descriptors(
         candidates.append(candidate)
         descriptors.append(dict(descriptor))
     return descriptors
+
+
+def _route_locality_of(url) -> str:
+    """`B2420`. ``"local"`` or ``"cloud"`` for a fallback route."""
+    from src.route_locality import locality
+    return locality(url)

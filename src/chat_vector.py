@@ -190,7 +190,9 @@ class ChatVectorIndex:
 
         rows = (db.query(ChatMessage.id, ChatMessage.content, ChatMessage.session_id, Session.owner)
                 .join(Session, ChatMessage.session_id == Session.id)
-                .filter(ChatMessage.id.in_(message_ids), ChatMessage.role.in_(SEARCH_ROLES))
+                .filter(ChatMessage.id.in_(message_ids), ChatMessage.role.in_(SEARCH_ROLES),
+                        # `B2411`: a labeled chat is never in the index.
+                        ChatMessage.sealed.isnot(True), Session.label_set.is_(None))
                 .all())
         return [{"id": mid, "text": (content or "").strip()[:EMBED_CHARS],
                  "session_id": sid, "owner": owner or ""}
@@ -252,7 +254,7 @@ class ChatVectorIndex:
         self._backfill = {"running": True, "indexed": 0, "missing": 0}
         try:
             ids = [mid for (mid,) in db.query(ChatMessage.id)
-                   .filter(ChatMessage.role.in_(SEARCH_ROLES))
+                   .filter(ChatMessage.role.in_(SEARCH_ROLES), ChatMessage.sealed.isnot(True))
                    .order_by(ChatMessage.timestamp, ChatMessage.id).all()]
             missing: List[str] = []
             for start in range(0, len(ids), 500):
