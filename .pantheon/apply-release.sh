@@ -130,8 +130,11 @@ cat <<'NEXT'
 == next ==
   1. git push origin main
   2. watch the build:  https://github.com/ImPanick/pantheon/actions
-  3. on the server, once docker-publish.yml is green:
-       docker compose pull && docker compose up -d
+  3. a push to main publishes :main only. A server moves when a release
+     is tagged (docs/delivery.md), and once that tag's docker-publish.yml
+     run is green:
+       git fetch --tags && git checkout vX.Y.Z
+       docker compose pull --ignore-pull-failures && docker compose up -d
      (`pull_policy: always` only fires at container CREATION, so the explicit
       pull is what actually moves the image.)
 NEXT

@@ -5936,7 +5936,7 @@ class TaskScheduler:
             slot["exact_approval"] = verdict.exact_approval
         slot["may_wait"] = bool(may_wait)
         try:
-            result = await self._execute_llm_task(task, db, run_id=run_id)
+            result = await self._execute_llm_task_held(task, db, run_id=run_id)
         except TaskWaiting as parked:
             # `B1111` on `B1102`'s path (`integrate-g`): a plain task's question
             # names its tool as a workflow step's does — in its record, the
@@ -6071,6 +6071,23 @@ class TaskScheduler:
         except RuntimeError:
             return False
         return True
+
+    async def _execute_llm_task_held(self, task, db, run_id: str | None = None) -> str:
+        """`B2429`. A run that writes into a labeled chat (a labeled Apollo
+        goal's lead, or any task pointed at a labeled chat) runs under that
+        chat's labels, as a turn in it does: its policy keeps it apart, its
+        route guard holds every model call, fallback and side job to the
+        labels' locality, and it reads within those labels and never widens
+        them (`src/apollo/label_scope.py`). Everything else runs as before."""
+        from src.apollo import label_scope
+        held = await asyncio.to_thread(label_scope.run_scopes, getattr(task, "owner", None),
+                                       getattr(task, "session_id", None))
+        if held is None:
+            return await self._execute_llm_task(task, db, run_id=run_id)
+        _policy, guard, label_set = held
+        with label_scope.scope(task.owner, task.session_id, label_set=label_set, guard=guard,
+                               run=run_id, agent=getattr(task, "id", None), may_widen=False):
+            return await self._execute_llm_task(task, db, run_id=run_id)
 
     async def _execute_llm_task(self, task, db, run_id: str | None = None) -> str:
         """Execute an LLM task with full tool access via the agent loop.
@@ -8988,7 +9005,7 @@ class TaskScheduler:
                 text = await self._execute_research_task(stand_in, db, run_id=slot)
                 res = NodeResult(NODE_STATUS_SUCCESS, payload=text)
             else:
-                text = await self._execute_llm_task(stand_in, db, run_id=slot)
+                text = await self._execute_llm_task_held(stand_in, db, run_id=slot)
                 res = NodeResult(NODE_STATUS_SUCCESS, payload=text)
         except TaskWaiting:
             # `P22-17`. A step that parks on a card keeps the chat it made on

@@ -41,6 +41,7 @@ def test_searxng_image_is_pinned_not_latest():
 # Read as YAML, not as text, so a commented-out `image:` line or one moved into
 # an anchor is judged the way compose would read it.
 
+import json  # noqa: E402
 import yaml  # noqa: E402
 
 _ROOT = COMPOSE.parent
@@ -50,11 +51,22 @@ COMPOSE_FILES = (
     _ROOT / "docker-compose.gpu-nvidia.yml",
 )
 
-# The one image this project builds and publishes itself. Its tag is what
+# The images this project builds and publishes itself. Their tag is what
 # `.github/workflows/` pushes, and a person updating Pantheon wants the newest
 # one; every other image is somebody else's release and is pinned. Named
 # exactly, so a new third-party image cannot pass by looking first-party.
-FIRST_PARTY = frozenset({"ghcr.io/impanick/pantheon"})
+# `B2360`: a release publishes several, listed in `.github/release-images.json`
+# and held to the compose files by `.pantheon/check-release.py`, so the names
+# are read from that list rather than written a second time here.
+FIRST_PARTY = frozenset(
+    "ghcr.io/impanick/pantheon" + image["repo_suffix"]
+    for image in json.loads((COMPOSE.parent / ".github" / "release-images.json")
+                            .read_text(encoding="utf-8"))["images"])
+
+# `B2360`: compose reads `${VAR:-default}` as the default when the variable is
+# unset, which is how the first-party images name their version
+# (`${PANTHEON_VERSION:-0.2.0}`). Its `:` is not the tag's.
+_DEFAULT = re.compile(r"\$\{\w+:-([^}]*)\}")
 
 # A release, not a moving reference: three numeric components, optionally
 # `v`-prefixed and suffixed (`1.5.9`, `v2.34.0`, `2026.5.31-7159b8aed`).
@@ -77,7 +89,7 @@ def _split_image(ref: str) -> tuple[str, str, str]:
 
 def _images(path: Path) -> dict[str, str]:
     services = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("services") or {}
-    return {svc: spec["image"] for svc, spec in services.items()
+    return {svc: _DEFAULT.sub(r"\1", spec["image"]) for svc, spec in services.items()
             if isinstance(spec, dict) and spec.get("image")}
 
 
@@ -123,9 +135,12 @@ def test_each_image_is_pinned_the_same_in_all_three_files():
     install that boots a different component depending on which file it used."""
     by_image: dict[str, set[tuple[str, str]]] = {}
     for path in COMPOSE_FILES:
-        for ref in _images(path).values():
+        for service, ref in _images(path).items():
             name, tag, digest = _split_image(ref)
-            by_image.setdefault(name, set()).add((tag, digest))
+            # A first-party image is published in variants (`-debian`,
+            # `-phone-off`), one per service, so it is held per service.
+            key = f"{name} ({service})" if name in FIRST_PARTY else name
+            by_image.setdefault(key, set()).add((tag, digest))
     split = {name: refs for name, refs in by_image.items() if len(refs) > 1}
     assert not split, f"one image, several pins across the compose files: {split}"
 

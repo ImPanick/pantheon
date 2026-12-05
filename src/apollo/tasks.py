@@ -67,13 +67,20 @@ def get(db, owner: str, task_id: Any):
 
 def create(db, owner: str, *, title: Any, brief: Any = None, kind: Any = None,
            parent_id: Any = None, lead_agent: Any = None, budget_tokens: Any = None,
-           started_by: str = "person", pick=None, space_id: Any = None, lead: Any = None):
+           started_by: str = "person", pick=None, space_id: Any = None, lead: Any = None,
+           labels: Any = None):
     """A new task for `owner`. Its lead is the saved agent named, if it exists
     for this person, or else one Apollo writes for this goal
     (`goal_lead.write`, from `lead`: {name, role, steps, tools}). The owner's
     direction, 2026-11-24: leads are made per goal, "not individual bots
     assigned off rip". `pick(owner, text)` stands in for the writer (tests).
-    When no lead can be written the task still starts, led by Apollo."""
+    When no lead can be written the task still starts, led by Apollo.
+
+    `B2429`. A goal made inside a labeled Apollo run, under a labeled parent,
+    or with *labels* (label keys) carries those labels: it gets its own
+    labeled chat, which its lead's runs write into, its brief and reports are
+    sealed under that chat's key, and a lead Apollo writes for it is written
+    from its title alone, so the brief never lands in a plain agent file."""
     from core.database import ApolloTask
     if not owner:
         raise ApolloRefused("Tasks belong to a signed-in person.", 403)
@@ -88,6 +95,17 @@ def create(db, owner: str, *, title: Any, brief: Any = None, kind: Any = None,
     if parent is not None and (parent.space_id or None) != space:
         raise ApolloRefused("A sub-task lives in its parent's space.", 409)
     tokens = B.check_person_budget(budget_tokens)
+    from src.apollo import label_scope as LS
+    from src.label_policy import canonical_set, parse_set
+    label_set = LS.goal_labels(parent.label_set if parent is not None else None)
+    asked = [str(k) for k in (labels or []) if k]
+    if asked:
+        label_set = canonical_set(set(parse_set(label_set)) | set(asked))
+    if parent is not None and (label_set or None) != (parent.label_set or None):
+        # A teammate's report lands on the goal above it: a goal can't hand
+        # labeled work to one that doesn't hold the same labels (no write down).
+        raise ApolloRefused("This work carries labels its parent goal doesn't, so it can't be "
+                            "handed on under that goal. Start it as a goal of its own.", 409)
     task_id = str(uuid.uuid4())
     spec = lead
     lead = None
@@ -103,14 +121,32 @@ def create(db, owner: str, *, title: Any, brief: Any = None, kind: Any = None,
             from src.apollo import goal_lead
 
             def pick(_owner, _text):
-                m = goal_lead.write(_owner, task_id, title=title, brief=brief, spec=spec)
+                m = goal_lead.write(_owner, task_id, title=title,
+                                    brief=None if label_set else brief,
+                                    spec=None if label_set else spec)
                 return {"id": m.id} if m is not None else None
-        found = pick(owner, " ".join(x for x in (title, kind or "", brief or "") if x))
+        found = pick(owner, " ".join(x for x in (title, kind or "",
+                                                 "" if label_set else brief or "") if x))
         if found:
             lead = found["id"]
         else:
             note = "No lead could be written for this yet, so Apollo leads it."
-    task = ApolloTask(id=task_id, owner=owner, space_id=space,
+    chat = None
+    if label_set:
+        try:
+            chat_sid = S.chat_for(db, owner, space)
+        except ApolloRefused:
+            chat_sid = None
+        from core.database import Session as DbSession
+        home = db.query(DbSession).filter(DbSession.id == chat_sid).first() if chat_sid else None
+        try:
+            chat = LS.make_goal_chat(db, owner, label_set, name=title[:TITLE_MAX],
+                                     endpoint_url=getattr(home, "endpoint_url", None),
+                                     model=getattr(home, "model", None))
+        except LS.LabelReachRefused as refused:
+            raise ApolloRefused(refused.sentence, refused.status)
+    task = ApolloTask(id=task_id, owner=owner, space_id=space, label_set=label_set,
+                      session_id=chat,
                       title=title, brief=brief, kind=kind,
                       parent_id=parent.id if parent else None, state="working",
                       lead_agent=lead, budget_tokens=tokens, spent_tokens=0,
@@ -138,7 +174,11 @@ def _in_spaces(q, db, owner: str, space: Any):
 
 
 def list_for(db, owner: str, *, state: Optional[str] = None, include_done: bool = True,
-             parent_id: Optional[str] = None, limit: int = 50, space: Any = "all") -> List[Any]:
+             parent_id: Optional[str] = None, limit: int = 50, space: Any = "all",
+             cleared: Any = None) -> List[Any]:
+    """The owner's tasks. `B2429`: a list a model reads (the default) leaves
+    out labeled goals the run in progress may not see (`label_scope.visible`);
+    the person's own pane passes ``cleared="*"`` and sees every one."""
     from core.database import ApolloTask
     q = _in_spaces(db.query(ApolloTask).filter(ApolloTask.owner == owner), db, owner, space)
     if state:
@@ -149,7 +189,11 @@ def list_for(db, owner: str, *, state: Optional[str] = None, include_done: bool 
         q = q.filter(ApolloTask.state != "done")
     if parent_id:
         q = q.filter(ApolloTask.parent_id == parent_id)
-    return q.order_by(ApolloTask.updated_at.desc()).limit(max(1, min(int(limit), 500))).all()
+    rows = q.order_by(ApolloTask.updated_at.desc()).limit(max(1, min(int(limit), 500))).all()
+    if cleared == "*":
+        return rows
+    from src.apollo import label_scope as LS
+    return [t for t in rows if LS.visible(t.label_set)]
 
 
 def set_state(task, state: str, *, question: Any = None, next_step: Any = ...,
@@ -290,9 +334,51 @@ def status(db, owner: str, space: Any = "all") -> Dict[str, Any]:
             "sealed_needs_you": sealed_needs}
 
 
+#: A labeled goal's words: sealed at rest, and left out of what a model reads
+#: until the run holds the goal's labels (`held_back`, `label_scope.open_goal`).
+SEALED_FIELDS = ("brief", "next_step", "question", "outcome")
+
+
+def held_back(task) -> bool:
+    """Whether a labeled goal's words are kept from the run in progress: it
+    does not hold the goal's labels (yet). Outside any run (the person's
+    own pane) nothing is held back."""
+    if not getattr(task, "label_set", None):
+        return False
+    from src.apollo import label_scope as LS
+    s = LS.current()
+    return s is not None and not s.holds(task.label_set)
+
+
+def _labels_of(task) -> List[Dict[str, Any]]:
+    if not getattr(task, "label_set", None):
+        return []
+    try:
+        from sqlalchemy.orm import object_session
+        from src.chat_labels import describe
+        info = describe(object_session(task), task.label_set) or {}
+        return [{"key": x["key"], "name": x["name"], "color_token": x.get("color_token")}
+                for x in info.get("labels") or []]
+    except Exception:  # noqa: BLE001 — a detached row: its keys still name its labels
+        from src.label_policy import parse_set
+        return [{"key": k, "name": k.replace("_", " ").title(), "color_token": None}
+                for k in parse_set(task.label_set)]
+
+
 def to_dict(task, *, budget_cap: Optional[int] = None) -> Dict[str, Any]:
     def iso(d):
         return d.isoformat() + "Z" if d else None
+    out = _to_dict(task, budget_cap=budget_cap, iso=iso)
+    if held_back(task):
+        # `B2429`: a model sees that the goal is there, under which labels,
+        # and not its words, until it opens the goal under those labels.
+        for f in SEALED_FIELDS:
+            out[f] = None
+        out["held_back"] = True
+    return out
+
+
+def _to_dict(task, *, budget_cap, iso) -> Dict[str, Any]:
     return {
         "id": task.id, "title": task.title, "brief": task.brief, "kind": task.kind,
         "state": task.state, "state_words": STATE_WORDS.get(task.state, task.state),
@@ -305,4 +391,5 @@ def to_dict(task, *, budget_cap: Optional[int] = None) -> Dict[str, Any]:
         "started_by": task.started_by,
         "created_at": iso(task.created_at), "updated_at": iso(task.updated_at),
         "done_at": iso(task.done_at),
+        "label_set": task.label_set or None, "labels": _labels_of(task),
     }

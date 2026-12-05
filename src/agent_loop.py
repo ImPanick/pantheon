@@ -8535,7 +8535,7 @@ async def stream_agent_loop(
             _mcp_disabled_map.setdefault(_sid, set()).update(_names)
         disabled_tools.withhold(_mcp_block_q, because=WITHHELD_BY_PLAN_MODE)
     from src import nobody_mode as _nobody_mode
-    if _nobody_mode.keeps_nothing() and mcp_mgr:
+    if not _nobody_mode.current_policy().external_side_effects and mcp_mgr:   # `B2400`
         # A Nobody turn runs nothing that leaves a trace
         # (`src/nobody_mode._leaves_a_trace`). The route withholds the tools
         # it can name; an MCP server's tools it cannot, so plan mode's gate
@@ -8544,6 +8544,18 @@ async def stream_agent_loop(
         for _sid, _names in _mcp_block_map.items():
             _mcp_disabled_map.setdefault(_sid, set()).update(_names)
         disabled_tools.withhold(_mcp_block_q, because=WITHHELD_BY_POLICY)
+    from src import route_locality as _route_locality
+    _turn_guard = _route_locality.current_guard()
+    if _turn_guard is not None and not _turn_guard.external_tools:   # `B2427`
+        # A chat whose labels keep it inside Pantheon reaches no MCP server
+        # but the built-in tools that stay inside; the route withholds the
+        # named tools (`src/nobody_mode.withheld_external`).
+        disabled_tools.withhold(_nobody_mode.withheld_external(), because=WITHHELD_BY_POLICY)
+        if mcp_mgr:
+            _mcp_block_map, _mcp_block_q = mcp_mgr.blocked_unless(_nobody_mode.internal_mcp_tools())
+            for _sid, _names in _mcp_block_map.items():
+                _mcp_disabled_map.setdefault(_sid, set()).update(_names)
+            disabled_tools.withhold(_mcp_block_q, because=WITHHELD_BY_POLICY)
     # `P22-16`. A workflow AI step's own tool list (`ToolPolicy.allowed_tools`).
     # Every known name outside it joins the denylist, and every MCP tool
     # outside it the per-server map, because those two are what the prompt,
@@ -13389,7 +13401,13 @@ async def stream_agent_loop(
     # detects the agent saying "I don't have a tool for that" never ran in a
     # default install. Detection is not escalation: escalation needs a teacher,
     # noticing needs a regex.
-    if not _is_teacher_run and not guide_only and not _awaiting_user:
+    # `B2403`. Neither runs on a turn whose policy learns nothing into the
+    # shared skill library (Nobody, and a labeled chat later): the outcome is
+    # a record of the turn, and the teacher is sent the whole conversation and
+    # may save a skill from it.
+    from src import nobody_mode as _teach_policy
+    _may_learn = _teach_policy.current_policy().skill_learning
+    if _may_learn and not _is_teacher_run and not guide_only and not _awaiting_user:
         try:
             from src.teacher_escalation import note_turn_outcome
             await asyncio.to_thread(  # `B1598`: it records the turn's outcome
@@ -13410,7 +13428,7 @@ async def stream_agent_loop(
     # gets a turn (with its own tool calls forwarded to the user) and
     # a skill is saved ONLY if the teacher actually succeeds. Skipped
     # when we ARE the teacher to avoid recursion.
-    if not _is_teacher_run and not guide_only and not _awaiting_user:
+    if _may_learn and not _is_teacher_run and not guide_only and not _awaiting_user:
         try:
             from src.teacher_escalation import run_teacher_inline
             async for evt in run_teacher_inline(

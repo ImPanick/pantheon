@@ -4,7 +4,7 @@ This page keeps the detailed install, deployment, troubleshooting, and configura
 
 ## Quick Start
 
-> **Branch note:** `main` is the only branch — cloning gives you it, and there is nothing to switch to. *(Corrected 2026-08-30: this line described upstream Odysseus's two-branch model and told people to check out a branch this repository does not have.)*
+> **Branch note:** install a **release**, not a branch. Each release is a version tag (`v0.3.0`) with ready-built images, listed on the [Releases page](https://github.com/ImPanick/pantheon/releases). `main` is what the next release is cut from and `dev` is where work lands first; clone either only to work on the code. *(`B2360`, 2026-12-03. Before it, `main` was the only branch and every install built whatever `main` held that day.)*
 
 Defaults work out of the box: clone, run, then configure models/search/email
 inside **Settings**. Only edit `.env` for deployment-level overrides like
@@ -22,12 +22,20 @@ Contributing? See [CONTRIBUTING.md](../CONTRIBUTING.md) for setup, testing, and
 pull request guidelines.
 
 ### Docker (recommended)
+
+Use the newest version on the [Releases page](https://github.com/ImPanick/pantheon/releases) in place of `v0.3.0` (each release's page shows these lines with its version filled in):
+
 ```bash
-git clone https://github.com/ImPanick/pantheon.git
+git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git
 cd pantheon
 cp .env.example .env       # optional, but recommended for explicit defaults
-docker compose up -d --build
+docker compose pull --ignore-pull-failures   # the release's images, built for amd64 and arm64
+docker compose up -d
 ```
+
+`docker compose pull` fetches the images that release published, so nothing is compiled on your machine. The few it cannot fetch are built the first time `up` needs them, as before: the NVIDIA Chatterbox voice, the VM images on an arm64 host (they are amd64 only), and a workstation with `WORKSTATION_PHONE=on`. `pull` names those in a warning; `--ignore-pull-failures` keeps that from stopping the next line, and `up` still stops if the app image itself cannot be fetched.
+
+Working on the code instead? Clone without `--branch` (or check out `dev`) and run `docker compose up -d --build`, which builds the checkout you have under the same names.
 To include optional extras in the image (PDF viewer, Office extraction; includes AGPL PyMuPDF), build with `docker compose build --build-arg INSTALL_OPTIONAL=true` before `up`.
 
 The image carries the default local embedding model (about 90 MB), fetched while it is built and copied into `./data/fastembed_cache` on first start, so memory and document search work by meaning without anything being downloaded at run time. `--build-arg BAKE_MODELS=false` builds without it.
@@ -48,6 +56,19 @@ only when you intentionally want LAN/reverse-proxy access.
 > run natively instead — see [Apple Silicon](#apple-silicon) below.
 
 ### Deploying an update
+
+**A release install** moves to the next release by checking out its tag and pulling its images (`v0.4.0` here is the version you are moving to):
+
+```bash
+git fetch --tags
+git checkout v0.4.0
+docker compose pull --ignore-pull-failures
+docker compose up -d
+```
+
+Your `.env` and `data/` are untouched; the release notes say if anything in them needs changing. To go back, check out the tag you came from and run the same two `docker compose` lines, after reading *Rolling back* below about the database. To try a pre-release first, set `PANTHEON_VERSION=0.4.0-rc.1` in `.env` and pull; delete the line to return to the release you have checked out.
+
+**A source checkout** (`main`, `dev`, or your own branch) builds what it has:
 
 ```bash
 git pull
@@ -112,7 +133,7 @@ host.
 
 ### Native Linux / macOS
 ```bash
-git clone https://github.com/ImPanick/pantheon.git
+git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
 cd pantheon
 python3 -m venv venv
 source venv/bin/activate
@@ -130,7 +151,7 @@ Docker on macOS cannot use the Metal GPU. For GPU-accelerated Forge on an
 M-series Mac, run Pantheon natively:
 
 ```bash
-git clone https://github.com/ImPanick/pantheon.git
+git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
 cd pantheon
 ./start-macos.sh
 ```
@@ -1120,7 +1141,7 @@ do not run on macOS. MLX-only models are not served by Pantheon.
 server; safe to re-run):
 
 ```powershell
-git clone https://github.com/ImPanick/pantheon.git
+git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
 cd pantheon
 powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1
 ```
@@ -1128,7 +1149,7 @@ powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1
 Or do it by hand:
 
 ```powershell
-git clone https://github.com/ImPanick/pantheon.git
+git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
 cd pantheon
 py -3.11 -m venv venv
 venv\Scripts\Activate.ps1

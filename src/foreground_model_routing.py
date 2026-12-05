@@ -126,6 +126,7 @@ def resolve_foreground_model_policy(
                 "endpoint_id": matching_entry.get("endpoint_id"),
                 "endpoint_label": matching_entry.get("endpoint_id") or "Fallback route",
                 "endpoint_cost_tracked": endpoint_cost_tracked(candidate[0]),
+                "locality": _route_locality_of(candidate[0]),   # `B2420`
             }
             resolved_routes.append((candidate, descriptor))
     else:
@@ -156,11 +157,14 @@ def build_foreground_model_candidates(
 ) -> list:
     """Build the ordered candidate list for a foreground request."""
 
+    from src import route_locality
     policy = policy or resolve_foreground_model_policy(owner)
     primary = (endpoint_url, model, headers or {})
     candidates = [primary]
     for candidate in policy.fallback_candidates:
-        if candidate not in candidates:
+        # `B2401`: a fallback the turn's route guard would refuse is never
+        # tried. The chat's own model stays first, so a refusal of it says why.
+        if candidate not in candidates and route_locality.allowed(candidate[0]):
             candidates.append(candidate)
     return candidates
 
@@ -190,12 +194,21 @@ def build_foreground_route_descriptors(
     primary = (endpoint_url, model, headers or {})
     candidates = [primary]
     descriptors = [selected]
+    from src import route_locality
     for candidate, descriptor in zip(
         policy.fallback_candidates,
         policy.fallback_descriptors,
     ):
-        if candidate in candidates:
+        # `B2401`: the same skip as `build_foreground_model_candidates`, so the
+        # two lists stay parallel.
+        if candidate in candidates or not route_locality.allowed(candidate[0]):
             continue
         candidates.append(candidate)
         descriptors.append(dict(descriptor))
     return descriptors
+
+
+def _route_locality_of(url) -> str:
+    """`B2420`. ``"local"`` or ``"cloud"`` for a fallback route."""
+    from src.route_locality import locality
+    return locality(url)

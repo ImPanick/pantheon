@@ -195,6 +195,9 @@ class Session:
     owner: Optional[str] = None
     is_important: bool = False
     message_count: int = 0
+    # `B2411`. The chat's label set as stored (`""` for none). None means not
+    # read yet, and `nobody_mode.session_policy` then reads it by id.
+    label_set: Optional[str] = None
 
     def __post_init__(self):
         if self.headers is None:

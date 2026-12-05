@@ -233,7 +233,8 @@ class ChatProcessor:
     PINNED_REASON = "pinned, so it is always available — nothing ranked it"
 
     def _select_pinned_memories(self, message: str, pinned: list,
-                                report: dict | None = None) -> list:
+                                report: dict | None = None, tags=None,
+                                owner: str | None = None) -> list:
         """Keep pinned memories high-priority without injecting all of them.
 
         Pinned used to mean "always send every pinned memory to the model".
@@ -272,6 +273,8 @@ class ChatProcessor:
             contextual_candidates,
             k=remaining_slots,
             report=report,
+            tags=tags,
+            owner=owner,
         ) if remaining_slots else []
 
         selected = []
@@ -285,7 +288,8 @@ class ChatProcessor:
         return selected[:self.PINNED_MEMORY_LIMIT]
 
     def _hybrid_retrieve(self, message: str, mem_entries: list, k: int = 5,
-                         report: dict | None = None) -> list:
+                         report: dict | None = None, tags=None,
+                         owner: str | None = None) -> list:
         """Retrieve memories relevant to the message.
 
         `P13-14`. The scoring moved to `src/memory_retrieval.py`, which is now
@@ -295,7 +299,8 @@ class ChatProcessor:
         renaming a working seam to advertise a refactor is churn.
         """
         return memory_retrieval.retrieve(
-            message, mem_entries, k, vector=self.memory_vector, report=report)
+            message, mem_entries, k, vector=self.memory_vector, report=report,
+            tags=tags, owner=owner)
 
     def build_context_preface(
         self,
@@ -311,6 +316,8 @@ class ChatProcessor:
         agent_mode: bool = False,
         incognito: bool = False,
         search_query: Optional[str] = None,
+        chat_tags: Optional[List[str]] = None,
+        tag_recall_mode: str = "boost",
     ) -> Tuple[List[Dict[str, str]], List[Dict[str, Any]], List[Dict[str, str]]]:
         """Build the context preface for LLM calls.
 
@@ -318,6 +325,12 @@ class ChatProcessor:
         already asked the model for (`generate_search_query`), through the
         local model gate and off the event loop's thread. Without it the query
         is asked here, synchronously, as before.
+
+        ``chat_tags`` and ``tag_recall_mode`` (`B2409`): the chat's tag slugs,
+        read by the caller off the event loop, and how they scope recall.
+        ``boost`` (the default) ranks memories from chats with one of these
+        tags first and leaves the rest reachable; ``strict`` recalls only
+        those, apart from the core pinned facts, which are always there.
 
         Returns:
             Tuple of (preface messages, rag_sources list)
@@ -366,10 +379,18 @@ class ChatProcessor:
 
             pinned = [m for m in mem_entries if m.get("pinned")]
             extended = [m for m in mem_entries if not m.get("pinned")]
+            # `B2409`. Strict recall keeps the core pinned facts (who the
+            # person is) and scopes everything else to the chat's tags.
+            _tags = [t for t in (chat_tags or []) if t]
+            if _tags and tag_recall_mode == "strict":
+                pinned = [m for m in pinned if self._is_core_memory(m)] + \
+                    memory_retrieval.scope_by_tags(
+                        [m for m in pinned if not self._is_core_memory(m)], _tags)
+                extended = memory_retrieval.scope_by_tags(extended, _tags)
 
             _pinned_report: dict = {}
             selected_pinned = self._select_pinned_memories(
-                message, pinned, report=_pinned_report)
+                message, pinned, report=_pinned_report, tags=_tags, owner=owner)
             _pinned_reasons = {row["id"]: row["reason"]
                                for row in (_pinned_report.get("selected") or ())
                                if row.get("id")}
@@ -419,7 +440,8 @@ class ChatProcessor:
             if extended and remaining_memory_slots:
                 recall_report: dict = {}
                 relevant = self._hybrid_retrieve(
-                    message, extended, k=remaining_memory_slots, report=recall_report)
+                    message, extended, k=remaining_memory_slots, report=recall_report,
+                    tags=_tags, owner=owner)
                 if relevant:
                     ext_text = memory_bullets(m["text"] for m in relevant)
                     # `FIX-2026-10-09` item 2, same store as the pinned
@@ -732,7 +754,8 @@ class ChatProcessor:
         against. Both skip the write *and* the read: with nothing observed there
         is nothing to be a deviation from.
         """
-        if incognito or not use_memory:
+        from src import nobody_mode
+        if not nobody_mode.policy_of(incognito).style_profile or not use_memory:   # `B2400`
             return None
         # The same capability check `count_memory_uses` above already uses, and for
         # the same reason: a memory manager that predates this row is a valid

@@ -134,13 +134,15 @@ def test_paginated_history_reads_only_count_and_requested_page(monkeypatch):
     # than by matching SQL text. `B1332` adds the third: the ids of the rows
     # nobody reads (a compaction's `hidden` summary), so the page is cut from
     # the displayed rows — asked only of rows whose metadata names the key,
-    # and only for their id and metadata.
+    # and only for their id and metadata. `B2411` adds the sealed flag to that
+    # read, so a labeled chat's rows are opened and checked in the same select.
     chat_selects = _chat_message_selects(statements)
     assert len(chat_selects) == 3, chat_selects
     assert sum("count(" in statement for statement in chat_selects) == 1
     [hidden] = [s for s in chat_selects if " like " in s]
     assert hidden.startswith("select chat_messages.id as chat_messages_id, "
-                             "chat_messages.metadata as chat_messages_metadata from chat_messages "), hidden
+                             "chat_messages.metadata as chat_messages_metadata, "
+                             "chat_messages.sealed as chat_messages_sealed from chat_messages "), hidden
 
 
 def test_production_router_order_reaches_bounded_canonical_history(monkeypatch):

@@ -107,10 +107,21 @@ async def list_sessions(content: str, session_id: Optional[str] = None, owner: O
 
         # The rows' last_accessed, to sort by recency — this page's only (it
         # read every owner's row, every call).
+        # `B2429`. An Apollo run sees the owner's labeled chats too, marked
+        # with their labels: reading one (`read_chat`) carries its labels into
+        # the run. Every other caller is shown none (`B2413`).
+        from src.apollo import label_scope as _label_scope
+        apollo_reach = _label_scope.current() is not None
         db = SessionLocal()
         try:
             db_rows = {r.id: r for r in db.query(DbSession).filter(
                 DbSession.id.in_(list(sessions))).all()} if sessions else {}
+            label_names = {}
+            if apollo_reach:
+                from src.chat_labels import describe_many
+                label_names = {k: " · ".join(x["name"] for x in v.get("labels") or [])
+                               for k, v in describe_many(db, [getattr(r, "label_set", None)
+                                                              for r in db_rows.values()]).items()}
         finally:
             db.close()
 
@@ -118,6 +129,8 @@ async def list_sessions(content: str, session_id: Optional[str] = None, owner: O
         for sid, sess in sessions.items():
             if (sess.name or "").startswith("SFT trace batch"):
                 continue
+            if getattr(db_rows.get(sid), "label_set", None) and not apollo_reach:
+                continue   # `B2413`: a labeled chat is not listed to other chats
             if keyword and keyword not in (sess.name or "").lower():
                 continue
             db_row = db_rows.get(sid)
@@ -155,6 +168,10 @@ async def list_sessions(content: str, session_id: Optional[str] = None, owner: O
             msg_count = getattr(sess, "message_count", 0) or 0
             model = getattr(sess, "model", "unknown")
             marker = " ← most recent" if i == 0 else ""
+            row_set = getattr(db_rows.get(sid), "label_set", None)
+            if row_set:
+                marker += (f" — labeled {label_names.get(row_set) or row_set}: reading it "
+                           "carries its labels into this chat")
             lines.append(f"- **[{safe_name}](#session-{sid})** (id: `{sid}`, model: {model}, {msg_count} msgs, last active {_rel(ts)}){marker}")
 
         if not lines:
@@ -205,6 +222,8 @@ async def send_to_session(content: str, session_id: Optional[str] = None, owner:
     # read/write a session the other tools hide. Require an exact owner match.
     if owner and getattr(sess, "owner", None) != owner:
         return {"error": f"Session '{target_sid}' not found"}
+    if _is_labeled(sess):
+        return {"error": LABELED_CHAT}
 
     # `B994`. Never into the chat this call runs in. A message sent there is
     # persisted as that chat's newest *user* message — the place a plan reads
@@ -341,7 +360,8 @@ async def manage_session(content: str, session_id: Optional[str] = None, owner: 
     # to selectSession(). The agent's reply naturally embeds this
     # result so the user sees a single clickable line.
     def _session_query(db):
-        query = db.query(DbSession).filter(DbSession.id == target_sid)
+        query = db.query(DbSession).filter(DbSession.id == target_sid,
+                                           DbSession.label_set.is_(None))   # `B2413`
         if owner is not None:
             query = query.filter(DbSession.owner == owner)
         return query
@@ -456,6 +476,8 @@ async def manage_session(content: str, session_id: Optional[str] = None, owner: 
             source = _session_manager.get_session(target_sid)
             if not source:
                 return {"error": f"Session '{target_sid}' not found"}
+            if _is_labeled(source):
+                return {"error": LABELED_CHAT}
 
             new_sid = str(uuid.uuid4())[:8]
             _session_manager.create_session(
@@ -524,6 +546,18 @@ READ_CHAT_MESSAGE_MAX_CHARS = 6_000
 #: What a chat's reader reads: what the person and the assistant said.
 READ_CHAT_ROLES = ("user", "assistant")
 
+#: `B2413`. Said when the chat asked for carries a sensitivity label: no
+#: other chat reads, writes, forks or lists a labeled chat.
+LABELED_CHAT = ("That chat carries a sensitivity label, and a labeled chat is kept apart: "
+                "no other chat reads it, writes to it or changes it.")
+
+
+def _is_labeled(sess) -> bool:
+    """Whether a chat carries labels, from what is stored about it."""
+    from src.nobody_mode import session_policy
+    return session_policy(sess).seals_history
+
+
 NOT_YOUR_CHAT = ("There is no chat with that id among yours. Call list_sessions or search_chats "
                  "and pass the id they give.")
 NO_OWNER = ("Reading a chat needs to know whose chats it may read, and this call does not say, "
@@ -560,7 +594,7 @@ def _read_chat_args(content) -> tuple:
 
 
 def _read_chat_page(owner: str, target: str, start: int) -> Dict:
-    from core.database import ChatMessage as DbChatMessage, Session as DbSession, SessionLocal
+    from core.database import Session as DbSession, SessionLocal
 
     db = SessionLocal()
     try:
@@ -568,42 +602,62 @@ def _read_chat_page(owner: str, target: str, start: int) -> Dict:
                .filter(DbSession.id == target, DbSession.owner == owner).first())
         if row is None:
             return {"error": NOT_YOUR_CHAT, "exit_code": 1}
-        query = (db.query(DbChatMessage)
-                 .filter(DbChatMessage.session_id == target, DbChatMessage.role.in_(READ_CHAT_ROLES))
-                 .order_by(DbChatMessage.timestamp.asc(), DbChatMessage.id.asc()))
-        total = query.count()
         name = row.name or "Untitled"
-        if total == 0:
-            return {"results": f"The chat “{name}” (id: `{target}`) has no messages yet.",
-                    "session_id": target, "messages": 0}
-        if start > total:
-            return {"results": f"The chat “{name}” (id: `{target}`) has {total} messages; there is "
-                               f"no message {start}. Start from 1.",
-                    "session_id": target, "messages": total}
-        lines, used, shown = [], 0, 0
-        for n, msg in enumerate(query.offset(start - 1).all(), start=start):
-            body = msg.content or ""
-            if len(body) > READ_CHAT_MESSAGE_MAX_CHARS:
-                body = (body[:READ_CHAT_MESSAGE_MAX_CHARS]
-                        + f" … [{len(msg.content) - READ_CHAT_MESSAGE_MAX_CHARS:,} more characters of "
-                          f"this message are not shown]")
-            when = msg.timestamp.strftime("%Y-%m-%d %H:%M") if msg.timestamp else "undated"
-            entry = f"[{n}] {msg.role} ({when}):\n{body}"
-            if shown and used + len(entry) > READ_CHAT_MAX_CHARS:
-                break
-            lines.append(entry)
-            used += len(entry)
-            shown += 1
-        last = start + shown - 1
-        head = (f"The chat “{name}” (id: `{target}`) — messages {start} to {last} of {total}, "
-                f"oldest first:")
-        tail = ("That is the end of the chat." if last >= total else
-                f"Messages {last + 1} to {total} are not shown: call read_chat with "
-                f'{{"session_id": "{target}", "from": {last + 1}}} for them.')
-        return {"results": "\n\n".join([head, *lines, tail]), "session_id": target,
-                "messages": total, "shown": [start, last]}
+        if row.label_set:
+            # `B2429`. Apollo, and only Apollo, reads a labeled chat: under its
+            # labels, which its own chat then holds (`label_scope.open_labeled`).
+            from src.apollo import label_scope
+            if label_scope.current() is None:
+                return {"error": LABELED_CHAT, "exit_code": 1}
+            try:
+                label_scope.open_labeled(db, target)
+            except label_scope.LabelReachRefused as refused:
+                return {"error": refused.sentence, "exit_code": 1}
+            from core.label_stores import chat_rows
+            with chat_rows(db, target) as reader:
+                return _read_chat_messages(reader, target, start, name)
+        return _read_chat_messages(db, target, start, name)
     finally:
         db.close()
+
+
+def _read_chat_messages(db, target: str, start: int, name: str) -> Dict:
+    """A page of *target*'s messages read through *db* (a routed session for a
+    chat in a compartment)."""
+    from core.database import ChatMessage as DbChatMessage
+    query = (db.query(DbChatMessage)
+             .filter(DbChatMessage.session_id == target, DbChatMessage.role.in_(READ_CHAT_ROLES))
+             .order_by(DbChatMessage.timestamp.asc(), DbChatMessage.id.asc()))
+    total = query.count()
+    if total == 0:
+        return {"results": f"The chat “{name}” (id: `{target}`) has no messages yet.",
+                "session_id": target, "messages": 0}
+    if start > total:
+        return {"results": f"The chat “{name}” (id: `{target}`) has {total} messages; there is "
+                           f"no message {start}. Start from 1.",
+                "session_id": target, "messages": total}
+    lines, used, shown = [], 0, 0
+    for n, msg in enumerate(query.offset(start - 1).all(), start=start):
+        body = msg.content or ""
+        if len(body) > READ_CHAT_MESSAGE_MAX_CHARS:
+            body = (body[:READ_CHAT_MESSAGE_MAX_CHARS]
+                    + f" … [{len(msg.content) - READ_CHAT_MESSAGE_MAX_CHARS:,} more characters of "
+                      f"this message are not shown]")
+        when = msg.timestamp.strftime("%Y-%m-%d %H:%M") if msg.timestamp else "undated"
+        entry = f"[{n}] {msg.role} ({when}):\n{body}"
+        if shown and used + len(entry) > READ_CHAT_MAX_CHARS:
+            break
+        lines.append(entry)
+        used += len(entry)
+        shown += 1
+    last = start + shown - 1
+    head = (f"The chat “{name}” (id: `{target}`) — messages {start} to {last} of {total}, "
+            f"oldest first:")
+    tail = ("That is the end of the chat." if last >= total else
+            f"Messages {last + 1} to {total} are not shown: call read_chat with "
+            f'{{"session_id": "{target}", "from": {last + 1}}} for them.')
+    return {"results": "\n\n".join([head, *lines, tail]), "session_id": target,
+            "messages": total, "shown": [start, last]}
 
 
 async def read_chat(content, session_id: Optional[str] = None, owner: Optional[str] = None) -> Dict:
