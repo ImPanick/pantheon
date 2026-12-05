@@ -2134,6 +2134,11 @@ class ApolloTask(TimestampMixin, Base):
     #: Who started it: `person` or `apollo`.
     started_by  = Column(String, nullable=False, default="person")
     done_at     = Column(DateTime, nullable=True)
+    #: The model the person picked for the goal, and where it is served. Kept
+    #: on the goal itself (its root), and every agent on the goal runs on it
+    #: (`src.apollo.runs.goal_model`). NULL: the goal runs on Apollo's model.
+    model        = Column(String, nullable=True)
+    endpoint_url = Column(String, nullable=True)
 
     __table_args__ = (
         Index('ix_apollo_tasks_owner_state', 'owner', 'state', 'updated_at'),
@@ -2523,7 +2528,7 @@ class Memory(Base):
 
 def _migrate_add_apollo_space_columns():
     """Add `space_id` to `apollo_tasks` and `apollo_notes` (Apollo phase 3,
-    Spaces).
+    Spaces), and a goal's picked `model` and `endpoint_url` to `apollo_tasks`.
 
     Both tables shipped in phase 1, tagged `apollo-phase-1` on dev; an install
     built from that tag has them without the column, and `create_all` never
@@ -2547,6 +2552,13 @@ def _migrate_add_apollo_space_columns():
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN space_id VARCHAR")
                 logging.getLogger(__name__).info(f"Migrated: added 'space_id' to {table}")
             conn.execute(f"CREATE INDEX IF NOT EXISTS ix_{table}_space_id ON {table}(space_id)")
+            if table == "apollo_tasks":
+                # The model a goal was picked to run on (2026-12-04, the
+                # owner's test on Cybertooth). NULL: Apollo's model, as before.
+                for column in ("model", "endpoint_url"):
+                    if column not in columns:
+                        conn.execute(f"ALTER TABLE apollo_tasks ADD COLUMN {column} VARCHAR")
+                        logging.getLogger(__name__).info(f"Migrated: added '{column}' to apollo_tasks")
         conn.commit()
     except Exception as e:
         logging.getLogger(__name__).warning(f"apollo space_id migration failed: {e}")

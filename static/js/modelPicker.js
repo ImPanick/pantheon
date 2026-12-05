@@ -784,6 +784,9 @@ async function _pick(m) {
         endpoint_id: m.endpointId || '',
         display: m.display || m.mid || '',
         picked_at: Date.now(),
+        // The chat it was picked in: Apollo's deck starts a goal on it, and
+        // the label shows it, when that chat is open (`apolloDeckModel.goalPick`).
+        session_id: (_deps && _deps.getCurrentSessionId()) || '',
       };
     } catch (_) {}
     let switchDone = null;
@@ -1018,8 +1021,14 @@ export function updateModelPicker() {
   const _pendingChat = _deps.getPendingChat();
   const s = sessions.find(x => x.id === currentSessionId);
   let modelId = null;
+  let _lastPick = null;
+  try { _lastPick = window.__pantheonLastPickedRoute || null; } catch (_) { _lastPick = null; }
   if (s && s.model) {
     modelId = s.model;
+  } else if (currentSessionId && _lastPick && _lastPick.model && _lastPick.session_id === currentSessionId) {
+    // A chat the sidebar doesn't list (Apollo's own): the model picked in it,
+    // not "Select model" over a pick that was made (2026-12-04).
+    modelId = _lastPick.model;
   } else if (_pendingChat && _pendingChat.modelId) {
     modelId = _pendingChat.modelId;
     if (_pendingChat.source === 'fallback' && !_modelExists(modelId, _pendingChat.url || '')) {

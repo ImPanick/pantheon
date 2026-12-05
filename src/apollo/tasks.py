@@ -305,4 +305,7 @@ def to_dict(task, *, budget_cap: Optional[int] = None) -> Dict[str, Any]:
         "started_by": task.started_by,
         "created_at": iso(task.created_at), "updated_at": iso(task.updated_at),
         "done_at": iso(task.done_at),
+        # The model the person picked for the goal (`runs.goal_model`); None
+        # on a goal that runs on Apollo's model.
+        "model": getattr(task, "model", None), "endpoint_url": getattr(task, "endpoint_url", None),
     }

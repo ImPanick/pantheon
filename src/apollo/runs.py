@@ -99,11 +99,75 @@ def apollos_model(db, owner: str, task) -> Tuple[Optional[str], Optional[str]]:
     return (url, model) if url and model else (None, None)
 
 
-def _run_on(first, task, url: Optional[str], model: Optional[str]) -> None:
-    """Put the goal's model on its lead's run. A lead Apollo wrote for the goal
-    follows Apollo's model; a saved agent's run keeps a model it already names."""
+PICK_ANOTHER = "Pick another model for this goal."
+
+
+def pick_model(db, owner: str, task, endpoint_url: Any, model: Any) -> None:
+    """Keep the model the person picked on the goal (its root), checked now:
+    a model no endpoint lists is refused with the sentence that says so.
+
+    The owner's test on Cybertooth (2026-12-04): he started a goal again with
+    Gemma 4 E4B picked, and the goal kept running on what Apollo's chat was
+    on, then on the Background Tasks model. The pick never reached the goal.
+    """
+    model = str(model or "").strip()
+    url = str(endpoint_url or "").strip()
+    if not model:
+        return
+    if not url:
+        url = _listed_at(db, owner, model) or ""
+        if not url:
+            short = model.rstrip("/").split("/")[-1]
+            raise ApolloRefused(f"{short} isn't listed by any endpoint now. {PICK_ANOTHER}", 409)
+    from src.endpoint_resolver import usable_model_problem
+    problem = usable_model_problem(url, model, owner=owner, then=PICK_ANOTHER, db=db)
+    if problem:
+        raise ApolloRefused(problem, 409)
+    from src.apollo.fleet import root_of
+    root = root_of(db, task)
+    root.model, root.endpoint_url = model, url
+    db.flush()
+
+
+def _listed_at(db, owner: str, model: str) -> Optional[str]:
+    """The chat URL of the first enabled endpoint the owner may use that lists
+    `model`, or `None` (the scheduler's `_endpoint_listing`)."""
+    from core.database import ModelEndpoint
+    from src.auth_helpers import owner_filter
+    from src.endpoint_resolver import build_chat_url, normalize_base
+    from routes.model_routes import offered_models
+    q = owner_filter(db.query(ModelEndpoint).filter(ModelEndpoint.is_enabled == True),  # noqa: E712
+                     ModelEndpoint, owner)
+    for ep in q.all():
+        if model in offered_models(ep):
+            return build_chat_url(normalize_base(ep.base_url or ""))
+    return None
+
+
+def goal_model(db, owner: str, task) -> Tuple[Optional[str], Optional[str], bool]:
+    """`(endpoint_url, model, picked)` every agent on `task`'s goal runs on:
+    the model the person picked for the goal, else Apollo's (`apollos_model`)."""
+    from src.apollo.fleet import root_of
+    root = root_of(db, task)
+    if getattr(root, "model", None):
+        return getattr(root, "endpoint_url", None), root.model, True
+    url, model = apollos_model(db, owner, task)
+    return url, model, False
+
+
+def _run_on(first, task, url: Optional[str], model: Optional[str], *, picked: bool = False) -> None:
+    """Put the goal's model on an agent's run. A model the person picked for
+    the goal is every agent's on it, a saved agent's too. With no pick, a lead
+    Apollo wrote for the goal follows Apollo's model and a saved agent's run
+    keeps a model it already names."""
     from src.apollo.goal_lead import is_goal_lead
-    if not (url and model) or first is None:
+    if first is None or not model:
+        return
+    if picked:
+        first.endpoint_url = url or None     # none: the scheduler finds where it's listed
+        first.model = model
+        return
+    if not url:
         return
     if is_goal_lead(task.lead_agent) or not (first.endpoint_url and first.model):
         first.endpoint_url = url
@@ -233,8 +297,8 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
         # An answer does not come this way: it sets the goal Working first
         # and reaches a run that reads it (`report_landed`).
         raise ApolloRefused("Its lead is still finishing its last run. Try again in a moment.", 409)
-    chat_url, chat_model = apollos_model(db, owner, task)
-    if endpoint_url is None:
+    chat_url, chat_model, picked = goal_model(db, owner, task)
+    if endpoint_url is None or picked:
         endpoint_url = chat_url       # the model the run will be on (see `_run_on`)
     if endpoint_url is None:
         try:
@@ -296,7 +360,7 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
     first = db.query(ScheduledTask).filter(ScheduledTask.id == ids[0]).first()
     if first is not None:
         first.prompt = APOLLO_TASK_PROMPT
-        _run_on(first, task, chat_url, chat_model)
+        _run_on(first, task, chat_url, chat_model, picked=picked)
     T.set_state(task, "working", next_step=f"{manifest.name} is on it.")
     from src.apollo import progress as P
     P.note(db, task, None)        # a run is being started: nothing is stalled
