@@ -739,6 +739,40 @@ def _not_chinese(decoded: str) -> int:
     return kana if kana >= 4 and kana * 2 >= kana + ideographs else 0
 
 
+def _outside_jis_level_1(ch: str) -> bool:
+    """Whether *ch* is a kanji outside JIS X 0208's first level.
+
+    Level 1 is the 2,965 kanji everyday Japanese is written in; level 2 and
+    JIS X 0213's additions are names, classical and specialist characters.
+    EUC-JP puts level 2 at lead bytes 0xD0 and up — which is where GB2312's
+    first level ends (it runs to 0xD7) — so common hanzi read as EUC-JP land
+    there a fifth of the time or more, and Japanese almost never does."""
+    try:
+        encoded = ch.encode("euc_jp")
+    except UnicodeEncodeError:
+        return True
+    return len(encoded) != 2 or encoded[0] >= 0xD0
+
+
+def _reads_as_japanese(decoded: str) -> bool:
+    """`B2197`. A Japanese reading that `B1596` may take reads as Japanese on
+    its own terms: at most one kanji in eight from outside JIS level 1.
+
+    `_not_chinese` looks only at the Chinese reading, and from charset-normalizer
+    3.5.2 the detector also offers ``euc_jis_2004`` for GB bytes, so Chinese
+    that quotes Japanese ("ありがとうございます是日语里谢谢的意思") became
+    the kana it quotes followed by hanzi read as kanji: "…頁晩囂戦仍仍議吭房",
+    four of nine from level 2. Over this row's sweep (1,329 cuts of Japanese in
+    EUC-JP, Shift-JIS and cp932 and of Chinese with and without kana in GB2312,
+    GBK and GB18030, from the floor up): 33 Chinese cuts read right again, no
+    Japanese cut changed, and nothing the old pin and old rule read right is
+    read wrong. The bound is a share rather than "none" so a long Japanese text
+    may write the odd 綺 or 鬱 and still be taken."""
+    kanji = [ch for ch in decoded if _is_ideograph(ch)]
+    rare = sum(1 for ch in kanji if _outside_jis_level_1(ch))
+    return not (rare and rare * 8 >= len(kanji))
+
+
 def _canonical_codec(name: str) -> str | None:
     """The one spelling of *name*, or ``None`` when Python has no such codec.
 
@@ -898,6 +932,8 @@ def _more_plausible_alternative(head: bytes, detected: str) -> str | None:
             continue   # `B1514`: never trade one misreading for another
         if not_chinese and name not in _JAPANESE_CODECS:
             continue   # `B1596`: the evidence is that the text is Japanese
+        if not_chinese and not _reads_as_japanese(decoded):
+            continue   # `B2197`: and the rival has to be Japanese, too
         if not_korean or not_chinese:
             # `B402`/`B1514`. A Korean answer that is not Korean — or (`B1596`)
             # a Chinese one that is Japanese — against a rival reading that is

@@ -567,6 +567,9 @@ CHINESE_QUOTING_JAPANESE = [
     ("gb2312", "ありがとうございます是日语里谢谢的意思"),
     ("gb18030", "日语五十音图：あいうえお、かきくけこ、さしすせそ。"),
     ("gbk", "动漫《となりのトトロ》的中文名是龙猫"),
+    # `B2197`: from charset-normalizer 3.5.2 these are offered `euc_jis_2004`.
+    ("gb2312", "おはようございます是早上好的意思"),
+    ("gb2312", "さようなら在日语里是再见的意思，但是很少用。"),
 ]
 
 
@@ -576,6 +579,52 @@ def test_chinese_that_quotes_japanese_stays_chinese(encoding, text):
     the hanzi that say what it means — a share `_not_chinese` leaves alone."""
     body = text.encode(encoding)
     assert body.decode(sniff_text_encoding(body)) == text
+
+
+@pytest.mark.parametrize("encoding,text", CHINESE_QUOTING_JAPANESE)
+def test_chinese_that_quotes_japanese_stays_chinese_at_every_cut(encoding, text):
+    """`B2197`. The Japanese reading `B1596` may take has to read as Japanese
+    too: GB2312's hanzi read as EUC-JP land outside JIS level 1 a fifth of the
+    time, and Japanese almost never writes there. Every cut past the
+    `euc_jis_2004` reading's first three kanji, where one rare kanji is still a
+    coincidence and the detector answers Japanese itself."""
+    for n in range(1, len(text) + 1):
+        body = text[:n].encode(encoding)
+        if len(body) < dp._MIN_MULTIBYTE_SAMPLE:
+            continue
+        try:
+            rival = body.decode("euc_jis_2004")
+        except UnicodeDecodeError:
+            continue
+        if sum(1 for ch in rival if dp._is_ideograph(ch)) <= 3:
+            continue
+        answer = dp._canonical_codec(sniff_text_encoding(body) or "")
+        assert answer not in dp._JAPANESE_CODECS, (text[:n], rival)
+
+
+#: Japanese that writes the odd kanji from outside JIS level 1 (綺, 呟, 鬱).
+JAPANESE_WITH_LEVEL_2_KANJI = [
+    "綺麗な花が咲いていますね。とても良い香りがします。",
+    "彼は小さな声で何かを呟いた。誰にも聞こえなかった。",
+    "梅雨の時期は鬱陶しい天気が続きますが、紫陽花が綺麗です。",
+]
+
+
+@pytest.mark.parametrize("text", JAPANESE_WITH_LEVEL_2_KANJI)
+@pytest.mark.parametrize("encoding", ["euc_jp", "shift_jis", "cp932"])
+def test_japanese_with_a_rare_kanji_still_reads_as_japanese(monkeypatch, encoding, text):
+    """`Law 1` for `B2197`: the bound is a share, so a level-2 kanji among
+    everyday ones is Japanese — the whole text, and every cut from the floor
+    reads as it did without the rule."""
+    assert any(dp._outside_jis_level_1(ch) for ch in text)
+    body = text.encode(encoding)
+    assert body.decode(sniff_text_encoding(body)) == text
+    cuts = [text[:n].encode(encoding) for n in range(1, len(text) + 1)]
+    cuts = [c for c in cuts if len(c) >= dp._MIN_MULTIBYTE_SAMPLE]
+    with_rule = [sniff_text_encoding(c) for c in cuts]
+    monkeypatch.setattr(dp, "_reads_as_japanese", lambda decoded: True)
+    without_rule = [sniff_text_encoding(c) for c in cuts]
+    assert with_rule == without_rule
 
 
 KOREAN_WITH_HANJA_AND_FULL_WIDTH = [
