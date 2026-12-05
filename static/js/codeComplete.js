@@ -162,7 +162,8 @@ export function createScheduler(deps) {
 
 /**
  * The editor extension: the ghost, Tab and Escape, and the scheduler fed by
- * the person's typing. `deps` as `createScheduler`'s, without `show`.
+ * the person's typing. `deps` as `createScheduler`'s, without `show`, and
+ * `announce(text)` (optional) to tell a screen reader what the ghost says.
  */
 export function completeExtension(cm, deps) {
   const k = kit(cm);
@@ -175,6 +176,8 @@ export function completeExtension(cm, deps) {
           const v = this.view;
           if (v.state.selection.main.head !== pos || !v.state.selection.main.empty) return;
           v.dispatch({ effects: k.setGhost.of({ pos, text }) });
+          // `B2337`: the ghost is drawn, not read; a screen reader hears it here.
+          if (deps.announce) deps.announce(text);
         },
       });
     }

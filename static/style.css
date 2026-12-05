@@ -52684,6 +52684,19 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   font: 500 11.5px/1 var(--font-mono, monospace); padding: 4px 6px; border-radius: 6px; justify-self: end;
   border: 1px solid var(--ctl-edge); background: var(--ctl-tint); color: var(--ctl-text);
 }
+/* `B2337`: the welcome page (recent projects, the ways in, the keys). */
+.cde-welcome { max-width: 520px; }
+.cde-welcome-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.cde-welcome-h { margin: 8px 0 0; align-self: stretch; text-align: left; font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ctl-text-2); }
+.cde-welcome-recent { list-style: none; margin: 0; padding: 0; align-self: stretch; display: flex; flex-direction: column; gap: 2px; }
+.cde-welcome-proj {
+  width: 100%; display: flex; align-items: baseline; gap: 10px; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+  padding: 6px 10px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ctl-text);
+}
+.cde-welcome-proj:hover { background: var(--ctl-tint); border-color: var(--ctl-edge); }
+.cde-welcome-name { font-weight: 600; flex: none; }
+.cde-welcome-path { color: var(--ctl-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cde-welcome-set { margin-top: 4px; }
 
 /* The editor's own parts that CodeMirror leaves to the page. */
 .cde-host .cm-editor.cde-has-minimap .cm-scroller { padding-right: 72px; }
@@ -52691,7 +52704,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-sticky { display: flex; flex-direction: column; background: var(--hl-bg, var(--panel)); box-shadow: 0 6px 10px -8px var(--shadow-ink-4); }
 .cde-sticky[hidden] { display: none; }
 .cde-sticky-line {
-  font: inherit; font-family: var(--font-mono, monospace); font-size: inherit; text-align: left; white-space: pre; overflow: hidden; text-overflow: ellipsis;
+  font: inherit; font-family: var(--cde-font, var(--font-mono, monospace)); font-size: inherit; text-align: left; white-space: pre; overflow: hidden; text-overflow: ellipsis;
   padding: 0 12px 0 calc(var(--cde-gutter, 48px)); border: 0; background: none; color: var(--hl-fg, var(--fg)); cursor: pointer; line-height: 1.5;
 }
 .cde-sticky-line:hover { background: var(--ctl-tint); }

@@ -442,6 +442,10 @@ Re-measured 2026-12-05, after the sixteenth Code IDE wave (`code-ide` P16, `B233
 
 **Direction as of 2026-12-05, after the sixteenth Code IDE wave: the open count is rising.**
 
+Re-measured 2026-12-05, after the seventeenth Code IDE wave (`code-ide` P17, `B2337`, the Code window as a finished product): **19 filed, 19 closed**, open **263 → 263**, holding: the file-to-close ratio is back to 1.000 now that the waves that filed and held rows have left the window. This wave filed one row and closed it. The ship-line composition is 0 of the last 40 `B` rows (`B2332`–`B2429`).
+
+**Direction as of 2026-12-05, after the seventeenth Code IDE wave: the open count is holding.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus

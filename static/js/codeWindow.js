@@ -43,6 +43,7 @@ import { createFollow, takesOver } from './codeFollow.js';
 import * as IN from './codeInline.js';
 import * as CC from './codeComplete.js';
 import { getAuthStatus, getSettings, invalidateSettings } from './appConfig.js';
+import { syntaxVarsFor, themeChoices } from './theme.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
 
 export const MODAL_ID = 'code-ide-modal';
@@ -119,6 +120,10 @@ function _svg(name, size = 16) {
 /* ───────────── state ───────────── */
 
 let _cm = null;          // the CodeMirror bundle
+/** `B2337`: rows a folder draws at a time in the tree. */
+const TREE_PAGE = 500;
+// `B2337`: the editor can wear one of the app's themes while the app wears another.
+E.setThemeSource(syntaxVarsFor);
 let _win = null;         // the built window's parts
 let _gen = 0;            // a loop or load started before a reopen is dropped
 let _project = '';       // the project folder, absolute, in the workstation
@@ -179,6 +184,13 @@ function _btn(text, onClick, cls = '') {
   b.type = 'button';
   b.addEventListener('click', (e) => { e.preventDefault(); onClick(e); });
   return b;
+}
+
+/** `B2337`: tell a screen reader something the page shows only by sight. */
+function _announce(text) {
+  if (!_win || !_win.said) return;
+  _win.said.textContent = '';
+  setTimeout(() => { if (_win && _win.said) _win.said.textContent = String(text || ''); }, 30);
 }
 
 function _say(msg) {
@@ -372,13 +384,17 @@ function _build() {
 
   content.appendChild(header);
   content.appendChild(status);
+  // `B2337`: what a screen reader hears that the page doesn't paint (a Tab completion).
+  const said = _el('p', 'a11y-visually-hidden');
+  said.setAttribute('aria-live', 'polite');
+  content.appendChild(said);
   content.appendChild(main);
   content.appendChild(bar);
   content.appendChild(layer);
   modal.appendChild(content);
   content.addEventListener('keydown', _keys, true);
   return {
-    modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
+    modal, content, header, status, said, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
     files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
     termBtn, agentBtn, modeBtn, allBtn, pageBtns: [pageBtn, barPage],
   };
@@ -542,20 +558,50 @@ function _renderTabs(g) {
   if (!g.paths.length) _emptyHost(g);
 }
 
+/**
+ * The welcome page (`B2337`): what shows where no file is open. Recent
+ * projects, the ways in (open a folder, a file, a new file, every command),
+ * the keys that matter most and where the editor's settings are.
+ */
 function _emptyHost(g) {
   if (g.view) g.view.dom.hidden = true;
   g.other.hidden = false;
   g.other.textContent = '';
-  const box = _el('div', 'cde-empty');
+  const box = _el('div', 'cde-empty cde-welcome');
+  box.setAttribute('role', 'region');
+  box.setAttribute('aria-label', 'Welcome');
+  box.appendChild(_el('p', 'cde-empty-t', _project ? `${_base(_project)}: no file open.` : 'Open a project to start.'));
   if (!_project) {
-    box.appendChild(_el('p', 'cde-empty-t', 'Open a project to start.'));
     box.appendChild(_el('p', 'cde-empty-s', 'A project is a folder in your workstation home. The terminal, the agent and this editor all see the same files.'));
-    box.appendChild(_btn('Open project', () => _pickProject(), 'cde-btn-primary'));
-  } else {
-    box.appendChild(_el('p', 'cde-empty-t', 'No file open.'));
+  }
+  const start = _el('div', 'cde-welcome-acts');
+  start.appendChild(_btn(_project ? 'Open another folder…' : 'Open folder…', () => _pickProject(), _project ? '' : 'cde-btn-primary'));
+  if (_project) {
+    start.appendChild(_btn('Open file…', () => _quickOpen(), 'cde-btn-primary'));
+    start.appendChild(_btn('New file…', () => _newEntry('new_file')));
+  }
+  start.appendChild(_btn('Every command', () => _palette('>')));
+  box.appendChild(start);
+  const recent = (_settings.recent_projects || []).filter((p) => p !== _project).slice(0, 8);
+  if (recent.length) {
+    box.appendChild(_el('p', 'cde-welcome-h', 'Recent projects'));
+    const ul = _el('ul', 'cde-welcome-recent');
+    for (const p of recent) {
+      const li = _el('li');
+      const b = _btn('', () => _setProject(p), 'cde-welcome-proj');
+      b.appendChild(_el('span', 'cde-welcome-name', _base(p)));
+      b.appendChild(_el('span', 'cde-welcome-path', p));
+      b.setAttribute('aria-label', `Open ${_base(p)}, ${p}`);
+      li.appendChild(b);
+      ul.appendChild(li);
+    }
+    box.appendChild(ul);
+  }
+  if (_project) {
     const keys = _el('ul', 'cde-empty-keys');
     for (const [k, what] of [['Ctrl+P', 'Open a file by name'], ['Ctrl+Shift+P', 'Every command'],
-      ['Ctrl+Shift+F', 'Find in files'], ['Ctrl+\\', 'Split the editor']]) {
+      ['Ctrl+Shift+F', 'Find in files'], ['Ctrl+K', 'Edit the selection with the model'],
+      ['Ctrl+Alt+I', 'Show or hide the agent'], ['Ctrl+\\', 'Split the editor']]) {
       const li = _el('li');
       li.appendChild(_el('kbd', '', k));
       li.appendChild(_el('span', '', what));
@@ -563,6 +609,8 @@ function _emptyHost(g) {
     }
     box.appendChild(keys);
   }
+  const keymap = { default: 'Standard', vscode: 'VS Code', vim: 'Vim', emacs: 'Emacs' }[_settings.keymap] || 'Standard';
+  box.appendChild(_btn(`Editor settings (keys: ${keymap})`, () => _openSettings(), 'cde-welcome-set'));
   g.other.appendChild(box);
 }
 
@@ -598,7 +646,14 @@ function _edFor(doc, gi) {
   const source = doc.ed.find((x) => x);
   const text = source ? source.state.doc : doc.initial;
   const lang = doc.langOverride || E.languageFor(_cm, doc.path);
+  // `B2337`: measured once, so a large file is built without the extras it can't afford.
+  const sized = typeof text === 'string' ? _cm.state.Text.of(text.split(/\r\n|\r|\n/)) : text;
+  if (E.isLarge(sized) && !doc.saidLarge) {
+    doc.saidLarge = true;
+    _status(`${_base(doc.path)} is large, so the minimap, sticky scroll, wrapping and bracket matching are off for it`, 'warn');
+  }
   const built = E.buildExtensions(_cm, _settings, lang.extension, {
+    doc: sized,
     label: `Editing ${doc.path}`,
     onChange: (u) => _changed(doc, gi, u),
     onSave: () => _save(doc),
@@ -621,6 +676,7 @@ function _edFor(doc, gi) {
         enabled: () => _completeOn(),
         delay: () => _settings.complete_delay,
         ask: (ctx, signal) => _completeAsk(doc, ctx, signal),
+        announce: (text) => _announce(`Suggestion: ${text.split('\n')[0].slice(0, 80)}. Tab puts it in.`),
       }),
       // `code-ide` P7: the breakpoint gutter and the paused line.
       ...E.debugExtensions(_cm, {
@@ -630,7 +686,7 @@ function _edFor(doc, gi) {
     ],
   }, g.reuse);
   g.reuse = { slots: built.slots, lang: built.lang };
-  let state = _cm.state.EditorState.create({ doc: text, extensions: built.extensions });
+  let state = _cm.state.EditorState.create({ doc: sized, extensions: built.extensions });
   if (doc.base !== undefined) state = state.update({ effects: E.gitField(_cm).setBase.of(doc.base) }).state;
   const dbg = E.debugField(_cm);
   state = state.update({ effects: [
@@ -703,7 +759,7 @@ function _show(gi, path) {
       g.view.setState(ed.state);
     }
     if (ed.settingsGen !== _settingsGen) {
-      g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings) });
+      g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings, g.view.state.doc) });
       ed.settingsGen = _settingsGen;
     }
     g.view.dom.hidden = false;
@@ -881,8 +937,10 @@ async function _open(path, gi = _focus) {
 
 async function _save(doc) {
   if (!doc || doc.kind !== 'text') return false;
+  if (!_textState(doc)) return false;
+  // `B2337`: format on save, by the file's language server, before it is written.
+  if (_settings.format_on_save) await _formatForSave(doc);
   const st = _textState(doc);
-  if (!st) return false;
   if (doc.live && doc.live.isLive()) return _saveLive(doc);
   const text = st.doc.toString();
   _status(`Saving ${_base(doc.path)}…`);
@@ -904,6 +962,25 @@ async function _save(doc) {
     _status(e.message, 'error');
     return false;
   }
+}
+
+/**
+ * `B2337`: format a file as it saves, where its language server can. A file no
+ * server reads is saved as it is; the status line says so once per file, so the
+ * setting is never quietly doing nothing.
+ */
+async function _formatForSave(doc) {
+  const g = _groups.find((x) => x.active === doc.path && x.view);
+  if (!g) return;
+  if (!_lspFor(doc.path)) {
+    if (!doc.saidNoFormat) { doc.saidNoFormat = true; _say(`No language server formats ${_base(doc.path)}, so it saves as it is`); }
+    return;
+  }
+  const view = g.view;
+  const was = view.state.doc;
+  const got = await _lspAsk(view, 'format', doc, 0);
+  if (!got || !(got.edits || []).length || view.state.doc !== was) return;   // the person typed meanwhile: save what they see
+  try { view.dispatch({ changes: LS.changesFor(view.state.doc, got.edits), userEvent: 'input.format' }); } catch (e) { _status(e.message, 'error'); }
 }
 
 async function _saveAll() {
@@ -1450,10 +1527,18 @@ function _renderTree() {
   const add = (dir, depth, parent) => {
     const node = _tree.get(dir);
     if (!node) return;
-    for (const e of node.entries) {
+    // `B2337`: a folder of thousands draws a page of rows at a time, so the
+    // tree stays quick; the rest are a press away, and Quick open finds any.
+    const page = node.entries.slice(0, node.shown || TREE_PAGE);
+    for (let i = 0; i < page.length; i += 1) {
+      const e = page[i];
       const path = dir ? `${dir}/${e.name}` : e.name;
       const li = _el('li', 'cde-tree-item');
       li.setAttribute('role', 'treeitem');
+      li.setAttribute('aria-level', String(depth + 1));
+      li.setAttribute('aria-setsize', String(node.entries.length));
+      li.setAttribute('aria-posinset', String(i + 1));
+      li.setAttribute('aria-selected', String(path === _sel));
       const row = _el('button', 'cde-row');
       row.type = 'button';
       row.dataset.path = path;
@@ -1487,6 +1572,17 @@ function _renderTree() {
         li.appendChild(sub);
         add(path, depth + 1, sub);
       }
+    }
+    if (page.length < node.entries.length) {
+      const li = _el('li', 'cde-tree-more');
+      const left = node.entries.length - page.length;
+      const more = _btn(`Show ${Math.min(left, TREE_PAGE).toLocaleString()} more (${left.toLocaleString()} not shown)`, () => {
+        node.shown = page.length + TREE_PAGE;
+        _renderTree();
+      }, 'cde-tree-more-btn');
+      more.style.marginLeft = `${6 + depth * 14}px`;
+      li.appendChild(more);
+      parent.appendChild(li);
     }
     if (node.truncated) parent.appendChild(_el('li', 'cde-tree-more', 'More files than the tree lists. Quick open (Ctrl+P) finds them all.'));
   };
@@ -1559,7 +1655,7 @@ function _rowMenu(path, type, x, y) {
 function _menu(items, x, y) {
   _closeLayer();
   const layer = _win.layer;
-  layer.hidden = false;
+  _openLayer(layer);
   layer.classList.add('cde-layer-menu');
   const m = _el('div', 'cde-menu');
   m.setAttribute('role', 'menu');
@@ -2494,6 +2590,7 @@ function _commands() {
   const run = (fn) => () => { const view = v(); if (view) { fn(view); view.focus(); } };
   const flip = (key) => async () => { await _saveSettings({ ..._settings, [key]: !_settings[key] }); };
   return [
+    ['Every command', 'Ctrl+Shift+P, F1', () => _palette('>')],
     ['Open file…', 'Ctrl+P', () => _quickOpen()],
     ['Find in files', 'Ctrl+Shift+F', () => _sidePane('search')],
     ['Go to line…', 'Ctrl+G', () => _goToLine()],
@@ -2512,6 +2609,37 @@ function _commands() {
     ['Toggle word wrap', 'Alt+Z', flip('word_wrap')],
     ['Toggle minimap', '', flip('minimap')],
     ['Toggle sticky scroll', '', flip('sticky_scroll')],
+    // `B2337`: every editor setting, from the palette as well as the dialog.
+    ['Keys: Standard, VS Code, Vim or Emacs…', '', () => _pickSetting('keymap')],
+    ['Editor colours…', '', () => _pickSetting('editor_theme')],
+    ['Editor font…', '', () => _pickSetting('font_family')],
+    ['Font size…', '', () => _pickSetting('font_size')],
+    ['Tab width…', '', () => _pickSetting('tab_size')],
+    ['Show whitespace…', '', () => _pickSetting('whitespace')],
+    ['Save automatically…', '', () => _pickSetting('autosave')],
+    ['Pause before a completion…', '', () => _pickSetting('complete_delay')],
+    ['Toggle format on save', '', flip('format_on_save')],
+    ['Toggle line numbers', '', flip('line_numbers')],
+    ['Toggle folding arrows', '', flip('fold_gutter')],
+    ['Toggle the current line’s highlight', '', flip('highlight_active_line')],
+    ['Toggle bracket matching', '', flip('bracket_matching')],
+    ['Toggle closing brackets and quotes', '', flip('close_brackets')],
+    ['Toggle indenting with tabs', '', flip('indent_with_tabs')],
+    ['Fold here', 'Ctrl+Shift+[', run((view) => _cm.language.foldCode(view))],
+    ['Unfold here', 'Ctrl+Shift+]', run((view) => _cm.language.unfoldCode(view))],
+    ['Select the line', 'Alt+L', run((view) => _cm.commands.selectLine(view))],
+    ['Add the next match to the selection', 'Ctrl+D', run((view) => _cm.search.selectNextOccurrence(view))],
+    ['Select every match', 'Ctrl+Shift+L', run((view) => _cm.search.selectSelectionMatches(view))],
+    ['Add a cursor above', 'Ctrl+Alt+Up', run((view) => _cm.commands.addCursorAbove(view))],
+    ['Add a cursor below', 'Ctrl+Alt+Down', run((view) => _cm.commands.addCursorBelow(view))],
+    ['Move the line up', 'Alt+Up', run((view) => _cm.commands.moveLineUp(view))],
+    ['Move the line down', 'Alt+Down', run((view) => _cm.commands.moveLineDown(view))],
+    ['Copy the line down', 'Shift+Alt+Down', run((view) => _cm.commands.copyLineDown(view))],
+    ['Delete the line', 'Ctrl+Shift+K', run((view) => _cm.commands.deleteLine(view))],
+    ['Go to the matching bracket', 'Ctrl+Shift+\\', run((view) => _cm.commands.cursorMatchingBracket(view))],
+    ['Undo', 'Ctrl+Z', run((view) => _cm.commands.undo(view))],
+    ['Redo', 'Ctrl+Shift+Z', run((view) => _cm.commands.redo(view))],
+    ['Next problem', 'F8', run((view) => _cm.lint.nextDiagnostic(view))],
     ['Markdown preview', '', () => { if (_ext(g()?.active || '') === 'md') _preview(g().active); }],
     ['Find in file', 'Ctrl+F', run((view) => _cm.search.openSearchPanel(view))],
     ['Toggle comment', 'Ctrl+/', run((view) => _cm.commands.toggleComment(view))],
@@ -2526,7 +2654,7 @@ function _commands() {
     ['New terminal', 'Ctrl+Shift+`', () => _term && _term.newTerminal()],
     ['Toggle agent', 'Ctrl+Alt+I', () => _chat && _chat.toggle()],
     ['Ask the agent about the selection', 'Ctrl+Alt+L', () => _chat && _chat.askAboutSelection()],
-    ['Edit the selection with the model…', 'Ctrl+K', () => _inlineHere()],
+    ['Edit the selection with the model…', 'Ctrl+K, Ctrl+Alt+K', () => _inlineHere()],
     ['Work alongside the agent', '', () => _setMode('alongside')],
     ['Watch the agent work (follow it)', '', () => _setMode('watch')],
     ['Follow the agent again', 'Ctrl+Alt+F', () => _follow && _follow.resume()],
@@ -2573,6 +2701,29 @@ function _commands() {
   ].map(([label, keys, fn]) => ({ label, detail: keys, run: fn }));
 }
 
+/**
+ * `B2337`: one editor setting from the palette: its choices (or numbers), the
+ * one in use marked, and the pick saved as the dialog would save it.
+ */
+function _pickSetting(key) {
+  const row = SETTING_FORM.find((r) => r[0] === key);
+  if (!row) return null;
+  const [, title, spec] = row;
+  let choices = [];
+  if (Array.isArray(spec) && typeof spec[0] === 'number') {
+    const [lo, hi] = spec;
+    const steps = hi - lo <= 40 ? Array.from({ length: hi - lo + 1 }, (_, i) => lo + i)
+      : [lo, 250, 400, 600, 800, 1200, 2000, hi].filter((n) => n >= lo && n <= hi);
+    choices = steps.map((n) => [n, String(n)]);
+  } else if (Array.isArray(spec)) {
+    choices = spec;
+  }
+  return _palette('', async (q) => choices
+    .filter(([, t]) => !q || t.toLowerCase().includes(q.toLowerCase()))
+    .map(([v, t]) => ({ label: t, detail: _settings[key] === v ? 'in use' : '',
+      run: () => _saveSettings({ ..._settings, [key]: v }) })), title);
+}
+
 async function _quickOpen() { return _palette(''); }
 async function _goToLine() { return _palette(':'); }
 
@@ -2581,7 +2732,7 @@ async function _palette(prefix, source = null, placeholder = '') {
   if (!_win) return;
   _closeLayer();
   const layer = _win.layer;
-  layer.hidden = false;
+  _openLayer(layer);
   const box = _el('div', 'cde-palette');
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-label', 'Command palette');
@@ -2700,10 +2851,23 @@ function _closeLayer() {
   if (!_win) return;
   const layer = _win.layer;
   if (layer._resolve) { const r = layer._resolve; layer._resolve = null; r(null); }
+  // `B2337`: focus goes back where it was before the palette, menu or dialog
+  // opened, not to the page's top, so a keyboard user carries on from there.
+  const had = !layer.hidden && (layer.contains(document.activeElement) || document.activeElement === document.body);
+  const back = layer._back;
+  layer._back = null;
   layer.textContent = '';
   layer.hidden = true;
   layer.className = 'cde-layer';
   layer.onpointerdown = null;
+  if (had && back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
+}
+
+/** Show the window's layer (a palette, a menu, a dialog), keeping where focus was. */
+function _openLayer(layer) {
+  const at = document.activeElement;
+  layer._back = at && at !== document.body && !layer.contains(at) ? at : null;
+  layer.hidden = false;
 }
 
 /**
@@ -2716,7 +2880,7 @@ function _dialog({ title, text, fields = [], node = null, buttons, wide = false 
   if (!_win) return Promise.resolve(null);
   _closeLayer();
   const layer = _win.layer;
-  layer.hidden = false;
+  _openLayer(layer);
   layer.classList.add('cde-layer-dim');
   const box = _el('div', `cde-dialog${wide ? ' cde-dialog-wide' : ''}`);
   box.setAttribute('role', 'dialog');
@@ -2789,11 +2953,16 @@ function _dialog({ title, text, fields = [], node = null, buttons, wide = false 
 /* ───────────── settings ───────────── */
 
 const SETTING_FORM = [
-  ['keymap', 'Keys', [['default', 'Standard'], ['vim', 'Vim'], ['emacs', 'Emacs']]],
+  ['keymap', 'Keys', [['default', 'Standard'], ['vscode', 'VS Code'], ['vim', 'Vim'], ['emacs', 'Emacs']]],
+  // `B2337`: the editor's colours and font, and formatting as it saves.
+  ['editor_theme', 'Colours', [['app', 'The app’s theme'], ...themeChoices()]],
+  ['font_family', 'Font', [['default', 'The app’s monospace'], ['jetbrains', 'JetBrains Mono'], ['fira', 'Fira Code'],
+    ['cascadia', 'Cascadia Code'], ['source', 'Source Code Pro'], ['consolas', 'Consolas'], ['menlo', 'Menlo'], ['system', 'The system’s monospace']]],
   ['autosave', 'Save automatically', [['off', 'Off'], ['focus', 'When the editor loses focus'], ['delay', 'A second after typing stops']]],
   ['whitespace', 'Show whitespace', [['none', 'No'], ['trailing', 'Trailing spaces'], ['all', 'All']]],
   ['font_size', 'Font size', [9, 32]],
   ['tab_size', 'Tab width', [1, 8]],
+  ['format_on_save', 'Format on save (by the file’s language server)'],
   ['indent_with_tabs', 'Indent with tabs'],
   ['word_wrap', 'Wrap long lines'],
   ['line_numbers', 'Line numbers'],
@@ -2813,14 +2982,14 @@ async function _openSettings() {
   if (!_win) return;
   _closeLayer();
   const layer = _win.layer;
-  layer.hidden = false;
+  _openLayer(layer);
   layer.classList.add('cde-layer-dim');
   const box = _el('div', 'cde-dialog cde-settings');
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-modal', 'true');
   box.setAttribute('aria-label', 'Editor settings');
   box.appendChild(_el('h5', 'cde-dialog-t', 'Editor settings'));
-  box.appendChild(_el('p', 'cde-dialog-s', 'Yours alone, on every device you sign in on. Colours follow the app’s theme.'));
+  box.appendChild(_el('p', 'cde-dialog-s', 'Yours alone, on every device you sign in on. A font you pick is used where it is installed.'));
   const form = _el('form', 'cde-dialog-f cde-settings-f');
   const read = {};
   for (const [key, label, spec] of SETTING_FORM) {
@@ -2990,10 +3159,11 @@ function _applySettings(value) {
     if (!g.view || !g.reuse) continue;
     const doc = _docs.get(g.active);
     if (!doc || doc.kind !== 'text') continue;
-    g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings) });
+    g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings, g.view.state.doc) });
     if (doc.ed[_groups.indexOf(g)]) doc.ed[_groups.indexOf(g)].settingsGen = _settingsGen;
   }
   if (_term) _term.restyle();
+  for (const g of _groups) if (!g.paths.length && g.other) _emptyHost(g);   // the welcome page's recents and keys
   if (_follow && _follow.mode() !== _settings.follow_mode) _follow.setMode(_settings.follow_mode, { quiet: true });
   _syncBar();
 }

@@ -199,6 +199,7 @@ import base64
 import hashlib
 import json
 import posixpath
+import re
 import shlex
 import time
 from typing import Any, Dict, Optional, Tuple
@@ -236,17 +237,23 @@ def inline_name(writer: Any) -> str:
 
 #: `PUT /api/prefs/code_editor`. Each setting, what it may be, and its default.
 SETTING_CHOICES: Dict[str, Tuple[Any, ...]] = {
-    "keymap": ("default", "vim", "emacs"),
+    # `B2337`: "vscode" is the standard keys plus VS Code's own (Ctrl+L, Ctrl+U…).
+    "keymap": ("default", "vscode", "vim", "emacs"),
     "autosave": ("off", "focus", "delay"),
     "whitespace": ("none", "trailing", "all"),
     # `B2335`: work alongside the agent, or watch it work and follow it.
     "follow_mode": ("alongside", "watch"),
+    # `B2337`: the editor's font. Each is a stack that ends in the app's own
+    # monospace, so a font that isn't installed falls back rather than breaks.
+    "font_family": ("default", "jetbrains", "fira", "cascadia", "source", "consolas", "menlo", "system"),
 }
 SETTING_SWITCHES = ("word_wrap", "minimap", "sticky_scroll", "line_numbers",
                     "indent_with_tabs", "bracket_matching", "close_brackets",
                     "highlight_active_line", "fold_gutter",
                     # `B2336`: Tab completions (they also need a model).
-                    "tab_complete")
+                    "tab_complete",
+                    # `B2337`: the file's language server formats it as it saves.
+                    "format_on_save")
 SETTING_NUMBERS: Dict[str, Tuple[int, int]] = {
     "font_size": (9, 32),
     "tab_size": (1, 8),
@@ -261,7 +268,12 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "font_size": 14, "tab_size": 4, "follow_mode": "alongside",
     "tab_complete": True, "complete_model": "", "complete_delay": 400,
     "recent_projects": [],
+    "font_family": "default", "editor_theme": "app", "format_on_save": False,
 }
+#: `B2337`: "app" (the app's own theme), or the name of one of its themes for
+#: the editor alone. The names live in `static/js/theme.js`; one the editor
+#: doesn't know falls back to "app" there.
+_THEME_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 _MAX_RECENT = 10
 
 
@@ -292,6 +304,10 @@ def checked_settings(value: Any) -> Dict[str, Any]:
             if not isinstance(raw, str) or len(raw) > 400 or (raw and "|" not in raw):
                 raise ValueError("“complete_model” is a model picked from the list, or "
                                  "empty for the default.")
+            out[key] = raw
+        elif key == "editor_theme":
+            if not isinstance(raw, str) or not _THEME_NAME.match(raw):
+                raise ValueError("“editor_theme” is “app” or the name of one of the app’s themes.")
             out[key] = raw
         elif key == "recent_projects":
             if (not isinstance(raw, list) or len(raw) > _MAX_RECENT
