@@ -36,6 +36,7 @@ import { createScmPane } from './codeScm.js';
 import { createDebugPane } from './codeDebug.js';
 import { createPresence } from './codePresence.js';
 import { codePage } from './codePage.js';
+import * as LV from './codeLive.js';
 import * as LS from './codeLsp.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
 
@@ -496,6 +497,14 @@ function _renderTabs(g) {
       badge.setAttribute('aria-label', `${writer} is changing this file`);
       tab.appendChild(badge);
     }
+    // `B2333`: who else is in this file now.
+    const others = LV.peerNames((doc.peers || []).filter((p) => p.kind === 'person'));
+    if (others.length) {
+      const here = _el('span', 'cde-tab-peers', String(others.length));
+      here.title = `Also editing: ${others.join(', ')}`;
+      here.setAttribute('aria-label', here.title);
+      tab.appendChild(here);
+    }
     tab.appendChild(x);
     g.tabs.appendChild(tab);
   }
@@ -542,6 +551,7 @@ function _textState(doc) {
 
 function _dirty(doc) {
   if (doc.kind !== 'text') return false;
+  if (doc.live && doc.live.isLive()) return doc.live.pending();   // `B2333`: the server writes it
   const st = _textState(doc);
   return !!(st && doc.saved && !st.doc.eq(doc.saved));
 }
@@ -569,6 +579,11 @@ function _edFor(doc, gi) {
     onBlur: () => { if (_settings.autosave === 'focus' && _dirty(doc)) _save(doc); },
     extra: [
       ...(_lspFor(doc.path) ? LS.lspExtensions(_cm, _lspBridge(doc)) : []),
+      // `code-ide` P13: the others in the file, and where this person is.
+      LV.peersField(_cm).field,
+      _cm.view.EditorView.updateListener.of((u) => {
+        if (u.selectionSet && doc.live) { const r = u.state.selection.main; doc.live.select(r.anchor, r.head); }
+      }),
       // `code-ide` P7: the breakpoint gutter and the paused line.
       ...E.debugExtensions(_cm, {
         toggle: (line) => _debug && _debug.toggleBreakpoint(doc.path, line),
@@ -591,6 +606,7 @@ function _edFor(doc, gi) {
 function _changed(doc, gi, u) {
   const synced = u.transactions.some((tr) => tr.annotation(_sync));
   if (!synced) {
+    if (doc.live) doc.live.local(u.changes);   // `B2333`: to everyone else in the file
     // The same file in the other group follows.
     for (let h = 0; h < _groups.length; h += 1) {
       if (h === gi || !doc.ed[h]) continue;
@@ -751,6 +767,7 @@ function _dropDoc(path) {
   const doc = _docs.get(path);
   if (!doc) return;
   if (doc.blob) URL.revokeObjectURL(doc.blob);
+  if (doc.live) { doc.live.leave(); doc.live = null; }   // `B2333`: what's typed goes first
   // The server's copy goes back to the file on disk (the agent may still ask).
   if (doc.kind === 'text' && _project && _lspFor(path)) {
     _api('/api/code/lsp/closed', { method: 'POST', body: { project: _project, path } }).catch(() => {});
@@ -809,7 +826,7 @@ async function _open(path, gi = _focus) {
       doc.saved = _cm.state.Text.of(String(got.text).split(/\r\n|\r|\n/));
     }
     if (_docs.has(path)) doc = _docs.get(path);   // opened meanwhile
-    else { _docs.set(path, doc); if (doc.kind === 'text') _loadBase(doc); }
+    else { _docs.set(path, doc); if (doc.kind === 'text') { _loadBase(doc); _goLive(doc); } }
     _status('');
   }
   _show(Math.min(gi, Math.max(0, _groups.length - 1)), path);
@@ -820,6 +837,7 @@ async function _save(doc) {
   if (!doc || doc.kind !== 'text') return false;
   const st = _textState(doc);
   if (!st) return false;
+  if (doc.live && doc.live.isLive()) return _saveLive(doc);
   const text = st.doc.toString();
   _status(`Saving ${_base(doc.path)}…`);
   try {
@@ -868,6 +886,118 @@ function _replaceText(doc, text, sha) {
   doc.gone = false;
   _paintDirty(doc);
   _refreshPreviews(doc.path);
+}
+
+/* ───────────── live editing together (`code-ide` P13, `B2333`) ───────────── */
+
+/** Every editor's state of `doc`, given `spec` (a change made elsewhere, or an effect). */
+function _toEveryGroup(doc, spec) {
+  for (let i = 0; i < _groups.length; i += 1) {
+    const e = doc.ed[i];
+    if (!e) continue;
+    const g = _groups[i];
+    if (g.active === doc.path && g.view) g.view.dispatch(spec);
+    else e.state = e.state.update(spec).state;
+  }
+}
+
+/** Join the file's live document. A file that can't be shared live stays as before. */
+async function _goLive(doc) {
+  const gen = _gen;
+  const live = LV.createLive({
+    cm: _cm,
+    api: _api,
+    project: _project,
+    path: doc.path,
+    onRemote: (changes, names) => {
+      if (doc.live !== live) return;
+      const T = _cm.state.Transaction;
+      if (!doc.ed.some((e) => e)) doc.initial = changes.apply(_cm.state.Text.of(String(doc.initial).split('\n'))).toString();
+      _toEveryGroup(doc, { changes, annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)] });
+      _paintDirty(doc);
+      clearTimeout(doc.previewTimer);
+      doc.previewTimer = setTimeout(() => _refreshPreviews(doc.path), 300);
+      const agents = names.filter((n) => n && (n.startsWith('agent:') || n === 'your workstation'));
+      if (agents.length) {
+        const who = _livePeerName(doc, agents[0]);
+        _status(`${who} changed ${_base(doc.path)}`);
+      }
+    },
+    onPeers: (peers) => {
+      if (doc.live !== live) return;
+      doc.peers = peers;
+      _toEveryGroup(doc, { effects: LV.peersField(_cm).setPeers.of(peers) });
+      for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
+    },
+    onReset: (text) => {
+      if (doc.live !== live) return;
+      const st = _textState(doc);
+      const T = _cm.state.Transaction;
+      if (st) _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: text },
+        annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)] });
+      _paintDirty(doc);
+    },
+    onLost: () => {
+      if (doc.live !== live) return;
+      doc.live = null;
+      doc.peers = [];
+      _toEveryGroup(doc, { effects: LV.peersField(_cm).setPeers.of([]) });
+      const st = _textState(doc);
+      if (st) doc.saved = st.doc;   // the server wrote what it had
+      _paintDirty(doc);
+      _status(`${_base(doc.path)} is no longer shared live; saving works as before.`, 'warn');
+    },
+  });
+  doc.live = live;
+  let got;
+  try {
+    got = await live.start();
+  } catch (_) {
+    if (doc.live === live) doc.live = null;   // too big, not text, or no workstation: as before
+    return;
+  }
+  if (gen !== _gen || doc.live !== live) { live.leave(); return; }
+  // What the editor shows becomes the shared text (someone else may have it open already).
+  const st = _textState(doc);
+  const shared = String(got.text);
+  if (st && st.doc.toString() !== shared) {
+    const T = _cm.state.Transaction;
+    _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: shared },
+      annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)] });
+  } else if (!st) {
+    doc.initial = shared;
+  }
+  doc.saved = _cm.state.Text.of(shared.split('\n'));
+  _paintDirty(doc);
+}
+
+/** What an agent's or the workstation's change is called on the status line. */
+function _livePeerName(doc, who) {
+  const want = who === 'your workstation' ? 'workstation' : 'agent';
+  const hit = (doc.peers || []).find((p) => p.kind === want);
+  if (hit) return hit.name;
+  return who === 'your workstation' ? 'Your workstation' : who.replace(/^agent:/, '');
+}
+
+async function _saveLive(doc) {
+  _status(`Saving ${_base(doc.path)}…`);
+  try {
+    const got = await doc.live.save();
+    const st = _textState(doc);
+    if (st) doc.saved = st.doc;
+    doc.sha = got.sha256;
+    doc.gone = false;
+    doc.stale = false;
+    _status(`Saved ${_base(doc.path)}`, 'ok');
+    if (_scm) _scm.changed();
+    if (_lspFor(doc.path)) _api('/api/code/lsp/saved', { method: 'POST', body: { project: _project, path: doc.path } }).catch(() => {});
+    _paintDirty(doc);
+    _refreshPreviews(doc.path);
+    return true;
+  } catch (e) {
+    _status(e.message, 'error');
+    return false;
+  }
 }
 
 /** The server refused a save because the file changed under it. */
@@ -1284,6 +1414,9 @@ async function _recheck(doc) {
   }
   doc.gone = false;
   if (doc.kind !== 'text' || got.binary || got.too_large || got.sha256 === doc.sha) return;
+  // `B2333`: a live file's outside change is merged into it by the server,
+  // and arrives as a change like anyone's.
+  if (doc.live && doc.live.isLive()) { doc.sha = got.sha256; return; }
   // `B2331`: the agent whose tool wrote it, when its checkpoint names one.
   const who = _presence ? _presence.writer(doc.path) || _presence.writer(_relPath(doc.path))
     || ((await _presence.refresh()) && _presence.writer(doc.path)) : '';

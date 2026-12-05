@@ -19,6 +19,8 @@ export * as autocomplete from '@codemirror/autocomplete';
 export * as lint from '@codemirror/lint';
 export * as merge from '@codemirror/merge';
 export * as lsp from '@codemirror/lsp-client';
+// `code-ide` P13: editing one file together (`static/js/codeLive.js`).
+export * as collab from '@codemirror/collab';
 export * as highlight from '@lezer/highlight';
 export { vim, Vim, getCM } from '@replit/codemirror-vim';
 export { emacs } from '@replit/codemirror-emacs';

@@ -143,6 +143,21 @@ Code as its own page (`code-ide` P12, `B2332`, `static/js/codePage.js`):
   GET  /api/code/projects      the switcher's list: the folders in the person's
                                own projects folders in their workstation.
 
+Live editing together (`code-ide` P13, `B2333`, `src/code_live.py`): one
+shared document per open file, held here, edited by every editor of the file
+and by agents, speaking `@codemirror/collab`'s protocol. Each takes
+`{project, path, client}`; `client` is the editor's own id.
+
+  POST /api/code/live/join     open the file's live document: its text, version
+                               and who else is in it (made from disk the first
+                               time). Only the caller's own workstation account.
+  POST /api/code/live/push     this editor's changes, built on `version`;
+                               `ok: false` when it is behind (pull, rebase, push).
+  POST /api/code/live/pull     the changes after `version`, waiting up to
+                               `wait_ms`, and the other editors' cursors.
+  POST /api/code/live/save     write the document to disk now.
+  POST /api/code/live/leave    this editor closed the file.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -164,6 +179,7 @@ from typing import Any, Dict, Optional, Tuple
 from fastapi import APIRouter, HTTPException, Request
 
 from src.auth_helpers import require_user
+from src import code_live as LV
 from src.workstation_client import WorkstationError
 from workstation import protocol as P
 
@@ -1635,6 +1651,80 @@ def setup_code_routes() -> APIRouter:
                                 files=rels, by="person")
         return {**got, "results": [{**r, "handover": T.failure_text(r)} if r["status"] == "failed"
                                    else r for r in got["results"]]}
+
+    # ── live editing together (`code-ide` P13, `B2333`, `src/code_live.py`) ──
+
+    async def _live_place(request: Request, body: Dict[str, Any]):
+        rel = _rel(body.get("path"))
+        if not rel:
+            raise HTTPException(400, "Name the file.")
+        place = await _place(request, body.get("project"))
+        return place, place.path(rel), require_user(request)
+
+    def _live_http(e: "LV.LiveError") -> HTTPException:
+        return HTTPException(e.status, e.message)
+
+    @router.post("/live/join")
+    async def code_live_join(request: Request):
+        body = await _json(request)
+        place, full, owner = await _live_place(request, body)
+        try:
+            return await LV.join(place.client, place.account, full, user=owner, name=owner,
+                                 client_id=body.get("client"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/live/push")
+    async def code_live_push(request: Request):
+        body = await _json(request)
+        place, full, owner = await _live_place(request, body)
+        try:
+            return await LV.push(place.account, full, user=owner, client_id=body.get("client"),
+                                 version=body.get("version"), updates=body.get("updates"),
+                                 sel=body.get("sel"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+
+    @router.post("/live/pull")
+    async def code_live_pull(request: Request):
+        body = await _json(request)
+        place, full, owner = await _live_place(request, body)
+        try:
+            wait_s = max(0.0, min(float(body.get("wait_ms") or 0) / 1000.0, LV.PULL_WAIT_MAX_S))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "“wait_ms” is how long to wait, in milliseconds.")
+        try:
+            return await LV.pull(place.account, full, user=owner, client_id=body.get("client"),
+                                 version=body.get("version"), wait_s=wait_s, sel=body.get("sel"),
+                                 seen_peers=body.get("peers_sig"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/live/save")
+    async def code_live_save(request: Request):
+        body = await _json(request)
+        place, full, owner = await _live_place(request, body)
+        try:
+            return await LV.save(place.account, full, user=owner, client_id=body.get("client"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/live/leave")
+    async def code_live_leave(request: Request):
+        body = await _json(request)
+        place, full, owner = await _live_place(request, body)
+        try:
+            return await LV.leave(place.account, full, user=owner, client_id=body.get("client"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+        except WorkstationError as e:
+            raise _http(e)
 
     return router
 

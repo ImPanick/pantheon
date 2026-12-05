@@ -52506,6 +52506,22 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 /* `code-ide` P11 (`B2331`): an agent is writing this file now. */
 .cde-tab.is-agent { box-shadow: inset 0 -2px 0 var(--accent, var(--red)); }
 .cde-tab-agent { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+/* `code-ide` P13 (`B2333`): the others in a live file. Eight hues, each
+   readable on the editor in both themes; a selection is the hue, faint. */
+.cde-tab-peers { font-size: 10px; min-width: 16px; padding: 1px 5px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); text-align: center; }
+.cde-peer-c0 { --peer: light-dark(#1f6feb, #58a6ff); }
+.cde-peer-c1 { --peer: light-dark(#b35900, #f0883e); }
+.cde-peer-c2 { --peer: light-dark(#1a7f37, #3fb950); }
+.cde-peer-c3 { --peer: light-dark(#8250df, #bc8cff); }
+.cde-peer-c4 { --peer: light-dark(#bf3989, #f778ba); }
+.cde-peer-c5 { --peer: light-dark(#0e7c86, #39c5cf); }
+.cde-peer-c6 { --peer: light-dark(#9a6700, #d29922); }
+.cde-peer-c7 { --peer: light-dark(#cf222e, #ff7b72); }
+.cde-peer-sel { background: color-mix(in srgb, var(--peer) 22%, transparent); }
+.cde-peer-caret { position: relative; display: inline-block; width: 0; height: 1.2em; vertical-align: text-bottom; border-left: 2px solid var(--peer); margin-left: -1px; margin-right: -1px; pointer-events: none; }
+.cde-peer-caret.cde-peer-agent { border-left-style: dashed; }
+.cde-peer-name { position: absolute; left: -2px; bottom: 100%; padding: 0 5px; border-radius: 3px 3px 3px 0; background: var(--peer); color: light-dark(#fff, #0d1117); font: 600 10px/1.5 var(--font-ui, system-ui, sans-serif); white-space: nowrap; opacity: .92; z-index: 5; }
+.cm-line:first-child .cde-peer-name { bottom: auto; top: 100%; border-radius: 0 3px 3px 3px; }
 .cde-tab-act { margin-left: auto; align-self: center; }
 .cde-tab-act + .cde-tab-act { margin-left: 0; }
 .cde-host { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--hl-bg, var(--panel)); }
