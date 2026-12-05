@@ -1204,7 +1204,7 @@ modules; no byte of acorn reaches the image. Pinned exactly, with its sha512 in
 dependencies, published 2026-10-05. The CI suite installs it the same way to
 drive the stage's command.*
 
-*`bombadil` re-read on 2026-12-05 (`B2430`) from `package.json`, from
+*`bombadil` re-read on 2026-12-05 (`B2431`) from `package.json`, from
 `package-lock.json`'s recorded `"license": "MIT"` for the pinned 0.8.1, and
 from the registry's record of the 0.8.1 package (`npm view`: MIT, no
 dependencies; first read on 2026-11-24, `B2213`, from the 0.8.0 tarball's own `package.json`) — still MIT, still zero runtime
