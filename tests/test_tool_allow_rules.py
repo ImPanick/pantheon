@@ -469,7 +469,9 @@ def test_the_table_is_created_on_a_database_that_predates_it():
     inspector = sa_inspect(_ENGINE)
     assert "tool_allow_rules" in inspector.get_table_names()
     index_names = {ix["name"] for ix in inspector.get_indexes("tool_allow_rules")}
-    assert "ix_tool_allow_rules_identity" in index_names
+    # `B2328` (`code-ide` P8): a rule's identity now includes what it does and
+    # where, so the unique index was replaced by `_v2`, on purpose.
+    assert "ix_tool_allow_rules_identity_v2" in index_names
 
 
 # ── the route layer ─────────────────────────────────────────────────────────
@@ -522,7 +524,10 @@ def test_route_creates_lists_and_revokes(client):
     assert [r["id"] for r in listed.json()["rules"]] == [rule_id]
     # The chooser's vocabulary comes from the store, not from a second copy of
     # the three strings in the frontend.
-    assert listed.json()["match_kinds"] == [MATCH_ANY, MATCH_EXACT, MATCH_PREFIX]
+    # `B2328` (`code-ide` P8): `glob` joined the kinds, on purpose; the effects
+    # travel with the list for the same reason.
+    assert listed.json()["match_kinds"] == [MATCH_ANY, MATCH_EXACT, MATCH_PREFIX, "glob"]
+    assert listed.json()["effects"] == ["deny", "ask", "allow"]
     assert _lookup(ALICE)("bash", "git log --oneline") is True
 
     revoked = client.delete(f"/api/tool-allow-rules/{rule_id}")

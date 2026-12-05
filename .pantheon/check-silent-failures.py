@@ -115,7 +115,9 @@ def scan() -> tuple[list[str], list[str]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--max", type=int, default=402,
+    # 2026-12-02: 400 with the Apollo goal-run wave merged in; its one new
+    # handler is in `routes/apollo_routes.py`, which the Code IDE work leaves alone.
+    ap.add_argument("--max", type=int, default=400,
                     help="ceiling for unexplained silent handlers (may fall, never rise)")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()

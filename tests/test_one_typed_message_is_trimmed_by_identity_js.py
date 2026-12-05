@@ -379,6 +379,9 @@ _EDIT = ((CHAT, "async function editUserMessage("), (CHAT, "function editRemoves
 # send would carry is recorded as it is pressed.
 _EDITING = r"""
 let _pendingRegenAttachments = null;
+// `B2262`: an edit keeps a message's reply-to quotes, with the shipped module.
+const replyQuotes = (await import(__REPLY_QUOTES__)).default;
+let _composerTextIsFinal = false;
 const composer = document.createElement('textarea');
 uiModule.el = (id) => (id === 'message' ? composer : null);
 const sends = [];
@@ -406,7 +409,7 @@ async function editAndSend(el, words) {
   el.querySelector('.edit-textarea').value = words;
   await press(el.querySelector('.edit-save-btn'));
 }
-"""
+""".replace("__REPLY_QUOTES__", json.dumps((ROOT / "static" / "js" / "replyQuotes.js").as_uri()))
 
 
 def test_an_edit_sends_the_files_its_message_carried(dom_dir):
@@ -422,6 +425,26 @@ def test_an_edit_sends_the_files_its_message_carried(dom_dir):
     assert out["cardsLeftInTheBubble"] == 0, "the editor replaced .body, cards and all"
     assert [p["url"] for p in out["posted"]] == ["/api/session/s-1/truncate"]
     assert out["sends"] == [{"text": "What breed is the cat in this photo?", "files": ["f1"]}]
+
+
+def test_an_edit_keeps_the_words_its_message_replied_to(dom_dir):
+    """`B2262`. A message that quoted earlier words is edited as the person's
+    own words; the quotes go with the edit, and the server's cut is asked for
+    by the whole message as it was saved."""
+    out = _run(dom_dir, _EDITING + """
+        const saved = '↪ Replying to this part of your reply:\\r\\n> Build the tree.\\r\\n\\r\\nWhy?';
+        const u = pictured(saved, 'f1');
+        bubble('msg msg-ai', 'Because.');
+        await editUserMessage(u);
+        const shownInEditor = u.querySelector('.edit-textarea').value;
+        u.querySelector('.edit-textarea').value = 'Why one rule per line?';
+        await press(u.querySelector('.edit-save-btn'));
+        console.log(JSON.stringify({ shownInEditor, sends, final: _composerTextIsFinal }));
+    """, extra=_EDIT)
+    assert out["shownInEditor"] == "Why?"
+    assert out["sends"] == [{"text": "↪ Replying to this part of your reply:\n> Build the tree.\n\nWhy one rule per line?",
+                             "files": ["f1"]}]
+    assert out["final"] is True, "the tray is not folded into an edit's words"
 
 
 def test_an_edit_the_server_refuses_leaves_its_files_for_no_other_message(dom_dir):

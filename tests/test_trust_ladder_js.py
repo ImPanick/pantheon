@@ -3299,3 +3299,104 @@ def test_the_grant_list_is_hidden_rather_than_left_as_an_empty_bordered_box():
 
     assert _cascade("desktop", ".session-grant-list")["display"] == "flex"
     assert _cascade("desktop", ".session-grant-list[hidden]")["display"] == "none"
+
+
+# ── `B2328` (`code-ide` P8): deny, ask, glob and one project ────────────────
+
+_RULES_WITH_A_DENY = """
+rulesReplyWith({ ok: true, status: 200, body: {
+  match_kinds: ['any', 'exact', 'prefix', 'glob'],
+  effects: ['deny', 'ask', 'allow'],
+  rules: [
+    { id: 'r-deny', owner: 'ana', tool_name: 'bash', match_kind: 'glob',
+      pattern: 'git push *', effect: 'deny', project: '', last_used_at: null },
+    { id: 'r-glob', owner: 'ana', tool_name: 'bash', match_kind: 'glob',
+      pattern: 'git *', effect: 'allow', project: '/home/ana/shop', last_used_at: null },
+  ] } });
+"""
+
+
+def test_the_allow_list_holds_allow_rules_alone_and_says_where_one_holds(ladder_sandbox):
+    """A "never" listed under "What Pantheon no longer asks about" would read
+    as the opposite of what it is."""
+
+    out = _ladder("""
+        %s
+        %s
+        %s
+        const rules = readRules();
+        const written = document.querySelector('.permission-rules');
+        console.log(JSON.stringify({
+          rows: rules.rows.map((r) => [r.id, r.label]),
+          sentence: rules.rows.length ? rules.rows[0].sentence : '',
+          project: document.querySelector('.allow-rule-row-project')
+            && document.querySelector('.allow-rule-row-project').textContent,
+          written: !!written,
+          title: written && written.querySelector('.allow-rule-list-title').textContent,
+          gets: posts.filter((p) => p.url === '/api/tool-allow-rules').length,
+        }));
+    """ % (_ON_RUNG_LADDER, _RULES_WITH_A_DENY, _IMPORT), ladder_sandbox)
+
+    assert out["rows"] == [["r-glob", "Anything matching “git *”"]]
+    assert "every part of it matches" in out["sentence"]
+    assert out["project"] == "Only in /home/ana/shop"
+    assert out["written"] is True and out["title"] == "Rules you wrote"
+    # "Rules you wrote" costs no request until it is opened.
+    assert out["gets"] == 1
+
+
+def test_the_card_offers_to_keep_a_rule_to_its_project_and_sends_it_only_when_ticked(allow_sandbox):
+    action = (
+        "{ tool: 'bash', content: 'git status --short', digest: 'abcd1234',"
+        " effects: ['execute_code'], workspace: '/home/ana/shop' }"
+    )
+    out = _allow("""
+        %s
+        %s
+        const card = renderAskUserCard(approvalPayload({ action: %s }),
+          { root: root(), onSubmit: () => false });
+        const tick = card.querySelector('.allow-rule-project-box');
+        const label = card.querySelector('.allow-rule-project-text');
+        tick.checked = true;
+        press(card, 'prefix');
+        choose(card, 'allow for this task');
+        await settle();
+        console.log(JSON.stringify({
+          label: label && label.textContent,
+          posts: requests.filter((r) => r.method === 'POST'),
+        }));
+    """ % (_ON_RUNG, _LOAD_CARD, action), allow_sandbox)
+
+    assert out["label"] == "Only in this project (/home/ana/shop)"
+    assert json.loads(out["posts"][0]["body"]) == {
+        "tool_name": "bash", "match_kind": "prefix", "pattern": "git",
+        "project": "/home/ana/shop",
+    }
+
+
+def test_the_rules_you_write_are_put_into_words_and_checked_before_sending():
+    script = (
+        "const m = await import(%r);\n"
+        "console.log(JSON.stringify({\n"
+        "  deny: m.permissionRuleWords({effect:'deny', tool_name:'bash', match_kind:'glob', pattern:'git push *'}),\n"
+        "  ask: m.permissionRuleWords({effect:'ask', tool_name:'bash', match_kind:'prefix', pattern:'npm publish', project:'/p'}),\n"
+        "  ok: m.permissionRuleBody({effect:'deny', tool:'bash', kind:'glob', pattern:' git push * '}),\n"
+        "  noTool: m.permissionRuleBody({effect:'deny', tool:'', kind:'glob', pattern:'x'}),\n"
+        "  noPattern: m.permissionRuleBody({effect:'deny', tool:'bash', kind:'glob', pattern:''}),\n"
+        "  badProject: m.permissionRuleBody({effect:'deny', tool:'bash', kind:'any', project:'shop'}),\n"
+        "  any: m.permissionRuleBody({effect:'ask', tool:'bash', kind:'any', pattern:'ignored'}),\n"
+        "}));\n"
+    ) % (ROOT / "static" / "js" / "permissionRules.js").as_uri()
+    import subprocess
+    proc = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script],
+                          capture_output=True, text=True, timeout=60, cwd=str(ROOT))
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["deny"] == "Never: bash with anything matching “git push *”."
+    assert out["ask"] == "Ask me every time before bash with anything beginning “npm publish” in /p."
+    assert out["ok"]["body"] == {"tool_name": "bash", "match_kind": "glob",
+                                 "pattern": "git push *", "effect": "deny", "project": ""}
+    assert "tool" in out["noTool"]["error"]
+    assert "pattern" in out["noPattern"]["error"]
+    assert "folder" in out["badProject"]["error"]
+    assert out["any"]["body"]["pattern"] == ""

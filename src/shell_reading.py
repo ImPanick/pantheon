@@ -151,6 +151,7 @@ import os
 import posixpath
 import re
 import shlex
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Iterable, List, Optional, Sequence, Tuple
 
@@ -2078,8 +2079,9 @@ class _Judge:
             words.pop(0)
         if words and words[0].keyword(*_NOT_A_COMMAND):
             return
+        lead: List[str] = []
         while words and words[0].assignment():
-            words.pop(0)
+            lead.append(words.pop(0).text)
         if not words:
             # `B1679`: `done > list.txt`, `fi > x`, `} > x` and `(…) > x` send
             # what the compound command printed into the file — the `writes`
@@ -2088,6 +2090,8 @@ class _Judge:
             if not closes:
                 self._empties(simple)
             return
+        # `B2328`: `LD_PRELOAD=x git status` is not `git status` to a rule.
+        self._lead = lead
         self.command(words, simple)
 
     def _empties(self, simple: _Simple) -> None:
@@ -2096,6 +2100,12 @@ class _Judge:
                 self.destroys(f"it empties {target.text}")
 
     def command(self, words: List[_Word], simple: _Simple) -> None:
+        runs = _RUNS.get()
+        if runs is not None:
+            # `B2328`: every command reached, at every depth, for the rules a
+            # person writes about commands (`commands_run`).
+            lead, self._lead = getattr(self, "_lead", None) or [], []
+            runs.append(" ".join([*lead, *(w.text for w in words)]))
         first = words[0]
         name = os.path.basename(first.text.replace("\\", "/")).lower()
         if not first.plain() and (
@@ -3480,6 +3490,31 @@ class _Judge:
 
 
 # ── The readers ─────────────────────────────────────────────────────────────
+
+#: `B2328`. Set only while `commands_run` reads: the list every command the
+#: judge reaches is added to — after `sudo`, `env`, `xargs` and `timeout`,
+#: inside `$(…)`, `` `…` ``, `<(…)`, `sh -c '…'` and a Python `os.system`, as
+#: deep as the reader follows. A context variable, so nothing that reads a
+#: command for its effects pays for it or sees it.
+_RUNS: ContextVar[Optional[List[str]]] = ContextVar("shell_reading_runs", default=None)
+
+
+def commands_run(command: str, *, python: bool = False) -> Tuple[List[str], List[str]]:
+    """`B2328`. `(each command this runs, why some of it cannot be read)`.
+
+    Each command is its words after quote removal, joined by one space: what
+    a rule a person wrote (`git push *`) is held against. A wrapper is listed
+    and so is what it runs (`sudo git push` and `git push`), so a rule about
+    either sees it. `python`: the text is the `python` tool's code, whose
+    commands are the ones it hands to a shell. Never raises."""
+    runs: List[str] = []
+    token = _RUNS.set(runs)
+    try:
+        findings = python_findings(command) if python else read_shell(command)
+    finally:
+        _RUNS.reset(token)
+    return runs, [f.why for f in findings if f.kind == UNREADABLE]
+
 
 def read_shell(command: str, *, depth: int = 0,
                findings: Optional[List[Finding]] = None, far: bool = False,

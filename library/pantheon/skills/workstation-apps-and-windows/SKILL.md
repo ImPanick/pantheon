@@ -31,7 +31,7 @@ Opening a program or a page on the workstation's screen, bringing a window forwa
 
 - A foreground `firefox …` never returns; the call hangs to its timeout.
 - `firefox --new-tab URL` against a running Firefox hangs or shows "already running, but is not responding" — use step 3. If that dialog is up, press its OK or `windowclose` it.
-- `#!bg` is refused in the workstation; `nohup … &` is the way.
+- An app that stays open is `nohup … &`, not `#!bg` (a job is waited on).
 - `xdotool search --sync` without `timeout` can wait forever.
 - Find Firefox by `--class firefox`; its title changes with the page.
 - Count terminals by window, not process: the panel's terminals share one.

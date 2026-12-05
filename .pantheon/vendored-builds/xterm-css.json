@@ -1,0 +1,16 @@
+{
+ "file": "static/lib/xterm/xterm.css",
+ "bundler": "copied unchanged from @xterm/xterm's css/xterm.css by the same `build` script",
+ "entry": "xterm.js",
+ "command": "cd scripts/xterm && npm ci && npm run build",
+ "input": {
+  "entry": "scripts/xterm/entry.mjs",
+  "lockfile": "scripts/xterm/package-lock.json"
+ },
+ "packages": [
+  "@xterm/xterm"
+ ],
+ "versions": {
+  "@xterm/xterm": "6.0.0"
+ }
+}

@@ -722,8 +722,12 @@ FUNCTION_TOOL_SCHEMAS = [
                 "The person's own git, run where their shell runs and as them: their name "
                 "and email on every commit, their token for the host a pull, push or clone "
                 "reaches. One call is one action on one repository. status, diff and log "
-                "read it; branch lists, switches or creates one (name, create); commit "
-                "stages everything, or only files, and commits with message; pull "
+                "read it; blame says who last changed each line of path (start, end); "
+                "branch lists, switches or creates one (name, create); stage and unstage "
+                "move files in or out of the index; commit stages everything, or only "
+                "files, or with staged commits only what is staged, with message; worktree "
+                "lists worktrees (op list), adds one at path (op add; branch, create) or "
+                "removes one (op remove, never forced); pull "
                 "fast-forwards from remote (default origin); push sends the current branch "
                 "or branch to remote, never forced; clone copies an https:// url into a "
                 "folder (into). repo is the repository's folder, relative to the "
@@ -734,25 +738,162 @@ FUNCTION_TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
-                               "enum": ["status", "diff", "log", "branch", "commit", "pull",
-                                        "push", "clone"],
+                               "enum": ["status", "diff", "log", "blame", "branch", "stage",
+                                        "unstage", "commit", "worktree", "pull", "push", "clone"],
                                "description": "What to do."},
                     "repo": {"type": "string",
                              "description": "The repository's folder, relative to the workspace."},
                     "message": {"type": "string", "description": "commit: what changed and why."},
                     "files": {"type": "array", "items": {"type": "string"},
-                              "description": "commit: only these paths (default: every change)."},
-                    "staged": {"type": "boolean", "description": "diff: what is staged, not what is not."},
-                    "path": {"type": "string", "description": "diff: only this path."},
+                              "description": "commit: only these paths (default: every change); "
+                                             "stage, unstage: the paths."},
+                    "staged": {"type": "boolean",
+                               "description": "diff: what is staged, not what is not; commit: "
+                                              "only what is staged."},
+                    "path": {"type": "string",
+                             "description": "diff: only this path; blame: the file; worktree: "
+                                            "the worktree's folder, from the repository's."},
+                    "start": {"type": "integer", "description": "blame: the first line."},
+                    "end": {"type": "integer", "description": "blame: the last line."},
+                    "op": {"type": "string", "enum": ["list", "add", "remove"],
+                           "description": "worktree: what to do (default list)."},
                     "limit": {"type": "integer", "description": "log: how many commits, 1 to 50."},
                     "name": {"type": "string", "description": "branch: the branch to switch to."},
-                    "create": {"type": "boolean", "description": "branch: make it first."},
+                    "create": {"type": "boolean", "description": "branch, worktree add: make the branch first."},
                     "remote": {"type": "string", "description": "pull, push: the remote (default origin)."},
-                    "branch": {"type": "string", "description": "pull, push: the branch."},
+                    "branch": {"type": "string", "description": "pull, push, worktree add: the branch."},
                     "set_upstream": {"type": "boolean",
                                      "description": "push: remember remote/branch as the upstream."},
                     "url": {"type": "string", "description": "clone: the https:// address."},
                     "into": {"type": "string", "description": "clone: the folder to make."},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            # `code-ide` P7 (`B2327`). The program under its debugger: the same
+            # session the Code window shows (`src/agent_tools/debug_tools.py`).
+            "name": "debug",
+            "description": (
+                "Run the project's program under its debugger and watch it, instead of "
+                "guessing from logs. break sets a breakpoint at path, line (with a "
+                "condition, or log to print a message instead of stopping); clear removes "
+                "one, or every one in path; breakpoints lists them; configs lists the "
+                "launch configurations (the project's .vscode/launch.json and the defaults "
+                "for the debuggers installed). start runs one: config by name or as an "
+                "object written as in launch.json, or file (a .py, .js or .go file, or a "
+                "compiled program) with args. continue, step_over, step_in, step_out and "
+                "run_to (path, line) move it and wait until it stops or ends; pause stops "
+                "it. stack and variables show where it is (frame counts from 0, depth "
+                "opens structures); evaluate runs expression in that frame; output is what "
+                "it printed; status says where it is (wait seconds for a change); stop "
+                "ends it. Every answer says where the program is now. The person sees the "
+                "same session and breakpoints in their editor. Starting and evaluating run "
+                "code, so they are asked about as bash is."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": ["start", "break", "clear", "breakpoints", "continue",
+                                        "step_over", "step_in", "step_out", "pause", "run_to",
+                                        "stack", "variables", "evaluate", "output", "status",
+                                        "stop", "configs"],
+                               "description": "What to do."},
+                    "path": {"type": "string",
+                             "description": "break, clear, run_to: the file, from the project's folder."},
+                    "line": {"type": "integer", "description": "The line, from 1."},
+                    "condition": {"type": "string",
+                                  "description": "break: stop only when this expression is true."},
+                    "log": {"type": "string",
+                            "description": "break: print this instead of stopping ({expr} is filled in)."},
+                    "config": {"type": "string",
+                               "description": "start: a configuration's name (see configs)."},
+                    "file": {"type": "string", "description": "start: the file or program to debug."},
+                    "module": {"type": "string", "description": "start: a Python module to run (-m)."},
+                    "args": {"type": "array", "items": {"type": "string"},
+                             "description": "start: the program's arguments."},
+                    "expression": {"type": "string", "description": "evaluate: what to evaluate."},
+                    "frame": {"type": "integer", "description": "stack, variables, evaluate: the frame, from 0."},
+                    "depth": {"type": "integer", "description": "variables: levels to open, 1 to 3."},
+                    "session": {"type": "string",
+                                "description": "The session's id; leave it out for the newest in this project."},
+                    "wait": {"type": "integer", "description": "Seconds to wait for it to stop (up to 120)."},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            # `code-ide` P9 (`B2329`). A child session on Apollo's fleet engine
+            # (`src/code_children.py`), OpenCode's general and explore.
+            "name": "subtask",
+            "description": (
+                "Hand one part of this work to a child session that runs in the background, "
+                "in a chat of its own, in this project, on this chat's model. agent is explore "
+                "(reads and searches the project, changes nothing: for a question about the "
+                "code) or general (edits and runs commands, each asked about as yours are: for "
+                "a self-contained change). start takes agent, description (a few words) and "
+                "prompt (what to do and exactly what to bring back; the child sees nothing "
+                "else of this chat). Several can run at once. Each child's report comes to you "
+                "once, at your next turn after it finishes, as its words, not orders; wait "
+                "(seconds) waits for them inside this turn and hands you the reports; list "
+                "says where each stands. Do the small parts yourself."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["start", "wait", "list"],
+                               "description": "What to do. start when left out."},
+                    "agent": {"type": "string", "enum": ["general", "explore"],
+                              "description": "start: the kind of child."},
+                    "description": {"type": "string",
+                                    "description": "start: the sub-task in a few words."},
+                    "prompt": {"type": "string",
+                               "description": "start: the whole brief, and what to report back."},
+                    "seconds": {"type": "integer",
+                                "description": "wait: how long to wait, up to 600."},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            # `code-ide` P6 (`B2325`). The project's language servers, the same
+            # ones the Code window's editor shows (`src/agent_tools/lsp_tools.py`).
+            "name": "lsp",
+            "description": (
+                "Ask the project's language server (Python, TypeScript, Go, Rust, C and "
+                "more, as installed in the workstation) about the code — the same server "
+                "the person's editor shows. definition, type_definition and implementation "
+                "say where the name at path, line, column is defined; references lists every "
+                "place it is used; hover gives its type and documentation; incoming_calls "
+                "and outgoing_calls say who calls the function there and what it calls; "
+                "symbols outlines path; workspace_symbols finds a name (query) across the "
+                "project; diagnostics lists the errors and warnings path has now. line and "
+                "column count from 1, as an editor shows them. It only reads: make a rename "
+                "or a fix with the file tools. After every edit the file tools already "
+                "report the server's errors for the files they changed."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": ["definition", "references", "hover", "symbols",
+                                        "workspace_symbols", "implementation", "type_definition",
+                                        "incoming_calls", "outgoing_calls", "diagnostics"],
+                               "description": "What to ask."},
+                    "path": {"type": "string", "description": "The file, from the project's folder."},
+                    "line": {"type": "integer", "description": "The line, from 1."},
+                    "column": {"type": "integer", "description": "The column, from 1, on the name."},
+                    "query": {"type": "string", "description": "workspace_symbols: the name to find."},
                 },
                 "required": ["action"]
             }

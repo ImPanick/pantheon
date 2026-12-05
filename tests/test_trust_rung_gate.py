@@ -556,16 +556,19 @@ def test_the_rule_store_is_handed_the_runs_owner_and_session(monkeypatch):
 
     seen = {}
 
-    def factory(*, owner, session_id):
+    def factory(*, owner, session_id, workspace=None):
         seen["owner"] = owner
         seen["session_id"] = session_id
+        seen["workspace"] = workspace
         return lambda tool_name, content: True
 
     _install_rule_store(monkeypatch, factory)
 
-    lookup = agent_loop._resolve_allow_rule_lookup("alice", "session-9")
+    lookup = agent_loop._resolve_allow_rule_lookup("alice", "session-9", "/home/alice/app")
 
-    assert seen == {"owner": "alice", "session_id": "session-9"}
+    # `B2328`: the run's project goes with it, so a rule kept to one project
+    # answers there and nowhere else.
+    assert seen == {"owner": "alice", "session_id": "session-9", "workspace": "/home/alice/app"}
     assert lookup("bash", "printf hello") is True
 
 
@@ -593,7 +596,7 @@ def test_the_rule_store_is_only_consulted_on_the_rung_that_uses_it(monkeypatch):
 
     built = []
 
-    def factory(*, owner, session_id):
+    def factory(*, owner, session_id, workspace=None):
         built.append(session_id)
         return lambda tool_name, content: False
 
