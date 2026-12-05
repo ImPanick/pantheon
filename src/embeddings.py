@@ -280,6 +280,8 @@ def _load_persisted_endpoint() -> dict:
 
 
 _http_embed_down = False  # process-level latch: skip re-probing a dead endpoint
+#: Counts endpoint changes, so a caller holding a client knows to ask again.
+endpoint_generation = 0
 
 
 def reset_http_embed_state():
@@ -288,8 +290,9 @@ def reset_http_embed_state():
     setting changes (e.g. the user starts Ollama and saves the endpoint) —
     otherwise a latch tripped at startup would keep us on FastEmbed for the
     whole process even after the endpoint comes back."""
-    global _http_embed_down
+    global _http_embed_down, endpoint_generation
     _http_embed_down = False
+    endpoint_generation += 1
 
 
 def get_embedding_client():
