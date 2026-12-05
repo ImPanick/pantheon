@@ -861,6 +861,37 @@ export function modelRouteLabel(
   return shortModel(requested) + ' -> ' + shortModel(actual);
 }
 
+/** The badge's words: "Local" or "Cloud · OpenRouter". */
+export function localityText(locality, where = '') {
+  if (locality === 'local') return 'Local';
+  if (locality === 'cloud') return where ? `Cloud · ${where}` : 'Cloud';
+  return '';
+}
+
+/**
+ * `B2420`. Put (or refresh) the badge beside a labeled chat's reply's model
+ * name: where it was answered, local or cloud, as the server said. The server
+ * saves `locality` only on a labeled chat's replies, and the live stream
+ * paints it only in one (`sessions.paintReplyBadge`).
+ */
+export function paintReplyLocality(roleEl, locality, where = '') {
+  if (!roleEl) return null;
+  const text = localityText(locality, where);
+  let badge = roleEl.querySelector(':scope > .reply-locality');
+  if (!text) { if (badge) badge.remove(); return null; }
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'reply-locality';
+    roleEl.appendChild(badge);
+  }
+  badge.classList.toggle('is-cloud', locality === 'cloud');
+  badge.textContent = text;
+  badge.title = locality === 'cloud'
+    ? 'Answered by a cloud model: this message left this server.'
+    : 'Answered by a model on this server.';
+  return badge;
+}
+
 export function replyModelPair(modelName, metadata) {
   const meta = metadata || {};
   const actualFromMeta = modelValue(meta.model || meta.actual_model);
@@ -4865,6 +4896,9 @@ export function addMessage(role, content, modelName, metadata) {
       _roleText = metadata.character_name;
     }
     r.textContent = _roleText;
+    if (role !== 'user' && metadata && metadata.locality) {
+      paintReplyLocality(r, metadata.locality, replyModels.actualEndpointLabel || '');   // `B2420`
+    }
     if (role !== 'user') {
       const endpointChanged = Boolean(
         replyModels.requestedEndpointId
@@ -5146,6 +5180,8 @@ const chatRenderer = {
   sameModelName,
   modelRouteLabel,
   replyModelPair,
+  localityText,         // `B2420`
+  paintReplyLocality,   // `B2420`
   modelColor,
   applyModelColor,
   getModelCost,

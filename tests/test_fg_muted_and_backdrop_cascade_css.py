@@ -444,11 +444,15 @@ def test_the_three_populations_hold_at_their_counts():
     # 895 -> 898, 887 -> 890 bare: a chat's tags (`B2405`), three `color:`
     # rungs mixed toward `--fg` — `.session-tag-chip`, `.session-tag-filter-btn`
     # and `.session-tag-action`. All text, secondary on purpose.
-    assert len(uses) == 898, f"expected 898 uses of --fg-muted, found {len(uses)}"
+    # 898 -> 902, 890 -> 894 bare: sensitivity labels (`B2415`), four `color:`
+    # rungs mixed toward `--fg` — the label sheet's note, the picker's policy
+    # line, a disabled label action and the admin panel's key state. All text,
+    # secondary on purpose.
+    assert len(uses) == 902, f"expected 902 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 890, (
-        f"expected 890 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 894, (
+        f"expected 894 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -513,7 +517,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 867 -> 875: the Workbench automations wave's eight quiet lines (above).
     # 875 -> 877: the phone window's runtime/profile lines and USB cable (above).
     # 877 -> 880: a chat's tags, the three `color:` rungs (above).
-    assert tally == {"color": 880, "border-color": 4, "background": 3, "--ctx-stroke": 3}, tally
+    # 880 -> 884: sensitivity labels, the four `color:` rungs (above).
+    assert tally == {"color": 884, "border-color": 4, "background": 3, "--ctx-stroke": 3}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():

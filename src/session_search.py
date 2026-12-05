@@ -86,7 +86,8 @@ def _meaning_results(db, query: str, limit: int, owner: str | None, include_arch
     order = [h["message_id"] for h in hits]
     q = (db.query(DBChatMessage, DBSession.name)
          .join(DBSession, DBChatMessage.session_id == DBSession.id)
-         .filter(DBChatMessage.id.in_(order), DBChatMessage.role.in_(SEARCH_ROLES)))
+         .filter(DBChatMessage.id.in_(order), DBChatMessage.role.in_(SEARCH_ROLES),
+                 DBSession.label_set.is_(None)))   # `B2411`
     if not include_archived:
         q = q.filter(DBSession.archived == False)  # noqa: E712
     q = q.filter(~DBSession.name.like("SFT trace batch%"))
@@ -332,6 +333,8 @@ def _search_like(
         .filter(
             DBChatMessage.content.ilike(f"%{safe_q}%", escape="\\"),
             DBChatMessage.role.in_(SEARCH_ROLES),
+            # `B2411`: a labeled chat is never searched across chats.
+            DBSession.label_set.is_(None),
         )
     )
     if not include_archived:
@@ -402,6 +405,7 @@ def _search_fts(
           {owner_clause}
           AND s.name NOT LIKE 'SFT trace batch%'
           AND m.role IN ('user', 'assistant')
+          AND s.label_set IS NULL
         ORDER BY bm25(chat_messages_fts), m.timestamp DESC
         LIMIT :limit
         """
@@ -534,7 +538,7 @@ def search_session_titles(
         from sqlalchemy import func
 
         recency = func.coalesce(DBSession.last_message_at, DBSession.updated_at, DBSession.created_at)
-        q = db.query(DBSession.id, DBSession.name, recency.label("active"))
+        q = db.query(DBSession.id, DBSession.name, recency.label("active"), DBSession.label_set)
         for word in words:
             q = q.filter(DBSession.name.ilike(f"%{_escape_like(word)}%", escape="\\"))
         q = q.filter(DBSession.archived == False)  # noqa: E712
@@ -545,9 +549,14 @@ def search_session_titles(
         if restrict_owner:
             q = _owner_filter(q, owner, include_legacy_owner)
         rows = q.order_by(recency.desc(), DBSession.id).limit(limit).all()
+        # `B2415`: a labeled chat is found by its own title (titles are not
+        # sealed), and its labels come with it so the result shows them.
+        from src.chat_labels import describe_many
+        labels = describe_many(db, (ls for _sid, _n, _a, ls in rows))
         return [{"session_id": sid, "session_name": name or "Untitled",
-                 "last_active": active.isoformat() if hasattr(active, "isoformat") else (active or None)}
-                for sid, name, active in rows]
+                 "last_active": active.isoformat() if hasattr(active, "isoformat") else (active or None),
+                 "labels": labels.get(ls) if ls else None}
+                for sid, name, active, ls in rows]
     finally:
         if owns_db:
             db.close()

@@ -176,9 +176,11 @@ def _is_install_record(resolved: str) -> bool:
     if parent == data and not os.path.isdir(resolved):
         return True
     # `ssh/` holds the install's keys; `mcp_oauth/` holds the Gmail OAuth
-    # client secret and refresh token (`MCP_OAUTH_DIR`). Neither is the
-    # agent's to read, list or search.
-    for private in (os.path.join(data, "ssh"), os.path.join(data, "mcp_oauth")):
+    # client secret and refresh token (`MCP_OAUTH_DIR`); `labels/` and
+    # `label-backups/` hold the label compartments and their backups
+    # (`B2427`). None is the agent's to read, list or search.
+    for private in (os.path.join(data, "ssh"), os.path.join(data, "mcp_oauth"),
+                    os.path.join(data, "labels"), os.path.join(data, "label-backups")):
         try:
             if target == private or os.path.commonpath([target, private]) == private:
                 return True
@@ -1256,6 +1258,36 @@ def _failure_command(block: Any) -> Optional[str]:
     return content
 
 
+#: `B2429`. Said when a tool is refused because the work has read labeled
+#: content since the turn's tools were chosen.
+HELD_BY_LABELS_OUTSIDE = ("This work has read labeled content that stays inside Pantheon, "
+                          "so tools that reach outside it are off for the rest of it.")
+HELD_BY_LABELS_ELSEWHERE = ("This work has read labeled content, so it does not write into "
+                            "another chat, which does not hold those labels.")
+
+
+def _held_by_labels(name: Optional[str]) -> Optional[str]:
+    """`B2429`. The sentence refusing *name* under the labels the work holds
+    now, or None. The turn's tool list was chosen when it started; an Apollo
+    read later in the turn can add labels (`src/apollo/label_scope.py`), so
+    this is asked again of every call."""
+    if not name:
+        return None
+    from src.apollo import label_scope
+    from src.route_locality import current_guard
+    if label_scope.labeled() and name in label_scope.WRITES_ELSEWHERE:
+        return HELD_BY_LABELS_ELSEWHERE
+    guard = current_guard()
+    if guard is None or guard.external_tools:
+        return None
+    from src import nobody_mode
+    if name in nobody_mode.withheld_external():
+        return HELD_BY_LABELS_OUTSIDE
+    if name.startswith("mcp__") and name not in nobody_mode.internal_mcp_tools():
+        return HELD_BY_LABELS_OUTSIDE
+    return None
+
+
 async def execute_tool_block(
     block: Any,
     session_id: Optional[str] = None,
@@ -1414,6 +1446,11 @@ async def execute_tool_block(
                 session_id=session_id,
                 owner=owner,
             )
+
+    held_back = _held_by_labels(getattr(block, "tool_type", None))
+    if held_back:
+        return _refused(block, {"error": held_back, "exit_code": 1, "blocked": True,
+                                "policy": "labels"}, session_id=session_id, owner=owner)
 
     workstation_only = False
     if isinstance(security_context, ToolRunSecurityContext) and not approval_claimed:

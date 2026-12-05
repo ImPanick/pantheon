@@ -2,6 +2,7 @@
 """Chat routes — /api/chat, /api/chat_stream, /api/search."""
 
 import asyncio
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -389,7 +390,8 @@ def _persist_message_metadata(session_id: str, message_id: Any, metadata: dict) 
     if not message_id:
         return False
     payload = {key: value for key, value in metadata.items() if key != "_db_id"}
-    db = SessionLocal()
+    from core.label_stores import session_db   # `B2427`
+    db = session_db(str(session_id or ""), SessionLocal)
     try:
         db_message = db.query(DBChatMessage).filter(
             DBChatMessage.id == message_id,
@@ -954,6 +956,61 @@ def _apollo_space_pin(owner, session_id):
     except Exception as exc:  # noqa: BLE001
         logger.warning("Apollo space pin unread: %s", exc)
         return None, None
+
+
+_LABEL_GUARD_UNREAD = ("This chat's labels could not be read, so it keeps to local models "
+                       "for now. Switch to a local model to go on.")
+
+
+def _label_route_guard(owner, session_id):
+    """`B2416`. The route guard a labeled chat's turn runs under
+    (`src/chat_labels.route_guard`), or None for an unlabeled chat. Reads the
+    database: call it off the event loop. A read that fails holds the turn to
+    local models, which only ever withholds."""
+    if not session_id:
+        return None
+    try:
+        from src.chat_labels import route_guard
+        _ldb = SessionLocal()
+        try:
+            return route_guard(_ldb, session_id, owner)
+        finally:
+            _ldb.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("label route guard unread, holding the turn local: %s", type(exc).__name__)
+        return _route_locality.RouteGuard(local_only=True, sentence=_LABEL_GUARD_UNREAD,
+                                          session_id=session_id, owner=owner, label_set="unknown",
+                                          external_tools=False)
+
+
+def _turn_route_guard(owner, session_id):
+    """``(space name, route guard)``: the Apollo space pin (`B2400`) and the
+    chat's labels (`B2416`), the stricter of the two. Off the event loop."""
+    name, space_guard = _apollo_space_pin(owner, session_id)
+    label_guard = _label_route_guard(owner, session_id)
+    if label_guard is None:
+        return name, space_guard
+    return name, label_guard.stricter(space_guard)
+
+
+def _refuse_for_route(guard, url) -> None:
+    """`B2418`. Before a labeled chat's turn starts: the chat's own model,
+    asked of the turn's guard. A cloud provider not yet named to the owner
+    answers 409 with the notice the composer shows (`B2419`); a model the
+    labels keep out answers 409 with the sentence that says why. Off the
+    event loop (it reads the configured endpoints and the chat's notices)."""
+    if guard is None:
+        return
+    if getattr(guard, "locked", ""):
+        # `B2425`. A label of this chat is locked: its key is not here.
+        raise HTTPException(423, guard.locked)
+    if guard.reach == "allow":
+        return
+    sentence, notice = _route_locality.screen(guard, url)
+    if notice is not None:
+        raise HTTPException(409, {"sentence": sentence, "notice": notice, "reason": "cloud_notice"})
+    if sentence:
+        raise HTTPException(409, sentence)
 
 
 def _ensure_current_request_is_latest_user(
@@ -1689,9 +1746,11 @@ def setup_chat_routes(
         # chat, as `/api/chat_stream` does, and the request's `incognito` can
         # only make it stricter. The Apollo space pin holds this door too.
         turn_policy = _nobody.policy_of(bool(chat_request.incognito)).stricter(
-            _nobody.session_policy(sess))
+            await asyncio.to_thread(_nobody.session_policy, sess))
         incognito = not turn_policy.keeps_history
-        _pinned_space, _route_guard = await asyncio.to_thread(_apollo_space_pin, owner, session)
+        _pinned_space, _route_guard = await asyncio.to_thread(_turn_route_guard, owner, session)
+        # `B2418`: a labeled chat's own model, held to its labels before anything is sent.
+        await asyncio.to_thread(_refuse_for_route, _route_guard, sess.endpoint_url)
         if _pinned_space:
             from src.apollo import spaces as _spaces
 
@@ -1879,6 +1938,12 @@ def setup_chat_routes(
                 ),
             )
             _nonstream_metadata.setdefault("context_trimmed", False)
+            # `B2420`: a labeled chat's reply says where it was answered; an
+            # unlabeled one carries no badge, as on the stream door.
+            _badge = (actual_route.get("locality")
+                      if getattr(_route_guard, "label_set", "") else None)
+            if _badge:
+                _nonstream_metadata["locality"] = _badge
             _clean_reply, _clean_md = clean_thinking_for_save(
                 reply,
                 _nonstream_metadata,
@@ -1913,6 +1978,7 @@ def setup_chat_routes(
                 "requested_endpoint_label": requested_route.get("endpoint_label"),
                 "endpoint_id": actual_route.get("endpoint_id"),
                 "endpoint_label": actual_route.get("endpoint_label"),
+                **({"locality": _badge} if _badge else {}),   # `B2420`
             }
 
         with _nobody.turn_scope(turn_policy), _route_locality.guard_scope(_route_guard):
@@ -2160,7 +2226,8 @@ def setup_chat_routes(
             # stored about the chat, made stricter (never looser) by the
             # client's `incognito`. Every gate below reads `turn_policy`; the
             # old name keeps its meaning, "this turn keeps no history".
-            turn_policy = _nobody.policy_of(incognito).stricter(_nobody.session_policy(sess))
+            turn_policy = _nobody.policy_of(incognito).stricter(
+                await asyncio.to_thread(_nobody.session_policy, sess))
             incognito = not turn_policy.keeps_history
             if tool_approval_id:
                 _reject_delegated_tool_approval(request)
@@ -2385,8 +2452,14 @@ def setup_chat_routes(
         # chat's model, a fallback, a side job, a picture and an embedding are
         # all held to local models — read before the context is built, which
         # embeds the message to recall memory.
+        # `B2416`: and a labeled chat's labels, the stricter of the two.
         _pinned_space, _route_guard = await asyncio.to_thread(
-            _apollo_space_pin, owner, session)
+            _turn_route_guard, owner, session)
+        # `B2418`. Before the message is kept: a labeled chat's model, asked of
+        # its labels, so a notice or a refusal leaves the message in the
+        # composer and nothing in the chat.
+        if not tool_approval_continuation:
+            await asyncio.to_thread(_refuse_for_route, _route_guard, sess.endpoint_url)
 
         # Build shared context (stream path uses enhanced_message for context preface).
         # `B2097`: inside a Nobody turn's scope, so an attachment read here
@@ -2653,6 +2726,7 @@ def setup_chat_routes(
                 "manage_skills",      # skill presets tied to user
                 "use_skill",          # the same, read (`B1737`)
             }, WITHHELD_BY_POLICY)
+        _labeled_apollo_chat = False
         if not turn_policy.cross_chat_tools:
             _withholds.deny({
                 "search_chats",       # past chat history
@@ -2665,6 +2739,27 @@ def setup_chat_routes(
                 "send_to_session",
                 "chat_with_model",
             }, WITHHELD_BY_POLICY)
+            # `B2429`. The person's own Apollo chat once it carries labels: it
+            # keeps Apollo's reach (its tool, its fleet, the chat readers),
+            # held to those labels by the run's scope; it still writes into
+            # no other chat. Never in Nobody, a summoned agent's turn or for a
+            # minted token.
+            if (turn_policy.seals_history and not incognito and not summoned_agent
+                    and ctx.user and not _delegated_credential):
+                def _labeled_apollo_off_the_loop():
+                    from src.apollo.frame import apollo_session_for
+                    _ldb = SessionLocal()
+                    try:
+                        return apollo_session_for(_ldb, ctx.user, session) is not None
+                    finally:
+                        _ldb.close()
+                try:
+                    _labeled_apollo_chat = await asyncio.to_thread(_labeled_apollo_off_the_loop)
+                except Exception as _apollo_err:   # unread: the chat keeps to its labels' list
+                    logger.warning("Apollo chat unread for a labeled turn: %s", _apollo_err)
+                if _labeled_apollo_chat:
+                    from src.apollo.label_scope import APOLLO_REACH
+                    _withholds.allow(APOLLO_REACH)
         if incognito:
             # `B2097`. And every tool that writes into what Pantheon keeps for
             # them — documents, notes, calendar, tasks, todos, research, RAG,
@@ -2674,6 +2769,11 @@ def setup_chat_routes(
             # from the effects register (`src/nobody_mode.withheld_writes`);
             # `generate_image` still runs, and keeps nothing.
             _withholds.deny(_nobody.withheld_writes(), WITHHELD_BY_POLICY)
+        if _route_guard is not None and not _route_guard.external_tools:
+            # `B2427`. A chat whose labels keep it inside Pantheon: no web, no
+            # email, no tool that acts outside (the agent loop withholds the
+            # MCP servers the person added).
+            _withholds.deny(_nobody.withheld_external(), WITHHELD_BY_POLICY)
 
         # Active email reader open → strip the tools that let the agent drift
         # away from the visible email or skip review. The only allowed compose
@@ -2831,6 +2931,9 @@ def setup_chat_routes(
         # to skip this). The pin was read before the context was built, and
         # is the turn's route guard there; here the chat's model, as it
         # stands now that any summoned agent is settled, is held to it.
+        # `B2418`: so is a labeled chat's, to its labels: a cloud provider not
+        # yet named to the owner answers with the notice, and nothing is sent.
+        await asyncio.to_thread(_refuse_for_route, _route_guard, sess.endpoint_url)
         if _pinned_space:
             from src.apollo import spaces as _spaces
 
@@ -2844,7 +2947,7 @@ def setup_chat_routes(
         # loops), read off the loop. Nobody keeps nothing and reads nothing
         # personal, and a summoned agent's brief is the turn's own frame.
         _apollo_frame = []
-        if turn_policy.cross_chat_tools and not _summoned and _user:
+        if (turn_policy.cross_chat_tools or _labeled_apollo_chat) and not _summoned and _user:
             from src.apollo import frame as _apollo
 
             def _apollo_off_the_loop():
@@ -3184,6 +3287,7 @@ def setup_chat_routes(
                 "model": sess.model,
                 "endpoint_id": _selected_route.get("endpoint_id"),
                 "endpoint_label": _selected_route.get("endpoint_label"),
+                "locality": _selected_route.get("locality"),   # `B2420`
             }
             if _model_suffix:
                 _model_info["suffix"] = _model_suffix
@@ -3444,6 +3548,7 @@ def setup_chat_routes(
                                     data["requested_endpoint_label"] = _requested_route.get("endpoint_label")
                                     data["endpoint_id"] = _actual_route.get("endpoint_id")
                                     data["endpoint_label"] = _actual_route.get("endpoint_label")
+                                    data["locality"] = _actual_route.get("locality")   # `B2420`
                                     yield f'data: {json.dumps(data)}\n\n'
                                 elif data.get("type") == "usage":
                                     if _commit_chat_compaction(_actual_candidate_index):
@@ -3465,6 +3570,7 @@ def setup_chat_routes(
                                     last_metrics["requested_endpoint_label"] = _requested_route.get("endpoint_label")
                                     last_metrics["endpoint_id"] = _actual_route.get("endpoint_id")
                                     last_metrics["endpoint_label"] = _actual_route.get("endpoint_label")
+                                    last_metrics["locality"] = _actual_route.get("locality")   # `B2420`
                                     if isinstance(
                                         _actual_route.get("endpoint_cost_tracked"),
                                         bool,
@@ -3566,6 +3672,7 @@ def setup_chat_routes(
                                     "requested_model": _requested_model,
                                     "endpoint_id": _actual_route.get("endpoint_id"),
                                     "endpoint_label": _actual_route.get("endpoint_label"),
+                                    "locality": _actual_route.get("locality"),   # `B2420`
                                     "requested_endpoint_id": _requested_route.get("endpoint_id"),
                                     "requested_endpoint_label": _requested_route.get("endpoint_label"),
                                 })
@@ -3621,6 +3728,7 @@ def setup_chat_routes(
                                     "requested_model": _requested_model,
                                     "endpoint_id": _actual_route.get("endpoint_id"),
                                     "endpoint_label": _actual_route.get("endpoint_label"),
+                                    "locality": _actual_route.get("locality"),   # `B2420`
                                     "requested_endpoint_id": _requested_route.get("endpoint_id"),
                                     "requested_endpoint_label": _requested_route.get("endpoint_label"),
                                 }
@@ -3672,6 +3780,7 @@ def setup_chat_routes(
                                     "requested_endpoint_label": _requested_route.get("endpoint_label"),
                                     "endpoint_id": _actual_route.get("endpoint_id"),
                                     "endpoint_label": _actual_route.get("endpoint_label"),
+                                    "locality": _actual_route.get("locality"),   # `B2420`
                                     "usage_source": "estimated",
                                 }
                                 if isinstance(
@@ -3753,6 +3862,7 @@ def setup_chat_routes(
                                 "requested_model": _requested_model,
                                 "endpoint_id": _actual_route.get("endpoint_id"),
                                 "endpoint_label": _actual_route.get("endpoint_label"),
+                                "locality": _actual_route.get("locality"),   # `B2420`
                                 "requested_endpoint_id": _requested_route.get("endpoint_id"),
                                 "requested_endpoint_label": _requested_route.get("endpoint_label"),
                             },
@@ -4240,6 +4350,16 @@ def setup_chat_routes(
                 finally:
                     _active_streams.pop(session, None)
 
+        def _apollo_run_scope():
+            """`B2429`. A turn in the person's own Apollo chat is one Apollo
+            run: a labeled chat it reads widens the run and raises this chat
+            (`src/apollo/label_scope.py`). Every other turn holds no scope."""
+            if not _apollo_frame or not _user:
+                return nullcontext()
+            from src.apollo import label_scope as _label_scope
+            return _label_scope.scope(_user, session,
+                                      label_set=getattr(sess, "label_set", None) or None)
+
         async def _safe_stream() -> AsyncGenerator[str, None]:
             """Wrapper that guarantees _active_streams cleanup even if stream_with_save
             raises before reaching a mode-specific finally block."""
@@ -4250,7 +4370,8 @@ def setup_chat_routes(
                 with _reasoning_effort.turn_scope(_turn_reasoning_level), \
                         _message_reactions.turn_scope(_reactions_on), \
                         _nobody.turn_scope(turn_policy), \
-                        _route_locality.guard_scope(_route_guard):   # `B2097` / `B2400`
+                        _route_locality.guard_scope(_route_guard), \
+                        _apollo_run_scope():   # `B2097` / `B2400` / `B2429`
                     async for chunk in stream_with_save():
                         if _reaction_filter is None:
                             yield chunk
@@ -4612,7 +4733,8 @@ def setup_chat_routes(
                                         msg['content'] = full_response
                                     break
                             # Update in DB too
-                            db = SessionLocal()
+                            from core.label_stores import session_db   # `B2427`
+                            db = session_db(session_id, SessionLocal)
                             try:
                                 db_msg = (
                                     db.query(DBChatMessage)

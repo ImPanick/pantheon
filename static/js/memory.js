@@ -339,6 +339,8 @@ async function syncToggles({ fresh = false } = {}) {
   // which memories it recalls.
   await syncPrefToggle('auto-tags-toggle', 'auto_tags', 'The model tags chats as they go',
                        'The model leaves chat tags alone', false, prefs);
+  await syncPrefToggle('auto-label-raise-toggle', 'auto_label_raise', 'The model may add sensitivity labels',
+                       'Only you add sensitivity labels', false, prefs);   // `B2422`
   await syncPrefSelect('tag-recall-mode-select', 'tag_recall_mode', 'boost',
                        (v) => (v === 'strict' ? 'Only memories from chats sharing a tag'
                          : 'Memories from chats sharing a tag come first'), prefs);

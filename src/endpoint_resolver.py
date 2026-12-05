@@ -723,6 +723,8 @@ def _resolve_endpoint_by_id_with_descriptor(
                     chat_url,
                     getattr(ep, "endpoint_kind", None),
                 ),
+                # `B2420`: where the words go, for the provider badge.
+                "locality": _locality(chat_url),
             },
         )
     except Exception as e:
@@ -730,6 +732,12 @@ def _resolve_endpoint_by_id_with_descriptor(
         return None
     finally:
         db.close()
+
+
+def _locality(url) -> str:
+    """`B2420`. ``"local"`` or ``"cloud"`` for a route (`src/route_locality`)."""
+    from src.route_locality import locality
+    return locality(url)
 
 
 def resolve_endpoint_by_id(
@@ -768,6 +776,7 @@ def resolve_route_descriptor(
             "endpoint_id": None,
             "endpoint_label": "Selected route",
             "endpoint_cost_tracked": endpoint_cost_tracked(endpoint_url),
+            "locality": _locality(endpoint_url),
         }
     db = SessionLocal()
     try:
@@ -797,6 +806,7 @@ def resolve_route_descriptor(
         "endpoint_id": None,
         "endpoint_label": "Selected route",
         "endpoint_cost_tracked": endpoint_cost_tracked(endpoint_url),
+        "locality": _locality(endpoint_url),
     }
 
 
