@@ -52940,7 +52940,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 
 /* `B2242`. The Cache page: the reasoning cache's entries, one row each, on
    the Reasoning cache panel (`_rcRenderEntries` in settings.js). Secondary
-   text is the foreground at a lower opacity; the global ring paints focus. */
+   text mixes the foreground toward the panel; the global ring paints focus. */
 .rc-entries {
   list-style: none;
   margin: 6px 0 0;
@@ -52967,8 +52967,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 }
 .rc-entry-meta {
   grid-column: 1 / -1;
-  color: var(--fg);
-  opacity: 0.72;
+  color: color-mix(in oklab, var(--fg) 72%, var(--bg));
   font-size: 11px;
 }
 .rc-entry-status {
@@ -52986,7 +52985,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   border-color: color-mix(in oklab, var(--green) 50%, var(--border));
 }
 .rc-entry-status[data-status="retired"] {
-  opacity: 0.6;
+  color: color-mix(in oklab, var(--fg) 60%, var(--bg));
   text-decoration: line-through;
 }
 .rc-entry-forget {
