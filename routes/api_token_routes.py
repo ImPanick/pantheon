@@ -36,6 +36,11 @@ ALLOWED_SCOPES = {
     # credential with exactly one power, and giving it `chat` would be handing
     # a monitoring system the ability to talk to the model.
     "metrics:read",
+    # `code-ide` P20 (`B2434`). The Code page's MCP server (`/api/mcp/code`):
+    # read is the person's projects, files, review list, problems and tests;
+    # write adds edits (each waiting for review), commands and settling a review.
+    "code:read",
+    "code:write",
 }
 TOKEN_PROFILES = {
     "chat": ["chat"],
@@ -43,6 +48,9 @@ TOKEN_PROFILES = {
     "codex_todos": ["todos:read", "todos:write"],
     "codex_documents": ["documents:read", "documents:write"],
     "codex_email_drafts": ["email:read", "email:draft", "documents:read", "documents:write"],
+    # `code-ide` P20: an MCP client driving the Code page (LM Studio, Claude
+    # Desktop, Cursor…), `docs/mcp-code.md`.
+    "code_ide": ["code:read", "code:write"],
 }
 
 
@@ -79,6 +87,7 @@ def _normalize_scopes(scopes: str | list[str] | None = None, profile: str | None
     ensure_before("memory:write", "memory:read")
     ensure_before("email:draft", "email:read")
     ensure_before("cookbook:launch", "cookbook:read")
+    ensure_before("code:write", "code:read")
 
     return normalized or [DEFAULT_SCOPES]
 

@@ -83,6 +83,7 @@ const SVG = {
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2L18 18M6 18l1.8-1.8M16.2 7.8L18 6"/>',
   project: '<path d="M3.5 7.5a2 2 0 012-2h4l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/><path d="M8 13h8"/>',
   menu: '<path d="M4.5 7h15M4.5 12h15M4.5 17h15"/>',
+  back: '<path d="M14.5 6l-6 6 6 6"/>',
   preview: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/>',
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
   terminal: '<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M7.5 10l3 2.5-3 2.5M12.5 15.5h4"/>',
@@ -314,7 +315,13 @@ function _build() {
   const filesBar = _el('div', 'cde-files-bar');
   // The header hides when the window docks, so the project and the
   // settings are reachable from the files bar and the status bar too.
+  // `code-ide` P19 (`B2433`): with a project open there was no way back to
+  // the list of projects. The arrow closes it and shows them.
+  const backBtn = _ibtn('back', 'All projects', () => _closeProject(), 'cde-project-back');
+  backBtn.hidden = true;
+  filesBar.appendChild(backBtn);
   const projectName = _btn('No project', () => _switchProject(), 'cde-project-name');
+  projectName.title = 'Switch project';
   filesBar.appendChild(projectName);
   filesBar.appendChild(_ibtn('newFile', 'New file', () => _newEntry('new_file')));
   filesBar.appendChild(_ibtn('newFolder', 'New folder', () => _newEntry('new_folder')));
@@ -406,7 +413,7 @@ function _build() {
   content.addEventListener('keydown', _keys, true);
   return {
     modal, content, header, status, said, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
-    files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
+    files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName, backBtn,
     termBtn, agentBtn, modeBtn, allBtn, pageBtns: [pageBtn, barPage],
   };
 }
@@ -593,7 +600,7 @@ function _emptyHost(g) {
   }
   start.appendChild(_btn('Every command', () => _palette('>')));
   box.appendChild(start);
-  const recent = (_settings.recent_projects || []).filter((p) => p !== _project).slice(0, 8);
+  const recent = (_settings.recent_projects || []).filter((p) => p !== _project && !_isHolder(p)).slice(0, 8);
   if (recent.length) box.appendChild(_projectList('Recent projects', recent));
   // `code-ide` P18: with no project and nothing recent, the middle of the page
   // was one line and a button; it lists the folders the workstation already
@@ -622,6 +629,48 @@ function _emptyHost(g) {
   const keymap = { default: 'Standard', vscode: 'VS Code', vim: 'Vim', emacs: 'Emacs' }[_settings.keymap] || 'Standard';
   box.appendChild(_btn(`Editor settings (keys: ${keymap})`, () => _openSettings(), 'cde-welcome-set'));
   g.other.appendChild(box);
+}
+
+/* `code-ide` P19 (`B2433`). The owner, 2026-12-05: "Pantheon's system routing
+   was displayed instead of just the project". Handed the folder that holds
+   the person's projects (their projects folder, or the home), the window
+   opened it and showed every project and Pantheon's own folders in it. The
+   home and the projects folders hold projects and are never one: given one,
+   the window opens the project the file named is in, or nothing. */
+
+let _holders = null;   // the home and the projects folders, from the server
+
+async function _holdersNow() {
+  if (_holders) return _holders;
+  try {
+    const got = await _api('/api/code/projects');
+    _holders = [got.home, ...(got.roots || [])].filter(Boolean).map((p) => p.replace(/\/+$/, ''));
+  } catch (_) {
+    return [];
+  }
+  return _holders;
+}
+
+function _isHolder(path) {
+  return !!_holders && _holders.includes(String(path || '').replace(/\/+$/, ''));
+}
+
+/** The project to open for `project`, given a file `path` in it (absolute, or
+ *  from `project`): `project` itself, or for a holder the folder in it that
+ *  the file is in, or '' when there is none. */
+async function _realProject(project, path = '') {
+  if (!project) return '';
+  await _holdersNow();
+  if (!_isHolder(project)) return project;
+  const base = String(project).replace(/\/+$/, '');
+  let file = String(path || '');
+  if (file && !file.startsWith('/')) file = `${base}/${file.replace(/^\.\//, '')}`;
+  if (file.startsWith(`${base}/`)) {
+    const first = file.slice(base.length + 1).split('/')[0];
+    if (first && !first.startsWith('.')) return `${base}/${first}`;
+  }
+  _status('That folder holds your projects. Pick one of them to open.', 'warn');
+  return '';
 }
 
 /** A welcome page list of projects to open, under its heading. */
@@ -2629,6 +2678,7 @@ function _commands() {
     ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
     ['Open project…', '', () => _pickProject()],
     ['Switch project…', 'Ctrl+Alt+O', () => _switchProject()],
+    ['Close project (back to all projects)', '', () => _closeProject()],
     ['Reveal in tree', 'Ctrl+Alt+R', () => revealInTree()],
     ['Show or hide ignored files and dotfiles', '', () => _setShowAll(!_showAll)],
     ['Code as its own page / beside the chat', '', () => _togglePage()],
@@ -3324,17 +3374,37 @@ async function _pickProject() {
   await p;
 }
 
+/** Whether the open project may be left: true with nothing unsaved, or once
+ *  the person saved or dropped their changes. */
+async function _mayLeave() {
+  if (!_anyDirty()) return true;
+  const got = await _dialog({
+    title: 'Save your changes first?',
+    text: 'Files in this project have changes that are not saved.',
+    buttons: [{ id: 'save', label: 'Save all', primary: true }, { id: 'drop', label: 'Don’t save', danger: true }, { id: 'cancel', label: 'Cancel' }],
+  });
+  if (!got || got.button === 'cancel') return false;
+  if (got.button === 'save' && !(await _saveAll())) return false;
+  return true;
+}
+
+/** `code-ide` P19 (`B2433`): close the project and show the welcome page's
+ *  list of projects, the person's recent ones and those in their workstation. */
+async function _closeProject() {
+  if (!_project || !(await _mayLeave())) return;
+  ++_gen;
+  _reset();
+  _project = '';
+  _hideSwitch();
+  _status('');
+  _renderTree();
+  for (const g of _groups) _renderTabs(g);
+  _syncTitle();
+}
+
 async function _setProject(path) {
   if (!path || path === _project) return;
-  if (_anyDirty()) {
-    const got = await _dialog({
-      title: 'Save your changes first?',
-      text: 'Files in this project have changes that are not saved.',
-      buttons: [{ id: 'save', label: 'Save all', primary: true }, { id: 'drop', label: 'Don’t save', danger: true }, { id: 'cancel', label: 'Cancel' }],
-    });
-    if (!got || got.button === 'cancel') return;
-    if (got.button === 'save' && !(await _saveAll())) return;
-  }
+  if (!(await _mayLeave())) return;
   const gen = ++_gen;
   _reset();
   _project = path;
@@ -3426,7 +3496,8 @@ function _syncTitle() {
   const doc = g && _docs.get(g.active);
   _win.file.textContent = doc ? _docLabel(doc) : '';
   _win.projectName.textContent = _project ? _base(_project) : 'No project';
-  _win.projectName.title = _project || '';
+  _win.projectName.title = _project ? `${_project}: switch project` : 'Open a project';
+  _win.backBtn.hidden = !_project;
   _win.projectBtn.lastChild.textContent = _project ? _base(_project) : 'Open project';
   codePage().follow({ project: _project, path: g && g.active && !g.active.startsWith('preview:') ? g.active : '' });
   const dirty = [..._docs.values()].filter(_dirty).length;
@@ -3540,7 +3611,8 @@ export async function openCode(opts = {}) {
   if (_win && Modals.isRegistered(MODAL_ID)) {
     if (Modals.isMinimized(MODAL_ID)) Modals.restore(MODAL_ID);
     else Modals.showWindow(MODAL_ID);
-    if (opts.project && opts.project !== _project) await _setProject(opts.project);
+    const want = await _realProject(opts.project, opts.path);
+    if (want && want !== _project) await _setProject(want);
     return true;
   }
   if (_win) _teardown();
@@ -3691,6 +3763,11 @@ export async function openCode(opts = {}) {
     onChange: (got) => { for (const g of _groups) _renderTabs(g); _pendingSoon(); if (_follow) _follow.presence(got); },
   });
   _win.content.insertBefore(_presence.node, _win.main);
+  // `code-ide` P19 (`B2433`): the offer to follow an agent to its project.
+  _win.switchBar = _el('div', 'cde-switch');
+  _win.switchBar.hidden = true;
+  _win.switchBar.setAttribute('role', 'status');
+  _win.content.insertBefore(_win.switchBar, _win.main);
   document.body.appendChild(_win.modal);
   Modals.register(MODAL_ID, { restoreFn: () => _syncBar(), closeFn: _teardown });
   Modals.injectMinimizeButton(_win.modal, MODAL_ID);
@@ -3706,7 +3783,11 @@ export async function openCode(opts = {}) {
   _renderTree();
   await _loadSettings();
   _syncBar();
-  const start = opts.project || (_settings.recent_projects || [])[0];
+  // `code-ide` P19 (`B2433`): a folder that holds projects (the home, the
+  // projects folder) is never opened as one, from a caller or from recents.
+  await _holdersNow();
+  const start = opts.project ? await _realProject(opts.project, opts.path)
+    : (_settings.recent_projects || []).find((p) => !_isHolder(p));
   if (start) await _setProject(start);
   else _pickProject();
   // Terminals from before a reload, or another tab, carry on where they were.
@@ -3714,7 +3795,71 @@ export async function openCode(opts = {}) {
   let chatOn = !_phone();
   try { const v = localStorage.getItem(CHAT_LS); if (v !== null) chatOn = v === '1'; } catch (_) { /* private mode */ }
   if (_chat && chatOn) _chat.show();
+  _focusLoop(_win);
   return true;
+}
+
+/* ───────────── following an agent to its project (`code-ide` P19, `B2433`) ───────────── */
+
+// The owner, 2026-12-05: "when an agent is in-work it should auto populate in
+// the IDE", and with another project in view, "Would you like to switch to the
+// new Project {project name}". The server keeps the project each agent of the
+// person's last worked in (`src/code_focus.py`); this asks for it.
+
+let _focusSeq = 0;                    // the newest record already acted on
+const _focusDeclined = new Set();     // projects the person said "Not now" to
+const FOCUS_POLL_MS = 4000;
+
+async function _focusLoop(win) {
+  while (_win === win) {
+    if (!document.hidden) {
+      let got = null;
+      try { got = (await _api(`/api/code/focus?since=${_focusSeq}`)).focus; } catch (_) { got = null; }
+      if (_win !== win) return;
+      if (got && got.seq > _focusSeq) {
+        _focusSeq = got.seq;
+        await _followTo(got);
+      }
+    }
+    await new Promise((r) => setTimeout(r, FOCUS_POLL_MS));
+  }
+}
+
+async function _followTo(got) {
+  if (!_win || !got.project) return;
+  if (got.project === _project) { _hideSwitch(); return; }
+  if (!_project) {
+    // Nothing open: the agent's project opens, with the file it touched.
+    _closeLayer();
+    await _setProject(got.project);
+    if (_project !== got.project) return;
+    _status(`Opened ${got.name}: ${got.agent_name} is working in it.`, 'ok');
+    if (got.path) _open(got.path).catch(() => {});
+    return;
+  }
+  if (_focusDeclined.has(got.project)) return;
+  _offerSwitch(got);
+}
+
+function _offerSwitch(got) {
+  const bar = _win.switchBar;
+  bar.textContent = '';
+  const icon = _el('span', 'cde-switch-i');
+  icon.appendChild(_svg('project', 16));
+  bar.appendChild(icon);
+  bar.appendChild(_el('span', 'cde-switch-t',
+    `${got.agent_name} started working in ${got.name}. Would you like to switch to the new project ${got.name}?`));
+  bar.appendChild(_btn('Switch', async () => {
+    _hideSwitch();
+    await _setProject(got.project);
+    if (_project === got.project && got.path) _open(got.path).catch(() => {});
+  }, 'cde-btn-primary'));
+  bar.appendChild(_btn('Not now', () => { _focusDeclined.add(got.project); _hideSwitch(); }));
+  bar.hidden = false;
+}
+
+function _hideSwitch() {
+  if (_win && _win.switchBar) _win.switchBar.hidden = true;
 }
 
 function _syncTermBtn() {
@@ -3870,6 +4015,7 @@ function _relPath(path) {
 }
 
 async function _viewFor(path, project) {
+  if (project) project = await _realProject(project, path);
   if (!_win) await openCode(project ? { project } : {});
   else if (project && project !== _project) await _setProject(project);
   if (!_project) return null;
