@@ -107,6 +107,7 @@ _STUBS = {
         "  const el = document.createElement('section'); el.className = 'tc-stub'; el.textContent = `chat with ${id}`;\n"
         "  return { el, taskId: String(id), destroy() { log.destroyed.push(id); el.remove(); } };\n"
         "}\n"
+        "export function popOutTaskChat() {}\n"
     ),
 }
 

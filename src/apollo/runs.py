@@ -101,11 +101,75 @@ def apollos_model(db, owner: str, task) -> Tuple[Optional[str], Optional[str]]:
     return (url, model) if url and model else (None, None)
 
 
-def _run_on(first, task, url: Optional[str], model: Optional[str]) -> None:
-    """Put the goal's model on its lead's run. A lead Apollo wrote for the goal
-    follows Apollo's model; a saved agent's run keeps a model it already names."""
+PICK_ANOTHER = "Pick another model for this goal."
+
+
+def pick_model(db, owner: str, task, endpoint_url: Any, model: Any) -> None:
+    """Keep the model the person picked on the goal (its root), checked now:
+    a model no endpoint lists is refused with the sentence that says so.
+
+    The owner's test on Cybertooth (2026-12-04): he started a goal again with
+    Gemma 4 E4B picked, and the goal kept running on what Apollo's chat was
+    on, then on the Background Tasks model. The pick never reached the goal.
+    """
+    model = str(model or "").strip()
+    url = str(endpoint_url or "").strip()
+    if not model:
+        return
+    if not url:
+        url = _listed_at(db, owner, model) or ""
+        if not url:
+            short = model.rstrip("/").split("/")[-1]
+            raise ApolloRefused(f"{short} isn't listed by any endpoint now. {PICK_ANOTHER}", 409)
+    from src.endpoint_resolver import usable_model_problem
+    problem = usable_model_problem(url, model, owner=owner, then=PICK_ANOTHER, db=db)
+    if problem:
+        raise ApolloRefused(problem, 409)
+    from src.apollo.fleet import root_of
+    root = root_of(db, task)
+    root.model, root.endpoint_url = model, url
+    db.flush()
+
+
+def _listed_at(db, owner: str, model: str) -> Optional[str]:
+    """The chat URL of the first enabled endpoint the owner may use that lists
+    `model`, or `None` (the scheduler's `_endpoint_listing`)."""
+    from core.database import ModelEndpoint
+    from src.auth_helpers import owner_filter
+    from src.endpoint_resolver import build_chat_url, normalize_base
+    from routes.model_routes import offered_models
+    q = owner_filter(db.query(ModelEndpoint).filter(ModelEndpoint.is_enabled == True),  # noqa: E712
+                     ModelEndpoint, owner)
+    for ep in q.all():
+        if model in offered_models(ep):
+            return build_chat_url(normalize_base(ep.base_url or ""))
+    return None
+
+
+def goal_model(db, owner: str, task) -> Tuple[Optional[str], Optional[str], bool]:
+    """`(endpoint_url, model, picked)` every agent on `task`'s goal runs on:
+    the model the person picked for the goal, else Apollo's (`apollos_model`)."""
+    from src.apollo.fleet import root_of
+    root = root_of(db, task)
+    if getattr(root, "model", None):
+        return getattr(root, "endpoint_url", None), root.model, True
+    url, model = apollos_model(db, owner, task)
+    return url, model, False
+
+
+def _run_on(first, task, url: Optional[str], model: Optional[str], *, picked: bool = False) -> None:
+    """Put the goal's model on an agent's run. A model the person picked for
+    the goal is every agent's on it, a saved agent's too. With no pick, a lead
+    Apollo wrote for the goal follows Apollo's model and a saved agent's run
+    keeps a model it already names."""
     from src.apollo.goal_lead import is_goal_lead
-    if not (url and model) or first is None:
+    if first is None or not model:
+        return
+    if picked:
+        first.endpoint_url = url or None     # none: the scheduler finds where it's listed
+        first.model = model
+        return
+    if not url:
         return
     if is_goal_lead(task.lead_agent) or not (first.endpoint_url and first.model):
         first.endpoint_url = url
@@ -123,7 +187,7 @@ def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
     task = apollo_task_for_hire(db, getattr(hire, "id", None))
     if task is None or task.state == "done":
         return None
-    reason = _first_line(why, 200) or "It stopped before it said why."
+    reason = _first_line(why, 480) or "It stopped before it said why."
     T.set_state(task, "needs_you", question=f"The lead's run stopped: {reason} Run it again?",
                 next_step=None)
     try:
@@ -157,19 +221,75 @@ EMPTY_ANSWERS = ("The model returned an empty response. Please try again or swit
 _STREAM_ERROR = re.compile(r"\*\[Stream error: (.*?)\]\*", re.S)
 
 
-def model_gave_nothing(answer: Any) -> Optional[str]:
+def model_gave_nothing(answer: Any, model: Any = None) -> Optional[str]:
     """Why, when a run's "answer" holds no word of the model's: only Pantheon's
-    own notice that the model gave none. `None` for any real answer."""
+    own notice that the model gave none, or only its reasoning. `None` for any
+    real answer. With `model`, it is named and the likely cause follows
+    (`stop_cause`): a goal never reads Done, or stops, on an empty run without
+    saying why (the owner's test on Cybertooth, 2026-12-04)."""
     text = str(answer or "").strip()
     errors = _STREAM_ERROR.findall(text)
     rest = _STREAM_ERROR.sub("", text)
     for notice in EMPTY_ANSWERS:
         rest = rest.replace(notice, "")
+    who = model_words(model)
+    # The cause follows only for a caller that knows the run (`model` given,
+    # even empty); a bare check answers the plain sentence.
+    cause = (lambda err: stop_cause(err, model)) if model is not None else (lambda err: "")
     if rest.strip():
-        return None
+        if _said_something(rest):
+            return None
+        return f"{who} only reasoned, with no answer or tool call. {cause('')}".strip()
     if errors:
-        return f"Its model stopped with an error: {_first_line(errors[-1], 140).rstrip('.')}."
-    return "Its model answered nothing."
+        err = _first_line(errors[-1], 140).rstrip(".")
+        return f"{who} stopped with an error: {err}. {cause(err)}".strip()
+    return f"{who} answered nothing. {cause('')}".strip()
+
+
+def model_words(model: Any) -> str:
+    """A model as the person picked it, short (`google/gemma-4-e4b` is
+    `gemma-4-e4b`), or "Its model" when the run's model isn't known."""
+    short = str(model or "").strip().rstrip("/").split("/")[-1]
+    return short or "Its model"
+
+
+def _said_something(text: str) -> bool:
+    """Whether `text` holds an answer once the model's reasoning is taken out
+    (`<think>` blocks): a reasoning model that stopped mid-thought said none."""
+    try:
+        from src.text_helpers import strip_think
+        return bool(strip_think(text, prose=False).strip())
+    except Exception:
+        return True
+
+
+#: What a model server's error usually means, and what to do about it. Read
+#: off the error itself, so it needs no model to explain a model that failed.
+_CAUSES = (
+    (re.compile(r"fail\w* to load|could not load|not loaded|no models? (are )?loaded|unload|out of memory|"
+                r"\boom\b|insufficient (vram|memory)", re.I),
+     "The model server couldn't load it, often because other loaded models hold the memory it "
+     "needs. Unload them in your model server, then run it again."),
+    (re.compile(r"connect|refused|unreachable|timed? ?out|reset by peer|name resolution", re.I),
+     "The model server didn't answer. Check that it is running and Pantheon can reach it."),
+    (re.compile(r"context|too (long|many tokens)|maximum.*tokens|n_ctx", re.I),
+     "The prompt is longer than the context the model is loaded with. Load it with a larger "
+     "context, or pick a model with more."),
+)
+_SMALL = ("A small local model often stops like this when the prompt fills its context; a larger "
+          "model, or a larger context, usually gets through.")
+
+
+def stop_cause(error: Any, model: Any = None) -> str:
+    """The likely cause of a run that stopped, and what to try, in a sentence
+    or two (`failure_explain`'s way: no model needed). Empty when the error
+    says nothing this knows; with no error and a known model, the cause a
+    small model's empty answer usually has."""
+    text = str(error or "")
+    for pattern, words in _CAUSES:
+        if text and pattern.search(text):
+            return words
+    return _SMALL if not text and model else ""
 
 
 NOT_STARTED = "The lead's run couldn't start. Run it again?"
@@ -235,8 +355,8 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
         # An answer does not come this way: it sets the goal Working first
         # and reaches a run that reads it (`report_landed`).
         raise ApolloRefused("Its lead is still finishing its last run. Try again in a moment.", 409)
-    chat_url, chat_model = apollos_model(db, owner, task)
-    if endpoint_url is None:
+    chat_url, chat_model, picked = goal_model(db, owner, task)
+    if endpoint_url is None or picked:
         endpoint_url = chat_url       # the model the run will be on (see `_run_on`)
     if endpoint_url is None:
         try:
@@ -298,7 +418,7 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
     first = db.query(ScheduledTask).filter(ScheduledTask.id == ids[0]).first()
     if first is not None:
         first.prompt = APOLLO_TASK_PROMPT
-        _run_on(first, task, chat_url, chat_model)
+        _run_on(first, task, chat_url, chat_model, picked=picked)
         if task.label_set and task.session_id:
             # `B2429`: a labeled goal's lead writes into the goal's own
             # labeled chat, so its run is held to the goal's labels
@@ -567,7 +687,7 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
             except Exception:
                 logger.warning("Could not run %s's lead again with the answer", task.id, exc_info=True)
         return None
-    nothing = model_gave_nothing(answer)
+    nothing = model_gave_nothing(answer, getattr(scheduled_task, "model", None))
     if nothing and task.state == "working":
         # No report landed: the model gave none. The goal asks, as it does
         # for any run that stopped, and what the person last said stays kept
@@ -998,6 +1118,21 @@ def _team_still_open(db, task) -> bool:
     return False
 
 
+def phase_now(db, task, scheduler=None) -> Optional[Dict[str, Any]]:
+    """What the model on `task`'s lead's run is doing right now (`apollo.watch`):
+    reading its prompt, writing, a tool. None when no run of it is going in
+    this process. Read from the run's own state, never by asking a model."""
+    if scheduler is None:
+        return None
+    now = run_now(db, task)
+    if now["status"] != "going" or not now["run_id"]:
+        return None
+    try:
+        return (scheduler.run_live(now["run_id"]) or {}).get("phase") or None
+    except Exception:
+        return None
+
+
 def live(db, task, scheduler=None, *, whole: bool = False) -> Dict[str, Any]:
     """The board's view of a task's run right now: where it is (`run_now`),
     what it is saying and doing if it is going in this process, and the last
@@ -1027,7 +1162,8 @@ def live(db, task, scheduler=None, *, whole: bool = False) -> Dict[str, Any]:
         except (TypeError, ValueError):
             steps = []
         out["model"] = getattr(row, "model", None)
-    out.update({k: seen[k] for k in ("saying", "thinking", "streamed_tokens", "model") if seen.get(k)})
+    out.update({k: seen[k] for k in ("saying", "thinking", "streamed_tokens", "model", "phase")
+                if seen.get(k)})
     shown = list(steps or []) if whole else (steps or [])[-STEPS_SHOWN:]
     out["steps"] = [_step_words(s, whole=whole) for s in shown if isinstance(s, dict)]
     return out
@@ -1085,6 +1221,9 @@ def stopped(db, owner: str, task_id: Any) -> Dict[str, Any]:
 CLOSED_WITH = "Closed when {who} marked “{title}” done."
 
 
+MARKED_NO_REPORT = "Marked done. Its lead left no report."
+
+
 def marked_done(db, owner: str, task_id: Any, fields: Dict[str, Any], *,
                 by: Optional[str] = None) -> Dict[str, Any]:
     """The person marked a task done (the board's and the pane's Mark done),
@@ -1114,6 +1253,11 @@ def marked_done(db, owner: str, task_id: Any, fields: Dict[str, Any], *,
     stop: List[str] = []
     for t in under:
         stop += run_task_ids(db, t)
+    if "outcome" in fields and model_gave_nothing(fields.get("outcome")):
+        # Mark done keeps the lead's last words as the outcome; where those
+        # were only Pantheon's "(no output)", the goal says what happened
+        # instead (the owner's test, 2026-12-04: a goal read Done "(no output)").
+        fields = {**fields, "outcome": MARKED_NO_REPORT}
     task = T.update(db, owner, task_id, fields)
     for t in under:
         P.note(db, t, None)

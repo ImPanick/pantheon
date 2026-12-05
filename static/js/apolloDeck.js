@@ -44,7 +44,7 @@ import uiModule from './ui.js';
 import * as M from './apolloPaneModel.js';
 import * as D from './apolloDeckModel.js';
 import * as Sp from './apolloSpaces.js';
-import { createTaskChat } from './apolloTaskChat.js';
+import { createTaskChat, popOutTaskChat } from './apolloTaskChat.js';
 import { renderText } from './apolloText.js';
 
 const DECK_ID = 'apollo-deck';
@@ -235,9 +235,11 @@ function _newGoalForm() {
     go.disabled = true;
     go.textContent = 'Starting…';
     try {
+      const pick = await _goalPick();
       const t = await _api('/api/apollo/tasks', {
         method: 'POST',
-        body: { title: words, brief: brief.value.trim() || null, space_id: Sp.currentSpace(), start: true },
+        body: { title: words, brief: brief.value.trim() || null, space_id: Sp.currentSpace(), start: true,
+          ...(pick || {}) },
       });
       title.value = '';
       brief.value = '';
@@ -550,9 +552,23 @@ function _drawHome(tasks, approvals) {
   board.appendChild(strip);
 }
 
+/** The model picked here, for a goal started or run again (`D.goalPick`). */
+async function _goalPick() {
+  let S = null;
+  try { S = await import('./sessions.js'); } catch (_) { S = null; }
+  let last = null;
+  try { last = window.__pantheonLastPickedRoute || null; } catch (_) { last = null; }
+  try {
+    return D.goalPick({ sessions: S?.getSessions?.() || [], currentId: S?.getCurrentSessionId?.() ?? null,
+      pending: S?.getPendingChat?.() || null, last });
+  } catch (_) { return null; }
+}
+
 async function _start(task) {
   try {
-    const out = await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/start`, { method: 'POST' });
+    const pick = await _goalPick();
+    const out = await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/start`,
+      pick ? { method: 'POST', body: pick } : { method: 'POST' });
     _say(out && out.started ? 'The lead is on it.' : (out && out.why) || 'It could not start.');
   } catch (err) { _say(err.message); }
   await refresh();
@@ -658,8 +674,11 @@ function _drawNow(task, team, live) {
     if (!who) return;
     if (l.note) p.body.appendChild(_el('p', 'apo-card-line apo-live-note', l.note));
     else if (l.words && l.words !== 'Working') p.body.appendChild(_el('p', 'apo-card-line apo-live-note', `${l.words}.`));
+    // What the model is doing, from the run's own events: reading its prompt,
+    // writing, a tool. "Thinking…" only for a run that has no phase.
+    if (l.phase) p.body.appendChild(_el('p', 'apo-card-line apo-live-phase', `${l.phase}.`));
     if (l.saying) p.body.appendChild(_el('p', 'apo-live-say', l.saying));
-    else if (l.thinking) p.body.appendChild(_el('p', 'apo-live-say apo-live-thinking', 'Thinking…'));
+    else if (l.thinking && !l.phase) p.body.appendChild(_el('p', 'apo-live-say apo-live-thinking', 'Thinking…'));
     if (l.steps.length) {
       const ul = _el('ul', 'apo-live-steps');
       ul.setAttribute('aria-label', `What ${who.owner} just did`);
@@ -777,6 +796,11 @@ function _drawGoal(task, team, live) {
       li.appendChild(_dot(st.dot));
       li.appendChild(_el('span', 'apo-step-t', st.title));
       li.appendChild(_el('span', 'apo-step-who', [st.owner, st.role, st.dot.words, st.plan].filter(Boolean).join(' · ')));
+      if (st.now) li.appendChild(_el('span', 'apo-step-now', `${st.now}.`));
+      // Each of them can be talked to: its own chat opens beside the board,
+      // and words sent while it works reach it at its next step.
+      li.appendChild(_btn('apo-step-talk', 'Talk', () => popOutTaskChat(st.id, { title: st.title }),
+        `Talk to ${st.owner} about ${st.title}`));
       ol.appendChild(li);
     }
     p.body.appendChild(ol);

@@ -19,7 +19,8 @@ import asyncio
 import json
 import logging
 import uuid
-from typing import AsyncGenerator, Dict, Optional
+from contextlib import contextmanager
+from typing import AsyncGenerator, Dict, Iterator, Optional
 
 from src.route_locality import DisclosureRequired, RouteRefused
 
@@ -125,7 +126,35 @@ def is_steerable(session_id: str) -> bool:
     precisely rather than a second answer to it.
     """
     r = _RUNS.get(session_id)
-    return bool(r and r.status == "running" and r.steerable)
+    return bool((r and r.status == "running" and r.steerable) or _STEERED_ELSEWHERE.get(session_id))
+
+
+# Runs that reach `stream_agent_loop` without a detached run here: an Apollo
+# task's lead, which the task scheduler runs on its own session. The person
+# talks to that lead in its task chat, and the chat steers it; with no run
+# registered here the steer was refused and the chat started a second turn
+# beside the lead, which never heard the words. Counted, so two holds on one
+# session (a lead run again before its last one let go) don't free each other.
+_STEERED_ELSEWHERE: Dict[str, int] = {}
+
+
+@contextmanager
+def steerable_while(session_id: Optional[str]) -> Iterator[None]:
+    """While the block runs, a steer for `session_id` is taken: the caller's
+    stream reaches `stream_agent_loop` on that session, which drains it."""
+    sid = str(session_id or "")
+    if not sid:
+        yield
+        return
+    _STEERED_ELSEWHERE[sid] = _STEERED_ELSEWHERE.get(sid, 0) + 1
+    try:
+        yield
+    finally:
+        left = _STEERED_ELSEWHERE.get(sid, 1) - 1
+        if left > 0:
+            _STEERED_ELSEWHERE[sid] = left
+        else:
+            _STEERED_ELSEWHERE.pop(sid, None)
 
 
 def get_status(session_id: str) -> Optional[str]:

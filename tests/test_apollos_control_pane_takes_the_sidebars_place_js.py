@@ -113,6 +113,7 @@ _STUBS = {
         "import { document } from './shim.js';\n"
         "export function createTaskChat(id) { const el = document.createElement('section');"
         " return { el, taskId: String(id), destroy() { el.remove(); } }; }\n"
+        "export function popOutTaskChat() {}\n"
     ),
     "sessions.js": _SESSIONS,
 }

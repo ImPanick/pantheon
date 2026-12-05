@@ -46,6 +46,17 @@ class TaskIn(BaseModel):
     lead_agent: Optional[str] = None
     budget_tokens: Optional[int] = None
     start: bool = True
+    #: The model picked for the goal (the deck's model picker), and where it
+    #: is served. Every agent on the goal runs on it (`runs.goal_model`).
+    model: Optional[str] = None
+    endpoint_url: Optional[str] = None
+
+
+class StartIn(BaseModel):
+    """Start (or run again) with this model picked for the goal; none keeps
+    the goal's own."""
+    model: Optional[str] = None
+    endpoint_url: Optional[str] = None
 
 
 class TaskPatch(BaseModel):
@@ -315,6 +326,9 @@ def setup_apollo_routes() -> APIRouter:
                              parent_id=body.parent_id, lead_agent=body.lead_agent,
                              budget_tokens=body.budget_tokens, started_by="person",
                              space_id=body.space_id)
+            if body.model:
+                from src.apollo import runs
+                runs.pick_model(db, owner, t, body.endpoint_url, body.model)
             if body.start and t.lead_agent:
                 from src.apollo import runs
                 holder["run"], _why = runs.prepare(db, owner, t,
@@ -464,9 +478,17 @@ def setup_apollo_routes() -> APIRouter:
         return out
 
     @router.post("/tasks/{task_id}/start")
-    async def start_task(request: Request, task_id: str):
+    async def start_task(request: Request, task_id: str, body: Optional[StartIn] = None):
         owner = _owner(request)
-        return await _start(request, owner, task_id)
+        if body is None or not body.model:
+            return await _start(request, owner, task_id)
+
+        def picked(db):
+            from src.apollo import runs
+            t = tasks.get(db, owner, task_id)
+            runs.pick_model(db, owner, t, body.endpoint_url, body.model)
+            return t
+        return await _start(request, owner, task_id, before=picked)
 
     @router.post("/tasks/{task_id}/answer")
     async def answer_task(request: Request, task_id: str, body: AnswerIn):
@@ -478,10 +500,23 @@ def setup_apollo_routes() -> APIRouter:
     @router.get("/tasks/{task_id}/team")
     async def task_team(request: Request, task_id: str):
         """Phase 5. Who is working on this task's goal and what they said to
-        each other: the goal and every delegate under it, and the goal's log."""
+        each other: the goal and every delegate under it, and the goal's log.
+        A working member carries `now`, what its model is doing (`runs.phase_now`)."""
         owner = _owner(request)
         from src.apollo import fleet as F
-        return await _call(lambda db: F.team(db, owner, tasks.get(db, owner, task_id)))
+
+        def read(db):
+            from src.apollo import runs
+            from src.event_bus import get_task_scheduler
+            out = F.team(db, owner, tasks.get(db, owner, task_id))
+            # What each working member's model is doing now, from its run, so
+            # the board shows every worker live without asking any of them.
+            scheduler = get_task_scheduler()
+            for m in out["members"]:
+                if m["state"] == "working":
+                    m["now"] = runs.phase_now(db, tasks.get(db, owner, m["id"]), scheduler)
+            return out
+        return await _call(read)
 
     @router.get("/tasks/{task_id}/chat")
     async def task_chat(request: Request, task_id: str):

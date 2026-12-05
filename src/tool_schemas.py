@@ -367,8 +367,8 @@ FUNCTION_TOOL_SCHEMAS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["status", "create_task", "start_task", "update_task", "ask", "note", "settle_note", "remember", "confirm", "forget", "knows", "nudge_voice"], "description": "What to do"},
-                    "id": {"type": "string", "description": "A task's id (start_task, update_task, ask), a note's (settle_note) or a known line's (confirm, forget)"},
+                    "action": {"type": "string", "enum": ["status", "create_task", "start_task", "update_task", "ask", "tell", "note", "settle_note", "remember", "confirm", "forget", "knows", "nudge_voice"], "description": "What to do"},
+                    "id": {"type": "string", "description": "A task's id (start_task, update_task, ask, tell), a note's (settle_note) or a known line's (confirm, forget)"},
                     "title": {"type": "string", "description": "create_task/update_task: the task in a few words"},
                     "brief": {"type": "string", "description": "create_task/update_task: what done looks like, and anything the lead needs to know"},
                     "kind": {"type": "string", "description": "create_task: the kind of work in a few words (mail reply, cert renewal)"},
@@ -380,7 +380,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "question": {"type": "string", "description": "ask (or update_task to needs_you): the one question the task is stuck on"},
                     "next_step": {"type": "string", "description": "update_task: the next step, in a line"},
                     "outcome": {"type": "string", "description": "update_task to done: the outcome, in a line"},
-                    "text": {"type": "string", "description": "note/remember: the line, in the person's words where they said it"},
+                    "text": {"type": "string", "description": "note/remember: the line, in the person's words where they said it; tell: the person's own words for the task's lead"},
                     "basis": {"type": "string", "enum": ["stated", "inferred"], "description": "remember: stated (they said it) or inferred (you noticed it; needs evidence)"},
                     "category": {"type": "string", "enum": ["fact", "rule", "preference"], "description": "remember: a fact, a rule they gave, or a preference"},
                     "evidence": {"type": "string", "description": "remember inferred: what you saw that suggests it, in a few words"},
