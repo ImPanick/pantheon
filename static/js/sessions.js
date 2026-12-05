@@ -3126,6 +3126,39 @@ export function getCurrentSessionId() {
   return currentSessionId;
 }
 
+/**
+ * `B2430`. Whether a chat still carries the name it had until it was named:
+ * the page's copy of the server's `needs_auto_name` (`routes/chat_helpers.py`).
+ */
+export function needsAutoName(name) {
+  const text = String(name == null ? '' : name);
+  if (!text || text === 'Chat' || text.startsWith('Chat:') || text === 'New chat') return true;
+  return /^.+ \d{1,2}:\d{2}:\d{2}(\s*(AM|PM))?$/i.test(text);
+}
+
+/**
+ * `B2430`. The server names a new chat with a second model call after its
+ * first reply, and a local model that is slow or busy answers that call after
+ * the page's one look at the list three seconds on, so the chat stayed "New
+ * chat" until the page was reloaded. The page looks again, further apart
+ * each time, until the chat has its name or the server's own wait for the
+ * title (60 s) is over. A chat that already has a name is looked at once.
+ */
+export const CHAT_NAME_LOOKS_MS = [3000, 8000, 15000, 30000, 65000];
+export function watchForChatName(sessionId, { load = () => loadSessions(), list = () => sessions, wait = setTimeout } = {}) {
+  let look = 0;
+  const next = () => {
+    const delay = CHAT_NAME_LOOKS_MS[look] - (look ? CHAT_NAME_LOOKS_MS[look - 1] : 0);
+    look += 1;
+    wait(async () => {
+      try { await load(); } catch (_) { return; }
+      const s = sessionId ? list().find((x) => x.id === sessionId) : null;
+      if (s && needsAutoName(s.name) && look < CHAT_NAME_LOOKS_MS.length) next();
+    }, delay);
+  };
+  next();
+}
+
 export function getSessions() {
   return sessions;
 }
