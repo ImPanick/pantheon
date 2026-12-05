@@ -743,6 +743,11 @@ export const DEFAULTS = Object.freeze({
   tab_complete: true, complete_model: '', complete_delay: 400,
 });
 
+/** The numbers' ranges, as `routes/code_routes.py` `SETTING_NUMBERS` holds them. */
+export const NUMBER_RANGES = Object.freeze({
+  font_size: [9, 32], tab_size: [1, 8], complete_delay: [150, 3000],
+});
+
 /** One setting's extensions. Each lives in its own compartment. */
 const SLOTS = {
   keymap: (cm, s) => (s.keymap === 'vim' ? cm.state.Prec.highest(cm.vim())
@@ -774,7 +779,8 @@ export function settled(settings) {
     if (typeof DEFAULTS[k] === 'boolean') s[k] = v[k] === true;
     else if (typeof DEFAULTS[k] === 'number') {
       const n = Number(v[k]);
-      if (Number.isFinite(n)) s[k] = k === 'font_size' ? Math.min(32, Math.max(9, Math.round(n))) : Math.min(8, Math.max(1, Math.round(n)));
+      const [lo, hi] = NUMBER_RANGES[k] || [n, n];
+      if (Number.isFinite(n)) s[k] = Math.min(hi, Math.max(lo, Math.round(n)));
     } else if (typeof v[k] === 'string') s[k] = v[k];
   }
   return s;

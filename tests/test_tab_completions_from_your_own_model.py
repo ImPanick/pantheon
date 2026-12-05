@@ -305,6 +305,10 @@ def test_the_completion_settings_are_the_editors():
             checked_settings(bad)
     ed = (ROOT / "static" / "js" / "codeEditor.js").read_text(encoding="utf-8")
     assert "tab_complete: true, complete_model: '', complete_delay: 400," in ed
+    # Every number the editor keeps is held to the server's range, not another's.
+    from routes.code_routes import SETTING_NUMBERS
+    for key, (low, high) in SETTING_NUMBERS.items():
+        assert f"{key}: [{low}, {high}]" in ed, key
 
 
 # ── the editor: the real CodeMirror bundle and the module as shipped ─────────
