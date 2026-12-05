@@ -27,7 +27,10 @@ const STATUS = { M: 'Changed', A: 'New', D: 'Removed', T: 'Changed type' };
  * opts: `cm` (the CodeMirror bundle), `E` (codeEditor.js), `api`,
  * `project()`, `btn(text, fn, cls)`, `ibtn(icon, label, fn)`, `status(text,
  * tone)`, `confirm({title, text, yes})` → Promise<boolean>, `onSaved(path)`
- * (a file the pane wrote, for an open editor to reload), `open(path, line)`.
+ * (a file the pane wrote, for an open editor to reload), `open(path, line)`,
+ * `pending` (`code-ide` P14: `state()` → `{files: Map, mine, asks}`,
+ * `accept(paths)`, `deny(path)`, `clearMine(ids)`), the agents' changes that
+ * wait for the person's Accept or Deny, listed above the checkpoint's files.
  */
 export function createReviewPane(opts) {
   const { cm, E, api } = opts;
@@ -54,7 +57,10 @@ export function createReviewPane(opts) {
   // workstation's browser, above the changes that made it.
   const page = _el('figure', 'cde-review-page');
   page.hidden = true;
-  node.append(head, page, body, empty);
+  // `code-ide` P14 (`B2334`): what waits for the person, and their own lines.
+  const pend = _el('div', 'cde-review-pending');
+  pend.hidden = true;
+  node.append(head, pend, page, body, empty);
 
   let _rows = [];          // checkpoints, newest first
   let _base = '';
@@ -106,6 +112,7 @@ export function createReviewPane(opts) {
     empty.hidden = !!_files.length;
     empty.textContent = _files.length ? '' : 'Nothing changed since then.';
     undoAll.disabled = !_files.length;
+    _drawPending();
     _drawList();
     _at = _files.length ? 0 : -1;
     _drawFile();
@@ -121,7 +128,10 @@ export function createReviewPane(opts) {
       pick.appendChild(_el('span', `cde-review-st cde-review-st-${f.status}`, f.status));
       pick.appendChild(_el('span', 'cde-review-path', f.path));
       if (f.rejected.size) pick.appendChild(_el('span', 'cde-review-undone', `${f.rejected.size} undone`));
-      pick.title = `${STATUS[f.status] || 'Changed'}: ${f.path}`;
+      // `code-ide` P11 (`B2331`): the agents whose tools wrote it, from their checkpoints.
+      const by = Array.isArray(f.by) ? f.by.filter(Boolean) : [];
+      if (by.length) pick.appendChild(_el('span', 'cde-review-by', `by ${by.join(', ')}`));
+      pick.title = `${STATUS[f.status] || 'Changed'}: ${f.path}${by.length ? `, by ${by.join(', ')}` : ''}`;
       pick.addEventListener('click', () => { _at = i; _drawList(); _drawFile(); });
       const tick = _el('input', 'cde-review-tick');
       tick.type = 'checkbox';
@@ -133,6 +143,81 @@ export function createReviewPane(opts) {
       li.append(tick, pick);
       list.appendChild(li);
     });
+  }
+
+  /** "Accept these": the pending files among the checkpoint's (one message's). */
+  const acceptThese = opts.btn('Accept these', () => {
+    const p = opts.pending;
+    if (p) p.accept(_files.map((f) => f.path).filter((path) => p.state().files.has(path)));
+  });
+  acceptThese.title = 'Accept every change in these files that still waits for you';
+  acceptThese.hidden = true;
+  head.insertBefore(acceptThese, undoAll);
+
+  function _drawPending() {
+    const p = opts.pending;
+    pend.textContent = '';
+    if (!p) { pend.hidden = true; return; }
+    const st = p.state();
+    const files = [...st.files.values()];
+    const mine = st.mine || [];
+    const shown = new Set(_files.map((f) => f.path));
+    const these = files.filter((f) => shown.has(f.path)).length;
+    acceptThese.hidden = !these;
+    acceptThese.textContent = these ? `Accept these (${these})` : 'Accept these';
+    pend.hidden = !files.length && !mine.length;
+    if (pend.hidden) return;
+    if (files.length) {
+      const top = _el('div', 'cde-review-pend-head');
+      top.appendChild(_el('h6', 'cde-review-pend-t', files.length === 1 ? '1 file waits for you' : `${files.length} files wait for you`));
+      const all = opts.btn('Accept all', () => p.accept(files.map((f) => f.path)), 'cde-btn-primary');
+      all.title = 'Accept every pending change in every file';
+      top.appendChild(all);
+      pend.appendChild(top);
+      const ul = _el('ul', 'cde-review-pend-list');
+      ul.setAttribute('aria-label', 'Changes waiting for you');
+      for (const f of files) {
+        const li = _el('li', 'cde-review-pend-row');
+        const name = _el('button', 'cde-review-pick');
+        name.type = 'button';
+        name.appendChild(_el('span', 'cde-review-path', f.path));
+        const by = (f.by || []).filter(Boolean);
+        if (by.length) name.appendChild(_el('span', 'cde-review-by', `by ${by.join(', ')}`));
+        name.title = `Open ${f.path} to accept or deny each change`;
+        name.addEventListener('click', () => opts.open(f.path, 1));
+        li.appendChild(name);
+        // A denial the agent hasn't answered with a new write yet.
+        const asked = (st.asks || []).filter((a) => a.path === f.path && a.at > (f.last || 0)).slice(-1)[0];
+        if (asked) li.appendChild(_el('span', 'cde-review-asked', `Sent back: ${asked.reason}`));
+        const ok = opts.btn('Accept', () => p.accept([f.path]));
+        ok.title = `Accept every change in ${f.path}`;
+        const no = opts.btn('Deny…', () => p.deny(f.path));
+        no.title = `Say what's wrong with the changes in ${f.path}; nothing is removed unless you choose to`;
+        li.append(ok, no);
+        ul.appendChild(li);
+      }
+      pend.appendChild(ul);
+    }
+    if (mine.length) {
+      pend.appendChild(_el('h6', 'cde-review-pend-t', 'Yours to fix'));
+      const ul = _el('ul', 'cde-review-pend-list');
+      ul.setAttribute('aria-label', 'Lines you are fixing yourself');
+      for (const r of mine) {
+        const li = _el('li', 'cde-review-pend-row cde-review-mine');
+        const at = r.from === r.to ? `line ${r.from}` : `lines ${r.from}–${r.to}`;
+        const name = _el('button', 'cde-review-pick');
+        name.type = 'button';
+        name.appendChild(_el('span', 'cde-review-path', `${r.path}, ${at}`));
+        if (r.note) name.appendChild(_el('span', 'cde-review-by', r.note));
+        name.title = 'Open these lines. Editing them clears this entry; the agent leaves them alone until then.';
+        name.addEventListener('click', () => opts.open(r.path, r.from));
+        const clear = opts.btn('Clear', () => p.clearMine([r.id]));
+        clear.title = 'Take this off your list; the agent may change these lines again';
+        li.append(name, clear);
+        ul.appendChild(li);
+      }
+      pend.appendChild(ul);
+    }
   }
 
   function _drawFile() {
@@ -276,6 +361,7 @@ export function createReviewPane(opts) {
     _words = words || {};
     node.hidden = false;
     opts.onShown(true);
+    _drawPending();
     await _refreshRows(base);
   }
 
@@ -300,7 +386,12 @@ export function createReviewPane(opts) {
     opts.onShown(false);
   }
 
-  return { node, show, hide, showPage, isShown: () => !node.hidden, destroy: () => { hide(); node.remove(); } };
+  /** The pending list changed (`code-ide` P14). */
+  function pendingChanged() {
+    if (!node.hidden) _drawPending();
+  }
+
+  return { node, show, hide, pendingChanged, showPage, isShown: () => !node.hidden, destroy: () => { hide(); node.remove(); } };
 }
 
 export default { createReviewPane };

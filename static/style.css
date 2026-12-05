@@ -52408,6 +52408,19 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-header-acts { display: inline-flex; align-items: center; gap: 4px; }
 .cde-side-toggle { display: none; }
 .cde-status { margin: 0; padding: 4px 14px; min-height: 24px; font-size: 12px; color: var(--ctl-text-2); border-bottom: 1px solid var(--ctl-edge); }
+/* `code-ide` P11 (`B2331`): who is working in the project. */
+.cde-presence { display: flex; align-items: center; gap: 8px; padding: 4px 14px; border-bottom: 1px solid var(--ctl-edge); font-size: 12px; min-height: 28px; }
+.cde-presence[hidden] { display: none; }
+.cde-presence-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; flex: 1; min-width: 0; }
+.cde-presence-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); max-width: 320px; }
+.cde-presence-chip.is-active { color: var(--ctl-text); }
+.cde-presence-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ctl-text-3); flex: none; }
+.cde-presence-chip.is-active .cde-presence-dot { background: currentColor; }
+.cde-presence-name { font-weight: 600; white-space: nowrap; }
+.cde-presence-doing { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ctl-text-3); }
+.cde-presence-goal { flex: none; font-size: 11px; }
+.cde-presence-bound { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.cde-presence-bound li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cde-status:empty { display: none; }
 .cde-tone-ok { color: var(--ctl-ok); }
 .cde-tone-warn { color: var(--color-warning); }
@@ -52631,6 +52644,25 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-tab.is-dirty .cde-tab-x::before { content: ''; width: 8px; height: 8px; margin: 2px; border-radius: 50%; background: var(--ctl-text-2); }
 .cde-tab.is-dirty .cde-tab-x:hover svg { display: block; }
 .cde-tab.is-dirty .cde-tab-x:hover::before { display: none; }
+/* `code-ide` P11 (`B2331`): an agent is writing this file now. */
+.cde-tab.is-agent { box-shadow: inset 0 -2px 0 currentColor; }
+.cde-tab-agent { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+/* `code-ide` P13 (`B2333`): the others in a live file. Eight hues, each
+   readable on the editor in both themes; a selection is the hue, faint. */
+.cde-tab-peers { font-size: 10px; min-width: 16px; padding: 1px 5px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); text-align: center; }
+.cde-peer-c0 { --peer: light-dark(#1f6feb, #58a6ff); }
+.cde-peer-c1 { --peer: light-dark(#b35900, #f0883e); }
+.cde-peer-c2 { --peer: light-dark(#1a7f37, #3fb950); }
+.cde-peer-c3 { --peer: light-dark(#8250df, #bc8cff); }
+.cde-peer-c4 { --peer: light-dark(#bf3989, #f778ba); }
+.cde-peer-c5 { --peer: light-dark(#0e7c86, #39c5cf); }
+.cde-peer-c6 { --peer: light-dark(#9a6700, #d29922); }
+.cde-peer-c7 { --peer: light-dark(#cf222e, #ff7b72); }
+.cde-peer-sel { background: color-mix(in srgb, var(--peer) 22%, transparent); }
+.cde-peer-caret { position: relative; display: inline-block; width: 0; height: 1.2em; vertical-align: text-bottom; border-left: 2px solid var(--peer); margin-left: -1px; margin-right: -1px; pointer-events: none; }
+.cde-peer-caret.cde-peer-agent { border-left-style: dashed; }
+.cde-peer-name { position: absolute; left: -2px; bottom: 100%; padding: 0 5px; border-radius: 3px 3px 3px 0; background: var(--peer); color: light-dark(#fff, #0d1117); font: 600 10px/1.5 var(--font-ui, system-ui, sans-serif); white-space: nowrap; opacity: .92; }
+.cm-line:first-child .cde-peer-name { bottom: auto; top: 100%; border-radius: 0 3px 3px 3px; }
 .cde-tab-act { margin-left: auto; align-self: center; }
 .cde-tab-act + .cde-tab-act { margin-left: 0; }
 .cde-host { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--hl-bg, var(--panel)); }
@@ -52652,6 +52684,19 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   font: 500 11.5px/1 var(--font-mono, monospace); padding: 4px 6px; border-radius: 6px; justify-self: end;
   border: 1px solid var(--ctl-edge); background: var(--ctl-tint); color: var(--ctl-text);
 }
+/* `B2337`: the welcome page (recent projects, the ways in, the keys). */
+.cde-welcome { max-width: 520px; }
+.cde-welcome-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.cde-welcome-h { margin: 8px 0 0; align-self: stretch; text-align: left; font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ctl-text-2); }
+.cde-welcome-recent { list-style: none; margin: 0; padding: 0; align-self: stretch; display: flex; flex-direction: column; gap: 2px; }
+.cde-welcome-proj {
+  width: 100%; display: flex; align-items: baseline; gap: 10px; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+  padding: 6px 10px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ctl-text);
+}
+.cde-welcome-proj:hover { background: var(--ctl-tint); border-color: var(--ctl-edge); }
+.cde-welcome-name { font-weight: 600; flex: none; }
+.cde-welcome-path { color: var(--ctl-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cde-welcome-set { margin-top: 4px; }
 
 /* The editor's own parts that CodeMirror leaves to the page. */
 .cde-host .cm-editor.cde-has-minimap .cm-scroller { padding-right: 72px; }
@@ -52659,7 +52704,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-sticky { display: flex; flex-direction: column; background: var(--hl-bg, var(--panel)); box-shadow: 0 6px 10px -8px var(--shadow-ink-4); }
 .cde-sticky[hidden] { display: none; }
 .cde-sticky-line {
-  font: inherit; font-family: var(--font-mono, monospace); font-size: inherit; text-align: left; white-space: pre; overflow: hidden; text-overflow: ellipsis;
+  font: inherit; font-family: var(--cde-font, var(--font-mono, monospace)); font-size: inherit; text-align: left; white-space: pre; overflow: hidden; text-overflow: ellipsis;
   padding: 0 12px 0 calc(var(--cde-gutter, 48px)); border: 0; background: none; color: var(--hl-fg, var(--fg)); cursor: pointer; line-height: 1.5;
 }
 .cde-sticky-line:hover { background: var(--ctl-tint); }
@@ -52892,6 +52937,35 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-review-st-D { color: var(--color-error); }
 .cde-review-st-M { color: var(--color-warning); }
 .cde-review-undone { font-size: 11px; color: var(--ctl-text-3); }
+.cde-review-by { font-size: 11px; color: var(--ctl-text-3); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+
+/* `code-ide` P12 (`B2332`): Code as its own page. The one Code window, seated
+   in `#code-page` (`codePage.js`) in place of the chat and the workspace
+   column, full width and laid flat as a docked pane lays it; its header stays,
+   since the page has no pane header above it. */
+#code-page { display: none; }
+html.code-paged #code-page {
+  display: flex; flex: 1 1 0; order: 2; min-width: 0; min-height: 0; height: 100%; height: 100dvh;
+  position: relative; overflow: hidden; background: var(--ctl-bg, var(--bg));
+}
+html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #ck-workspace { display: none !important; }
+#code-page > .modal.cde-paged {
+  position: relative !important; inset: auto !important; display: flex !important; flex: 1 1 auto; min-height: 0; min-width: 0;
+  width: 100% !important; height: 100% !important; background: transparent !important; z-index: auto !important; padding: 0 !important;
+  align-items: stretch !important; justify-content: stretch !important; transform: none !important; opacity: 1 !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important; pointer-events: auto !important;
+}
+#code-page > .modal.cde-paged > .modal-content {
+  position: relative !important; inset: auto !important; left: auto !important; top: auto !important; width: 100% !important; height: 100% !important;
+  max-width: none !important; max-height: none !important; min-width: 0 !important; min-height: 0 !important; margin: 0 !important; transform: none !important;
+  border: 0 !important; border-radius: 0 !important; box-shadow: none !important; resize: none !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+}
+#code-page > .modal.cde-paged .modal-header { cursor: default; }
+#code-page > .modal.cde-paged :is(.window-resize-handle, [class*="resize-handle"], .modal-minimize-btn, .minimize-btn) { display: none !important; }
+.cde-page-toggle[aria-pressed="true"] { color: var(--ctl-accent); }
+/* The tree's dotfiles and ignored files, shown only on request, drawn quieter. */
+.cde-row.is-hidden .cde-row-name, .cde-row.is-hidden svg { color: var(--ctl-text-3); font-style: italic; }
+.cde-tree-all[aria-pressed="true"] { color: var(--ctl-accent); }
 .cde-review-view { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; overflow: hidden; }
 .cde-review-bar { display: flex; align-items: center; gap: 6px; }
 .cde-review-name { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ctl-text); }
@@ -52937,3 +53011,42 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   .cde-minimap { display: none; }
   .cde-host .cm-editor.cde-has-minimap .cm-scroller { padding-right: 0; }
 }
+
+/* `code-ide` P14 (`B2334`): accept or deny what an agent wrote, inline. The
+   merge view's own red and green mark the hunk; its buttons are ours. */
+.cde-host .cm-merge-b .cm-chunkButtons { display: flex; gap: 6px; padding: 3px 6px; }
+.cde-hunk-btn { font: 600 11.5px/1.4 var(--font-ui, system-ui, sans-serif); padding: 2px 10px; border-radius: 999px; border: 1px solid var(--ctl-edge); background: var(--ctl-tint); color: var(--ctl-text); cursor: pointer; }
+.cde-hunk-accept { border-color: color-mix(in oklab, var(--success, #3fb950) 55%, var(--ctl-edge)); color: light-dark(#1a7f37, #3fb950); }
+.cde-hunk-accept:hover { background: color-mix(in oklab, var(--success, #3fb950) 16%, var(--ctl-tint)); }
+.cde-hunk-deny { border-color: color-mix(in oklab, var(--danger, #f85149) 50%, var(--ctl-edge)); color: light-dark(#cf222e, #ff7b72); }
+.cde-hunk-deny:hover { background: color-mix(in oklab, var(--danger, #f85149) 14%, var(--ctl-tint)); }
+.cde-tab-pending { font-size: 10px; min-width: 16px; padding: 1px 5px; border-radius: 999px; text-align: center; background: color-mix(in oklab, var(--warning, #d29922) 22%, var(--ctl-tint)); color: var(--ctl-text); }
+.cde-mine-line { box-shadow: inset 3px 0 0 light-dark(#8250df, #bc8cff); background: color-mix(in oklab, light-dark(#8250df, #bc8cff) 7%, transparent); }
+.cde-deny { position: absolute; z-index: var(--ctl-z-pop); width: min(380px, calc(100% - 16px)); padding: 10px; display: flex; flex-direction: column; gap: 8px; border-radius: 10px; border: 1px solid var(--ctl-edge); background: var(--panel); color: var(--fg); box-shadow: 0 12px 32px var(--shadow-ink-3); }
+.cde-deny-t { margin: 0; font-weight: 600; font-size: 12.5px; }
+.cde-deny-why { width: 100%; box-sizing: border-box; resize: vertical; min-height: 64px; font: inherit; }
+.cde-deny-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.cde-deny-note { margin: 0; font-size: 12px; color: light-dark(#cf222e, #ff7b72); }
+.cde-deny-note:empty { display: none; }
+.cde-review-pending { padding: 8px 10px; border-bottom: 1px solid var(--ctl-edge); display: flex; flex-direction: column; gap: 6px; max-height: 40%; overflow: auto; }
+.cde-review-pending[hidden] { display: none; }
+.cde-review-pend-head { display: flex; align-items: center; gap: 8px; }
+.cde-review-pend-t { margin: 0; font-size: 12px; font-weight: 600; color: var(--ctl-text-2); }
+.cde-review-pend-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.cde-review-pend-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cde-review-pend-row .cde-review-pick { flex: 1 1 200px; min-width: 0; }
+.cde-review-asked { font-size: 11px; color: var(--ctl-text-2); font-style: italic; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cde-review-mine .cde-review-path { color: light-dark(#8250df, #bc8cff); }
+
+/* `code-ide` P15 (`B2335`): alongside or watching the agent, and Ctrl+K. */
+.cde-mode-btn { padding: 2px 8px; border-radius: 999px; }
+.cde-mode-btn.is-on { color: var(--ctl-accent); background: color-mix(in oklab, var(--ctl-accent) 12%, transparent); }
+.cde-ask .cde-deny-why { min-height: 44px; }
+.cde-ask .cde-deny-note.cde-ask-wait { color: var(--ctl-text-2); }
+
+/* `code-ide` P16 (`B2336`): Tab completions. The ghost is the theme's quiet
+   text, never the accent; the admin's fields sit apart in the settings. */
+.cde-ghost { color: var(--ctl-text-3); font-style: italic; pointer-events: none; white-space: pre; }
+.cde-field-hint { display: block; margin-top: 4px; font-size: 11.5px; color: var(--ctl-text-2); }
+.cde-settings-admin { margin: 10px 0 0; padding: 8px 10px 10px; border: 1px solid var(--ctl-edge); border-radius: 8px; }
+.cde-settings-admin legend { padding: 0 4px; font-size: 11.5px; font-weight: 600; color: var(--ctl-text-2); }

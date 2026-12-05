@@ -19,7 +19,10 @@ own machine.
 
 Each checkpoint is a commit whose message carries trailers the list reads
 back: `Pantheon-Session`, `Pantheon-Message`, `Pantheon-Tool`, `Pantheon-When`
-(`before` the tool ran, `after` it, or `restore`).
+(`before` the tool ran, `after` it, or `restore`), and `Pantheon-Agent`
+(`code-ide` P11, `B2331`): which agent's tool it was, the id the Code window
+names in its reload line and its review pane. A checkpoint with none is the
+Code chat's own agent, or a person's.
 """
 from __future__ import annotations
 
@@ -42,7 +45,7 @@ WRITE_TOOLS = frozenset({"write_file", "edit_file", "apply_patch", "bash", "pyth
 DIFF_MAX_CHARS = 2_000_000
 #: A checkpoint id is a full commit name.
 _SHA = re.compile(r"^[0-9a-f]{40}$")
-_TRAILER = re.compile(r"^Pantheon-(Session|Message|Tool|When): (.*)$", re.M)
+_TRAILER = re.compile(r"^Pantheon-(Session|Message|Tool|When|Agent): (.*)$", re.M)
 _SEP = "\x1e"
 _FIELD = "\x1f"
 
@@ -112,7 +115,7 @@ async def _ensure(client, account: str, home: str, project: str) -> str:
 
 async def checkpoint(client, account: str, home: str, project: str, *, when: str,
                      session: str = "", message: Any = "", tool: str = "",
-                     force: bool = False) -> Optional[Dict]:
+                     force: bool = False, agent: Any = "") -> Optional[Dict]:
     """Record the project now. Returns the checkpoint, or None when nothing
     changed since the last one (no commit is made then) — unless `force`, for
     a mark that has to be in the history even when the files are the same (a
@@ -123,7 +126,8 @@ async def checkpoint(client, account: str, home: str, project: str, *, when: str
             f"Pantheon-Session: {_clean(session, 120)}\n"
             f"Pantheon-Message: {_clean(message, 40)}\n"
             f"Pantheon-Tool: {_clean(tool, 60)}\n"
-            f"Pantheon-When: {_clean(when, 20)}\n")
+            f"Pantheon-When: {_clean(when, 20)}\n"
+            + (f"Pantheon-Agent: {_clean(agent, 120)}\n" if _clean(agent, 120) else ""))
     script = (
         f"{g} add -A . >/dev/null 2>&1 || {g} add -A --ignore-errors . >/dev/null 2>&1 || true; "
         f"if {'false' if force else 'true'} && {g} rev-parse -q --verify HEAD >/dev/null "
@@ -141,7 +145,7 @@ async def checkpoint(client, account: str, home: str, project: str, *, when: str
     if not _SHA.match(sha):
         raise CheckpointError("A checkpoint was recorded but git did not name it.", 500)
     return {"id": sha, "when": when, "session": _clean(session, 120), "message": _clean(message, 40),
-            "tool": _clean(tool, 60)}
+            "tool": _clean(tool, 60), "agent": _clean(agent, 120)}
 
 
 def _parse_log(text: str) -> List[Dict]:
@@ -160,7 +164,8 @@ def _parse_log(text: str) -> List[Dict]:
         out.append({"id": sha, "parent": parent.split(" ")[0] if parent else "",
                     "at": int(stamp) if stamp.isdigit() else 0,
                     "session": meta.get("session", ""), "message": meta.get("message", ""),
-                    "tool": meta.get("tool", ""), "when": meta.get("when", "")})
+                    "tool": meta.get("tool", ""), "when": meta.get("when", ""),
+                    "agent": meta.get("agent", "")})
     return out
 
 
@@ -207,6 +212,77 @@ def _check_id(value: Any, name: str = "checkpoint") -> str:
     if not isinstance(value, str) or not _SHA.match(value):
         raise CheckpointError(f"“{name}” names a checkpoint.")
     return value
+
+
+def _authors(text: str) -> Dict[str, List[Dict[str, str]]]:
+    """`git log --name-only` of `after` checkpoints read as path -> who wrote
+    it: each `{agent, session}` once, newest first."""
+    out: Dict[str, List[Dict[str, str]]] = {}
+    for rec in text.split(_SEP):
+        body, _, names = rec.partition(_FIELD)
+        meta = {k.lower(): v.strip() for k, v in _TRAILER.findall(body)}
+        if meta.get("when") != "after":
+            continue
+        who = {"agent": meta.get("agent", ""), "session": meta.get("session", "")}
+        for path in names.split("\n"):
+            path = path.strip()
+            if path and who not in out.setdefault(path, []):
+                out[path].append(who)
+    return out
+
+
+async def authors(client, account: str, home: str, project: str, base: str,
+                  head: Optional[str] = None) -> Dict[str, List[Dict[str, str]]]:
+    """`code-ide` P11 (`B2331`). Which agent's tool wrote each file changed
+    since checkpoint `base`: path -> `[{agent, session}]`, newest first. A
+    file a person changed between tools has no `after` checkpoint of its own
+    and so no agent here."""
+    base = _check_id(base, "base")
+    tip = _check_id(head, "head") if head is not None else "HEAD"
+    gdir = git_dir(home, project)
+    g = _git(gdir, project)
+    got = await _run(client, account,
+                     f"{g} log -n {LIST_MAX * 5} --format='{_SEP}%B{_FIELD}' --name-only {base}..{tip}",
+                     cwd=project)
+    if got.get("exit_code") != 0:
+        return {}
+    return _authors(got.get("stdout") or "")
+
+
+#: How far back `recent_writes` looks, in seconds, at most.
+RECENT_MAX_S = 600
+
+
+async def recent_writes(client, account: str, home: str, project: str, *,
+                        seconds: int = 120) -> List[Dict[str, Any]]:
+    """`code-ide` P11 (`B2331`). The tools that wrote files in the project in
+    the last `seconds`, newest first: `{agent, session, tool, at, files}`
+    each, from their `after` checkpoints. What the Code window's strip, its
+    tab badges and its reload line say about who is changing what."""
+    seconds = max(1, min(int(seconds), RECENT_MAX_S))
+    gdir = git_dir(home, project)
+    g = _git(gdir, project)
+    script = (f"[ -f {shlex.quote(gdir)}/HEAD ] || exit 0; "
+              f"{g} rev-parse -q --verify HEAD >/dev/null || exit 0; "
+              f"{g} log -n {LIST_MAX} --since='{seconds} seconds ago' "
+              f"--format='{_SEP}%ct{_FIELD}%B{_FIELD}' --name-only")
+    got = await _run(client, account, script, cwd=project)
+    if got.get("exit_code") != 0:
+        return []
+    out = []
+    for rec in (got.get("stdout") or "").split(_SEP):
+        parts = rec.split(_FIELD)
+        if len(parts) < 3:
+            continue
+        stamp, body, names = parts[0].strip(), parts[1], parts[2]
+        meta = {k.lower(): v.strip() for k, v in _TRAILER.findall(body)}
+        if meta.get("when") != "after":
+            continue
+        files = [n.strip() for n in names.split("\n") if n.strip()]
+        out.append({"agent": meta.get("agent", ""), "session": meta.get("session", ""),
+                    "tool": meta.get("tool", ""), "at": int(stamp) if stamp.isdigit() else 0,
+                    "files": files[:50]})
+    return out
 
 
 async def diff(client, account: str, home: str, project: str, base: str,
@@ -261,6 +337,9 @@ async def diff(client, account: str, home: str, project: str, base: str,
             f.update({"binary": binary, "too_big": too_big or total > DIFF_MAX_CHARS})
             continue
         f.update({"before": before, "after": after})
+    by = await authors(client, account, home, project, base, head)
+    for f in files:
+        f["by"] = by.get(f["path"], [])
     return {"base": base, "head": head or "", "files": files, "more": max(0, len(files) - 400)}
 
 

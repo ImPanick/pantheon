@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Live editing together (`code-ide` P13, `B2333`). One open text file is one
+// live document on the server (`src/code_live.py`, `/api/code/live/*`), shared
+// by every editor of it (another tab, another browser, another person on the
+// same workstation) and by the agents working in the project. This module is
+// one editor's side of it, on CodeMirror's own `@codemirror/collab`:
+//
+//   * a change typed here is sent with the version it was made on; when the
+//     server has moved on, this editor pulls what it missed, rebases its own
+//     changes over it (`receiveUpdates`) and sends again;
+//   * a long-held pull brings every change made elsewhere, which the window
+//     applies as a remote change: never in this editor's undo history, so
+//     Ctrl+Z undoes only what this person typed;
+//   * the other editors' cursors and selections, and an agent's while it
+//     writes, are drawn with their names (`peersField`).
+//
+// Nothing here writes the file: the server writes it from the document. The
+// window keeps the file's other behaviour (tabs, split groups, the language
+// server) unchanged.
+
+/** How long a pull waits on the server, in ms. */
+export const PULL_WAIT_MS = 20000;
+/** How long a burst of typing is gathered before it is sent, in ms. */
+export const PUSH_DELAY_MS = 30;
+
+/** A random id for one editor of one file. */
+export function newClientId() {
+  const a = new Uint32Array(2);
+  (globalThis.crypto || { getRandomValues: (x) => { for (let i = 0; i < x.length; i += 1) x[i] = Math.floor(Math.random() * 2 ** 32); return x; } }).getRandomValues(a);
+  return `e${a[0].toString(36)}${a[1].toString(36)}`;
+}
+
+/**
+ * One editor's connection to a file's live document. `deps`: `cm` (the
+ * CodeMirror bundle), `api(path, init)` (the window's fetch, which throws an
+ * Error with `status`), `project`, `path` (relative to the project),
+ * `onRemote(changes, names)` (apply a change made elsewhere to every editor of
+ * the file), `onPeers(peers)`, `onReset(text)` (the editor fell too far behind:
+ * replace its text), `onLost(error)` (live editing stopped; the window goes on
+ * as before), `wait(ms)` (for tests).
+ */
+export function createLive(deps) {
+  const { cm, api, project, path } = deps;
+  const S = cm.state;
+  const C = cm.collab;
+  const clientID = deps.clientId || newClientId();
+  let shadow = null;          // the document as this editor has it, with what isn't confirmed yet
+  let sel = null;             // { anchor, head } to show the others
+  let pushing = false;
+  let pushTimer = 0;
+  let stopped = false;
+  let pulling = false;
+  let peersSig = '';
+  let fails = 0;
+  const wait = deps.wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const body = (extra) => ({ project, path, client: clientID, ...extra });
+
+  function _shadow(text, version) {
+    shadow = S.EditorState.create({ doc: text, extensions: [C.collab({ startVersion: version, clientID })] });
+  }
+
+  /** Join the file's document: `{ text, version, peers, color }`. */
+  async function start() {
+    const got = await api('/api/code/live/join', { method: 'POST', body: body({}) });
+    _shadow(String(got.text), got.version);
+    if (deps.onPeers) deps.onPeers(got.peers || []);
+    _pullLoop();
+    return got;
+  }
+
+  /** A change typed in this editor (a ChangeSet on the document as it was). */
+  function local(changes) {
+    if (!shadow || stopped || changes.empty) return;
+    shadow = shadow.update({ changes }).state;
+    _schedulePush();
+  }
+
+  function select(anchor, head) {
+    sel = { anchor, head };
+  }
+
+  function _schedulePush() {
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => { _push(); }, PUSH_DELAY_MS);
+  }
+
+  async function _push() {
+    if (pushing || stopped || !shadow) return;
+    const sendable = C.sendableUpdates(shadow);
+    if (!sendable.length) return;
+    pushing = true;
+    try {
+      const version = C.getSyncedVersion(shadow);
+      const got = await api('/api/code/live/push', { method: 'POST', body: body({
+        version,
+        updates: sendable.map((u) => ({ clientID: u.clientID, changes: u.changes.toJSON() })),
+        sel,
+      }) });
+      fails = 0;
+      if (!got.ok) await _pullOnce(0);   // behind: take what's new, rebase, send again
+    } catch (e) {
+      if (_fatal(e)) return;
+      fails += 1;
+      await wait(Math.min(5000, 200 * 2 ** fails));
+    } finally {
+      pushing = false;
+    }
+    if (!stopped && C.sendableUpdates(shadow).length) _schedulePush();
+  }
+
+  function _fatal(e) {
+    // The server no longer has this editor in the file (it restarted, or the
+    // file stopped being text it can share): live editing stops here.
+    if (e && (e.status === 409 || e.status === 403 || e.status === 415 || e.status === 413)) {
+      stop();
+      if (deps.onLost) deps.onLost(e);
+      return true;
+    }
+    return false;
+  }
+
+  function _apply(got) {
+    if (got.reset) {
+      _shadow(String(got.text), got.version);
+      if (deps.onReset) deps.onReset(String(got.text));
+    } else if (got.updates && got.updates.length) {
+      const updates = got.updates.map((u) => ({ changes: S.ChangeSet.fromJSON(u.changes), clientID: u.clientID }));
+      const tr = C.receiveUpdates(shadow, updates);
+      shadow = tr.state;
+      if (!tr.changes.empty && deps.onRemote) {
+        const names = [...new Set(got.updates.filter((u) => u.clientID !== clientID).map((u) => u.who))];
+        deps.onRemote(tr.changes, names);
+      }
+    }
+    if (got.peers && got.peers_sig !== peersSig) {
+      peersSig = got.peers_sig || '';
+      if (deps.onPeers) deps.onPeers(got.peers);
+    }
+  }
+
+  async function _pullOnce(waitMs) {
+    const version = C.getSyncedVersion(shadow);
+    const got = await api('/api/code/live/pull', { method: 'POST', body: body({
+      version, wait_ms: waitMs, sel, peers_sig: peersSig,
+    }) });
+    // Another pull got here first: what this one brought is already applied.
+    if (!stopped && C.getSyncedVersion(shadow) === version) _apply(got);
+    return got;
+  }
+
+  async function _pullLoop() {
+    if (pulling) return;
+    pulling = true;
+    while (!stopped) {
+      try {
+        await _pullOnce(PULL_WAIT_MS);
+        fails = 0;
+        if (C.sendableUpdates(shadow).length) _schedulePush();
+      } catch (e) {
+        if (_fatal(e)) break;
+        fails += 1;
+        await wait(Math.min(15000, 500 * 2 ** Math.min(fails, 5)));
+      }
+    }
+    pulling = false;
+  }
+
+  /** Changes typed here that the server hasn't confirmed yet. */
+  function pending() {
+    return !!shadow && C.sendableUpdates(shadow).length > 0;
+  }
+
+  /** Send what's typed, then have the server write the file now. */
+  async function save() {
+    for (let i = 0; i < 50 && pending() && !stopped; i += 1) {
+      await _push();
+      if (pending()) await _pullOnce(0);
+    }
+    return api('/api/code/live/save', { method: 'POST', body: body({}) });
+  }
+
+  function stop() {
+    stopped = true;
+    clearTimeout(pushTimer);
+  }
+
+  /** Close the file here: what's typed goes first, then the server is told. */
+  async function leave() {
+    if (stopped) return;
+    try { if (pending()) await save(); } catch (_) { /* the server writes what it has */ }
+    stop();
+    try { await api('/api/code/live/leave', { method: 'POST', body: body({}) }); } catch (_) { /* it forgets an editor that stops pulling */ }
+  }
+
+  return {
+    clientID,
+    start,
+    local,
+    select,
+    pending,
+    save,
+    leave,
+    stop,
+    isLive: () => !stopped && !!shadow,
+    text: () => (shadow ? shadow.doc.toString() : null),
+  };
+}
+
+/* ───────────── the others' cursors ───────────── */
+
+let _peers = null;
+
+/**
+ * The other editors' cursors and selections, with their names, as a
+ * CodeMirror state field. `setPeers.of([{id, name, kind, color, sel}])`
+ * replaces them; they move with every change after.
+ */
+export function peersField(cm) {
+  if (_peers && _peers.cm === cm) return _peers;
+  const { StateField, StateEffect, RangeSet } = cm.state;
+  const { Decoration, EditorView, WidgetType } = cm.view;
+  const setPeers = StateEffect.define();
+
+  class Caret extends WidgetType {
+    constructor(name, color, kind) { super(); this.name = name; this.color = color; this.kind = kind; }
+    eq(o) { return o.name === this.name && o.color === this.color && o.kind === this.kind; }
+    toDOM() {
+      const span = document.createElement('span');
+      span.className = `cde-peer-caret cde-peer-c${this.color} cde-peer-${this.kind}`;
+      span.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.className = 'cde-peer-name';
+      label.textContent = this.name;
+      span.appendChild(label);
+      return span;
+    }
+    ignoreEvent() { return true; }
+  }
+
+  function build(doc, peers) {
+    const out = [];
+    const len = doc.length;
+    for (const p of peers || []) {
+      if (!p || !p.sel) continue;
+      const a = Math.max(0, Math.min(len, Number(p.sel.anchor) || 0));
+      const h = Math.max(0, Math.min(len, Number(p.sel.head) || 0));
+      const color = Math.max(0, Math.min(7, Number(p.color) || 0));
+      const kind = ['person', 'agent', 'workstation'].includes(p.kind) ? p.kind : 'person';
+      if (a !== h) {
+        out.push(Decoration.mark({ class: `cde-peer-sel cde-peer-c${color}`, attributes: { title: String(p.name || '') } })
+          .range(Math.min(a, h), Math.max(a, h)));
+      }
+      out.push(Decoration.widget({ widget: new Caret(String(p.name || ''), color, kind), side: 1 }).range(h));
+    }
+    return RangeSet.of(out, true);
+  }
+
+  const field = StateField.define({
+    create: () => Decoration.none,
+    update(deco, tr) {
+      for (const e of tr.effects) if (e.is(setPeers)) return build(tr.state.doc, e.value);
+      return tr.docChanged ? deco.map(tr.changes) : deco;
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  });
+  _peers = { cm, field, setPeers };
+  return _peers;
+}
+
+/** The names on a file's tab: everyone else in it. */
+export function peerNames(peers) {
+  return [...new Set((peers || []).map((p) => String(p.name || '')).filter(Boolean))];
+}
+
+export default { createLive, peersField, peerNames, newClientId, PULL_WAIT_MS, PUSH_DELAY_MS };

@@ -249,6 +249,7 @@ function initRailHoverLabels() {
     'rail-theme': 'Theme',
     'rail-workbench': 'Workbench',   // P22-02
     'rail-agents': 'Agents',         // P24-12
+    'rail-code': 'Code',             // code-ide P12
     'rail-settings': 'Settings',
   };
   document.querySelectorAll('#icon-rail .icon-rail-btn').forEach(btn => {
@@ -1205,6 +1206,24 @@ function initializeEventListeners() {
       }
     });
   }
+
+  // `code-ide` P12 (`B2332`). Code as its own page, at `#/code` (and
+  // `#/code/<project>/<file>`). The sidebar's Code and `#rail-code` open it as a
+  // new entry, so Back returns to the chat; the page seats the one Code window
+  // (`codePage.js`). The module is fetched only when the address asks for it.
+  const _codePage = () => import('./js/codePage.js').then((m) => m.codePage());
+  const _onCodeRoute = () => /^#\/code(\/|$)/.test(window.location.hash);
+  const _codePaged = () => document.documentElement.classList.contains('code-paged');
+  const _routeCode = () => _codePage().then((p) => p.route()).catch((err) => {
+    console.error('The Code page did not load:', err);
+    uiModule.showError('The Code page did not load. Reload the page and try again.');
+  });
+  window.addEventListener('hashchange', () => { if (_onCodeRoute() || _codePaged()) _routeCode(); });
+  // A chat the person picks while the page shows: the page steps aside for it.
+  document.addEventListener('pantheon:session-changed', () => { if (_codePaged() && !_onCodeRoute()) _routeCode(); });
+  if (_onCodeRoute()) _routeCode();
+  const toolCodeBtn = el('tool-code-btn');
+  if (toolCodeBtn) toolCodeBtn.addEventListener('click', () => { _codePage().then((p) => p.go()).catch(() => _routeCode()); });
 
   // `P24-12`. The Agents hall's door, the first of the sidebar's Tools, which
   // `#rail-agents` presses. A toggle like the Workbench's: a minimized window
@@ -3869,6 +3888,7 @@ function startPantheonApp() {
     'rail-theme':     'tool-theme-btn',
     'rail-workbench': 'tool-workbench-btn',   // P22-02
     'rail-agents':    'tool-agents-btn',      // P24-12
+    'rail-code':      'tool-code-btn',        // code-ide P12
     'rail-email':     'email-section-title',
   };
   Object.entries(_railToolMap).forEach(([railId, toolId]) => {

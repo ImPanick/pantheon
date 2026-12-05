@@ -83,6 +83,7 @@ const panes = {};
 function isOpen(key) {
   const n = SURFACES[key].node();
   if (!n || !n.isConnected) return false;
+  if (n.dataset.paged) return false;   // the Code window on its own page (`codePage.js`)
   if (key === 'doc') return document.body.classList.contains('doc-view') || !!n.closest('.ck-pane');
   return !n.classList.contains('hidden') && !n.classList.contains('modal-minimized') && n.style.display !== 'none';
 }

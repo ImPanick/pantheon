@@ -409,6 +409,7 @@ Re-measured 2026-12-04, after the ninth Code IDE wave (`code-ide` P9), merged wi
 Re-measured 2026-12-04, after the tenth and last Code IDE wave (`code-ide` P10), merged with the failed-command, tagged-release and chat-tag waves: **34 filed, 9 closed**, open **215 → 240**, rising, for the same reason: the rows of the Apollo, failed-command, tagged-release and chat-tag waves wait on the owner's test. The ship-line composition is 0 of the last 40 `B` rows (`B2218`–`B2410`).
 
 **Direction as of 2026-12-04, after the tenth Code IDE wave: the open count is rising.**
+
 Re-measured 2026-12-05, after the reply-to-a-highlight wave (`B2260`–`B2262`) joined `dev` beside the failed-command, release and sensitivity-label waves: **33 filed, 0 closed**, open **229 → 262**, rising by the three rows this wave filed and built, all claimed until the owner has tested them. Nothing was reopened. The ship-line composition is 0 of the last 40 `B` rows (`B2257`–`B2429`).
 
 **Direction as of 2026-12-05, after the reply-to-a-highlight wave: the open count is rising.**
@@ -416,6 +417,34 @@ Re-measured 2026-12-05, after the reply-to-a-highlight wave (`B2260`–`B2262`) 
 Re-measured 2026-12-05, after the highlight-to-fork wave (`B2263`): **29 filed, 0 closed**, open **234 → 263**, rising by the one row this wave filed and built, claimed until the owner has tested it. Nothing was reopened. The window moved on by one wave. The ship-line composition is 0 of the last 40 `B` rows (`B2258`–`B2429`).
 
 **Direction as of 2026-12-05, after the highlight-to-fork wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the eleventh Code IDE wave (`code-ide` P11, `B2331`, every agent in the Code window), with `dev` and its labels and highlight waves merged in: **24 filed, 1 closed**, open **240 → 263**, rising: the rows of the labels, highlight, Apollo, failed-command and tagged-release waves wait on the owner's test. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2326`–`B2429`).
+
+**Direction as of 2026-12-05, after the eleventh Code IDE wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the twelfth Code IDE wave (`code-ide` P12, `B2332`, Code as its own page): **31 filed, 13 closed**, open **245 → 263**, rising, for the same reason as the eleventh: the rows of the Apollo, failed-command, tagged-release, chat-tag and highlight waves wait on the owner's test. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2327`–`B2429`).
+
+**Direction as of 2026-12-05, after the twelfth Code IDE wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the thirteenth Code IDE wave (`code-ide` P13, `B2333`, people and agents edit one file live): **27 filed, 14 closed**, open **250 → 263**, rising, for the same reason as the twelfth. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2328`–`B2429`).
+
+**Direction as of 2026-12-05, after the thirteenth Code IDE wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the fourteenth Code IDE wave (`code-ide` P14, `B2334`, accept or deny what an agent wrote): **21 filed, 16 closed**, open **258 → 263**, rising, for the same reason as the twelfth. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2329`–`B2429`).
+
+**Direction as of 2026-12-05, after the fourteenth Code IDE wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the fifteenth Code IDE wave (`code-ide` P15, `B2335`, work alongside the agent or watch it, and Ctrl+K): **21 filed, 17 closed**, open **259 → 263**, rising, for the same reason as the twelfth. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2330`–`B2429`).
+
+**Direction as of 2026-12-05, after the fifteenth Code IDE wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the sixteenth Code IDE wave (`code-ide` P16, `B2336`, Tab completions from your own model): **19 filed, 18 closed**, open **262 → 263**, rising, for the same reason as the twelfth. This wave filed one row and closed it, so the open count holds. The ship-line composition is 0 of the last 40 `B` rows (`B2331`–`B2429`).
+
+**Direction as of 2026-12-05, after the sixteenth Code IDE wave: the open count is rising.**
+
+Re-measured 2026-12-05, after the seventeenth Code IDE wave (`code-ide` P17, `B2337`, the Code window as a finished product): **19 filed, 19 closed**, open **263 → 263**, holding: the file-to-close ratio is back to 1.000 now that the waves that filed and held rows have left the window. This wave filed one row and closed it. The ship-line composition is 0 of the last 40 `B` rows (`B2332`–`B2429`).
+
+**Direction as of 2026-12-05, after the seventeenth Code IDE wave: the open count is holding.**
 
 ### A second number, which is the one that moves
 

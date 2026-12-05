@@ -131,7 +131,8 @@ export function pantheonTheme(cm) {
       backgroundColor: 'var(--hl-bg, var(--code-bg, var(--panel)))',
       height: '100%',
     },
-    '.cm-scroller': { fontFamily: 'var(--font-mono, ui-monospace, monospace)', lineHeight: '1.5' },
+    // `B2337`: the person's font, set on the editor by its `font` setting.
+    '.cm-scroller': { fontFamily: 'var(--cde-font, var(--font-mono, ui-monospace, monospace))', lineHeight: '1.5' },
     '.cm-content': { caretColor: 'var(--ctl-accent)' },
     '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ctl-accent)', borderLeftWidth: '2px' },
     '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
@@ -739,13 +740,97 @@ export const DEFAULTS = Object.freeze({
   word_wrap: false, minimap: true, sticky_scroll: true, line_numbers: true,
   indent_with_tabs: false, bracket_matching: true, close_brackets: true,
   highlight_active_line: true, fold_gutter: true,
-  font_size: 14, tab_size: 4,
+  font_size: 14, tab_size: 4, follow_mode: 'alongside',
+  tab_complete: true, complete_model: '', complete_delay: 400,
+  font_family: 'default', editor_theme: 'app', format_on_save: false,
+});
+
+/**
+ * `B2337`: the fonts the editor offers, each ending in the app's monospace so
+ * a font that isn't installed falls back rather than breaks.
+ */
+const _MONO = 'var(--font-mono, ui-monospace, monospace)';
+export const FONT_STACKS = Object.freeze({
+  default: _MONO,
+  jetbrains: `'JetBrains Mono', ${_MONO}`,
+  fira: `'Fira Code', 'Fira Mono', ${_MONO}`,
+  cascadia: `'Cascadia Code', 'Cascadia Mono', ${_MONO}`,
+  source: `'Source Code Pro', ${_MONO}`,
+  consolas: `Consolas, 'Lucida Console', ${_MONO}`,
+  menlo: `Menlo, Monaco, ${_MONO}`,
+  system: 'ui-monospace, SFMono-Regular, Menlo, Consolas, \'Liberation Mono\', monospace',
+});
+
+/**
+ * `B2337`: the editor's own theme. "app" follows the app's theme; any other
+ * name is one of the app's themes, for the editor alone. The window hands in
+ * `themeVars(name)` (from `theme.js`), which returns the `--hl-*` variables for
+ * that theme, or null for a name it doesn't know, which then follows the app.
+ */
+let _themeVars = () => null;
+export function setThemeSource(fn) { _themeVars = typeof fn === 'function' ? fn : () => null; }
+
+/**
+ * `B2337`: a file big enough to make the editor's extras slow. Past any of
+ * these, the minimap, sticky scroll, line wrapping, bracket matching and the
+ * whitespace marks are off for that file, whatever the settings say.
+ */
+export const LARGE = Object.freeze({ chars: 1_000_000, lines: 50_000, line: 5_000 });
+const _sizeCache = new WeakMap();
+
+/** Is this document large (by `LARGE`)? Measured once per version of it. */
+export function isLarge(doc) {
+  if (!doc) return false;
+  if (_sizeCache.has(doc)) return _sizeCache.get(doc);
+  let big = doc.length > LARGE.chars || doc.lines > LARGE.lines;
+  if (!big) {
+    for (const it = doc.iterLines(); ; ) {
+      const r = it.next();
+      if (r.done) break;
+      if (r.value.length > LARGE.line) { big = true; break; }
+    }
+  }
+  _sizeCache.set(doc, big);
+  return big;
+}
+
+/** The settings one document gets: the person's, less the extras a large one can't afford. */
+export function forSize(settings, doc) {
+  const s = settled(settings);
+  if (!isLarge(doc)) return s;
+  return { ...s, minimap: false, sticky_scroll: false, word_wrap: false, bracket_matching: false, whitespace: 'none' };
+}
+
+/** `B2337`: VS Code's keys that the standard set lacks. */
+function _vscodeKeys(cm) {
+  const C = cm.commands;
+  const above = (view) => {
+    const line = view.state.doc.lineAt(view.state.selection.main.head);
+    const indent = /^\s*/.exec(line.text)[0];
+    view.dispatch({ changes: { from: line.from, insert: `${indent}\n` },
+      selection: { anchor: line.from + indent.length }, scrollIntoView: true, userEvent: 'input' });
+    return true;
+  };
+  return cm.state.Prec.high(cm.view.keymap.of([
+    { key: 'Mod-l', run: C.selectLine, preventDefault: true },
+    { key: 'Shift-Mod-Enter', run: above, preventDefault: true },
+    { key: 'Mod-u', run: C.undoSelection, preventDefault: true },
+    { key: 'Shift-Alt-a', run: C.toggleBlockComment, preventDefault: true },
+    { key: 'Shift-Alt-ArrowRight', run: C.selectParentSyntax, preventDefault: true },
+    { key: 'Mod-F2', run: cm.search.selectSelectionMatches, preventDefault: true },
+  ]));
+}
+
+/** The numbers' ranges, as `routes/code_routes.py` `SETTING_NUMBERS` holds them. */
+export const NUMBER_RANGES = Object.freeze({
+  font_size: [9, 32], tab_size: [1, 8], complete_delay: [150, 3000],
 });
 
 /** One setting's extensions. Each lives in its own compartment. */
 const SLOTS = {
   keymap: (cm, s) => (s.keymap === 'vim' ? cm.state.Prec.highest(cm.vim())
-    : s.keymap === 'emacs' ? cm.state.Prec.highest(cm.emacs()) : []),
+    : s.keymap === 'emacs' ? cm.state.Prec.highest(cm.emacs())
+    : s.keymap === 'vscode' ? _vscodeKeys(cm) : []),
   word_wrap: (cm, s) => (s.word_wrap ? cm.view.EditorView.lineWrapping : []),
   minimap: (cm, s) => (s.minimap ? _minimap(cm) : []),
   sticky_scroll: (cm, s) => (s.sticky_scroll ? _sticky(cm) : []),
@@ -761,7 +846,18 @@ const SLOTS = {
   fold_gutter: (cm, s) => (s.fold_gutter ? cm.language.foldGutter({ openText: '⌄', closedText: '›' }) : []),
   whitespace: (cm, s) => (s.whitespace === 'all' ? [cm.view.highlightWhitespace(), cm.view.highlightTrailingWhitespace()]
     : s.whitespace === 'trailing' ? cm.view.highlightTrailingWhitespace() : []),
-  font: (cm, s) => cm.view.EditorView.theme({ '&': { fontSize: `${s.font_size}px` } }),
+  font: (cm, s) => [
+    cm.view.EditorView.theme({ '&': { fontSize: `${s.font_size}px` } }),
+    cm.view.EditorView.editorAttributes.of({ style: `--cde-font: ${FONT_STACKS[s.font_family] || FONT_STACKS.default}` }),
+  ],
+  // `B2337`: the editor's own theme, as the syntax variables on its root.
+  theme: (cm, s) => {
+    const vars = s.editor_theme && s.editor_theme !== 'app' ? _themeVars(s.editor_theme) : null;
+    if (!vars) return [];
+    const style = Object.entries(vars).filter(([k, v]) => /^--hl-[a-z]+$/.test(k) && typeof v === 'string')
+      .map(([k, v]) => `${k}: ${v}`).join('; ');
+    return style ? cm.view.EditorView.editorAttributes.of({ style, class: 'cde-own-theme' }) : [];
+  },
 };
 
 /** Settings with every key present and in range; unknown keys dropped. */
@@ -773,7 +869,8 @@ export function settled(settings) {
     if (typeof DEFAULTS[k] === 'boolean') s[k] = v[k] === true;
     else if (typeof DEFAULTS[k] === 'number') {
       const n = Number(v[k]);
-      if (Number.isFinite(n)) s[k] = k === 'font_size' ? Math.min(32, Math.max(9, Math.round(n))) : Math.min(8, Math.max(1, Math.round(n)));
+      const [lo, hi] = NUMBER_RANGES[k] || [n, n];
+      if (Number.isFinite(n)) s[k] = Math.min(hi, Math.max(lo, Math.round(n)));
     } else if (typeof v[k] === 'string') s[k] = v[k];
   }
   return s;
@@ -790,7 +887,8 @@ export function settled(settings) {
 export function buildExtensions(cm, settings, language, hooks = {}, reuse = null) {
   const { Compartment, EditorState } = cm.state;
   const { EditorView, keymap } = cm.view;
-  const s = settled(settings);
+  // `B2337`: a large file (`hooks.doc`) gets fewer extras, so it stays quick.
+  const s = hooks.doc ? forSize(settings, hooks.doc) : settled(settings);
   // One editor pane keeps one set of compartments for every file it shows,
   // so a setting changed on the pane reaches each file's state the same way.
   const slots = reuse ? reuse.slots : {};
@@ -840,8 +938,8 @@ export function buildExtensions(cm, settings, language, hooks = {}, reuse = null
 }
 
 /** The effects that move an editor to new settings. */
-export function settingsEffects(cm, slots, settings) {
-  const s = settled(settings);
+export function settingsEffects(cm, slots, settings, doc = null) {
+  const s = doc ? forSize(settings, doc) : settled(settings);
   return Object.entries(SLOTS).map(([name, make]) => slots[name].reconfigure(make(cm, s)));
 }
 
@@ -962,4 +1060,5 @@ export default {
   debugField, breakpointsIn, debugExtensions,
   enclosingHeaders, DEFAULTS, settled, buildExtensions, settingsEffects, markRanges, clearMarks, cursorLabel,
   fuzzyScore, fuzzyRank, searchPattern, replaceAllIn,
+  FONT_STACKS, setThemeSource, LARGE, isLarge, forSize,
 };

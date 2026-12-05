@@ -88,6 +88,11 @@ ALLOWED = {
         "A watchdog inside one task run, polling LOCAL foreground state at "
         "0.25s. Spreading it would make 'background means background' arrive "
         "late, which is the behaviour it exists to guarantee.",
+    ("src/code_live.py", "later"):
+        "The debounce that writes a file open live (`code-ide` P13) 0.6s after "
+        "the typing in it stops. It starts when a person types, ends when the "
+        "file is written, and writes to the person's own workstation; spreading "
+        "it only delays their file reaching the disk.",
     ("src/code_dap_relay.py", "_connect"):
         "Runs in the workstation, standard library only, waiting at most a "
         "minute for a debug adapter on 127.0.0.1 to open its port. Nothing "
