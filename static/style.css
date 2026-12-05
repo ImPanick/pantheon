@@ -52411,6 +52411,17 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 /* `code-ide` P11 (`B2331`): who is working in the project. */
 .cde-presence { display: flex; align-items: center; gap: 8px; padding: 4px 14px; border-bottom: 1px solid var(--ctl-edge); font-size: 12px; min-height: 28px; }
 .cde-presence[hidden] { display: none; }
+/* `code-ide` P19 (`B2433`): the offer to follow an agent to the project it
+   started, under the window's header, in the site's accent. */
+.cde-switch {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 12px;
+  border-bottom: 1px solid var(--ctl-edge); font-size: 12.5px; color: var(--ctl-text);
+  background: color-mix(in oklab, var(--ctl-accent) 10%, transparent);
+}
+.cde-switch[hidden] { display: none; }
+.cde-switch-i { display: inline-flex; color: var(--ctl-accent); flex: none; }
+.cde-switch-t { flex: 1 1 220px; min-width: 0; }
+.cde-switch .cde-btn { flex: none; }
 .cde-presence-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; flex: 1; min-width: 0; }
 .cde-presence-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); max-width: 320px; }
 .cde-presence-chip.is-active { color: var(--ctl-text); }
@@ -52478,6 +52489,8 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-files, .cde-search { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
 .cde-files[hidden], .cde-search[hidden], .cde-scm[hidden] { display: none; }
 .cde-files-bar { display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 12px; min-height: 40px; box-sizing: border-box; }
+.cde-project-back { margin-left: -6px; }   /* P19: back to all projects, in line with the name */
+.cde-project-back[hidden] { display: none; }
 .cde-project-name {
   flex: 1 1 auto; min-width: 0; text-align: left; font: inherit; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
   color: var(--ctl-text-2); background: none; border: 0; padding: 4px 0; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

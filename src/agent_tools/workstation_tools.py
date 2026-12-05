@@ -319,6 +319,9 @@ def _sensitive(path: str) -> bool:
 def _sensitive_message(raw_path: str) -> str:
     # The sentence `_resolve_tool_path` gives for the same path, so the model
     # meets one wording for one rule wherever the tool ran. A test holds them equal.
+    from src import system_paths as SP
+    if SP.in_home_state(str(raw_path or "")):
+        return SP.REFUSAL.format(path=raw_path)   # `B2433`: Pantheon's own folder
     return (f"path '{raw_path}' is inside a sensitive directory "
             f"(e.g. .ssh, .gnupg) or matches a sensitive filename")
 
@@ -1288,6 +1291,32 @@ async def _note_pending(st: "_Station", session_id: Optional[str], agent: Option
         logger.info("pending changes not noted: %s", type(e).__name__)
 
 
+async def _note_focus(st: "_Station", owner: Optional[str], agent: Optional[str],
+                      daemon: Optional[Dict], result: Any) -> None:
+    """`code-ide` P19 (`B2433`): the project this tool worked in, kept for the
+    Code window to follow the agent there (`src/code_focus.py`). Never stops
+    the tool: a project that can't be named is one the window doesn't follow."""
+    from src import code_focus
+    try:
+        home = await st.home()
+        there, mounted = projects_folder(daemon, st.account)
+        roots = ([there] if there and mounted else []) + [posixpath.join(home, "projects")]
+        paths = list(st.written)
+        if isinstance(result, dict) and result.get("cwd"):
+            paths.append(str(result["cwd"]))
+        project = code_focus.project_of(workspace=st.workspace, home=home, roots=roots, paths=paths)
+        if project is None:
+            return
+        name = ""
+        if agent:
+            from src.code_children import name_of
+            name = name_of(owner, agent)
+        code_focus.note(owner, project, agent=agent, name=name,
+                        path=st.written[0] if st.written else "")
+    except Exception as e:  # noqa: BLE001 — the tool ran; only the window's following is missing
+        logger.info("agent's project not noted: %s", type(e).__name__)
+
+
 async def _live_turn(account: str, owner: Optional[str], agent: Optional[str]):
     """The live documents' hold around one tool (`src/code_live.py`)."""
     from src import code_live
@@ -1411,6 +1440,7 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
         await turn.finish(st.written)
     if marked:
         await _checkpoint_around(st, tool, session_id, "after", agent)
+    await _note_focus(st, owner, agent, daemon, result)
     if tool == "edit_file":
         desc = result.get("output") or result.get("error") or "edit_file"
     if said:
@@ -1422,6 +1452,30 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
 
 def within(path: str, home: str) -> bool:
     return path == home or path.startswith(home.rstrip("/") + "/")
+
+
+#: `code-ide` P19 (`B2433`). Folders an operating system, a desktop or a
+#: package manager keeps beside a person's projects, never a project of
+#: theirs: the owner saw them listed when looking for a project to open. The
+#: project switcher and the folder picker leave them out (compared without
+#: case, as a Windows folder mounted in arrives with its own capitals).
+SYSTEM_FOLDERS = frozenset({
+    "lost+found", "snap", "thinclient_drives", "$recycle.bin", "recycler",
+    "system volume information", "config.msi", "msocache", "windowsapps",
+    "node_modules", "__pycache__", "site-packages",
+})
+#: In the home itself, the desktop's folders for media, which hold no code.
+HOME_MEDIA_FOLDERS = frozenset({"music", "pictures", "videos", "public", "templates"})
+
+
+def is_system_folder(name: str, *, in_home: bool = False) -> bool:
+    """`B2433`: whether a folder named `name` is one the person never opens as
+    a project (`SYSTEM_FOLDERS`; in the home, `HOME_MEDIA_FOLDERS` too). A
+    dot folder or one Windows marks with `$` or `~$` counts."""
+    low = str(name or "").strip().lower()
+    if not low or low.startswith((".", "$", "~$")):
+        return True
+    return low in SYSTEM_FOLDERS or (in_home and low in HOME_MEDIA_FOLDERS)
 
 
 def projects_folder(daemon: Optional[Dict], account: str) -> Tuple[Optional[str], bool]:

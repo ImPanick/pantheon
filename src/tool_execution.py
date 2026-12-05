@@ -118,6 +118,12 @@ def _is_sensitive_path(resolved: str) -> bool:
         if part in _SENSITIVE_BASENAMES_CF:
             return True
 
+    # `code-ide` P19 (`B2433`): the folders a home keeps Pantheon's own state
+    # in (`src/system_paths.py`), on this machine and in a workstation.
+    from src.system_paths import in_home_state
+    if in_home_state(resolved):
+        return True
+
     # Check filename against known sensitive files.
     return filename in _SENSITIVE_FILE_PATTERNS_CF
 
@@ -202,7 +208,17 @@ def _hidden_from_search(resolved: str) -> bool:
     Pantheon's rule applied to the walks, not upstream's allowlist, so a
     project's own `auth.json` and every content folder stay searchable.
     """
-    return _is_sensitive_path(resolved) or _is_install_record(resolved)
+    from src.system_paths import in_install
+    return _is_sensitive_path(resolved) or _is_install_record(resolved) or in_install(resolved)
+
+
+def _system_refusal(raw_path: str, resolved: str) -> Optional[str]:
+    """`code-ide` P19 (`B2433`): the sentence refusing a path that is one of
+    Pantheon's own folders (`src/system_paths.py`), or None."""
+    from src import system_paths as SP
+    if SP.in_home_state(resolved) or SP.in_install(resolved):
+        return SP.REFUSAL.format(path=raw_path)
+    return None
 
 
 def _tool_path_roots() -> list[str]:
@@ -277,6 +293,9 @@ def _resolve_tool_path(raw_path: str) -> str:
     expanded = os.path.expanduser(str(raw_path).strip())
     resolved = os.path.realpath(expanded)
 
+    said = _system_refusal(raw_path, resolved)
+    if said:
+        raise ValueError(said)
     if _is_sensitive_path(resolved):
         raise ValueError(
             f"path '{raw_path}' is inside a sensitive directory "
@@ -314,6 +333,9 @@ def _resolve_tool_path_in_workspace(workspace: str, raw_path: str) -> str:
     expanded = os.path.expanduser(str(raw_path).strip())
     candidate = expanded if os.path.isabs(expanded) else os.path.join(base, expanded)
     resolved = os.path.realpath(candidate)
+    said = _system_refusal(raw_path, resolved)
+    if said:
+        raise ValueError(said)
     if _is_sensitive_path(resolved):
         raise ValueError(
             f"path '{raw_path}' is inside a sensitive directory "
@@ -566,6 +588,12 @@ def vet_workspace(raw: str) -> Optional[str]:
     # confinement into host-wide file access. A root is its own dirname, which
     # also covers C:\ and \\server\share without platform-specific lists.
     if os.path.dirname(resolved) == resolved:
+        return None
+    # `code-ide` P19 (`B2433`): Pantheon's own folders, a folder holding its
+    # install, and the data directory outside the projects folder are never
+    # a workspace, so neither a person nor an agent works in them as a project.
+    from src.system_paths import project_refusal
+    if project_refusal(resolved):
         return None
     return resolved
 

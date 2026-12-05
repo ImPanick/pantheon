@@ -213,6 +213,7 @@ def test_build_uploaded_file_manifest_filters_and_nulls_unreadable_paths(monkeyp
         outside.write_text("nope", encoding="utf-8")
         missing = upload_dir / "missing.txt"
 
+        import src.runtime_paths
         import src.settings as settings
 
         monkeypatch.setattr(
@@ -220,6 +221,10 @@ def test_build_uploaded_file_manifest_filters_and_nulls_unreadable_paths(monkeyp
             "get_setting",
             lambda key: [str(upload_dir)] if key == "tool_path_extra_roots" else None,
         )
+        # `B2433`: the probe sits in the checkout, which is Pantheon's own
+        # program and refused as such; here it stands for a folder an admin
+        # named, so the install is put somewhere else for the test.
+        monkeypatch.setattr(src.runtime_paths, "get_app_root", lambda: str(root / "app"))
         handler = _ManifestUploadHandler(upload_dir, {
             "good": {
                 "id": "good",

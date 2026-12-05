@@ -68,9 +68,13 @@ async def _browse_workstation(owner: Optional[str], raw: str) -> Dict:
             if e.code not in ("not_found", "outside_home", "forbidden", "bad_request"):
                 raise
     listing = await client.list(account, target)
+    # `code-ide` P19 (`B2433`): the folders a system or desktop keeps beside a
+    # person's own are left out of the picker, as dot folders always were.
+    from src.agent_tools.workstation_tools import is_system_folder
     dirs = sorted(({"name": e["path"], "path": posixpath.join(target, e["path"])}
                    for e in listing.get("entries") or ()
-                   if e.get("type") == "dir" and not str(e.get("path", "")).startswith(".")),
+                   if e.get("type") == "dir"
+                   and not is_system_folder(str(e.get("path", "")), in_home=target == home)),
                   key=lambda d: d["name"].lower())
     return {
         "path": target,
@@ -133,6 +137,10 @@ def setup_workspace_routes():
         if not os.path.isdir(target):
             target = os.path.realpath(start)
 
+        # `code-ide` P19 (`B2433`): Pantheon's own program and stores, and
+        # system folders, are not offered as places to work.
+        from src.agent_tools.workstation_tools import is_system_folder
+        from src.system_paths import in_install
         dirs = []
         try:
             with os.scandir(target) as it:
@@ -141,7 +149,9 @@ def setup_workspace_routes():
                         # Don't follow symlinks when classifying - a symlinked
                         # dir is skipped rather than letting the browser wander
                         # off via a link. Hidden entries are omitted.
-                        if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."):
+                        if (entry.is_dir(follow_symlinks=False) and not entry.name.startswith(".")
+                                and not is_system_folder(entry.name)
+                                and not in_install(entry.path)):
                             # Build the child path server-side with os.path.join
                             # so it's correct on Windows (backslashes) and Linux.
                             dirs.append({"name": entry.name, "path": os.path.join(target, entry.name)})
