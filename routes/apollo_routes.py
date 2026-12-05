@@ -500,10 +500,23 @@ def setup_apollo_routes() -> APIRouter:
     @router.get("/tasks/{task_id}/team")
     async def task_team(request: Request, task_id: str):
         """Phase 5. Who is working on this task's goal and what they said to
-        each other: the goal and every delegate under it, and the goal's log."""
+        each other: the goal and every delegate under it, and the goal's log.
+        A working member carries `now`, what its model is doing (`runs.phase_now`)."""
         owner = _owner(request)
         from src.apollo import fleet as F
-        return await _call(lambda db: F.team(db, owner, tasks.get(db, owner, task_id)))
+
+        def read(db):
+            from src.apollo import runs
+            from src.event_bus import get_task_scheduler
+            out = F.team(db, owner, tasks.get(db, owner, task_id))
+            # What each working member's model is doing now, from its run, so
+            # the board shows every worker live without asking any of them.
+            scheduler = get_task_scheduler()
+            for m in out["members"]:
+                if m["state"] == "working":
+                    m["now"] = runs.phase_now(db, tasks.get(db, owner, m["id"]), scheduler)
+            return out
+        return await _call(read)
 
     @router.get("/tasks/{task_id}/chat")
     async def task_chat(request: Request, task_id: str):

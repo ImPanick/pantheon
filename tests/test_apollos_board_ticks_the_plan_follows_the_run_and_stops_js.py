@@ -122,6 +122,7 @@ _STUBS = {
         "  const el = document.createElement('section'); el.className = 'tc-stub';\n"
         "  return { el, taskId: String(id), destroy() { el.remove(); } };\n"
         "}\n"
+        "export function popOutTaskChat() {}\n"
     ),
 }
 
@@ -291,8 +292,9 @@ def test_the_board_follows_the_teammate_the_work_was_handed_to(box):
         out(o);
     """)
     assert o["head"] == "Waiting · Led by Ops lead"
-    assert o["team"] == ["Install DockerOps lead · Leads the goal · Waiting · 2 of 3 done",
-                         "Run apt and install docker.ioWorkstation operator · Delegate · Working · 1 of 2 done"]
+    # Each row ends with its Talk button (`test_apollos_board_lets_you_talk_to_each_worker_js`).
+    assert o["team"] == ["Install DockerOps lead · Leads the goal · Waiting · 2 of 3 doneTalk",
+                         "Run apt and install docker.ioWorkstation operator · Delegate · Working · 1 of 2 doneTalk"]
     assert o["now"] == ["Workstation operator: Run apt and install docker.io"]
     assert o["steps"] == ["bashsudo apt-get updaterunning"]
     assert o["label"] == "What Workstation operator just did"

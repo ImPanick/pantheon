@@ -7080,7 +7080,7 @@ class TaskScheduler:
         except Exception:
             _task_fallbacks = []
         try:
-            async with _apollo_watch.watching(_watch):
+            async with _apollo_watch.watching(_watch, session_id):
                 async for event_str in stream_agent_loop(
                     endpoint_url=endpoint_url,
                     model=model,

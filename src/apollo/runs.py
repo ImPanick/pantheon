@@ -1118,6 +1118,21 @@ def _team_still_open(db, task) -> bool:
     return False
 
 
+def phase_now(db, task, scheduler=None) -> Optional[Dict[str, Any]]:
+    """What the model on `task`'s lead's run is doing right now (`apollo.watch`):
+    reading its prompt, writing, a tool. None when no run of it is going in
+    this process. Read from the run's own state, never by asking a model."""
+    if scheduler is None:
+        return None
+    now = run_now(db, task)
+    if now["status"] != "going" or not now["run_id"]:
+        return None
+    try:
+        return (scheduler.run_live(now["run_id"]) or {}).get("phase") or None
+    except Exception:
+        return None
+
+
 def live(db, task, scheduler=None, *, whole: bool = False) -> Dict[str, Any]:
     """The board's view of a task's run right now: where it is (`run_now`),
     what it is saying and doing if it is going in this process, and the last

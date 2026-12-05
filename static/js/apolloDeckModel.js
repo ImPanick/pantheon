@@ -232,6 +232,9 @@ export function planSteps(team) {
       id: m.id, title: m.title || '', depth: Number(m.depth) || 0,
       owner: m.lead_name || m.lead || 'Apollo', role: teamRole(m), dot: dotOf(m.state),
       plan: ticks.words,
+      // What its model is doing right now, from its run (`GET …/team`): only
+      // a member that is working has one.
+      now: m.state === 'working' ? phaseWords(m.now) : '',
     };
   });
 }

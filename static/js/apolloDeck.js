@@ -44,7 +44,7 @@ import uiModule from './ui.js';
 import * as M from './apolloPaneModel.js';
 import * as D from './apolloDeckModel.js';
 import * as Sp from './apolloSpaces.js';
-import { createTaskChat } from './apolloTaskChat.js';
+import { createTaskChat, popOutTaskChat } from './apolloTaskChat.js';
 import { renderText } from './apolloText.js';
 
 const DECK_ID = 'apollo-deck';
@@ -796,6 +796,11 @@ function _drawGoal(task, team, live) {
       li.appendChild(_dot(st.dot));
       li.appendChild(_el('span', 'apo-step-t', st.title));
       li.appendChild(_el('span', 'apo-step-who', [st.owner, st.role, st.dot.words, st.plan].filter(Boolean).join(' · ')));
+      if (st.now) li.appendChild(_el('span', 'apo-step-now', `${st.now}.`));
+      // Each of them can be talked to: its own chat opens beside the board,
+      // and words sent while it works reach it at its next step.
+      li.appendChild(_btn('apo-step-talk', 'Talk', () => popOutTaskChat(st.id, { title: st.title }),
+        `Talk to ${st.owner} about ${st.title}`));
       ol.appendChild(li);
     }
     p.body.appendChild(ol);

@@ -871,7 +871,7 @@ _PRIVATE_ACTION_WRITES: Mapping[str, frozenset[str]] = MappingProxyType(
                                        "rename_folder", "move_folder", "move",
                                        "remove_folder", "reorganise", "apply_plan"}),
         "manage_memory": frozenset({"add", "edit", "delete"}),
-        "apollo": frozenset({"create_task", "start_task", "update_task", "ask", "note",
+        "apollo": frozenset({"create_task", "start_task", "update_task", "ask", "tell", "note",
                              "settle_note", "remember", "confirm", "forget",
                              "nudge_voice"}),
         "manage_notes": frozenset({"add", "update", "delete", "toggle_item"}),

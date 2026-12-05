@@ -190,14 +190,18 @@ def live(slot: Dict[str, Any], *, clock: Callable[[], float] = time.monotonic) -
 
 
 @contextlib.asynccontextmanager
-async def watching(watch: Optional[RunWatch]):
-    """Run the guard beside the block, and stop it after."""
+async def watching(watch: Optional[RunWatch], session_id: Optional[str] = None):
+    """Run the guard beside the block, and stop it after. While it runs, the
+    lead's session takes the person's words (its task chat, Apollo's `tell`),
+    which the loop drains at its next step (`agent_runs.steerable_while`)."""
     if watch is None:
         yield
         return
+    from src import agent_runs
     guard = asyncio.get_running_loop().create_task(watch.guard(asyncio.current_task()))
     try:
-        yield
+        with agent_runs.steerable_while(session_id):
+            yield
     finally:
         guard.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
