@@ -424,6 +424,33 @@ async def worktree(repo: Repo, op: str, folder: str, branch: Optional[str] = Non
     return await worktrees(repo)
 
 
+
+# ── what .gitignore hides (`code-ide` P12, `B2332`) ─────────────────────────
+
+def parse_ignored(raw: str) -> set:
+    """The names in one folder that git ignores there, from `git ls-files -z
+    --others --ignored --exclude-standard --directory` run in that folder: a
+    file is named as it is, an ignored folder with a `/` after it. A path
+    deeper down (an ignored file inside a folder that is not ignored) says
+    nothing about the folder, so it is left out."""
+    out = set()
+    for item in raw.split("\0"):
+        name = item[:-1] if item.endswith("/") else item
+        if name and "/" not in name and name not in (".", ".."):
+            out.add(name)
+    return out
+
+
+async def ignored_here(client, account: str, folder: str) -> set:
+    """The names directly in `folder` that the project's `.gitignore` files
+    (and git's own excludes) hide; empty outside a repository or when git
+    cannot answer, so the tree then hides nothing it cannot account for."""
+    got = await _exec(client, account, folder, _git(None, "ls-files", "-z", "--others", "--ignored",
+                                                    "--exclude-standard", "--directory", "--", "."))
+    if got["exit_code"] != 0:
+        return set()
+    return parse_ignored(got["stdout"])
+
 __all__ = ["GitViewError", "Repo", "open_repo", "status", "base_text", "hunks", "apply_hunk",
            "file_op", "blame", "commit", "worktrees", "worktree", "parse_status", "parse_diff",
-           "parse_blame", "parse_worktrees", "HUNK_OPS", "FILE_OPS"]
+           "parse_blame", "parse_worktrees", "HUNK_OPS", "FILE_OPS", "parse_ignored", "ignored_here"]

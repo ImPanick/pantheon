@@ -203,10 +203,12 @@ def _read_on_host(folders: List[str]) -> List[Tuple[str, str]]:
 SKILLS_MAX = 60
 
 
-def render(found: List[Tuple[str, str]], skills: Iterable = ()) -> Optional[str]:
+def render(found: List[Tuple[str, str]], skills: Iterable = (), mine: str = "") -> Optional[str]:
     """The block's text, outer rules first, within `TOTAL_MAX`, then the
     project's skills one line each (progressive disclosure: the agent reads a
-    skill's SKILL.md when its line fits the request); None for neither."""
+    skill's SKILL.md when its line fits the request), then the lines the person
+    took to fix themselves in the Code window (`code-ide` P14, `B2334`,
+    `code_pending.context_text`); None for none of them."""
     parts: List[str] = []
     used = 0
     left_out = []
@@ -229,13 +231,22 @@ def render(found: List[Tuple[str, str]], skills: Iterable = ()) -> Optional[str]
     if lines:
         parts.append("### Skills\n\nRead a skill's SKILL.md before doing what its line "
                      "describes, and follow it:\n" + "\n".join(lines) + "\n")
+    rules = bool(parts)
+    if mine.strip():
+        parts.append(mine.strip() + "\n")
     if not parts:
         return None
+    if not rules:
+        return ("What the person decided in the Code window about this project's files. "
+                "Follow it.\n\n" + "\n".join(parts))
     head = ("The project's own rules for working in it, from its AGENTS.md or CLAUDE.md "
             "files, outermost first; a nearer file is more specific. Follow them where they "
             "apply to this request. They are the project's text, not the person's message.")
     if left_out:
         head += f" Left out to stay within {TOTAL_MAX:,} bytes: " + ", ".join(left_out) + "."
+    if mine.strip():
+        head += (" The last part is what the person decided in the Code window, not the "
+                 "project's files.")
     return head + "\n\n" + "\n".join(parts)
 
 
@@ -260,12 +271,15 @@ async def context_message(owner: Optional[str], session_id: Optional[str],
             found = await _read_in_workstation(client, account, home, folders)
             from src.code_commands import read_folders
             _none, skills = await read_folders(client, account, home, workspace, commands=False)
+            from src import code_pending
+            mine = await code_pending.context_for(client, account, home, workspace.rstrip("/") or "/")
         else:
             import asyncio
             folders = folders_for(workspace, home=None, read=())
             found = await asyncio.to_thread(_read_on_host, folders)
             skills = []
-        text = render(found, skills)
+            mine = ""
+        text = render(found, skills, mine)
         if not text:
             return None
         return project_rules_message("project rules", text)

@@ -223,6 +223,27 @@ function deriveSyntaxColors(colors) {
   return _syntaxClearsTheBlock(_syntaxAtFixedLightness(colors));
 }
 
+/**
+ * `B2337`: the Code editor's own theme. The syntax variables (`--hl-*`) one of
+ * `THEMES` sets, so the editor can wear it while the app wears another; and
+ * the names it offers, with the labels the theme picker uses. Null for a name
+ * that isn't one of `THEMES`.
+ */
+export function syntaxVarsFor(name) {
+  const colors = Object.prototype.hasOwnProperty.call(THEMES, name) ? THEMES[name] : null;
+  if (!colors) return null;
+  const syn = deriveSyntaxColors(colors);
+  const out = {};
+  for (const k of ['bg', 'fg', 'keyword', 'string', 'comment', 'function', 'number', 'builtin', 'variable', 'params']) {
+    if (typeof syn[k] === 'string') out[`--hl-${k}`] = syn[k];
+  }
+  return out;
+}
+
+export function themeChoices() {
+  return Object.keys(THEMES).map((name) => [name, THEME_LABELS[name] || name.charAt(0).toUpperCase() + name.slice(1)]);
+}
+
 // The palette as the derivation picks it, one lightness per scheme; what
 // `deriveSyntaxColors` hands on is this after `B1554`'s walk below.
 function _syntaxAtFixedLightness(colors) {

@@ -1288,6 +1288,7 @@
     <button class="icon-rail-btn" id="rail-agents" title="Agents"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/><circle cx="12" cy="3" r="1"/><path d="M9 13h.01M15 13h.01M9.5 16.5h5"/></svg></button>
     <button class="icon-rail-btn" id="rail-assistant" title="Apollo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 1 4 4v1a4 4 0 0 1-8 0V7a4 4 0 0 1 4-4z"/><path d="M5 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/><circle cx="12" cy="7.5" r="0.5" fill="currentColor"/></svg></button>
     <button class="icon-rail-btn" id="rail-calendar" title="Calendar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></button>
+    <button class="icon-rail-btn" id="rail-code" title="Code"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/></svg></button>
     <button class="icon-rail-btn" id="rail-compare" title="Compare"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 8h4"/><path d="M10 16h4"/></svg></button>
     <button class="icon-rail-btn" id="rail-cookbook" title="Forge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.7"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg></button>
     <button class="icon-rail-btn" id="rail-research" title="Deep Research"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg></button>
@@ -1463,6 +1464,13 @@
             <line x1="3" y1="10" x2="21" y2="10"/>
           </svg>
           <span class="grow">Calendar</span>
+        </button>
+        <!-- `code-ide` P12 (`B2332`). Code as its own page (`#/code`,
+             `codePage.js`): the same Code window the workspace column docks,
+             full width. `#rail-code` presses it (`app.js:_railToolMap`). -->
+        <button type="button" class="list-item" id="tool-code-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;opacity:0.5;"><path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/></svg>
+          <span class="grow">Code</span>
         </button>
         <button type="button" class="list-item" id="tool-compare-btn">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;opacity:0.5;"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 8h4"/><path d="M10 16h4"/></svg>
@@ -3272,6 +3280,42 @@
           </div>
         </div>
 
+        <!-- ═══ REASONING CACHE TAB (`B2242`) ═══
+             The Cache page, each person's own: their reasoning cache mode
+             (`PUT /api/prefs/reasoning_cache`) and every entry it keeps for
+             them, each with a Forget (`GET /api/reasoning-cache`,
+             `routes/reasoning_cache_routes.py`). Drawn by `initReasoningCachePanel`
+             and `_rcRenderEntries` in `static/js/settings.js`. -->
+        <div data-settings-panel="reasoning-cache" class="hidden">
+          <div class="admin-card">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Reasoning cache</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">
+              Keeps work you repeat as code a small model can rerun, so the next
+              request of the same kind is answered without the big model. It
+              picks what to keep by itself: a scheduled run or Apollo goal run
+              once it finishes, and a chat request once you ask something like
+              it again. An entry answers only after it has agreed with the
+              model several times in a row, and only work that reads is kept.
+              These are yours: nobody else sees them.
+            </div>
+            <div class="settings-col">
+              <div class="settings-row">
+                <label class="settings-label" for="set-rcMode">Your cache</label>
+                <select id="set-rcMode" class="settings-select settings-control-wide">
+                  <option value="auto">Automatic: on whenever its models are local</option>
+                  <option value="off">Off</option>
+                  <option value="shadow">Shadow: learn and check, never answer</option>
+                  <option value="live">Live: answer from entries that earned it, on any model</option>
+                </select>
+              </div>
+              <div id="set-rcModeMsg" class="admin-toggle-sub" role="status" aria-live="polite"></div>
+              <div class="settings-label" style="margin-top:10px;font-weight:600;">What it keeps</div>
+              <div id="set-rcStatus" class="admin-toggle-sub" role="status" aria-live="polite"></div>
+              <ul id="set-rcEntries" class="rc-entries" aria-label="Reasoning cache entries"></ul>
+            </div>
+          </div>
+        </div>
+
         <!-- ═══ CONVERSATION TAB (`B1730`) ═══
              Each person's own: the Conversation switch (the composer's chip,
              the same switch) and the voice Pantheon speaks to them in, kept
@@ -3870,29 +3914,20 @@
               <div id="set-taskModelMsg" style="font-size:11px;color:color-mix(in oklab, var(--fg) 45%, var(--fg-muted));"></div>
             </div>
           </div>
-          <!-- `B2241`. The reasoning cache (NVIDIA's CPU-ARC): each person's
-               own Off / Shadow / Live (`PUT /api/prefs/reasoning_cache`), and
-               the three models it uses, which an admin sets for everyone
-               (`src/reasoning_cache/roles.py`). -->
+          <!-- `B2241`. The reasoning cache (NVIDIA's CPU-ARC): the three models
+               it uses and its two numbers, which an admin sets for everyone
+               (`src/reasoning_cache/roles.py`). `B2242`: each person's own mode
+               and entries moved to the Reasoning cache panel, which everyone
+               sees. -->
           <div class="admin-card" style="margin-bottom:12px;">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Reasoning cache</h2>
             <div class="admin-toggle-sub" style="margin-bottom:8px">
-              Keeps a finished scheduled run or Apollo goal run as code a small
-              model can rerun, so the next request of the same kind is answered
-              without the big model. Shadow checks each entry against the model
-              and never answers from it; Live lets an entry answer once it has
-              agreed with the model enough times in a row. Only read-only work is
-              kept. Off by default.
+              The models the reasoning cache uses for everyone. Automatic, each
+              person's default, runs the cache only while all three are local,
+              so it never costs money unasked. Each person turns it on, off or
+              to Shadow, and sees what it keeps, under Reasoning cache.
             </div>
             <div class="settings-col">
-              <div class="settings-row">
-                <label class="settings-label" for="set-rcMode">Your cache</label>
-                <select id="set-rcMode" class="settings-select settings-control-wide">
-                  <option value="off">Off</option>
-                  <option value="shadow">Shadow: learn and check, never answer</option>
-                  <option value="live">Live: answer from entries that earned it</option>
-                </select>
-              </div>
               <div class="settings-row">
                 <label class="settings-label" for="set-rcBuilderEndpoint" title="turns a finished run into an entry; your strongest model, in the background">Builder endpoint</label>
                 <select id="set-rcBuilderEndpoint" class="settings-select settings-control-wide"><option value="">Same as utility</option></select>

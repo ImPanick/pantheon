@@ -25,6 +25,7 @@ export const UI_VIS_MAP = {
   'tool-agents':         '#tool-agents-btn, #rail-agents',         // P24-12
   'tool-assistant':      '#tool-assistant-btn, #rail-assistant',   // B1044
   'tool-calendar':       '#tool-calendar-btn, #rail-calendar',
+  'tool-code':           '#tool-code-btn, #rail-code',             // code-ide P12
   'tool-compare':        '#tool-compare-btn, #rail-compare',
   'tool-cookbook':       '#tool-cookbook-btn, #rail-cookbook',
   'tool-research':       '#tool-research-btn, #rail-research',
@@ -260,6 +261,13 @@ export const TOOL_VISIBILITY = Object.freeze({
   agents: _tool({
     label: 'Agents', doors: ['tool-agents-btn', 'rail-agents'],
     windows: ['agents-modal'], routes: ['/agents'], ui: 'tool-agents',
+  }),
+  // `code-ide` P12 (`B2332`). Code as its own page (`codePage.js`). No switch
+  // of its own: its routes answer only a person with a workstation
+  // (`routes/code_routes.py:_place`), and the window says why when not.
+  code: _tool({
+    label: 'Code', doors: ['tool-code-btn', 'rail-code'],
+    windows: ['code-ide-modal'], ui: 'tool-code',
   }),
   workbench: _tool({
     label: 'Workbench', doors: ['tool-workbench-btn', 'rail-workbench'],

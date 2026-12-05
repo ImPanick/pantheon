@@ -16,7 +16,8 @@
 // and is a full-screen sheet at phone width. Apollo points at code through
 // `window.pantheonCode` (open, reveal, highlight, clear): it opens a file,
 // marks lines, and hands back where on screen they are so the orb can go
-// there.
+// there; `project` (P11) opens a project and binds one of the person's goals
+// to it, so the goal's leads work there.
 //
 // No server string is parsed as HTML: markup is built with `createElement`
 // and text goes in as `textContent`. The one exception is a Markdown
@@ -33,7 +34,16 @@ import { createReviewPane } from './codeReview.js';
 import { createTryIt } from './codeTry.js';
 import { createScmPane } from './codeScm.js';
 import { createDebugPane } from './codeDebug.js';
+import { createPresence } from './codePresence.js';
+import { codePage } from './codePage.js';
+import * as LV from './codeLive.js';
 import * as LS from './codeLsp.js';
+import * as PD from './codePending.js';
+import { createFollow, takesOver } from './codeFollow.js';
+import * as IN from './codeInline.js';
+import * as CC from './codeComplete.js';
+import { getAuthStatus, getSettings, invalidateSettings } from './appConfig.js';
+import { syntaxVarsFor, themeChoices } from './theme.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
 
 export const MODAL_ID = 'code-ide-modal';
@@ -41,6 +51,8 @@ const PREF = '/api/prefs/code_editor';
 const WATCH_WAIT_MS = 25000;
 const TABS_LS = 'pantheon-code-tabs:';
 const CHAT_LS = 'pantheon-code-chat-shown';
+// `code-ide` P12: whether the tree shows dotfiles and what .gitignore hides.
+const ALL_LS = 'pantheon-code-tree-all';
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 'svg'];
 const PHONE = '(max-width: 768px)';
 
@@ -83,6 +95,11 @@ const SVG = {
   redo: '<path d="M15 7.5l4.5 4.5-4.5 4.5"/><path d="M19.5 12H9a4.5 4.5 0 000 9h2"/>',
   review: '<path d="M6 3.5v17M18 3.5v17"/><path d="M9.5 8h-7M14.5 16h7M12 5v14"/>',
   minus: '<path d="M5.5 12h13"/>',
+  // `code-ide` P12: the page, the tree's "show everything" and "reveal".
+  page: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 8.5h17M8.5 8.5v11"/>',
+  dock: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M13.5 4.5v15"/><path d="M16 10l2 2-2 2"/>',
+  eyeOff: '<path d="M2.5 12s3.5-6.5 9.5-6.5c1.6 0 3 .4 4.2 1M21.5 12s-3.5 6.5-9.5 6.5c-1.6 0-3-.4-4.2-1"/><path d="M4.5 19.5l15-15"/>',
+  locate: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
   branch: '<circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8.5" r="2"/><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6"/>',
 };
 function _svg(name, size = 16) {
@@ -103,6 +120,10 @@ function _svg(name, size = 16) {
 /* ───────────── state ───────────── */
 
 let _cm = null;          // the CodeMirror bundle
+/** `B2337`: rows a folder draws at a time in the tree. */
+const TREE_PAGE = 500;
+// `B2337`: the editor can wear one of the app's themes while the app wears another.
+E.setThemeSource(syntaxVarsFor);
 let _win = null;         // the built window's parts
 let _gen = 0;            // a loop or load started before a reopen is dropped
 let _project = '';       // the project folder, absolute, in the workstation
@@ -124,11 +145,22 @@ let _review = null;      // the review pane (`codeReview.js`, P4)
 let _try = null;         // Run → Try the app (`codeTry.js`, P10)
 let _scm = null;         // the Source Control view (`codeScm.js`, P5)
 let _debug = null;       // Run and Debug, and Testing (`codeDebug.js`, P7)
+let _presence = null;    // who is working where (`codePresence.js`, P11)
+let _showAll = false;    // the tree shows dotfiles and ignored files (P12)
+try { _showAll = localStorage.getItem(ALL_LS) === '1'; } catch (_) { /* private mode */ }
 let _stopAt = null;      // where the program is paused: {path, line}
 // `code-ide` P6: the file endings a language server was found for in this
 // project (null until asked), and what the servers say, for the Problems tab.
 let _lspEnds = null;
 let _problems = { files: {}, seq: 0, servers: [] };
+// `code-ide` P14 (`B2334`): what agents wrote that waits for the person's Accept
+// or Deny (`src/code_pending.py`): path → {base, base_sha, agents, names…}.
+let _pending = { files: new Map(), mine: [], asks: [] };
+let _pendingTimer = 0;
+let _follow = null;      // alongside or watching the agent (`codeFollow.js`, P15)
+let _completeInfo = null;   // the admin's default completion model and today's allowance (P16)
+let _completeSaid = '';     // the last completion refusal said, so it is said once
+const _inlineAsks = new Map();   // path -> the last thing Ctrl+K was asked there
 
 function _el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -154,6 +186,13 @@ function _btn(text, onClick, cls = '') {
   return b;
 }
 
+/** `B2337`: tell a screen reader something the page shows only by sight. */
+function _announce(text) {
+  if (!_win || !_win.said) return;
+  _win.said.textContent = '';
+  setTimeout(() => { if (_win && _win.said) _win.said.textContent = String(text || ''); }, 30);
+}
+
 function _say(msg) {
   try { uiModule.showToast(msg); } catch (_) { /* no toast host */ }
 }
@@ -172,8 +211,9 @@ class ApiError extends Error {
   }
 }
 
-async function _api(path, { method = 'GET', body } = {}) {
+async function _api(path, { method = 'GET', body, signal } = {}) {
   const opts = { method, credentials: 'same-origin', headers: {}, cache: 'no-store' };
+  if (signal) opts.signal = signal;
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
@@ -218,6 +258,8 @@ function _build() {
   acts.appendChild(projectBtn);
   acts.appendChild(_ibtn('agent', 'Show or hide the agent (Ctrl+Alt+I)', () => _chat && _chat.toggle(), 'cde-agent-toggle'));
   acts.appendChild(_ibtn('gear', 'Editor settings', () => _openSettings()));
+  const pageBtn = _ibtn('page', 'Open Code as its own page', () => _togglePage(), 'cde-page-toggle');
+  acts.appendChild(pageBtn);
   const close = _el('button', 'close-btn');
   close.type = 'button';
   close.title = 'Close';
@@ -261,12 +303,15 @@ function _build() {
   const filesBar = _el('div', 'cde-files-bar');
   // The header hides when the window docks, so the project and the
   // settings are reachable from the files bar and the status bar too.
-  const projectName = _btn('No project', () => _pickProject(), 'cde-project-name');
+  const projectName = _btn('No project', () => _switchProject(), 'cde-project-name');
   filesBar.appendChild(projectName);
   filesBar.appendChild(_ibtn('newFile', 'New file', () => _newEntry('new_file')));
   filesBar.appendChild(_ibtn('newFolder', 'New folder', () => _newEntry('new_folder')));
   filesBar.appendChild(_ibtn('refresh', 'Read the folder again', () => _refreshTree()));
   filesBar.appendChild(_ibtn('collapse', 'Collapse folders', () => { for (const [k, v] of _tree) if (k) v.open = false; _renderTree(); }));
+  filesBar.appendChild(_ibtn('locate', 'Reveal the open file in the tree', () => revealInTree()));
+  const allBtn = _ibtn('eyeOff', '', () => _setShowAll(!_showAll), 'cde-tree-all');
+  filesBar.appendChild(allBtn);
   const tree = _el('ul', 'cde-tree');
   tree.setAttribute('role', 'tree');
   tree.setAttribute('aria-label', 'Files');
@@ -319,6 +364,10 @@ function _build() {
   agentBtn.title = 'Agent (Ctrl+Alt+I)';
   agentBtn.setAttribute('aria-label', 'Show or hide the agent');
   bar.appendChild(agentBtn);
+  // `code-ide` P15: work alongside the agent, or watch it and follow it.
+  const modeBtn = _btn('', () => _flipMode(), 'cde-bar-item cde-bar-btn cde-mode-btn');
+  modeBtn.setAttribute('aria-pressed', 'false');
+  bar.appendChild(modeBtn);
   bar.appendChild(cursor);
   bar.appendChild(grow);
   bar.appendChild(keys);
@@ -326,21 +375,28 @@ function _build() {
   bar.appendChild(enc);
   bar.appendChild(lang);
   bar.appendChild(_ibtn('gear', 'Editor settings', () => _openSettings(), 'cde-bar-ibtn'));
+  // The header hides when the window docks, so the page is a press away here too.
+  const barPage = _ibtn('page', 'Open Code as its own page', () => _togglePage(), 'cde-bar-ibtn cde-page-toggle');
+  bar.appendChild(barPage);
 
   const layer = _el('div', 'cde-layer');
   layer.hidden = true;
 
   content.appendChild(header);
   content.appendChild(status);
+  // `B2337`: what a screen reader hears that the page doesn't paint (a Tab completion).
+  const said = _el('p', 'a11y-visually-hidden');
+  said.setAttribute('aria-live', 'polite');
+  content.appendChild(said);
   content.appendChild(main);
   content.appendChild(bar);
   content.appendChild(layer);
   modal.appendChild(content);
   content.addEventListener('keydown', _keys, true);
   return {
-    modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
+    modal, content, header, status, said, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
     files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
-    termBtn, agentBtn,
+    termBtn, agentBtn, modeBtn, allBtn, pageBtns: [pageBtn, barPage],
   };
 }
 
@@ -455,6 +511,10 @@ function _renderTabs(g) {
     tab.classList.toggle('is-dirty', _dirty(doc));
     tab.classList.toggle('is-gone', !!doc.gone);
     tab.title = doc.preview ? `Preview of ${doc.of}` : path;
+    // `B2331`: an agent is writing this file now.
+    const writer = _presence && !doc.preview ? _presence.writer(path) : '';
+    tab.classList.toggle('is-agent', !!writer);
+    if (writer) tab.title = `${path}: ${writer} is changing it`;
     const name = _el('button', 'cde-tab-name', _docLabel(doc));
     name.type = 'button';
     name.addEventListener('click', () => _show(gi, path));
@@ -466,6 +526,27 @@ function _renderTabs(g) {
     x.appendChild(_svg('x', 12));
     x.addEventListener('click', (e) => { e.stopPropagation(); _closeTab(gi, path); });
     tab.appendChild(name);
+    if (writer) {
+      const badge = _el('span', 'cde-tab-agent', writer);
+      badge.setAttribute('aria-label', `${writer} is changing this file`);
+      tab.appendChild(badge);
+    }
+    // `B2333`: who else is in this file now.
+    const others = LV.peerNames((doc.peers || []).filter((p) => p.kind === 'person'));
+    if (others.length) {
+      const here = _el('span', 'cde-tab-peers', String(others.length));
+      here.title = `Also editing: ${others.join(', ')}`;
+      here.setAttribute('aria-label', here.title);
+      tab.appendChild(here);
+    }
+    // `B2334`: changes an agent made here that wait for Accept or Deny.
+    const waiting = doc.kind === 'text' && _pending.files.has(path) ? _pendingCount(doc) : 0;
+    if (waiting) {
+      const pend = _el('span', 'cde-tab-pending', String(waiting));
+      pend.title = `${waiting} change${waiting === 1 ? '' : 's'} to accept or deny`;
+      pend.setAttribute('aria-label', pend.title);
+      tab.appendChild(pend);
+    }
     tab.appendChild(x);
     g.tabs.appendChild(tab);
   }
@@ -477,20 +558,50 @@ function _renderTabs(g) {
   if (!g.paths.length) _emptyHost(g);
 }
 
+/**
+ * The welcome page (`B2337`): what shows where no file is open. Recent
+ * projects, the ways in (open a folder, a file, a new file, every command),
+ * the keys that matter most and where the editor's settings are.
+ */
 function _emptyHost(g) {
   if (g.view) g.view.dom.hidden = true;
   g.other.hidden = false;
   g.other.textContent = '';
-  const box = _el('div', 'cde-empty');
+  const box = _el('div', 'cde-empty cde-welcome');
+  box.setAttribute('role', 'region');
+  box.setAttribute('aria-label', 'Welcome');
+  box.appendChild(_el('p', 'cde-empty-t', _project ? `${_base(_project)}: no file open.` : 'Open a project to start.'));
   if (!_project) {
-    box.appendChild(_el('p', 'cde-empty-t', 'Open a project to start.'));
     box.appendChild(_el('p', 'cde-empty-s', 'A project is a folder in your workstation home. The terminal, the agent and this editor all see the same files.'));
-    box.appendChild(_btn('Open project', () => _pickProject(), 'cde-btn-primary'));
-  } else {
-    box.appendChild(_el('p', 'cde-empty-t', 'No file open.'));
+  }
+  const start = _el('div', 'cde-welcome-acts');
+  start.appendChild(_btn(_project ? 'Open another folder…' : 'Open folder…', () => _pickProject(), _project ? '' : 'cde-btn-primary'));
+  if (_project) {
+    start.appendChild(_btn('Open file…', () => _quickOpen(), 'cde-btn-primary'));
+    start.appendChild(_btn('New file…', () => _newEntry('new_file')));
+  }
+  start.appendChild(_btn('Every command', () => _palette('>')));
+  box.appendChild(start);
+  const recent = (_settings.recent_projects || []).filter((p) => p !== _project).slice(0, 8);
+  if (recent.length) {
+    box.appendChild(_el('p', 'cde-welcome-h', 'Recent projects'));
+    const ul = _el('ul', 'cde-welcome-recent');
+    for (const p of recent) {
+      const li = _el('li');
+      const b = _btn('', () => _setProject(p), 'cde-welcome-proj');
+      b.appendChild(_el('span', 'cde-welcome-name', _base(p)));
+      b.appendChild(_el('span', 'cde-welcome-path', p));
+      b.setAttribute('aria-label', `Open ${_base(p)}, ${p}`);
+      li.appendChild(b);
+      ul.appendChild(li);
+    }
+    box.appendChild(ul);
+  }
+  if (_project) {
     const keys = _el('ul', 'cde-empty-keys');
     for (const [k, what] of [['Ctrl+P', 'Open a file by name'], ['Ctrl+Shift+P', 'Every command'],
-      ['Ctrl+Shift+F', 'Find in files'], ['Ctrl+\\', 'Split the editor']]) {
+      ['Ctrl+Shift+F', 'Find in files'], ['Ctrl+K', 'Edit the selection with the model'],
+      ['Ctrl+Alt+I', 'Show or hide the agent'], ['Ctrl+\\', 'Split the editor']]) {
       const li = _el('li');
       li.appendChild(_el('kbd', '', k));
       li.appendChild(_el('span', '', what));
@@ -498,6 +609,8 @@ function _emptyHost(g) {
     }
     box.appendChild(keys);
   }
+  const keymap = { default: 'Standard', vscode: 'VS Code', vim: 'Vim', emacs: 'Emacs' }[_settings.keymap] || 'Standard';
+  box.appendChild(_btn(`Editor settings (keys: ${keymap})`, () => _openSettings(), 'cde-welcome-set'));
   g.other.appendChild(box);
 }
 
@@ -512,6 +625,7 @@ function _textState(doc) {
 
 function _dirty(doc) {
   if (doc.kind !== 'text') return false;
+  if (doc.live && doc.live.isLive()) return doc.live.pending();   // `B2333`: the server writes it
   const st = _textState(doc);
   return !!(st && doc.saved && !st.doc.eq(doc.saved));
 }
@@ -532,13 +646,38 @@ function _edFor(doc, gi) {
   const source = doc.ed.find((x) => x);
   const text = source ? source.state.doc : doc.initial;
   const lang = doc.langOverride || E.languageFor(_cm, doc.path);
+  // `B2337`: measured once, so a large file is built without the extras it can't afford.
+  const sized = typeof text === 'string' ? _cm.state.Text.of(text.split(/\r\n|\r|\n/)) : text;
+  if (E.isLarge(sized) && !doc.saidLarge) {
+    doc.saidLarge = true;
+    _status(`${_base(doc.path)} is large, so the minimap, sticky scroll, wrapping and bracket matching are off for it`, 'warn');
+  }
   const built = E.buildExtensions(_cm, _settings, lang.extension, {
+    doc: sized,
     label: `Editing ${doc.path}`,
     onChange: (u) => _changed(doc, gi, u),
     onSave: () => _save(doc),
     onBlur: () => { if (_settings.autosave === 'focus' && _dirty(doc)) _save(doc); },
     extra: [
       ...(_lspFor(doc.path) ? LS.lspExtensions(_cm, _lspBridge(doc)) : []),
+      // `code-ide` P13: the others in the file, and where this person is.
+      LV.peersField(_cm).field,
+      _cm.view.EditorView.updateListener.of((u) => {
+        if (u.selectionSet && doc.live) { const r = u.state.selection.main; doc.live.select(r.anchor, r.head); }
+      }),
+      // `code-ide` P14: the agent's pending hunks, inline, and the person's own lines.
+      PD.kit(_cm).comp.of(_pendingExt(doc)),
+      PD.kit(_cm).mineField,
+      _cm.view.EditorView.updateListener.of((u) => _pendingUpdate(doc, gi, u)),
+      // `code-ide` P15: Ctrl+K edits the picked lines with the model.
+      _cm.state.Prec.high(_cm.view.keymap.of([{ key: 'Mod-k', run: (view) => { _inlineAt(doc, view); return true; } }])),
+      // `code-ide` P16: Tab completions from the person's own model.
+      CC.completeExtension(_cm, {
+        enabled: () => _completeOn(),
+        delay: () => _settings.complete_delay,
+        ask: (ctx, signal) => _completeAsk(doc, ctx, signal),
+        announce: (text) => _announce(`Suggestion: ${text.split('\n')[0].slice(0, 80)}. Tab puts it in.`),
+      }),
       // `code-ide` P7: the breakpoint gutter and the paused line.
       ...E.debugExtensions(_cm, {
         toggle: (line) => _debug && _debug.toggleBreakpoint(doc.path, line),
@@ -547,13 +686,17 @@ function _edFor(doc, gi) {
     ],
   }, g.reuse);
   g.reuse = { slots: built.slots, lang: built.lang };
-  let state = _cm.state.EditorState.create({ doc: text, extensions: built.extensions });
+  let state = _cm.state.EditorState.create({ doc: sized, extensions: built.extensions });
   if (doc.base !== undefined) state = state.update({ effects: E.gitField(_cm).setBase.of(doc.base) }).state;
   const dbg = E.debugField(_cm);
   state = state.update({ effects: [
     dbg.setBreakpoints.of(_debug ? _debug.breakpointsFor(doc.path) : []),
     dbg.setStop.of(_stopAt && _stopAt.path === doc.path ? _stopAt.line : null),
   ] }).state;
+  if (doc.ed.every((x) => !x)) {
+    const mine = PD.mineRanges(state.doc.toString(), _pending.mine, doc.path);
+    if (mine.length) state = state.update({ effects: PD.kit(_cm).setMine.of(mine) }).state;
+  }
   doc.ed[gi] = { state, settingsGen: _settingsGen };
   return doc.ed[gi];
 }
@@ -561,12 +704,16 @@ function _edFor(doc, gi) {
 function _changed(doc, gi, u) {
   const synced = u.transactions.some((tr) => tr.annotation(_sync));
   if (!synced) {
-    // The same file in the other group follows.
+    if (doc.live) doc.live.local(u.changes);   // `B2333`: to everyone else in the file
+    // The same file in the other group follows; a change that is not the
+    // person's typing (Ctrl+K's, `B2335`) stays pending there too.
+    const ann = [_sync.of(true)];
+    if (u.transactions.some((tr) => tr.annotation(PD.kit(_cm).notTyped))) ann.push(PD.kit(_cm).notTyped.of(true));
     for (let h = 0; h < _groups.length; h += 1) {
       if (h === gi || !doc.ed[h]) continue;
       const g = _groups[h];
-      if (g.active === doc.path && g.view) g.view.dispatch({ changes: u.changes, annotations: _sync.of(true) });
-      else doc.ed[h].state = doc.ed[h].state.update({ changes: u.changes, annotations: _sync.of(true) }).state;
+      if (g.active === doc.path && g.view) g.view.dispatch({ changes: u.changes, annotations: ann });
+      else doc.ed[h].state = doc.ed[h].state.update({ changes: u.changes, annotations: ann }).state;
     }
     clearTimeout(doc.previewTimer);
     doc.previewTimer = setTimeout(() => _refreshPreviews(doc.path), 300);
@@ -612,7 +759,7 @@ function _show(gi, path) {
       g.view.setState(ed.state);
     }
     if (ed.settingsGen !== _settingsGen) {
-      g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings) });
+      g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings, g.view.state.doc) });
       ed.settingsGen = _settingsGen;
     }
     g.view.dom.hidden = false;
@@ -721,6 +868,8 @@ function _dropDoc(path) {
   const doc = _docs.get(path);
   if (!doc) return;
   if (doc.blob) URL.revokeObjectURL(doc.blob);
+  if (doc.baseTimer) { clearTimeout(doc.baseTimer); doc.baseTimer = 0; _postBase(doc); }
+  if (doc.live) { doc.live.leave(); doc.live = null; }   // `B2333`: what's typed goes first
   // The server's copy goes back to the file on disk (the agent may still ask).
   if (doc.kind === 'text' && _project && _lspFor(path)) {
     _api('/api/code/lsp/closed', { method: 'POST', body: { project: _project, path } }).catch(() => {});
@@ -779,7 +928,7 @@ async function _open(path, gi = _focus) {
       doc.saved = _cm.state.Text.of(String(got.text).split(/\r\n|\r|\n/));
     }
     if (_docs.has(path)) doc = _docs.get(path);   // opened meanwhile
-    else { _docs.set(path, doc); if (doc.kind === 'text') _loadBase(doc); }
+    else { _docs.set(path, doc); if (doc.kind === 'text') { _loadBase(doc); _goLive(doc); } }
     _status('');
   }
   _show(Math.min(gi, Math.max(0, _groups.length - 1)), path);
@@ -788,8 +937,11 @@ async function _open(path, gi = _focus) {
 
 async function _save(doc) {
   if (!doc || doc.kind !== 'text') return false;
+  if (!_textState(doc)) return false;
+  // `B2337`: format on save, by the file's language server, before it is written.
+  if (_settings.format_on_save) await _formatForSave(doc);
   const st = _textState(doc);
-  if (!st) return false;
+  if (doc.live && doc.live.isLive()) return _saveLive(doc);
   const text = st.doc.toString();
   _status(`Saving ${_base(doc.path)}…`);
   try {
@@ -812,6 +964,25 @@ async function _save(doc) {
   }
 }
 
+/**
+ * `B2337`: format a file as it saves, where its language server can. A file no
+ * server reads is saved as it is; the status line says so once per file, so the
+ * setting is never quietly doing nothing.
+ */
+async function _formatForSave(doc) {
+  const g = _groups.find((x) => x.active === doc.path && x.view);
+  if (!g) return;
+  if (!_lspFor(doc.path)) {
+    if (!doc.saidNoFormat) { doc.saidNoFormat = true; _say(`No language server formats ${_base(doc.path)}, so it saves as it is`); }
+    return;
+  }
+  const view = g.view;
+  const was = view.state.doc;
+  const got = await _lspAsk(view, 'format', doc, 0);
+  if (!got || !(got.edits || []).length || view.state.doc !== was) return;   // the person typed meanwhile: save what they see
+  try { view.dispatch({ changes: LS.changesFor(view.state.doc, got.edits), userEvent: 'input.format' }); } catch (e) { _status(e.message, 'error'); }
+}
+
 async function _saveAll() {
   let ok = true;
   for (const d of [..._docs.values()]) if (_dirty(d)) ok = (await _save(d)) && ok;
@@ -826,7 +997,7 @@ function _replaceText(doc, text, sha) {
     const g = _groups[i];
     const live = g.active === doc.path && g.view;
     const st = live ? g.view.state : e.state;
-    const spec = { changes: { from: 0, to: st.doc.length, insert: text }, annotations: _sync.of(true) };
+    const spec = { changes: { from: 0, to: st.doc.length, insert: text }, annotations: [_sync.of(true), PD.kit(_cm).notTyped.of(true)] };
     if (live) g.view.dispatch(spec);
     else e.state = st.update(spec).state;
   }
@@ -838,6 +1009,411 @@ function _replaceText(doc, text, sha) {
   doc.gone = false;
   _paintDirty(doc);
   _refreshPreviews(doc.path);
+}
+
+/* ───────────── accept or deny what an agent wrote (`code-ide` P14, `B2334`) ───────────── */
+
+/** The merge view a pending file's editors carry, or nothing. */
+function _pendingExt(doc) {
+  const entry = _pending.files.get(doc.path);
+  doc.pendingSha = entry ? entry.base_sha : '';
+  if (!entry) return [];
+  return PD.mergeExtension(_cm, entry.base, {
+    controls: (type, action) => {
+      const b = _el('button', `cde-hunk-btn cde-hunk-${type === 'accept' ? 'accept' : 'deny'}`, type === 'accept' ? 'Accept' : 'Deny…');
+      b.type = 'button';
+      if (type === 'accept') {
+        b.title = 'Keep this change (Ctrl+Alt+Y)';
+        b.addEventListener('mousedown', (e) => { e.preventDefault(); action(e); });
+      } else {
+        b.title = 'Say what’s wrong with it. Nothing is removed unless you choose to (Ctrl+Alt+N)';
+        b.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          const view = _cm.view.EditorView.findFromDOM(b);
+          if (!view) return;
+          const host = b.closest('.cm-deletedChunk') || b;
+          _denyAt(doc, view, view.posAtDOM(host), b.getBoundingClientRect());
+        });
+      }
+      return b;
+    },
+    keys: { accept: (view) => _acceptAt(doc, view), deny: (view) => _denyAt(doc, view) },
+  });
+}
+
+/** How many hunks wait in `doc`. */
+function _pendingCount(doc) {
+  const st = _textState(doc);
+  return st ? PD.count(_cm, st) : 0;
+}
+
+/** Read the list again soon (an agent wrote, a turn ended). */
+function _pendingSoon() {
+  clearTimeout(_pendingTimer);
+  _pendingTimer = setTimeout(() => { _loadPending(); }, 500);
+}
+
+async function _loadPending() {
+  if (!_project || !_win) return;
+  const gen = _gen;
+  let got;
+  try {
+    got = await _api(`/api/code/pending?project=${_q(_project)}`);
+  } catch (_) { return; }   // no workstation: no pending list, the review pane still shows changes
+  if (gen !== _gen) return;
+  const before = new Set(_pending.files.keys());
+  _pending = { files: new Map((got.files || []).map((f) => [f.path, f])), mine: got.mine || [], asks: got.asks || [] };
+  for (const doc of _docs.values()) if (doc.kind === 'text') _applyPending(doc);
+  const fresh = [..._pending.files.values()].filter((f) => !before.has(f.path));
+  if (fresh.length) {
+    const who = (fresh[0].by || [])[0] || 'The agent';
+    _status(fresh.length === 1 ? `${who} changed ${_base(fresh[0].path)}: accept or deny each change`
+      : `${who} changed ${fresh.length} files: accept or deny each change`);
+  }
+  _paintPending();
+}
+
+/** Put `doc`'s editors on the list's base for it (or off the list). */
+function _applyPending(doc, force = false) {
+  if (!doc.ed.some((e) => e)) return;
+  const entry = _pending.files.get(doc.path);
+  const K = PD.kit(_cm);
+  if (!doc.baseTimer && !doc.basePosting && (force || (entry ? entry.base_sha : '') !== doc.pendingSha)) {
+    _toEveryGroup(doc, { effects: K.comp.reconfigure(_pendingExt(doc)), annotations: K.fromServer.of(true) });
+  }
+  const st = _textState(doc);
+  if (st) _toEveryGroup(doc, { effects: K.setMine.of(PD.mineRanges(st.doc.toString(), _pending.mine, doc.path)), annotations: K.fromServer.of(true) });
+}
+
+function _paintPending() {
+  for (const g of _groups) _renderTabs(g);
+  if (_review) _review.pendingChanged();
+}
+
+/** An editor's update: a base that moved (accepted, or typing folded in) is saved. */
+function _pendingUpdate(doc, gi, u) {
+  const K = PD.kit(_cm);
+  if (!_cm.merge.getChunks(u.startState) || !_cm.merge.getChunks(u.state)) return;
+  if (u.transactions.some((tr) => tr.annotation(K.fromServer))) return;
+  const was = _cm.merge.getOriginalDoc(u.startState);
+  const now = _cm.merge.getOriginalDoc(u.state);
+  const accepted = u.transactions.filter((tr) => tr.isUserEvent('accept') && !tr.annotation(_sync));
+  for (const tr of accepted) {
+    // The same file in the other group takes the same accept.
+    const effects = tr.effects.filter((e) => e.is(_cm.merge.updateOriginalDoc));
+    for (let h = 0; h < _groups.length; h += 1) {
+      if (h === gi || !doc.ed[h]) continue;
+      const g = _groups[h];
+      const spec = { effects, annotations: _sync.of(true) };
+      if (g.active === doc.path && g.view) g.view.dispatch(spec);
+      else doc.ed[h].state = doc.ed[h].state.update(spec).state;
+    }
+  }
+  if (was !== now && !now.eq(was)) {
+    clearTimeout(doc.baseTimer);
+    doc.baseTimer = setTimeout(() => { doc.baseTimer = 0; _postBase(doc); }, accepted.length ? 0 : 700);
+  }
+  if (accepted.length || u.docChanged) {
+    for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
+  }
+}
+
+/** Save `doc`'s base as its editor holds it now. */
+async function _postBase(doc) {
+  const entry = _pending.files.get(doc.path);
+  const st = _textState(doc);
+  if (!entry || !st || !_cm.merge.getChunks(st) || !_project) return;
+  const base = _cm.merge.getOriginalDoc(st).toString();
+  const left = PD.count(_cm, st);
+  doc.basePosting = true;
+  try {
+    const got = await _api('/api/code/pending/base', { method: 'POST', body: { project: _project, path: doc.path, base, expect: entry.base_sha } });
+    entry.base = base;
+    if (got.base_sha) entry.base_sha = got.base_sha;
+    doc.pendingSha = entry.base_sha;
+    if (!got.pending || !left) _pending.files.delete(doc.path);
+  } catch (e) {
+    doc.basePosting = false;
+    if (e.status === 409) { _loadPending(); return; }
+    _status(`What you accepted in ${_base(doc.path)} was not saved: ${e.message}`, 'warn');
+    return;
+  }
+  doc.basePosting = false;
+  if (!_pending.files.has(doc.path)) _applyPending(doc, true);
+  _paintPending();
+}
+
+function _acceptAt(doc, view) {
+  const chunk = PD.chunkAt(_cm, view.state);
+  if (!chunk) { _status('No pending change at the cursor.', 'warn'); return true; }
+  view.dispatch(PD.acceptSpec(_cm, view.state, chunk));
+  return true;
+}
+
+function _whoWrote(doc) {
+  const entry = _pending.files.get(doc.path) || {};
+  return {
+    agent: (entry.agents || []).slice(-1)[0] || '',
+    who: (entry.names || []).slice(-1)[0] || 'the agent',
+  };
+}
+
+function _lineWords(r) {
+  return r.from === r.to ? `line ${r.from}` : `lines ${r.from}–${r.to}`;
+}
+
+/** Deny the hunk at `pos` (or the cursor): ask why; never delete unless asked. */
+function _denyAt(doc, view, pos, rect) {
+  const chunk = PD.chunkAt(_cm, view.state, pos);
+  if (!chunk) { _status('No pending change at the cursor.', 'warn'); return true; }
+  const lines = PD.chunkLines(_cm, view.state, chunk);
+  const { agent, who } = _whoWrote(doc);
+  let at = rect ? { left: rect.left, top: rect.bottom + 4 } : null;
+  if (!at) { const c = view.coordsAtPos(chunk.fromB) || { left: 80, bottom: 120 }; at = { left: c.left, top: c.bottom + 4 }; }
+  const where = _lineWords(lines);
+  const again = () => {
+    const c = PD.chunkAt(_cm, view.state, Math.min(chunk.fromB, view.state.doc.length));
+    if (!c) throw new Error('That change is no longer pending.');
+    return c;
+  };
+  PD.openDenyBox({
+    host: _win.content,
+    at, who, canKeep: lines.added, lines: `${_base(doc.path)}, ${where}`,
+    on: {
+      send: async (reason) => {
+        if (agent.startsWith(INLINE_BY)) { await _inlineRevise(doc, view, again(), reason, agent); return; }
+        if (!_chat) throw new Error('The agent is not open in this window.');
+        const got = await _api('/api/code/pending/deny', { method: 'POST', body: {
+          project: _project, path: doc.path, reason, lines: { from: lines.from, to: lines.to }, removed: lines.removed, agent,
+        } });
+        _pending.asks.push(got.ask);
+        _chat.handOver(got.message);
+        _status(`Sent to ${who}. The lines stay as they are until it revises them.`, 'ok');
+        _paintPending();
+      },
+      mine: async (reason) => {
+        const c = again();
+        const now = PD.chunkLines(_cm, view.state, c);
+        const got = await _api('/api/code/pending/mine', { method: 'POST', body: {
+          project: _project, path: doc.path, lines: { from: now.from, to: now.to }, note: reason,
+        } });
+        _pending.mine.push(got.mine);
+        view.dispatch(PD.acceptSpec(_cm, view.state, c));
+        _applyPending(doc);
+        _status(`Kept ${_lineWords(now)} for you to fix. ${who} leaves them alone.`, 'ok');
+        _paintPending();
+      },
+      revert: async () => {
+        view.dispatch(PD.revertSpec(_cm, view.state, again()));
+        _status(`Put the old lines back in ${_base(doc.path)}.`, 'ok');
+      },
+    },
+  });
+  return true;
+}
+
+/** Deny every hunk in `doc` with one reason. */
+function _denyAll(doc, view) {
+  const got = _cm.merge.getChunks(view.state);
+  if (!got || !got.chunks.length) { _status(`Nothing in ${_base(doc.path)} waits for you.`); return; }
+  const all = got.chunks.map((c) => PD.chunkLines(_cm, view.state, c));
+  const { agent, who } = _whoWrote(doc);
+  const c0 = view.coordsAtPos(got.chunks[0].fromB) || { left: 80, bottom: 120 };
+  PD.openDenyBox({
+    host: _win.content,
+    at: { left: c0.left, top: c0.bottom + 4 }, who, canKeep: all.some((r) => r.added),
+    lines: `every change in ${_base(doc.path)} (${all.length})`,
+    on: {
+      send: async (reason) => {
+        if (agent.startsWith(INLINE_BY)) {
+          // Last first, so each change's place holds while the others are revised.
+          const chunks = (_cm.merge.getChunks(view.state) || { chunks: [] }).chunks.slice().reverse();
+          for (const c of chunks) await _inlineRevise(doc, view, c, reason, agent);
+          return;
+        }
+        if (!_chat) throw new Error('The agent is not open in this window.');
+        const res = await _api('/api/code/pending/deny', { method: 'POST', body: {
+          project: _project, path: doc.path, reason, agent,
+          lines: all.map((r) => ({ from: r.from, to: r.to })), removed: all.map((r) => r.removed).join('\n'),
+        } });
+        _pending.asks.push(res.ask);
+        _chat.handOver(res.message);
+        _status(`Sent to ${who}. The lines stay as they are until it revises them.`, 'ok');
+        _paintPending();
+      },
+      mine: async (reason) => {
+        for (const r of all.filter((x) => x.added)) {
+          const res = await _api('/api/code/pending/mine', { method: 'POST', body: {
+            project: _project, path: doc.path, lines: { from: r.from, to: r.to }, note: reason,
+          } });
+          _pending.mine.push(res.mine);
+        }
+        view.dispatch(PD.acceptAllSpec(_cm, view.state));
+        _applyPending(doc);
+        _status(`Kept every change in ${_base(doc.path)} for you to fix.`, 'ok');
+        _paintPending();
+      },
+      revert: async () => {
+        // From the last hunk up, so the earlier ones stay where they are.
+        const now = _cm.merge.getChunks(view.state);
+        for (const c of [...(now ? now.chunks : [])].reverse()) view.dispatch(PD.revertSpec(_cm, view.state, c));
+        _status(`Put the old lines back everywhere in ${_base(doc.path)}.`, 'ok');
+      },
+    },
+  });
+}
+
+/** Accept every hunk in `paths`, as the files are now. */
+async function _acceptFiles(paths) {
+  const want = (paths || []).filter((p) => _pending.files.has(p));
+  if (!want.length || !_project) return;
+  try {
+    await _api('/api/code/pending/accept', { method: 'POST', body: { project: _project, paths: want } });
+  } catch (e) {
+    _status(e.message, 'error');
+    return;
+  }
+  for (const p of want) {
+    _pending.files.delete(p);
+    const doc = _docs.get(p);
+    if (doc) _applyPending(doc, true);
+  }
+  _status(want.length === 1 ? `Accepted every change in ${_base(want[0])}` : `Accepted every change in ${want.length} files`, 'ok');
+  _paintPending();
+}
+
+async function _clearMine(ids) {
+  try {
+    await _api('/api/code/pending/mine/clear', { method: 'POST', body: { project: _project, ids } });
+  } catch (e) {
+    _status(e.message, 'error');
+    return;
+  }
+  _pending.mine = _pending.mine.filter((r) => !ids.includes(r.id));
+  for (const doc of _docs.values()) if (doc.kind === 'text') _applyPending(doc);
+  _paintPending();
+}
+
+/* ───────────── live editing together (`code-ide` P13, `B2333`) ───────────── */
+
+/** Every editor's state of `doc`, given `spec` (a change made elsewhere, or an effect). */
+function _toEveryGroup(doc, spec) {
+  for (let i = 0; i < _groups.length; i += 1) {
+    const e = doc.ed[i];
+    if (!e) continue;
+    const g = _groups[i];
+    if (g.active === doc.path && g.view) g.view.dispatch(spec);
+    else e.state = e.state.update(spec).state;
+  }
+}
+
+/** Join the file's live document. A file that can't be shared live stays as before. */
+async function _goLive(doc) {
+  const gen = _gen;
+  const live = LV.createLive({
+    cm: _cm,
+    api: _api,
+    project: _project,
+    path: doc.path,
+    onRemote: (changes, names) => {
+      if (doc.live !== live) return;
+      const T = _cm.state.Transaction;
+      if (!doc.ed.some((e) => e)) doc.initial = changes.apply(_cm.state.Text.of(String(doc.initial).split('\n'))).toString();
+      const agents = names.filter((n) => n && (n.startsWith('agent:') || n === 'your workstation'));
+      // `B2334`: a person's typing elsewhere folds into the base, as this
+      // person's does; an agent's change shows as its pending hunk.
+      const ann = [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)];
+      if (agents.length) ann.push(PD.kit(_cm).notTyped.of(true));
+      _toEveryGroup(doc, { changes, annotations: ann });
+      _paintDirty(doc);
+      clearTimeout(doc.previewTimer);
+      doc.previewTimer = setTimeout(() => _refreshPreviews(doc.path), 300);
+      if (agents.length) _pendingSoon();
+      if (agents.length) {
+        const who = _livePeerName(doc, agents[0]);
+        _status(`${who} changed ${_base(doc.path)}`);
+        // `B2335`: watching, the view goes to what the agent just wrote.
+        let at = -1;
+        changes.iterChangedRanges((_fa, _ta, _fb, tb) => { at = tb; });
+        if (_follow && at >= 0) _follow.agentWrote(doc.path, at);
+      }
+    },
+    onPeers: (peers) => {
+      if (doc.live !== live) return;
+      doc.peers = peers;
+      _toEveryGroup(doc, { effects: LV.peersField(_cm).setPeers.of(peers) });
+      if (_follow) _follow.peersMoved(doc.path, peers);
+      for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
+    },
+    onReset: (text) => {
+      if (doc.live !== live) return;
+      const st = _textState(doc);
+      const T = _cm.state.Transaction;
+      if (st) _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: text },
+        annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false), PD.kit(_cm).notTyped.of(true)] });
+      _paintDirty(doc);
+    },
+    onLost: () => {
+      if (doc.live !== live) return;
+      doc.live = null;
+      doc.peers = [];
+      _toEveryGroup(doc, { effects: LV.peersField(_cm).setPeers.of([]) });
+      const st = _textState(doc);
+      if (st) doc.saved = st.doc;   // the server wrote what it had
+      _paintDirty(doc);
+      _status(`${_base(doc.path)} is no longer shared live; saving works as before.`, 'warn');
+    },
+  });
+  doc.live = live;
+  let got;
+  try {
+    got = await live.start();
+  } catch (_) {
+    if (doc.live === live) doc.live = null;   // too big, not text, or no workstation: as before
+    return;
+  }
+  if (gen !== _gen || doc.live !== live) { live.leave(); return; }
+  // What the editor shows becomes the shared text (someone else may have it open already).
+  const st = _textState(doc);
+  const shared = String(got.text);
+  if (st && st.doc.toString() !== shared) {
+    const T = _cm.state.Transaction;
+    _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: shared },
+      annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false), PD.kit(_cm).notTyped.of(true)] });
+  } else if (!st) {
+    doc.initial = shared;
+  }
+  doc.saved = _cm.state.Text.of(shared.split('\n'));
+  _paintDirty(doc);
+}
+
+/** What an agent's or the workstation's change is called on the status line. */
+function _livePeerName(doc, who) {
+  const want = who === 'your workstation' ? 'workstation' : 'agent';
+  const hit = (doc.peers || []).find((p) => p.kind === want);
+  if (hit) return hit.name;
+  return who === 'your workstation' ? 'Your workstation' : who.replace(/^agent:/, '');
+}
+
+async function _saveLive(doc) {
+  _status(`Saving ${_base(doc.path)}…`);
+  try {
+    const got = await doc.live.save();
+    const st = _textState(doc);
+    if (st) doc.saved = st.doc;
+    doc.sha = got.sha256;
+    doc.gone = false;
+    doc.stale = false;
+    _status(`Saved ${_base(doc.path)}`, 'ok');
+    if (_scm) _scm.changed();
+    if (_lspFor(doc.path)) _api('/api/code/lsp/saved', { method: 'POST', body: { project: _project, path: doc.path } }).catch(() => {});
+    _paintDirty(doc);
+    _refreshPreviews(doc.path);
+    return true;
+  } catch (e) {
+    _status(e.message, 'error');
+    return false;
+  }
 }
 
 /** The server refused a save because the file changed under it. */
@@ -921,7 +1497,7 @@ async function _compare(doc, theirs) {
 /* ───────────── the file tree ───────────── */
 
 async function _loadDir(dir) {
-  const got = await _api(`/api/code/tree?project=${_q(_project)}&path=${_q(dir)}`);
+  const got = await _api(`/api/code/tree?project=${_q(_project)}&path=${_q(dir)}${_showAll ? '&all=1' : ''}`);
   const prev = _tree.get(dir);
   _tree.set(dir, { entries: got.entries || [], truncated: !!got.truncated, open: prev ? prev.open : dir === '' });
   return got;
@@ -951,10 +1527,18 @@ function _renderTree() {
   const add = (dir, depth, parent) => {
     const node = _tree.get(dir);
     if (!node) return;
-    for (const e of node.entries) {
+    // `B2337`: a folder of thousands draws a page of rows at a time, so the
+    // tree stays quick; the rest are a press away, and Quick open finds any.
+    const page = node.entries.slice(0, node.shown || TREE_PAGE);
+    for (let i = 0; i < page.length; i += 1) {
+      const e = page[i];
       const path = dir ? `${dir}/${e.name}` : e.name;
       const li = _el('li', 'cde-tree-item');
       li.setAttribute('role', 'treeitem');
+      li.setAttribute('aria-level', String(depth + 1));
+      li.setAttribute('aria-setsize', String(node.entries.length));
+      li.setAttribute('aria-posinset', String(i + 1));
+      li.setAttribute('aria-selected', String(path === _sel));
       const row = _el('button', 'cde-row');
       row.type = 'button';
       row.dataset.path = path;
@@ -962,6 +1546,7 @@ function _renderTree() {
       row.style.paddingLeft = `${6 + depth * 14}px`;
       row.tabIndex = path === _sel || (!_sel && parent === ul && !ul.querySelector('.cde-row')) ? 0 : -1;
       row.classList.toggle('is-sel', path === _sel);
+      if (e.hidden) row.classList.add('is-hidden');
       const open = e.type === 'dir' && _tree.get(path)?.open;
       if (e.type === 'dir') {
         li.setAttribute('aria-expanded', String(!!open));
@@ -987,6 +1572,17 @@ function _renderTree() {
         li.appendChild(sub);
         add(path, depth + 1, sub);
       }
+    }
+    if (page.length < node.entries.length) {
+      const li = _el('li', 'cde-tree-more');
+      const left = node.entries.length - page.length;
+      const more = _btn(`Show ${Math.min(left, TREE_PAGE).toLocaleString()} more (${left.toLocaleString()} not shown)`, () => {
+        node.shown = page.length + TREE_PAGE;
+        _renderTree();
+      }, 'cde-tree-more-btn');
+      more.style.marginLeft = `${6 + depth * 14}px`;
+      li.appendChild(more);
+      parent.appendChild(li);
     }
     if (node.truncated) parent.appendChild(_el('li', 'cde-tree-more', 'More files than the tree lists. Quick open (Ctrl+P) finds them all.'));
   };
@@ -1051,6 +1647,7 @@ function _rowMenu(path, type, x, y) {
     ['Rename…', () => _rename(path)],
     ['Delete…', () => _delete(path, type)],
     ['Copy path', () => { uiModule.copyToClipboard(`${_project}/${path}`); }],
+    [_showAll ? 'Hide ignored files and dotfiles' : 'Show ignored files and dotfiles', () => _setShowAll(!_showAll)],
   ];
   _menu(items, x, y);
 }
@@ -1058,7 +1655,7 @@ function _rowMenu(path, type, x, y) {
 function _menu(items, x, y) {
   _closeLayer();
   const layer = _win.layer;
-  layer.hidden = false;
+  _openLayer(layer);
   layer.classList.add('cde-layer-menu');
   const m = _el('div', 'cde-menu');
   m.setAttribute('role', 'menu');
@@ -1252,12 +1849,19 @@ async function _recheck(doc) {
   }
   doc.gone = false;
   if (doc.kind !== 'text' || got.binary || got.too_large || got.sha256 === doc.sha) return;
+  // `B2333`: a live file's outside change is merged into it by the server,
+  // and arrives as a change like anyone's.
+  if (doc.live && doc.live.isLive()) { doc.sha = got.sha256; return; }
+  // `B2331`: the agent whose tool wrote it, when its checkpoint names one.
+  const who = _presence ? _presence.writer(doc.path) || _presence.writer(_relPath(doc.path))
+    || ((await _presence.refresh()) && _presence.writer(doc.path)) : '';
+  const what = who ? `${who} changed ${_base(doc.path)}` : `${_base(doc.path)} changed in your workstation`;
   if (!_dirty(doc)) {
     _replaceText(doc, got.text, got.sha256);
-    _status(`${_base(doc.path)} changed in your workstation and was reloaded`);
+    _status(`${what} and it was reloaded`);
   } else {
     doc.stale = true;
-    _status(`${_base(doc.path)} changed in your workstation. Saving will ask what to keep.`, 'warn');
+    _status(`${what}. Saving will ask what to keep.`, 'warn');
   }
 }
 
@@ -1477,14 +2081,127 @@ function _selection() {
  *  every open file that is not being edited follow. `paths` null is "any". */
 async function _changedByAgent(paths) {
   if (!_win || !_project) return;
+  if (_follow && paths && paths.length) _follow.agentWrote(_relPath(paths[paths.length - 1]));
   _files = null;
   if (_scm) _scm.changed();
+  _pendingSoon();
   try { await _refreshTree(); } catch (_) { /* the watch loop catches up */ }
   for (const doc of [..._docs.values()]) {
     if (doc.kind !== 'text') continue;
     if (paths && !paths.includes(doc.path)) continue;
     await _recheck(doc);
   }
+}
+
+/* ───────────── alongside or watching, and Ctrl+K (`code-ide` P15) ───────────── */
+
+/** A Ctrl+K edit's writer on the pending list, before the model's name. */
+const INLINE_BY = 'inline:';
+
+/** Work alongside the agent, or watch it and follow its changes. */
+function _setMode(mode) {
+  if (_follow) {
+    if (_follow.mode() === mode && mode === 'watch') _follow.resume();
+    else _follow.setMode(mode);
+  }
+  if (_settings.follow_mode !== mode) _saveSettings({ ..._settings, follow_mode: mode });
+}
+
+function _flipMode() { _setMode(_settings.follow_mode === 'watch' ? 'alongside' : 'watch'); }
+
+function _paintMode() {
+  const b = _win && _win.modeBtn;
+  if (!b) return;
+  const watch = _follow ? _follow.mode() === 'watch' : _settings.follow_mode === 'watch';
+  const on = !!(_follow && _follow.following());
+  b.textContent = watch ? (on ? 'Watching' : 'Watching, paused') : 'Alongside';
+  b.setAttribute('aria-pressed', String(watch));
+  b.classList.toggle('is-on', watch);
+  b.title = watch
+    ? (on ? 'Watching the agent: the editor follows its changes. Type to take over. Click to work alongside.'
+      : 'You typed, so the editor stopped following. Ctrl+Alt+F follows again. Click to work alongside.')
+    : 'Working alongside the agent: its changes wait for you where they land. Click to watch it instead.';
+}
+
+/** The model Ctrl+K uses: the one picked in the Code chat. */
+function _inlineModel() {
+  const m = _chat && _chat.model ? _chat.model() : null;
+  return m && m.model && m.endpoint_id ? m : null;
+}
+
+function _inlineHere() {
+  const g = _groups[_focus];
+  const doc = g && _docs.get(g.active);
+  if (!doc || doc.kind !== 'text' || !g.view) { _status('Open a file to edit it with the model.', 'warn'); return; }
+  _inlineAt(doc, g.view);
+}
+
+/** Ctrl+K: ask the model to change the picked lines (or write new ones at the cursor). */
+function _inlineAt(doc, view) {
+  if (!_project) return true;
+  const m = _inlineModel();
+  if (!m) { _status('Pick a model in the agent panel first (Ctrl+Alt+I): Ctrl+K uses it.', 'warn'); return true; }
+  const range = IN.pickRange(view.state);
+  const ctx = IN.context(view.state, range);
+  const st = view.state.doc;
+  const la = st.lineAt(range.from).number;
+  const lb = st.lineAt(range.to).number;
+  const name = _base(doc.path);
+  const lines = range.empty ? `New code at line ${la} of ${name}` : la === lb ? `Line ${la} of ${name}` : `Lines ${la}–${lb} of ${name}`;
+  const c = view.coordsAtPos(range.from) || { left: 80, bottom: 120 };
+  IN.openAskBox({
+    host: _win.content,
+    at: { left: c.left, top: c.bottom + 4 },
+    model: m.model,
+    lines,
+    on: {
+      send: async (ask) => {
+        const got = await _api('/api/code/inline', { method: 'POST', body: {
+          project: _project, path: doc.path, endpoint_id: m.endpoint_id, model: m.model, ask, ...ctx,
+        } });
+        _inlineAsks.set(doc.path, ask);
+        await _inlinePut(doc, view, range, ctx.text, got);
+      },
+    },
+  });
+  return true;
+}
+
+/** Put the model's text in as a pending change over the file as it was. */
+async function _inlinePut(doc, view, range, was, got) {
+  const base = view.state.doc.toString();
+  const at = IN.findAgain(view.state, range, was);
+  if (!at) throw new Error('Those lines changed while the model worked. Press Ctrl+K again.');
+  let text = String(got.text || '');
+  if (was.endsWith('\n') && !text.endsWith('\n')) text += '\n';
+  if (text === was) { _status(`${got.model} left the lines as they were.`); return; }
+  view.dispatch(IN.applySpec(_cm, at, text));
+  if (doc.live) await doc.live.save();
+  else await _save(doc);
+  await _api('/api/code/pending/inline', { method: 'POST', body: { project: _project, path: doc.path, base, model: got.model } });
+  await _loadPending();
+  _status(`${got.model} changed ${_base(doc.path)}: accept it (Ctrl+Alt+Y) or deny it and say why (Ctrl+Alt+N).`, 'ok');
+}
+
+/** A Ctrl+K change denied with a reason: the model writes those lines again. */
+async function _inlineRevise(doc, view, chunk, reason, agent) {
+  const m = _inlineModel();
+  if (!m) throw new Error('Pick a model in the agent panel first: the reason goes back to it.');
+  const lines = PD.chunkLines(_cm, view.state, chunk);
+  const res = await _api('/api/code/pending/deny', { method: 'POST', body: {
+    project: _project, path: doc.path, reason, lines: { from: lines.from, to: lines.to }, removed: lines.removed, agent,
+  } });
+  _pending.asks.push(res.ask);
+  const range = { from: chunk.fromB, to: Math.min(chunk.toB, view.state.doc.length) };
+  const denied = view.state.sliceDoc(range.from, range.to);
+  const ctx = IN.context(view.state, range);
+  const got = await _api('/api/code/inline', { method: 'POST', body: {
+    project: _project, path: doc.path, endpoint_id: m.endpoint_id, model: m.model,
+    ask: _inlineAsks.get(doc.path) || 'Write this part again so it does what the file needs here.',
+    text: lines.removed, before: ctx.before, after: ctx.after, denied, reason,
+  } });
+  await _inlinePut(doc, view, range, denied, got);
+  _paintPending();
 }
 
 /* ───────────── git: the gutter's base and blame (P5) ───────────── */
@@ -1873,6 +2590,7 @@ function _commands() {
   const run = (fn) => () => { const view = v(); if (view) { fn(view); view.focus(); } };
   const flip = (key) => async () => { await _saveSettings({ ..._settings, [key]: !_settings[key] }); };
   return [
+    ['Every command', 'Ctrl+Shift+P, F1', () => _palette('>')],
     ['Open file…', 'Ctrl+P', () => _quickOpen()],
     ['Find in files', 'Ctrl+Shift+F', () => _sidePane('search')],
     ['Go to line…', 'Ctrl+G', () => _goToLine()],
@@ -1882,11 +2600,46 @@ function _commands() {
     ['Split the editor / join', 'Ctrl+\\', () => _split()],
     ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
     ['Open project…', '', () => _pickProject()],
+    ['Switch project…', 'Ctrl+Alt+O', () => _switchProject()],
+    ['Reveal in tree', 'Ctrl+Alt+R', () => revealInTree()],
+    ['Show or hide ignored files and dotfiles', '', () => _setShowAll(!_showAll)],
+    ['Code as its own page / beside the chat', '', () => _togglePage()],
     ['Editor settings…', 'Ctrl+,', () => _openSettings()],
     ['Change language mode…', '', () => _pickLanguage()],
     ['Toggle word wrap', 'Alt+Z', flip('word_wrap')],
     ['Toggle minimap', '', flip('minimap')],
     ['Toggle sticky scroll', '', flip('sticky_scroll')],
+    // `B2337`: every editor setting, from the palette as well as the dialog.
+    ['Keys: Standard, VS Code, Vim or Emacs…', '', () => _pickSetting('keymap')],
+    ['Editor colours…', '', () => _pickSetting('editor_theme')],
+    ['Editor font…', '', () => _pickSetting('font_family')],
+    ['Font size…', '', () => _pickSetting('font_size')],
+    ['Tab width…', '', () => _pickSetting('tab_size')],
+    ['Show whitespace…', '', () => _pickSetting('whitespace')],
+    ['Save automatically…', '', () => _pickSetting('autosave')],
+    ['Pause before a completion…', '', () => _pickSetting('complete_delay')],
+    ['Toggle format on save', '', flip('format_on_save')],
+    ['Toggle line numbers', '', flip('line_numbers')],
+    ['Toggle folding arrows', '', flip('fold_gutter')],
+    ['Toggle the current line’s highlight', '', flip('highlight_active_line')],
+    ['Toggle bracket matching', '', flip('bracket_matching')],
+    ['Toggle closing brackets and quotes', '', flip('close_brackets')],
+    ['Toggle indenting with tabs', '', flip('indent_with_tabs')],
+    ['Fold here', 'Ctrl+Shift+[', run((view) => _cm.language.foldCode(view))],
+    ['Unfold here', 'Ctrl+Shift+]', run((view) => _cm.language.unfoldCode(view))],
+    ['Select the line', 'Alt+L', run((view) => _cm.commands.selectLine(view))],
+    ['Add the next match to the selection', 'Ctrl+D', run((view) => _cm.search.selectNextOccurrence(view))],
+    ['Select every match', 'Ctrl+Shift+L', run((view) => _cm.search.selectSelectionMatches(view))],
+    ['Add a cursor above', 'Ctrl+Alt+Up', run((view) => _cm.commands.addCursorAbove(view))],
+    ['Add a cursor below', 'Ctrl+Alt+Down', run((view) => _cm.commands.addCursorBelow(view))],
+    ['Move the line up', 'Alt+Up', run((view) => _cm.commands.moveLineUp(view))],
+    ['Move the line down', 'Alt+Down', run((view) => _cm.commands.moveLineDown(view))],
+    ['Copy the line down', 'Shift+Alt+Down', run((view) => _cm.commands.copyLineDown(view))],
+    ['Delete the line', 'Ctrl+Shift+K', run((view) => _cm.commands.deleteLine(view))],
+    ['Go to the matching bracket', 'Ctrl+Shift+\\', run((view) => _cm.commands.cursorMatchingBracket(view))],
+    ['Undo', 'Ctrl+Z', run((view) => _cm.commands.undo(view))],
+    ['Redo', 'Ctrl+Shift+Z', run((view) => _cm.commands.redo(view))],
+    ['Next problem', 'F8', run((view) => _cm.lint.nextDiagnostic(view))],
     ['Markdown preview', '', () => { if (_ext(g()?.active || '') === 'md') _preview(g().active); }],
     ['Find in file', 'Ctrl+F', run((view) => _cm.search.openSearchPanel(view))],
     ['Toggle comment', 'Ctrl+/', run((view) => _cm.commands.toggleComment(view))],
@@ -1901,7 +2654,20 @@ function _commands() {
     ['New terminal', 'Ctrl+Shift+`', () => _term && _term.newTerminal()],
     ['Toggle agent', 'Ctrl+Alt+I', () => _chat && _chat.toggle()],
     ['Ask the agent about the selection', 'Ctrl+Alt+L', () => _chat && _chat.askAboutSelection()],
+    ['Edit the selection with the model…', 'Ctrl+K, Ctrl+Alt+K', () => _inlineHere()],
+    ['Work alongside the agent', '', () => _setMode('alongside')],
+    ['Watch the agent work (follow it)', '', () => _setMode('watch')],
+    ['Follow the agent again', 'Ctrl+Alt+F', () => _follow && _follow.resume()],
+    ['Turn Tab completions on or off', '', () => _toggleComplete()],
     ['Review changes', '', () => _review && _review.show('')],
+    ['Next pending change', 'Alt+F5', run((view) => _cm.merge.goToNextChunk(view))],
+    ['Previous pending change', 'Shift+Alt+F5', run((view) => _cm.merge.goToPreviousChunk(view))],
+    ['Accept the change at the cursor', 'Ctrl+Alt+Y', () => { const d = _docs.get(g()?.active); if (d && g().view) _acceptAt(d, g().view); }],
+    ['Deny the change at the cursor…', 'Ctrl+Alt+N', () => { const d = _docs.get(g()?.active); if (d && g().view) _denyAt(d, g().view); }],
+    ['Accept every change in this file', '', () => { const d = _docs.get(g()?.active); if (d) _acceptFiles([d.path]); }],
+    ['Deny every change in this file…', '', () => { const d = _docs.get(g()?.active); if (d && g().view) _denyAll(d, g().view); }],
+    ['Accept every pending change', '', () => _acceptFiles([..._pending.files.keys()])],
+    ['Pending changes and lines yours to fix', '', () => _review && _review.show('')],
     ['Undo the agent’s last changes', '', () => _chat && _chat.undo()],
     ['Redo the agent’s changes', '', () => _chat && _chat.redo()],
     ['Checkpoint the project now', '', () => _checkpointNow()],
@@ -1935,6 +2701,29 @@ function _commands() {
   ].map(([label, keys, fn]) => ({ label, detail: keys, run: fn }));
 }
 
+/**
+ * `B2337`: one editor setting from the palette: its choices (or numbers), the
+ * one in use marked, and the pick saved as the dialog would save it.
+ */
+function _pickSetting(key) {
+  const row = SETTING_FORM.find((r) => r[0] === key);
+  if (!row) return null;
+  const [, title, spec] = row;
+  let choices = [];
+  if (Array.isArray(spec) && typeof spec[0] === 'number') {
+    const [lo, hi] = spec;
+    const steps = hi - lo <= 40 ? Array.from({ length: hi - lo + 1 }, (_, i) => lo + i)
+      : [lo, 250, 400, 600, 800, 1200, 2000, hi].filter((n) => n >= lo && n <= hi);
+    choices = steps.map((n) => [n, String(n)]);
+  } else if (Array.isArray(spec)) {
+    choices = spec;
+  }
+  return _palette('', async (q) => choices
+    .filter(([, t]) => !q || t.toLowerCase().includes(q.toLowerCase()))
+    .map(([v, t]) => ({ label: t, detail: _settings[key] === v ? 'in use' : '',
+      run: () => _saveSettings({ ..._settings, [key]: v }) })), title);
+}
+
 async function _quickOpen() { return _palette(''); }
 async function _goToLine() { return _palette(':'); }
 
@@ -1943,7 +2732,7 @@ async function _palette(prefix, source = null, placeholder = '') {
   if (!_win) return;
   _closeLayer();
   const layer = _win.layer;
-  layer.hidden = false;
+  _openLayer(layer);
   const box = _el('div', 'cde-palette');
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-label', 'Command palette');
@@ -2062,10 +2851,23 @@ function _closeLayer() {
   if (!_win) return;
   const layer = _win.layer;
   if (layer._resolve) { const r = layer._resolve; layer._resolve = null; r(null); }
+  // `B2337`: focus goes back where it was before the palette, menu or dialog
+  // opened, not to the page's top, so a keyboard user carries on from there.
+  const had = !layer.hidden && (layer.contains(document.activeElement) || document.activeElement === document.body);
+  const back = layer._back;
+  layer._back = null;
   layer.textContent = '';
   layer.hidden = true;
   layer.className = 'cde-layer';
   layer.onpointerdown = null;
+  if (had && back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
+}
+
+/** Show the window's layer (a palette, a menu, a dialog), keeping where focus was. */
+function _openLayer(layer) {
+  const at = document.activeElement;
+  layer._back = at && at !== document.body && !layer.contains(at) ? at : null;
+  layer.hidden = false;
 }
 
 /**
@@ -2078,7 +2880,7 @@ function _dialog({ title, text, fields = [], node = null, buttons, wide = false 
   if (!_win) return Promise.resolve(null);
   _closeLayer();
   const layer = _win.layer;
-  layer.hidden = false;
+  _openLayer(layer);
   layer.classList.add('cde-layer-dim');
   const box = _el('div', `cde-dialog${wide ? ' cde-dialog-wide' : ''}`);
   box.setAttribute('role', 'dialog');
@@ -2151,11 +2953,16 @@ function _dialog({ title, text, fields = [], node = null, buttons, wide = false 
 /* ───────────── settings ───────────── */
 
 const SETTING_FORM = [
-  ['keymap', 'Keys', [['default', 'Standard'], ['vim', 'Vim'], ['emacs', 'Emacs']]],
+  ['keymap', 'Keys', [['default', 'Standard'], ['vscode', 'VS Code'], ['vim', 'Vim'], ['emacs', 'Emacs']]],
+  // `B2337`: the editor's colours and font, and formatting as it saves.
+  ['editor_theme', 'Colours', [['app', 'The app’s theme'], ...themeChoices()]],
+  ['font_family', 'Font', [['default', 'The app’s monospace'], ['jetbrains', 'JetBrains Mono'], ['fira', 'Fira Code'],
+    ['cascadia', 'Cascadia Code'], ['source', 'Source Code Pro'], ['consolas', 'Consolas'], ['menlo', 'Menlo'], ['system', 'The system’s monospace']]],
   ['autosave', 'Save automatically', [['off', 'Off'], ['focus', 'When the editor loses focus'], ['delay', 'A second after typing stops']]],
   ['whitespace', 'Show whitespace', [['none', 'No'], ['trailing', 'Trailing spaces'], ['all', 'All']]],
   ['font_size', 'Font size', [9, 32]],
   ['tab_size', 'Tab width', [1, 8]],
+  ['format_on_save', 'Format on save (by the file’s language server)'],
   ['indent_with_tabs', 'Indent with tabs'],
   ['word_wrap', 'Wrap long lines'],
   ['line_numbers', 'Line numbers'],
@@ -2165,23 +2972,33 @@ const SETTING_FORM = [
   ['highlight_active_line', 'Highlight the current line'],
   ['bracket_matching', 'Match brackets'],
   ['close_brackets', 'Close brackets and quotes as you type'],
+  // `code-ide` P16: Tab completions.
+  ['tab_complete', 'Tab completions (grey text at the cursor; Tab puts it in)'],
+  ['complete_model', 'Completion model', 'models'],
+  ['complete_delay', 'Pause before a completion (ms)', [150, 3000]],
 ];
 
 async function _openSettings() {
   if (!_win) return;
   _closeLayer();
   const layer = _win.layer;
-  layer.hidden = false;
+  _openLayer(layer);
   layer.classList.add('cde-layer-dim');
   const box = _el('div', 'cde-dialog cde-settings');
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-modal', 'true');
   box.setAttribute('aria-label', 'Editor settings');
   box.appendChild(_el('h5', 'cde-dialog-t', 'Editor settings'));
-  box.appendChild(_el('p', 'cde-dialog-s', 'Yours alone, on every device you sign in on. Colours follow the app’s theme.'));
+  box.appendChild(_el('p', 'cde-dialog-s', 'Yours alone, on every device you sign in on. A font you pick is used where it is installed.'));
   const form = _el('form', 'cde-dialog-f cde-settings-f');
   const read = {};
   for (const [key, label, spec] of SETTING_FORM) {
+    if (spec === 'models') {
+      const { node, value } = _completeModelField(label);
+      form.appendChild(node);
+      read[key] = value;
+      continue;
+    }
     const l = _el('label', Array.isArray(spec) && typeof spec[0] !== 'number' ? 'cde-field' : (spec ? 'cde-field cde-field-row' : 'cde-check'));
     if (!spec) {
       const c = _el('input');
@@ -2214,6 +3031,8 @@ async function _openSettings() {
     }
     form.appendChild(l);
   }
+  const admin = await _completeAdminFields();
+  if (admin) form.appendChild(admin.node);
   const acts = _el('div', 'cde-dialog-acts');
   const ok = _el('button', 'cde-btn cde-btn-primary', 'Save');
   ok.type = 'submit';
@@ -2224,13 +3043,104 @@ async function _openSettings() {
     e.preventDefault();
     const next = { ..._settings };
     for (const [k, f] of Object.entries(read)) next[k] = f();
+    if (admin && !(await admin.save())) return;   // the dialog stays open on a refusal
     _closeLayer();
     await _saveSettings(next);
+    await _loadCompleteInfo();
   });
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closeLayer(); } });
   box.appendChild(form);
   layer.appendChild(box);
   form.querySelector('select, input')?.focus();
+}
+
+/** The completion model: "Default" (the admin's, when there is one) or one of the person's models. */
+function _completeModelField(label) {
+  const l = _el('label', 'cde-field');
+  l.appendChild(_el('span', 'cde-field-l', label));
+  const s = _el('select', 'cde-input');
+  const def = _completeInfo && _completeInfo.default;
+  const first = _el('option', '', def ? `Default for everyone (${def.split('|').slice(1).join('|')})` : 'None picked: completions are off');
+  first.value = '';
+  s.appendChild(first);
+  const models = _chat && _chat.models ? _chat.models() : [];
+  let found = !_settings.complete_model;
+  for (const m of models) {
+    const v = `${m.endpoint_id}|${m.model}`;
+    const o = _el('option', '', m.label);
+    o.value = v;
+    if (v === _settings.complete_model) { o.selected = true; found = true; }
+    s.appendChild(o);
+  }
+  if (!found) {   // a model that is unreachable now keeps its place
+    const o = _el('option', '', `${_settings.complete_model.split('|').slice(1).join('|')} (not reachable now)`);
+    o.value = _settings.complete_model;
+    o.selected = true;
+    s.appendChild(o);
+  }
+  l.appendChild(s);
+  const info = _completeInfo;
+  if (info && info.cap) {
+    l.appendChild(_el('span', 'cde-field-hint',
+      `Paid models: ${Number(info.spent_today || 0).toLocaleString()} of your ${Number(info.cap).toLocaleString()} tokens used today (Ctrl+K and completions). Local models have no cap.`));
+  }
+  return { node: l, value: () => s.value };
+}
+
+/** An admin also sets everyone's default completion model and the daily allowance on paid models. */
+async function _completeAdminFields() {
+  let status = null;
+  try { status = await getAuthStatus(); } catch (_) { return null; }
+  if (!status || !status.is_admin) return null;
+  let current = {};
+  try { current = (await getSettings()) || {}; } catch (_) { return null; }
+  const box = _el('fieldset', 'cde-settings-admin');
+  box.appendChild(_el('legend', '', 'For everyone (admin)'));
+  const l1 = _el('label', 'cde-field');
+  l1.appendChild(_el('span', 'cde-field-l', 'Default completion model (a shared endpoint)'));
+  const sel = _el('select', 'cde-input');
+  const none = _el('option', '', 'None: each person picks their own');
+  none.value = '';
+  sel.appendChild(none);
+  const was = String(current.code_complete_default || '');
+  let found = !was;
+  for (const m of (_chat && _chat.models ? _chat.models() : [])) {
+    const v = `${m.endpoint_id}|${m.model}`;
+    const o = _el('option', '', m.label);
+    o.value = v;
+    if (v === was) { o.selected = true; found = true; }
+    sel.appendChild(o);
+  }
+  if (!found) { const o = _el('option', '', was); o.value = was; o.selected = true; sel.appendChild(o); }
+  l1.appendChild(sel);
+  box.appendChild(l1);
+  const l2 = _el('label', 'cde-field cde-field-row');
+  l2.appendChild(_el('span', 'cde-field-l', 'Daily tokens on paid models, per person (0: no cap)'));
+  const cap = _el('input', 'cde-input cde-num');
+  cap.type = 'number';
+  cap.min = '0';
+  cap.step = '1000';
+  cap.value = String(current.code_assist_daily_token_cap ?? 500000);
+  l2.appendChild(cap);
+  box.appendChild(l2);
+  const note = _el('p', 'cde-field-hint');
+  note.setAttribute('aria-live', 'polite');
+  box.appendChild(note);
+  return {
+    node: box,
+    async save() {
+      const body = { code_complete_default: sel.value, code_assist_daily_token_cap: Math.max(0, Math.round(Number(cap.value) || 0)) };
+      if (body.code_complete_default === was && body.code_assist_daily_token_cap === current.code_assist_daily_token_cap) return true;
+      try {
+        await _api('/api/auth/settings', { method: 'POST', body });
+        invalidateSettings();
+        return true;
+      } catch (e) {
+        note.textContent = e.message;
+        return false;
+      }
+    },
+  };
 }
 
 async function _saveSettings(next) {
@@ -2249,10 +3159,12 @@ function _applySettings(value) {
     if (!g.view || !g.reuse) continue;
     const doc = _docs.get(g.active);
     if (!doc || doc.kind !== 'text') continue;
-    g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings) });
+    g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings, g.view.state.doc) });
     if (doc.ed[_groups.indexOf(g)]) doc.ed[_groups.indexOf(g)].settingsGen = _settingsGen;
   }
   if (_term) _term.restyle();
+  for (const g of _groups) if (!g.paths.length && g.other) _emptyHost(g);   // the welcome page's recents and keys
+  if (_follow && _follow.mode() !== _settings.follow_mode) _follow.setMode(_settings.follow_mode, { quiet: true });
   _syncBar();
 }
 
@@ -2262,6 +3174,48 @@ async function _loadSettings() {
     _applySettings(got && got.value ? got.value : null);
   } catch (_) {
     _applySettings(null);
+  }
+  await _loadCompleteInfo();
+}
+
+/* ───────────── Tab completions (`code-ide` P16, `B2336`) ───────────── */
+
+async function _loadCompleteInfo() {
+  try { _completeInfo = await _api('/api/code/complete/info'); } catch (_) { _completeInfo = null; }
+}
+
+async function _toggleComplete() {
+  const on = !_settings.tab_complete;
+  await _saveSettings({ ..._settings, tab_complete: on });
+  if (on && !_completePick()) _status('Tab completions are on: pick a model for them in the editor settings.', 'warn');
+  else _status(on ? 'Tab completions are on.' : 'Tab completions are off.', 'ok');
+}
+
+/** The model completions use: the person's pick, or the admin's default. */
+function _completePick() {
+  return _settings.complete_model || (_completeInfo && _completeInfo.default) || '';
+}
+
+/** Off until a model is picked, and whenever the person switches them off. */
+function _completeOn() {
+  return !!(_project && _settings.tab_complete && _completePick());
+}
+
+async function _completeAsk(doc, ctx, signal) {
+  try {
+    const got = await _api('/api/code/complete', { method: 'POST', signal, body: {
+      project: _project, path: doc.path, pick: _settings.complete_model, ...ctx,
+    } });
+    _completeSaid = '';
+    return got && typeof got.text === 'string' ? got.text : '';
+  } catch (e) {
+    if (e && e.name === 'AbortError') return '';
+    // Said once, not at every pause: a model that is down or an allowance
+    // used up would otherwise speak on every keystroke.
+    const why = e && e.message ? e.message : String(e);
+    if (e && e.status === 409) { if (_completeInfo) _completeInfo.default = ''; }
+    else if (why !== _completeSaid) { _completeSaid = why; _status(`Tab completions: ${why}`, 'warn'); }
+    return '';
   }
 }
 
@@ -2377,12 +3331,14 @@ async function _setProject(path) {
   _syncTitle();
   _watchLoop(gen);
   _problemsLoop(gen);
+  if (_presence) _presence.start();
   // Which files have a language server here, before the tabs open, so each
   // opens with its own; a slow answer does not hold the tabs up for long.
   await Promise.race([_loadLsp(gen), new Promise((r) => setTimeout(r, 3000))]);
   if (gen !== _gen) return;
   if (_chat) _chat.setProject(path);
   if (_scm) _scm.refresh();
+  await _loadPending();
   if (_debug) _debug.setProject();
   if (_review && _review.isShown()) _review.hide();
   // The tabs this project had open last time on this device.
@@ -2411,6 +3367,8 @@ function _reset() {
   _searchState.results = null;
   _lspEnds = null;
   _problems = { files: {}, seq: 0, servers: [] };
+  clearTimeout(_pendingTimer);
+  _pending = { files: new Map(), mine: [], asks: [] };
   if (_win) {
     _ensureGroups(1);
     _renderResults();
@@ -2431,6 +3389,7 @@ function _syncBar() {
   _win.indent.textContent = `${_settings.indent_with_tabs ? 'Tabs' : 'Spaces'}: ${_settings.tab_size}`;
   _win.keys.textContent = _settings.keymap === 'vim' ? 'Vim' : _settings.keymap === 'emacs' ? 'Emacs' : '';
   _win.keys.hidden = !_win.keys.textContent;
+  _paintMode();
 }
 
 function _syncTitle() {
@@ -2441,6 +3400,7 @@ function _syncTitle() {
   _win.projectName.textContent = _project ? _base(_project) : 'No project';
   _win.projectName.title = _project || '';
   _win.projectBtn.lastChild.textContent = _project ? _base(_project) : 'Open project';
+  codePage().follow({ project: _project, path: g && g.active && !g.active.startsWith('preview:') ? g.active : '' });
   const dirty = [..._docs.values()].filter(_dirty).length;
   if (dirty && !_win.status.classList.contains('cde-tone-error') && !_win.status.classList.contains('cde-tone-warn')) {
     _status(`${dirty} ${dirty === 1 ? 'file has' : 'files have'} unsaved changes`);
@@ -2452,6 +3412,8 @@ function _syncTitle() {
 function _keys(e) {
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
+  // `B2335`: typing in the editor takes over from the agent being followed.
+  if (_follow && e.target && e.target.closest && e.target.closest('.cm-editor') && takesOver(e)) _follow.typed();
   // Ctrl+` (the key left of 1, whatever it prints) shows the terminal.
   const tick = e.code === 'Backquote' || e.key === '`';
   if (e.ctrlKey && tick) {
@@ -2481,6 +3443,8 @@ function _keys(e) {
   else if (mod && e.shiftKey && k === 'o') act = () => _symbolsInFile();
   else if (e.ctrlKey && e.altKey && k === 't') act = () => _symbolsInProject();
   else if (e.ctrlKey && e.altKey && k === 'g') act = () => _toggleBlame();
+  else if (e.ctrlKey && e.altKey && k === 'o') act = () => _switchProject();
+  else if (e.ctrlKey && e.altKey && k === 'r') act = () => revealInTree();
   else if (mod && !e.shiftKey && !e.altKey && k === 'g') act = () => _goToLine();
   else if (mod && !e.shiftKey && k === 'b') act = () => _toggleSide();
   else if (mod && e.key === '\\') act = () => _split();
@@ -2489,6 +3453,8 @@ function _keys(e) {
   else if (mod && e.key === ',') act = () => _openSettings();
   else if (e.ctrlKey && e.altKey && k === 'i') act = () => _chat && _chat.toggle();
   else if (e.ctrlKey && e.altKey && k === 'l') act = () => _chat && _chat.askAboutSelection();
+  else if (e.ctrlKey && e.altKey && k === 'f') act = () => _follow && _follow.resume();
+  else if (e.ctrlKey && e.altKey && k === 'k') act = () => _inlineHere();
   else if (e.altKey && !mod && k === 'z') act = () => _saveSettings({ ..._settings, word_wrap: !_settings.word_wrap });
   else if (mod && e.shiftKey && k === 'd') act = () => _sidePane('run');
   else if (_debug && /^F(5|6|9|10|11)$/.test(e.key) && !e.altKey && !e.metaKey
@@ -2518,6 +3484,8 @@ function _teardown() {
   _try = null;
   _scm = null;
   if (_debug) { _debug.destroy(); _debug = null; }
+  if (_presence) { _presence.destroy(); _presence = null; }
+  _follow = null;
   _stopAt = null;
   for (const p of [..._docs.keys()]) _dropDoc(p);
   _tree.clear();
@@ -2526,6 +3494,8 @@ function _teardown() {
   const modal = _win.modal;
   _win = null;
   if (modal.parentNode) modal.parentNode.removeChild(modal);
+  // Closed on the page: the chat comes back where the page was.
+  if (modal.classList.contains('cde-paged')) codePage().dock();
 }
 
 let _barFrame = 0;
@@ -2555,6 +3525,8 @@ export async function openCode(opts = {}) {
   if (!_sync) _sync = _cm.state.Annotation.define();
   if (_win) return true;   // opened while the editor loaded
   _win = _build();
+  _paintShowAll();
+  placed('dock');
   _term = createTerminalPanel({
     api: _api,
     project: () => _project,
@@ -2576,6 +3548,13 @@ export async function openCode(opts = {}) {
     onSaved: (path) => _changedByAgent([path]),
     open: (path, line) => open({ path, line }),
     onShown: (on) => { if (_win) _win.center.classList.toggle('cde-reviewing', on); },
+    // `code-ide` P14: what waits for Accept or Deny, and the person's own lines.
+    pending: {
+      state: () => _pending,
+      accept: (paths) => _acceptFiles(paths),
+      deny: async (path) => { const got = await _viewFor(path); if (got) _denyAll(got.doc, got.view); },
+      clearMine: (ids) => _clearMine(ids),
+    },
   });
   _win.center.insertBefore(_review.node, _win.groups);
   _scm = createScmPane({
@@ -2661,6 +3640,29 @@ export async function openCode(opts = {}) {
     },
   });
   _win.main.appendChild(_chat.node);
+  // `B2331`: who is working in the project, under the status line.
+  // `B2335`: alongside the agent, or watching it.
+  _follow = createFollow({
+    open: (path) => _open(path, _focus),
+    reveal: (path, pos) => {
+      const g = _groups[_focus];
+      if (!g || g.active !== path || !g.view) return;
+      const at = Math.min(pos, g.view.state.doc.length);
+      g.view.dispatch({ effects: _cm.view.EditorView.scrollIntoView(at, { y: 'center' }) });
+    },
+    current: () => (_groups[_focus] ? _groups[_focus].active : ''),
+    status: _status,
+  });
+  _follow.setMode(_settings.follow_mode, { quiet: true });
+  _follow.onChange(_paintMode);
+  _presence = createPresence({
+    api: _api,
+    project: () => _project,
+    status: _status,
+    dialog: _dialog,
+    onChange: (got) => { for (const g of _groups) _renderTabs(g); _pendingSoon(); if (_follow) _follow.presence(got); },
+  });
+  _win.content.insertBefore(_presence.node, _win.main);
   document.body.appendChild(_win.modal);
   Modals.register(MODAL_ID, { restoreFn: () => _syncBar(), closeFn: _teardown });
   Modals.injectMinimizeButton(_win.modal, MODAL_ID);
@@ -2712,6 +3714,124 @@ export async function closeCode() {
 }
 
 export function isCodeOpen() { return !!_win; }
+
+/* ───────────── the page, and the whole tree (`code-ide` P12) ───────────── */
+
+/** The window's own node, which the page (`codePage.js`) and the workspace
+ *  column seat; null while the window is closed. */
+export function windowNode() { return _win ? _win.modal : null; }
+
+/** Where the window now sits, `page` or `dock`: its two page buttons say what
+ *  a press does next. */
+export function placed(where) {
+  if (!_win) return;
+  const paged = where === 'page';
+  for (const b of _win.pageBtns) {
+    const label = paged ? 'Put Code back beside the chat' : 'Open Code as its own page';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.setAttribute('aria-pressed', String(paged));
+    b.replaceChildren(_svg(paged ? 'dock' : 'page', b.classList.contains('cde-bar-ibtn') ? 14 : 16));
+  }
+  // Moving between hosts changes the editors' size; each measures again.
+  requestAnimationFrame(() => { for (const g of _groups) if (g.view) g.view.requestMeasure(); });
+}
+
+function _togglePage() {
+  const page = codePage();
+  if (page.isShown()) return page.dock();
+  const g = _groups[_focus];
+  return page.go({ project: _project, path: g && g.active && !g.active.startsWith('preview:') ? g.active : '' });
+}
+
+function _paintShowAll() {
+  if (!_win) return;
+  const b = _win.allBtn;
+  const label = _showAll ? 'Hide ignored files and dotfiles' : 'Show ignored files and dotfiles';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.setAttribute('aria-pressed', String(_showAll));
+  b.replaceChildren(_svg(_showAll ? 'preview' : 'eyeOff'));
+  _win.tree.classList.toggle('cde-tree-showing-all', _showAll);
+}
+
+/** Show or hide dotfiles and what `.gitignore` hides, remembered on this device. */
+async function _setShowAll(on) {
+  _showAll = !!on;
+  try { localStorage.setItem(ALL_LS, _showAll ? '1' : '0'); } catch (_) { /* private mode */ }
+  _paintShowAll();
+  await _refreshTree();
+}
+
+/**
+ * Show a file in the tree: its folders opened, the row selected and scrolled
+ * to, the Files tab in front. A file the tree hides (a dotfile, an ignored
+ * one) turns on "show everything" first. With no path, the file in front.
+ */
+export async function revealInTree(path = '') {
+  if (!_win || !_project) return false;
+  const g = _groups[_focus];
+  const want = String(path || (g && g.active) || '');
+  if (!want || want.startsWith('preview:')) return false;
+  const parts = want.split('/').filter(Boolean);
+  const name = parts[parts.length - 1];
+  const dirs = parts.slice(0, -1).map((_p, i) => parts.slice(0, i + 1).join('/'));
+  if (!_showAll && parts.some((p) => p.startsWith('.'))) await _setShowAll(true);
+  const load = async () => {
+    if (!_tree.has('')) await _loadDir('');
+    for (const d of dirs) {
+      if (!_tree.has(d)) await _loadDir(d);
+      _tree.get(d).open = true;
+    }
+  };
+  try {
+    await load();
+    const parent = _tree.get(dirs.length ? dirs[dirs.length - 1] : '');
+    const listed = (n, d) => !!(n && n.entries.some((e) => e.name === d));
+    let hiddenSomewhere = !listed(parent, name);
+    for (let i = 0; i < dirs.length && !hiddenSomewhere; i += 1) {
+      hiddenSomewhere = !listed(_tree.get(i ? dirs[i - 1] : ''), parts[i]);
+    }
+    if (hiddenSomewhere && !_showAll) { await _setShowAll(true); await load(); }
+  } catch (e) {
+    _status(e.message, 'error');
+    return false;
+  }
+  _sel = want;
+  _sidePane('files');
+  _toggleSide(true);
+  _renderTree();
+  const row = _win.tree.querySelector(`.cde-row[data-path="${CSS.escape(want)}"]`);
+  if (row) { row.scrollIntoView({ block: 'center' }); row.focus(); }
+  return !!row;
+}
+
+/** The project switcher: recent projects, then every folder in the person's
+ *  projects folders in their workstation; "Browse…" opens the folder picker. */
+async function _switchProject() {
+  if (!_win) return;
+  let found = null;
+  const source = async (q) => {
+    if (!found) {
+      try { found = (await _api('/api/code/projects')).projects || []; } catch (e) { found = []; _status(e.message, 'error'); }
+    }
+    const recent = (_settings.recent_projects || []);
+    const seen = new Set();
+    const all = [];
+    for (const p of recent) { if (!seen.has(p)) { seen.add(p); all.push({ name: _base(p), path: p, recent: true }); } }
+    for (const p of found) { if (!seen.has(p.path)) { seen.add(p.path); all.push({ name: p.name, path: p.path, recent: false }); } }
+    const needle = q.toLowerCase();
+    const items = all.filter((p) => !needle || p.name.toLowerCase().includes(needle) || p.path.toLowerCase().includes(needle))
+      .map((p) => ({
+        label: p.path === _project ? `${p.name} (open)` : p.name,
+        detail: p.recent ? `${p.path}, recent` : p.path,
+        run: () => (p.path === _project ? null : _setProject(p.path)),
+      }));
+    items.push({ label: 'Browse for a folder…', detail: 'Any folder in your workstation home', run: () => _pickProject() });
+    return items;
+  };
+  return _palette('', source, 'Switch project: type a name');
+}
 
 /* ───────────── what Apollo uses ───────────── */
 
@@ -2819,6 +3939,31 @@ export function state() {
   };
 }
 
-window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, openWindow: openCode });
+/**
+ * `code-ide` P11 (`B2331`). Open a project in the Code window and, with
+ * `goal`, bind that Apollo goal of the person's to it, so its leads and
+ * teammates work there and each change they make is a checkpoint the window
+ * reviews and undoes. What Apollo's "work on this in Code" calls. Answers
+ * `{ project, goal }` (goal null when none was bound), or null when the
+ * window could not open the project.
+ */
+export async function project({ name, path, goal } = {}) {
+  const where = String(path || name || '');
+  const ok = await openCode(where ? { project: where } : {});
+  if (!ok || !_project || (where && _project !== where)) return null;
+  let bound = null;
+  if (goal) {
+    try {
+      bound = await _api('/api/code/goals/bind', { method: 'POST', body: { goal: String(goal), project: _project } });
+      _status(`“${bound.title}” now works in this project.`, 'ok');
+      if (_presence) _presence.refresh();
+    } catch (e) {
+      _status(e.message, 'error');
+    }
+  }
+  return { project: _project, goal: bound ? bound.goal : null };
+}
 
-export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, MODAL_ID };
+window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, project, openWindow: openCode, revealInTree });
+
+export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, project, windowNode, placed, revealInTree, MODAL_ID };

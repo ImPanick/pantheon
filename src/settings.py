@@ -841,6 +841,15 @@ DEFAULT_SETTINGS = {
     # budget sits under. It holds only on API-billed models; a local model has
     # no cap. 0 is no cap. (`src/apollo/budget.py`)
     "apollo_goal_token_cap": 2_000_000,
+    # The Code window's own model calls (Ctrl+K, Tab completions): the tokens a
+    # person may spend on API-billed models in a day. A local model has no
+    # cap; 0 is no cap. (`src/code_assist.py`)
+    "code_assist_daily_token_cap": 500_000,
+    # `code-ide` P16 (`B2336`): the Code window's Tab completions for anyone
+    # who hasn't picked a model of their own, as "endpoint id|model" (a shared
+    # endpoint; `src/code_assist.py` `checked_default`). Empty: off until
+    # each person picks one.
+    "code_complete_default": "",
     # Soft input-token budget for the agent loop. The DEFAULT value (6000) is the
     # "auto" sentinel: it means "scale the budget to the model's context window"
     # (#1230) — so long-context models aren't capped at 6000. Set ANY OTHER value
@@ -1177,6 +1186,11 @@ def role_limit_ranges() -> dict[str, tuple[int, int]]:
 INT_SETTINGS_UNSET_BY_NULL = frozenset({"auth_events_retention_days"})
 
 
+def _code_assist_cap_range() -> tuple[int, int]:
+    from src.code_assist import CAP_RANGE
+    return CAP_RANGE
+
+
 def _apollo_cap_range() -> tuple[int, int]:
     from src.apollo.budget import CAP_RANGE
     return CAP_RANGE
@@ -1270,6 +1284,7 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         "local_inference_max_tokens": (0, 10_000_000),
         # Apollo's per-goal token cap, from the module that holds goals to it.
         "apollo_goal_token_cap": _apollo_cap_range(),
+        "code_assist_daily_token_cap": _code_assist_cap_range(),
         # `P16-19`. The exporter floors this itself; clamping here too keeps
         # the STORED value and the EFFECTIVE value the same number, so the
         # settings page never shows a `1` that is really a `10`.

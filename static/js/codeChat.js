@@ -1069,14 +1069,27 @@ export function createCodeChat(opts) {
     }
     if (project !== _project) return;   // another project opened meanwhile
     _agents = (got && got.agents) || [];
+    // `code-ide` P11 (`B2331`): the person's saved agents and their goals' leads.
+    const team = M.teamOptions(got && got.saved, got && got.leads);
     const outsiders = acpOptions(await loadAcpAgents(opts.api, project));
     if (project !== _project) return;
-    if (!_agents.length && !outsiders.length) return;
+    if (!_agents.length && !outsiders.length && !team.length) return;
     for (const o of M.agentOptions(_agents)) {
       const el = _el('option', '', o.label);
       el.value = o.value;
       el.title = o.title;
       agentSel.appendChild(el);
+    }
+    for (const g of team) {
+      const group = _el('optgroup');
+      group.label = g.label;
+      for (const o of g.options) {
+        const el = _el('option', '', o.label);
+        el.value = o.value;
+        el.title = o.title;
+        group.appendChild(el);
+      }
+      agentSel.appendChild(group);
     }
     if (outsiders.length) {
       const group = _el('optgroup');
@@ -1091,7 +1104,8 @@ export function createCodeChat(opts) {
       agentSel.appendChild(group);
     }
     const saved = _ls(AGENT_LS + project, '');
-    const known = _agents.some((a) => a.id === saved) || outsiders.some((o) => o.value === saved && !o.disabled);
+    const known = _agents.some((a) => a.id === saved) || outsiders.some((o) => o.value === saved && !o.disabled)
+      || team.some((g) => g.options.some((o) => o.value === saved));
     agentSel.value = known ? saved : '';
     agentSel.hidden = false;
     _paintAgent();
@@ -1134,6 +1148,10 @@ export function createCodeChat(opts) {
     setProject,
     askAboutSelection,
     handOver,
+    /** The model this chat sends to, for Ctrl+K (`B2335`): `{endpoint_id, model, label}` or null. */
+    model: () => _route(),
+    // `code-ide` P16: the models the person can reach, for the completion picker.
+    models: () => _models.map((m) => ({ ...m })),
     undo,
     redo,
     focus: () => input.focus(),

@@ -41,7 +41,7 @@ AREAS: Tuple[Tuple[str, Dict[str, str]], ...] = (
         "bash": "shell", "python": "", "git": "", "host_shell": "command on the host",
         "lsp": "definitions, references, types, errors",
         "debug": "breakpoints, stepping, variables",
-        "subtask": "child sessions: general, explore",
+        "subtask": "child sessions: general, explore, agents",
         "shell_with_login": "command with a vault login", "get_workspace": "project folder",
         "todowrite": "", "manage_bg_jobs": "",
     }),

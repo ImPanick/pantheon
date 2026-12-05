@@ -20,7 +20,8 @@ function clearFreshComposerRestore() {
   markComposerUserEdited();
   const hash = window.location.hash || '';
   const isEntityHash = /^#(?:document|note|image|email|event|task|skill|research)-/.test(hash)
-    || /^#open=notes&note=/.test(hash);
+    || /^#open=notes&note=/.test(hash)
+    || /^#\/code(\/|$)/.test(hash);   // the Code page (`codePage.js`), not a chat
   const hasSessionTarget = !!(hash && !isEntityHash);
   if (hasSessionTarget) return;
   if (window.__pantheonComposerUserEdited || document.activeElement === msgInput) return;

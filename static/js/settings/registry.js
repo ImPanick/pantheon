@@ -192,6 +192,17 @@ export const SETTINGS_PANELS = Object.freeze([
                'read aloud', 'talk', 'tts', 'text to speech', 'kokoro', 'chatterbox', 'piper',
                'speed', 'accent'],
   }),
+  definePanel({
+    id: 'reasoning-cache',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+    // `B2242`. The Cache page, each person's own: their reasoning cache mode
+    // and the entries it keeps for them (`GET /api/reasoning-cache`).
+    // `settings.js` reads the entries afresh on activation.
+    label: 'Reasoning cache',
+    group: 'experience',
+    keywords: ['reasoning cache', 'cache', 'cpu-arc', 'arc', 'repeat', 'repeats', 'learned',
+               'entries', 'forget', 'shadow', 'live', 'automatic', 'tokens saved'],
+  }),
 
   definePanel({
     id: 'account',

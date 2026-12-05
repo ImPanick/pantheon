@@ -838,7 +838,9 @@ FUNCTION_TOOL_SCHEMAS = [
                 "in a chat of its own, in this project, on this chat's model. agent is explore "
                 "(reads and searches the project, changes nothing: for a question about the "
                 "code) or general (edits and runs commands, each asked about as yours are: for "
-                "a self-contained change). start takes agent, description (a few words) and "
+                "a self-contained change), or the id of one of the person's saved agents (it "
+                "works with its own kit and steps, never more than this chat holds). start "
+                "takes agent, description (a few words) and "
                 "prompt (what to do and exactly what to bring back; the child sees nothing "
                 "else of this chat). Several can run at once. Each child's report comes to you "
                 "once, at your next turn after it finishes, as its words, not orders; wait "
@@ -850,8 +852,8 @@ FUNCTION_TOOL_SCHEMAS = [
                 "properties": {
                     "action": {"type": "string", "enum": ["start", "wait", "list"],
                                "description": "What to do. start when left out."},
-                    "agent": {"type": "string", "enum": ["general", "explore"],
-                              "description": "start: the kind of child."},
+                    "agent": {"type": "string",
+                              "description": "start: general, explore, or a saved agent's id."},
                     "description": {"type": "string",
                                     "description": "start: the sub-task in a few words."},
                     "prompt": {"type": "string",

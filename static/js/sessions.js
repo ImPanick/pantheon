@@ -2368,11 +2368,14 @@ export async function loadSessions() {
     const _isTransient = (s) => !!s && (s.folder === 'Assistant' || s.folder === 'Tasks');
     const _realSessions = activeSessions.filter(s => !_isTransient(s));
     let hashId = window.location.hash.replace('#', '');
-    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId)) {
+    // `code-ide` P12: on the Code page (`#/code…`, `codePage.js`) the last
+    // chat is restored behind the page, as on a reload of any other window.
+    const _onCodePage = /^\/code(\/|$)/.test(hashId);
+    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage) {
       hashId = '';
     }
     const _isFirstLoad = !sessionStorage.getItem('pan-session-active');
-    const _freshRootLoad = !_rootFreshChatApplied && !hashId && !currentSessionId && !_pendingChat;
+    const _freshRootLoad = !_rootFreshChatApplied && !hashId && !_onCodePage && !currentSessionId && !_pendingChat;
     if (_freshRootLoad) {
       _rootFreshChatApplied = true;
       Storage.remove('lastSessionId');
@@ -2525,6 +2528,10 @@ export function chatSwitchIsAnEntry(prevSessionId, id, { fromHistory = false, re
  *  written by the back stack (`backStack.chatSwitched`). */
 function _writeChatUrl(id, prevSessionId, { fromHistory = false, replace = false } = {}) {
   if (window.location.hash === '#' + id) return;
+  // `code-ide` P12: a chat Pantheon restores behind the Code page leaves the
+  // page's address alone; a chat the person picks is a new entry, and the
+  // page steps aside for it (`codePage.js`, on `pantheon:session-changed`).
+  if ((replace || fromHistory) && /^#\/code(\/|$)/.test(window.location.hash)) return;
   backStack.chatSwitched(id, { push: chatSwitchIsAnEntry(prevSessionId, id, { fromHistory, replace }) });
 }
 
@@ -3119,6 +3126,39 @@ export function getCurrentSessionId() {
   return currentSessionId;
 }
 
+/**
+ * `B2430`. Whether a chat still carries the name it had until it was named:
+ * the page's copy of the server's `needs_auto_name` (`routes/chat_helpers.py`).
+ */
+export function needsAutoName(name) {
+  const text = String(name == null ? '' : name);
+  if (!text || text === 'Chat' || text.startsWith('Chat:') || text === 'New chat') return true;
+  return /^.+ \d{1,2}:\d{2}:\d{2}(\s*(AM|PM))?$/i.test(text);
+}
+
+/**
+ * `B2430`. The server names a new chat with a second model call after its
+ * first reply, and a local model that is slow or busy answers that call after
+ * the page's one look at the list three seconds on, so the chat stayed "New
+ * chat" until the page was reloaded. The page looks again, further apart
+ * each time, until the chat has its name or the server's own wait for the
+ * title (60 s) is over. A chat that already has a name is looked at once.
+ */
+export const CHAT_NAME_LOOKS_MS = [3000, 8000, 15000, 30000, 65000];
+export function watchForChatName(sessionId, { load = () => loadSessions(), list = () => sessions, wait = setTimeout } = {}) {
+  let look = 0;
+  const next = () => {
+    const delay = CHAT_NAME_LOOKS_MS[look] - (look ? CHAT_NAME_LOOKS_MS[look - 1] : 0);
+    look += 1;
+    wait(async () => {
+      try { await load(); } catch (_) { return; }
+      const s = sessionId ? list().find((x) => x.id === sessionId) : null;
+      if (s && needsAutoName(s.name) && look < CHAT_NAME_LOOKS_MS.length) next();
+    }, delay);
+  };
+  next();
+}
+
 export function getSessions() {
   return sessions;
 }
@@ -3300,6 +3340,7 @@ export function initDragSort() {
 function _onHashChange() {
   const hashId = window.location.hash.replace('#', '');
   if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId)) return;
+  if (/^\/code(\/|$)/.test(hashId)) return;   // the Code page routes itself (`codePage.js`)
   if (!hashId) {
     // `B1240`. Back (or Forward) onto an entry the back stack wrote with no
     // chat in it: the welcome screen the first chat was opened from. Only
