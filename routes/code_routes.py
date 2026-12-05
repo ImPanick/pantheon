@@ -598,7 +598,7 @@ def setup_code_routes() -> APIRouter:
         caller's own projects folders in their own workstation (their mounted
         projects folder, and `~/projects`), each `{name, path}`; never another
         person's, since the workstation and the account are the caller's."""
-        from src.agent_tools.workstation_tools import _home_path, projects_folder
+        from src.agent_tools.workstation_tools import _home_path, project_roots
         from src.workstation_access import sync_config, workstation_for
         owner = require_user(request)
         auth = getattr(getattr(request.app, "state", None), "auth_manager", None)
@@ -609,8 +609,7 @@ def setup_code_routes() -> APIRouter:
             daemon = await client.health()
         except WorkstationError as e:
             raise _http(e)
-        there, mounted = projects_folder(daemon, account)
-        roots = ([there] if there and mounted else []) + [posixpath.join(home, "projects")]
+        roots = project_roots(daemon, account, home)
         # `code-ide` P19 (`B2433`): the folders that hold projects, which the
         # window never opens as one.
         return {"home": home, "roots": roots,
