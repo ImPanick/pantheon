@@ -15,6 +15,11 @@
 * A model swap: an entry from another embedding model is re-embedded before
   it is compared, never compared across two vector spaces, and an entry that
   earned Live under another target model earns it again under this one.
+* `B2242`: Automatic, the default, runs the cache while its models are all
+  local. A chat turn is learned from by itself, once a request like it comes
+  back, and never when it was short, leaned on earlier turns or is a kind the
+  cache retired. The Cache page shows a person their own entries, without
+  their code, and forgets one on request.
 """
 import asyncio
 import json
@@ -343,8 +348,9 @@ def test_a_value_the_request_does_not_state_is_a_miss(monkeypatch):
 
 # ── the person's mode ───────────────────────────────────────────────────────
 
-def test_the_mode_is_one_of_three_and_off_unless_chosen(monkeypatch):
+def test_the_mode_is_automatic_unless_chosen(monkeypatch):
     assert roles.checked_mode(" Live ") == "live"
+    assert roles.checked_mode("auto") == "auto"
     with pytest.raises(ValueError):
         roles.checked_mode("always")
     import routes.prefs_routes as prefs
@@ -354,4 +360,113 @@ def test_the_mode_is_one_of_three_and_off_unless_chosen(monkeypatch):
     monkeypatch.setattr(prefs, "_load_for_user", lambda u: {"reasoning_cache": "bogus"})
     assert roles.mode_for("ada") == "off"
     monkeypatch.setattr(prefs, "_load_for_user", lambda u: {})
-    assert roles.mode_for("ada") == "off"
+    assert roles.mode_for("ada") == "auto"
+
+
+def test_automatic_is_live_on_local_models_and_off_on_billed_ones(monkeypatch):
+    """`B2242`. Nobody turns the cache on: it runs while every model it uses
+    is unbilled, and never spends money unasked."""
+    monkeypatch.setattr(roles, "mode_for", lambda owner: "auto")
+    monkeypatch.setattr(roles, "all_local", lambda owner: True)
+    assert roles.effective_mode("ada") == "live"
+    monkeypatch.setattr(roles, "all_local", lambda owner: False)
+    assert roles.effective_mode("ada") == "off"
+
+    def broken(owner):
+        raise RuntimeError("no endpoint")
+
+    monkeypatch.setattr(roles, "all_local", broken)
+    assert roles.effective_mode("ada") == "off"
+    for chosen in ("off", "shadow", "live"):
+        monkeypatch.setattr(roles, "mode_for", lambda owner, m=chosen: m)
+        assert roles.effective_mode("ada") == chosen
+
+
+# ── learning from chat by itself (`B2242`) ─────────────────────────────────
+
+LONG_TURN = [_sse({"delta": "Here is the summary you asked for. " * 8}), "data: [DONE]\n\n"]
+
+
+def _chat(messages, turn=LONG_TURN, scope="chat"):
+    return _collect(gate.around(_Run(turn)(), owner="ada", scope=scope, messages=messages,
+                                learn_on_repeat=True))
+
+
+def test_a_chat_request_is_built_from_only_when_it_comes_back(cache):
+    ask = [{"role": "user", "content": "summarise the open pull requests"}]
+    assert _chat(ask) == LONG_TURN
+    assert cache["built"] == []                     # once: noted, not built
+    db = cache["db"]()
+    from core.database import ReasoningCacheSeen
+    assert db.query(ReasoningCacheSeen).count() == 1
+    _chat(ask)
+    assert len(cache["built"]) == 1                 # again: built from
+    owner, scope, t = cache["built"][0]
+    assert (owner, scope) == ("ada", "chat") and t.request == "summarise the open pull requests"
+    assert cache["db"]().query(ReasoningCacheSeen).count() == 0
+
+
+def test_a_short_exchange_or_a_follow_up_is_never_learned_from(cache):
+    from core.database import ReasoningCacheSeen
+    for _ in range(3):
+        _chat(MESSAGES, turn=MODEL_TURN)            # a one-line reply, no tools
+        _chat([{"role": "user", "content": "list them"}, {"role": "assistant", "content": "ok"},
+               {"role": "user", "content": "and the second one?"}])
+    assert cache["built"] == []
+    assert cache["db"]().query(ReasoningCacheSeen).count() == 0
+    t = builder.Transcript(request="what changed", answer="short",
+                           tools=[builder.ToolStep("read_file", "a", ["read_workspace"])],
+                           finished_cleanly=True)
+    assert gate.worth_learning(t, MESSAGES) == "the run left no reply worth keeping"
+    t.answer = "The file changed in three places since yesterday."
+    assert gate.worth_learning(t, MESSAGES * 2) is None   # a read stands on its own
+
+
+def test_a_kind_of_request_the_cache_retired_is_not_learned_again(cache):
+    db = cache["db"]()
+    store.retire(db, "ada", _add(db), "disagreed twice")
+    ask = [{"role": "user", "content": "summarise the open pull requests"}]
+    _chat(ask)
+    _chat(ask)
+    assert cache["built"] == []
+
+
+def test_the_seen_list_is_kept_short_and_in_one_embedding_space(apollo_db):
+    from core.database import ReasoningCacheSeen
+    db = apollo_db()
+    n = store.SEEN_LIMIT + 5
+    for i in range(n):
+        apart = [1.0 if j == i else 0.0 for j in range(n)]   # nothing alike
+        assert store.note_request(db, "ada", "chat", f"r{i}", apart, "e1", 0.9) is False
+    assert db.query(ReasoningCacheSeen).count() == store.SEEN_LIMIT
+    # another embedder's sightings are dropped, never compared
+    assert store.note_request(db, "ada", "chat", "x", [1.0, 1.0], "e2", 0.9) is False
+    assert db.query(ReasoningCacheSeen).count() == 1
+    # and nobody else's count
+    assert store.note_request(db, "bob", "chat", "x", [1.0, 1.0], "e2", 0.9) is False
+    assert store.note_request(db, "ada", "chat", "x", [1.0, 1.0], "e2", 0.9) is True
+
+
+# ── the Cache page (`B2242`) ────────────────────────────────────────────────
+
+def test_the_cache_page_shows_ones_own_entries_and_forgets_them(apollo_db, monkeypatch):
+    import routes.reasoning_cache_routes as page
+    monkeypatch.setattr(page, "SessionLocal", apollo_db)
+    monkeypatch.setattr(roles, "mode_for", lambda owner: "auto")
+    monkeypatch.setattr(roles, "all_local", lambda owner: False)
+    db = apollo_db()
+    mine = _add(db)
+    store.record_served(db, "ada", mine, 120)
+    theirs = _add(db, owner="bob")
+    out = page.summary("ada")
+    assert out["mode"] == "auto" and out["acting"] == "off"
+    assert "billed" in out["why"]
+    assert [e["id"] for e in out["entries"]] == [mine]
+    entry = out["entries"][0]
+    assert "code" not in entry and "embedding" not in entry
+    assert entry["scope_label"] == "Your chats" and entry["served"] == 1
+    assert out["totals"]["tokens_saved"] == 120
+    assert store.forget(db, "ada", theirs) is False     # not hers to forget
+    assert store.forget(db, "ada", mine) is True
+    assert page.summary("ada")["entries"] == []
+    assert [e["id"] for e in page.summary("bob")["entries"]] == [theirs]

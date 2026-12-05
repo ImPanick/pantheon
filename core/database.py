@@ -2457,6 +2457,25 @@ class ReasoningCacheEntry(TimestampMixin, Base):
     )
 
 
+class ReasoningCacheSeen(Base):
+    """`B2242`. A chat request the reasoning cache has seen once and not yet
+    built from (`store.note_request`). A chat turn is built from only when a
+    request close to one of these comes back, so the cache learns the kinds of
+    request a person repeats, on its own, and nothing they asked only once.
+    Per person and per scope, like the entries; at most `store.SEEN_LIMIT`
+    rows each, oldest dropped first. A new table (`create_all` is its
+    migration)."""
+    __tablename__ = "reasoning_cache_seen"
+
+    id         = Column(String, primary_key=True)
+    owner      = Column(String, nullable=False, index=True)
+    scope      = Column(String, nullable=False, index=True)
+    request    = Column(Text, nullable=False, default="")
+    embedding  = Column(Text, nullable=False, default="[]")
+    embedder   = Column(String, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
 class ApolloVoice(Base):
     """Apollo's dials per person (phase 4, `src/apollo/voice.py`): warmth
     (terse to warm) and play (dry to playful), -2 to 2, the preset they came
@@ -2845,6 +2864,38 @@ def _migrate_add_apollo_space_columns():
         conn.commit()
     except Exception as e:
         logging.getLogger(__name__).warning(f"apollo space_id migration failed: {e}")
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _migrate_add_reasoning_cache_model_columns():
+    """Add `embedder` and `target_model` to `reasoning_cache_entries`
+    (`B2242`). The table shipped in `B2241` a commit before them, so an
+    install built from that commit has it without them, and `create_all`
+    never alters an existing table. Guarded on the column list, so it's a
+    no-op on a database made after this. NULL makes the gate re-embed the
+    entry and send it back to Shadow, which is right for an entry whose
+    embedder and target model nobody recorded."""
+    import sqlite3
+    db_path = DATABASE_URL.replace("sqlite:///", "")
+    if not os.path.exists(db_path):
+        return
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path)
+        table = "reasoning_cache_entries"
+        if not list(conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,))):
+            return              # create_all will build it complete
+        columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+        for column in ("embedder", "target_model"):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} VARCHAR")
+                logging.getLogger(__name__).info(f"Migrated: added '{column}' to {table}")
+        conn.commit()
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"reasoning cache column migration failed: {e}")
     finally:
         if conn is not None:
             conn.close()
@@ -4722,6 +4773,7 @@ def init_db():
     _migrate_add_last_message_at_column()
     _migrate_add_events_name_column()
     _migrate_add_apollo_space_columns()          # Apollo phase 3, Spaces
+    _migrate_add_reasoning_cache_model_columns() # B2242, B2241's model-swap columns
     _migrate_tool_allow_rule_effects()           # `B2328`, code-ide P8: deny, ask, per project
     _migrate_add_folder_column()
     _migrate_add_token_columns()

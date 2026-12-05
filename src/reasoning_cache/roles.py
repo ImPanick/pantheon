@@ -28,7 +28,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 logger = logging.getLogger(__name__)
 
 ROLES = ("builder", "target", "judge")
-MODES = ("off", "shadow", "live")
+#: `B2242`. "auto" is the default: the cache learns and answers on its own
+#: whenever every model it uses is one nobody bills for, and sits out
+#: otherwise, so it never spends money unasked (`effective_mode`).
+MODES = ("auto", "off", "shadow", "live")
+DEFAULT_MODE = "auto"
 MODE_PREF = "reasoning_cache"
 
 MATCH_PERCENT_SETTING = "reasoning_cache_match_percent"
@@ -38,7 +42,7 @@ AGREEMENTS_DEFAULT = 3
 
 
 def checked_mode(value: Any) -> str:
-    """A stored mode, or `ValueError` naming the three it may be."""
+    """A stored mode, or `ValueError` naming the ones it may be."""
     mode = str(value or "").strip().lower()
     if mode not in MODES:
         raise ValueError(f"reasoning_cache must be one of: {', '.join(MODES)}")
@@ -46,12 +50,28 @@ def checked_mode(value: Any) -> str:
 
 
 def mode_for(owner: Optional[str]) -> str:
-    """This person's mode. Anything unreadable is `off`: the cache is opt-in."""
+    """This person's chosen mode: `auto` until they choose another. Anything
+    unreadable is `off`."""
     if not owner:
         return "off"
     try:
         from routes.prefs_routes import _load_for_user
-        return checked_mode((_load_for_user(owner) or {}).get(MODE_PREF) or "off")
+        return checked_mode((_load_for_user(owner) or {}).get(MODE_PREF) or DEFAULT_MODE)
+    except Exception:
+        return "off"
+
+
+def effective_mode(owner: Optional[str]) -> str:
+    """`B2242`. The mode the gate acts on: a chosen off, shadow or live as
+    chosen, and `auto` as live when every model the cache uses is one nobody
+    bills for (`all_local`), off when one is billed. Live still answers only
+    from an entry that agreed with the model `agreements_needed()` times in a
+    row, so auto learns everything in Shadow first."""
+    mode = mode_for(owner)
+    if mode != "auto":
+        return mode
+    try:
+        return "live" if all_local(owner) else "off"
     except Exception:
         return "off"
 

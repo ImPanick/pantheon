@@ -393,6 +393,26 @@ export function agentNoteNode(doc, event, opts = {}) {
         more.appendChild(list);
         node.appendChild(more);
       }
+      // `B2242`. The way to the Cache page, where the entry can be seen and
+      // forgotten. Settings is fetched on the press, not imported: this module
+      // is loaded into small sandboxes by tests.
+      const manage = d.createElement('button');
+      manage.type = 'button';
+      manage.className = 'reasoning-cache-manage';
+      manage.textContent = 'What the cache keeps';
+      manage.style.cssText = 'margin-left:6px;padding:0;border:0;background:none;color:var(--link-fg, var(--accent));text-decoration:underline;cursor:pointer;font:inherit;';
+      manage.addEventListener('click', () => {
+        import('./settings.js?v=20261009census').then((mod) => {
+          const open = (mod && mod.open) || (mod && mod.default && mod.default.open);
+          if (!open) return;
+          open('reasoning-cache');
+          requestAnimationFrame(() => {
+            const list = d.getElementById('set-rcEntries');
+            if (list) list.scrollIntoView({ block: 'center' });
+          });
+        }).catch(() => {});
+      });
+      node.appendChild(manage);
       return node;
     }
     default:   // escalation_failed, skill_save_failed
