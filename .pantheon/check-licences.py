@@ -933,6 +933,7 @@ INVENTORY = [
           contents=CONTENTS_BUILD, build="codemirror.json",
           bundled=(
                    "@codemirror/autocomplete",
+                   "@codemirror/collab",
                    "@codemirror/commands",
                    "@codemirror/lang-cpp",
                    "@codemirror/lang-css",

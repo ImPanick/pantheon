@@ -52661,7 +52661,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-peer-sel { background: color-mix(in srgb, var(--peer) 22%, transparent); }
 .cde-peer-caret { position: relative; display: inline-block; width: 0; height: 1.2em; vertical-align: text-bottom; border-left: 2px solid var(--peer); margin-left: -1px; margin-right: -1px; pointer-events: none; }
 .cde-peer-caret.cde-peer-agent { border-left-style: dashed; }
-.cde-peer-name { position: absolute; left: -2px; bottom: 100%; padding: 0 5px; border-radius: 3px 3px 3px 0; background: var(--peer); color: light-dark(#fff, #0d1117); font: 600 10px/1.5 var(--font-ui, system-ui, sans-serif); white-space: nowrap; opacity: .92; z-index: 5; }
+.cde-peer-name { position: absolute; left: -2px; bottom: 100%; padding: 0 5px; border-radius: 3px 3px 3px 0; background: var(--peer); color: light-dark(#fff, #0d1117); font: 600 10px/1.5 var(--font-ui, system-ui, sans-serif); white-space: nowrap; opacity: .92; }
 .cm-line:first-child .cde-peer-name { bottom: auto; top: 100%; border-radius: 0 3px 3px 3px; }
 .cde-tab-act { margin-left: auto; align-self: center; }
 .cde-tab-act + .cde-tab-act { margin-left: 0; }
