@@ -1431,11 +1431,15 @@ html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating
   :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), textarea, select):focus {
   border-color: var(--ck-accent-line) !important; background-color: var(--ck-tint-2) !important; box-shadow: 0 0 0 3px var(--ck-accent-wash) !important; outline: none;
 }
-html.cockpit :is(.modal-content, .notes-pane, .research-pane) :is(input:not([type]), input[type="text"], input[type="search"], input[type="password"], input[type="email"], input[type="url"], input[type="number"], select) { min-height: 32px; }
+/* The Code window sets its own field height (`code-ide` P18), one 28px row with its buttons. */
+html.cockpit :is(.modal-content, .notes-pane, .research-pane) :is(input:not([type]), input[type="text"], input[type="search"], input[type="password"], input[type="email"], input[type="url"], input[type="number"], select):not(:where(.cde-content) *) { min-height: 32px; }
 html.cockpit :is(input[type="checkbox"], input[type="radio"], input[type="range"], progress) { accent-color: var(--ck-accent); }
 
-/* buttons: ghost by default, the one primary per window is the lit gradient */
-html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating, .email-reader) :is(button, .btn):not(.close-btn):not(.modal-close):not(.modal-minimize-btn):not(.minimize-btn) {
+/* buttons: ghost by default, the one primary per window is the lit gradient.
+   Not the Code window's (`code-ide` P18): it draws its own controls, and this
+   rule's edge colour lit the transparent border of every icon button and the
+   underline of every side tab there. `:where` keeps the rule's weight as it was. */
+html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating, .email-reader) :is(button, .btn):not(.close-btn):not(.modal-close):not(.modal-minimize-btn):not(.minimize-btn):not(:where(.cde-content) *) {
   border-radius: 10px; border-color: var(--ck-edge) ; font-family: var(--ck-font-ui); letter-spacing: 0;
 }
 html.cockpit :is(.memory-toolbar-btn, .admin-btn-sm, .admin-btn, .memory-item-btn, .cal-nav, .cal-view-btn, .cal-add-btn, .gallery-toolbar-action, .gallery-select-btn,
@@ -1566,6 +1570,10 @@ html.cockpit .pan-source-offer a {
 }
 html.cockpit .pan-source-offer a:hover { color: var(--ck-text) !important; opacity: 1 !important; }
 @media (min-width: 769px) { html.cockpit .pan-source-offer { right: 22px !important; bottom: 1px !important; } }
+/* `code-ide` P18: the tag is 18px tall and the workspace's bottom gutter was 10px, so it sat
+   over the bottom edge of the pane in the corner (the Code pane's status bar). The gutter
+   now holds it. */
+@media (min-width: 769px) { html.cockpit:has(.pan-source-offer) #ck-ws-grid { padding-bottom: 20px; } }
 @media (max-width: 768px) {
   /* A phone's window is a sheet edge to edge: no hairline round it, so its
      panel meets the bottom of the screen (the lit inset edge still reads). */

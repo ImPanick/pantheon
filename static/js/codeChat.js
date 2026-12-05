@@ -223,8 +223,12 @@ export function createCodeChat(opts) {
     fresh.value = '';
     pick.appendChild(fresh);
     pick.value = _sid;
+    pick.disabled = !_project;
   }
   pick.addEventListener('change', () => { _switchTo(pick.value); });
+  // `code-ide` P18: drawn at once, so the menu says "New chat" before a
+  // project opens rather than showing an empty box.
+  _paintPick();
 
   async function _switchTo(sid) {
     const c = _chats();
@@ -288,10 +292,23 @@ export function createCodeChat(opts) {
       }
     }
     modelSel.textContent = '';
+    // `code-ide` P18: the closed menu shows the model, not its server. With
+    // the server first ("192.168.1.71:1234 · qwen…"), a 380px column cut the
+    // label to the address; the server is the group each model sits under.
+    const groups = new Map();
     for (const m of _models) {
-      const o = _el('option', '', m.label);
+      const where = m.label.slice(0, m.label.length - m.model.length - 3) || 'Models';
+      let g = groups.get(where);
+      if (!g) {
+        g = _el('optgroup');
+        g.label = where;
+        groups.set(where, g);
+        modelSel.appendChild(g);
+      }
+      const o = _el('option', '', m.model);
       o.value = `${m.endpoint_id}|${m.model}`;
-      modelSel.appendChild(o);
+      o.title = m.label;
+      g.appendChild(o);
     }
     const saved = _ls(MODEL_LS, null);
     if (saved && _models.some((m) => `${m.endpoint_id}|${m.model}` === saved)) modelSel.value = saved;
