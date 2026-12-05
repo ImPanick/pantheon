@@ -136,6 +136,13 @@ Every agent in the Code window (`code-ide` P11, `B2331`, `src/code_presence.py`)
                                a checkpoint the window reviews and undoes.
   POST /api/code/goals/unbind  let it go.
 
+Code as its own page (`code-ide` P12, `B2332`, `static/js/codePage.js`):
+
+  GET  /api/code/tree          (above) leaves out dotfiles and what `.gitignore`
+                               hides unless `?all=1`, which marks each `hidden`.
+  GET  /api/code/projects      the switcher's list: the folders in the person's
+                               own projects folders in their workstation.
+
 The editor's settings are a preference of the caller's own
 (`PUT /api/prefs/code_editor`, held to a shape by `checked_settings` below).
 
@@ -391,28 +398,96 @@ def _label(value: Any) -> str:
     return value
 
 
+
+#: The most projects the switcher lists from one folder.
+PROJECTS_MAX = 200
+
+
+async def workstation_projects(client, account: str, roots) -> list:
+    """`code-ide` P12 (`B2332`). The folders directly in each of `roots`, in
+    the account's own workstation, as the switcher lists them: `{name, path,
+    root}`, sorted by name, dotfolders left out; a root that is not there is
+    skipped."""
+    out, seen = [], set()
+    for root in roots:
+        try:
+            listing = await client.list(account, root)
+        except WorkstationError:
+            continue
+        base = str(listing.get("path") or root)
+        dirs = sorted((str(e.get("path") or "") for e in listing.get("entries") or ()
+                       if e.get("type") == "dir"), key=str.lower)
+        for name in dirs[:PROJECTS_MAX]:
+            if not name or "/" in name or name.startswith("."):
+                continue
+            path = posixpath.join(base, name)
+            if path not in seen:
+                seen.add(path)
+                out.append({"name": name, "path": path, "root": base})
+    return out
+
 def setup_code_routes() -> APIRouter:
     router = APIRouter(prefix="/api/code", tags=["code"])
 
     @router.get("/tree")
-    async def code_tree(request: Request, project: str = "", path: str = ""):
+    async def code_tree(request: Request, project: str = "", path: str = "", all: bool = False):
+        """One folder of the project. `code-ide` P12 (`B2332`): a dotfile and
+        what `.gitignore` hides are left out unless `all` asks for everything,
+        when each comes back marked `hidden` so the tree can draw it dimmed;
+        `hidden_count` says how many were left out either way."""
         place = await _place(request, project)
         full = place.path(_rel(path))
         try:
             listing = await place.client.list(place.account, full)
         except WorkstationError as e:
             raise _http(e)
+        names = [str(e.get("path") or "") for e in listing.get("entries") or ()]
+        from src import code_git as GV
+        try:
+            ignored = await GV.ignored_here(place.client, place.account, full) \
+                if any(n and "/" not in n and not n.startswith(".") for n in names) else set()
+        except WorkstationError:
+            ignored = set()   # git could not answer: the tree hides only dotfiles
         entries = []
+        hidden = 0
         for e in listing.get("entries") or ():
             name = str(e.get("path") or "")
             if not name or "/" in name:
                 continue
             kind = e.get("type") if e.get("type") in P.ENTRY_TYPES else "other"
-            entries.append({"name": name, "type": kind, "size": e.get("size"),
-                            "mtime": e.get("mtime")})
+            out = {"name": name, "type": kind, "size": e.get("size"), "mtime": e.get("mtime")}
+            if name.startswith(".") or name in ignored:
+                hidden += 1
+                if not all:
+                    continue
+                out["hidden"] = True
+                out["ignored"] = name in ignored
+            entries.append(out)
         entries.sort(key=lambda e: (e["type"] != "dir", e["name"].lower()))
         return {"project": place.root, "path": place.rel(str(listing.get("path") or full)),
-                "entries": entries, "truncated": bool(listing.get("truncated"))}
+                "entries": entries, "truncated": bool(listing.get("truncated")),
+                "hidden_count": hidden, "all": bool(all)}
+
+    @router.get("/projects")
+    async def code_projects(request: Request):
+        """`code-ide` P12 (`B2332`): the switcher's list. The folders in the
+        caller's own projects folders in their own workstation (their mounted
+        projects folder, and `~/projects`), each `{name, path}`; never another
+        person's, since the workstation and the account are the caller's."""
+        from src.agent_tools.workstation_tools import _home_path, projects_folder
+        from src.workstation_access import sync_config, workstation_for
+        owner = require_user(request)
+        auth = getattr(getattr(request.app, "state", None), "auth_manager", None)
+        try:
+            client, account = workstation_for(owner, auth_manager=auth)
+            await sync_config(client)
+            home = await _home_path(client, account)
+            daemon = await client.health()
+        except WorkstationError as e:
+            raise _http(e)
+        there, mounted = projects_folder(daemon, account)
+        roots = ([there] if there and mounted else []) + [posixpath.join(home, "projects")]
+        return {"home": home, "projects": await workstation_projects(client, account, roots)}
 
     @router.get("/file")
     async def code_file(request: Request, project: str = "", path: str = ""):
@@ -1564,5 +1639,5 @@ def setup_code_routes() -> APIRouter:
     return router
 
 
-__all__ = ["setup_code_routes", "checked_settings", "DEFAULT_SETTINGS", "EDITOR_MAX_BYTES",
+__all__ = ["setup_code_routes", "workstation_projects", "checked_settings", "DEFAULT_SETTINGS", "EDITOR_MAX_BYTES",
            "ENTRY_ACTIONS", "TERM_TITLE_MAX", "TERM_WRITE_MAX_B64"]

@@ -35,6 +35,7 @@ import { createTryIt } from './codeTry.js';
 import { createScmPane } from './codeScm.js';
 import { createDebugPane } from './codeDebug.js';
 import { createPresence } from './codePresence.js';
+import { codePage } from './codePage.js';
 import * as LS from './codeLsp.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
 
@@ -43,6 +44,8 @@ const PREF = '/api/prefs/code_editor';
 const WATCH_WAIT_MS = 25000;
 const TABS_LS = 'pantheon-code-tabs:';
 const CHAT_LS = 'pantheon-code-chat-shown';
+// `code-ide` P12: whether the tree shows dotfiles and what .gitignore hides.
+const ALL_LS = 'pantheon-code-tree-all';
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 'svg'];
 const PHONE = '(max-width: 768px)';
 
@@ -85,6 +88,11 @@ const SVG = {
   redo: '<path d="M15 7.5l4.5 4.5-4.5 4.5"/><path d="M19.5 12H9a4.5 4.5 0 000 9h2"/>',
   review: '<path d="M6 3.5v17M18 3.5v17"/><path d="M9.5 8h-7M14.5 16h7M12 5v14"/>',
   minus: '<path d="M5.5 12h13"/>',
+  // `code-ide` P12: the page, the tree's "show everything" and "reveal".
+  page: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 8.5h17M8.5 8.5v11"/>',
+  dock: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M13.5 4.5v15"/><path d="M16 10l2 2-2 2"/>',
+  eyeOff: '<path d="M2.5 12s3.5-6.5 9.5-6.5c1.6 0 3 .4 4.2 1M21.5 12s-3.5 6.5-9.5 6.5c-1.6 0-3-.4-4.2-1"/><path d="M4.5 19.5l15-15"/>',
+  locate: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
   branch: '<circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8.5" r="2"/><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6"/>',
 };
 function _svg(name, size = 16) {
@@ -127,6 +135,8 @@ let _try = null;         // Run → Try the app (`codeTry.js`, P10)
 let _scm = null;         // the Source Control view (`codeScm.js`, P5)
 let _debug = null;       // Run and Debug, and Testing (`codeDebug.js`, P7)
 let _presence = null;    // who is working where (`codePresence.js`, P11)
+let _showAll = false;    // the tree shows dotfiles and ignored files (P12)
+try { _showAll = localStorage.getItem(ALL_LS) === '1'; } catch (_) { /* private mode */ }
 let _stopAt = null;      // where the program is paused: {path, line}
 // `code-ide` P6: the file endings a language server was found for in this
 // project (null until asked), and what the servers say, for the Problems tab.
@@ -221,6 +231,8 @@ function _build() {
   acts.appendChild(projectBtn);
   acts.appendChild(_ibtn('agent', 'Show or hide the agent (Ctrl+Alt+I)', () => _chat && _chat.toggle(), 'cde-agent-toggle'));
   acts.appendChild(_ibtn('gear', 'Editor settings', () => _openSettings()));
+  const pageBtn = _ibtn('page', 'Open Code as its own page', () => _togglePage(), 'cde-page-toggle');
+  acts.appendChild(pageBtn);
   const close = _el('button', 'close-btn');
   close.type = 'button';
   close.title = 'Close';
@@ -264,12 +276,15 @@ function _build() {
   const filesBar = _el('div', 'cde-files-bar');
   // The header hides when the window docks, so the project and the
   // settings are reachable from the files bar and the status bar too.
-  const projectName = _btn('No project', () => _pickProject(), 'cde-project-name');
+  const projectName = _btn('No project', () => _switchProject(), 'cde-project-name');
   filesBar.appendChild(projectName);
   filesBar.appendChild(_ibtn('newFile', 'New file', () => _newEntry('new_file')));
   filesBar.appendChild(_ibtn('newFolder', 'New folder', () => _newEntry('new_folder')));
   filesBar.appendChild(_ibtn('refresh', 'Read the folder again', () => _refreshTree()));
   filesBar.appendChild(_ibtn('collapse', 'Collapse folders', () => { for (const [k, v] of _tree) if (k) v.open = false; _renderTree(); }));
+  filesBar.appendChild(_ibtn('locate', 'Reveal the open file in the tree', () => revealInTree()));
+  const allBtn = _ibtn('eyeOff', '', () => _setShowAll(!_showAll), 'cde-tree-all');
+  filesBar.appendChild(allBtn);
   const tree = _el('ul', 'cde-tree');
   tree.setAttribute('role', 'tree');
   tree.setAttribute('aria-label', 'Files');
@@ -329,6 +344,9 @@ function _build() {
   bar.appendChild(enc);
   bar.appendChild(lang);
   bar.appendChild(_ibtn('gear', 'Editor settings', () => _openSettings(), 'cde-bar-ibtn'));
+  // The header hides when the window docks, so the page is a press away here too.
+  const barPage = _ibtn('page', 'Open Code as its own page', () => _togglePage(), 'cde-bar-ibtn cde-page-toggle');
+  bar.appendChild(barPage);
 
   const layer = _el('div', 'cde-layer');
   layer.hidden = true;
@@ -343,7 +361,7 @@ function _build() {
   return {
     modal, content, header, status, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
     files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName,
-    termBtn, agentBtn,
+    termBtn, agentBtn, allBtn, pageBtns: [pageBtn, barPage],
   };
 }
 
@@ -933,7 +951,7 @@ async function _compare(doc, theirs) {
 /* ───────────── the file tree ───────────── */
 
 async function _loadDir(dir) {
-  const got = await _api(`/api/code/tree?project=${_q(_project)}&path=${_q(dir)}`);
+  const got = await _api(`/api/code/tree?project=${_q(_project)}&path=${_q(dir)}${_showAll ? '&all=1' : ''}`);
   const prev = _tree.get(dir);
   _tree.set(dir, { entries: got.entries || [], truncated: !!got.truncated, open: prev ? prev.open : dir === '' });
   return got;
@@ -974,6 +992,7 @@ function _renderTree() {
       row.style.paddingLeft = `${6 + depth * 14}px`;
       row.tabIndex = path === _sel || (!_sel && parent === ul && !ul.querySelector('.cde-row')) ? 0 : -1;
       row.classList.toggle('is-sel', path === _sel);
+      if (e.hidden) row.classList.add('is-hidden');
       const open = e.type === 'dir' && _tree.get(path)?.open;
       if (e.type === 'dir') {
         li.setAttribute('aria-expanded', String(!!open));
@@ -1063,6 +1082,7 @@ function _rowMenu(path, type, x, y) {
     ['Rename…', () => _rename(path)],
     ['Delete…', () => _delete(path, type)],
     ['Copy path', () => { uiModule.copyToClipboard(`${_project}/${path}`); }],
+    [_showAll ? 'Hide ignored files and dotfiles' : 'Show ignored files and dotfiles', () => _setShowAll(!_showAll)],
   ];
   _menu(items, x, y);
 }
@@ -1898,6 +1918,10 @@ function _commands() {
     ['Split the editor / join', 'Ctrl+\\', () => _split()],
     ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
     ['Open project…', '', () => _pickProject()],
+    ['Switch project…', 'Ctrl+Alt+O', () => _switchProject()],
+    ['Reveal in tree', 'Ctrl+Alt+R', () => revealInTree()],
+    ['Show or hide ignored files and dotfiles', '', () => _setShowAll(!_showAll)],
+    ['Code as its own page / beside the chat', '', () => _togglePage()],
     ['Editor settings…', 'Ctrl+,', () => _openSettings()],
     ['Change language mode…', '', () => _pickLanguage()],
     ['Toggle word wrap', 'Alt+Z', flip('word_wrap')],
@@ -2458,6 +2482,7 @@ function _syncTitle() {
   _win.projectName.textContent = _project ? _base(_project) : 'No project';
   _win.projectName.title = _project || '';
   _win.projectBtn.lastChild.textContent = _project ? _base(_project) : 'Open project';
+  codePage().follow({ project: _project, path: g && g.active && !g.active.startsWith('preview:') ? g.active : '' });
   const dirty = [..._docs.values()].filter(_dirty).length;
   if (dirty && !_win.status.classList.contains('cde-tone-error') && !_win.status.classList.contains('cde-tone-warn')) {
     _status(`${dirty} ${dirty === 1 ? 'file has' : 'files have'} unsaved changes`);
@@ -2498,6 +2523,8 @@ function _keys(e) {
   else if (mod && e.shiftKey && k === 'o') act = () => _symbolsInFile();
   else if (e.ctrlKey && e.altKey && k === 't') act = () => _symbolsInProject();
   else if (e.ctrlKey && e.altKey && k === 'g') act = () => _toggleBlame();
+  else if (e.ctrlKey && e.altKey && k === 'o') act = () => _switchProject();
+  else if (e.ctrlKey && e.altKey && k === 'r') act = () => revealInTree();
   else if (mod && !e.shiftKey && !e.altKey && k === 'g') act = () => _goToLine();
   else if (mod && !e.shiftKey && k === 'b') act = () => _toggleSide();
   else if (mod && e.key === '\\') act = () => _split();
@@ -2544,6 +2571,8 @@ function _teardown() {
   const modal = _win.modal;
   _win = null;
   if (modal.parentNode) modal.parentNode.removeChild(modal);
+  // Closed on the page: the chat comes back where the page was.
+  if (modal.classList.contains('cde-paged')) codePage().dock();
 }
 
 let _barFrame = 0;
@@ -2573,6 +2602,8 @@ export async function openCode(opts = {}) {
   if (!_sync) _sync = _cm.state.Annotation.define();
   if (_win) return true;   // opened while the editor loaded
   _win = _build();
+  _paintShowAll();
+  placed('dock');
   _term = createTerminalPanel({
     api: _api,
     project: () => _project,
@@ -2740,6 +2771,124 @@ export async function closeCode() {
 
 export function isCodeOpen() { return !!_win; }
 
+/* ───────────── the page, and the whole tree (`code-ide` P12) ───────────── */
+
+/** The window's own node, which the page (`codePage.js`) and the workspace
+ *  column seat; null while the window is closed. */
+export function windowNode() { return _win ? _win.modal : null; }
+
+/** Where the window now sits, `page` or `dock`: its two page buttons say what
+ *  a press does next. */
+export function placed(where) {
+  if (!_win) return;
+  const paged = where === 'page';
+  for (const b of _win.pageBtns) {
+    const label = paged ? 'Put Code back beside the chat' : 'Open Code as its own page';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.setAttribute('aria-pressed', String(paged));
+    b.replaceChildren(_svg(paged ? 'dock' : 'page', b.classList.contains('cde-bar-ibtn') ? 14 : 16));
+  }
+  // Moving between hosts changes the editors' size; each measures again.
+  requestAnimationFrame(() => { for (const g of _groups) if (g.view) g.view.requestMeasure(); });
+}
+
+function _togglePage() {
+  const page = codePage();
+  if (page.isShown()) return page.dock();
+  const g = _groups[_focus];
+  return page.go({ project: _project, path: g && g.active && !g.active.startsWith('preview:') ? g.active : '' });
+}
+
+function _paintShowAll() {
+  if (!_win) return;
+  const b = _win.allBtn;
+  const label = _showAll ? 'Hide ignored files and dotfiles' : 'Show ignored files and dotfiles';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.setAttribute('aria-pressed', String(_showAll));
+  b.replaceChildren(_svg(_showAll ? 'preview' : 'eyeOff'));
+  _win.tree.classList.toggle('cde-tree-showing-all', _showAll);
+}
+
+/** Show or hide dotfiles and what `.gitignore` hides, remembered on this device. */
+async function _setShowAll(on) {
+  _showAll = !!on;
+  try { localStorage.setItem(ALL_LS, _showAll ? '1' : '0'); } catch (_) { /* private mode */ }
+  _paintShowAll();
+  await _refreshTree();
+}
+
+/**
+ * Show a file in the tree: its folders opened, the row selected and scrolled
+ * to, the Files tab in front. A file the tree hides (a dotfile, an ignored
+ * one) turns on "show everything" first. With no path, the file in front.
+ */
+export async function revealInTree(path = '') {
+  if (!_win || !_project) return false;
+  const g = _groups[_focus];
+  const want = String(path || (g && g.active) || '');
+  if (!want || want.startsWith('preview:')) return false;
+  const parts = want.split('/').filter(Boolean);
+  const name = parts[parts.length - 1];
+  const dirs = parts.slice(0, -1).map((_p, i) => parts.slice(0, i + 1).join('/'));
+  if (!_showAll && parts.some((p) => p.startsWith('.'))) await _setShowAll(true);
+  const load = async () => {
+    if (!_tree.has('')) await _loadDir('');
+    for (const d of dirs) {
+      if (!_tree.has(d)) await _loadDir(d);
+      _tree.get(d).open = true;
+    }
+  };
+  try {
+    await load();
+    const parent = _tree.get(dirs.length ? dirs[dirs.length - 1] : '');
+    const listed = (n, d) => !!(n && n.entries.some((e) => e.name === d));
+    let hiddenSomewhere = !listed(parent, name);
+    for (let i = 0; i < dirs.length && !hiddenSomewhere; i += 1) {
+      hiddenSomewhere = !listed(_tree.get(i ? dirs[i - 1] : ''), parts[i]);
+    }
+    if (hiddenSomewhere && !_showAll) { await _setShowAll(true); await load(); }
+  } catch (e) {
+    _status(e.message, 'error');
+    return false;
+  }
+  _sel = want;
+  _sidePane('files');
+  _toggleSide(true);
+  _renderTree();
+  const row = _win.tree.querySelector(`.cde-row[data-path="${CSS.escape(want)}"]`);
+  if (row) { row.scrollIntoView({ block: 'center' }); row.focus(); }
+  return !!row;
+}
+
+/** The project switcher: recent projects, then every folder in the person's
+ *  projects folders in their workstation; "Browse…" opens the folder picker. */
+async function _switchProject() {
+  if (!_win) return;
+  let found = null;
+  const source = async (q) => {
+    if (!found) {
+      try { found = (await _api('/api/code/projects')).projects || []; } catch (e) { found = []; _status(e.message, 'error'); }
+    }
+    const recent = (_settings.recent_projects || []);
+    const seen = new Set();
+    const all = [];
+    for (const p of recent) { if (!seen.has(p)) { seen.add(p); all.push({ name: _base(p), path: p, recent: true }); } }
+    for (const p of found) { if (!seen.has(p.path)) { seen.add(p.path); all.push({ name: p.name, path: p.path, recent: false }); } }
+    const needle = q.toLowerCase();
+    const items = all.filter((p) => !needle || p.name.toLowerCase().includes(needle) || p.path.toLowerCase().includes(needle))
+      .map((p) => ({
+        label: p.path === _project ? `${p.name} (open)` : p.name,
+        detail: p.recent ? `${p.path}, recent` : p.path,
+        run: () => (p.path === _project ? null : _setProject(p.path)),
+      }));
+    items.push({ label: 'Browse for a folder…', detail: 'Any folder in your workstation home', run: () => _pickProject() });
+    return items;
+  };
+  return _palette('', source, 'Switch project: type a name');
+}
+
 /* ───────────── what Apollo uses ───────────── */
 
 function _relPath(path) {
@@ -2871,6 +3020,6 @@ export async function project({ name, path, goal } = {}) {
   return { project: _project, goal: bound ? bound.goal : null };
 }
 
-window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, project, openWindow: openCode });
+window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, project, openWindow: openCode, revealInTree });
 
-export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, project, MODAL_ID };
+export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, project, windowNode, placed, revealInTree, MODAL_ID };
