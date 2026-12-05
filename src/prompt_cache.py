@@ -189,7 +189,10 @@ def openai_cache_key(session_id: Optional[str]) -> Optional[str]:
     never leaves the machine."""
     if not session_id:
         return None
-    digest = hashlib.sha256(f"pantheon:{session_id}".encode("utf-8")).hexdigest()
+    # `B2429`: a run under labels keys apart from the same chat before it took
+    # them on (and from any unlabeled run), so no cached prefix is shared.
+    from src.apollo.label_scope import cache_key_part
+    digest = hashlib.sha256(f"pantheon:{session_id}{cache_key_part()}".encode("utf-8")).hexdigest()
     return f"pantheon-{digest[:32]}"
 
 

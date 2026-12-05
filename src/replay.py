@@ -50,7 +50,8 @@ def _messages_before(session_id: str, before_ts) -> List[Dict[str, str]]:
     that reverses a user/assistant pair is not a replay of anything.
     """
     from core.database import SessionLocal, ChatMessage
-    db = SessionLocal()
+    from core.label_stores import session_db   # `B2427`
+    db = session_db(session_id, SessionLocal)
     try:
         q = db.query(ChatMessage).filter(ChatMessage.session_id == session_id)
         if before_ts is not None:

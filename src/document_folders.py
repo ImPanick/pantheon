@@ -971,14 +971,16 @@ def plan_answer(db, plan: FolderPlan) -> str:
     stored after it is sealed, so it is never older than its seal); the seal's
     own moment decides, because a compaction re-stamps every row it keeps.
     """
+    from core.label_stores import chat_rows   # `B2427`
     from src.tool_approval_scopes import person_said_at
 
-    rows = (db.query(ChatMessage)
-            .filter(ChatMessage.session_id == plan.session_id)
-            .filter(ChatMessage.role == "user")
-            .filter(ChatMessage.timestamp >= plan.created_at)
-            .order_by(ChatMessage.timestamp.desc())
-            .all())
+    with chat_rows(db, plan.session_id) as rows_db:
+        rows = (rows_db.query(ChatMessage)
+                .filter(ChatMessage.session_id == plan.session_id)
+                .filter(ChatMessage.role == "user")
+                .filter(ChatMessage.timestamp >= plan.created_at)
+                .order_by(ChatMessage.timestamp.desc())
+                .all())
     for message in rows:
         said = person_said_at(_row_metadata(message), plan.session_id, message.content)
         if said is None or said < plan.created_at:

@@ -755,6 +755,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     if (opts.suffix) label += ' (' + opts.suffix + ')';
     if (opts.characterName) label = opts.characterName;
     roleEl.textContent = label + ' ';
+    // `B2420`. A labeled chat's reply says where it was answered.
+    if (opts.locality && sessionModule.paintReplyBadge) {
+      sessionModule.paintReplyBadge(roleEl, opts.locality, opts.actualEndpointLabel || '');
+    }
     _applyModelColor(roleEl, actual || req);
     const endpointChanged = Boolean(
       opts.requestedEndpointId
@@ -2840,6 +2844,16 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       }
     }
 
+    // `B2419`. A labeled chat asks before its message leaves the box: a
+    // cloud provider not yet named to its owner shows the notice above the
+    // composer, and the message waits there until it is answered.
+    if (!approvalForSend && sessionModule.labeledRouteHold
+        && await sessionModule.labeledRouteHold(sessionModule.getCurrentSessionId(),
+          () => handleChatSubmit({ preventDefault() {} }))) {
+      _releaseSendFlag();
+      return;
+    }
+
     // --- API key guard: warn if message looks like an API key ---
     if (!approvalForSend && API_KEY_RE.test(msg.trim())) {
       if (!await window.styledConfirm('This looks like an API key. Sending it to the AI could expose it.\n\nDid you mean to use /setup instead?', { confirmText: 'Send anyway', danger: true })) {
@@ -4855,6 +4869,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                     holder._actualEndpointId = json.endpoint_id || holder._actualEndpointId || holder._requestedEndpointId;
                     holder._actualEndpointLabel = json.endpoint_label || holder._actualEndpointLabel || holder._requestedEndpointLabel;
                     if (json.suffix) holder._roleSuffix = json.suffix;
+                    if (json.locality) holder._locality = json.locality;   // `B2420`
                     // Prepend character name if sent by server or set locally
                     var _charName = json.character_name || (presetsModule.getCharacterName ? presetsModule.getCharacterName() : '');
                     if (_charName) holder._characterName = _charName;
@@ -4865,6 +4880,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                       requestedEndpointLabel: holder._requestedEndpointLabel,
                       actualEndpointId: holder._actualEndpointId,
                       actualEndpointLabel: holder._actualEndpointLabel,
+                      locality: holder._locality,
                     });
                   }
                 }
@@ -5661,6 +5677,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             requestedEndpointLabel: _finalModelHolder._requestedEndpointLabel,
             actualEndpointId: _finalModelHolder._actualEndpointId,
             actualEndpointLabel: _finalModelHolder._actualEndpointLabel,
+            locality: (metrics && metrics.locality) || _finalModelHolder._locality || holder._locality,
           });
         }
         holder.dataset.raw = accumulated;

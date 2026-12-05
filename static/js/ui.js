@@ -815,6 +815,10 @@ export function styledConfirm(message, { confirmText = 'Confirm', cancelText = '
     // and "delete them too", and the second must look like what it does.
     altBtn.className = alternateDanger ? 'confirm-btn confirm-btn-danger' : 'confirm-btn confirm-btn-secondary';
     altBtn.style.display = alternateText ? '' : 'none';
+    // `B2407`. A dialog that only shows something (a chat's tag history) has
+    // one answer: an empty `cancelText` leaves the one button.
+    cancelBtn.style.display = cancelText ? '' : 'none';
+    const _answers = () => [cancelBtn, altBtn, okBtn].filter((b) => b.style.display !== 'none');
 
     // Remember what had focus so we can restore it when the dialog closes.
     const _prevFocus = document.activeElement;
@@ -839,7 +843,7 @@ export function styledConfirm(message, { confirmText = 'Confirm', cancelText = '
     function onKey(e) {
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
-        const f = alternateText ? [cancelBtn, altBtn, okBtn] : [cancelBtn, okBtn];
+        const f = _answers();
         const i = f.indexOf(document.activeElement);
         const dir = e.key === 'ArrowRight' ? 1 : -1;
         f[(i + dir + f.length) % f.length].focus();
@@ -851,7 +855,7 @@ export function styledConfirm(message, { confirmText = 'Confirm', cancelText = '
       } else if (e.key === 'Tab') {
         // Trap focus inside the dialog so Tab can't wander to the page behind.
         e.preventDefault();
-        const f = alternateText ? [cancelBtn, altBtn, okBtn] : [cancelBtn, okBtn];
+        const f = _answers();
         const i = f.indexOf(document.activeElement);
         const n = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i >= f.length - 1 ? 0 : i + 1);
         f[n].focus();

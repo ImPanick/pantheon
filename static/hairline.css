@@ -429,6 +429,25 @@ html.cockpit[data-ck-finish="hairline"] .apollo-orb-spot {
 }
 html.cockpit[data-ck-finish="hairline"] .apollo-orb-say { border-color: var(--ck-edge); box-shadow: var(--ck-lift-2); }
 
+/* chat tags (`B2405`): hairline chips, the accent marking what is picked */
+html.cockpit[data-ck-finish="hairline"] :is(.session-tag-chip, .session-tag-filter-btn, .session-tag-action) { border-radius: 4px !important; box-shadow: none !important; }
+html.cockpit[data-ck-finish="hairline"] .session-tag-chip { border-color: var(--ck-edge); color: var(--ck-text-2); }
+html.cockpit[data-ck-finish="hairline"] .session-tag-chip.is-pinned { border-color: color-mix(in oklab, var(--ck-accent) 55%, transparent); }
+html.cockpit[data-ck-finish="hairline"] .session-tag-filter-btn { border-color: var(--ck-edge); color: var(--ck-text-2); }
+html.cockpit[data-ck-finish="hairline"] .session-tag-filter-btn:hover { background: var(--ck-tint) !important; color: var(--ck-text); }
+html.cockpit[data-ck-finish="hairline"] .session-tag-filter-btn:is(.is-on, [aria-pressed="true"]) {
+  background: var(--ck-tint-2) !important; color: var(--ck-text); border-color: var(--ck-accent); box-shadow: inset 0 -2px 0 var(--ck-accent) !important;
+}
+
+/* sensitivity labels (`B2415`): square corners, hairline edges; the label's
+   own colour stays the one signal, so it is never swapped for the accent */
+html.cockpit[data-ck-finish="hairline"] :is(.chat-label-badges .chat-label-name, .chat-label-pick, .chat-label-action, .labels-admin-card) { border-radius: 4px !important; }
+html.cockpit[data-ck-finish="hairline"] .chat-label-sheet { border-radius: 4px; border-color: var(--ck-edge); box-shadow: var(--ck-lift-2); }
+html.cockpit[data-ck-finish="hairline"] .chat-label-action { box-shadow: none; border-color: var(--ck-edge); }
+html.cockpit[data-ck-finish="hairline"] .chat-label-action:hover { background: var(--ck-tint); border-color: var(--ck-accent); }
+html.cockpit[data-ck-finish="hairline"] .chat-label-action.is-primary { box-shadow: inset 0 -2px 0 color-mix(in oklab, #000 25%, transparent); }
+html.cockpit[data-ck-finish="hairline"] :is(.chat-label-pick, .labels-admin-card) { border-color: var(--ck-edge); border-left-color: var(--chat-label-color, var(--ck-accent)); }
+
 /* toasts */
 html.cockpit[data-ck-finish="hairline"] .toast { background: var(--panel) !important; border: 1px solid var(--ck-edge) !important; box-shadow: var(--ck-lift-2) !important; }
 

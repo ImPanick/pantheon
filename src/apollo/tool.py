@@ -20,6 +20,13 @@ Structured actions are tool calls with a schema, never parsed out of prose
 
 Every action is the caller's own: the owner comes from the run, never from the
 arguments, so one person's Apollo can't reach another's records.
+
+`B2429`. Under labels (`src/apollo/label_scope.py`): a labeled goal is listed
+by its title and labels, and its words open only when the run takes on its
+labels (`open_goal`); a goal made in a labeled run carries the run's labels;
+and Brain, the notebook and Apollo's voice refuse what a labeled run would
+write there, except that a line kept under labels goes to label-private
+memory when those labels have it on.
 """
 
 from __future__ import annotations
@@ -68,14 +75,21 @@ def _do(db, owner: str, args: Dict[str, Any], space_id: Optional[str] = None) ->
         raise ApolloRefused(f"apollo needs an action: {', '.join(ACTIONS)}.")
     sc = S.scope(db, owner, space_id, "memory")
     own = [i for i in sc.reads if sc.via(i) is None]
+    from src.apollo import label_scope as LS
     if action in ("start_task", "update_task", "ask"):
         t0 = tasks.get(db, owner, args.get("id"))
         if (t0.space_id or None) not in own:
             raise ApolloRefused("That task lives in a space this chat can't change.", 403)
+        _open(db, t0)
+    if action == "create_task" and args.get("parent_id"):
+        _open(db, tasks.get(db, owner, args.get("parent_id")))
+    if action in ("note", "nudge_voice", "confirm"):
+        _refuse_write(db, {"note": "Apollo's notebook", "nudge_voice": "Apollo's voice",
+                           "confirm": "Brain"}[action])
     if action == "status":
         st = tasks.status(db, owner, space=own)
         open_ = [tasks.to_dict(t) for t in tasks.list_for(db, owner, include_done=False, limit=20, space=own)]
-        lines = [st["words"]] + [f"- [{t['state_words']}] {t['title']} (id {t['id']})" for t in open_]
+        lines = [st["words"]] + [_status_line(t) for t in open_]
         return _out("\n".join(lines), status=st, tasks=open_), None
     if action == "create_task":
         t = tasks.create(db, owner, title=args.get("title"), brief=args.get("brief"),
@@ -128,6 +142,14 @@ def _do(db, owner: str, args: Dict[str, Any], space_id: Optional[str] = None) ->
             raise ApolloRefused("That note lives in a space this chat can't change.", 403)
         n = notebook.set_state(db, owner, args.get("id"), args.get("state") or "settled")
         return _out(f"Note {n.state}.", note=notebook.to_dict(n)), None
+    if action == "remember" and LS.labeled():
+        from src.label_memory import enabled_for, remember
+        held = LS.current()
+        if not enabled_for(db, held.label_set):
+            _refuse_write(db, "Brain")
+        kept = remember(db, owner, held.session_id or "", held.label_set, [str(args.get("text") or "")])
+        return _out("Kept under this chat's labels, apart from Brain." if kept
+                    else "Already kept under these labels."), None
     if action == "remember":
         line = knows.remember(owner, args.get("text"), basis=args.get("basis") or "stated",
                               category=args.get("category") or "fact",
@@ -149,6 +171,33 @@ def _do(db, owner: str, args: Dict[str, Any], space_id: Optional[str] = None) ->
     return _out(shown, lines=lines), None
 
 
+def _status_line(t: Dict[str, Any]) -> str:
+    line = f"- [{t['state_words']}] {t['title']} (id {t['id']})"
+    if t.get("labels"):
+        names = ", ".join(x["name"] for x in t["labels"])
+        line += f", labeled {names}"
+        if t.get("held_back"):
+            line += ": its brief and report open under those labels"
+    return line
+
+
+def _open(db, task) -> None:
+    """A labeled goal's words, opened under its labels (`label_scope.open_goal`)."""
+    from src.apollo import label_scope as LS
+    try:
+        LS.open_goal(db, task)
+    except LS.LabelReachRefused as refused:
+        raise ApolloRefused(refused.sentence, refused.status)
+
+
+def _refuse_write(db, where: str) -> None:
+    from src.apollo import label_scope as LS
+    try:
+        LS.refuse_write(db, where)
+    except LS.LabelReachRefused as refused:
+        raise ApolloRefused(refused.sentence, refused.status)
+
+
 def run_sync(owner: str, args: Dict[str, Any], session_id: Any = None) -> Tuple[Dict[str, Any], Any]:
     from core.database import SessionLocal
     from src.apollo import spaces as S
@@ -168,8 +217,11 @@ def run_sync(owner: str, args: Dict[str, Any], session_id: Any = None) -> Tuple[
 async def apollo(content: Any, session_id: Any = None, owner: Any = None) -> Dict[str, Any]:
     if not owner:
         return {"error": NO_OWNER, "exit_code": 1}
-    from src.nobody_mode import keeps_nothing
-    if keeps_nothing():
+    from src.nobody_mode import current_policy, keeps_nothing
+    from src.apollo.label_scope import current as _held_scope
+    # `B2400`; `B2429`: a labeled chat keeps its turns apart, but Apollo's own
+    # chat and a goal's run act under their labels (`label_scope`).
+    if keeps_nothing() or (not current_policy().cross_chat_tools and _held_scope() is None):
         return {"error": "Nobody mode keeps nothing, so Apollo keeps nothing from it.", "exit_code": 1}
     args = parse(content)
     result, run = await asyncio.to_thread(run_sync, owner, args, session_id)

@@ -60,9 +60,13 @@ class FakeCollection:
             "embeddings": [row["embedding"] for _, row in selected],
         }
 
-    def query(self, query_embeddings, n_results, where=None, include=None):
+    def query(self, query_embeddings, n_results, where=None, include=None, ids=None):
         self._check_dim(query_embeddings)
         rows = self.get(where=where)
+        if ids is not None:
+            # Chroma's `ids` scope (`B2410`): only those rows are candidates.
+            keep = [i for i, row_id in enumerate(rows["ids"]) if row_id in set(ids)]
+            rows = {key: [rows[key][i] for i in keep] for key in ("ids", "documents", "metadatas")}
         ids = rows["ids"][:n_results]
         docs = rows["documents"][:n_results]
         metas = rows["metadatas"][:n_results]

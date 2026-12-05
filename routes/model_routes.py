@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from fastapi.responses import StreamingResponse
 from core.database import SessionLocal, ModelEndpoint, Session as DbSession
 from core.log_safety import redact_url as _redact_url_for_log
-from core.middleware import require_operator, runs_instance
+from core.middleware import require_admin, require_operator, runs_instance
 from src.constants import COOKBOOK_STATE_FILE
 from src.llm_core import _detect_provider, _host_match
 from src.tls_overrides import llm_verify
@@ -820,6 +820,14 @@ def _local_ip_literal(host: str) -> bool:
     except ValueError:
         return False
     return any(ip in network for network in _PRIVATE_NETWORKS) or ip in _TAILSCALE_CGNAT
+
+
+def _route_locality(url: str) -> str:
+    """`B2420`. ``"local"`` or ``"cloud"``: the answer the route guard and the
+    provider badge use (`src/route_locality.locality`), shown beside each
+    endpoint so the admin sees what a labeled chat will."""
+    from src.route_locality import locality
+    return locality(url)
 
 
 def _classify_endpoint(base_url: str, endpoint_kind: str = "auto") -> str:
@@ -2361,6 +2369,8 @@ def setup_model_routes(model_discovery):
                     "model_type": getattr(r, "model_type", None) or "llm",
                     "supports_tools": getattr(r, "supports_tools", None),
                     "tool_transport": _tool_transport_view(r, visible),
+                    "baa_on_file": bool(getattr(r, "baa_on_file", False)),   # `B2417`
+                    "locality": _route_locality(r.base_url),   # `B2420`: the one classifier
                     "endpoint_kind": kind,
                     "category": _classify_endpoint(base, kind),
                     "model_refresh_mode": _endpoint_refresh_mode(r, kind),
@@ -2935,6 +2945,26 @@ def setup_model_routes(model_discovery):
             first = candidates[0]
             return {"endpoint_id": first.id, "endpoint_url": "", "model": "",
                     "reason": unusable_model_sentence(first, "")}
+        finally:
+            db.close()
+
+    class _BaaIn(BaseModel):
+        baa_on_file: bool
+
+    @router.put("/model-endpoints/{ep_id}/baa")
+    def set_model_endpoint_baa(ep_id: str, body: _BaaIn, request: Request):
+        """`B2417`. Whether this deployment has a BAA with the endpoint's
+        provider. The admin's word, not the operator's: it decides where every
+        user's labeled chats may send, so it has its own route and gate."""
+        require_admin(request)
+        db = SessionLocal()
+        try:
+            ep = db.query(ModelEndpoint).filter(ModelEndpoint.id == ep_id).first()
+            if not ep:
+                raise HTTPException(404, "Endpoint not found")
+            ep.baa_on_file = bool(body.baa_on_file)
+            db.commit()
+            return {"ok": True, "id": ep.id, "baa_on_file": bool(ep.baa_on_file)}
         finally:
             db.close()
 
