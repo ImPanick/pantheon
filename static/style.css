@@ -52923,19 +52923,19 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 #code-page > .modal.cde-paged {
   position: relative !important; inset: auto !important; display: flex !important; flex: 1 1 auto; min-height: 0; min-width: 0;
   width: 100% !important; height: 100% !important; background: transparent !important; z-index: auto !important; padding: 0 !important;
-  align-items: stretch !important; justify-content: stretch !important; transform: none !important; opacity: 1 !important; animation: none !important;
+  align-items: stretch !important; justify-content: stretch !important; transform: none !important; opacity: 1 !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important; pointer-events: auto !important;
 }
 #code-page > .modal.cde-paged > .modal-content {
   position: relative !important; inset: auto !important; left: auto !important; top: auto !important; width: 100% !important; height: 100% !important;
   max-width: none !important; max-height: none !important; min-width: 0 !important; min-height: 0 !important; margin: 0 !important; transform: none !important;
-  border: 0 !important; border-radius: 0 !important; box-shadow: none !important; resize: none !important; animation: none !important;
+  border: 0 !important; border-radius: 0 !important; box-shadow: none !important; resize: none !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
 }
 #code-page > .modal.cde-paged .modal-header { cursor: default; }
 #code-page > .modal.cde-paged :is(.window-resize-handle, [class*="resize-handle"], .modal-minimize-btn, .minimize-btn) { display: none !important; }
 .cde-page-toggle[aria-pressed="true"] { color: var(--ctl-accent); }
 /* The tree's dotfiles and ignored files, shown only on request, drawn quieter. */
-.cde-row.is-hidden .cde-row-name, .cde-row.is-hidden svg { color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted)); font-style: italic; }
+.cde-row.is-hidden .cde-row-name, .cde-row.is-hidden svg { color: var(--ctl-text-3); font-style: italic; }
 .cde-tree-all[aria-pressed="true"] { color: var(--ctl-accent); }
 .cde-review-view { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; overflow: hidden; }
 .cde-review-bar { display: flex; align-items: center; gap: 6px; }

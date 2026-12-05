@@ -106,7 +106,7 @@ export function createCodePage({ doc = document, win = window, load }) {
     }
     host.hidden = false;
     if (!isShown()) {
-      doc.documentElement.classList.add(HTML_CLASS);
+      doc.documentElement.classList.add('code-paged');   // the literal, so the root-class census sees it (= HTML_CLASS)
       _say(true);
     }
     if (m.placed) m.placed('page');
