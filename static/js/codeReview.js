@@ -391,7 +391,7 @@ export function createReviewPane(opts) {
     if (!node.hidden) _drawPending();
   }
 
-  return { node, show, hide, showPage, pendingChanged, isShown: () => !node.hidden, destroy: () => { hide(); node.remove(); } };
+  return { node, show, hide, pendingChanged, showPage, isShown: () => !node.hidden, destroy: () => { hide(); node.remove(); } };
 }
 
 export default { createReviewPane };

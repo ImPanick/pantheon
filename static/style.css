@@ -53003,7 +53003,6 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
    merge view's own red and green mark the hunk; its buttons are ours. */
 .cde-host .cm-merge-b .cm-chunkButtons { display: flex; gap: 6px; padding: 3px 6px; }
 .cde-hunk-btn { font: 600 11.5px/1.4 var(--font-ui, system-ui, sans-serif); padding: 2px 10px; border-radius: 999px; border: 1px solid var(--ctl-edge); background: var(--ctl-tint); color: var(--ctl-text); cursor: pointer; }
-.cde-hunk-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cde-hunk-accept { border-color: color-mix(in oklab, var(--success, #3fb950) 55%, var(--ctl-edge)); color: light-dark(#1a7f37, #3fb950); }
 .cde-hunk-accept:hover { background: color-mix(in oklab, var(--success, #3fb950) 16%, var(--ctl-tint)); }
 .cde-hunk-deny { border-color: color-mix(in oklab, var(--danger, #f85149) 50%, var(--ctl-edge)); color: light-dark(#cf222e, #ff7b72); }

@@ -511,7 +511,11 @@ def test_every_workstation_tool_runs_inside_the_live_documents_hold():
     run = src[src.index("async def run_in_workstation("):]
     assert "turn = await _live_turn(st.account, owner, agent)" in run
     assert "await turn.finish(st.written)" in run
-    assert run.index("_live_turn(") < run.index("_HANDLERS[tool](content, st)") < run.index("turn.finish(")
+    # The hold is taken before the checkpoint (P14) and a background command
+    # lets it go before it starts (`turn.finish(())`); every other tool runs
+    # inside it and lets it go with what it wrote.
+    assert run.index("_live_turn(") < run.index("_HANDLERS[tool](content, st)") < run.index("await turn.finish(st.written)")
+    assert run.index("_live_turn(") < run.index("_checkpoint_around(st, tool, session_id, \"before\"")
     routes = (ROOT / "routes" / "code_routes.py").read_text(encoding="utf-8")
     for verb in ("join", "push", "pull", "save", "leave"):
         assert f'@router.post("/live/{verb}")' in routes, verb
