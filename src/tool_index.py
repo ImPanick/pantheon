@@ -106,6 +106,7 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "git": "The person's own git, as them, where their shell runs: status, diff, log, branch, commit, pull, push (never forced) and clone from https, one action per call, with their commit identity and their token for the host a command reaches. Use for version control instead of git through bash.",
     "subtask": "Hand one part of the work to a child session in the background, in this project: explore reads and searches and changes nothing, general edits and runs commands with each asked about. Each child's report comes back once. Use to explore a large codebase or do independent parts at once.",
     "debug": "Run the project's program under its debugger, the session the person's Code window shows: set breakpoints (with conditions or log messages), start a launch configuration or a file, continue, step over, into and out, run to a line, read the stack and a frame's variables, evaluate an expression where it stopped, read its output, stop it. Use to find why code misbehaves by watching it run instead of guessing.",
+    "code": "The person's Code page in Pantheon: list their projects, open one (their Code page follows you there), list a folder, search the project, see the changes waiting for their review, the language servers' problems now, and the project's tests, run and read back. Use for coding work in one of the person's projects, beside the file tools.",
     "lsp": "The project's language server, the one the person's editor shows: where a name is defined, every place it is used, its type and documentation, who calls a function, a file's or the project's symbols, and a file's errors and warnings now. Read-only; line and column from 1. Use to navigate code by meaning instead of grepping for a name.",
     "agent_browser": "A real web browser — in the person's workstation when they have one, in Pantheon otherwise — which they can watch and take over in the app: open a page, read its text and numbered elements, click, type, press keys, scroll, go back, manage tabs, take a screenshot, sign in with a login from the person's vault without seeing its password, inspect a page's design — colours, fonts, spacing, an element's styles — or the element the person pointed at. For sites that need clicking, logging in or forms, and for \"this page\".",
     "manage_rag": "RAG document index: list indexed files, add or remove a directory, store arbitrary text (add_text), or search the vector store (search). Use add_text to offload a large tool result you must retain and search to get it back, instead of holding it all in context. NOT for durable facts about the user — those go in manage_memory.",
@@ -788,6 +789,12 @@ class ToolIndex:
                    "can you reach", "is it reachable", "reachable", "connectivity",
                    "can't connect", "cannot connect", "my interfaces", "ip address"}):
             {"network"},
+        # `code-ide` P20. The Code page: projects, review, problems, tests.
+        frozenset({"code page", "ide", "the ide", "open the project", "open project", "my projects",
+                   "which projects", "pending changes", "waiting for review", "run the tests",
+                   "run tests", "test results", "failing tests", "problems panel", "new project",
+                   "build an app", "build a site", "coding"}):
+            {"code"},
         # `code-ide` P6. The project's language servers.
         frozenset({"definition", "go to definition", "references", "find usages", "who calls",
                    "call hierarchy", "type error", "type errors", "diagnostics", "lsp",

@@ -57,6 +57,21 @@ the web):
 | `build-a-web-page` | `frontend` | semantic HTML, CSS from tokens, mobile first, every state, opened before done | `read_file`, `edit_file` |
 | `check-accessibility` | `frontend` | contrast, keyboard, focus, names, structure, errors, motion and zoom against WCAG AA | — |
 
+Eight more for the Code page and for every kind of app (`B2434`, the owner's
+ask that any model can drive the IDE, with design skills "for any/all
+application types"):
+
+| Skill | Category | Teaches | Needs |
+| --- | --- | --- | --- |
+| `drive-the-code-ide` | `code` | find and open the project so the Code page follows, check problems and tests, leave each change for review | `code` |
+| `design-a-mobile-app` | `frontend` | platform conventions, thumb reach, safe areas, touch targets, offline and permission states | — |
+| `design-a-desktop-app` | `frontend` | window regions, menus and shortcuts, keyboard first, dense but calm, real data | — |
+| `design-a-dashboard` | `frontend` | the reader's three questions, numbers with comparisons, honest charts, per-card states | — |
+| `build-a-design-system` | `frontend` | primitive and semantic tokens, OKLCH ramps, dark as its own mapping, every component state | — |
+| `design-a-terminal-interface` | `frontend` | commands and flags, help, human and JSON output, errors with a next step, TUIs | — |
+| `design-a-game-interface` | `frontend` | HUD by moment, readable in motion, controller first, accessible from the start | — |
+| `design-motion-and-interaction` | `frontend` | motion with a purpose, 100 ms feedback, spatial sense, no layout shift, reduced motion | — |
+
 **The model picks them itself** (`B1737`). Every skill above is listed in the
 turn's *Available skills* catalogue — name, category, description — when the
 tools it drives are allowed, and the catalogue tells the model to open the one
