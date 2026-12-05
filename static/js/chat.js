@@ -6359,12 +6359,13 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         _webLockRelease = null;
       }
 
-      // Refresh session list after a delay (picks up auto-generated names)
-      setTimeout(() => {
-        if (sessionModule && sessionModule.loadSessions) {
-          sessionModule.loadSessions();
-        }
-      }, 3000);
+      // Refresh session list after a delay (picks up auto-generated names).
+      // `B2430`: and again, further apart, while a new chat is still unnamed.
+      if (sessionModule && sessionModule.watchForChatName) {
+        sessionModule.watchForChatName(streamSessionId);
+      } else if (sessionModule && sessionModule.loadSessions) {
+        setTimeout(() => sessionModule.loadSessions(), 3000);
+      }
       // `P23-04` (CHAT-M-3). A refusal is drawn from the record the server
       // wrote before it answered: the call's row says *denied*, and the card's
       // question, which stood where the reply would be, is not drawn as a

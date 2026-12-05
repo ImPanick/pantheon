@@ -336,7 +336,8 @@ async def auto_name_session(session_manager, sess):
             resolve_side_job_endpoint, sess.endpoint_url, sess.model, sess.headers, owner=owner
         )
         if not t_model:
-            logger.debug("[auto-name] No model provided, skipping")
+            # `B2430`: said where a server log is read, not at debug level.
+            logger.warning("[auto-name] %s keeps its name: no model to name it with", sess.id)
             return
 
         # max_tokens big enough that reasoning models (Minimax M2,
@@ -366,6 +367,12 @@ async def auto_name_session(session_manager, sess):
         if title and len(title) < 80:
             session_manager.update_session_name(sess.id, title)
             logger.info(f"Auto-named session {sess.id}: {title}")
+        else:
+            # `B2430`. A model that answered with only its reasoning, or with
+            # a paragraph, left the chat "New chat" and said nothing.
+            logger.warning("[auto-name] %s keeps its name: %s's answer was not a title "
+                           "(%d characters once its reasoning was taken out)",
+                           sess.id, t_model, len(title))
 
     except Exception as e:
         import traceback
