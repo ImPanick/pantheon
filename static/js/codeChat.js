@@ -1150,6 +1150,8 @@ export function createCodeChat(opts) {
     handOver,
     /** The model this chat sends to, for Ctrl+K (`B2335`): `{endpoint_id, model, label}` or null. */
     model: () => _route(),
+    // `code-ide` P16: the models the person can reach, for the completion picker.
+    models: () => _models.map((m) => ({ ...m })),
     undo,
     redo,
     focus: () => input.focus(),

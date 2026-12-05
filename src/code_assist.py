@@ -12,6 +12,13 @@ and the shared ones, never another person's key), and what it is sent is only
 what the person's own editor holds: the lines, and a little of the file around
 them. Nothing is read from the workstation here.
 
+**Tab completions** (`complete`, `code-ide` P16, `B2336`): ghost text at the
+cursor from the person's own fill-in-the-middle model, sent only what their
+editor holds before and after the cursor. Off until a model is picked: the
+person's own pick, or the admin's default (`code_complete_default`, a shared
+endpoint). An OpenAI-style endpoint is asked on `/completions` with a
+`suffix`; one that refuses that, and every other kind, is asked through chat.
+
 **Paid models are budgeted** (`spend_check`, `charge`). A local model has no
 cap. An endpoint that is API-billed (`src/apollo/budget.billed`, the one
 locality answer) counts every call against the person's daily allowance,
@@ -242,3 +249,165 @@ async def inline_edit(owner: str, *, endpoint_id: Any, model: Any, path: str, as
     sent = "".join(m["content"] for m in messages)
     charged = await asyncio.to_thread(charge, owner, url, tokens_for(sent, str(raw or "")))
     return {"text": out, "model": mid, "charged": charged}
+
+
+# ── Tab completions (P16, `B2336`) ─────────────────────────────────────
+
+
+DEFAULT_KEY = "code_complete_default"
+PREFIX_MAX = 8000       # what is before the cursor, kept nearest it
+SUFFIX_MAX = 2000       # and after it
+COMPLETE_MAX_TOKENS = 128
+COMPLETE_TIMEOUT = 20
+GHOST_MAX = 2000        # characters of ghost text, at most
+_CHAT_ONLY: Dict[str, float] = {}   # chat URL -> when its `/completions` refused
+_CHAT_ONLY_FOR = 3600.0
+
+
+def split_pick(raw: Any) -> Tuple[str, str]:
+    """`"endpoint_id|model"` → `(endpoint_id, model)`; `("", "")` for none."""
+    if not isinstance(raw, str) or "|" not in raw:
+        return "", ""
+    ep, _, model = raw.partition("|")
+    return ep.strip(), model.strip()
+
+
+def checked_default(raw: Any) -> str:
+    """The admin's default completion model, as stored: empty, or a shared
+    endpoint and one of its models (`endpoint_id|model`). Raises `ValueError`."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return ""
+    if not isinstance(raw, str) or len(raw) > 400:
+        raise ValueError(f"{DEFAULT_KEY} is “endpoint id|model”, or empty for none.")
+    ep_id, model = split_pick(raw)
+    if not ep_id or not model:
+        raise ValueError(f"{DEFAULT_KEY} is “endpoint id|model”, or empty for none.")
+    from core.database import ModelEndpoint, SessionLocal
+    db = SessionLocal()
+    try:
+        ep = db.query(ModelEndpoint).filter(ModelEndpoint.id == ep_id).first()
+        if ep is None:
+            raise ValueError("That endpoint is not one Pantheon knows.")
+        if ep.owner:
+            raise ValueError("Pick a shared endpoint for everyone's default: this one is one "
+                             "person's own, and nobody else may use it.")
+    finally:
+        db.close()
+    return f"{ep_id}|{model}"
+
+
+def default_pick() -> Tuple[str, str]:
+    try:
+        from src.settings import get_setting
+        return split_pick(get_setting(DEFAULT_KEY, ""))
+    except Exception:
+        return "", ""
+
+
+def fim_url(chat_url: str) -> Optional[str]:
+    """The `/completions` URL beside an OpenAI-style chat URL; None for any
+    other kind of endpoint, which is asked through chat."""
+    tail = "/chat/completions"
+    if not chat_url.endswith(tail) or chat_url in _CHAT_ONLY:
+        return None
+    return chat_url[: -len(tail)] + "/completions"
+
+
+class FimRefused(Exception):
+    """The endpoint has no `/completions` with a suffix (4xx)."""
+
+
+async def _fim_call(url: str, model: str, headers: Dict[str, str], prefix: str, suffix: str, *,
+                    max_tokens: int, timeout: int) -> str:
+    """One fill-in-the-middle request (tests replace it)."""
+    from src.llm_core import _client_for
+    body = {"model": model, "prompt": prefix, "suffix": suffix, "max_tokens": max_tokens,
+            "temperature": 0.1, "stream": False}
+    r = await _client_for(url).post(url, json=body, headers=headers, timeout=timeout)
+    if r.status_code in (400, 404, 405, 415, 422, 501):
+        raise FimRefused(f"{r.status_code}")
+    r.raise_for_status()
+    data = r.json()
+    choice = (data.get("choices") or [{}])[0]
+    return str(choice.get("text") or "")
+
+
+def complete_messages(*, path: str, prefix: str, suffix: str) -> list:
+    """What a chat model is sent when the endpoint has no fill-in-the-middle."""
+    system = ("You complete code in an editor. You are given the file's path and the text "
+              "before and after the cursor. Reply with only the text to insert at the cursor: "
+              "usually the rest of the line, at most a few lines. No explanation, no code "
+              "fence, nothing that is already after the cursor. If nothing fits, reply "
+              "with nothing.")
+    user = "\n".join([f"File: {path}", "Before the cursor:", "<<<", prefix, ">>>",
+                       "After the cursor:", "<<<", suffix, ">>>"])
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def trim_ghost(text: str, suffix: str) -> str:
+    """The ghost as shown: no reasoning block or fence, not the text that is
+    already after the cursor, at most `GHOST_MAX` characters."""
+    out = clean_answer(text)
+    head = suffix.split("\n", 1)[0]
+    if head.strip() and out.endswith(head):
+        out = out[: -len(head)]
+    return out[:GHOST_MAX]
+
+
+async def complete(owner: str, *, endpoint_id: Any = "", model: Any = "", path: str,
+                   prefix: Any, suffix: Any = "") -> Dict[str, Any]:
+    """Ghost text for the cursor: `{text, model, charged}`. With no model of
+    the person's and no admin default, `AssistError(409)`: completions are off."""
+    prefix = _str(prefix, 10 * PREFIX_MAX, "prefix")[-PREFIX_MAX:]
+    suffix = _str(suffix, 10 * SUFFIX_MAX, "suffix")[:SUFFIX_MAX]
+    ep_id = str(endpoint_id or "").strip()
+    mid = str(model or "").strip()
+    if not ep_id or not mid:
+        ep_id, mid = default_pick()
+    if not ep_id or not mid:
+        raise AssistError(409, "Tab completions are off: pick a model for them in the "
+                               "editor's settings.")
+    url, mid, headers = await asyncio.to_thread(resolve, owner, ep_id, mid)
+    await asyncio.to_thread(spend_check, owner, url)
+    raw, sent = "", ""
+    fim = fim_url(url)
+    try:
+        if fim:
+            try:
+                raw = await _fim_call(fim, mid, headers, prefix, suffix,
+                                      max_tokens=COMPLETE_MAX_TOKENS, timeout=COMPLETE_TIMEOUT)
+                sent = prefix + suffix
+            except FimRefused:
+                import time as _t
+                _CHAT_ONLY[url] = _t.time()
+                fim = None
+        if not fim:
+            messages = complete_messages(path=path, prefix=prefix, suffix=suffix)
+            raw = await _call(url, mid, headers, messages, max_tokens=COMPLETE_MAX_TOKENS,
+                              timeout=COMPLETE_TIMEOUT)
+            sent = "".join(m["content"] for m in messages)
+    except AssistError:
+        raise
+    except Exception as e:  # the model's own failure, said plainly
+        logger.info("completion failed: %s", type(e).__name__)
+        raise AssistError(502, f"{mid} didn't answer: {str(e)[:200]}")
+    _forget_refusals()
+    charged = await asyncio.to_thread(charge, owner, url, tokens_for(sent, str(raw or "")))
+    return {"text": trim_ghost(str(raw or ""), suffix), "model": mid, "charged": charged}
+
+
+def _forget_refusals() -> None:
+    """An endpoint that refused `/completions` is asked again after an hour
+    (it may have been upgraded)."""
+    import time as _t
+    now = _t.time()
+    for k in [k for k, at in _CHAT_ONLY.items() if now - at > _CHAT_ONLY_FOR]:
+        _CHAT_ONLY.pop(k, None)
+
+
+def allowance(owner: str) -> Dict[str, Any]:
+    """What the editor's settings show: the admin's default and the person's
+    allowance today."""
+    ep_id, mid = default_pick()
+    return {"default": f"{ep_id}|{mid}" if ep_id and mid else "", "cap": admin_cap(),
+            "spent_today": spent_today(owner)}

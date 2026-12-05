@@ -740,6 +740,7 @@ export const DEFAULTS = Object.freeze({
   indent_with_tabs: false, bracket_matching: true, close_brackets: true,
   highlight_active_line: true, fold_gutter: true,
   font_size: 14, tab_size: 4, follow_mode: 'alongside',
+  tab_complete: true, complete_model: '', complete_delay: 400,
 });
 
 /** One setting's extensions. Each lives in its own compartment. */

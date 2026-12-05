@@ -1490,6 +1490,14 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                     val = _validate_workstation_setting(key, val)
                 except ValueError as exc:
                     raise HTTPException(400, str(exc))
+            if key == "code_complete_default":
+                # `B2336`. The Code window's Tab completions for anyone with no
+                # model of their own: a shared endpoint and a model, or empty.
+                from src.code_assist import checked_default
+                try:
+                    val = checked_default(val)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc))
             if key == "github_token":
                 # `B927`. Written from the GitHub token panel in MCP &
                 # Integrations. It travels in an `Authorization` header, so a

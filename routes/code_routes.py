@@ -244,10 +244,14 @@ SETTING_CHOICES: Dict[str, Tuple[Any, ...]] = {
 }
 SETTING_SWITCHES = ("word_wrap", "minimap", "sticky_scroll", "line_numbers",
                     "indent_with_tabs", "bracket_matching", "close_brackets",
-                    "highlight_active_line", "fold_gutter")
+                    "highlight_active_line", "fold_gutter",
+                    # `B2336`: Tab completions (they also need a model).
+                    "tab_complete")
 SETTING_NUMBERS: Dict[str, Tuple[int, int]] = {
     "font_size": (9, 32),
     "tab_size": (1, 8),
+    # `B2336`: how long the typing pauses before a completion is asked for, ms.
+    "complete_delay": (150, 3000),
 }
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "keymap": "default", "autosave": "off", "whitespace": "none",
@@ -255,6 +259,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "indent_with_tabs": False, "bracket_matching": True, "close_brackets": True,
     "highlight_active_line": True, "fold_gutter": True,
     "font_size": 14, "tab_size": 4, "follow_mode": "alongside",
+    "tab_complete": True, "complete_model": "", "complete_delay": 400,
     "recent_projects": [],
 }
 _MAX_RECENT = 10
@@ -281,6 +286,12 @@ def checked_settings(value: Any) -> Dict[str, Any]:
             low, high = SETTING_NUMBERS[key]
             if isinstance(raw, bool) or not isinstance(raw, int) or not low <= raw <= high:
                 raise ValueError(f"“{key}” is a whole number from {low} to {high}.")
+            out[key] = raw
+        elif key == "complete_model":
+            # `B2336`: "endpoint id|model", or empty for the admin's default.
+            if not isinstance(raw, str) or len(raw) > 400 or (raw and "|" not in raw):
+                raise ValueError("“complete_model” is a model picked from the list, or "
+                                 "empty for the default.")
             out[key] = raw
         elif key == "recent_projects":
             if (not isinstance(raw, list) or len(raw) > _MAX_RECENT
@@ -1881,6 +1892,31 @@ def setup_code_routes() -> APIRouter:
                                         denied=body.get("denied"), reason=body.get("reason"))
         except CA.AssistError as e:
             raise HTTPException(e.status, e.message)
+
+    @router.post("/complete")
+    async def code_complete(request: Request):
+        """Ghost text for the cursor, from the person's completion model (or
+        the admin's default). Only what the person's editor sends is used:
+        the text before and after the cursor in their own file."""
+        from src import code_assist as CA
+        owner = require_user(request)
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        rel = _pending_rel(place, body.get("path"))
+        ep_id, model = CA.split_pick(body.get("pick"))
+        try:
+            return await CA.complete(owner, endpoint_id=ep_id, model=model, path=rel,
+                                     prefix=body.get("prefix"), suffix=body.get("suffix"))
+        except CA.AssistError as e:
+            raise HTTPException(e.status, e.message)
+
+    @router.get("/complete/info")
+    async def code_complete_info(request: Request):
+        """The admin's default completion model and the person's allowance
+        on paid models today, for the editor's settings."""
+        from src import code_assist as CA
+        owner = require_user(request)
+        return await asyncio.to_thread(CA.allowance, owner)
 
     @router.post("/pending/inline")
     async def code_pending_inline(request: Request):

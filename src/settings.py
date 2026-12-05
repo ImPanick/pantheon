@@ -845,6 +845,11 @@ DEFAULT_SETTINGS = {
     # person may spend on API-billed models in a day. A local model has no
     # cap; 0 is no cap. (`src/code_assist.py`)
     "code_assist_daily_token_cap": 500_000,
+    # `code-ide` P16 (`B2336`): the Code window's Tab completions for anyone
+    # who hasn't picked a model of their own, as "endpoint id|model" (a shared
+    # endpoint; `src/code_assist.py` `checked_default`). Empty: off until
+    # each person picks one.
+    "code_complete_default": "",
     # Soft input-token budget for the agent loop. The DEFAULT value (6000) is the
     # "auto" sentinel: it means "scale the budget to the model's context window"
     # (#1230) — so long-context models aren't capped at 6000. Set ANY OTHER value

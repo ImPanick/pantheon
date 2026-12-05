@@ -41,6 +41,8 @@ import * as LS from './codeLsp.js';
 import * as PD from './codePending.js';
 import { createFollow, takesOver } from './codeFollow.js';
 import * as IN from './codeInline.js';
+import * as CC from './codeComplete.js';
+import { getAuthStatus, getSettings, invalidateSettings } from './appConfig.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
 
 export const MODAL_ID = 'code-ide-modal';
@@ -151,6 +153,8 @@ let _problems = { files: {}, seq: 0, servers: [] };
 let _pending = { files: new Map(), mine: [], asks: [] };
 let _pendingTimer = 0;
 let _follow = null;      // alongside or watching the agent (`codeFollow.js`, P15)
+let _completeInfo = null;   // the admin's default completion model and today's allowance (P16)
+let _completeSaid = '';     // the last completion refusal said, so it is said once
 const _inlineAsks = new Map();   // path -> the last thing Ctrl+K was asked there
 
 function _el(tag, cls, text) {
@@ -195,8 +199,9 @@ class ApiError extends Error {
   }
 }
 
-async function _api(path, { method = 'GET', body } = {}) {
+async function _api(path, { method = 'GET', body, signal } = {}) {
   const opts = { method, credentials: 'same-origin', headers: {}, cache: 'no-store' };
+  if (signal) opts.signal = signal;
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
@@ -611,6 +616,12 @@ function _edFor(doc, gi) {
       _cm.view.EditorView.updateListener.of((u) => _pendingUpdate(doc, gi, u)),
       // `code-ide` P15: Ctrl+K edits the picked lines with the model.
       _cm.state.Prec.high(_cm.view.keymap.of([{ key: 'Mod-k', run: (view) => { _inlineAt(doc, view); return true; } }])),
+      // `code-ide` P16: Tab completions from the person's own model.
+      CC.completeExtension(_cm, {
+        enabled: () => _completeOn(),
+        delay: () => _settings.complete_delay,
+        ask: (ctx, signal) => _completeAsk(doc, ctx, signal),
+      }),
       // `code-ide` P7: the breakpoint gutter and the paused line.
       ...E.debugExtensions(_cm, {
         toggle: (line) => _debug && _debug.toggleBreakpoint(doc.path, line),
@@ -2519,6 +2530,7 @@ function _commands() {
     ['Work alongside the agent', '', () => _setMode('alongside')],
     ['Watch the agent work (follow it)', '', () => _setMode('watch')],
     ['Follow the agent again', 'Ctrl+Alt+F', () => _follow && _follow.resume()],
+    ['Turn Tab completions on or off', '', () => _toggleComplete()],
     ['Review changes', '', () => _review && _review.show('')],
     ['Next pending change', 'Alt+F5', run((view) => _cm.merge.goToNextChunk(view))],
     ['Previous pending change', 'Shift+Alt+F5', run((view) => _cm.merge.goToPreviousChunk(view))],
@@ -2791,6 +2803,10 @@ const SETTING_FORM = [
   ['highlight_active_line', 'Highlight the current line'],
   ['bracket_matching', 'Match brackets'],
   ['close_brackets', 'Close brackets and quotes as you type'],
+  // `code-ide` P16: Tab completions.
+  ['tab_complete', 'Tab completions (grey text at the cursor; Tab puts it in)'],
+  ['complete_model', 'Completion model', 'models'],
+  ['complete_delay', 'Pause before a completion (ms)', [150, 3000]],
 ];
 
 async function _openSettings() {
@@ -2808,6 +2824,12 @@ async function _openSettings() {
   const form = _el('form', 'cde-dialog-f cde-settings-f');
   const read = {};
   for (const [key, label, spec] of SETTING_FORM) {
+    if (spec === 'models') {
+      const { node, value } = _completeModelField(label);
+      form.appendChild(node);
+      read[key] = value;
+      continue;
+    }
     const l = _el('label', Array.isArray(spec) && typeof spec[0] !== 'number' ? 'cde-field' : (spec ? 'cde-field cde-field-row' : 'cde-check'));
     if (!spec) {
       const c = _el('input');
@@ -2840,6 +2862,8 @@ async function _openSettings() {
     }
     form.appendChild(l);
   }
+  const admin = await _completeAdminFields();
+  if (admin) form.appendChild(admin.node);
   const acts = _el('div', 'cde-dialog-acts');
   const ok = _el('button', 'cde-btn cde-btn-primary', 'Save');
   ok.type = 'submit';
@@ -2850,13 +2874,104 @@ async function _openSettings() {
     e.preventDefault();
     const next = { ..._settings };
     for (const [k, f] of Object.entries(read)) next[k] = f();
+    if (admin && !(await admin.save())) return;   // the dialog stays open on a refusal
     _closeLayer();
     await _saveSettings(next);
+    await _loadCompleteInfo();
   });
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closeLayer(); } });
   box.appendChild(form);
   layer.appendChild(box);
   form.querySelector('select, input')?.focus();
+}
+
+/** The completion model: "Default" (the admin's, when there is one) or one of the person's models. */
+function _completeModelField(label) {
+  const l = _el('label', 'cde-field');
+  l.appendChild(_el('span', 'cde-field-l', label));
+  const s = _el('select', 'cde-input');
+  const def = _completeInfo && _completeInfo.default;
+  const first = _el('option', '', def ? `Default for everyone (${def.split('|').slice(1).join('|')})` : 'None picked: completions are off');
+  first.value = '';
+  s.appendChild(first);
+  const models = _chat && _chat.models ? _chat.models() : [];
+  let found = !_settings.complete_model;
+  for (const m of models) {
+    const v = `${m.endpoint_id}|${m.model}`;
+    const o = _el('option', '', m.label);
+    o.value = v;
+    if (v === _settings.complete_model) { o.selected = true; found = true; }
+    s.appendChild(o);
+  }
+  if (!found) {   // a model that is unreachable now keeps its place
+    const o = _el('option', '', `${_settings.complete_model.split('|').slice(1).join('|')} (not reachable now)`);
+    o.value = _settings.complete_model;
+    o.selected = true;
+    s.appendChild(o);
+  }
+  l.appendChild(s);
+  const info = _completeInfo;
+  if (info && info.cap) {
+    l.appendChild(_el('span', 'cde-field-hint',
+      `Paid models: ${Number(info.spent_today || 0).toLocaleString()} of your ${Number(info.cap).toLocaleString()} tokens used today (Ctrl+K and completions). Local models have no cap.`));
+  }
+  return { node: l, value: () => s.value };
+}
+
+/** An admin also sets everyone's default completion model and the daily allowance on paid models. */
+async function _completeAdminFields() {
+  let status = null;
+  try { status = await getAuthStatus(); } catch (_) { return null; }
+  if (!status || !status.is_admin) return null;
+  let current = {};
+  try { current = (await getSettings()) || {}; } catch (_) { return null; }
+  const box = _el('fieldset', 'cde-settings-admin');
+  box.appendChild(_el('legend', '', 'For everyone (admin)'));
+  const l1 = _el('label', 'cde-field');
+  l1.appendChild(_el('span', 'cde-field-l', 'Default completion model (a shared endpoint)'));
+  const sel = _el('select', 'cde-input');
+  const none = _el('option', '', 'None: each person picks their own');
+  none.value = '';
+  sel.appendChild(none);
+  const was = String(current.code_complete_default || '');
+  let found = !was;
+  for (const m of (_chat && _chat.models ? _chat.models() : [])) {
+    const v = `${m.endpoint_id}|${m.model}`;
+    const o = _el('option', '', m.label);
+    o.value = v;
+    if (v === was) { o.selected = true; found = true; }
+    sel.appendChild(o);
+  }
+  if (!found) { const o = _el('option', '', was); o.value = was; o.selected = true; sel.appendChild(o); }
+  l1.appendChild(sel);
+  box.appendChild(l1);
+  const l2 = _el('label', 'cde-field cde-field-row');
+  l2.appendChild(_el('span', 'cde-field-l', 'Daily tokens on paid models, per person (0: no cap)'));
+  const cap = _el('input', 'cde-input cde-num');
+  cap.type = 'number';
+  cap.min = '0';
+  cap.step = '1000';
+  cap.value = String(current.code_assist_daily_token_cap ?? 500000);
+  l2.appendChild(cap);
+  box.appendChild(l2);
+  const note = _el('p', 'cde-field-hint');
+  note.setAttribute('aria-live', 'polite');
+  box.appendChild(note);
+  return {
+    node: box,
+    async save() {
+      const body = { code_complete_default: sel.value, code_assist_daily_token_cap: Math.max(0, Math.round(Number(cap.value) || 0)) };
+      if (body.code_complete_default === was && body.code_assist_daily_token_cap === current.code_assist_daily_token_cap) return true;
+      try {
+        await _api('/api/auth/settings', { method: 'POST', body });
+        invalidateSettings();
+        return true;
+      } catch (e) {
+        note.textContent = e.message;
+        return false;
+      }
+    },
+  };
 }
 
 async function _saveSettings(next) {
@@ -2889,6 +3004,48 @@ async function _loadSettings() {
     _applySettings(got && got.value ? got.value : null);
   } catch (_) {
     _applySettings(null);
+  }
+  await _loadCompleteInfo();
+}
+
+/* ───────────── Tab completions (`code-ide` P16, `B2336`) ───────────── */
+
+async function _loadCompleteInfo() {
+  try { _completeInfo = await _api('/api/code/complete/info'); } catch (_) { _completeInfo = null; }
+}
+
+async function _toggleComplete() {
+  const on = !_settings.tab_complete;
+  await _saveSettings({ ..._settings, tab_complete: on });
+  if (on && !_completePick()) _status('Tab completions are on: pick a model for them in the editor settings.', 'warn');
+  else _status(on ? 'Tab completions are on.' : 'Tab completions are off.', 'ok');
+}
+
+/** The model completions use: the person's pick, or the admin's default. */
+function _completePick() {
+  return _settings.complete_model || (_completeInfo && _completeInfo.default) || '';
+}
+
+/** Off until a model is picked, and whenever the person switches them off. */
+function _completeOn() {
+  return !!(_project && _settings.tab_complete && _completePick());
+}
+
+async function _completeAsk(doc, ctx, signal) {
+  try {
+    const got = await _api('/api/code/complete', { method: 'POST', signal, body: {
+      project: _project, path: doc.path, pick: _settings.complete_model, ...ctx,
+    } });
+    _completeSaid = '';
+    return got && typeof got.text === 'string' ? got.text : '';
+  } catch (e) {
+    if (e && e.name === 'AbortError') return '';
+    // Said once, not at every pause: a model that is down or an allowance
+    // used up would otherwise speak on every keystroke.
+    const why = e && e.message ? e.message : String(e);
+    if (e && e.status === 409) { if (_completeInfo) _completeInfo.default = ''; }
+    else if (why !== _completeSaid) { _completeSaid = why; _status(`Tab completions: ${why}`, 'warn'); }
+    return '';
   }
 }
 
