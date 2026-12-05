@@ -270,9 +270,11 @@ def test_the_window_builds_and_restyles_each_file_for_its_size():
 def test_the_welcome_page_has_recent_projects_and_the_ways_in():
     win = _src("codeWindow.js")
     host = _block(win, "function _emptyHost(g) {")
-    for want in ("_settings.recent_projects", "_setProject(p)", "_pickProject()", "_quickOpen()",
-                 "_newEntry('new_file')", "_palette('>')", "_openSettings()", "'Recent projects'"):
+    for want in ("_settings.recent_projects", "_pickProject()", "_quickOpen()",
+                 "_newEntry('new_file')", "_palette('>')", "_openSettings()", "_projectList('Recent projects', recent)"):
         assert want in host, want
+    # P18 (`B2432`): the list is drawn by one helper, for recent projects and the workstation's own.
+    assert "_setProject(p)" in _block(win, "function _projectList(heading, paths) {")
     # The current project isn't offered as a recent one, and the page follows a settings change.
     assert "filter((p) => p !== _project)" in host
     apply = _block(win, "function _applySettings(value) {")

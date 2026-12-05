@@ -52433,13 +52433,19 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-tone-warn { color: var(--color-warning); }
 .cde-tone-error { color: var(--color-error); }
 
+/* `code-ide` P18 (Panick, 2026-12-05: "alignment issues on buttons, screen space"): one control
+   height for the window, 28px (24px in the status bar), set on each control rather than
+   inherited. The app's `button { height: 32px; padding: 0 10px }` and the cockpit's 32px field
+   floor had reached the side tabs, Plan and Build, the selects and the status bar, beside 28px
+   icon buttons, and a flex row shrank the icon buttons to their glyph. */
+.cde-content { --cde-ctl-h: 28px; }
 .cde-ibtn {
-  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; flex: none; box-sizing: border-box;
   border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ctl-text-2); cursor: pointer;
 }
 .cde-ibtn:hover { background: var(--ctl-tint); color: var(--ctl-text); }
 .cde-btn {
-  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; padding: 6px 12px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; height: var(--cde-ctl-h); padding: 0 12px; box-sizing: border-box; white-space: nowrap; cursor: pointer;
   border: 1px solid var(--ctl-edge); border-radius: 999px; background: var(--ctl-tint); color: var(--ctl-text);
 }
 .cde-btn:hover { background: var(--ctl-tint-2); }
@@ -52449,19 +52455,36 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-btn-danger { color: var(--color-error); border-color: color-mix(in oklab, var(--color-error) 45%, transparent); }
 .cde-project { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.cde-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(180px, 260px) 1fr; position: relative; }
+.cde-main {
+  /* `code-ide` P18: the side bar grows with the window, 200px in a small one to 320px on a wide screen (was 260px at most). */
+  --cde-side-w: clamp(200px, 17%, 320px);
+  flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(180px, var(--cde-side-w)) 1fr; position: relative;
+}
 .cde-main.cde-side-off { grid-template-columns: 0 1fr; }
 .cde-main.cde-side-off .cde-side { visibility: hidden; }
-.cde-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--ctl-edge); background: var(--ctl-tint); }
-.cde-side-tabs { display: flex; gap: 2px; padding: 6px 6px 0; }
+.cde-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--ctl-edge); background: var(--ctl-tint); container: cdeside / inline-size; }
+/* P18: six named tabs did not fit (Testing ran past the bar's edge). Each tab is its icon; the
+   open one also shows its name while the bar is 240px or wider (`codeWindow.js` `_sideTab`). */
+.cde-side-tabs { display: flex; gap: 2px; padding: 6px 6px 0; min-width: 0; border-bottom: 1px solid var(--ctl-edge); }
 .cde-side-tab {
-  flex: 1 1 0; font: inherit; font-size: 12px; padding: 6px 8px; cursor: pointer; color: var(--ctl-text-2);
-  border: 0; border-bottom: 2px solid transparent; background: transparent;
+  position: relative; flex: 1 1 32px; min-width: 32px; height: 32px; margin-bottom: -1px; box-sizing: border-box; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  font: inherit; font-size: 12px; padding: 0 8px; cursor: pointer; color: var(--ctl-text-2);
+  border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; background: transparent;
 }
-.cde-side-tab.is-on { color: var(--ctl-text); border-bottom-color: var(--ctl-accent); }
+.cde-side-tab:hover { color: var(--ctl-text); background: var(--ctl-tint-2); }
+.cde-side-tab > svg { flex: none; }
+.cde-side-tab.is-on { color: var(--ctl-text); border-bottom-color: var(--ctl-accent); flex: 3 1 auto; min-width: 0; }
+.cde-side-tab-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* named for a screen reader, not drawn */
+.cde-side-tab:not(.is-on) .cde-side-tab-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@container cdeside (max-width: 239px) {
+  .cde-side-tab.is-on { flex: 1 1 32px; }
+  .cde-side-tab.is-on .cde-side-tab-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .cde-files, .cde-search { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
 .cde-files[hidden], .cde-search[hidden], .cde-scm[hidden] { display: none; }
-.cde-files-bar { display: flex; align-items: center; gap: 2px; padding: 6px 6px 4px 10px; }
+.cde-files-bar { display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 12px; min-height: 40px; box-sizing: border-box; }
 .cde-project-name {
   flex: 1 1 auto; min-width: 0; text-align: left; font: inherit; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
   color: var(--ctl-text-2); background: none; border: 0; padding: 4px 0; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -52490,12 +52513,13 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 9px; border-radius: 8px;
   border: 1px solid var(--ctl-edge); background: var(--panel); color: var(--fg);
 }
+.cde-content :is(select, input:not([type="checkbox"]):not([type="radio"])).cde-input { height: var(--cde-ctl-h); padding-top: 0; padding-bottom: 0; }
 .cde-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ctl-text-2); cursor: pointer; }
 .cde-results { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
 .cde-results-h { margin: 4px 2px; color: var(--ctl-text-2); }
 .cde-results-note { margin: 0 2px 4px; color: var(--color-warning); font-size: 12px; }
 /* `code-ide` P5: the Source Control view, the change gutter and blame. */
-.cde-side-count { margin-left: 5px; font-size: 10.5px; color: var(--ctl-text-2); }
+.cde-side-count { min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--ctl-tint-2); font-size: 10.5px; line-height: 16px; text-align: center; color: var(--ctl-text-2); }
 .cde-side-count:empty { display: none; }
 .cde-scm { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: auto; padding: 0 6px 12px; gap: 8px; }
 .cde-scm-bar { padding-left: 4px; }
@@ -52695,10 +52719,12 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-welcome { max-width: 520px; }
 .cde-welcome-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .cde-welcome-h { margin: 8px 0 0; align-self: stretch; text-align: left; font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ctl-text-2); }
+.cde-welcome-list, .cde-welcome-found { align-self: stretch; display: flex; flex-direction: column; gap: 4px; }
+.cde-welcome-found:empty { display: none; }
 .cde-welcome-recent { list-style: none; margin: 0; padding: 0; align-self: stretch; display: flex; flex-direction: column; gap: 2px; }
 .cde-welcome-proj {
   width: 100%; display: flex; align-items: baseline; gap: 10px; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
-  padding: 6px 10px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ctl-text);
+  height: auto; padding: 6px 10px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ctl-text);
 }
 .cde-welcome-proj:hover { background: var(--ctl-tint); border-color: var(--ctl-edge); }
 .cde-welcome-name { font-weight: 600; flex: none; }
@@ -52719,12 +52745,12 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cm-line.cde-mark-line { background: color-mix(in oklab, var(--ctl-accent) 9%, transparent); box-shadow: inset 3px 0 0 var(--ctl-accent); }
 
 .cde-bar {
-  display: flex; align-items: center; gap: 2px; min-height: 26px; padding: 0 6px; font-size: 12px; color: var(--ctl-text-2);
+  display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 3px 8px; box-sizing: border-box; font-size: 12px; color: var(--ctl-text-2);
   border-top: 1px solid var(--ctl-edge); background: var(--ctl-tint);
 }
-.cde-bar-item { padding: 2px 8px; white-space: nowrap; }
+.cde-bar-item { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; box-sizing: border-box; white-space: nowrap; }
 .cde-bar-item[hidden] { display: none; }
-.cde-bar-btn { border: 0; background: none; color: inherit; font: inherit; border-radius: 6px; cursor: pointer; }
+.cde-bar-btn { height: 24px; border: 0; background: none; color: inherit; font: inherit; border-radius: 6px; cursor: pointer; }
 .cde-bar-btn:hover { background: var(--ctl-tint-2); color: var(--ctl-text); }
 .cde-bar-grow { flex: 1 1 auto; }
 .cde-bar .cde-ibtn { width: 24px; height: 24px; }
@@ -52824,7 +52850,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 
 /* The agent (`codeChat.js`, `code-ide` P4): a column at the window's right,
    as wide as the person drags it. Plan mode tints the column's edge. */
-.cde-main.cde-chat-on { grid-template-columns: minmax(180px, 260px) 1fr auto; }
+.cde-main.cde-chat-on { grid-template-columns: minmax(180px, var(--cde-side-w)) 1fr auto; }
 .cde-main.cde-chat-on.cde-side-off { grid-template-columns: 0 1fr auto; }
 .cde-chat {
   position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
@@ -52834,16 +52860,18 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat.cde-chat-planning { border-left-color: var(--ctl-accent); }
 .cde-chat-grip { position: absolute; inset: 0 auto 0 -3px; width: 6px; cursor: col-resize; }
 .cde-chat-grip:hover, .cde-chat-grip:focus-visible { background: var(--ctl-accent); }
-.cde-chat-head, .cde-chat-route { display: flex; align-items: center; gap: 4px; padding: 6px 6px 0; min-width: 0; }
-.cde-chat-route { padding-bottom: 6px; border-bottom: 1px solid var(--ctl-edge); }
-.cde-chat-pick, .cde-chat-model { flex: 1 1 auto; min-width: 0; }
-.cde-chat-effort { flex: 0 1 auto; min-width: 0; }
+/* P18: the menus were cut ("192.168.1.71:", "Reasoning: de"); the second row wraps instead. */
+.cde-chat-head, .cde-chat-route { display: flex; align-items: center; gap: 6px; padding: 8px 8px 0; min-width: 0; }
+.cde-chat-route { flex-wrap: wrap; row-gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--ctl-edge); }
+.cde-chat-pick { flex: 1 1 96px; min-width: 0; }
+.cde-chat-model { flex: 1 1 150px; min-width: 0; }
+.cde-chat-effort { flex: 0 0 auto; width: auto; max-width: 100%; }
 .cde-chat-effort[hidden] { display: none; }
-.cde-chat-autoreview { flex: 0 0 auto; white-space: nowrap; }
-.cde-chat-agent { flex: 0 1 auto; min-width: 0; max-width: 40%; }
+.cde-chat-autoreview { flex: 0 0 auto; height: var(--cde-ctl-h); white-space: nowrap; }
+.cde-chat-agent { flex: 0 1 auto; width: auto; min-width: 0; max-width: 40%; }
 .cde-chat-agent[hidden] { display: none; }
-.cde-seg { display: inline-flex; border: 1px solid var(--ctl-edge); border-radius: 999px; overflow: hidden; flex: 0 0 auto; }
-.cde-seg-b { font: inherit; font-size: 12px; padding: 4px 10px; border: 0; background: transparent; color: var(--ctl-text-2); cursor: pointer; }
+.cde-seg { display: inline-flex; align-items: stretch; height: var(--cde-ctl-h); box-sizing: border-box; border: 1px solid var(--ctl-edge); border-radius: 999px; overflow: hidden; flex: 0 0 auto; }
+.cde-seg-b { display: inline-flex; align-items: center; height: auto; font: inherit; font-size: 12px; padding: 0 12px; border: 0; background: transparent; color: var(--ctl-text-2); cursor: pointer; }
 .cde-seg-b.is-on { background: var(--ctl-accent); color: var(--ctl-on-accent); font-weight: 600; }
 .cde-chat-log { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
 .cde-chat-empty, .cde-chat-note { margin: 0; font-size: 12.5px; color: var(--ctl-text-2); }
@@ -53057,6 +53085,12 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-field-hint { display: block; margin-top: 4px; font-size: 11.5px; color: var(--ctl-text-2); }
 .cde-settings-admin { margin: 10px 0 0; padding: 8px 10px 10px; border: 1px solid var(--ctl-edge); border-radius: 8px; }
 .cde-settings-admin legend { padding: 0 4px; font-size: 11.5px; font-weight: 600; color: var(--ctl-text-2); }
+
+/* The licence's Source tag sits fixed at the screen's bottom right; on the Code page the status
+   bar runs to that corner, so its last buttons keep clear of the tag. */
+@media (min-width: 769px) {
+  html.code-paged:has(.pan-source-offer) #code-page .cde-bar { padding-right: 84px; }
+}
 /* `B2242`. The Cache page: the reasoning cache's entries, one row each, on
    the Reasoning cache panel (`_rcRenderEntries` in settings.js). Secondary
    text mixes the foreground toward the panel; the global ring paints focus. */
