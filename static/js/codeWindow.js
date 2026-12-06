@@ -1286,6 +1286,14 @@ function _whoWrote(doc) {
   };
 }
 
+/** What a Deny that went to a goal's lead says: taken at its next step, or
+ *  not, when the lead already has as many messages waiting as it takes. */
+function _toLead(d) {
+  return d.accepted
+    ? `Sent to ${d.to}, which revises it at its next step. The lines stay as they are until then.`
+    : `${d.to} already has messages waiting, so this one wasn't sent. Deny it again in a moment.`;
+}
+
 function _lineWords(r) {
   return r.from === r.to ? `line ${r.from}` : `lines ${r.from}–${r.to}`;
 }
@@ -1319,13 +1327,16 @@ function _denyAt(doc, view, pos, rect) {
     on: {
       send: async (reason) => {
         if (agent.startsWith(INLINE_BY)) { await _inlineRevise(doc, view, again(), reason, agent); return; }
-        if (!_chat) throw new Error('The agent is not open in this window.');
         const got = await _api('/api/code/pending/deny', { method: 'POST', body: {
           project: _project, path: doc.path, reason, lines: { from: lines.from, to: lines.to }, removed: lines.removed, agent,
         } });
         _pending.asks.push(got.ask);
-        _handBack(doc, got.message);
-        _status(`Sent to ${who}. The lines stay as they are until it revises them.`, 'ok');
+        if (got.delivered) _status(_toLead(got.delivered), got.delivered.accepted ? 'ok' : 'warn');
+        else {
+          if (!_chat) throw new Error('The agent is not open in this window.');
+          _handBack(doc, got.message);
+          _status(`Sent to ${who}. The lines stay as they are until it revises them.`, 'ok');
+        }
         _paintPending();
       },
       mine: async (reason) => {
@@ -1368,14 +1379,17 @@ function _denyAll(doc, view) {
           for (const c of chunks) await _inlineRevise(doc, view, c, reason, agent);
           return;
         }
-        if (!_chat) throw new Error('The agent is not open in this window.');
         const res = await _api('/api/code/pending/deny', { method: 'POST', body: {
           project: _project, path: doc.path, reason, agent,
           lines: all.map((r) => ({ from: r.from, to: r.to })), removed: all.map((r) => r.removed).join('\n'),
         } });
         _pending.asks.push(res.ask);
-        _handBack(doc, res.message);
-        _status(`Sent to ${who}. The lines stay as they are until it revises them.`, 'ok');
+        if (res.delivered) _status(_toLead(res.delivered), res.delivered.accepted ? 'ok' : 'warn');
+        else {
+          if (!_chat) throw new Error('The agent is not open in this window.');
+          _handBack(doc, res.message);
+          _status(`Sent to ${who}. The lines stay as they are until it revises them.`, 'ok');
+        }
         _paintPending();
       },
       mine: async (reason) => {

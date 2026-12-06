@@ -35,7 +35,7 @@ import logging
 import posixpath
 import re
 import shlex
-from typing import Any, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -181,3 +181,77 @@ def shown(db, task) -> Optional[dict]:
     except Exception:  # noqa: BLE001 — no table yet is no project
         return None
     return {"path": path, "name": posixpath.basename(path.rstrip("/")) or path} if path else None
+
+
+# ── the Code window talking to a goal at work (the IDE audit, 2026-12-06) ──
+
+#: How many of a goal's tasks are looked through for their chats, at most.
+TREE_MAX = 200
+#: Where a Deny too long for one step is cut.
+CUT = "\n\n[…the lines as they are now are in the file…]\n\n"
+
+
+def _tree(db, owner: str, goal_id: Any) -> list:
+    """The goal and every teammate's task under it."""
+    from core.database import ApolloTask
+    out, todo, seen = [], [goal_id], set()
+    while todo and len(out) < TREE_MAX:
+        tid = todo.pop()
+        if tid in seen:
+            continue
+        seen.add(tid)
+        t = db.query(ApolloTask).filter(ApolloTask.id == tid, ApolloTask.owner == owner).first()
+        if t is None:
+            continue
+        out.append(t)
+        todo += [row.id for row in db.query(ApolloTask.id)
+                 .filter(ApolloTask.parent_id == tid, ApolloTask.owner == owner).all()]
+    return out
+
+
+def goal_chats(db, owner: str, workspace: str) -> Dict[str, Any]:
+    """The chats of every goal bound to `workspace` and of its teammates:
+    session id -> its task. Their writes are theirs, not the Code chat's."""
+    from src.code_children import _child_chat, bound_goals
+    out: Dict[str, Any] = {}
+    for g in bound_goals(db, owner, workspace):
+        for t in _tree(db, owner, g["goal"]):
+            sid = _child_chat(db, t)
+            if sid:
+                out[sid] = t
+    return out
+
+
+def _fit(message: str, limit: int) -> str:
+    """A Deny that fits one step: its first paragraph and its last (what to
+    do) kept whole, the lines between cut, since they are in the file."""
+    if len(message) <= limit:
+        return message
+    head, _, rest = message.partition("\n\n")
+    tail = rest.rsplit("\n\n", 1)[-1] if rest else ""
+    room = limit - len(CUT) - len(tail)
+    return (head[:max(0, room)] + CUT + tail)[:limit]
+
+
+def deny_to_lead(session_id: str, message: str, lead: str) -> Optional[Dict[str, Any]]:
+    """A Deny of a goal lead's change, to that lead's run: `{to, accepted}`
+    when it is running and so could be told, None when it isn't, and the
+    Code window hands the Deny to its own chat as before."""
+    from src import agent_runs
+    from src.agent_loop import STEER_MAX_CHARS, submit_steer
+    if not session_id or not agent_runs.is_steerable(session_id):
+        return None
+    verdict = submit_steer(session_id, _fit(message, STEER_MAX_CHARS))
+    return {"to": lead, "accepted": bool(verdict.get("accepted"))}
+
+
+def keep_for_undo(db, owner: str, workspace: str, session: str,
+                  keep: Optional[List[str]]) -> List[str]:
+    """The chats whose work an undo by `session` leaves alone: the other Code
+    chats the window names, and every goal at work in the project, except
+    `session` itself."""
+    out = [k for k in (keep or []) if k != session]
+    for sid in goal_chats(db, owner, workspace):
+        if sid != session and sid not in out:
+            out.append(sid)
+    return out

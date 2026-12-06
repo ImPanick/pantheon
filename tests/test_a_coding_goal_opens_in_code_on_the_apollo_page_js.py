@@ -53,7 +53,7 @@ def test_a_coding_goal_at_work_opens_once_and_never_on_a_phone():
 def test_the_board_offers_watch_in_code_and_the_page_follows_the_agent():
     deck = (JS / "apolloDeck.js").read_text()
     assert "_followCode(tasks);" in deck and "'Watch in Code'" in deck
-    assert "code.project({ path: p.path })" in deck and "code.watch()" in deck
+    assert "code.project({ path: p.path, goal: task.id })" in deck and "code.watch()" in deck
     window = (JS / "codeWindow.js").read_text()
     assert "export function watch()" in window
     assert "state, project, watch, openWindow" in window

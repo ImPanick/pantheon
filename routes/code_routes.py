@@ -930,6 +930,21 @@ def setup_code_routes() -> APIRouter:
                 raise HTTPException(400, "“keep_sessions” lists the project's other chats.")
             if paths is not None:
                 raise HTTPException(400, "Name the files, or the chats whose files stay, not both.")
+        # What a goal at work in the project wrote stays too: an undo in the
+        # Code chat is that chat's, not the goal's.
+        if paths is None:
+            owner = require_user(request)
+            session = _label(body.get("session"))
+
+            def kept():
+                from core.database import SessionLocal
+                from src.apollo import code_project as CP
+                db = SessionLocal()
+                try:
+                    return CP.keep_for_undo(db, owner, place.root, session, keep)
+                finally:
+                    db.close()
+            keep = await asyncio.to_thread(kept)
         return await _checkpoint_call(place, C.restore, body.get("to"),
                                       session=_label(body.get("session")), paths=paths,
                                       revert_message=body.get("revert_message"),
@@ -1954,9 +1969,28 @@ def setup_code_routes() -> APIRouter:
             name = inline_name(agent)
         elif isinstance(agent, str) and agent and len(agent) <= 120:
             name = (await asyncio.to_thread(CP.names, owner, [agent])).get(agent, "")
-        return await _pending_call(place, PD.deny, rel, reason=body.get("reason"),
-                                   lines=body.get("lines"), removed=body.get("removed"),
-                                   agent_name=name)
+        got = await _pending_call(place, PD.deny, rel, reason=body.get("reason"),
+                                  lines=body.get("lines"), removed=body.get("removed"),
+                                  agent_name=name)
+        # A goal lead's change goes back to that lead while it runs, not to the
+        # Code chat in front (`delivered`); otherwise the window hands it over.
+        session = str((got.get("ask") or {}).get("session") or "")
+        if session:
+            def lead_of():
+                from core.database import SessionLocal
+                from src.apollo import code_project as CP
+                from src.apollo.chat import lead_name
+                db = SessionLocal()
+                try:
+                    t = CP.goal_chats(db, owner, place.root).get(session)
+                    return lead_name(owner, t.lead_agent) if t is not None else None
+                finally:
+                    db.close()
+            lead = await asyncio.to_thread(lead_of)
+            if lead:
+                from src.apollo import code_project as CP
+                got["delivered"] = CP.deny_to_lead(session, got.get("message") or "", lead)
+        return got
 
     @router.post("/pending/mine")
     async def code_pending_mine(request: Request):
