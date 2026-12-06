@@ -24,6 +24,15 @@
 //     files, a review child reads the change and gives a verdict before the
 //     work counts as done. "Changes" goes back to the agent, twice at most
 //     per message of the person's; then the person decides.
+//   * The agent's next step (`B2435`): each reply ends with the move it
+//     recommends, offered under the box — Tab puts it in, Enter sends it.
+//   * Until done (`B2435`): "continue until complete" in a message, or the
+//     Until done tick, sends the run on by itself each time it stops short —
+//     the step limit, a dropped connection, a reply that is not the end —
+//     until the agent says the work is done, asks the person something, or
+//     two runs in a row get nothing done. Before each message the chat's
+//     context is measured against the model's window and, at 70%, compacted
+//     first, with the wait said; the meter in the bar shows where it stands.
 //
 // The chats are kept per project in this browser (`CHATS_LS`); each is an
 // ordinary chat of the person's, in their chat list too.
@@ -35,6 +44,7 @@ import { sseEvents, approvalOf } from './apolloPaneModel.js';
 import * as M from './codeChatModel.js';
 import { childStrip, REVIEW_MESSAGE } from './codeChildren.js';
 import { acpView, acpOptions, isAcpValue, loadAcpAgents, ACP_PREFIX } from './codeAcp.js';
+import { compactionNoticeText } from './agentStops.js';
 
 const CHATS_LS = 'pantheon-code-chats:';
 const PLAN_LS = 'pantheon-code-plan';
@@ -44,6 +54,8 @@ const WIDTH_LS = 'pantheon-code-chat-w';
 const AGENT_LS = 'pantheon-code-agent:';
 const REDO_SS = 'pantheon-code-redo:';
 const REVIEW_LS = 'pantheon-code-review';
+const UNTIL_LS = 'pantheon-code-until-done';   // `B2435`
+const INPUT_HINT = 'Ask or tell the agent. @file#L10-20 adds lines, !cmd runs in the terminal, /btw asks aside.';
 // `B2330`: how many times a "changes" verdict goes back to the agent per
 // message of the person's, as Apollo's fleet allows (`fleet.REVIEW_ROUNDS`).
 const REVIEW_ROUNDS = 2;
@@ -114,7 +126,22 @@ export function createCodeChat(opts) {
   reviewBox.type = 'checkbox';
   reviewTick.title = 'After a message changes files, a reviewer reads the change and gives a verdict; changes it asks for go back to the agent';
   reviewTick.append(reviewBox, _el('span', '', 'Review changes'));
-  route.append(agentSel, modelSel, effortSel, reviewTick);
+  // `B2435`: every message runs until the work is done.
+  const untilTick = _el('label', 'cde-check cde-chat-untildone');
+  const untilBox = _el('input');
+  untilBox.type = 'checkbox';
+  untilTick.title = 'Each message keeps going by itself until the agent says the work is done, asks you something, or gets stuck. Writing "continue until complete" does the same for one message.';
+  untilTick.append(untilBox, _el('span', '', 'Until done'));
+  // `B2435`: how full the chat's context is, against the model's window.
+  const ctxMeter = _el('button', 'cde-chat-ctx');
+  ctxMeter.type = 'button';
+  ctxMeter.hidden = true;
+  const ctxBar = _el('span', 'cde-chat-ctx-bar');
+  const ctxFill = _el('span', 'cde-chat-ctx-fill');
+  ctxBar.appendChild(ctxFill);
+  const ctxText = _el('span', 'cde-chat-ctx-t', '');
+  ctxMeter.append(ctxBar, ctxText);
+  route.append(agentSel, modelSel, effortSel, reviewTick, untilTick, ctxMeter);
 
   const log = _el('div', 'cde-chat-log');
   log.setAttribute('role', 'log');
@@ -131,7 +158,7 @@ export function createCodeChat(opts) {
   complete.hidden = true;
   const input = _el('textarea', 'cde-input cde-chat-input');
   input.rows = 3;
-  input.placeholder = 'Ask or tell the agent. @file#L10-20 adds lines, !cmd runs in the terminal, /btw asks aside.';
+  input.placeholder = INPUT_HINT;
   input.setAttribute('aria-label', 'Message the agent');
   input.spellcheck = true;
   const row = _el('div', 'cde-chat-row');
@@ -143,7 +170,14 @@ export function createCodeChat(opts) {
   const sendBtn = opts.btn('Send', () => form.requestSubmit(), 'cde-btn-primary');
   sendBtn.type = 'submit';
   row.append(selBtn, grow, stopBtn, sendBtn);
-  form.append(complete, input, row);
+  // `B2435`: the agent's recommended next step, one Tab away.
+  const nextRow = _el('button', 'cde-chat-next');
+  nextRow.type = 'button';
+  nextRow.hidden = true;
+  const nextText = _el('span', 'cde-chat-next-t', '');
+  nextRow.append(_el('span', 'cde-chat-next-k', 'Next'), nextText, _el('kbd', 'cde-chat-next-key', 'Tab'));
+  nextRow.addEventListener('click', () => _takeNext());
+  form.append(complete, nextRow, input, row);
   // `B2329`: the chat's child sessions, where each stands.
   const kids = childStrip({
     api: (url) => opts.api(url),
@@ -191,6 +225,23 @@ export function createCodeChat(opts) {
   let _byReview = false;    // the message going out is the reviewer's hand-back
   reviewBox.checked = _autoReview;
   reviewBox.addEventListener('change', () => { _autoReview = reviewBox.checked; _lsSet(REVIEW_LS, _autoReview); });
+  // `B2435`: the next step, and runs that go on until the work is done.
+  let _next = null;         // M.nextStepOf(the newest reply)
+  let _untilAlways = _ls(UNTIL_LS, false) === true;
+  let _chain = { on: false, runs: 0, idle: 0, base: '' };
+  let _continuing = false;  // the message going out is the chain's own
+  let _stopAsked = false;   // the person pressed Stop during this chain
+  let _lastEnd = null;      // what the newest run's stream ended with
+  let _ctx = null;          // M.contextOf(the chat's context)
+  let _compactFloor = 0;    // tokens a compaction found too little to cut at
+  let _compacting = false;
+  untilBox.checked = _untilAlways;
+  untilBox.addEventListener('change', () => {
+    _untilAlways = untilBox.checked;
+    _lsSet(UNTIL_LS, _untilAlways);
+    if (!_untilAlways && _chain.on && !_busy) _chain.on = false;
+  });
+  ctxMeter.addEventListener('click', () => { if (!_busy) _compactNow(); });
 
   let width = Number(_ls(WIDTH_LS, 380)) || 380;
   node.style.setProperty('--cde-chat-w', `${Math.max(MIN_W, width)}px`);
@@ -351,6 +402,9 @@ export function createCodeChat(opts) {
   /* ── the log ── */
 
   function _drawTurn(t, total) {
+    // `B2435`: a run the chat sent on by itself, and a compaction, are lines.
+    if (t.note === 'continued') return _el('p', 'cde-chat-note cde-chat-cont', `Kept going until done (message ${t.n})`);
+    if (t.note === 'compacted') return _el('p', 'cde-chat-note cde-chat-compacted', String(t.text || '').replace(/\*\*/g, ''));
     const b = _el('div', `cde-msg cde-msg-${t.role}`);
     if (t.role === 'user') {
       const top = _el('div', 'cde-msg-top');
@@ -386,7 +440,7 @@ export function createCodeChat(opts) {
 
   async function _reload() {
     const g = ++_gen;
-    if (!_sid) { _turns = []; _drawAll(); return; }
+    if (!_sid) { _turns = []; _drawAll(); _paintNext(null); _measure(); return; }
     try {
       const got = await opts.api(`/api/history/${encodeURIComponent(_sid)}?limit=100`);
       if (g !== _gen) return;
@@ -407,6 +461,15 @@ export function createCodeChat(opts) {
       _turns = [];
     }
     _drawAll();
+    // `B2435`: the meter and the next step follow the chat on screen.
+    if (!_busy) _paintNext(_stepOf(_turns));
+    _measure();
+  }
+
+  /** The newest reply's next step (`B2435`). */
+  function _stepOf(turns) {
+    const reply = [...turns].reverse().find((t) => t.role === 'assistant' && !t.note);
+    return reply ? M.nextStepOf(reply.text) : null;
   }
 
   function _say(text, cls = '') {
@@ -437,22 +500,47 @@ export function createCodeChat(opts) {
     return fd;
   }
 
-  async function _stream(fd, { into } = {}) {
+  /** Send one turn, or (`resume`) reattach to the run the server is still
+   *  doing for this chat, and draw it as it comes. `_lastEnd` is left saying
+   *  how it ended (`B2435`): `{ ok, done, stop, tools, error }`, where `done`
+   *  is the stream's own `[DONE]` — without it the connection was lost. */
+  async function _stream(fd, { into, resume = false } = {}) {
+    const end = { ok: false, done: false, stop: '', tools: 0, error: '' };
+    _lastEnd = end;
     const live = into || _el('div', 'cde-msg cde-msg-assistant cde-msg-live');
     const words = _el('div', 'cde-msg-t cde-md', '');
     const tools = _el('ul', 'cde-tools');
     live.append(tools, words);
     if (!into) log.appendChild(live);
-    words.textContent = 'Working…';
+    words.textContent = resume ? 'Picking the run back up…' : 'Working…';
     log.scrollTop = log.scrollHeight;
-    const res = await fetch('/api/chat_stream', { method: 'POST', credentials: 'same-origin', body: fd });
+    let res;
+    try {
+      res = resume
+        ? await fetch(`/api/chat/resume/${encodeURIComponent(_sid)}`, { credentials: 'same-origin' })
+        : await fetch('/api/chat_stream', { method: 'POST', credentials: 'same-origin', body: fd });
+    } catch (e) {
+      // The network, not the server: nothing reached it, or nothing came back.
+      words.textContent = `The agent could not be reached (${e.message}).`;
+      live.classList.add('cde-msg-failed');
+      end.error = 'the agent could not be reached';
+      return null;
+    }
+    if (resume && res.status === 404) {
+      // The run finished while the connection was down: its reply is saved.
+      live.remove();
+      Object.assign(end, { ok: true, done: true, tools: 1 });
+      return null;
+    }
     if (!res.ok) {
       let why = `The agent could not take that (${res.status}).`;
       try { const d = (await res.json()).detail; if (typeof d === 'string') why = d; } catch (_) { /* the status says enough */ }
       words.textContent = why;
       live.classList.add('cde-msg-failed');
+      end.error = why;
       return null;
     }
+    end.ok = true;
     _runId = res.headers.get('X-Pantheon-Run-Id') || '';
     let text = '';
     let approval = null;
@@ -460,6 +548,13 @@ export function createCodeChat(opts) {
     let failed = '';
     let paint = 0;
     const lines = new Map();
+    // `B2435`: what the server says about the run itself, in the tool list.
+    const note = (t, state = 'done') => {
+      const li = _el('li', 'cde-tool cde-tool-note', t);
+      li.dataset.state = state;
+      tools.appendChild(li);
+      log.scrollTop = log.scrollHeight;
+    };
     const draw = () => {
       paint = 0;
       words.innerHTML = markdownModule.mdToHtml(text || '');
@@ -489,23 +584,36 @@ export function createCodeChat(opts) {
       if (ev.type === 'ask_user') raw = ev.data;
       approval = approvalOf(ev) || approval;
       if (ev.error && typeof ev.error === 'string' && !ev.type) failed = ev.error;
+      if (ev.type === 'tool_start') end.tools += 1;
+      if (ev.type === 'compacted') note(`${compactionNoticeText(ev)}; carrying on`);
+      if (ev.type === 'rounds_exhausted') { end.stop = ev.type; note('Stopped at the step limit with work left', 'running'); }
+      if (ev.type === 'budget_exceeded') { end.stop = ev.type; note('Stopped at the tool budget with work left', 'running'); }
+      if (ev.type === 'loop_breaker_triggered' || ev.type === 'intent_nudge_exhausted' || ev.type === 'fabricated_retrieval') end.stop = ev.type;
     };
+    const sawDone = (chunk) => { if (/(^|\n)data: \[DONE\][ \t\r]*\n/.test(chunk)) end.done = true; };
     const reader = res.body && res.body.getReader ? res.body.getReader() : null;
     if (reader) {
       const dec = new TextDecoder();
       let buf = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const { events, rest } = sseEvents(buf);
-        buf = rest;
-        events.forEach(take);
-      }
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          sawDone(buf);
+          const { events, rest } = sseEvents(buf);
+          buf = rest;
+          events.forEach(take);
+        }
+      } catch (_) { /* the connection dropped: `end.done` stays false */ }
+      sawDone(`${buf}\n`);
       sseEvents(`${buf}\n`).events.forEach(take);
     } else {
-      sseEvents(`${await res.text()}\n`).events.forEach(take);
+      const all = `${await res.text()}\n`;
+      sawDone(all);
+      sseEvents(all).events.forEach(take);
     }
+    if (failed) end.error = failed;
     if (paint) cancelAnimationFrame(paint);
     draw();
     if (!text && !approval) words.textContent = failed || (lines.size ? '' : 'No answer came back.');
@@ -636,13 +744,27 @@ export function createCodeChat(opts) {
       _paintQueue();
       return;
     }
+    const own = _continuing;
+    _continuing = false;
+    // `B2435`: a message of the person's starts a chain when it asks for one
+    // (or Until done is ticked); one sent while a chain runs keeps it going.
+    if (!own && !_chain.on) {
+      _chain = { on: _untilAlways || M.untilDone(intent.text), runs: 0, idle: 0, base: '' };
+      _stopAsked = false;
+    }
+    if (_chain.on) _chain.runs += 1;
+    _lastEnd = null;
     _setBusy(true);
+    _paintNext(null);
     changes.hidden = true;
     try {
       if (!_sid) {
         _sid = await _newSession(`Code: ${intent.text.slice(0, 48)}`, intent.text.slice(0, 48));
         _paintPick();
       }
+      // `B2435`: room first. A chat at 70% of the model's window is compacted
+      // before the message goes, and the wait is said.
+      await _compactIfFull();
       const n = _turns.filter((t) => t.role === 'user').length + 1;
       // The mark this message starts from: going back to it is going back
       // to before this message.
@@ -653,7 +775,8 @@ export function createCodeChat(opts) {
       } catch (e) {
         opts.status(`No checkpoint for this message (${e.message}), so it cannot be undone from here.`, 'warn');
       }
-      if (!_byReview) { _reviewBase = _lastMark; _askText = intent.text; _rounds = 0; }
+      if (_chain.on && !_chain.base) _chain.base = _lastMark;
+      if (!_byReview && !own) { _reviewBase = _chain.base || _lastMark; _askText = intent.text; _rounds = 0; }
       _byReview = false;
       const message = await _expand(sent || intent.text);
       _turns.push({ role: 'user', text: intent.text, n });
@@ -672,6 +795,9 @@ export function createCodeChat(opts) {
     kids.refresh();
     await _reload();
     opts.filesChanged();
+    const step = _stepOf(_turns);
+    if (_chain.on && await _keepGoing(step)) return;
+    _paintNext(step);
     const changed = await _showChanges();
     if (changed && _autoReview && !ask.firstChild && !_queue.length) await _startReview();
     if (_queue.length && !ask.firstChild) {
@@ -684,15 +810,17 @@ export function createCodeChat(opts) {
   async function _showChanges() {
     changes.textContent = '';
     changes.hidden = true;
-    if (!_lastMark || !_project) return 0;
+    // `B2435`: after a chain, everything it changed, from its first message.
+    const base = _chain.base || _lastMark;
+    if (!base || !_project) return 0;
     let got;
     try {
-      got = await opts.api('/api/code/checkpoints/diff', { method: 'POST', body: { project: _project, base: _lastMark, names_only: true } });
+      got = await opts.api('/api/code/checkpoints/diff', { method: 'POST', body: { project: _project, base, names_only: true } });
     } catch (_) { return 0; }   // the line is a shortcut; Review still lists everything
     const n = ((got && got.files) || []).length;
     if (!n) return 0;
     changes.appendChild(_el('span', 'cde-chat-changed', `${n} file${n === 1 ? '' : 's'} changed`));
-    changes.appendChild(opts.btn('Review', () => opts.review(_lastMark, _words())));
+    changes.appendChild(opts.btn('Review', () => opts.review(base, _words())));
     changes.appendChild(opts.btn('Undo', () => undo()));
     changes.hidden = false;
     return n;
@@ -736,6 +864,7 @@ export function createCodeChat(opts) {
 
   async function stop() {
     if (outside.active()) { await outside.cancel(); return; }
+    _stopAsked = true;   // `B2435`: and no chain sends the run on
     if (!_busy || !_sid) return;
     try {
       await fetch(`/api/chat/stop/${encodeURIComponent(_sid)}`, {
@@ -743,6 +872,139 @@ export function createCodeChat(opts) {
         headers: _runId ? { 'X-Pantheon-Run-Id': _runId } : {},
       });
     } catch (_) { /* the stream ends when the run does */ }
+  }
+
+  /* ── `B2435` · the next step, until done, and the context ── */
+
+  /** Offer the agent's recommended next step under the box, or none. */
+  function _paintNext(step) {
+    _next = step && !step.done && step.text ? step : null;
+    nextRow.hidden = !_next;
+    nextText.textContent = _next ? _next.text : '';
+    nextRow.title = _next ? `${_next.text}\n\nTab puts it in the box, Enter sends it.` : '';
+    input.placeholder = _next ? `Next: ${_next.text} (Tab, then Enter)` : INPUT_HINT;
+  }
+
+  function _takeNext() {
+    if (!_next) return;
+    input.value = _next.text;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  /** After a run in a chain: send it on, or end the chain and say why.
+   *  True when another run went out (its own `_afterRun` carries on). */
+  async function _keepGoing(step) {
+    const verdict = M.shouldContinue({
+      end: _lastEnd || {}, step, stopped: _stopAsked, asked: !!ask.firstChild,
+      idle: _chain.idle, runs: _chain.runs,
+    });
+    if (!verdict.go) {
+      _chain.on = false;
+      _paintNext(step);
+      const runs = _chain.runs;
+      _say(verdict.complete
+        ? `Done after ${runs} run${runs === 1 ? '' : 's'}: the agent says the task is complete.`
+        : `Stopped after ${runs} run${runs === 1 ? '' : 's'}: ${verdict.why}.`, 'cde-chat-chain-end');
+      return false;
+    }
+    _chain.idle = verdict.idle || 0;
+    if (verdict.resume) {
+      _chain.runs += 1;
+      _setBusy(true);
+      _say('The connection dropped. Picking the run back up…', 'cde-chat-wait');
+      try {
+        const approval = await _stream(null, { resume: true });
+        _drawAsk(approval);
+      } finally {
+        await _afterRun();
+      }
+      return true;
+    }
+    // A message the person queued goes first, and the chain goes on after it.
+    const next = _queue.length ? _queue.shift() : M.UNTIL_DONE_PROMPT;
+    _paintQueue();
+    _continuing = next === M.UNTIL_DONE_PROMPT;
+    await _send(next);
+    return true;
+  }
+
+  /** Measure the chat's context and draw the meter. */
+  async function _measure() {
+    if (!_sid) { _ctx = null; _paintMeter(); return null; }
+    const sid = _sid;
+    try {
+      const got = await opts.api(`/api/session/${encodeURIComponent(sid)}/context?mode=agent`);
+      if (sid !== _sid) return null;
+      _ctx = M.contextOf(got);
+    } catch (_) {
+      _ctx = null;   // the meter is a reading; no reading, no meter
+    }
+    _paintMeter();
+    return _ctx;
+  }
+
+  function _paintMeter() {
+    ctxMeter.hidden = !_ctx || !_ctx.window;
+    if (ctxMeter.hidden) return;
+    const pct = Math.round(_ctx.pct);
+    ctxFill.style.width = `${Math.max(2, pct)}%`;
+    ctxText.textContent = _compacting ? 'Compacting…' : `${pct}%`;
+    ctxMeter.dataset.level = pct >= M.AUTO_COMPACT_AT ? 'high' : pct >= 50 ? 'mid' : 'low';
+    ctxMeter.classList.toggle('is-busy', _compacting);
+    ctxMeter.title = _compacting ? 'Compacting the chat’s context; the next message waits for it.' : M.contextLine(_ctx);
+    ctxMeter.setAttribute('aria-label', `Context ${pct}% used`);
+  }
+
+  /** Compact when the chat is at `M.AUTO_COMPACT_AT`% of its window. */
+  async function _compactIfFull() {
+    const ctx = await _measure();
+    if (!M.needsCompact(ctx, { floor: _compactFloor })) return;
+    await _compact('The chat’s context is getting full. Compacting it, then carrying on…');
+  }
+
+  async function _compactNow() {
+    if (!_sid) return;
+    _setBusy(true);
+    try {
+      await _compact('Compacting the chat’s context…', { quiet: false });
+    } finally {
+      _setBusy(false);
+      await _reload();
+      _measure();
+    }
+  }
+
+  /** Summarise the chat's older messages and wait for it: a run that is
+   *  still finishing is waited for (409), a chat too short is let be. */
+  async function _compact(waitText, { quiet = true } = {}) {
+    const sid = _sid;
+    const line = _say(waitText, 'cde-chat-wait');
+    _compacting = true;
+    _paintMeter();
+    try {
+      for (let tries = 0; ; tries += 1) {
+        try {
+          const got = await opts.api(`/api/session/${encodeURIComponent(sid)}/compact?mode=agent`, { method: 'POST' });
+          line.textContent = `${M.compactedLine(got)} Carrying on.`;
+          _compactFloor = 0;
+          return true;
+        } catch (e) {
+          if (e.status === 409 && tries < 40) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+          if (e.status === 400) {
+            // Too little to cut: wait until the chat has grown before trying again.
+            _compactFloor = Math.round(((_ctx && _ctx.used) || 0) * 1.2);
+            if (quiet) line.remove(); else line.textContent = e.message;
+            return false;
+          }
+          line.textContent = `The context could not be compacted (${e.message}). Carrying on as it is.`;
+          return false;
+        }
+      }
+    } finally {
+      _compacting = false;
+      await _measure();
+    }
   }
 
   /* ── a side question ── */
@@ -996,6 +1258,12 @@ export function createCodeChat(opts) {
       }
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); _takeComplete(_completeAt); return; }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closeComplete(); return; }
+    }
+    // `B2435`: Tab in an empty box takes the agent's next step; Enter sends it.
+    if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && _next && !input.value.trim()) {
+      e.preventDefault();
+      _takeNext();
+      return;
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
