@@ -33,6 +33,10 @@
 //     two runs in a row get nothing done. Before each message the chat's
 //     context is measured against the model's window and, at 70%, compacted
 //     first, with the wait said; the meter in the bar shows where it stands.
+//   * Reply to a highlighted part (`B2437`), as the main chat does: select
+//     words in a message and Reply puts them in this chat's own tray, so the
+//     next message carries them; Fork copies the chat through that exchange
+//     into a new chat that opens with the words waiting.
 //
 // The chats are kept per project in this browser (`CHATS_LS`); each is an
 // ordinary chat of the person's, in their chat list too.
@@ -45,6 +49,7 @@ import * as M from './codeChatModel.js';
 import { childStrip, REVIEW_MESSAGE } from './codeChildren.js';
 import { acpView, acpOptions, isAcpValue, loadAcpAgents, ACP_PREFIX } from './codeAcp.js';
 import { compactionNoticeText } from './agentStops.js';
+import { createQuoteTray, createQuoteBar, afterTake, cleanQuote, withQuotes, splitQuotes, queueLabel, renderQuoteCards } from './replyQuotes.js';
 
 const CHATS_LS = 'pantheon-code-chats:';
 const PLAN_LS = 'pantheon-code-plan';
@@ -177,7 +182,12 @@ export function createCodeChat(opts) {
   const nextText = _el('span', 'cde-chat-next-t', '');
   nextRow.append(_el('span', 'cde-chat-next-k', 'Next'), nextText, _el('kbd', 'cde-chat-next-key', 'Tab'));
   nextRow.addEventListener('click', () => _takeNext());
-  form.append(complete, nextRow, input, row);
+  // `B2437`: the passages this chat's next message replies to.
+  const quoteBox = _el('div', 'reply-quotes cde-chat-quotes');
+  quoteBox.hidden = true;
+  quoteBox.setAttribute('aria-label', 'Replying to');
+  const quotes = createQuoteTray({ tray: quoteBox, input });
+  form.append(complete, nextRow, quoteBox, input, row);
   // `B2329`: the chat's child sessions, where each stands.
   const kids = childStrip({
     api: (url) => opts.api(url),
@@ -288,6 +298,7 @@ export function createCodeChat(opts) {
     _sid = sid;
     _queue = [];
     _paintQueue();
+    quotes.clear();
     changes.hidden = true;
     ask.textContent = '';
     _paintPick();
@@ -401,11 +412,12 @@ export function createCodeChat(opts) {
 
   /* ── the log ── */
 
-  function _drawTurn(t, total) {
+  function _drawTurn(t, total, at = null) {
     // `B2435`: a run the chat sent on by itself, and a compaction, are lines.
     if (t.note === 'continued') return _el('p', 'cde-chat-note cde-chat-cont', `Kept going until done (message ${t.n})`);
     if (t.note === 'compacted') return _el('p', 'cde-chat-note cde-chat-compacted', String(t.text || '').replace(/\*\*/g, ''));
     const b = _el('div', `cde-msg cde-msg-${t.role}`);
+    if (at != null) b.dataset.turn = String(at);
     if (t.role === 'user') {
       const top = _el('div', 'cde-msg-top');
       top.appendChild(_el('span', 'cde-msg-who', `You · ${t.n}`));
@@ -415,7 +427,10 @@ export function createCodeChat(opts) {
       b.appendChild(top);
       // What was typed, without the referenced blocks the message carried.
       const shown = String(t.text).split('\n\nReferenced from the open project:\n\n')[0];
-      b.appendChild(_el('p', 'cde-msg-t', shown));
+      // `B2437`: the passages it replied to, as cards above the words.
+      const split = splitQuotes(shown);
+      if (split.quotes.length) b.appendChild(renderQuoteCards(split.quotes));
+      if (!split.quotes.length || split.body.trim()) b.appendChild(_el('p', 'cde-msg-t', split.body));
     } else {
       const body = _el('div', 'cde-msg-t cde-md');
       body.innerHTML = markdownModule.mdToHtml(t.text || '');
@@ -432,7 +447,7 @@ export function createCodeChat(opts) {
         ? 'The agent works in this project. Plan to think it through first; Build to change files, with your approvals.'
         : 'Open a project to talk to the agent about it.'));
     }
-    for (const t of _turns) log.appendChild(_drawTurn(t, total));
+    _turns.forEach((t, i) => log.appendChild(_drawTurn(t, total, i)));
     log.scrollTop = log.scrollHeight;
     undoBtn.disabled = !total;
     redoBtn.disabled = !_redoStack().length;
@@ -663,7 +678,7 @@ export function createCodeChat(opts) {
     queued.hidden = !_queue.length;
     _queue.forEach((q, i) => {
       const r = _el('div', 'cde-chat-q');
-      r.appendChild(_el('span', 'cde-chat-q-t', `Next: ${q}`));
+      r.appendChild(_el('span', 'cde-chat-q-t', `Next: ${queueLabel(q)}`));
       r.appendChild(opts.ibtn('x', 'Take it out of the queue', () => { _queue.splice(i, 1); _paintQueue(); }));
       queued.appendChild(r);
     });
@@ -684,7 +699,8 @@ export function createCodeChat(opts) {
   }
 
   async function _expand(text) {
-    const refs = M.parseRefs(text);
+    // `B2437`: references in the words typed, not in a quoted passage.
+    const refs = M.parseRefs(splitQuotes(text).body);
     const blocks = [];
     for (const r of refs) {
       try {
@@ -746,10 +762,12 @@ export function createCodeChat(opts) {
     }
     const own = _continuing;
     _continuing = false;
+    // `B2437`: the person's own words, without the passages they reply to.
+    const words = splitQuotes(intent.text).body;
     // `B2435`: a message of the person's starts a chain when it asks for one
     // (or Until done is ticked); one sent while a chain runs keeps it going.
     if (!own && !_chain.on) {
-      _chain = { on: _untilAlways || M.untilDone(intent.text), runs: 0, idle: 0, base: '' };
+      _chain = { on: _untilAlways || M.untilDone(words), runs: 0, idle: 0, base: '' };
       _stopAsked = false;
     }
     if (_chain.on) _chain.runs += 1;
@@ -759,7 +777,7 @@ export function createCodeChat(opts) {
     changes.hidden = true;
     try {
       if (!_sid) {
-        _sid = await _newSession(`Code: ${intent.text.slice(0, 48)}`, intent.text.slice(0, 48));
+        _sid = await _newSession(`Code: ${(words || intent.text).slice(0, 48)}`, (words || intent.text).slice(0, 48));
         _paintPick();
       }
       // `B2435`: room first. A chat at 70% of the model's window is compacted
@@ -770,7 +788,7 @@ export function createCodeChat(opts) {
       // to before this message.
       _lastMark = '';
       try {
-        const got = await opts.api('/api/code/checkpoints', { method: 'POST', body: { project: _project, session: _sid, message: n, label: intent.text.slice(0, 60) } });
+        const got = await opts.api('/api/code/checkpoints', { method: 'POST', body: { project: _project, session: _sid, message: n, label: (words || intent.text).slice(0, 60) } });
         _lastMark = (got && got.checkpoint && got.checkpoint.id) || '';
       } catch (e) {
         opts.status(`No checkpoint for this message (${e.message}), so it cannot be undone from here.`, 'warn');
@@ -1273,10 +1291,74 @@ export function createCodeChat(opts) {
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = input.value;
+    if (!text.trim() && !quotes.count()) return;
+    // `B2437`: a message goes with the passages in the tray, as the main
+    // chat's does; a command, `!cmd`, /undo or /btw leaves them waiting.
+    const intent = M.intentOf(text);
+    if (quotes.count() && intent.kind === 'message' && !outside.active()) {
+      const folded = withQuotes(intent.text, quotes.list());
+      quotes.clear();
+      input.value = '';
+      _closeComplete();
+      _send(folded, folded);
+      return;
+    }
     if (!text.trim()) return;
     input.value = '';
     _closeComplete();
     _send(text);
+  });
+
+  /* ── reply to a highlighted part (`B2437`) ── */
+
+  /** The message a selection sits wholly inside in this chat's log, or null. */
+  function _quoteTarget(sel) {
+    if (node.hidden || !sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const range = sel.getRangeAt(0);
+    let el = range.commonAncestorContainer;
+    if (el && el.nodeType !== 1) el = el.parentElement;
+    if (!el || !el.closest || !log.contains(el)) return null;
+    if (el.closest('textarea, input, [contenteditable="true"], .reply-quote-cards, .cde-tools')) return null;
+    const msg = el.closest('.cde-msg');
+    if (!msg || !msg.closest('.cde-chat-log') || msg.classList.contains('cde-msg-live')) return null;
+    if (!el.closest('.cde-msg-t')) return null;
+    const role = msg.classList.contains('cde-msg-user') ? 'user'
+      : (msg.classList.contains('cde-msg-assistant') ? 'assistant' : null);
+    if (!role) return null;
+    const text = cleanQuote(sel.toString());
+    if (!text) return null;
+    return { role, text, at: Number(msg.dataset.turn), rect: range.getBoundingClientRect() };
+  }
+
+  /** Fork the chat through the highlight's exchange into a new chat of this
+   *  project's, opened with the words in its tray. */
+  async function _forkAt(target) {
+    const through = M.forkThrough(_turns, target.at);
+    if (!through || !_sid) return;
+    let got;
+    try {
+      got = await opts.api(`/api/session/${encodeURIComponent(_sid)}/fork`, { method: 'POST', body: { through_msg_id: through } });
+    } catch (e) {
+      opts.status(`Could not fork this chat: ${e.message}`, 'error');
+      return;
+    }
+    if (!got || !got.id) return;
+    const c = _chats();
+    c.list = [{ id: got.id, name: got.name || 'Fork' }, ...c.list.filter((x) => x.id !== got.id)];
+    _saveChats(c);
+    await _switchTo(got.id);
+    quotes.add(target.role, target.text);
+    afterTake(input);
+    opts.status('Forked into a new chat; the highlighted words are waiting in its box.', 'ok');
+  }
+
+  createQuoteBar(document, {
+    pick: _quoteTarget,
+    onReply: (t) => { quotes.add(t.role, t.text); afterTake(input); },
+    onFork: (t) => { _forkAt(t); },
+    canFork: (t) => !_busy && !!M.forkThrough(_turns, t.at),
+    scrollers: [log],
+    forkTitle: 'Fork this chat here into a new chat and reply to this part',
   });
 
   /* ── the grip ── */
@@ -1327,6 +1409,7 @@ export function createCodeChat(opts) {
     _project = project || '';
     _queue = [];
     _paintQueue();
+    quotes.clear();
     _lastMark = '';
     changes.hidden = true;
     ask.textContent = '';
