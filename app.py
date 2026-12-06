@@ -2275,6 +2275,12 @@ async def _shutdown_event():
         await webhook_manager.close()
     except Exception as e:
         logger.warning(f"Webhook manager shutdown error: {e}")
+    # `B2439`: close the kept connections to the workstation daemons
+    try:
+        from src.workstation_client import close_shared
+        await close_shared()
+    except Exception as e:
+        logger.warning(f"Workstation pool shutdown error: {e}")
     # Disconnect all MCP servers
     try:
         await mcp_manager.disconnect_all()

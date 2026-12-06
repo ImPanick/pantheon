@@ -565,17 +565,23 @@ def setup_code_routes() -> APIRouter:
         `hidden_count` says how many were left out either way."""
         place = await _place(request, project)
         full = place.path(_rel(path))
+        from src import code_git as GV
+        # `code-ide` P25 (`B2439`): the listing and git's word on what it
+        # ignores are asked together, not one after the other: a folder opens
+        # in the time of the slower of the two, not their sum.
+        asked = asyncio.ensure_future(GV.ignored_here(place.client, place.account, full))
         try:
             listing = await place.client.list(place.account, full)
         except WorkstationError as e:
+            asked.cancel()
             raise _http(e)
         names = [str(e.get("path") or "") for e in listing.get("entries") or ()]
-        from src import code_git as GV
         try:
-            ignored = await GV.ignored_here(place.client, place.account, full) \
-                if any(n and "/" not in n and not n.startswith(".") for n in names) else set()
-        except WorkstationError:
+            ignored = await asked
+        except (WorkstationError, asyncio.CancelledError):
             ignored = set()   # git could not answer: the tree hides only dotfiles
+        if not any(n and "/" not in n and not n.startswith(".") for n in names):
+            ignored = set()
         entries = []
         hidden = 0
         for e in listing.get("entries") or ():

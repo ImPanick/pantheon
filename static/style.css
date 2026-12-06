@@ -52465,6 +52465,11 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-btn-primary:hover { background: var(--ctl-accent); filter: brightness(1.08); }
 .cde-btn-danger { color: var(--color-error); border-color: color-mix(in oklab, var(--color-error) 45%, transparent); }
 .cde-project { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* `code-ide` P25 (`B2439`): the header's project is the switcher: its name, then a chevron that says it opens a list. */
+.cde-project { display: inline-flex; align-items: center; gap: 6px; }
+.cde-project-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cde-project-chev { flex: none; transform: rotate(90deg); color: var(--ctl-text-2); }
+.cde-tree-loading { font-style: italic; }
 
 .cde-main {
   /* `code-ide` P18: the side bar grows with the window, 200px in a small one to 320px on a wide screen (was 260px at most). */

@@ -50,6 +50,8 @@ export const MODAL_ID = 'code-ide-modal';
 const PREF = '/api/prefs/code_editor';
 const WATCH_WAIT_MS = 25000;
 const TABS_LS = 'pantheon-code-tabs:';
+/** `code-ide` P25 (`B2439`): the folders a project had open in the tree, by project. */
+const DIRS_LS = 'pantheon-code-dirs:';
 const CHAT_LS = 'pantheon-code-chat-shown';
 // `code-ide` P12: whether the tree shows dotfiles and what .gitignore hides.
 const ALL_LS = 'pantheon-code-tree-all';
@@ -266,8 +268,20 @@ function _build() {
   h.appendChild(file);
   const acts = _el('div', 'cde-header-acts');
   const sideBtn = _ibtn('menu', 'Show or hide the files', () => _toggleSide(), 'cde-side-toggle');
-  const projectBtn = _btn('Open project', () => _pickProject(), 'cde-project');
-  projectBtn.prepend(_svg('project', 14));
+  // `code-ide` P25 (`B2439`): the project in the header is the switcher, the
+  // same list Ctrl+Alt+O opens (recent projects, those in the workstation,
+  // then Browse); it was the bare folder browser, so moving between two
+  // projects took a walk through folders every time.
+  const projectBtn = _el('button', 'cde-btn cde-project');
+  projectBtn.type = 'button';
+  projectBtn.title = 'Switch project (Ctrl+Alt+O)';
+  projectBtn.setAttribute('aria-haspopup', 'listbox');
+  projectBtn.appendChild(_svg('project', 14));
+  projectBtn.appendChild(_el('span', 'cde-project-label', 'Open project'));
+  const projectChev = _svg('chev', 12);
+  projectChev.classList.add('cde-project-chev');
+  projectBtn.appendChild(projectChev);
+  projectBtn.addEventListener('click', (e) => { e.preventDefault(); _switchProject(); });
   acts.appendChild(sideBtn);
   acts.appendChild(projectBtn);
   acts.appendChild(_ibtn('agent', 'Show or hide the agent (Ctrl+Alt+I)', () => _chat && _chat.toggle(), 'cde-agent-toggle'));
@@ -326,7 +340,7 @@ function _build() {
   filesBar.appendChild(_ibtn('newFile', 'New file', () => _newEntry('new_file')));
   filesBar.appendChild(_ibtn('newFolder', 'New folder', () => _newEntry('new_folder')));
   filesBar.appendChild(_ibtn('refresh', 'Read the folder again', () => _refreshTree()));
-  filesBar.appendChild(_ibtn('collapse', 'Collapse folders', () => { for (const [k, v] of _tree) if (k) v.open = false; _renderTree(); }));
+  filesBar.appendChild(_ibtn('collapse', 'Collapse folders', () => { for (const [k, v] of _tree) if (k) v.open = false; _renderTree(); _saveDirs(); }));
   filesBar.appendChild(_ibtn('locate', 'Reveal the open file in the tree', () => revealInTree()));
   const allBtn = _ibtn('eyeOff', '', () => _setShowAll(!_showAll), 'cde-tree-all');
   filesBar.appendChild(allBtn);
@@ -1574,18 +1588,68 @@ async function _compare(doc, theirs) {
 /* ───────────── the file tree ───────────── */
 
 async function _loadDir(dir) {
-  const got = await _api(`/api/code/tree?project=${_q(_project)}&path=${_q(dir)}${_showAll ? '&all=1' : ''}`);
+  const project = _project;
+  const got = await _api(`/api/code/tree?project=${_q(project)}&path=${_q(dir)}${_showAll ? '&all=1' : ''}`);
+  // `B2439`: an answer for a project left meanwhile is not this tree's.
+  if (project !== _project) return got;
   const prev = _tree.get(dir);
-  _tree.set(dir, { entries: got.entries || [], truncated: !!got.truncated, open: prev ? prev.open : dir === '' });
+  _tree.set(dir, { entries: got.entries || [], truncated: !!got.truncated, open: prev ? prev.open : dir === '',
+    shown: prev ? prev.shown : undefined });
   return got;
 }
 
+/** `code-ide` P25 (`B2439`): which folders are open, kept per project on this
+ *  device, so a project opens with its tree as it was left. */
+function _saveDirs() {
+  if (!_project) return;
+  const open = [..._tree.entries()].filter(([k, v]) => k && v.open).map(([k]) => k);
+  try { localStorage.setItem(DIRS_LS + _project, JSON.stringify(open.slice(0, 64))); } catch (_) { /* private mode */ }
+}
+
+function _savedDirs(project) {
+  let dirs = [];
+  try { dirs = JSON.parse(localStorage.getItem(DIRS_LS + project) || '[]'); } catch (_) { dirs = []; }
+  return Array.isArray(dirs) ? dirs.filter((d) => typeof d === 'string' && d && !d.startsWith('/') && !d.split('/').includes('..')) : [];
+}
+
+/** Open the folders this project had open, all asked for at once. A folder
+ *  that has gone is dropped from the list. */
+async function _restoreDirs(gen) {
+  const dirs = _savedDirs(_project);
+  if (!dirs.length) return;
+  await Promise.all(dirs.map((d) => _loadDir(d).then(() => {
+    if (gen === _gen && _tree.has(d)) _tree.get(d).open = true;
+  }).catch(() => { /* gone since */ })));
+  if (gen !== _gen) return;
+  // A folder shows only under an open parent; one whose parent is gone stays
+  // loaded but out of sight.
+  _renderTree();
+  _saveDirs();
+}
+
+// `B2439`: a refresh asked for while one runs is folded into one more run
+// after it, so an agent writing ten files does not set ten reloads going.
+let _treeRun = null;
+let _treeAgain = false;
+
 async function _refreshTree() {
   if (!_project) return;
-  const dirs = [..._tree.keys()].filter((d) => d === '' || _tree.get(d).open);
-  for (const k of [..._tree.keys()]) if (!dirs.includes(k)) _tree.delete(k);
-  await Promise.all(dirs.map((d) => _loadDir(d).catch(() => { _tree.delete(d); })));
-  _renderTree();
+  if (_treeRun) { _treeAgain = true; return _treeRun; }
+  _treeRun = (async () => {
+    try {
+      do {
+        _treeAgain = false;
+        const dirs = [..._tree.keys()].filter((d) => d === '' || _tree.get(d).open);
+        // A closed folder keeps what it last held, so opening it again draws
+        // at once; it is read again as it opens.
+        await Promise.all(dirs.map((d) => _loadDir(d).catch(() => { _tree.delete(d); })));
+        _renderTree();
+      } while (_treeAgain && _project);
+    } finally {
+      _treeRun = null;
+    }
+  })();
+  return _treeRun;
 }
 
 function _renderTree() {
@@ -1604,6 +1668,12 @@ function _renderTree() {
   const add = (dir, depth, parent) => {
     const node = _tree.get(dir);
     if (!node) return;
+    if (node.loading) {
+      const li = _el('li', 'cde-tree-more cde-tree-loading', 'Loading…');
+      li.style.paddingLeft = `${6 + depth * 14 + 18}px`;
+      parent.appendChild(li);
+      return;
+    }
     // `B2337`: a folder of thousands draws a page of rows at a time, so the
     // tree stays quick; the rest are a press away, and Quick open finds any.
     const page = node.entries.slice(0, node.shown || TREE_PAGE);
@@ -1675,15 +1745,25 @@ async function _activate(path, type) {
     const node = _tree.get(path);
     if (node && node.open) {
       node.open = false;
-    } else {
-      try {
-        await _loadDir(path);
-        _tree.get(path).open = true;
-      } catch (e) {
-        _status(e.message, 'error');
-      }
+      _renderTree();
+      _saveDirs();
+      return;
+    }
+    // `code-ide` P25 (`B2439`): a folder seen before opens at once with what
+    // it held, and is read again behind it; one never seen shows that it is
+    // loading, so a press is never met with nothing.
+    if (node) node.open = true;
+    else _tree.set(path, { entries: [], truncated: false, open: true, loading: true });
+    _renderTree();
+    try {
+      await _loadDir(path);
+    } catch (e) {
+      const n = _tree.get(path);
+      if (n && n.loading) _tree.delete(path);
+      _status(e.message, 'error');
     }
     _renderTree();
+    _saveDirs();
     return;
   }
   _renderTree();
@@ -1781,13 +1861,14 @@ async function _newEntry(action, inDir) {
   }
   _files = null;
   for (let d = _dir(path); ; d = _dir(d)) {
-    if (!_tree.has(d)) { try { await _loadDir(d); } catch (_) { break; } }
+    if (!_tree.has(d) || !_tree.get(d).open) { try { await _loadDir(d); } catch (_) { break; } }
     _tree.get(d).open = true;
     if (!d) break;
   }
   await _loadDir(_dir(path)).catch(() => {});
   _sel = path;
   _renderTree();
+  _saveDirs();
   if (action === 'new_file') await _open(path);
   return path;
 }
@@ -3431,15 +3512,20 @@ async function _setProject(path) {
   _watchLoop(gen);
   _problemsLoop(gen);
   if (_presence) _presence.start();
+  // `code-ide` P25 (`B2439`): the folders it had open, the agent, source
+  // control and what waits for review all start now, side by side; none of
+  // them waits for the language servers any more.
+  _restoreDirs(gen);
+  if (_chat) _chat.setProject(path);
+  if (_scm) _scm.refresh();
+  if (_debug) _debug.setProject();
+  if (_review && _review.isShown()) _review.hide();
+  const pending = _loadPending();
   // Which files have a language server here, before the tabs open, so each
   // opens with its own; a slow answer does not hold the tabs up for long.
   await Promise.race([_loadLsp(gen), new Promise((r) => setTimeout(r, 3000))]);
+  await pending;
   if (gen !== _gen) return;
-  if (_chat) _chat.setProject(path);
-  if (_scm) _scm.refresh();
-  await _loadPending();
-  if (_debug) _debug.setProject();
-  if (_review && _review.isShown()) _review.hide();
   // The tabs this project had open last time on this device.
   let tabs = [];
   try { tabs = JSON.parse(localStorage.getItem(TABS_LS + path) || '[]'); } catch (_) { tabs = []; }
@@ -3499,7 +3585,7 @@ function _syncTitle() {
   _win.projectName.textContent = _project ? _base(_project) : 'No project';
   _win.projectName.title = _project ? `${_project}: switch project` : 'Open a project';
   _win.backBtn.hidden = !_project;
-  _win.projectBtn.lastChild.textContent = _project ? _base(_project) : 'Open project';
+  _win.projectBtn.querySelector('.cde-project-label').textContent = _project ? _base(_project) : 'Open project';
   codePage().follow({ project: _project, path: g && g.active && !g.active.startsWith('preview:') ? g.active : '' });
   const dirty = [..._docs.values()].filter(_dirty).length;
   if (dirty && !_win.status.classList.contains('cde-tone-error') && !_win.status.classList.contains('cde-tone-warn')) {
@@ -3627,6 +3713,7 @@ export async function openCode(opts = {}) {
   if (_win) return true;   // opened while the editor loaded
   _win = _build();
   _paintShowAll();
+  _readProjects().catch(() => { /* the switcher asks again */ });   // `B2439`
   placed('dock');
   _term = createTerminalPanel({
     api: _api,
@@ -3934,6 +4021,8 @@ async function _setShowAll(on) {
   _showAll = !!on;
   try { localStorage.setItem(ALL_LS, _showAll ? '1' : '0'); } catch (_) { /* private mode */ }
   _paintShowAll();
+  // `B2439`: a closed folder kept from before was read under the other setting.
+  for (const [k, v] of [..._tree]) if (k && !v.open) _tree.delete(k);
   await _refreshTree();
 }
 
@@ -3954,9 +4043,10 @@ export async function revealInTree(path = '') {
   const load = async () => {
     if (!_tree.has('')) await _loadDir('');
     for (const d of dirs) {
-      if (!_tree.has(d)) await _loadDir(d);
+      if (!_tree.has(d) || !_tree.get(d).open) await _loadDir(d);   // `B2439`: a closed one may be old
       _tree.get(d).open = true;
     }
+    _saveDirs();
   };
   try {
     await load();
@@ -3982,13 +4072,20 @@ export async function revealInTree(path = '') {
 
 /** The project switcher: recent projects, then every folder in the person's
  *  projects folders in their workstation; "Browse…" opens the folder picker. */
+// `code-ide` P25 (`B2439`): the workstation's projects, as last read. The
+// switcher shows these at once and reads the list again behind them.
+let _knownProjects = null;
+
+function _readProjects() {
+  return _api('/api/code/projects').then((got) => { _knownProjects = got.projects || []; return _knownProjects; });
+}
+
 async function _switchProject() {
   if (!_win) return;
-  let found = null;
+  let found = _knownProjects;
+  const fresh = _readProjects().catch((e) => { if (!found) _status(e.message, 'error'); return found || []; });
   const source = async (q) => {
-    if (!found) {
-      try { found = (await _api('/api/code/projects')).projects || []; } catch (e) { found = []; _status(e.message, 'error'); }
-    }
+    if (!found) found = await fresh;
     const recent = (_settings.recent_projects || []);
     const seen = new Set();
     const all = [];
