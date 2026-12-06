@@ -49,6 +49,20 @@ MINE_MAX = 200
 ASKS_MAX = 100
 REASON_MAX = 2000
 LINES_MAX = 6000
+#: Folders a command fills on its own (caches, installed packages, build
+#: output): what `pytest`, `npm install` or a build writes there is not the
+#: agent's change to review, and a test run rewrites some of it every time, so
+#: an accepted file would come straight back (`code-ide` P26, `B2440`). A file
+#: an agent's file tool names is noted wherever it is.
+GENERATED_DIRS = frozenset({
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tox", ".nox",
+    "node_modules", ".npm", ".pnpm-store", ".yarn", ".next", ".nuxt", ".svelte-kit", ".turbo",
+    ".parcel-cache", ".angular", ".gradle", ".dart_tool", ".venv", "venv", ".cache", "coverage",
+    "htmlcov", ".eggs", "target", ".terraform",
+})
+#: Files a command writes beside the work (lockstep caches and reports).
+GENERATED_FILES = frozenset({".coverage", ".DS_Store", "Thumbs.db", ".eslintcache", "npm-debug.log",
+                             "yarn-error.log", "tsconfig.tsbuildinfo"})
 
 _locks: Dict[Tuple[str, str], asyncio.Lock] = {}
 _loops: Dict[Tuple[str, str], Any] = {}
@@ -67,6 +81,17 @@ def _sha(text: str) -> str:
 
 def _norm(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def generated(rel: str) -> bool:
+    """Whether `rel` is something a command made rather than a change to review."""
+    parts = [p for p in rel.split("/") if p]
+    if not parts:
+        return False
+    name = parts[-1]
+    return (name in GENERATED_FILES or name.endswith((".pyc", ".pyo"))
+            or name.endswith(".egg-info") or any(p in GENERATED_DIRS or p.endswith(".egg-info")
+                                                  for p in parts[:-1]))
 
 
 def _lock(account: str, project: str) -> asyncio.Lock:
@@ -153,11 +178,14 @@ async def _read_text(client, account: str, full: str) -> Optional[str]:
 # ── what an agent wrote (`run_in_workstation`) ───────────────────────────────
 
 async def note_agent_writes(client, account: str, home: str, project: str, *,
-                            agent: Optional[str], session: Optional[str]) -> List[str]:
+                            agent: Optional[str], session: Optional[str],
+                            written: Iterable[str] = ()) -> List[str]:
     """After an agent's tool, before the checkpoint that records it: each file
     in `project` that differs from the last checkpoint (the project as it was
     before the tool) gets a base, unless it has one already. Returns the files
-    newly pending. Run under the shadow repository, as the person."""
+    newly pending. Run under the shadow repository, as the person. What a
+    command generated (`generated`) is left out, unless the tool wrote it by
+    name (`written`, full paths)."""
     from src import code_checkpoints as C
     gdir = C.git_dir(home, project)
     g = C._git(gdir, project)
@@ -174,6 +202,9 @@ async def note_agent_writes(client, account: str, home: str, project: str, *,
         status, rel = raw[i].strip(), raw[i + 1]
         if status and rel and status[0] in "AM":
             changed.append((status[0], rel))
+    inside = project.rstrip("/") + "/"
+    named = {w[len(inside):] for w in written if isinstance(w, str) and w.startswith(inside)}
+    changed = [(st_, rel) for st_, rel in changed if rel in named or not generated(rel)]
     if not changed:
         return []
     who = str(agent or "chat")[:120]
@@ -246,11 +277,14 @@ async def listing(client, account: str, home: str, project: str) -> Dict[str, An
 
 
 async def set_base(client, account: str, home: str, project: str, rel: str, *,
-                   base: Any, expect: Any) -> Dict[str, Any]:
+                   base: Any, expect: Any, done: bool = False) -> Dict[str, Any]:
     """The editor's new base for `rel` (hunks accepted, or the person's typing
     folded in), taken only over the base the editor last read (`expect`, its
     sha256): a base someone else moved meanwhile is refused (409), and the
-    editor reads it again."""
+    editor reads it again. `done`: the editor has no hunk left, every change
+    accepted, so the file leaves the list even when what it holds isn't saved
+    yet (`B2440`): kept on, the list would bring the file back with the
+    person's unsaved typing shown as the agent's."""
     if not isinstance(base, str) or len(base.encode("utf-8")) > BASE_MAX_BYTES:
         raise PendingError(400, "“base” is the file's text as accepted.")
     base = _norm(base)
@@ -262,7 +296,7 @@ async def set_base(client, account: str, home: str, project: str, rel: str, *,
         if expect != _sha(f["base"]):
             raise PendingError(409, "Someone else accepted changes in this file; read it again.")
         now = await _read_text(client, account, posixpath.join(project, rel))
-        if now is not None and now == base:
+        if done or (now is not None and now == base):
             state["files"].pop(rel)
             pending = False
         else:
@@ -446,6 +480,6 @@ def _reset_for_tests() -> None:
 
 
 __all__ = [
-    "PendingError", "STATE_FILE", "note_agent_writes", "listing", "set_base", "accept_all",
+    "PendingError", "STATE_FILE", "GENERATED_DIRS", "generated", "note_agent_writes", "listing", "set_base", "accept_all",
     "deny", "deny_message", "add_mine", "clear_mine", "context_text", "context_for",
 ]

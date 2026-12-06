@@ -163,6 +163,9 @@ let _problems = { files: {}, seq: 0, servers: [] };
 // or Deny (`src/code_pending.py`): path → {base, base_sha, agents, names…}.
 let _pending = { files: new Map(), mine: [], asks: [] };
 let _pendingTimer = 0;
+// `code-ide` P26 (`B2440`): a list read that started before an accept would
+// put the accepted file back; every change the window makes bumps this.
+const _pendingGuard = PD.loadGuard();
 let _follow = null;      // alongside or watching the agent (`codeFollow.js`, P15)
 let _completeInfo = null;   // the admin's default completion model and today's allowance (P16)
 let _completeSaid = '';     // the last completion refusal said, so it is said once
@@ -1016,6 +1019,7 @@ async function _open(path, gi = _focus) {
     } else {
       doc.kind = 'text';
       doc.initial = got.text;
+      doc.eol = E.lineEnding(got.text);   // `B2442`: saved back with the endings it came with
       doc.saved = _cm.state.Text.of(String(got.text).split(/\r\n|\r|\n/));
     }
     if (_docs.has(path)) doc = _docs.get(path);   // opened meanwhile
@@ -1033,7 +1037,7 @@ async function _save(doc) {
   if (_settings.format_on_save) await _formatForSave(doc);
   const st = _textState(doc);
   if (doc.live && doc.live.isLive()) return _saveLive(doc);
-  const text = st.doc.toString();
+  const text = E.textWithEnding(st.doc, doc.eol);
   _status(`Saving ${_base(doc.path)}…`);
   try {
     const got = await _api('/api/code/file', { method: 'POST', body: { project: _project, path: doc.path, text, base: doc.gone ? null : doc.sha } });
@@ -1061,17 +1065,36 @@ async function _save(doc) {
  * setting is never quietly doing nothing.
  */
 async function _formatForSave(doc) {
-  const g = _groups.find((x) => x.active === doc.path && x.view);
-  if (!g) return;
   if (!_lspFor(doc.path)) {
     if (!doc.saidNoFormat) { doc.saidNoFormat = true; _say(`No language server formats ${_base(doc.path)}, so it saves as it is`); }
     return;
   }
+  const g = _groups.find((x) => x.active === doc.path && x.view);
+  if (!g) return _formatOffScreen(doc);
   const view = g.view;
   const was = view.state.doc;
   const got = await _lspAsk(view, 'format', doc, 0);
   if (!got || !(got.edits || []).length || view.state.doc !== was) return;   // the person typed meanwhile: save what they see
   try { view.dispatch({ changes: LS.changesFor(view.state.doc, got.edits), userEvent: 'input.format' }); } catch (e) { _status(e.message, 'error'); }
+}
+
+/**
+ * `B2442`: a file saved while it isn't on screen (Save all, autosave on focus
+ * change) is formatted too, against its own text in every group that has it.
+ */
+async function _formatOffScreen(doc) {
+  const st = _textState(doc);
+  if (!st) return;
+  const was = st.doc;
+  const got = await _lspAsk({ state: st }, 'format', doc, 0);
+  const now = _textState(doc);
+  if (!got || !(got.edits || []).length || !now || now.doc !== was) return;   // changed meanwhile
+  let changes;
+  try { changes = now.update({ changes: LS.changesFor(was, got.edits) }).changes; } catch (e) { _status(e.message, 'error'); return; }
+  const shown = _groups.find((x) => x.active === doc.path && x.view);
+  if (shown) { shown.view.dispatch({ changes, userEvent: 'input.format' }); return; }   // on screen now: the view tells the rest
+  _toEveryGroup(doc, { changes, annotations: _sync.of(true) });
+  if (doc.live) doc.live.local(changes);
 }
 
 async function _saveAll() {
@@ -1147,11 +1170,15 @@ function _pendingSoon() {
 async function _loadPending() {
   if (!_project || !_win) return;
   const gen = _gen;
+  const token = _pendingGuard.begin();
   let got;
   try {
     got = await _api(`/api/code/pending?project=${_q(_project)}`);
   } catch (_) { return; }   // no workstation: no pending list, the review pane still shows changes
   if (gen !== _gen) return;
+  // The window changed the list while this read was out: it may hold a file
+  // just accepted. Read it again rather than put that file back.
+  if (!_pendingGuard.fresh(token)) { _pendingSoon(); return; }
   const before = new Set(_pending.files.keys());
   _pending = { files: new Map((got.files || []).map((f) => [f.path, f])), mine: got.mine || [], asks: got.asks || [] };
   for (const doc of _docs.values()) if (doc.kind === 'text') _applyPending(doc);
@@ -1179,6 +1206,7 @@ function _applyPending(doc, force = false) {
 function _paintPending() {
   for (const g of _groups) _renderTabs(g);
   if (_review) _review.pendingChanged();
+  if (_chat && _chat.pendingChanged) _chat.pendingChanged(new Set(_pending.files.keys()));
 }
 
 /** An editor's update: a base that moved (accepted, or typing folded in) is saved. */
@@ -1213,12 +1241,21 @@ function _pendingUpdate(doc, gi, u) {
 async function _postBase(doc) {
   const entry = _pending.files.get(doc.path);
   const st = _textState(doc);
-  if (!entry || !st || !_cm.merge.getChunks(st) || !_project) return;
+  if (!entry || !st || !_cm.merge.getChunks(st) || !_project) {
+    // Accepted meanwhile (Accept all, the review pane): nothing to save, and
+    // the editor leaves its merge view (`B2440`).
+    if (!entry && doc.pendingSha) _applyPending(doc, true);
+    return;
+  }
   const base = _cm.merge.getOriginalDoc(st).toString();
   const left = PD.count(_cm, st);
   doc.basePosting = true;
+  _pendingGuard.bump();
   try {
-    const got = await _api('/api/code/pending/base', { method: 'POST', body: { project: _project, path: doc.path, base, expect: entry.base_sha } });
+    // `done`: no hunk is left, so the file leaves the list though the editor
+    // may hold typing not saved yet (`B2440`).
+    const got = await _api('/api/code/pending/base', { method: 'POST', body: { project: _project, path: doc.path, base, expect: entry.base_sha, done: !left } });
+    _pendingGuard.bump();
     entry.base = base;
     if (got.base_sha) entry.base_sha = got.base_sha;
     doc.pendingSha = entry.base_sha;
@@ -1253,6 +1290,15 @@ function _lineWords(r) {
   return r.from === r.to ? `line ${r.from}` : `lines ${r.from}–${r.to}`;
 }
 
+/** A deny's message to the chat that wrote the lines (`B2441`): the lane
+ *  whose chat wrote them, or the chat in front when no lane here did (a
+ *  goal's lead, a sub-task), which then revises them in its own turn. */
+function _handBack(doc, message) {
+  const entry = _pending.files.get(doc.path) || {};
+  if (_chat.handOverTo) _chat.handOverTo(entry.session || '', message);
+  else _chat.handOver(message);
+}
+
 /** Deny the hunk at `pos` (or the cursor): ask why; never delete unless asked. */
 function _denyAt(doc, view, pos, rect) {
   const chunk = PD.chunkAt(_cm, view.state, pos);
@@ -1278,7 +1324,7 @@ function _denyAt(doc, view, pos, rect) {
           project: _project, path: doc.path, reason, lines: { from: lines.from, to: lines.to }, removed: lines.removed, agent,
         } });
         _pending.asks.push(got.ask);
-        _chat.handOver(got.message);
+        _handBack(doc, got.message);
         _status(`Sent to ${who}. The lines stay as they are until it revises them.`, 'ok');
         _paintPending();
       },
@@ -1328,7 +1374,7 @@ function _denyAll(doc, view) {
           lines: all.map((r) => ({ from: r.from, to: r.to })), removed: all.map((r) => r.removed).join('\n'),
         } });
         _pending.asks.push(res.ask);
-        _chat.handOver(res.message);
+        _handBack(doc, res.message);
         _status(`Sent to ${who}. The lines stay as they are until it revises them.`, 'ok');
         _paintPending();
       },
@@ -1358,16 +1404,23 @@ function _denyAll(doc, view) {
 async function _acceptFiles(paths) {
   const want = (paths || []).filter((p) => _pending.files.has(p));
   if (!want.length || !_project) return;
+  _pendingGuard.bump();
   try {
     await _api('/api/code/pending/accept', { method: 'POST', body: { project: _project, paths: want } });
   } catch (e) {
     _status(e.message, 'error');
     return;
   }
+  _pendingGuard.bump();
   for (const p of want) {
     _pending.files.delete(p);
     const doc = _docs.get(p);
-    if (doc) _applyPending(doc, true);
+    if (!doc) continue;
+    // Typing not yet folded into the base is the person's own and accepted
+    // with the rest: nothing is left to post, so the merge view goes now.
+    clearTimeout(doc.baseTimer);
+    doc.baseTimer = 0;
+    _applyPending(doc, true);
   }
   _status(want.length === 1 ? `Accepted every change in ${_base(want[0])}` : `Accepted every change in ${want.length} files`, 'ok');
   _paintPending();
@@ -1965,8 +2018,14 @@ async function _watchLoop(gen) {
     if (!got || got.available === false) return;   // no inotify: the tree is read when shown
     if (since !== null && (got.overflow || (got.events || []).length)) await _changedOutside(got.events || [], !!got.overflow);
     since = got.next;
+    // `B2442`: a job the agent started in the background shows as a terminal
+    // tab while the window is open, not only when it was first opened.
+    if (_term && Date.now() - _jobsAskedAt > JOBS_EVERY_MS) { _jobsAskedAt = Date.now(); _term.attachAll(); }
   }
 }
+
+const JOBS_EVERY_MS = 5000;
+let _jobsAskedAt = 0;
 
 async function _changedOutside(events, overflow) {
   if (_scm) _scm.changed();
@@ -2243,6 +2302,7 @@ async function _changedByAgent(paths) {
   _files = null;
   if (_scm) _scm.changed();
   _pendingSoon();
+  if (_term) _term.attachAll();   // `B2442`: a background job it started shows as a tab
   try { await _refreshTree(); } catch (_) { /* the watch loop catches up */ }
   for (const doc of [..._docs.values()]) {
     if (doc.kind !== 'text') continue;
@@ -2265,7 +2325,10 @@ function _setMode(mode) {
   if (_settings.follow_mode !== mode) _saveSettings({ ..._settings, follow_mode: mode });
 }
 
-function _flipMode() { _setMode(_settings.follow_mode === 'watch' ? 'alongside' : 'watch'); }
+function _flipMode() {
+  const now = _follow ? _follow.mode() : _settings.follow_mode;
+  _setMode(now === 'watch' ? 'alongside' : 'watch');
+}
 
 function _paintMode() {
   const b = _win && _win.modeBtn;
@@ -3313,6 +3376,7 @@ async function _saveSettings(next) {
 }
 
 function _applySettings(value) {
+  const followWas = _settings ? _settings.follow_mode : undefined;
   _settings = { ...E.DEFAULTS, recent_projects: [], ...(value && typeof value === 'object' ? value : {}) };
   _settingsGen += 1;
   for (const g of _groups) {
@@ -3324,7 +3388,12 @@ function _applySettings(value) {
   }
   if (_term) _term.restyle();
   for (const g of _groups) if (!g.paths.length && g.other) _emptyHost(g);   // the welcome page's recents and keys
-  if (_follow && _follow.mode() !== _settings.follow_mode) _follow.setMode(_settings.follow_mode, { quiet: true });
+  // `B2441`: only a change of the saved mode moves the window's. Any other
+  // save (the recent projects, word wrap) left Watch, which the Apollo page
+  // turns on for a goal without saving it, switched straight back off.
+  if (_follow && _settings.follow_mode !== followWas && _follow.mode() !== _settings.follow_mode) {
+    _follow.setMode(_settings.follow_mode, { quiet: true });
+  }
   _syncBar();
 }
 
@@ -3477,6 +3546,13 @@ async function _closeProject() {
   ++_gen;
   _reset();
   _project = '';
+  // `B2441`, `B2442`: the agent, source control, the debugger and the review
+  // leave the project too, so nothing on the welcome page acts in the one
+  // just closed.
+  if (_chat) _chat.setProject('');
+  if (_scm) _scm.refresh();
+  if (_debug) _debug.setProject();
+  if (_review && _review.isShown()) _review.hide();
   _hideSwitch();
   _status('');
   _renderTree();
@@ -3486,6 +3562,10 @@ async function _closeProject() {
 
 async function _setProject(path) {
   if (!path || path === _project) return;
+  // `B2442`: a folder that holds projects (home, the projects folder) is
+  // never opened as one, whichever way it was picked.
+  await _holdersNow();
+  if (_isHolder(path)) { _status('That folder holds your projects. Pick one of them to open.', 'warn'); return; }
   if (!(await _mayLeave())) return;
   const gen = ++_gen;
   _reset();
@@ -3554,6 +3634,9 @@ function _reset() {
   _problems = { files: {}, seq: 0, servers: [] };
   clearTimeout(_pendingTimer);
   _pending = { files: new Map(), mine: [], asks: [] };
+  _pendingGuard.bump();      // a read still out belongs to the project left
+  _inlineAsks.clear();       // `B2441`: a Ctrl+K ask is one project's
+  _stopAt = null;            // `B2442`: a paused line is one project's too
   if (_win) {
     _ensureGroups(1);
     _renderResults();
@@ -3817,7 +3900,8 @@ export async function openCode(opts = {}) {
     selection: _selection,
     runInTerminal: (cmd) => (_term ? _term.run(cmd) : false),
     review: (base, words) => _review && _review.show(base, words),
-    filesChanged: () => _changedByAgent(null),
+    // Relative to the project (an outside agent's `wrote`), or null for any.
+    filesChanged: (paths) => _changedByAgent(Array.isArray(paths) ? paths : null),
     open: (path, line) => open({ path, line }),
     onShown: (on) => {
       if (!_win) return;

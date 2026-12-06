@@ -239,6 +239,7 @@ export function createDebugPane(opts) {
   async function setProject() {
     _gen += 1;
     for (const id of [..._sessions.keys()]) _sessions.delete(id);
+    if (opts.paintStop) opts.paintStop(null, null);   // `B2442`: no paused line carries over
     _current = '';
     _bps = {};
     _tests = { tests: [], runners: [], problems: {} };

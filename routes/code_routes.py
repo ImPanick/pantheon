@@ -1373,9 +1373,14 @@ def setup_code_routes() -> APIRouter:
         from src import code_lsp as L
         body = await _json(request)
         server = body.get("server")
+        place_project = body.get("project")
+        if server is None:
+            # `B2442`: none named is every server running in the project.
+            place = await _place(request, place_project)
+            return {"stopped": await L.restart_all(place.client, place.account, place.root)}
         if server not in {s.id for s in L.SERVERS}:
             raise HTTPException(400, "“server” names one of Pantheon's language servers.")
-        place = await _place(request, body.get("project"))
+        place = await _place(request, place_project)
         stopped = await L.restart(place.client, place.account, place.root, server)
         return {"stopped": stopped}
 
@@ -1922,7 +1927,7 @@ def setup_code_routes() -> APIRouter:
         place = await _place(request, body.get("project"))
         rel = _pending_rel(place, body.get("path"))
         return await _pending_call(place, PD.set_base, rel, base=body.get("base"),
-                                   expect=body.get("expect"))
+                                   expect=body.get("expect"), done=body.get("done") is True)
 
     @router.post("/pending/accept")
     async def code_pending_accept(request: Request):

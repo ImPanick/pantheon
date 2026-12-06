@@ -685,6 +685,19 @@ async def restart(client, account: str, root: str, server_id: str) -> bool:
     return s is not None
 
 
+async def restart_all(client, account: str, root: str) -> List[str]:
+    """Every server running in the project stopped, to start again as files
+    open (`code-ide` P26, `B2442`): the palette's "Restart the language
+    servers", which names none."""
+    stopped = []
+    for k in [k for k in _SESSIONS if k[0] == account and k[1] == root]:
+        s = _SESSIONS.pop(k)
+        await s.close()
+        stopped.append(k[2])
+    _FOUND.pop((account, root), None)
+    return stopped
+
+
 async def stop_all(account: str) -> None:
     for k in [k for k in _SESSIONS if k[0] == account]:
         s = _SESSIONS.pop(k)

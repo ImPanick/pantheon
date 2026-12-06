@@ -109,14 +109,21 @@ export function createScmPane(opts) {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); _commit(); }
   });
 
+  let _gen = 0;
   async function refresh() {
     const project = opts.project();
-    if (!project) { _st = null; _draw(); return; }
+    const gen = ++_gen;
+    if (!project) { _st = null; _hunks.clear(); _open.clear(); _draw(); return; }
+    let st;
     try {
-      _st = await api(`/api/code/git/status?project=${encodeURIComponent(project)}`);
+      st = await api(`/api/code/git/status?project=${encodeURIComponent(project)}`);
     } catch (e) {
-      _st = { repo: false, files: [], error: e.message };
+      st = { repo: false, files: [], error: e.message };
     }
+    // `B2442`: an answer for a project left meanwhile, or overtaken by a
+    // newer read, never replaces the list.
+    if (gen !== _gen || project !== opts.project()) return;
+    _st = st;
     for (const key of [..._open]) {
       const path = key.slice(key.indexOf(':') + 1);
       if (!_st.files || !_st.files.some((f) => f.path === path)) { _open.delete(key); _hunks.delete(path); }

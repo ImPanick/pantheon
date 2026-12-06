@@ -27,6 +27,8 @@ const _q = (v) => encodeURIComponent(v);
 /** The line under "Web app" for a plan and what runs now. Pure, for a test. */
 export function webWords(plan) {
   const p = plan || {};
+  // `B2442`: a failed read says so, not that the project has no way to serve.
+  if (p.error) return `Couldn't read how this project serves: ${p.error}`;
   if (p.running) return `Running ${p.running.command} at ${p.running.url}`;
   if (p.web) return `${p.web.why}. Start runs ${p.web.command} on port ${p.web.port}.`;
   return 'Nothing in this project says how it serves. Start asks for the command.';
@@ -94,7 +96,7 @@ export function createTryIt(opts) {
     _plan = null;
     if (!project) { paint(); return; }
     let got = null;
-    try { got = await opts.api(`/api/code/try?project=${_q(project)}`); } catch (_) { got = null; }
+    try { got = await opts.api(`/api/code/try?project=${_q(project)}`); } catch (e) { got = { error: (e && e.message) || 'the workstation didn’t answer' }; }
     if (mine !== _gen) return;
     _plan = got;
     paint();

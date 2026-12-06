@@ -1320,7 +1320,7 @@ async def _note_pending(st: "_Station", session_id: Optional[str], agent: Option
     from src import code_pending
     try:
         await code_pending.note_agent_writes(st.client, st.account, await st.home(), st.workspace,
-                                             agent=agent, session=session_id)
+                                             agent=agent, session=session_id, written=st.written)
     except Exception as e:  # noqa: BLE001 — the change stands; only its review is missing
         logger.info("pending changes not noted: %s", type(e).__name__)
 
