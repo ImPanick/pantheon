@@ -60,6 +60,10 @@ never the project's own `.git`:
                                       goes back to before its message N, and
                                       its checkpoints after that stop being
                                       listed.
+                                      `keep_sessions` names the project's
+                                      other open chats: what only they wrote
+                                      stays (`kept`), and so does what they
+                                      and this chat both wrote (`shared`).
 
   GET  /api/code/commands          the Code chat's slash commands for the
                                    project: its command files, the person's
@@ -911,9 +915,19 @@ def setup_code_routes() -> APIRouter:
             paths = [_rel(p) for p in paths]
             for rel in paths:
                 place.path(rel)   # a private folder is refused here, as everywhere
+        # `code-ide` P24 (`B2438`): the project's other chats open in the Code
+        # window, whose work an undo here leaves alone.
+        keep = body.get("keep_sessions")
+        if keep is not None:
+            if (not isinstance(keep, list) or len(keep) > 32
+                    or not all(isinstance(k, str) and 0 < len(k) <= 120 for k in keep)):
+                raise HTTPException(400, "“keep_sessions” lists the project's other chats.")
+            if paths is not None:
+                raise HTTPException(400, "Name the files, or the chats whose files stay, not both.")
         return await _checkpoint_call(place, C.restore, body.get("to"),
                                       session=_label(body.get("session")), paths=paths,
-                                      revert_message=body.get("revert_message"))
+                                      revert_message=body.get("revert_message"),
+                                      keep_sessions=keep or None)
 
     @router.get("/commands")
     async def code_commands(request: Request, project: str = ""):

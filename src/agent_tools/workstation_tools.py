@@ -1196,6 +1196,40 @@ _HANDLERS: Dict[str, Callable[[Any, _Station], Awaitable[Dict]]] = {
 assert set(_HANDLERS) == WORKSTATION_TOOLS
 
 
+#: `code-ide` P24 (`B2438`): the tools whose writes another running chat's
+#: hold refuses. `bash` and `python` can write anything and are not read for
+#: paths; the rules tell the model to write files with these.
+_HELD_TOOLS = frozenset({"write_file", "edit_file", "apply_patch"})
+
+
+async def _held_by_another(st: "_Station", tool: str, content: Any,
+                           session_id: str) -> Optional[Dict]:
+    """The refusal when another of the person's running chats holds a file
+    this write would change; None to go ahead (and this chat now holds them)."""
+    from src import code_claims
+    try:
+        if tool == "write_file":
+            raw = [fs._write_file_intent(content)[0]]
+        elif tool == "edit_file":
+            raw = [fs._edit_file_args(content)[0]]
+        else:
+            raw = code_claims.patch_paths(fs._patch_text(content))
+    except (ValueError, TypeError, KeyError):
+        return None   # a call the tool itself will refuse, with its own words
+    raw = [str(r) for r in raw if r]
+    if not raw:
+        return None
+    try:
+        home = await st.home()
+    except WorkstationError:
+        return None   # the tool itself says the workstation is not there
+    full = [_absolute(home, r, st.workspace) for r in raw]
+    got = code_claims.take(st.account, full, session_id)
+    if not got:
+        return None
+    return code_claims.refusal(tool, await st.shown(raw[full.index(got["path"])]))
+
+
 # ── the entry point ───────────────────────────────────────────────────────────
 
 def _describe(tool: str, content: Any) -> str:
@@ -1384,6 +1418,13 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
     st.jailed = (daemon or {}).get("sudo") is not True
     st.network = network_held(daemon)   # `B977`
     st.refused_before, st.refused_by = refusals_from(daemon)   # `B1021`
+    # `code-ide` P24 (`B2438`): a file another of the person's chats is
+    # changing in a run still going is left to it; this write is refused
+    # before anything is recorded or written.
+    if st.workspace and session_id and tool in _HELD_TOOLS:
+        refused = await _held_by_another(st, tool, content, session_id)
+        if refused:
+            return desc, _where(refused, account)
     # `code-ide` P13 (`B2333`): files open live in the Code window are written
     # out and held while the tool runs, and what it wrote is merged into them
     # after, so a person typing in the same file keeps every keystroke. Taken
