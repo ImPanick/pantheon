@@ -52898,7 +52898,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat-ctx[data-level="high"] .cde-chat-ctx-fill { background: var(--color-error); }
 .cde-chat-ctx.is-busy .cde-chat-ctx-fill { animation: cde-ctx-pulse 1.2s ease-in-out infinite; }
 @keyframes cde-ctx-pulse { 50% { background: var(--ctl-text-3); } }
-@media (prefers-reduced-motion: reduce) { .cde-chat-ctx-fill { transition: none; } .cde-chat-ctx.is-busy .cde-chat-ctx-fill { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .cde-chat-ctx-fill { transition-duration: 0.01ms; } .cde-chat-ctx.is-busy .cde-chat-ctx-fill { animation-duration: 0.01ms; animation-iteration-count: 1; } }
 .cde-chat-ctx-t { font-variant-numeric: tabular-nums; }
 .cde-chat-wait { color: var(--ctl-text); font-style: italic; }
 .cde-chat-cont, .cde-chat-compacted { color: var(--ctl-text-3); font-size: 11.5px; text-align: center; }
@@ -52930,7 +52930,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-lane-add:hover:not(:disabled) { border-color: var(--ctl-accent); color: var(--ctl-text); }
 .cde-lane-add:disabled { cursor: default; color: var(--ctl-text-3); }
 .cde-chat-kept { color: var(--ctl-text-2); }
-@media (prefers-reduced-motion: reduce) { .cde-lane.is-busy .cde-lane-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .cde-lane.is-busy .cde-lane-dot { animation-duration: 0.01ms; animation-iteration-count: 1; } }
 .cde-chat-agent[hidden] { display: none; }
 .cde-seg { display: inline-flex; align-items: stretch; height: var(--cde-ctl-h); box-sizing: border-box; border: 1px solid var(--ctl-edge); border-radius: 999px; overflow: hidden; flex: 0 0 auto; }
 .cde-seg-b { display: inline-flex; align-items: center; height: auto; font: inherit; font-size: 12px; padding: 0 12px; border: 0; background: transparent; color: var(--ctl-text-2); cursor: pointer; }

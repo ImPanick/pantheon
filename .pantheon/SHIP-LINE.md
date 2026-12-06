@@ -450,6 +450,10 @@ Re-measured 2026-12-05, after `B2197` closed (Chinese that quotes Japanese stays
 
 **Direction as of 2026-12-05, after `B2197`: the open count is flat.**
 
+Re-measured 2026-12-06, after `code-ide` P26 (`B2440`–`B2442`, each filed and closed in the same wave): **10 filed, 11 closed**, open **264 → 263**, falling. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2403`–`B2442`).
+
+**Direction as of 2026-12-06, after `code-ide` P26: the open count is falling.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
