@@ -4361,7 +4361,9 @@ needed prior to performing work.."*
      recording with 19 (`B1716`, unchanged).
    - `charset-normalizer` 3.5.1 (3.5.3 is out): from 3.5.2 it offers a
      Japanese codec for a GB line that quotes Japanese and `B1596`'s rule
-     takes it, mojibake; the rule fix is `B2197`, filed open.
+     takes it, mojibake; the rule fix is `B2197`, filed open. *Closed
+     2026-12-05:* the rule now asks the Japanese reading to read as Japanese,
+     and the pin is 3.5.3.
    - `huggingface-hub` 1.33.0 (2.4.0 is out): fastembed, transformers and
      gradio all hold it below 2.0.
    - Chatterbox's `fastapi` 0.163.2: chatterbox-tts 0.1.7 pins gradio 6.8.0,

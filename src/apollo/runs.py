@@ -176,23 +176,10 @@ def _run_on(first, task, url: Optional[str], model: Optional[str], *, picked: bo
         first.model = model
 
 
-def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
-                  post: Optional[Callable[[str, str, Dict[str, Any]], None]] = None) -> Optional[str]:
-    """A lead's run stopped before it reported. The goal says so and waits on
-    the person, instead of reading Working with nothing happening (owner's test,
-    2026-11-25). Returns the line said in Apollo's chat, or `None` for a run
-    that is not an Apollo goal's."""
-    from src.agents import hires as H
-    hire = H.hire_for_task(db, scheduled_task_id)
-    task = apollo_task_for_hire(db, getattr(hire, "id", None))
-    if task is None or task.state == "done":
-        return None
-    reason = _first_line(why, 480) or "It stopped before it said why."
-    T.set_state(task, "needs_you", question=f"The lead's run stopped: {reason} Run it again?",
-                next_step=None)
+def _hand_back_after(db, task, scheduled_task_id: Optional[str]) -> None:
+    """Its team's reports were handed to the run that stopped; the next run of
+    the lead gets them again."""
     try:
-        # Its team's reports were handed to the run that stopped; the next
-        # run of the lead gets them again.
         from core.database import TaskRun
         from src.apollo import fleet as F
         last = (db.query(TaskRun.started_at).filter(TaskRun.task_id == scheduled_task_id)
@@ -200,6 +187,42 @@ def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
         F.hand_back(db, task.owner, task, last[0] if last else None)
     except Exception:
         logger.debug("Could not hand %s's reports back after its run stopped", task.id, exc_info=True)
+
+
+#: A run that stopped at its own limit, not because anything went wrong: the
+#: scheduler's words for a task's timeout (`TaskScheduler`, `P8-32`).
+OUT_OF_TIME = re.compile(r"^\s*Timed out after\b")
+
+
+def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
+                  post: Optional[Callable[[str, str, Dict[str, Any]], None]] = None,
+                  starts: Optional[List[str]] = None) -> Optional[str]:
+    """A lead's run stopped before it reported. The goal says so and waits on
+    the person, instead of reading Working with nothing happening (owner's test,
+    2026-11-25). Returns the line said in Apollo's chat, or `None` for a run
+    that is not an Apollo goal's.
+
+    A run that only ran out of its own time, with its plan open, is sent back
+    to it instead (`keep_going`, the owner's Keystone test, 2026-12-05: the
+    prep-checks goal sat on Needs you after its 20 minutes). Its next run goes
+    in `starts`, for the caller to start; without `starts` it asks as before."""
+    from src.agents import hires as H
+    hire = H.hire_for_task(db, scheduled_task_id)
+    task = apollo_task_for_hire(db, getattr(hire, "id", None))
+    if task is None or task.state == "done":
+        return None
+    reason = _first_line(why, 480) or "It stopped before it said why."
+    if starts is not None and OUT_OF_TIME.match(str(why or "")):
+        from src.apollo import progress as P
+        open_steps, of = P.left(db, task)
+        if open_steps and keep_going(db, task, open_steps, of):
+            _hand_back_after(db, task, scheduled_task_id)
+            db.commit()
+            starts.extend(prepare_all(db, task.owner, [task.id]))
+            return None
+    T.set_state(task, "needs_you", question=f"The lead's run stopped: {reason} Run it again?",
+                next_step=None, ask="run_stopped")
+    _hand_back_after(db, task, scheduled_task_id)
     db.commit()
     line = f"“{task.title}” needs you: the lead's run stopped. {reason}"
     if post is not None:
@@ -424,7 +447,9 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
             # labeled chat, so its run is held to the goal's labels
             # (`TaskScheduler._execute_llm_task`) and its transcript is sealed.
             first.session_id = task.session_id
-    T.set_state(task, "working", next_step=f"{manifest.name} is on it.")
+    carrying = task.state == "working" and str(task.next_step or "").startswith(CARRYING_ON)
+    # A lead sent back to its own plan (`keep_going`) keeps the step it carries on from.
+    T.set_state(task, "working", next_step=task.next_step if carrying else f"{manifest.name} is on it.")
     from src.apollo import progress as P
     P.note(db, task, None)        # a run is being started: nothing is stalled
     db.flush()
@@ -594,6 +619,11 @@ def apollo_plan_parts(db, hire, manifest) -> Optional[Dict[str, Any]]:
     earlier = P.checklist(db, task)
     if earlier:
         context.append(untrusted_context_message("the plan your earlier run on this left", earlier))
+    nudge = keep_going_note(db, task, hire.owner or "the person")
+    if nudge:
+        # Pantheon's own words: its run ended before the goal was done, and it
+        # was sent back to it rather than to the person (`keep_going`).
+        context.append(own_context_message("Pantheon's note on why this run started", nudge))
     team = F.plan_parts(db, task)
     prompt = apollo_brief(task, manifest, owner=hire.owner, plans=True,
                           hands=_hands(db, hire.owner, task), again=bool(earlier))
@@ -732,13 +762,14 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
                     and not took_a_step(db, task, steps))
             if open_steps and F.finishing(db, task):
                 if link is None:
-                    moved = _unfinished(task, open_steps, of, outcome)
+                    moved = (keep_going(db, task, open_steps, of)
+                             or _unfinished(db, task, open_steps, of, outcome))
                 else:
                     report = (f"(Reported with {len(open_steps)} of {of} steps of its plan still "
                               f"open: {'; '.join(open_steps[:6])}.)\n\n{report}")
                     moved = F.landed(db, task, report, outcome)
             elif idle and link is None:
-                moved = _only_talked(task, outcome)
+                moved = keep_going(db, task, [], 0) or _only_talked(task, outcome)
             else:
                 if idle and link.via == "delegate":
                     report = f"(Reported without writing a plan or using a tool.)\n\n{report}"
@@ -773,36 +804,111 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
     return line
 
 
-UNFINISHED = ("{lead} reported with {left} of {of} steps of its plan still open, next “{step}”. "
-              "Run it again, or mark it done?")
+# ── a goal's lead keeps going on its own plan ─────────────────────────────
+#
+# The owner's Keystone test (2026-12-05): a goal on gemma-4-e4b stopped at 2 of
+# 6 steps and read Needs you with "Ops lead reported with 4 of 6 steps of its
+# plan still open ... Run it again, or mark it done?", a statement put as a
+# chore. Its lead had written "I have updated the plan and am proceeding with
+# setting up the initial build configuration" and ended its turn: a light model
+# often ends a turn on what it is about to do. His ask: "Waiting on you" only
+# when an agent needs more information or his authority over a decision
+# flagged potentially destructive or design-shifting; otherwise Apollo checks
+# its own process and decides the next step itself.
+#
+# So a goal's lead that reports with its plan open is sent straight back to it
+# (`keep_going`), told so in its context (`KEEP_GOING_NOTE`), as is one that
+# only talked and one whose run hit its own time limit. It goes back to the
+# person only when its tries run out: `KEEP_GOING_MAX` in all since the person
+# last spoke or started it, or `KEEP_GOING_IDLE` in a row that ticked no step.
+# Then it asks what it needs to know, as a question (`needs_info`).
+
+KEEP_GOING_MAX = 12
+CARRYING_ON = "Carrying on:"
+KEEP_GOING_IDLE = 2
+KEEP_GOING_NOTE = (
+    "Your last run on this ended before the goal was done{where}. Nobody was asked anything, and "
+    "nobody is waiting on you: carry on now{step}, with your tools, and keep going step by step. "
+    "Check your own work as you go and decide what's yours to decide. Escalate with the fleet tool "
+    "only when you can't go on without {who}: needs_info, destructive or design_shift. Report only "
+    "when every step of your plan is ticked.")
+KEEP_GOING_NO_PLAN = (
+    "Your last run on this answered without writing a plan or using a tool. Write your plan with "
+    "`update_plan` now, then do its first step with your tools. Escalate with the fleet tool only "
+    "when you can't go on without {who}.")
 
 
-def _unfinished(task, open_steps: List[str], of: int, outcome: str) -> Dict[str, Any]:
-    """A goal whose lead reported with its plan part done: Needs you, with what
-    is left as the question and what it reported kept as the next step."""
+def keep_going(db, task, open_steps: List[str], of: int) -> Optional[Dict[str, Any]]:
+    """Send `task`'s lead back to its own plan, or `None` when its tries have
+    run out and the person is asked. `open_steps` and `of` are its plan
+    (`progress.left`); none at all for a lead that wrote no plan."""
+    from src.apollo import progress as P
+    got = P.ensure(db, task)
+    done = of - len(open_steps)
+    tries = int(got.kept_going or 0)
+    idle = 0 if (done > int(got.kept_going_done or 0)) else int(got.kept_going_idle or 0) + 1
+    if tries >= KEEP_GOING_MAX or idle >= KEEP_GOING_IDLE:
+        return None
+    got.kept_going = tries + 1
+    got.kept_going_idle = idle
+    got.kept_going_done = done
+    step = (_short(open_steps[0]) if open_steps else "Write a plan and start on it")
+    T.set_state(task, "working", next_step=f"{CARRYING_ON} {step}")
+    db.flush()
+    return {"state": "working", "start": [task.id], "line": None}
+
+
+def keep_going_note(db, task, who: str) -> Optional[str]:
+    """What the lead's next run is told when Pantheon sent it back to its plan
+    (`keep_going`): `None` for a run the person started."""
+    from src.apollo import progress as P
+    if not P.kept_going(db, task):
+        return None
+    open_steps, of = P.left(db, task)
+    if not of:
+        return KEEP_GOING_NO_PLAN.format(who=who)
+    where = f", with {of - len(open_steps)} of {of} steps of your plan ticked"
+    step = f" from your first open step, “{_short(open_steps[0])}”" if open_steps else ""
+    return KEEP_GOING_NOTE.format(where=where, step=step, who=who)
+
+
+def _short(text: Any, limit: int = 120) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+UNFINISHED = ("{lead} stopped at “{step}” with {done} of {of} steps done, and made no headway on "
+              "its own after {tries}. What does it need to know to get past it?")
+
+
+def _unfinished(db, task, open_steps: List[str], of: int, outcome: str) -> Dict[str, Any]:
+    """A goal whose lead ran out of tries with its plan part done: Needs you,
+    asking what it needs to know, with what it reported kept as the next step."""
+    from src.apollo import progress as P
     from src.apollo.chat import lead_name
     lead = lead_name(task.owner, task.lead_agent)
-    step = open_steps[0] if len(open_steps[0]) <= 120 else open_steps[0][:119].rstrip() + "…"
-    question = UNFINISHED.format(lead=lead, left=len(open_steps), of=of, step=step)
-    T.set_state(task, "needs_you", question=question[:T.LINE_MAX], next_step=outcome or None)
+    tries = P.kept_going(db, task)
+    question = UNFINISHED.format(lead=lead, step=_short(open_steps[0]), done=of - len(open_steps),
+                                 of=of, tries="another try" if tries <= 1 else f"{tries} more tries")
+    T.set_state(task, "needs_you", question=question[:T.LINE_MAX], next_step=outcome or None,
+                ask="needs_info")
     return {"state": "needs_you", "start": [],
-            "line": f"“{task.title}” needs you: {lead} stopped with {len(open_steps)} of {of} "
-                    f"steps of its plan open."}
+            "line": f"“{task.title}” needs you: {lead} is stuck at “{_short(open_steps[0], 80)}”."}
 
 
-ONLY_TALKED = ("{lead} answered without writing a plan or using a tool: “{said}” "
-               "Take that as done, or run it again?")
+ONLY_TALKED = ("{lead} only answered, with no plan and no tool, even when sent back to it: “{said}” "
+               "Is that answer enough, or what should it do instead?")
 
 
 def _only_talked(task, outcome: str) -> Dict[str, Any]:
-    """A goal whose lead reported having done nothing but answer: Needs you,
-    with its answer in the question, so taking it is one press (the board's
-    Mark done) and it never reads Done on the lead's word alone."""
+    """A goal whose lead did nothing but answer, twice: Needs you, with its
+    answer in the question, so taking it is one press (the board's Mark done)
+    and it never reads Done on the lead's word alone."""
     from src.apollo.chat import lead_name
     lead = lead_name(task.owner, task.lead_agent)
     said = outcome if len(outcome) <= 240 else outcome[:239].rstrip() + "…"
     T.set_state(task, "needs_you", question=ONLY_TALKED.format(lead=lead, said=said)[:T.LINE_MAX],
-                next_step=outcome or None)
+                next_step=outcome or None, ask="needs_info")
     return {"state": "needs_you", "start": [],
             "line": f"“{task.title}” needs you: {lead} answered without doing anything on it."}
 
@@ -1057,6 +1163,7 @@ def settle(db, scheduled_task_id: Optional[str], *,
     if task is None:
         return {"start": [], "again": None}
     again = None
+    restarted: List[str] = []      # a lead sent back to its plan (`report_failed`)
     if task.state == "working":
         now = run_now(db, task)
         if now["status"] in ("going", "queued"):
@@ -1082,7 +1189,7 @@ def settle(db, scheduled_task_id: Optional[str], *,
                 else:
                     why = now["words"] or "It stopped before it said why."
                 db.commit()
-                report_failed(db, scheduled_task_id, why, post=post)
+                report_failed(db, scheduled_task_id, why, post=post, starts=restarted)
     elif task.state == "waiting":
         # A lead that handed work on and waits on its team. Its teammate's
         # report starts it again (`fleet._done`), unless its own run was still
@@ -1099,11 +1206,13 @@ def settle(db, scheduled_task_id: Optional[str], *,
                     and not _team_still_open(db, task)):
                 db.commit()
                 report_failed(db, scheduled_task_id,
-                              now["words"] or "It stopped before it said why.", post=post)
+                              now["words"] or "It stopped before it said why.", post=post,
+                              starts=restarted)
     else:
         P.note(db, task, None)
     db.commit()
-    return {"start": waiting_for_room(db), "again": again}
+    return {"start": restarted + [r for r in waiting_for_room(db) if r not in restarted],
+            "again": again}
 
 
 def _team_still_open(db, task) -> bool:

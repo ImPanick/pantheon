@@ -34,6 +34,15 @@ BRIEF_MAX = 8000
 LINE_MAX = 600
 KIND_MAX = 60
 STARTERS = ("person", "apollo")
+#: Why a task waits on the person. The owner's Keystone test (2026-12-05):
+#: "Waiting on you" should only ever be an agent needing more information, or
+#: his authority over a decision flagged as potentially destructive or
+#: design-shifting (a stray from the goal's original intent). Everything else
+#: the lead decides itself (`runs.keep_going`). `run_stopped` is Pantheon's own:
+#: the model or the run itself stopped, which no lead can fix.
+ASK_KINDS = {"needs_info": "Needs more to go on", "destructive": "Potentially destructive",
+             "design_shift": "Design shift", "run_stopped": "Run stopped"}
+LEAD_ASK_KINDS = ("needs_info", "destructive", "design_shift")
 
 
 def _line(value: Any, limit: int, what: str, *, required: bool = False) -> Optional[str]:
@@ -197,15 +206,18 @@ def list_for(db, owner: str, *, state: Optional[str] = None, include_done: bool 
 
 
 def set_state(task, state: str, *, question: Any = None, next_step: Any = ...,
-              outcome: Any = ...):
-    """Move `task` to `state`. `needs_you` takes the one question; any other
-    state clears it. `done` keeps an outcome line."""
+              outcome: Any = ..., ask: Any = None):
+    """Move `task` to `state`. `needs_you` takes the one question, and `ask`
+    says why it is asking (`ASK_KINDS`); any other state clears both. `done`
+    keeps an outcome line."""
     if state not in STATES:
         raise ApolloRefused("A task is working, needs you, waiting or done.")
     if state == "needs_you":
         task.question = _line(question, LINE_MAX, "The question", required=True)
+        task.ask_kind = ask if ask in ASK_KINDS else None
     else:
         task.question = None
+        task.ask_kind = None
     if next_step is not ...:
         task.next_step = _line(next_step, LINE_MAX, "A next step")
     if outcome is not ...:
@@ -383,6 +395,8 @@ def _to_dict(task, *, budget_cap, iso) -> Dict[str, Any]:
         "id": task.id, "title": task.title, "brief": task.brief, "kind": task.kind,
         "state": task.state, "state_words": STATE_WORDS.get(task.state, task.state),
         "next_step": task.next_step, "question": task.question, "outcome": task.outcome,
+        "ask_kind": getattr(task, "ask_kind", None),
+        "ask_words": ASK_KINDS.get(getattr(task, "ask_kind", None) or ""),
         "lead_agent": task.lead_agent, "parent_id": task.parent_id,
         "space_id": task.space_id,
         "hire_id": task.hire_id, "session_id": task.session_id,
@@ -395,4 +409,16 @@ def _to_dict(task, *, budget_cap, iso) -> Dict[str, Any]:
         # on a goal that runs on Apollo's model.
         "model": getattr(task, "model", None), "endpoint_url": getattr(task, "endpoint_url", None),
         "label_set": task.label_set or None, "labels": _labels_of(task),
+        # The project a goal that writes code works in, which the Apollo page
+        # opens in the Code window (`code_project`).
+        "code_project": _code_project_of(task),
     }
+
+
+def _code_project_of(task) -> Optional[Dict[str, Any]]:
+    from sqlalchemy.orm import object_session
+    db = object_session(task)
+    if db is None:
+        return None
+    from src.apollo.code_project import shown
+    return shown(db, task)

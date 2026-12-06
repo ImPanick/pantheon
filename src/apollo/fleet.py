@@ -223,12 +223,29 @@ def hand_off(db, owner: str, parent, *, from_agent: str, to_agent: Any, brief: A
     return child
 
 
-def escalate(db, owner: str, task, *, from_agent: str, question: Any):
+ESCALATE_WHY = ("Escalate only when you can't go on without the person, and say why with kind: "
+                "needs_info (you lack something only they know, after you looked for it), "
+                "destructive (the step deletes, overwrites, spends, sends or can't be undone) or "
+                "design_shift (the work would stray from what the goal set out to do). Anything "
+                "else is yours to decide: decide it, say so in your plan, and carry on.")
+
+
+def escalate(db, owner: str, task, *, from_agent: str, question: Any, kind: Any = None):
+    """A lead puts one question to the person. The owner's Keystone test
+    (2026-12-05): a goal ended on Needs you with a statement, not a question,
+    and for a step its lead could have taken itself. So an escalation names
+    why (`tasks.LEAD_ASK_KINDS`) and is a question."""
     q = _clip(question, T.LINE_MAX)
     if not q:
         raise ApolloRefused("An escalation is the one question the person has to answer.")
+    kind = str(kind or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if kind not in T.LEAD_ASK_KINDS:
+        raise ApolloRefused(ESCALATE_WHY)
+    if not q.rstrip().endswith("?"):
+        raise ApolloRefused("Put it to the person as the one question they answer, ending in a "
+                            "question mark, with the choices in it where there are any.")
     log(db, owner, task, "escalate", q, from_agent=from_agent)
-    T.set_state(task, "needs_you", question=q)
+    T.set_state(task, "needs_you", question=q, ask=kind)
     db.flush()
     return task
 

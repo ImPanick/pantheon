@@ -29,7 +29,7 @@ async def test_a_lead_that_needs_your_call_asks_once_and_runs_again_with_your_an
     w.outputs["curl"] = "Harbour Hall 40 seats; The Mill 60 seats; Loft 9 25 seats"
     w.says("Goal lead",
            [plan(*VENUE_STEPS), bash("curl -s https://venues.example/list"), plan(*VENUE_STEPS, done=1),
-            fleet("escalate", question="Harbour Hall (40 seats) or The Mill (60)?"),
+            fleet("escalate", question="Harbour Hall (40 seats) or The Mill (60)?", kind="needs_info"),
             "Waiting on the choice."],
            [plan(*VENUE_STEPS, done=2), bash("curl -s https://venues.example/hold?venue=mill"),
             plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
@@ -52,7 +52,10 @@ async def test_a_lead_that_needs_your_call_asks_once_and_runs_again_with_your_an
     assert "- [x] Find three venues that fit" in again and "- [ ] Ask which one" in again
 
 
-async def test_a_lead_that_reports_with_its_plan_half_done_does_not_get_a_done(goal_world):
+async def test_a_lead_that_reports_with_its_plan_half_done_carries_on_without_asking_you(goal_world):
+    """The owner's Keystone test (2026-12-05): a lead that ends its run with
+    its plan open is sent straight back to it. Nobody is asked, and nothing
+    reads Done."""
     w = goal_world
     w.says("Goal lead",
            [plan(*VENUE_STEPS), bash("curl -s https://venues.example/list"), plan(*VENUE_STEPS, done=1),
@@ -61,24 +64,46 @@ async def test_a_lead_that_reports_with_its_plan_half_done_does_not_get_a_done(g
     tid = await w.go(VENUE)
 
     goal = await w.task(tid)
-    assert goal["state"] == "needs_you", goal
-    assert goal["question"] == ("Goal lead reported with 2 of 3 steps of its plan still open, next "
-                                "“Ask which one”. Run it again, or mark it done?")
-    assert goal["next_step"] == "I found three venues that fit.", "what it reported is kept"
-    assert goal["outcome"] is None
-    assert w.posted[-1][1] == f"“{VENUE}” needs you: Goal lead stopped with 2 of 3 steps of its plan open."
+    assert goal["state"] == "done" and goal["outcome"] == "The Mill is held for the offsite.", goal
+    assert not any("needs you" in line for _who, line, _meta in w.posted), w.posted
+    again = w.told("Goal lead", run=1)
+    assert "- [ ] Ask which one" in again
+    assert "Pantheon's note on why this run started" in again
+    assert "with 1 of 3 steps of your plan ticked" in again and "“Ask which one”" in again
+    assert "Pantheon's note" not in w.told("Goal lead", run=0), "a run the person started has no note"
 
-    # Run it again: it carries on from the plan it left, and finishes.
+
+async def test_a_lead_that_makes_no_headway_on_its_own_asks_you_a_question(goal_world):
+    w = goal_world
+    w.says("Goal lead",
+           [plan(*VENUE_STEPS, done=1), report("I found three venues that fit.")],
+           [plan(*VENUE_STEPS, done=1), report("Still working out which one.")],
+           [plan(*VENUE_STEPS, done=1), report("Still working out which one.")],
+           [plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
+    tid = await w.go(VENUE)
+
+    goal = await w.task(tid)
+    assert goal["state"] == "needs_you", goal
+    assert goal["question"] == ("Goal lead stopped at “Ask which one” with 1 of 3 steps done, and made "
+                                "no headway on its own after 2 more tries. What does it need to know "
+                                "to get past it?")
+    assert goal["question"].endswith("?") and goal["ask_kind"] == "needs_info"
+    assert goal["ask_words"] == "Needs more to go on"
+    assert goal["next_step"] == "Still working out which one.", "what it reported is kept"
+    assert goal["progress"]["runs"] == 3
+    assert w.posted[-1][1] == f"“{VENUE}” needs you: Goal lead is stuck at “Ask which one”."
+
+    # Run it again: its tries start over, and it finishes.
     await w.post(f"/api/apollo/tasks/{tid}/start")
     await w.quiet()
     goal = await w.task(tid)
     assert goal["state"] == "done" and goal["outcome"] == "The Mill is held for the offsite.", goal
-    assert "- [ ] Ask which one" in w.told("Goal lead", run=1)
+    assert "Pantheon's note" not in w.told("Goal lead", run=3), "the person started that run"
 
 
 async def test_you_can_take_a_half_done_report_as_done(goal_world):
     w = goal_world
-    w.says("Goal lead", [plan(*VENUE_STEPS, done=2), report("The Mill is the one; hold it by phone.")])
+    w.says("Goal lead", *([[plan(*VENUE_STEPS, done=2), report("The Mill is the one; hold it by phone.")]] * 3))
     tid = await w.go(VENUE)
     goal = await w.task(tid)
     assert goal["state"] == "needs_you"
@@ -256,7 +281,7 @@ async def test_a_lead_parked_for_coming_back_empty_runs_again_when_you_say(goal_
     from core.database import AgentHire, ScheduledTask
     from src.agents import hires as H
     w = goal_world
-    w.says("Goal lead", [plan(*VENUE_STEPS, done=1), report("Found three venues.")],
+    w.says("Goal lead", *([[plan(*VENUE_STEPS, done=1), report("Found three venues.")]] * 3),
            [plan(*VENUE_STEPS, done=3), report("The Mill is held for the 12th.")])
     tid = await w.go(VENUE)
     assert (await w.task(tid))["state"] == "needs_you"
@@ -281,13 +306,16 @@ async def test_a_lead_that_only_talks_comes_back_to_you_with_what_it_said(goal_w
     That is not Done, on any model."""
     w = goal_world
     w.says("Goal lead", ["I would call three venues and compare their prices."],
+           ["I would call three venues and compare their prices."],
            [plan(*VENUE_STEPS, done=3), report("The Mill is held for the 12th.")])
     tid = await w.go(VENUE)
     goal = await w.task(tid)
     assert goal["state"] == "needs_you", goal
-    assert goal["question"] == ("Goal lead answered without writing a plan or using a tool: "
-                                "“I would call three venues and compare their prices.” "
-                                "Take that as done, or run it again?")
+    assert goal["question"] == ("Goal lead only answered, with no plan and no tool, even when sent "
+                                "back to it: “I would call three venues and compare their prices.” "
+                                "Is that answer enough, or what should it do instead?")
+    assert goal["ask_kind"] == "needs_info"
+    assert "answered without writing a plan or using a tool" in w.told("Goal lead", run=1)
     assert w.posted[-1][1] == f"“{VENUE}” needs you: Goal lead answered without doing anything on it."
 
     await w.post(f"/api/apollo/tasks/{tid}/start")
@@ -298,7 +326,7 @@ async def test_a_lead_that_only_talks_comes_back_to_you_with_what_it_said(goal_w
 
 async def test_an_answer_you_take_from_a_lead_that_only_talked_is_done_in_one_press(goal_world):
     w = goal_world
-    w.says("Goal lead", ["Forty people fit the Mill's upper room."])
+    w.says("Goal lead", ["Forty people fit the Mill's upper room."], ["Forty people fit the Mill's upper room."])
     tid = await w.go("How many people fit the Mill's upper room?")
     goal = await w.task(tid)
     assert goal["state"] == "needs_you" and goal["next_step"] == "Forty people fit the Mill's upper room."
@@ -483,7 +511,7 @@ async def test_an_answer_given_while_the_lead_is_still_talking_reaches_a_run_tha
     goal's report."""
     w = goal_world
     w.says("Goal lead",
-           [plan(*VENUE_STEPS), fleet("escalate", question="Harbour Hall (40 seats) or The Mill (60)?"),
+           [plan(*VENUE_STEPS), fleet("escalate", question="Harbour Hall (40 seats) or The Mill (60)?", kind="needs_info"),
             hold("Waiting on the choice.")],
            [plan(*VENUE_STEPS, done=2), bash("curl -s https://venues.example/hold?venue=mill"),
             plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
@@ -518,7 +546,7 @@ async def test_run_again_pressed_while_the_lead_that_asked_is_still_talking_is_r
     w = goal_world
     question = "Harbour Hall (40 seats) or The Mill (60)?"
     w.says("Goal lead",
-           [plan(*VENUE_STEPS), plan(*VENUE_STEPS, done=1), fleet("escalate", question=question),
+           [plan(*VENUE_STEPS), plan(*VENUE_STEPS, done=1), fleet("escalate", question=question, kind="needs_info"),
             hold("Waiting on the choice.")],
            [plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
     tid = (await w.post("/api/apollo/tasks", {"title": VENUE, "start": True}))["id"]
@@ -782,7 +810,7 @@ async def test_the_same_holds_for_a_lead_that_runs_again_with_the_answer_you_gav
     w = goal_world
     gate, waiting = _hold_the_next_start(w, monkeypatch)
     w.says("Goal lead",
-           [plan(*VENUE_STEPS), fleet("escalate", question="Harbour Hall (40 seats) or The Mill (60)?"),
+           [plan(*VENUE_STEPS), fleet("escalate", question="Harbour Hall (40 seats) or The Mill (60)?", kind="needs_info"),
             hold("Waiting on the choice.")],
            [plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
     tid = (await w.post("/api/apollo/tasks", {"title": VENUE, "start": True}))["id"]

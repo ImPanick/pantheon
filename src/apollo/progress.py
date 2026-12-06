@@ -52,7 +52,8 @@ def ensure(db, task):
     got = row(db, task.id)
     if got is None:
         got = ApolloProgress(task_id=task.id, owner=task.owner, tokens_in=0, tokens_out=0, runs=0,
-                             said_read=False, updated_at=_now())
+                             said_read=False, kept_going=0, kept_going_idle=0, kept_going_done=0,
+                             updated_at=_now())
         db.add(got)
         db.flush()
     return got
@@ -158,8 +159,32 @@ def say(db, task, said: Any, *, asked: Any = None) -> None:
     got.said = text or None
     got.asked = (str(asked or "").strip()[:SAID_MAX] or None) if text else None
     got.said_read = False
+    if text:
+        restart(got)        # the person spoke: the lead's own tries count from here
     got.updated_at = _now()
     db.flush()
+
+
+def restart(got) -> None:
+    """The person started the lead again or spoke to it: the times it was
+    sent back to its own plan (`runs.keep_going`) count from nothing."""
+    got.kept_going = 0
+    got.kept_going_idle = 0
+    got.kept_going_done = 0
+
+
+def started_by_person(db, task) -> None:
+    """The person pressed Start, Run again or answered (`apollo_routes._start`)."""
+    got = row(db, getattr(task, "id", None))
+    if got is not None and (got.kept_going or got.kept_going_idle or got.kept_going_done):
+        restart(got)
+        db.flush()
+
+
+def kept_going(db, task) -> int:
+    """How many times the lead was sent back to its own plan since the person
+    last spoke or started it."""
+    return int(getattr(row(db, getattr(task, "id", None)), "kept_going", 0) or 0)
 
 
 def said(db, task) -> str:

@@ -451,6 +451,8 @@ def setup_apollo_routes() -> APIRouter:
             t = tasks.get(db, owner, task_id)
             if before is not None:
                 t = before(db)
+            from src.apollo import progress as P
+            P.started_by_person(db, t)     # its lead's own tries count from here
             moved = getattr(t, "_fleet_moved", None)
             if moved is not None:
                 # A review the person answered: a pass moves the goal on

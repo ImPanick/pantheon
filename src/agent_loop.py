@@ -1885,7 +1885,7 @@ If the user asks for a reminder/alarm before the event, pass `reminder_minutes` 
     "search_chats": "- ```search_chats``` — Search past session transcripts for direct conversation evidence. Use when user asks 'did we discuss X?', 'find the conversation about Y', or when prior chat context is more appropriate than persistent memory.",
     # `B1621`.
     "apollo": "- ```apollo``` — Apollo's own records for the person: tasks (each led by a teammate written for it, or a saved agent), the notebook and what Apollo knows about them. Args (JSON): {\"action\": \"status|create_task|start_task|update_task|ask|tell|note|settle_note|remember|confirm|forget|knows|nudge_voice\", ...}; create_task takes title, brief, kind, lead_agent (optional; left out, a lead is written for the goal), lead ({name, role, steps, tools}, optional), budget_tokens; ask takes id and question; tell takes id and text (the person's own words for that task's lead: it hears them at its next step, or as their answer when it waits on them); note takes text and kind (open_loop, talked_through, working); remember takes text, basis (stated or inferred, inferred needs evidence) and category (fact, rule, preference); nudge_voice takes toward (terse, warm, dry, playful, fewer, more) and reason (what they did that suggests it).",
-    "fleet": "- ```fleet``` — your team while you lead an Apollo task. Args (JSON): {\"action\": \"roster|delegate|ask|escalate\", ...}; roster takes need; delegate takes agent (optional; left out, a teammate is written for the job, shaped by lead {name, role, steps, tools}), brief and review_by (an agent id or person, optional); ask takes agent (or lead) and question; escalate takes question. A delegate's report comes back to you as a new run, so end this run after handing off.",
+    "fleet": "- ```fleet``` — your team while you lead an Apollo task. Args (JSON): {\"action\": \"roster|delegate|ask|escalate\", ...}; roster takes need; delegate takes agent (optional; left out, a teammate is written for the job, shaped by lead {name, role, steps, tools}), brief and review_by (an agent id or person, optional); ask takes agent (or lead) and question; escalate: question, kind. A delegate's report comes back to you as a new run, so end this run after handing off.",
     "read_chat": "- ```read_chat``` — Read one of the user's own past chats through, in order, a page at a time — to summarise, quote or learn from a whole conversation, where a search shows only a match and a few lines around it. Args (JSON): {\"session_id\": \"<id from list_sessions or search_chats>\", \"from\": <message number, default 1>}; the answer says where the next page starts.",
     "pipeline": "- ```pipeline``` — Run a multi-step AI pipeline. Args (JSON) with ordered steps, each specifying a model and prompt. Use for complex workflows.",
     "ui_control": "- ```ui_control``` — Control the UI: toggle tools on/off, OPEN PANELS, open email reply drafts, switch models, change themes. Commands: `toggle <name> on/off` (names: bash/shell, web/search, research, incognito), `open_panel <name>` (panels: documents, gallery, email, sessions, notes, memories/brain, skills, settings, cookbook, workbench [workflow id]), `open_email_reply <uid> <folder> <reply|reply-all|ai-reply> <body text>` (opens an email compose document pre-filled with body, DOES NOT send; use this for normal “write/draft a reply saying X” requests), `set_mode agent/chat`, `switch_model <name>`, `set_theme <preset>`, `show <place> [id] [lines=A-B] [label]` (moves Apollo's orb to point at something on screen; places: home, pane, needs_you, activity, task <id>, chat_input, code [n, 1 = newest block], view <name>), `create_theme <name> <bg> <fg> <panel> <border> <accent>` (optional key=val for advanced colors AND background effects: bgPattern=<none|dots|synapse|rain|constellations|perlin-flow|petals|sparkles|embers|ascii>, bgEffectColor=#RRGGBB, bgEffectIntensity=<num>, bgEffectSize=<num>, frosted=true|false). \"open documents\" / \"open library\" / \"show gallery\" / \"open inbox\" / \"open notes\" / \"open cookbook\" all map to `open_panel <name>`. Built-in theme presets: dark, light, midnight, paper, forest, ocean, ume, copper, organs, lavender, gpt, claude, cute, guild, codehost, grove, notebook, channel, video, mintchat. For any other vibe/name, use create_theme.",
@@ -4866,8 +4866,9 @@ def _build_system_prompt(
     # standalone *user*-role message and inserted near the end of the array,
     # right alongside _doc_message / _skills_message, below.
     _datetime_message = None
+    _dt_sentences = ""
     try:
-        from src.user_time import current_datetime_context_message
+        from src.user_time import current_datetime_context_message, scheduling_sentences
         # `B1169`. Its scheduling sentences name `manage_calendar` and
         # `manage_tasks`, and are said only to a turn that has them: the set
         # the prompt's own tool list is built from (`_build_base_prompt`).
@@ -4876,6 +4877,7 @@ def _build_system_prompt(
             _prompt_tool_names(relevant_tools, _dt_access, needs_admin)
             if relevant_tools is not None else set(TOOL_SECTIONS))
         _datetime_message = current_datetime_context_message(available=_dt_available)
+        _dt_sentences = scheduling_sentences(_dt_available)
     except Exception as e:
         logger.warning("Failed to build datetime context message", exc_info=e)
 
@@ -5613,9 +5615,32 @@ def _build_system_prompt(
         merged.insert(last_user_idx, {**_report, "_agent_injected": "context"})
         last_user_idx += 1
     if _datetime_message:
-        merged.insert(last_user_idx, _datetime_message)
+        # A caller that grounds the turn in its own clock (the scheduler, in
+        # the task's time zone) has already sent the date: the owner's goal
+        # lead on Cybertooth (2026-12-05) was sent two date notes, about 110
+        # tokens apart from each other, and a light model reads every one.
+        # The caller's note stands, with the scheduling sentences this turn's
+        # tools call for added to it.
+        _theirs = _caller_date_note(merged)
+        if _theirs is None:
+            merged.insert(last_user_idx, _datetime_message)
+        elif _dt_sentences and _dt_sentences not in merged[_theirs]["content"]:
+            merged[_theirs] = {**merged[_theirs],
+                               "content": merged[_theirs]["content"].rstrip("\n") + "\n" + _dt_sentences}
 
     return merged, mcp_schemas
+
+
+def _caller_date_note(messages) -> Optional[int]:
+    """Where the date note a caller put in `messages` is, or None."""
+    from src.prompt_security import TURN_NOTE_HEADER
+    from src.user_time import DATE_NOTE_HEADING
+    for i, m in enumerate(messages):
+        content = m.get("content")
+        if (m.get("role") == "user" and isinstance(content, str)
+                and content.startswith(TURN_NOTE_HEADER) and DATE_NOTE_HEADING in content):
+            return i
+    return None
 
 
 # Tools force-INCLUDED in the prompt and in the API schema list when

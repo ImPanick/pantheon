@@ -4139,6 +4139,18 @@ export async function project({ name, path, goal } = {}) {
   return { project: _project, goal: bound ? bound.goal : null };
 }
 
-window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, project, openWindow: openCode, revealInTree });
+/**
+ * Follow the agent in this window (Watch) for now, without changing the
+ * person's saved choice: what the Apollo page asks when a goal that writes
+ * code starts in a project, so each file opens as the agent writes it.
+ */
+export function watch() {
+  if (!_follow) return false;
+  if (_follow.mode() === 'watch') _follow.resume();
+  else _follow.setMode('watch');
+  return true;
+}
 
-export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, project, windowNode, placed, revealInTree, MODAL_ID };
+window.pantheonCode = Object.freeze({ open, reveal, highlight, clear: clearMarks, state, project, watch, openWindow: openCode, revealInTree });
+
+export default { openCode, closeCode, isCodeOpen, open, reveal, highlight, clearMarks, state, project, watch, windowNode, placed, revealInTree, MODAL_ID };

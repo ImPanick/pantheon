@@ -194,8 +194,10 @@ def test_a_lead_that_handed_work_off_waits_and_a_plain_task_is_untouched(db):
 
 def test_an_escalation_puts_the_one_question_to_the_person(db):
     goal = _goal(db)
-    F.escalate(db, ADA, goal, from_agent="lead", question="Send issue one to all 4,000 subscribers?")
+    F.escalate(db, ADA, goal, from_agent="lead", question="Send issue one to all 4,000 subscribers?",
+                kind="destructive")
     assert goal.state == "needs_you" and goal.question == "Send issue one to all 4,000 subscribers?"
+    assert goal.ask_kind == "destructive"
     assert F.landed(db, goal, "Asked.", "Asked.")["state"] is None     # no team around it
     with pytest.raises(ApolloRefused):
         F.escalate(db, ADA, goal, from_agent="lead", question=" ")
@@ -305,7 +307,8 @@ def test_the_tool_finds_its_task_from_the_run_never_from_the_arguments(db, apoll
                                                          "brief": "Write the intro", "task_id": "not-this"})
     assert out["exit_code"] == 0 and out["output"].startswith("Handed to Writer as “Writer: Write the intro”.")
     assert starts == ["sched-writer"]
-    out, starts = fleet_tool.run_sync(ADA, "s-1", None, {"action": "escalate", "question": "Which list?"})
+    out, starts = fleet_tool.run_sync(ADA, "s-1", None, {"action": "escalate", "question": "Which list?",
+                                                          "kind": "needs_info"})
     assert starts == [] and "The person has the question" in out["output"]
     refused, _ = fleet_tool.run_sync(ADA, "nowhere", None, {"action": "roster"})
     assert refused == {"error": fleet_tool.NOT_A_LEAD, "exit_code": 1}
@@ -466,7 +469,8 @@ def test_a_lead_that_asked_or_escalated_during_its_run_stays_on_needs_you(db, mo
     goal = _goal(db)
     run = _lead_run(db, goal, n=3)
     monkeypatch.setattr(runs, "run_tokens", lambda d, rid: 0)
-    F.escalate(db, ADA, goal, from_agent="lead", question="Send it to all 4,000 subscribers?")
+    F.escalate(db, ADA, goal, from_agent="lead", question="Send it to all 4,000 subscribers?",
+                kind="destructive")
     db.commit()
     posted = []
     st = db.query(ScheduledTask).filter(ScheduledTask.id == run).first()

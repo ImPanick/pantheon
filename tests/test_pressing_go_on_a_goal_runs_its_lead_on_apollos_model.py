@@ -77,7 +77,11 @@ async def test_a_new_goal_runs_its_lead_on_apollos_model(world, leads_dir):
     [r] = runs_of(world.factory, run)
     assert r["status"] == "success", r["error"]
     db = world.factory()
-    assert T.get(db, OWNER, tid).state != "working", "the goal never moved on after its lead reported"
+    t = T.get(db, OWNER, tid)
+    # It wrote no plan and used no tool, so it is sent back to the goal once
+    # (`runs.keep_going`) rather than read Done or left as it was.
+    assert t.state != "working" or (t.next_step or "").startswith("Carrying on:"), \
+        "the goal never moved on after its lead reported"
     db.close()
 
 
