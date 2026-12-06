@@ -736,12 +736,11 @@ class Session:
     async def _checkpoint(self, when: str) -> bool:
         from src import code_checkpoints as C
         from src.agent_tools.workstation_tools import _home_path
-        from src.workstation_client import WorkstationError
         try:
             home = await _home_path(self.client, self.account)
             await C.checkpoint(self.client, self.account, home, self.root, when=when,
                                session=f"acp-{self.id}", tool="write_file", agent=f"acp:{self.agent.id}")
-        except (C.CheckpointError, WorkstationError) as e:
+        except Exception as e:  # noqa: BLE001 — the write goes ahead; only its undo point is missing
             logger.info("outside agent's checkpoint %s skipped: %s", when, getattr(e, "message", type(e).__name__))
             return False
         return True
