@@ -348,6 +348,17 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       pending,
       meterHost: document.getElementById('context-meter'),
     });
+    // 2026-12-06. The allowance under "Attaching to this message" is read
+    // again for this chat as the panel opens. It was read once at start-up,
+    // before any chat was current, so it said "Pantheon's shipped default:
+    // 24,000 characters" on a chat whose model's window gives it far more,
+    // and kept saying it after the model changed. It redraws in place.
+    try {
+      if (fileHandlerModule.refreshContextMeter) {
+        fileHandlerModule.refreshContextMeter(
+          fileHandlerModule.getContextMeasuredIds ? fileHandlerModule.getContextMeasuredIds() : []);
+      }
+    } catch (_) { /* the meter keeps what it last read */ }
     popup.classList.add('chat-context-popup');
     if (colorClass) popup.classList.add(colorClass);
 
