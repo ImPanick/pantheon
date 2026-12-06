@@ -185,11 +185,13 @@ export function createCodeLanes(opts, make = createCodeChat) {
     strip.appendChild(add);
   }
 
+  let _gen = 0;
   async function setProject(p) {
     const next = p || '';
     if (next === project) return;
     _save();
     project = next;
+    const gen = ++_gen;   // `B2441`: a quicker switch after this one wins
     // The lanes past the first belonged to the last project.
     for (const lane of lanes.slice(1)) lane.chat.destroy();
     lanes = lanes.slice(0, 1);
@@ -202,10 +204,12 @@ export function createCodeLanes(opts, make = createCodeChat) {
       if (open) first.chat.show();
     }
     await first.chat.setProject(project);
+    if (gen !== _gen) return;
     const saved = readLanes(project ? _lsRead() : null);
     for (const sid of saved.chats) {
       const lane = _add({ quiet: true });
       await lane.chat.setProject(project);
+      if (gen !== _gen) { lanes = lanes.filter((l) => l !== lane); lane.chat.destroy(); return; }
       await lane.chat.openChat(sid);
     }
     _paint();
@@ -227,6 +231,16 @@ export function createCodeLanes(opts, make = createCodeChat) {
     setProject,
     askAboutSelection: (...a) => now().askAboutSelection(...a),
     handOver: (...a) => now().handOver(...a),
+    /** `B2440`: every lane's "files changed" line follows what still waits. */
+    /** `B2441`: a deny's reason to the lane whose chat wrote the lines, brought
+     *  to the front; the front lane when none here did. */
+    handOverTo: (session, text) => {
+      const lane = session ? lanes.find((l) => l.chat.session() === session) : null;
+      if (!lane) return now().handOver(text);
+      if (lane !== front) _focus(lane);
+      return lane.chat.handOver(text);
+    },
+    pendingChanged: (paths) => { for (const l of lanes) if (l.chat.pendingChanged) l.chat.pendingChanged(paths); },
     model: () => now().model(),
     models: () => now().models(),
     undo: () => now().undo(),

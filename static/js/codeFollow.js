@@ -112,7 +112,8 @@ export function createFollow(deps) {
     if (!writing.length) return false;
     const here = deps.current ? deps.current() : '';
     if (writing.includes(here)) return false;
-    return agentWrote(writing[writing.length - 1]);
+    // Newest first, as the server lists them (`code_presence.strip`).
+    return agentWrote(writing[0]);
   }
 
   return {

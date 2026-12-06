@@ -1055,7 +1055,27 @@ export function replaceAllIn(text, query, replacement, opts = {}) {
   return { text: out, count };
 }
 
+/**
+ * `B2442`: the line ending a file uses, so a Windows file saves as Windows
+ * text. The editor keeps `\n` inside; the file keeps what it had, by the
+ * ending most of its lines use.
+ */
+export function lineEnding(text) {
+  const s = String(text || '');
+  const crlf = (s.match(/\r\n/g) || []).length;
+  const lf = (s.match(/\n/g) || []).length;
+  return crlf > 0 && crlf * 2 >= lf ? '\r\n' : '\n';
+}
+
+/** A document's text with `eol` between its lines, ready to write. */
+export function textWithEnding(doc, eol) {
+  if (!doc) return '';
+  if (typeof doc === 'string') return eol === '\r\n' ? doc.replace(/\r?\n/g, '\r\n') : doc;
+  return eol === '\r\n' ? doc.sliceString(0, doc.length, '\r\n') : doc.toString();
+}
+
 export default {
+  lineEnding, textWithEnding,
   CM_URL, loadCM, languageFor, languageNames, pantheonTheme, rangesToOffsets, markField, marksIn,
   debugField, breakpointsIn, debugExtensions,
   enclosingHeaders, DEFAULTS, settled, buildExtensions, settingsEffects, markRanges, clearMarks, cursorLabel,
