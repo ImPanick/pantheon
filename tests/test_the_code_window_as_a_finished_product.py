@@ -276,7 +276,8 @@ def test_the_welcome_page_has_recent_projects_and_the_ways_in():
     # P18 (`B2432`): the list is drawn by one helper, for recent projects and the workstation's own.
     assert "_setProject(p)" in _block(win, "function _projectList(heading, paths) {")
     # The current project isn't offered as a recent one, and the page follows a settings change.
-    assert "filter((p) => p !== _project)" in host
+    # P19 (`B2433`): nor is a folder that holds projects.
+    assert "filter((p) => p !== _project && !_isHolder(p))" in host
     apply = _block(win, "function _applySettings(value) {")
     assert "_emptyHost(g)" in apply
     css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")

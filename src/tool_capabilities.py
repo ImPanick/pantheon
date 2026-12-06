@@ -271,6 +271,15 @@ _register(
     result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED,
 )
 _register(
+    # `code-ide` P20 (`B2434`). The Code page from a chat: it reads the
+    # workspace, and `run_tests` runs the project's tests, which is running its
+    # code; each call is classified by its action below.
+    {"code"},
+    ToolEffect.READ_WORKSPACE,
+    ToolEffect.EXECUTE_CODE,
+    result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED,
+)
+_register(
     {"apply_patch", "edit_file", "write_file"},
     ToolEffect.WRITE_WORKSPACE,
     # Successful writes include unified diffs that can echo arbitrary existing
@@ -1223,6 +1232,15 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
         "ask": _capabilities(ToolEffect.USER_INTERACTION),
         "escalate": _capabilities(ToolEffect.USER_INTERACTION),
         "propose_agent": _capabilities(ToolEffect.WRITE_PRIVATE),
+    }),
+    # `code-ide` P20 (`B2434`): only `run_tests` runs anything.
+    "code": MappingProxyType({
+        **{a: _capabilities(ToolEffect.READ_WORKSPACE,
+                            result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED)
+           for a in ("projects", "open", "tree", "search", "pending", "problems", "tests",
+                     "test_results")},
+        "run_tests": _capabilities(ToolEffect.EXECUTE_CODE,
+                                   result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
     }),
     "git": MappingProxyType({
         "status": _capabilities(ToolEffect.READ_WORKSPACE,

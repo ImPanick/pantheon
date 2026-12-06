@@ -797,6 +797,7 @@ def _ls_text(root: str, rows: List[Tuple[bool, str, int]]) -> str:
 
 class LsTool:
     async def execute(self, content: str, ctx: dict) -> dict:
+        from src.system_paths import in_install
         from src.tool_execution import (
             _is_install_record,
             _resolve_tool_path,
@@ -822,6 +823,9 @@ class LsTool:
                         # listed: `read_file` refuses them (`B1418`), and a
                         # listing of the data directory named them all.
                         if _is_install_record(os.path.realpath(entry.path)):
+                            continue
+                        # `B2433`: nor is Pantheon's own program or stores.
+                        if in_install(os.path.realpath(entry.path)):
                             continue
                         try:
                             is_dir = entry.is_dir(follow_symlinks=False)

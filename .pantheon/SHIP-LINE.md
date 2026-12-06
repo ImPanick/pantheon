@@ -446,7 +446,7 @@ Re-measured 2026-12-05, after the seventeenth Code IDE wave (`code-ide` P17, `B2
 
 **Direction as of 2026-12-05, after the seventeenth Code IDE wave: the open count is holding.**
 
-Re-measured 2026-12-05, after `B2197` closed (Chinese that quotes Japanese stays Chinese, charset-normalizer 3.5.3): **10 filed, 10 closed**, open **263 → 263**, flat. The wave filed nothing and closed one row filed on 2026-11-24. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2335`–`B2432`).
+Re-measured 2026-12-05, after `B2197` closed (Chinese that quotes Japanese stays Chinese, charset-normalizer 3.5.3): **10 filed, 10 closed**, open **263 → 263**, flat. The wave filed nothing and closed one row filed on 2026-11-24. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2337`–`B2434`).
 
 **Direction as of 2026-12-05, after `B2197`: the open count is flat.**
 

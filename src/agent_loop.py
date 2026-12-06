@@ -2013,6 +2013,15 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "(expression, frame), output, status (wait), stop. Each answer says where the "
         "program is now, with the source line and the frame's variables."
     ),
+    # `code-ide` P20 (`B2434`). The fenced form of the `code` schema.
+    "code": (
+        "```code\n"
+        '{"action": "open", "project": "keystone-inc"}\n'
+        "```\n"
+        "The person's Code page: projects, open (project; their Code page follows), tree "
+        "(path), search (query), pending (changes waiting for their review), problems, tests, "
+        "run_tests (ids or files), test_results. Read and change files with the file tools."
+    ),
     # `code-ide` P6 (`B2325`). The fenced form of the `lsp` schema.
     "lsp": (
         "```lsp\n"

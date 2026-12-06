@@ -868,6 +868,46 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            # `code-ide` P20 (`B2434`). The Code page from a chat
+            # (`src/agent_tools/code_tools.py`, `src/code_drive.py`).
+            "name": "code",
+            "description": (
+                "The person's Code page in Pantheon, for coding work in one of their projects. "
+                "projects lists them; open (project: a name or path) opens one, and the "
+                "person's Code page follows you there; tree lists a folder (path, recursive); "
+                "search finds text (query, path, regex, case); pending lists the changes "
+                "waiting for the person's review; problems gives the language servers' errors "
+                "and warnings now; tests lists the project's tests with their ids; run_tests "
+                "runs them (ids or files, or all) and test_results reads the last run. Read and "
+                "change files with the file tools; every change waits for the person's review."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": ["projects", "open", "tree", "search", "pending",
+                                        "problems", "tests", "run_tests", "test_results"],
+                               "description": "What to do."},
+                    "project": {"type": "string",
+                                "description": "The project's name or path; leave out to use "
+                                               "the chat's project."},
+                    "path": {"type": "string", "description": "A path from the project's folder."},
+                    "query": {"type": "string", "description": "search: the text to find."},
+                    "regex": {"type": "boolean", "description": "search: query is a pattern."},
+                    "case": {"type": "boolean", "description": "search: match case exactly."},
+                    "recursive": {"type": "boolean", "description": "tree: every level."},
+                    "ids": {"type": "array", "items": {"type": "string"},
+                            "description": "run_tests: test ids from tests."},
+                    "files": {"type": "array", "items": {"type": "string"},
+                              "description": "run_tests: test files."},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             # `code-ide` P6 (`B2325`). The project's language servers, the same
             # ones the Code window's editor shows (`src/agent_tools/lsp_tools.py`).
             "name": "lsp",
