@@ -52875,6 +52875,30 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat-effort[hidden] { display: none; }
 .cde-chat-autoreview { flex: 0 0 auto; height: var(--cde-ctl-h); white-space: nowrap; }
 .cde-chat-agent { flex: 0 1 auto; width: auto; min-width: 0; max-width: 40%; }
+/* `B2435`: Until done, and how full the chat's context is (against the model's window). */
+.cde-chat-untildone { flex: 0 0 auto; height: var(--cde-ctl-h); white-space: nowrap; }
+.cde-chat-ctx { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; height: var(--cde-ctl-h); padding: 0 8px; border: 1px solid var(--ctl-edge); border-radius: 999px; background: transparent; color: var(--ctl-text-2); font: inherit; font-size: 11.5px; cursor: pointer; }
+.cde-chat-ctx[hidden] { display: none; }
+.cde-chat-ctx:hover, .cde-chat-ctx:focus-visible { border-color: var(--ctl-accent); color: var(--ctl-text); }
+.cde-chat-ctx-bar { position: relative; width: 44px; height: 4px; border-radius: 999px; background: var(--ctl-tint-2); overflow: hidden; }
+.cde-chat-ctx-fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: inherit; background: var(--ctl-ok); transition: width .3s ease; }
+.cde-chat-ctx[data-level="mid"] .cde-chat-ctx-fill { background: var(--ctl-accent); }
+.cde-chat-ctx[data-level="high"] .cde-chat-ctx-fill { background: var(--color-error); }
+.cde-chat-ctx.is-busy .cde-chat-ctx-fill { animation: cde-ctx-pulse 1.2s ease-in-out infinite; }
+@keyframes cde-ctx-pulse { 50% { background: var(--ctl-text-3); } }
+@media (prefers-reduced-motion: reduce) { .cde-chat-ctx-fill { transition: none; } .cde-chat-ctx.is-busy .cde-chat-ctx-fill { animation: none; } }
+.cde-chat-ctx-t { font-variant-numeric: tabular-nums; }
+.cde-chat-wait { color: var(--ctl-text); font-style: italic; }
+.cde-chat-cont, .cde-chat-compacted { color: var(--ctl-text-3); font-size: 11.5px; text-align: center; }
+.cde-chat-chain-end { color: var(--ctl-text); font-weight: 600; }
+.cde-tool-note { font-family: inherit; font-style: italic; }
+/* `B2435`: the agent's next step under the box: Tab puts it in, Enter sends it. */
+.cde-chat-next { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 4px 8px; border: 1px dashed var(--ctl-edge); border-radius: 8px; background: transparent; color: var(--ctl-text-2); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.cde-chat-next[hidden] { display: none; }
+.cde-chat-next:hover, .cde-chat-next:focus-visible { border-color: var(--ctl-accent); color: var(--ctl-text); }
+.cde-chat-next-k { flex: 0 0 auto; font-size: 11px; font-weight: 600; color: var(--ctl-accent); text-transform: uppercase; letter-spacing: .04em; }
+.cde-chat-next-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cde-chat-next-key { flex: 0 0 auto; font-family: var(--font-mono, monospace); font-size: 10.5px; padding: 1px 5px; border: 1px solid var(--ctl-edge); border-radius: 4px; color: var(--ctl-text-3); }
 .cde-chat-agent[hidden] { display: none; }
 .cde-seg { display: inline-flex; align-items: stretch; height: var(--cde-ctl-h); box-sizing: border-box; border: 1px solid var(--ctl-edge); border-radius: 999px; overflow: hidden; flex: 0 0 auto; }
 .cde-seg-b { display: inline-flex; align-items: center; height: auto; font: inherit; font-size: 12px; padding: 0 12px; border: 0; background: transparent; color: var(--ctl-text-2); cursor: pointer; }

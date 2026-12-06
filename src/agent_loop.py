@@ -3398,7 +3398,10 @@ def _workspace_coding_rules(workspace: Optional[str]) -> str:
         "- If output is huge, use `rg`, `grep`, `head`, `tail`, focused `sed -n`, or scripts that summarize only relevant parts. Do not flood the context with full logs or full files.\n"
         "- If a command fails, use the failure output to choose the next diagnostic or patch. Do not silently stop or claim success.\n"
         "- After code changes, run the smallest relevant verification command you can infer from the repo (for example a focused test, `py_compile`, `node --check`, lint, or build). If verification cannot run, say exactly why.\n"
-        "- Keep going until the requested change is actually made and checked, or state the concrete blocker."
+        "- Keep going until the requested change is actually made and checked, or state the concrete blocker.\n"
+        # `B2435`: the Code page offers this line as the person's next message
+        # (Tab, then Enter), and "continue until complete" stops on `none`.
+        "- End your final reply with one line `Next step: <the one move you recommend next, written as the message the person would send you>`, or `Next step: none` when nothing more is worth doing. If the person asked you to continue until complete, write `Next step: none` once everything they asked for is done and checked."
     )
 
 
