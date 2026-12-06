@@ -59,8 +59,10 @@ import json
 import logging
 import os
 import ssl
+import threading
+import weakref
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, Union
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from workstation import protocol as P
@@ -88,6 +90,68 @@ def _timeouts(total: float):
     """`P23-07`: `total` for the answer, at most `_CONNECT_S` for the connection."""
     import httpx
     return httpx.Timeout(total, connect=min(_CONNECT_S, total))
+
+
+# ── `code-ide` P25 (`B2439`): one kept connection pool per workstation ─────────
+#
+# Every call built its own `httpx.AsyncClient` and closed it after. Building one
+# loads the CA store into a TLS context (and again for each proxy the
+# environment names), whether or not the request is TLS: measured at ~29 ms a
+# client on the test machine, spent on the event loop, before a fresh TCP (and,
+# to a workstation on https, TLS) connection to the daemon. Opening one folder
+# in the Code page's file tree is two calls, a project switch a dozen, and a
+# tree refresh two per open folder, so each click paid that tax several times
+# over and every other request waited behind it. `B1608` fixed the same thing
+# for the sync model lookups; this is its async twin for the workstation.
+#
+# A client is bound to the event loop it was first used on, so the pool is
+# keyed by the running loop as well as by the workstation's address, its TLS
+# verification and its proxy mounts. An entry whose loop has closed is dropped
+# (its connections went with the loop). The timeout is given per request.
+
+_SHARED: Dict[Tuple[Any, ...], Tuple[Any, Any]] = {}
+_SHARED_LOCK = threading.Lock()
+#: How long an idle connection to the daemon is kept for the next call.
+KEEPALIVE_S = 30.0
+
+
+def _shared_http(base: str, verify_key: Any, verify: Any, mounts: Dict[str, None]):
+    """The kept `httpx.AsyncClient` for this workstation on the running loop."""
+    import httpx
+    loop = asyncio.get_running_loop()
+    key = (id(loop), base, verify_key, tuple(sorted(mounts or {})))
+    with _SHARED_LOCK:
+        hit = _SHARED.get(key)
+        if hit is not None and hit[0]() is loop and not hit[1].is_closed:
+            return hit[1]
+        for k, (ref, _client) in list(_SHARED.items()):
+            gone = ref()
+            if gone is None or gone.is_closed():
+                _SHARED.pop(k, None)
+        client = httpx.AsyncClient(timeout=_timeouts(_TIMEOUT), verify=verify, follow_redirects=False,
+                                   mounts=mounts or None,  # `B982`
+                                   # No cap on connections at once: a streamed command
+                                   # holds one for as long as it runs, and a cap would
+                                   # leave a folder waiting behind a long build.
+                                   limits=httpx.Limits(max_connections=None, max_keepalive_connections=16,
+                                                       keepalive_expiry=KEEPALIVE_S))
+        _SHARED[key] = (weakref.ref(loop), client)
+        return client
+
+
+async def close_shared() -> None:
+    """Close the kept clients made on the running loop (a test's teardown, or
+    the app's shutdown)."""
+    loop = asyncio.get_running_loop()
+    with _SHARED_LOCK:
+        mine = [(k, c) for k, (ref, c) in _SHARED.items() if ref() is loop]
+        for k, _c in mine:
+            _SHARED.pop(k, None)
+    for _k, client in mine:
+        try:
+            await client.aclose()
+        except Exception:  # noqa: BLE001 — closing a client that is gone
+            pass
 
 
 class WorkstationError(Exception):
@@ -520,6 +584,7 @@ class WorkstationClient:
         # is asked, "" from a daemon older than the field.
         self.daemon_run: Optional[str] = None
         self._verify: Any = None
+        self._verify_key: Any = True   # `B2439`: what the kept pool is keyed by
         self._pin_source = SOURCE_NONE  # `B980`: where the pin in force came from
         # `B982`: httpx `mounts` that keep this workstation off an environment
         # proxy when `NO_PROXY` names its address by range (`paced_http.
@@ -547,6 +612,7 @@ class WorkstationClient:
                     f"{where} is not a SHA-256 fingerprint. It is the line "
                     "workstation/install.py printed, such as AB:CD:…:EF (64 hex digits).")
             self._mounts = await self._direct(host, parts.port or 443)  # `B982`
+            self._verify_key = ("pin", pin) if pin else True   # `B2439`
             self._verify = _pinned_context(pin) if pin else True
             return self._verify
         verdict = _not_global(host)
@@ -588,10 +654,9 @@ class WorkstationClient:
                 addresses = ()
         return paced_http.direct_mounts(self.base, addresses=addresses or ())
 
-    def _http(self, timeout: float, verify: Any):
-        import httpx
-        return httpx.AsyncClient(timeout=_timeouts(timeout), verify=verify, follow_redirects=False,
-                                 mounts=self._mounts or None)  # `B982`
+    def _http(self, verify: Any):
+        """`B2439`: the kept client for this workstation, not a new one a call."""
+        return _shared_http(self.base, self._verify_key, verify, self._mounts)  # `B982`
 
     def _unreachable(self, e: BaseException) -> WorkstationError:
         """The sentence for a request that never got an answer — and for a
@@ -677,12 +742,12 @@ class WorkstationClient:
         wait = (timeout or self.timeout) + self._grace(name, account)
         try:
             from src import paced_http
-            kwargs: Dict[str, Any] = {"headers": headers, "timeout": wait,
-                                      "authenticated": True}
+            kwargs: Dict[str, Any] = {"headers": headers, "authenticated": True,
+                                      "request_timeout": _timeouts(wait)}
             if method == "POST":
                 kwargs["json"] = body or {}
-            async with self._http(wait, verify) as http:
-                response = await paced_http.request(method, url, client=http, **kwargs)
+            http = self._http(verify)   # `B2439`
+            response = await paced_http.request(method, url, client=http, **kwargs)
         except WorkstationError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -797,8 +862,6 @@ class WorkstationClient:
                            wait: float) -> Dict:
         import inspect
 
-        import httpx
-
         from src.paced_http import _host, _observe
         from src.rate_limiter import outbound
 
@@ -809,26 +872,26 @@ class WorkstationClient:
         await outbound.acquire_async(host, authenticated=True)
         result: Optional[Dict] = None
         try:
-            async with httpx.AsyncClient(timeout=_timeouts(wait), verify=verify, follow_redirects=False,
-                                         mounts=self._mounts or None) as client:  # `B982`
-                async with client.stream(method, url, json=body, headers=self._headers()) as r:
-                    _observe(host, r)
-                    if r.status_code != 200:
-                        await r.aread()
-                        raise self._error_from(r)
-                    async for line in r.aiter_lines():
-                        if not line.strip():
-                            continue
-                        try:
-                            event = json.loads(line)
-                        except ValueError:
-                            continue
-                        if event.get("type") == "exit":
-                            result = {k: v for k, v in event.items() if k != "type"}
-                            continue
-                        out = on_output(str(event.get("type")), str(event.get("data") or ""))
-                        if inspect.isawaitable(out):
-                            await out
+            client = self._http(verify)   # `B2439`: the kept pool, as `_call`
+            async with client.stream(method, url, json=body, headers=self._headers(),
+                                     timeout=_timeouts(wait)) as r:
+                _observe(host, r)
+                if r.status_code != 200:
+                    await r.aread()
+                    raise self._error_from(r)
+                async for line in r.aiter_lines():
+                    if not line.strip():
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if event.get("type") == "exit":
+                        result = {k: v for k, v in event.items() if k != "type"}
+                        continue
+                    out = on_output(str(event.get("type")), str(event.get("data") or ""))
+                    if inspect.isawaitable(out):
+                        await out
         except WorkstationError:
             raise
         except Exception as e:  # noqa: BLE001

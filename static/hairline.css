@@ -234,6 +234,7 @@ html.cockpit[data-ck-finish="hairline"] .wsv-bar .wsv-who { border-radius: 6px; 
 html.cockpit[data-ck-finish="hairline"] .wsv-bar .wsv-who select { border-radius: 6px !important; }
 html.cockpit[data-ck-finish="hairline"] .apo-btn { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .apo-needs .apo-need { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .apo-ask-kind { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .apo-card { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .apo-chat-log { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .apo-msg-t { border-radius: 6px; }

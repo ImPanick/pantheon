@@ -259,12 +259,14 @@ def _observe(host: str, response) -> None:
 
 async def request(method: str, url: str, *, authenticated: bool = False,
                   timeout: float = _DEFAULT_TIMEOUT, client=None, verify: Any = True,
-                  **kwargs) -> Any:
+                  request_timeout: Any = None, **kwargs) -> Any:
     """Paced async request. Raises `OutboundRateLimited` when the host is blocked.
 
     `verify` is the client's TLS setting, as `httpx.get(..., verify=)` took it
     (`B1022`: the model probes pass the LLM path's extra CA bundle, from
-    `tls_overrides`); a caller that brings its own `client` brought its own."""
+    `tls_overrides`); a caller that brings its own `client` brought its own.
+    `request_timeout` (`B2439`) is this one request's timeout, for a caller
+    whose kept `client` serves calls that wait for different lengths of time."""
     import httpx
     from src.rate_limiter import outbound
 
@@ -275,6 +277,8 @@ async def request(method: str, url: str, *, authenticated: bool = False,
         client = httpx.AsyncClient(timeout=timeout, follow_redirects=True, verify=verify,
                                    mounts=direct_mounts(url) or None)  # `B982`
     try:
+        if request_timeout is not None:
+            kwargs["timeout"] = request_timeout
         response = await client.request(method, url, **kwargs)
     except Exception:
         # A transport failure is not a rate limit, but hammering a host that is
