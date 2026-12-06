@@ -29,7 +29,7 @@ import { makeWindowDraggable } from './windowDrag.js';
 import uiModule from './ui.js';
 import * as E from './codeEditor.js';
 import { createTerminalPanel } from './codeTerminal.js';
-import { createCodeChat } from './codeChat.js';
+import { createCodeLanes } from './codeLanes.js';   // `B2438`: several agent chats, each a `codeChat.js`
 import { createReviewPane } from './codeReview.js';
 import { createTryIt } from './codeTry.js';
 import { createScmPane } from './codeScm.js';
@@ -144,7 +144,7 @@ let _autosave = 0;
 let _searchState = { query: '', replace: '', regex: false, sensitive: false, globs: '', results: null };
 let _marks = 0;
 let _term = null;        // the terminal panel (`codeTerminal.js`, P3)
-let _chat = null;        // the agent (`codeChat.js`, P4)
+let _chat = null;        // the agent (`codeChat.js`, P4), in lanes side by side (`codeLanes.js`, P24)
 let _review = null;      // the review pane (`codeReview.js`, P4)
 let _try = null;         // Run → Try the app (`codeTry.js`, P10)
 let _scm = null;         // the Source Control view (`codeScm.js`, P5)
@@ -2732,6 +2732,7 @@ function _commands() {
     ['New terminal', 'Ctrl+Shift+`', () => _term && _term.newTerminal()],
     ['Toggle agent', 'Ctrl+Alt+I', () => _chat && _chat.toggle()],
     ['Ask the agent about the selection', 'Ctrl+Alt+L', () => _chat && _chat.askAboutSelection()],
+    ['New agent chat beside this one', '', () => _chat && _chat.newLane()],
     ['Edit the selection with the model…', 'Ctrl+K, Ctrl+Alt+K', () => _inlineHere()],
     ['Work alongside the agent', '', () => _setMode('alongside')],
     ['Watch the agent work (follow it)', '', () => _setMode('watch')],
@@ -3715,7 +3716,7 @@ export async function openCode(opts = {}) {
     showPage: (shot) => { if (!_review) return; if (!_review.isShown()) _review.show(); _review.showPage(shot); },
   });
   _debug.node.insertBefore(_try.node, _debug.node.querySelector('.cde-debug-sec'));
-  _chat = createCodeChat({
+  _chat = createCodeLanes({
     api: _api,
     project: () => _project,
     ibtn: _ibtn, btn: _btn, status: _status,
