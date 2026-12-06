@@ -123,7 +123,7 @@ def test_the_rows_add_up_to_the_header_and_the_panel_to_100(sandbox, window):
     assert named == header, (out["pct"], [r["share"] for r in rows])
     assert round(named + _pct(free["share"]), 1) == 100.0, (out["pct"], free["share"])
     for r in out["rows"]:
-        assert re.fullmatch(r"<0\.1%|\d+(\.\d)?%", r["share"]), r["share"]
+        assert re.fullmatch(r"<0\.1%|\d+\.\d%", r["share"]), r["share"]
 
 
 @node
@@ -144,7 +144,7 @@ def test_used_tokens_no_row_names_are_not_handed_to_a_row(sandbox):
         const s = cu.panelShares([{key: 'conversation', tokens: 1000, measured: true}], 2000, 10000, 20);
         console.log(JSON.stringify(s));
     """)
-    assert out == {"header": "20%", "rows": {"conversation": "10%"}, "free": "80%"}, out
+    assert out == {"header": "20.0%", "rows": {"conversation": "10.0%"}, "free": "80.0%"}, out
 
 
 def test_the_panel_reads_the_allowance_again_when_it_opens():

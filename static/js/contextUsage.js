@@ -127,7 +127,7 @@ function _share(tokens, total) {
  * are drawn nowhere, as before. Answers `{ header, rows: {key: text}, free }`.
  */
 export function panelShares(categories, used, total, pct) {
-  const tenth = (u) => `${(u / 10).toFixed(1).replace(/\.0$/, '')}%`;
+  const tenth = (u) => `${(u / 10).toFixed(1)}%`;
   const out = { header: tenth(Math.round(Math.max(0, Math.min(100, Number(pct) || 0)) * 10)), rows: {}, free: '' };
   if (!(total > 0)) return out;
   const usedUnits = Math.round(Math.max(0, Math.min(100, Number(pct) || 0)) * 10);
