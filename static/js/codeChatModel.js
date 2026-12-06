@@ -263,9 +263,35 @@ export function turnsOf(history) {
     const text = typeof m.content === 'string' ? m.content
       : Array.isArray(m.content) ? m.content.map((p) => (p && p.text) || '').join('') : '';
     if (m.role === 'user') n += 1;
-    out.push({ role: m.role, text, n: m.role === 'user' ? n : 0 });
+    const turn = { role: m.role, text, n: m.role === 'user' ? n : 0 };
+    // `B2437`: the row's id, which a fork through it names.
+    const id = m.metadata && m.metadata._db_id;
+    if (id) turn.id = String(id);
+    // `B2435`: a run that went on by itself and a compaction are drawn as a
+    // quiet line, not as a message the person wrote or a reply. Still counted,
+    // so the numbers stay the checkpoints' numbers.
+    if (m.role === 'user' && isContinuation(text)) turn.note = 'continued';
+    if (m.role === 'assistant' && m.metadata && m.metadata.compacted) turn.note = 'compacted';
+    out.push(turn);
   }
   return out;
+}
+
+/** `B2437`. The row a highlight-fork from turn `at` goes through, as the main
+ *  chat's (`replyQuotes.forkTarget`): the last reply before the person's next
+ *  message, starting at that turn, so a highlight in a reply forks through it
+ *  and one in the person's own message through the reply that answered it.
+ *  Its id, or '' when there is no saved reply there yet. */
+export function forkThrough(turns, at) {
+  const list = Array.isArray(turns) ? turns : [];
+  const i0 = Number(at);
+  if (!Number.isInteger(i0) || i0 < 0 || i0 >= list.length) return '';
+  let id = list[i0].role === 'assistant' ? (list[i0].id || '') : '';
+  for (let i = i0 + 1; i < list.length; i += 1) {
+    if (list[i].role === 'user') break;
+    if (list[i].role === 'assistant' && list[i].id) id = list[i].id;
+  }
+  return id;
 }
 
 /** The body for `POST /api/session/{sid}/truncate` that cuts the chat back
@@ -316,8 +342,129 @@ export function checkpointLabel(row, words) {
   return `${row.when === 'after' ? 'After' : 'Before'} ${row.tool || 'a tool'}${who} (${when})`;
 }
 
+/* ── `B2435` · the next step, and running until the work is done ── */
+
+/** What the agent recommends doing next, from the last `Next step:` line of a
+ *  reply (the line `_workspace_coding_rules` asks every workspace turn to end
+ *  with): `{ text, done }`, where `done` is the agent saying the task is
+ *  complete (`Next step: none`). Null when the reply names none. */
+export function nextStepOf(reply) {
+  const lines = String(reply || '').split('\n');
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const m = /^\s*(?:[-*>]\s*)?(?:\*\*|__)?\s*next\s+step\s*(?:\*\*|__)?\s*[:\-–—]\s*(?:\*\*|__)?\s*(.*)$/i.exec(lines[i]);
+    if (!m) continue;
+    let text = m[1].replace(/(\*\*|__)\s*$/, '').trim();
+    text = text.replace(/^[`"“'‘]+|[`"”'’]+$/g, '').trim();
+    if (!text) return null;
+    if (/^(none|nothing|n\/a|no further steps?|done|complete|completed)\b[.!]?$/i.test(text)) return { text: '', done: true };
+    return { text: text.slice(0, 600), done: false };
+  }
+  return null;
+}
+
+/** Whether a message asks the agent to keep going until the work is done:
+ *  "continue until complete", "keep going until it's done", "run until
+ *  finished", "until done". */
+export function untilDone(text) {
+  return /\b(?:continue|keep\s+(?:going|working|at\s+it)|carry\s+on|push\s+on|go|run|work)\b[^.!?\n]{0,40}?\buntil\s+(?:it(?:'|’)?s\s+|it\s+is\s+|everything\s+is\s+|the\s+(?:task|work|job)\s+is\s+|you(?:'|’)?re\s+|you\s+are\s+)?(?:fully\s+|completely\s+)?(?:complete|completed|done|finished)\b/i.test(String(text || ''));
+}
+
+/** The message that sends a run on after it stopped short of done. It starts
+ *  with `UNTIL_DONE_MARK`, which is how the chat knows it again. */
+export const UNTIL_DONE_MARK = 'Continue until the task is complete.';
+export const UNTIL_DONE_PROMPT = `${UNTIL_DONE_MARK} Pick up exactly where you left off and do not `
+  + 'repeat work that is already done. Do not stop to offer a next step you could take yourself: take it. '
+  + 'Ask the person only when you truly cannot go on without them. When everything asked for is done '
+  + 'and checked, say so and end with "Next step: none".';
+
+/** Whether a message is one `UNTIL_DONE_PROMPT` sent. */
+export function isContinuation(text) {
+  return String(text || '').trim().startsWith(UNTIL_DONE_MARK);
+}
+
+/** How many runs in a row "until done" sends before it stops and says so. */
+export const UNTIL_DONE_MAX_RUNS = 60;
+/** Runs in a row with nothing done (no tool ran, or the server stopped a
+ *  loop) before "until done" decides the agent cannot go on. */
+export const UNTIL_DONE_IDLE = 2;
+
+/** The server's stops that mean the agent was going round in circles. */
+const STUCK_STOPS = new Set(['loop_breaker_triggered', 'intent_nudge_exhausted', 'fabricated_retrieval']);
+/** The server's stops that mean the run was cut short with work left. */
+const CUT_STOPS = new Set(['rounds_exhausted', 'budget_exceeded']);
+
+/** After one run of "until done", whether to send another.
+ *  `end`: what `_stream` saw — `{ ok, done, stop, tools, error }` (`done`
+ *  is the stream's `[DONE]`; without it the connection was lost);
+ *  `step`: `nextStepOf` the reply; `stopped`: the person pressed Stop;
+ *  `asked`: a question or approval waits for them; `idle`: runs in a row
+ *  with nothing done before this one; `runs`: runs sent so far.
+ *  Gives `{ go, resume, idle, why, complete }`: `resume` is to reattach to a
+ *  run the server is still doing rather than start another. */
+export function shouldContinue({ end = {}, step = null, stopped = false, asked = false, idle = 0, runs = 0, max = UNTIL_DONE_MAX_RUNS } = {}) {
+  if (stopped) return { go: false, why: 'you stopped it' };
+  if (asked) return { go: false, why: 'the agent is waiting on your answer' };
+  if (!end.ok) return { go: false, why: end.error ? `the run failed: ${end.error}` : 'the run failed' };
+  if (!end.done) return { go: true, resume: true, idle, why: 'the connection dropped; picking the run back up' };
+  if (runs >= max) return { go: false, why: `it ran ${max} times in a row without saying it was done` };
+  const cut = CUT_STOPS.has(end.stop);
+  if (step && step.done && !cut) return { go: false, complete: true, why: 'the agent says the task is complete' };
+  if (end.error && !cut) return { go: false, why: `the run failed: ${end.error}` };
+  const progressed = Number(end.tools || 0) > 0 && !STUCK_STOPS.has(end.stop);
+  const nextIdle = progressed ? 0 : idle + 1;
+  if (nextIdle >= UNTIL_DONE_IDLE) return { go: false, idle: nextIdle, why: `${UNTIL_DONE_IDLE} runs in a row got nothing done` };
+  return { go: true, idle: nextIdle, why: cut ? 'it hit the step limit with work left' : 'the work is not done yet' };
+}
+
+/* ── `B2435` · how full the chat's context is ── */
+
+/** Context use at or over this share of the model's window is compacted
+ *  before the next message goes (the server's own `should_compact`). */
+export const AUTO_COMPACT_AT = 70;
+
+/** `GET /api/session/{sid}/context?mode=agent` as the meter draws it:
+ *  `{ pct, used, window, known }`, measured against the window the next
+ *  request is held to — the model's own window, or the agent's input budget
+ *  when that is smaller. The system prompt and tools count (`breakdown`). */
+export function contextOf(got) {
+  if (!got || typeof got !== 'object') return null;
+  const b = got.breakdown && typeof got.breakdown === 'object' ? got.breakdown : {};
+  const window = Number(got.window_tokens || got.context_length || 0);
+  const used = Math.max(Number(got.used_tokens || 0), Number(b.used_tokens || 0));
+  let pct = Number(b.context_percent ?? got.context_percent ?? 0);
+  if (!Number.isFinite(pct)) pct = 0;
+  return { pct: Math.max(0, Math.min(100, pct)), used, window, known: got.window_known !== false };
+}
+
+/** Whether to compact before the next message: the chat is at or over
+ *  `at`% of its window, and has grown since a compaction that found too
+ *  little to cut (`floor`, in tokens). */
+export function needsCompact(ctx, { at = AUTO_COMPACT_AT, floor = 0 } = {}) {
+  if (!ctx || !ctx.window) return false;
+  return ctx.pct >= at && ctx.used > floor;
+}
+
+/** One line for the meter's title. */
+export function contextLine(ctx) {
+  if (!ctx || !ctx.window) return 'Context use is not known yet.';
+  const n = (x) => Number(x).toLocaleString();
+  const of = ctx.known ? 'the model’s window' : 'the window Pantheon assumes (the model server did not say)';
+  return `${n(ctx.used)} of ${n(ctx.window)} tokens (${ctx.pct}% of ${of}). At ${AUTO_COMPACT_AT}% it is compacted before the next message. Click to compact now.`;
+}
+
+/** What a compaction did, from `POST /api/session/{sid}/compact`. */
+export function compactedLine(got) {
+  if (!got || typeof got !== 'object') return 'Context compacted.';
+  const parts = [];
+  if (Number(got.summarized)) parts.push(`${got.summarized} older messages summarized, ${Number(got.kept || 0)} kept`);
+  if (got.before != null && got.after != null) parts.push(`${got.before}% → ${got.after}% of the window`);
+  return parts.length ? `Context compacted: ${parts.join(', ')}.` : 'Context compacted.';
+}
+
 export default {
   REF_MAX_LINES, REF_MAX, parseRefs, escapePath, selectionRef, refAt, snippet, withReferences, bangCommand,
   intentOf, commandAt, commandsFor, modelFor, toolLine, turnsOf, cutBefore, markFor, applyDecisions, checkpointLabel,
-  teamOptions, changedBy,
+  teamOptions, changedBy, nextStepOf, untilDone, UNTIL_DONE_MARK, UNTIL_DONE_PROMPT, isContinuation,
+  UNTIL_DONE_MAX_RUNS, UNTIL_DONE_IDLE, shouldContinue, AUTO_COMPACT_AT, contextOf, needsCompact, contextLine,
+  compactedLine,
 };

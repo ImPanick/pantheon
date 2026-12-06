@@ -139,94 +139,215 @@ export function renderQuoteCards(quotes, doc = document) {
   return wrap;
 }
 
-// ── the tray and the selection button ─────────────────────────────────────
+// ── a tray and a selection bar, for any message box ─────────────────────────
+//
+// `B2437`. The main chat's tray and pills, made so any chat can have its own:
+// the Code window's agent has one per chat (`codeChat.js`). Each tray keeps
+// its own passages; each bar watches the page's selection and shows its pills
+// only for a selection its own `pick` claims, so two bars on one page never
+// both show.
 
-let _quotes = [];
-let _tray = null;
-let _bar = null;      // holds the two pills, placed by the selection
-let _pop = null;      // Reply
-let _forkBtn = null;  // Fork (`B2263`)
-let _pending = null;  // the passage the pills would act on
-let _timer = 0;
+/** A tray of passages that sits in one message box. `tray` is the element the
+ *  chips are drawn in (or a function returning it, read at each draw);
+ *  `input` the box to focus after a × (same); `event`, when given, is
+ *  dispatched on `window` with `{ count }` after each change. */
+export function createQuoteTray({ tray = null, input = null, event = '', onChange = null } = {}) {
+  let quotes = [];
+  const el = (x) => (typeof x === 'function' ? x() : x);
+
+  function draw() {
+    const box = el(tray);
+    if (box) {
+      const doc = box.ownerDocument || document;
+      box.textContent = '';
+      box.hidden = !quotes.length;
+      quotes.forEach((q, i) => {
+        const chip = doc.createElement('div');
+        chip.className = 'reply-quote-chip';
+        chip.dataset.role = q.role;
+        chip.title = q.text;
+        const who = doc.createElement('span');
+        who.className = 'reply-quote-who';
+        who.textContent = whoLabel(q.role);
+        const words = doc.createElement('span');
+        words.className = 'reply-quote-text';
+        words.textContent = q.text.replace(/\s+/g, ' ');
+        const x = doc.createElement('button');
+        x.type = 'button';
+        x.className = 'reply-quote-remove';
+        x.setAttribute('aria-label', 'Remove this quote');
+        x.title = 'Remove this quote';
+        x.textContent = '×';
+        x.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          remove(i);
+          el(input)?.focus();
+        });
+        chip.appendChild(who);
+        chip.appendChild(words);
+        chip.appendChild(x);
+        box.appendChild(chip);
+      });
+    }
+    if (event) {
+      try { window.dispatchEvent(new CustomEvent(event, { detail: { count: quotes.length } })); } catch (_) {}
+    }
+    if (onChange) {
+      try { onChange(quotes.length); } catch (_) {}
+    }
+  }
+
+  /** Add a passage; false when it is empty, a repeat, or the tray is full. */
+  function add(role, text) {
+    const t = cleanQuote(text);
+    if (!t) return false;
+    const r = role === 'user' ? 'user' : 'assistant';
+    if (quotes.some((q) => q.text === t && q.role === r)) return false;
+    if (quotes.length >= MAX_QUOTES) {
+      try { window.uiModule?.showToast?.(`Up to ${MAX_QUOTES} quotes per message`); } catch (_) {}
+      return false;
+    }
+    quotes.push({ role: r, text: t });
+    draw();
+    return true;
+  }
+
+  function remove(index) {
+    quotes.splice(index, 1);
+    draw();
+  }
+
+  return {
+    /** The passages waiting, oldest first (copies). */
+    list: () => quotes.map((q) => ({ ...q })),
+    count: () => quotes.length,
+    /** Empty the tray (after a send, or when the chat changes). */
+    clear() {
+      if (!quotes.length) return;
+      quotes = [];
+      draw();
+    },
+    add,
+    /** Put passages back (a queued message taken back into the box). */
+    restore(list) {
+      quotes = [];
+      for (const q of list || []) add(q.role, q.text);
+      draw();
+    },
+    remove,
+    draw,
+  };
+}
+
+function _pill(doc, cls, title, label, icon, text, onPress) {
+  const b = doc.createElement('button');
+  b.type = 'button';
+  b.className = cls;
+  b.title = title;
+  b.setAttribute('aria-label', label);
+  b.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    + 'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + icon + '</svg><span>' + text + '</span>';
+  // Pressing must not clear the selection before the click reads it.
+  b.addEventListener('mousedown', (ev) => ev.preventDefault());
+  b.addEventListener('pointerdown', (ev) => { if (ev.pointerType === 'mouse') ev.preventDefault(); });
+  b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); onPress(); });
+  return b;
+}
+
+const REPLY_ICON = '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>';
+const FORK_ICON = '<circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/>'
+  + '<path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7"/><path d="M12 12v5"/>';
+
+/** The Reply and Fork pills by a selection. `pick(selection)` returns the
+ *  target a selection is for (`{ role, text, rect, … }`) or null when it is
+ *  not this bar's; `canFork(target)` says whether Fork shows; `onReply` and
+ *  `onFork` get the target. `scrollers` are elements whose scrolling moves the
+ *  selection. Returns `{ node, hide }`. */
+export function createQuoteBar(doc, { pick, onReply, onFork = null, canFork = null, scrollers = [], forkTitle = 'Fork the chat here and reply to this part' } = {}) {
+  const bar = doc.createElement('div');
+  bar.className = 'reply-quote-bar';
+  bar.hidden = true;
+  let pending = null;
+  let timer = 0;
+  const reply = _pill(doc, 'reply-quote-pop', 'Reply to this part', 'Reply to the highlighted words',
+    REPLY_ICON, 'Reply', () => { const t = pending; hide(); if (t) onReply(t); });
+  const fork = _pill(doc, 'reply-quote-pop reply-quote-fork', forkTitle,
+    'Fork the chat here and reply to the highlighted words',
+    FORK_ICON, 'Fork', () => { const t = pending; hide(); if (t && onFork) onFork(t); });
+  bar.appendChild(reply);
+  bar.appendChild(fork);
+  doc.body.appendChild(bar);
+
+  function hide() {
+    pending = null;
+    bar.hidden = true;
+  }
+
+  function place(target) {
+    pending = target;
+    fork.hidden = !(onFork && (!canFork || canFork(target)));
+    bar.hidden = false;
+    const r = target.rect;
+    const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const w = bar.offsetWidth || 84;
+    const h = bar.offsetHeight || 32;
+    const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
+    let top = touch ? r.bottom + 10 : r.top - h - 8;
+    if (top < 8) top = r.bottom + 8;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 8);
+    bar.style.left = `${Math.round(left)}px`;
+    bar.style.top = `${Math.round(top)}px`;
+  }
+
+  function check() {
+    timer = 0;
+    const target = pick(doc.getSelection && doc.getSelection());
+    if (target) place(target);
+    else hide();
+  }
+
+  function schedule(delay = 140) {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(check, delay);
+  }
+
+  doc.addEventListener('selectionchange', () => schedule());
+  doc.addEventListener('pointerup', () => schedule(30));
+  doc.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !bar.hidden) hide(); });
+  for (const s of scrollers || []) {
+    if (s) s.addEventListener('scroll', () => { if (!bar.hidden) schedule(60); }, { passive: true });
+  }
+  window.addEventListener('resize', () => { if (!bar.hidden) schedule(60); });
+  return { node: bar, hide };
+}
+
+/** Clear the selection, and focus the box unless on a phone, where focusing
+ *  raises the keyboard over the chat being read. */
+export function afterTake(input) {
+  try { document.getSelection()?.removeAllRanges(); } catch (_) {}
+  if (input && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) input.focus();
+}
+
+// ── the main chat's tray and pills ──────────────────────────────────────────
+
+const _main = createQuoteTray({
+  tray: () => document.getElementById('reply-quotes'),
+  input: () => document.getElementById('message'),
+  event: 'pantheon:reply-quotes',
+});
 
 /** The passages waiting in the tray, oldest first (copies). */
-export function list() {
-  return _quotes.map((q) => ({ ...q }));
-}
-
-export function count() {
-  return _quotes.length;
-}
-
+export function list() { return _main.list(); }
+export function count() { return _main.count(); }
 /** Empty the tray (after a send, or when the chat changes). */
-export function clear() {
-  if (!_quotes.length) return;
-  _quotes = [];
-  _drawTray();
-}
-
+export function clear() { _main.clear(); }
 /** Add a passage; returns false when it is empty, a repeat, or the tray is full. */
-export function add(role, text) {
-  const t = cleanQuote(text);
-  if (!t) return false;
-  const r = role === 'user' ? 'user' : 'assistant';
-  if (_quotes.some((q) => q.text === t && q.role === r)) return false;
-  if (_quotes.length >= MAX_QUOTES) {
-    try { window.uiModule?.showToast?.(`Up to ${MAX_QUOTES} quotes per message`); } catch (_) {}
-    return false;
-  }
-  _quotes.push({ role: r, text: t });
-  _drawTray();
-  return true;
-}
-
+export function add(role, text) { return _main.add(role, text); }
 /** Put passages back (a queued message taken back into the box). */
-export function restore(quotes) {
-  _quotes = [];
-  for (const q of quotes || []) add(q.role, q.text);
-  _drawTray();
-}
-
-export function remove(index) {
-  _quotes.splice(index, 1);
-  _drawTray();
-}
-
-function _drawTray() {
-  const tray = _tray || document.getElementById('reply-quotes');
-  if (!tray) return;
-  tray.textContent = '';
-  tray.hidden = !_quotes.length;
-  _quotes.forEach((q, i) => {
-    const chip = document.createElement('div');
-    chip.className = 'reply-quote-chip';
-    chip.dataset.role = q.role;
-    chip.title = q.text;
-    const who = document.createElement('span');
-    who.className = 'reply-quote-who';
-    who.textContent = whoLabel(q.role);
-    const words = document.createElement('span');
-    words.className = 'reply-quote-text';
-    words.textContent = q.text.replace(/\s+/g, ' ');
-    const x = document.createElement('button');
-    x.type = 'button';
-    x.className = 'reply-quote-remove';
-    x.setAttribute('aria-label', 'Remove this quote');
-    x.title = 'Remove this quote';
-    x.textContent = '×';
-    x.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      remove(i);
-      document.getElementById('message')?.focus();
-    });
-    chip.appendChild(who);
-    chip.appendChild(words);
-    chip.appendChild(x);
-    tray.appendChild(chip);
-  });
-  try { window.dispatchEvent(new CustomEvent('pantheon:reply-quotes', { detail: { count: _quotes.length } })); } catch (_) {}
-}
+export function restore(quotes) { _main.restore(quotes); }
+export function remove(index) { _main.remove(index); }
 
 /** The message bubble a selection sits wholly inside, with its role, or null. */
 export function selectionTarget(sel) {
@@ -269,114 +390,38 @@ export function forkTarget(msg) {
   return last;
 }
 
-function _hidePop() {
-  _pending = null;
-  if (_bar) _bar.hidden = true;
-}
-
-function _placePop(target) {
-  if (!_bar) return;
-  const through = forkTarget(target.msg);
-  _pending = { role: target.role, text: target.text, through };
-  if (_forkBtn) _forkBtn.hidden = !through;
-  _bar.hidden = false;
-  const r = target.rect;
-  const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-  const w = _bar.offsetWidth || 84;
-  const h = _bar.offsetHeight || 32;
-  const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
-  let top = touch ? r.bottom + 10 : r.top - h - 8;
-  if (top < 8) top = r.bottom + 8;
-  if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 8);
-  _bar.style.left = `${Math.round(left)}px`;
-  _bar.style.top = `${Math.round(top)}px`;
-}
-
-function _check() {
-  _timer = 0;
-  const target = selectionTarget(document.getSelection && document.getSelection());
-  if (target) _placePop(target);
-  else _hidePop();
-}
-
-function _schedule(delay = 140) {
-  if (_timer) clearTimeout(_timer);
-  _timer = setTimeout(_check, delay);
-}
-
-function _take() {
-  if (!_pending) return;
-  const { role, text } = _pending;
-  _hidePop();
-  add(role, text);
-  try { document.getSelection()?.removeAllRanges(); } catch (_) {}
-  const input = document.getElementById('message');
-  // Not on a phone: focusing raises the keyboard over the chat being read.
-  if (input && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) input.focus();
-}
-
-/** `B2263`. Fork through the highlight's exchange; the fork opens with the
- *  words in its tray (`chat.js` adds them once the fork is the open chat). */
-function _fork() {
-  if (!_pending || !_pending.through) return;
-  const { role, text, through } = _pending;
-  _hidePop();
-  try { document.getSelection()?.removeAllRanges(); } catch (_) {}
-  const fork = window.chatModule && window.chatModule.forkFrom;
-  if (fork) fork(through, { quote: { role, text } });
-}
-
-function _pill(doc, cls, title, label, icon, text, onPress) {
-  const b = doc.createElement('button');
-  b.type = 'button';
-  b.className = cls;
-  b.title = title;
-  b.setAttribute('aria-label', label);
-  b.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-    + 'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-    + icon + '</svg><span>' + text + '</span>';
-  // Pressing must not clear the selection before the click reads it.
-  b.addEventListener('mousedown', (ev) => ev.preventDefault());
-  b.addEventListener('pointerdown', (ev) => { if (ev.pointerType === 'mouse') ev.preventDefault(); });
-  b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); onPress(); });
-  return b;
-}
-
 /** Wire the tray and the button once; safe to call again. */
 export function initReplyQuotes(doc = document) {
   if (initReplyQuotes._done) return;
   initReplyQuotes._done = true;
-  _tray = doc.getElementById('reply-quotes');
-  _bar = doc.createElement('div');
-  _bar.className = 'reply-quote-bar';
-  _bar.hidden = true;
-  _pop = _pill(doc, 'reply-quote-pop', 'Reply to this part', 'Reply to the highlighted words',
-    '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>', 'Reply', _take);
-  _forkBtn = _pill(doc, 'reply-quote-pop reply-quote-fork', 'Fork the chat here and reply to this part',
-    'Fork the chat here and reply to the highlighted words',
-    '<circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/>'
-    + '<path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7"/><path d="M12 12v5"/>', 'Fork', _fork);
-  _bar.appendChild(_pop);
-  _bar.appendChild(_forkBtn);
-  doc.body.appendChild(_bar);
-
-  doc.addEventListener('selectionchange', () => _schedule());
-  doc.addEventListener('pointerup', () => _schedule(30));
-  doc.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && _bar && !_bar.hidden) _hidePop(); });
-  const history = doc.getElementById('chat-history');
-  if (history) history.addEventListener('scroll', () => { if (_bar && !_bar.hidden) _schedule(60); }, { passive: true });
-  window.addEventListener('resize', () => { if (_bar && !_bar.hidden) _schedule(60); });
+  createQuoteBar(doc, {
+    pick: selectionTarget,
+    canFork: (t) => !!forkTarget(t.msg),
+    onReply: (t) => {
+      add(t.role, t.text);
+      afterTake(doc.getElementById('message'));
+    },
+    // `B2263`. Fork through the highlight's exchange; the fork opens with the
+    // words in its tray (`chat.js` adds them once the fork is the open chat).
+    onFork: (t) => {
+      const through = forkTarget(t.msg);
+      try { document.getSelection()?.removeAllRanges(); } catch (_) {}
+      const fork = window.chatModule && window.chatModule.forkFrom;
+      if (through && fork) fork(through, { quote: { role: t.role, text: t.text } });
+    },
+    scrollers: [doc.getElementById('chat-history')],
+  });
   // A tray belongs to the chat it was filled in.
   // (`chat.js` reads the tray before a send's first await, so a first message
   // that makes its chat does not lose its quotes to this.)
   doc.addEventListener('pantheon:session-changed', clear);
   doc.addEventListener('pantheon:session-cleared', clear);
-  _drawTray();
+  _main.draw();
 }
 
 const replyQuotes = {
   MAX_QUOTES, MAX_QUOTE_CHARS, whoLabel, cleanQuote, formatQuotes, withQuotes, splitQuotes,
   queueLabel, renderQuoteCards, list, count, clear, add, restore, remove, selectionTarget,
-  forkTarget, initReplyQuotes,
+  forkTarget, initReplyQuotes, createQuoteTray, createQuoteBar, afterTake,
 };
 export default replyQuotes;

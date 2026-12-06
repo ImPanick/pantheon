@@ -3398,7 +3398,10 @@ def _workspace_coding_rules(workspace: Optional[str]) -> str:
         "- If output is huge, use `rg`, `grep`, `head`, `tail`, focused `sed -n`, or scripts that summarize only relevant parts. Do not flood the context with full logs or full files.\n"
         "- If a command fails, use the failure output to choose the next diagnostic or patch. Do not silently stop or claim success.\n"
         "- After code changes, run the smallest relevant verification command you can infer from the repo (for example a focused test, `py_compile`, `node --check`, lint, or build). If verification cannot run, say exactly why.\n"
-        "- Keep going until the requested change is actually made and checked, or state the concrete blocker."
+        "- Keep going until the requested change is actually made and checked, or state the concrete blocker.\n"
+        # `B2435`: the Code page offers this line as the person's next message
+        # (Tab, then Enter), and "continue until complete" stops on `none`.
+        "- End your final reply with one line `Next step: <the one move you recommend next, written as the message the person would send you>`, or `Next step: none` when nothing more is worth doing. If the person asked you to continue until complete, write `Next step: none` once everything they asked for is done and checked."
     )
 
 
@@ -4656,6 +4659,67 @@ COMPUTER_USE_RULES = (
     "permission for steps inside the workstation — carry the task through, then say what the "
     "last screenshot shows."
 )
+#: `B2435`'s sequel (`code-ide` P22). The same switch on a coding or devops
+#: turn: a Code page turn, or a request to build, fix, test, ship or deploy.
+#: The owner watched the Code page's agent drive a whole build-and-deploy
+#: cycle in the workstation by screenshots, because `COMPUTER_USE_RULES` above
+#: says "work screen-first" on every turn Computer Use is on and nothing on a
+#: coding turn said otherwise. Here the order is the other way: files, shell,
+#: tests, git and deploys through the tools made for them, and the screen only
+#: for what needs eyes. One line per tool so a turn without `code` loses that
+#: line alone (`prune_rules_to_available_tools`).
+COMPUTER_USE_CODING_RULES = (
+    "\n\n🖥️ COMPUTER USE IS ON, AND THIS IS CODING WORK. Do it with the tools made for it, "
+    "not through the screen. Steps inside the workstation run without asking the person; only "
+    "a command that deletes or overwrites files still asks.\n"
+    "- Files: read, write and edit them with the file tools (`read_file`, `apply_patch`, "
+    "`edit_file`, `write_file`), never by typing into an editor on the screen.\n"
+    "- Build, run, test, git, installs, containers and deploys: `bash`, reading its output "
+    "as text, never from a screenshot of a terminal.\n"
+    "- The person's Code page and its projects, review list and problems: `code`.\n"
+    "- `computer` only for what needs eyes on a screen: how a page, app or UI looks or "
+    "behaves after a change, or a program with no command-line way in. Check, then go back "
+    "to the tools.\n"
+    "Carry the task through, then say what you ran and what you checked."
+)
+#: The owner: *"if the model has vision capabilities it should drive the VM
+#: next and ensure whatever is being built meets specification"*. Added to
+#: `COMPUTER_USE_CODING_RULES` by what the turn's model is known to take
+#: (`tool_result_images.sees_images`, the one rule for sending it pictures).
+COMPUTER_USE_VERIFY_RULE = (
+    "\nThen look at it. This model can see the screen, so once it is built and its checks "
+    "pass, open what you built in the workstation with `computer` and check it against what "
+    "was asked, each requirement and acceptance criterion in turn. Fix anything that falls "
+    "short with the tools above and look again. Say it is done only when the screen shows "
+    "every requirement met."
+)
+COMPUTER_USE_NO_VISION_RULE = (
+    "\nThis model cannot see pictures, so there is no visual check: verify with tests, "
+    "commands and the page's text, and say in your final reply that the visual check was "
+    "skipped because the model has no vision."
+)
+#: The words of a devops request that `_looks_like_workspace_coding_request`
+#: does not read as code (`code-ide` P22).
+_DEVOPS_REQUEST_RE = re.compile(
+    r"\b(?:deploy(?:s|ed|ing|ment)?|docker(?:file)?|compose|container[s]?|kubernetes|k8s|"
+    r"ci/cd|ci|pipeline|git|commit|push|pull\s+request|rebuild|compile|unit\s+tests?|"
+    r"test\s+suite|pytest|npm|pnpm|yarn|pip|poetry|cargo|makefile|nginx|systemd|"
+    r"migrations?|devops|staging|production|release)\b",
+    re.IGNORECASE,
+)
+
+
+def _turn_is_coding_work(messages: List[Dict], workspace: Optional[str] = None) -> bool:
+    """`code-ide` P22. Whether a turn is coding or devops work: a turn in a
+    project (the Code page's, any workspace turn), or a request whose words
+    ask to make, fix, test, build or ship software. Decides which Computer Use
+    rules the turn gets (`COMPUTER_USE_CODING_RULES`)."""
+    if workspace:
+        return True
+    text = _extract_last_user_message(messages)
+    return _looks_like_workspace_coding_request(text) or bool(_DEVOPS_REQUEST_RE.search(str(text or "")))
+
+
 #: `G4` (`D-2026-11-01-04`). Added to the rules while screen marks are on
 #: (`src/screen_marks.ENABLED`): the numbers are the easy, exact way to point,
 #: and a small model told so uses them.
@@ -4687,6 +4751,7 @@ def _build_system_prompt(
     tool_suite=None,
     approved_plan: Optional[str] = None,
     computer_use: bool = False,
+    model_sees: bool = True,
     skills_on_demand: bool = False,
     workspace_rules: bool = True,
     project_rules: Optional[Dict] = None,
@@ -4706,7 +4771,11 @@ def _build_system_prompt(
     rides with its tool.
 
     `computer_use` (`B1725`): this person's Computer Use is on, so a turn
-    offered `computer` is told to work the workstation screen-first.
+    offered `computer` is told to work the workstation screen-first — or, on
+    a coding turn (`code-ide` P22), through the tools, the screen kept for
+    checking what was built when `model_sees` (the turn's model is sent
+    pictures, `tool_result_images.sees_images`) and the check said skipped
+    when it is not.
 
     `schema_offer` is `tool_schema_offer`'s answer for this route, and the MCP
     block below is the one part of the prompt that has to know it: that block
@@ -5147,7 +5216,17 @@ def _build_system_prompt(
     if (computer_use and not suppress_local_context
             and (relevant_tools is None or "computer" in relevant_tools)
             and "computer" not in (disabled_tools or ())):
-        agent_prompt += COMPUTER_USE_RULES
+        # `code-ide` P22: a coding or devops turn works through the tools, and
+        # the screen is for what needs eyes.
+        if _turn_is_coding_work(messages, workspace):
+            agent_prompt += (COMPUTER_USE_CODING_RULES if relevant_tools is None
+                             else prune_rules_to_available_tools(
+                                 COMPUTER_USE_CODING_RULES, set(relevant_tools)))
+            # Then, with a model that sees, the built thing is checked on the
+            # screen against the ask; without one, the check is said skipped.
+            agent_prompt += COMPUTER_USE_VERIFY_RULE if model_sees else COMPUTER_USE_NO_VISION_RULE
+        else:
+            agent_prompt += COMPUTER_USE_RULES
         from src import screen_marks as _screen_marks
         if _screen_marks.ENABLED:
             agent_prompt += COMPUTER_USE_MARKS_RULE
@@ -9551,6 +9630,8 @@ async def stream_agent_loop(
             logger.debug("[agent] no input budget for %s: %s", candidate_model, e)
             return None
 
+    _route_sees_cache: Dict[tuple, bool] = {}   # `code-ide` P22
+
     async def _build_route_request_state(candidate_url, candidate_model, candidate_headers, source_messages,
                                          _compacted: Optional[tuple] = None):
         compaction_state: Dict = {}
@@ -9600,6 +9681,16 @@ async def stream_agent_loop(
         if _route_tools_refused:
             is_api, _schema_offer = False, "fenced"
         _prompt_report: Dict[str, Any] = {}
+        # `code-ide` P22. Whether this route's model sees the screen it would
+        # check its work on, asked once per model and run, and only with
+        # Computer Use on (the endpoint may be asked over the network).
+        _route_sees = True
+        if _workstation_lift:
+            _sees_key = (candidate_url, candidate_model)
+            if _sees_key not in _route_sees_cache:
+                _route_sees_cache[_sees_key] = await asyncio.to_thread(
+                    tool_result_images.sees_images, candidate_model, candidate_url)
+            _route_sees = _route_sees_cache[_sees_key]
         # `B1368` (fx9-suite). The plan goes to the prompt as well as to the
         # schema list, so a turn that carries part of the suite says so.
         route_messages, route_mcp_schemas = _build_system_prompt(
@@ -9611,6 +9702,7 @@ async def stream_agent_loop(
             needs_admin=_needs_admin,
             relevant_tools=route_tools,
             computer_use=_workstation_lift,   # `B1725`
+            model_sees=_route_sees,           # `code-ide` P22
             mcp_disabled_map=_mcp_disabled_map,
             # `B39`. Was `is_api or is_native_ollama or is_ollama_compat`, and
             # those last two terms produced the only combination in the product
