@@ -262,6 +262,7 @@ def test_the_chat_hands_changes_back_as_often_as_the_fleet_allows():
     m = re.search(r"const REVIEW_ROUNDS = (\d+);", src)
     assert m and int(m.group(1)) == F.REVIEW_ROUNDS
     assert "'/api/code/review'" in src and "kids.watch(" in src
-    # A person's message starts the count again; the reviewer's own hand-back doesn't.
-    assert "if (!_byReview) { _reviewBase = _lastMark; _askText = intent.text; _rounds = 0; }" in src
+    # A person's message starts the count again; the reviewer's own hand-back doesn't,
+    # nor does "until done"'s own message (`B2435`), whose chain is reviewed from its start.
+    assert "if (!_byReview && !own) { _reviewBase = _chain.base || _lastMark; _askText = intent.text; _rounds = 0; }" in src
     assert "_rounds >= REVIEW_ROUNDS" in src
