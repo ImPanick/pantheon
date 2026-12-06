@@ -33,6 +33,10 @@
 //     two runs in a row get nothing done. Before each message the chat's
 //     context is measured against the model's window and, at 70%, compacted
 //     first, with the wait said; the meter in the bar shows where it stands.
+//   * Lanes (`B2438`): the window can hold several of these at once, one per
+//     chat, each running on its own (`codeLanes.js`). A lane past the first
+//     (`opts.lane`) keeps its chat to itself rather than the project's
+//     current one, and an undo leaves what the other lanes' chats wrote.
 //   * Reply to a highlighted part (`B2437`), as the main chat does: select
 //     words in a message and Reply puts them in this chat's own tray, so the
 //     next message carries them; Fork copies the chat through that exchange
@@ -285,15 +289,26 @@ export function createCodeChat(opts) {
     pick.appendChild(fresh);
     pick.value = _sid;
     pick.disabled = !_project;
+    _tell();
   }
-  pick.addEventListener('change', () => { _switchTo(pick.value); });
+  /** `B2438`: a chat open in another lane is gone to there, not opened twice. */
+  function _pickChat(sid) {
+    if (sid && opts.claimChat && !opts.claimChat(sid)) { pick.value = _sid; return; }
+    _switchTo(sid);
+  }
+  pick.addEventListener('change', () => { _pickChat(pick.value); });
   // `code-ide` P18: drawn at once, so the menu says "New chat" before a
   // project opens rather than showing an empty box.
   _paintPick();
 
+  /** `B2438`: the lanes' strip hears of a new chat, title or run. */
+  function _tell() {
+    if (opts.onState) { try { opts.onState(); } catch (_) { /* the strip repaints next time */ } }
+  }
+
   async function _switchTo(sid) {
     const c = _chats();
-    c.current = sid;
+    if (!opts.lane) c.current = sid;
     _saveChats(c);
     _sid = sid;
     _queue = [];
@@ -325,7 +340,7 @@ export function createCodeChat(opts) {
     if (words) {
       const c = _chats();
       c.list = [{ id: out.id, name: words }, ...c.list.filter((x) => x.id !== out.id)].slice(0, 30);
-      c.current = out.id;
+      if (!opts.lane) c.current = out.id;
       _saveChats(c);
     }
     return out.id;
@@ -671,6 +686,7 @@ export function createCodeChat(opts) {
     stopBtn.hidden = !on;
     sendBtn.textContent = on ? 'Queue' : 'Send';
     node.classList.toggle('cde-chat-busy', on);
+    _tell();
   }
 
   function _paintQueue() {
@@ -1070,11 +1086,28 @@ export function createCodeChat(opts) {
     return M.markFor((got && got.checkpoints) || [], n);
   }
 
+  /** `B2438`: the project's chats open in the other lanes, whose files a
+   *  restore here leaves as they are. */
+  function _keep() {
+    const others = (opts.otherSessions ? opts.otherSessions() : []).filter((x) => x && x !== _sid);
+    return others.length ? { keep_sessions: others } : {};
+  }
+
+  function _sayKept(got) {
+    const kept = (got && got.kept) || [];
+    const shared = (got && got.shared) || [];
+    if (kept.length) _say(`Left ${kept.length} file${kept.length === 1 ? '' : 's'} your other chats changed as ${kept.length === 1 ? 'it is' : 'they are'}.`, 'cde-chat-kept');
+    if (shared.length) {
+      _say(`Not put back, because another of your chats changed ${shared.length === 1 ? 'it' : 'them'} too: ${shared.slice(0, 6).join(', ')}${shared.length > 6 ? ', …' : ''}.`, 'cde-chat-kept');
+    }
+  }
+
   async function _filesBack(n) {
     const mark = await _mark(n);
     if (!mark) throw new Error(`There is no checkpoint from before message ${n}, so its files cannot be put back.`);
-    const got = await opts.api('/api/code/checkpoints/restore', { method: 'POST', body: { project: _project, to: mark.id, session: _sid, revert_message: n } });
+    const got = await opts.api('/api/code/checkpoints/restore', { method: 'POST', body: { project: _project, to: mark.id, session: _sid, revert_message: n, ..._keep() } });
     opts.filesChanged();
+    _sayKept(got);
     return got;
   }
 
@@ -1099,7 +1132,8 @@ export function createCodeChat(opts) {
     const to = stack.pop();
     if (!to) return;
     try {
-      await opts.api('/api/code/checkpoints/restore', { method: 'POST', body: { project: _project, to } });
+      const got = await opts.api('/api/code/checkpoints/restore', { method: 'POST', body: { project: _project, to, ..._keep() } });
+      _sayKept(got);
       _setRedo(stack);
       opts.filesChanged();
       _say('Brought the changes back.');
@@ -1414,7 +1448,7 @@ export function createCodeChat(opts) {
     changes.hidden = true;
     ask.textContent = '';
     const c = _project ? _chats() : { current: '', list: [] };
-    _sid = c.current || '';
+    _sid = opts.lane ? '' : (c.current || '');
     _paintPick();
     kids.refresh();
     await outside.use('');
@@ -1524,6 +1558,18 @@ export function createCodeChat(opts) {
     redo,
     focus: () => input.focus(),
     destroy: () => { ++_gen; outside.stop(); node.remove(); },
+    // `B2438`: what the lanes' strip shows and asks of each lane.
+    session: () => _sid,
+    project: () => _project,
+    busy: () => _busy,
+    title: () => {
+      const ch = _sid && _chats().list.find((x) => x.id === _sid);
+      return (ch && ch.name) || (_sid ? 'Chat' : 'New chat');
+    },
+    openChat: (sid) => _switchTo(sid || ''),
+    width: () => width,
+    setWidth: (w) => { width = Math.max(MIN_W, Number(w) || width); node.style.setProperty('--cde-chat-w', `${width}px`); },
+    mountStrip: (el) => { node.insertBefore(el, head); },
   };
 }
 

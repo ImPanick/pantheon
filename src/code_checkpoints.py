@@ -343,9 +343,32 @@ async def diff(client, account: str, home: str, project: str, base: str,
     return {"base": base, "head": head or "", "files": files, "more": max(0, len(files) - 400)}
 
 
+def split_kept(changed: List[str], who: Dict[str, List[Dict[str, str]]],
+               keep_sessions: List[str]) -> Dict[str, List[str]]:
+    """`code-ide` P24 (`B2438`). Which of the files `changed` since a restore's
+    target go back, with other chats still at work in the project: a file only
+    those chats' tools wrote is `kept` (theirs, not this chat's to undo); one
+    they and someone else both wrote is `shared` and kept too, since putting it
+    back would undo their part; every other file is `restore`d, as a restore
+    with no other chats would."""
+    keep = {s for s in keep_sessions if s}
+    out: Dict[str, List[str]] = {"restore": [], "kept": [], "shared": []}
+    for path in changed:
+        sessions = {w.get("session", "") for w in who.get(path, [])}
+        theirs = sessions & keep
+        if theirs and not (sessions - keep):
+            out["kept"].append(path)
+        elif theirs:
+            out["shared"].append(path)
+        else:
+            out["restore"].append(path)
+    return out
+
+
 async def restore(client, account: str, home: str, project: str, target: str, *,
                   session: str = "", paths: Optional[List[str]] = None,
-                  revert_message: Optional[int] = None) -> Dict:
+                  revert_message: Optional[int] = None,
+                  keep_sessions: Optional[List[str]] = None) -> Dict:
     """Put the project's files back as they were at `target` — every file, or
     only `paths`. The project as it is now is recorded first, so the restore
     can be undone; that checkpoint's id comes back as `undo`.
@@ -353,7 +376,12 @@ async def restore(client, account: str, home: str, project: str, target: str, *,
     With `revert_message`, this is the chat `session` going back to before
     its message N: the mark recorded first is a `revert` to N, and the chat's
     checkpoints after message N started stop being listed
-    (`_without_reverted`)."""
+    (`_without_reverted`).
+
+    `keep_sessions` (`code-ide` P24, `B2438`) names the project's other chats
+    still open in the Code window: what only they wrote since `target` stays,
+    and so does what they and this chat both wrote (`split_kept`), listed back
+    as `kept` and `shared`."""
     target = _check_id(target, "to")
     if revert_message is not None:
         if (isinstance(revert_message, bool) or not isinstance(revert_message, int)
@@ -372,6 +400,26 @@ async def restore(client, account: str, home: str, project: str, target: str, *,
                                   tool="before restore")
     gdir = git_dir(home, project)
     g = _git(gdir, project)
+    split = None
+    if paths is None and keep_sessions:
+        now = (before or {}).get("id") or "HEAD"
+        names = await _run(client, account,
+                           f"{g} cat-file -e {target}^{{commit}} || exit 3; "
+                           f"{g} diff -z --name-only --no-renames {target} {now}", cwd=project)
+        if names.get("exit_code") != 0:
+            raise CheckpointError("The project could not be put back to that checkpoint: it is not in "
+                                  "this project's history.", 404)
+        changed = [n for n in (names.get("stdout") or "").split("\0") if n]
+        logged = await _run(client, account,
+                            f"{g} log -n {LIST_MAX * 5} --format='{_SEP}%B{_FIELD}' --name-only --no-renames "
+                            f"{target}..{now}", cwd=project)
+        who = _authors(logged.get("stdout") or "") if logged.get("exit_code") == 0 else {}
+        split = split_kept(changed, who, list(keep_sessions))
+        paths = split["restore"]
+        if not paths:
+            head = await _run(client, account, f"{g} rev-parse -q --verify HEAD", cwd=project)
+            return {"restored": target, "paths": [], "kept": split["kept"], "shared": split["shared"],
+                    "undo": (before or {}).get("id") or (head.get("stdout") or "").strip()}
     if paths is None:
         # The index holds the files now (the checkpoint above added them), so
         # read-tree -u removes what the target did not have and writes what
@@ -389,9 +437,12 @@ async def restore(client, account: str, home: str, project: str, target: str, *,
                               + ((got.get("stderr") or "").strip()[:300] or "it is not in this "
                                  "project's history."), 404 if got.get("exit_code") in (1, 3, 128) else 500)
     head = await _run(client, account, f"{g} rev-parse -q --verify HEAD", cwd=project)
-    return {"restored": target, "paths": paths or [], "undo": (before or {}).get("id")
-            or (head.get("stdout") or "").strip()}
+    out = {"restored": target, "paths": paths or [], "undo": (before or {}).get("id")
+           or (head.get("stdout") or "").strip()}
+    if split is not None:
+        out["kept"], out["shared"] = split["kept"], split["shared"]
+    return out
 
 
 __all__ = ["CheckpointError", "CHECKPOINT_DIR", "WRITE_TOOLS", "LIST_MAX", "DIFF_MAX_CHARS",
-           "checkpoint", "list_checkpoints", "diff", "restore", "repo_id", "git_dir"]
+           "checkpoint", "list_checkpoints", "diff", "restore", "repo_id", "git_dir", "split_kept"]
