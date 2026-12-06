@@ -264,6 +264,9 @@ export function turnsOf(history) {
       : Array.isArray(m.content) ? m.content.map((p) => (p && p.text) || '').join('') : '';
     if (m.role === 'user') n += 1;
     const turn = { role: m.role, text, n: m.role === 'user' ? n : 0 };
+    // `B2437`: the row's id, which a fork through it names.
+    const id = m.metadata && m.metadata._db_id;
+    if (id) turn.id = String(id);
     // `B2435`: a run that went on by itself and a compaction are drawn as a
     // quiet line, not as a message the person wrote or a reply. Still counted,
     // so the numbers stay the checkpoints' numbers.
@@ -272,6 +275,23 @@ export function turnsOf(history) {
     out.push(turn);
   }
   return out;
+}
+
+/** `B2437`. The row a highlight-fork from turn `at` goes through, as the main
+ *  chat's (`replyQuotes.forkTarget`): the last reply before the person's next
+ *  message, starting at that turn, so a highlight in a reply forks through it
+ *  and one in the person's own message through the reply that answered it.
+ *  Its id, or '' when there is no saved reply there yet. */
+export function forkThrough(turns, at) {
+  const list = Array.isArray(turns) ? turns : [];
+  const i0 = Number(at);
+  if (!Number.isInteger(i0) || i0 < 0 || i0 >= list.length) return '';
+  let id = list[i0].role === 'assistant' ? (list[i0].id || '') : '';
+  for (let i = i0 + 1; i < list.length; i += 1) {
+    if (list[i].role === 'user') break;
+    if (list[i].role === 'assistant' && list[i].id) id = list[i].id;
+  }
+  return id;
 }
 
 /** The body for `POST /api/session/{sid}/truncate` that cuts the chat back
