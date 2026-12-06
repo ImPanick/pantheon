@@ -482,8 +482,15 @@ def test_vet_workspace_rejects_filesystem_root():
     assert vet_workspace("/") is None
 
 
-def test_browse_marks_root_unselectable_and_vet_endpoint(monkeypatch):
+def test_browse_marks_root_unselectable_and_vet_endpoint(monkeypatch, tmp_path):
     import routes.workspace_routes as wr
+
+    # `code-ide` P19 (`B2433`) refuses a folder that holds Pantheon's install,
+    # and CI's home does (`/home/runner/work/pantheon/pantheon`), so "~" here
+    # is an ordinary folder of its own rather than whatever the runner's is.
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    monkeypatch.setenv("HOME", str(home_dir))
 
     router = wr.setup_workspace_routes()
     browse = next(r.endpoint for r in router.routes if r.path == "/api/workspace/browse")

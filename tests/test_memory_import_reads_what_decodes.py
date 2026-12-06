@@ -254,11 +254,20 @@ def test_a_registered_text_suffix_is_never_refused(client):
     assert "Priya keeps bees on the allotment" in client.calls[-1]
 
 
-def test_text_whose_encoding_cannot_be_named_is_refused_as_that(client):
+def test_text_whose_encoding_cannot_be_named_is_refused_as_that(client, monkeypatch):
     """`B201`'s distinction reaches the person: eleven cp1251 bytes are text in
     an encoding nobody can identify from a sample that small, which is not the
-    same sentence as "this is not text"."""
-    res = _post(client, "server.conf", "сервер порт".encode("cp1251"))
+    same sentence as "this is not text".
+
+    `B2197`: charset-normalizer 3.5.3 names these bytes ``windows-1251``
+    outright, so the detector's old Big5 answer is supplied here; what is
+    asserted is the sentence the person reads, not which version misreads."""
+    import src.document_processor as dp
+    sample = "сервер порт".encode("cp1251")
+    real = dp._detect_encoding
+    monkeypatch.setattr(dp, "_detect_encoding",
+                        lambda head: "Big5" if bytes(head) == sample else real(head))
+    res = _post(client, "server.conf", sample)
     assert res.status_code == 400
     assert res.json()["detail"] == ("server.conf looks like text, but its encoding "
                                     "could not be identified from so few bytes.")

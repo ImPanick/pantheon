@@ -94,15 +94,12 @@ SQLAlchemy==2.1.10
 # none of them.
 pypdf==7.2.0
 beautifulsoup4==4.15.0
-# `B2197`: held at 3.5.1 although 3.5.3 is out. From 3.5.2 the detector ranks
-# a Japanese codec (euc_jis_2004) for a GB2312 line of Chinese that quotes
-# Japanese, and `B1596`'s rule in `src/document_processor.py` takes it, so
-# "ありがとうございます是日语里谢谢的意思" arrives as "…頁晩囂戦仍仍議吭房"
-# (`tests/test_encoding_guess_reads_its_own_output.py` fails on 3.5.2 and
-# 3.5.3; 3.5.3 also stops refusing the 11-byte cp1251 sample six tests in
-# `tests/test_short_sample_encoding_guess.py` are built on). Move it with the
-# rule fix `B2197` describes, not before.
-charset-normalizer==3.5.1
+# `B2197`: from 3.5.2 the detector also offers a Japanese codec
+# (euc_jis_2004) for a GB2312 line of Chinese that quotes Japanese. `B1596`'s
+# rule in `src/document_processor.py` now takes a Japanese reading only when it
+# reads as Japanese (at most one kanji in eight from outside JIS level 1), so
+# "ありがとうございます是日语里谢谢的意思" stays Chinese on 3.5.3.
+charset-normalizer==3.5.3
 # `B2190`. numpy 2.5 requires Python 3.12, and Pantheon still installs on a
 # 3.11 host (the launchers, `docs/setup.md`, ruff's `target-version`): that
 # host keeps 2.4.6, the newest release that installs there, and everything

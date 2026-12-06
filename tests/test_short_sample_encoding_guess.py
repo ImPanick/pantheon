@@ -66,6 +66,25 @@ LONGER_RUSSIAN = "сервер порт настройка"
 RAW_EMAIL = b"Subject: t\r\nMessage-ID: <m@x>\r\n\r\nbody\r\n"
 
 
+@pytest.fixture
+def detector_misreads_the_sample(monkeypatch):
+    """`B2197`. The detector answers Big5 about the row's eleven bytes, as it did
+    when `B201` was filed.
+
+    charset-normalizer 3.5.3 now names these bytes ``windows-1251`` outright —
+    right, and nothing for the floor to refuse — so the refusal tests below
+    would be asserting what one version of the library gets wrong (`B859`'s
+    lesson, again). They are about what the product *says* when it refuses, so
+    the misreading is supplied here and every door is still driven for real.
+    Every other sample still goes to the real detector.
+    """
+    real = dp._detect_encoding
+    sample = SHORT_RUSSIAN.encode("cp1251")
+    monkeypatch.setattr(
+        dp, "_detect_encoding",
+        lambda head: "Big5" if bytes(head) == sample else real(head))
+
+
 def _write(tmp_path, name, body: bytes):
     path = tmp_path / "raw" / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,13 +163,16 @@ def test_a_two_word_cp1251_file_is_never_decoded_as_big5():
     answer = sniff_text_encoding(head)
     assert answer is None or head.decode(answer, errors="replace") == SHORT_RUSSIAN
     assert answer != "Big5"
-    if proposed is not None:
+    # `B2197`: 3.5.3 answers ``windows-1251`` — the right answer, single-byte,
+    # and not the floor's to refuse; the decode check above already holds it
+    # to the text. The floor's own check applies when the guess regroups bytes.
+    if proposed is not None and dp._is_multibyte_encoding(proposed):
         assert answer is None or dp._canonical_codec(answer) != dp._canonical_codec(proposed), (
             "a sub-floor multi-byte guess was taken after all"
         )
 
 
-def test_the_refusal_says_which_kind_of_refusal_it_is():
+def test_the_refusal_says_which_kind_of_refusal_it_is(detector_misreads_the_sample):
     """`B162`'s skip-with-a-reason contract, extended to the bytes.
 
     "We cannot name the encoding of this text" and "these bytes are not text"
@@ -230,7 +252,7 @@ def test_the_multibyte_guard_is_not_the_wide_guard_wearing_a_hat(monkeypatch):
 
 # ── the reader, which had a second opinion ──────────────────────────────────
 
-def test_the_reader_does_not_take_a_guess_the_probe_refused(tmp_path):
+def test_the_reader_does_not_take_a_guess_the_probe_refused(tmp_path, detector_misreads_the_sample):
     """The second half of the row, and the half a probe fix alone would miss.
 
     ``decode_text_file`` ended with ``sniff_text_encoding(head) or
@@ -272,7 +294,7 @@ def test_a_registered_legacy_file_with_enough_bytes_still_reads(tmp_path):
 
 # ── the three places a person is told ───────────────────────────────────────
 
-def test_the_composer_banner_says_the_encoding_and_not_the_file_type(tmp_path):
+def test_the_composer_banner_says_the_encoding_and_not_the_file_type(tmp_path, detector_misreads_the_sample):
     """*"No extractor covers this file type"* is false about this file.
 
     The extension is unregistered, so the banner is what the person sees — and
@@ -296,7 +318,7 @@ def test_a_genuinely_binary_attachment_keeps_the_banner_it_has(tmp_path):
 
 
 def test_the_mailbox_refusal_says_the_encoding_and_not_the_file_type(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, detector_misreads_the_sample):
     """`Law 13`: the third door tells the person the same thing."""
     result = _drive_mailbox(tmp_path, monkeypatch, "server.conf",
                             SHORT_RUSSIAN.encode("cp1251"))
@@ -312,7 +334,7 @@ def test_the_mailbox_still_refuses_a_binary_attachment_by_type(
     assert result.get("error") == "Unsupported attachment type: .png"
 
 
-def test_the_index_reports_which_kind_of_skip_it_was(tmp_path):
+def test_the_index_reports_which_kind_of_skip_it_was(tmp_path, detector_misreads_the_sample):
     """The reason the operator reads, from the real indexer dispatch.
 
     ``extract_index_text`` reported ``unsupported extension`` for this file —
@@ -331,7 +353,7 @@ def test_the_index_reports_which_kind_of_skip_it_was(tmp_path):
     assert SKIP_UNKNOWN_ENCODING in NOT_LISTED
 
 
-def test_a_skipped_file_is_still_kept_out_of_the_listing(tmp_path):
+def test_a_skipped_file_is_still_kept_out_of_the_listing(tmp_path, detector_misreads_the_sample):
     """The new reason had to pick a side, and it picked the same side.
 
     ``load_personal_index`` lists a file whose extractor produced nothing and
