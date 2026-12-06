@@ -63,6 +63,12 @@ function _el(tag, cls, text) {
   return n;
 }
 
+/** Why a task is asking (`tasks.ASK_KINDS`): Needs more to go on, Potentially
+ *  destructive, Design shift or Run stopped. */
+function _askKind(t) {
+  return _el('span', `apo-ask-kind apo-ask-${String(t.ask_kind || '').replace(/[^a-z_]/g, '')}`, t.ask_words);
+}
+
 function _btn(cls, text, onClick, label) {
   const b = _el('button', `apo-btn ${cls || ''}`.trim(), text);
   b.type = 'button';
@@ -318,6 +324,7 @@ function _needsSection(list, approvals = [], locked = [], offers = []) {
     row.dataset.taskId = t.id;   // the orb finds a task by it (`apolloOrb.js`)
     const title = _btn('apo-link apo-need-t', t.title, () => _openTask(t.id));
     row.appendChild(title);
+    if (t.ask_words) row.appendChild(_askKind(t));
     if (t.question) row.appendChild(_el('p', 'apo-q', t.question));
     row.appendChild(_answerBox(t, _refresh));
     s.appendChild(row);
@@ -831,6 +838,7 @@ async function _drawTask(gen) {
   }
   if (task.state === 'needs_you') {
     const ask = _el('div', 'apo-need');
+    if (task.ask_words) ask.appendChild(_askKind(task));
     if (task.question) ask.appendChild(_el('p', 'apo-q', task.question));
     ask.appendChild(_answerBox(task, _refresh));
     body.appendChild(ask);

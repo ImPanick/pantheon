@@ -138,6 +138,16 @@ _SCHEDULING_SENTENCES = (
 )
 
 
+DATE_NOTE_HEADING = "## Current date and time\n"
+
+
+def scheduling_sentences(available: Optional[Iterable[str]] = None) -> str:
+    """The scheduling sentences a turn with these tools is told (`B1169`)."""
+    tools = frozenset(available) if available is not None else frozenset()
+    return "".join(sentence for tool, sentence in _SCHEDULING_SENTENCES
+                   if available is None or tool in tools)
+
+
 def current_datetime_prompt(now_utc: Optional[datetime] = None,
                             available: Optional[Iterable[str]] = None) -> str:
     """Build reusable system prompt text for date/time reasoning.
@@ -153,12 +163,11 @@ def current_datetime_prompt(now_utc: Optional[datetime] = None,
     else:
         utc_now = now_utc.astimezone(timezone.utc)
 
-    tools = frozenset(available) if available is not None else frozenset()
     local_now = now_user_local(utc_now)
     tomorrow = local_now + timedelta(days=1)
     return (
-        "## Current date and time\n"
-        f"Today is {_date_label(local_now)} ({local_now.strftime('%Y-%m-%d')}). "
+        DATE_NOTE_HEADING
+        + f"Today is {_date_label(local_now)} ({local_now.strftime('%Y-%m-%d')}). "
         f"User local time is {_clock_label(local_now)} ({timezone_label(local_now)}); "
         f"current UTC time is {utc_now.strftime('%H:%M')}.\n"
         f"Tomorrow is {_date_label(tomorrow)} ({tomorrow.strftime('%Y-%m-%d')}) "
@@ -166,8 +175,7 @@ def current_datetime_prompt(now_utc: Optional[datetime] = None,
         "Use this for any 'today', 'tomorrow', 'tonight', 'this week', or other "
         "relative-date reasoning. Do not ask for an exact date just because the "
         "user used a relative date.\n"
-        + "".join(sentence for tool, sentence in _SCHEDULING_SENTENCES
-                  if available is None or tool in tools)
+        + scheduling_sentences(available)
         + "\n"
     )
 
@@ -216,8 +224,8 @@ def current_datetime_context_message_for_tz(
     tz_label = f"{resolved_name}, {offset_label}" if resolved_name else offset_label
 
     prompt = (
-        "## Current date and time\n"
-        f"Today is {_date_label(local_now)} ({local_now.strftime('%Y-%m-%d')}). "
+        DATE_NOTE_HEADING
+        + f"Today is {_date_label(local_now)} ({local_now.strftime('%Y-%m-%d')}). "
         f"Local time is {_clock_label(local_now)} ({tz_label}); "
         f"current UTC time is {utc_now.strftime('%H:%M')}.\n"
         f"Tomorrow is {_date_label(tomorrow)} ({tomorrow.strftime('%Y-%m-%d')}) "

@@ -12,7 +12,8 @@ from the arguments, so an agent can't reach another task or another person.
               teammate is written for it (`lead`: {name, role, steps, tools}):
               {agent?, lead?, brief, review_by?}
   ask       — ask an agent one question: {agent?, lead?, question}
-  escalate  — a decision or a yes only the person can give: {question}
+  escalate  — a decision or a yes only the person can give: {question, kind}
+              (kind: needs_info, destructive or design_shift)
   propose_agent — no agent fits: {need, why}. It's drafted, proven and
               waits for an admin (`src/apollo/gaps.py`); this run carries on.
 """
@@ -88,7 +89,8 @@ def _do(db, owner: str, task, agent_id: Optional[str], args: Dict[str, Any]) -> 
         return _out(said + " You run again with the report when it lands; end this run now, saying "
                            "what you handed off."), ([run] if run else [])
     if action == "escalate":
-        F.escalate(db, owner, task, from_agent=me, question=args.get("question"))
+        F.escalate(db, owner, task, from_agent=me, question=args.get("question"),
+                   kind=args.get("kind"))
         db.commit()
         return _out("The person has the question. End this run; you run again with their answer."), []
     if action == "propose_agent":

@@ -669,3 +669,32 @@ def test_a_request_that_never_answers_is_given_up_on_so_the_deck_keeps_polling()
     assert "Apollo took too long to answer." in api
     loop = src[src.index("function _loop() {"):src.index("/** Put the deck on the page")]
     assert "finally { if (_deck) _loop(); }" in loop, "the next poll is set only once this one ends, so it must end"
+
+
+def test_a_goal_that_asks_says_why_on_the_board_and_under_needs_you(box):
+    """The owner's Keystone test (2026-12-05): Needs you is only ever for
+    information or his authority, flagged potentially destructive or a design
+    shift, and the flag shows wherever the question does."""
+    o = _run(box, _PREAMBLE, """
+        const ASK = { ...GOAL, state: 'needs_you', run: { status: 'none' }, next_step: null,
+                      question: 'Delete the old keystone-inc folder and start clean?',
+                      ask_kind: 'destructive', ask_words: 'Potentially destructive' };
+        server.tasks = [ASK, { ...ASK, id: 'g2', title: 'Pick a host', question: 'Netlify or Pages?',
+                               ask_kind: null, ask_words: null }];
+        server.team = { ...SOLO, members: [{ ...SOLO.members[0], state: 'needs_you' }] };
+        D.mountDeck();
+        await D.openGoal('g1');
+        await settle();
+        const rows = needs().querySelectorAll('.apo-need');
+        const flag = (el) => { const f = el.querySelector('.apo-ask-kind'); return f ? [f.textContent, f.className] : null; };
+        const o = {
+          board: flag(section('Needs your answer')),
+          side: flag(rows.find((r) => r.dataset.taskId === 'g1')),
+          plain: flag(rows.find((r) => r.dataset.taskId === 'g2')),
+        };
+        D.unmountDeck();
+        out(o);
+    """)
+    assert o["board"] == ["Potentially destructive", "apo-ask-kind apo-ask-destructive"]
+    assert o["side"] == ["Potentially destructive", "apo-ask-kind apo-ask-destructive"]
+    assert o["plain"] is None, "a question with no reason on it draws no flag"

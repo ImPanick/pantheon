@@ -52156,6 +52156,13 @@ div.apo-dev-b { cursor: default; }
 
 .apo-needs .apo-need { padding: 8px; border-radius: 10px; background: var(--ctl-tint); display: flex; flex-direction: column; gap: 6px; }
 .apo-q { margin: 0; font-size: 13px; }
+.apo-ask-kind {
+  align-self: flex-start; font-size: 11px; font-weight: 600; letter-spacing: .02em; padding: 1px 7px;
+  border-radius: 999px; border: 1px solid currentColor; color: var(--color-accent);
+}
+.apo-ask-destructive { color: var(--color-danger); }
+.apo-ask-design_shift { color: var(--color-warning); }
+.apo-ask-run_stopped { color: var(--ctl-text-3); }
 .apo-answer, .apo-budget-form, .apo-add, .apo-edit { display: flex; gap: 6px; align-items: center; }
 .apo-input {
   flex: 1 1 auto; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px;

@@ -407,7 +407,8 @@ FUNCTION_TOOL_SCHEMAS = [
                     "lead": {"type": "object", "description": "delegate/ask with no agent: the teammate to write for the job", "properties": {"name": {"type": "string", "description": "a short name for the teammate (Cert renewer)"}, "role": {"type": "string", "description": "what it does, in a line"}, "steps": {"type": "array", "items": {"type": "string"}, "description": "how it should work, a line each"}, "tools": {"type": "array", "items": {"type": "string"}, "description": "tool names it needs; read and search tools by default, and anything that changes things asks the person first"}}},
                     "brief": {"type": "string", "description": "delegate: what done looks like and what the agent needs to know"},
                     "review_by": {"type": "string", "description": "delegate: an agent id to review the work, or person to have the person check it; leave out for no review"},
-                    "question": {"type": "string", "description": "ask: the one question; escalate: the decision or yes only the person can give"}
+                    "question": {"type": "string", "description": "ask: the one question; escalate: the decision or yes only the person can give"},
+                    "kind": {"type": "string", "enum": ["needs_info", "destructive", "design_shift"]}
                 },
                 "required": ["action"]
             }

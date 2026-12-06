@@ -391,3 +391,21 @@ export function capWords(share, auto = CAP_AUTO) {
   const now = Math.round((none ? (auto > 0 && auto <= 1 ? auto : CAP_AUTO) : share) * 100);
   return { now, text: none ? 'Automatic' : `Board up to ${now}% of the page` };
 }
+
+/** The goal whose project the Apollo page opens in the Code window now, or
+ *  null. The owner's Keystone test (2026-12-05): a coding goal "must use the
+ *  IDE... So the user can see everything in real-time". A goal that writes
+ *  code carries its project (`code_project`) once its lead's run starts
+ *  there. It opens once per goal in this browser (`opened`, the goal ids
+ *  already opened), only while the goal is being worked on, and never on a
+ *  phone, where the Code window would cover the whole page: there the goal's
+ *  own Watch in Code button opens it. */
+export function codeToOpen(tasks, opened, phone) {
+  if (phone) return null;
+  const seen = new Set(opened || []);
+  for (const t of tasks || []) {
+    const p = t && t.code_project;
+    if (p && p.path && t.state === 'working' && !t.parent_id && !seen.has(t.id)) return t;
+  }
+  return null;
+}
