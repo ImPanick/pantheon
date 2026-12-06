@@ -343,8 +343,13 @@ export function createTerminalPanel(opts) {
       for (const b of bytes) { all.set(b, at); at += b.length; }
       s.flushing = s.flushing.then(() => api('/api/code/term/write', {
         method: 'POST', body: { id: s.id, data_b64: bytesToB64(all) },
-      })).catch((e) => {
-        if (e && e.status === 404) _ended(s, null, true);
+      })).then(() => { s.writeFailed = false; }).catch((e) => {
+        if (e && e.status === 404) { _ended(s, null, true); return; }
+        // `B2442`: keys that didn't reach the process are said once, not lost quietly.
+        if (s.writeFailed || !s.term) return;
+        s.writeFailed = true;
+        const why = (e && e.message) || 'the workstation didn’t answer';
+        s.term.write(`\r\n\x1b[2m[What you typed didn't reach the process: ${why}. Type it again.]\x1b[0m\r\n`);
       });
     }, 4);
   }
@@ -495,13 +500,22 @@ export function createTerminalPanel(opts) {
   }
 
   /** List the workstation's processes and attach to each one not yet shown. */
-  async function attachAll() {
+  // `B2442`: asked again as the agent works, so its background jobs show up
+  // as they start; one read at a time, so no job is attached twice.
+  let _attaching = null;
+  function attachAll() {
+    if (!_attaching) _attaching = _attachAll().finally(() => { _attaching = null; });
+    return _attaching;
+  }
+
+  async function _attachAll() {
     let got;
+    const known = new Set(sessions.keys());   // a terminal opened while this reads isn't in its answer yet
     try { got = await api('/api/code/term/list'); } catch (_) { return; }
     const procs = (got && got.procs) || [];
     const live = new Set(procs.map((p) => p.id));
     for (const s of [...sessions.values()]) {
-      if (!live.has(s.id) && !s.gone) _ended(s, s.exitCode, true);
+      if (known.has(s.id) && !live.has(s.id) && !s.gone) _ended(s, s.exitCode, true);
     }
     let added = false;
     for (const p of procs) {

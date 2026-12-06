@@ -930,6 +930,21 @@ def setup_code_routes() -> APIRouter:
                 raise HTTPException(400, "“keep_sessions” lists the project's other chats.")
             if paths is not None:
                 raise HTTPException(400, "Name the files, or the chats whose files stay, not both.")
+        # What a goal at work in the project wrote stays too: an undo in the
+        # Code chat is that chat's, not the goal's.
+        if paths is None:
+            owner = require_user(request)
+            session = _label(body.get("session"))
+
+            def kept():
+                from core.database import SessionLocal
+                from src.apollo import code_project as CP
+                db = SessionLocal()
+                try:
+                    return CP.keep_for_undo(db, owner, place.root, session, keep)
+                finally:
+                    db.close()
+            keep = await asyncio.to_thread(kept)
         return await _checkpoint_call(place, C.restore, body.get("to"),
                                       session=_label(body.get("session")), paths=paths,
                                       revert_message=body.get("revert_message"),
@@ -1373,9 +1388,14 @@ def setup_code_routes() -> APIRouter:
         from src import code_lsp as L
         body = await _json(request)
         server = body.get("server")
+        place_project = body.get("project")
+        if server is None:
+            # `B2442`: none named is every server running in the project.
+            place = await _place(request, place_project)
+            return {"stopped": await L.restart_all(place.client, place.account, place.root)}
         if server not in {s.id for s in L.SERVERS}:
             raise HTTPException(400, "“server” names one of Pantheon's language servers.")
-        place = await _place(request, body.get("project"))
+        place = await _place(request, place_project)
         stopped = await L.restart(place.client, place.account, place.root, server)
         return {"stopped": stopped}
 
@@ -1922,7 +1942,7 @@ def setup_code_routes() -> APIRouter:
         place = await _place(request, body.get("project"))
         rel = _pending_rel(place, body.get("path"))
         return await _pending_call(place, PD.set_base, rel, base=body.get("base"),
-                                   expect=body.get("expect"))
+                                   expect=body.get("expect"), done=body.get("done") is True)
 
     @router.post("/pending/accept")
     async def code_pending_accept(request: Request):
@@ -1949,9 +1969,28 @@ def setup_code_routes() -> APIRouter:
             name = inline_name(agent)
         elif isinstance(agent, str) and agent and len(agent) <= 120:
             name = (await asyncio.to_thread(CP.names, owner, [agent])).get(agent, "")
-        return await _pending_call(place, PD.deny, rel, reason=body.get("reason"),
-                                   lines=body.get("lines"), removed=body.get("removed"),
-                                   agent_name=name)
+        got = await _pending_call(place, PD.deny, rel, reason=body.get("reason"),
+                                  lines=body.get("lines"), removed=body.get("removed"),
+                                  agent_name=name)
+        # A goal lead's change goes back to that lead while it runs, not to the
+        # Code chat in front (`delivered`); otherwise the window hands it over.
+        session = str((got.get("ask") or {}).get("session") or "")
+        if session:
+            def lead_of():
+                from core.database import SessionLocal
+                from src.apollo import code_project as CP
+                from src.apollo.chat import lead_name
+                db = SessionLocal()
+                try:
+                    t = CP.goal_chats(db, owner, place.root).get(session)
+                    return lead_name(owner, t.lead_agent) if t is not None else None
+                finally:
+                    db.close()
+            lead = await asyncio.to_thread(lead_of)
+            if lead:
+                from src.apollo import code_project as CP
+                got["delivered"] = CP.deny_to_lead(session, got.get("message") or "", lead)
+        return got
 
     @router.post("/pending/mine")
     async def code_pending_mine(request: Request):

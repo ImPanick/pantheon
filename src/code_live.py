@@ -289,6 +289,7 @@ class LiveDoc:
         self.log_start = 0
         self.disk_text = text                 # what the file holds, as far as this knows
         self.disk_sha = _sha(text)
+        self.eol = "\n"                       # `B2442`: the line ending the file is written with
         self.peers: Dict[str, Peer] = {}
         self._colors = 0
         self.hold = 0                         # agents at work: no flush, no disk check
@@ -433,8 +434,26 @@ def docs_of(account: str) -> List[LiveDoc]:
     return [d for (a, _p), d in list(_docs.items()) if a == account and not d.gone]
 
 
+def line_ending(data: bytes) -> str:
+    """`B2442`: the ending most of a file's lines use, so it is written back the
+    way it came: a Windows file stays CRLF."""
+    crlf = data.count(b"\r\n")
+    return "\r\n" if crlf and crlf * 2 >= data.count(b"\n") else "\n"
+
+
+def on_disk(text: str, eol: str) -> str:
+    """The text as the file holds it: `text` with `eol` between its lines."""
+    return text.replace("\n", eol) if eol != "\n" else text
+
+
 async def _read_disk(client, account: str, path: str) -> Optional[str]:
     """The file's text now; None when it isn't there, isn't text or is too big."""
+    got = await _read_disk_eol(client, account, path)
+    return got[0] if got else None
+
+
+async def _read_disk_eol(client, account: str, path: str) -> Optional[Tuple[str, str]]:
+    """The file's text now (with `\n` lines) and its line ending."""
     from src.workstation_client import WorkstationError
     try:
         got = await client.read(account, path, max_bytes=LIVE_MAX_BYTES + 1)
@@ -446,7 +465,7 @@ async def _read_disk(client, account: str, path: str) -> Optional[str]:
     if got.get("truncated") or len(data) > LIVE_MAX_BYTES or b"\0" in data[:8000]:
         return None
     try:
-        return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"), line_ending(data)
     except UnicodeDecodeError:
         return None
 
@@ -462,7 +481,7 @@ async def _flush_locked(doc: LiveDoc) -> bool:
     if doc.text == doc.disk_text:
         return False
     text = doc.text
-    await doc.client.write(doc.account, doc.path, text.encode("utf-8"), make_dirs=True)
+    await doc.client.write(doc.account, doc.path, on_disk(text, doc.eol).encode("utf-8"), make_dirs=True)
     doc.disk_text = text
     doc.disk_sha = _sha(text)
     return True
@@ -521,12 +540,15 @@ async def join(client, account: str, path: str, *, user: str, name: str, client_
     cid = _client_id(client_id)
     doc = doc_for(account, path)
     if doc is None:
-        text = await _read_disk(client, account, path)
-        if text is None:
+        got = await _read_disk_eol(client, account, path)
+        if got is None:
             raise LiveError(415, "This file isn't text the editor can share live.")
+        text, eol = got
         doc = _docs.setdefault((account, path), LiveDoc(account, path, client, text))
         if doc.gone:
             doc = _docs[(account, path)] = LiveDoc(account, path, client, text)
+        if doc.version == 0:
+            doc.eol = eol
     async with doc.lock:
         doc._forget_old()
         peer = doc.peers.get(cid)
@@ -644,7 +666,8 @@ async def save(account: str, path: str, *, user: str, client_id: Any) -> Dict[st
         _peer(doc, _client_id(client_id), user)
         await check_disk_locked(doc)
         await _flush_locked(doc)
-        return {"version": doc.version, "sha256": doc.disk_sha}
+        # The file's own hash, endings and all, so a later plain save's base matches it.
+        return {"version": doc.version, "sha256": _sha(on_disk(doc.disk_text, doc.eol))}
 
 
 async def check_disk_locked(doc: LiveDoc) -> None:

@@ -181,6 +181,47 @@ export function mineRanges(text, mine, path) {
   return out;
 }
 
+/* ── accepted means done (`code-ide` P26, `B2440`) ── */
+
+/**
+ * A guard for reading the pending list: a read that started before an accept
+ * (or any other change the window made to the list) answers with the list as
+ * it was, and would put accepted files back. `begin()` before the read,
+ * `fresh(token)` after it; `bump()` on every change the window makes.
+ */
+export function loadGuard() {
+  let rev = 0;
+  return {
+    begin: () => rev,
+    bump: () => { rev += 1; },
+    fresh: (token) => token === rev,
+  };
+}
+
+/**
+ * The review pane's mark for each of its `paths`: `waits` (in `pending`, a
+ * Set), `accepted` (it waited, in `waited`, and no longer does) or `changed`
+ * (a change that never waited: binary, too big, or the person's own).
+ */
+export function reviewMarks(paths, pending, waited) {
+  const out = {};
+  for (const p of paths) out[p] = pending.has(p) ? 'waits' : (waited.has(p) ? 'accepted' : 'changed');
+  return out;
+}
+
+/** Whether nothing the pane shows waits any more, and something was accepted. */
+export function reviewSettled(paths, pending, waited) {
+  return !paths.some((p) => pending.has(p)) && paths.some((p) => waited.has(p));
+}
+
+/** The chat's line under a message that changed `n` files, `waiting` of them pending. */
+export function changedLine(n, waiting) {
+  const files = `${n} file${n === 1 ? '' : 's'} changed`;
+  if (!waiting) return `${files}, all accepted`;
+  if (waiting === n) return `${files}, waiting for you`;
+  return `${files}, ${waiting} wait${waiting === 1 ? 's' : ''} for you`;
+}
+
 /**
  * The extension a pending file's editors carry: the unified merge view over
  * `base`, the folding of typing, and the keys. `controls(type, action)` draws
@@ -302,5 +343,5 @@ export function openDenyBox({ at, who, canKeep, lines, on, host }) {
 
 export default {
   KEYS, kit, foldSpecs, toBase, chunkAt, chunkLines, acceptSpec, revertSpec, acceptAllSpec,
-  count, mineRanges, mergeExtension, openDenyBox,
+  count, mineRanges, mergeExtension, openDenyBox, loadGuard, reviewMarks, reviewSettled, changedLine,
 };

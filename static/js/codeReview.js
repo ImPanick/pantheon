@@ -11,6 +11,7 @@
 // a restore of that one path, which records the files as they were first.
 
 import * as M from './codeChatModel.js';
+import * as PD from './codePending.js';
 
 const REVIEWED_SS = 'pantheon-code-reviewed:';
 
@@ -70,6 +71,31 @@ export function createReviewPane(opts) {
   let _mv = null;          // the CodeMirror view(s) shown
   let _gen = 0;
   let _words = {};         // message number -> what the person said, for labels
+  // `code-ide` P26 (`B2440`): the pane's files that waited for Accept while it
+  // was open; one that no longer waits was accepted, and is marked so.
+  let _waited = new Set();
+  let _acceptedHere = false;   // an Accept pressed in the pane, which closes it once nothing here waits
+  const settledNote = _el('p', 'cde-review-settled', 'Every change here is accepted.');
+  settledNote.hidden = true;
+  node.insertBefore(settledNote, page);
+  let _markSig = '';
+
+  function _pendingPaths() {
+    const p = opts.pending;
+    return p ? new Set(p.state().files.keys()) : new Set();
+  }
+  function _noteWaited() {
+    const now = _pendingPaths();
+    for (const f of _files) if (now.has(f.path)) _waited.add(f.path);
+    return now;
+  }
+  function _marks() {
+    return PD.reviewMarks(_files.map((f) => f.path), _pendingPaths(), _waited);
+  }
+  function _accept(paths) {
+    _acceptedHere = true;
+    opts.pending.accept(paths);
+  }
 
   since.addEventListener('change', () => { _base = since.value; _load(); });
 
@@ -109,6 +135,10 @@ export function createReviewPane(opts) {
       const chunks = text && f.status === 'M' ? cm.merge.Chunk.build(T(f.before), T(f.after)) : [];
       return { ...f, text, chunks, rejected: new Set() };
     });
+    _waited = new Set();
+    _acceptedHere = false;
+    _noteWaited();
+    _markSig = JSON.stringify(_marks());
     empty.hidden = !!_files.length;
     empty.textContent = _files.length ? '' : 'Nothing changed since then.';
     undoAll.disabled = !_files.length;
@@ -121,8 +151,11 @@ export function createReviewPane(opts) {
   function _drawList() {
     list.textContent = '';
     const done = _reviewed();
+    const marks = _marks();
     _files.forEach((f, i) => {
       const li = _el('li', `cde-review-file${i === _at ? ' is-on' : ''}`);
+      // Accepted is reviewed: the tick follows, so nothing accepted reads as still open.
+      if (marks[f.path] === 'accepted' && !done.has(f.path)) { _markReviewed(f.path, true); done.add(f.path); }
       const pick = _el('button', 'cde-review-pick');
       pick.type = 'button';
       pick.appendChild(_el('span', `cde-review-st cde-review-st-${f.status}`, f.status));
@@ -131,6 +164,9 @@ export function createReviewPane(opts) {
       // `code-ide` P11 (`B2331`): the agents whose tools wrote it, from their checkpoints.
       const by = Array.isArray(f.by) ? f.by.filter(Boolean) : [];
       if (by.length) pick.appendChild(_el('span', 'cde-review-by', `by ${by.join(', ')}`));
+      if (marks[f.path] === 'accepted') pick.appendChild(_el('span', 'cde-review-mark cde-review-mark-ok', 'Accepted'));
+      else if (marks[f.path] === 'waits') pick.appendChild(_el('span', 'cde-review-mark', 'Waits for you'));
+      li.classList.toggle('is-accepted', marks[f.path] === 'accepted');
       pick.title = `${STATUS[f.status] || 'Changed'}: ${f.path}${by.length ? `, by ${by.join(', ')}` : ''}`;
       pick.addEventListener('click', () => { _at = i; _drawList(); _drawFile(); });
       const tick = _el('input', 'cde-review-tick');
@@ -148,7 +184,7 @@ export function createReviewPane(opts) {
   /** "Accept these": the pending files among the checkpoint's (one message's). */
   const acceptThese = opts.btn('Accept these', () => {
     const p = opts.pending;
-    if (p) p.accept(_files.map((f) => f.path).filter((path) => p.state().files.has(path)));
+    if (p) _accept(_files.map((f) => f.path).filter((path) => p.state().files.has(path)));
   });
   acceptThese.title = 'Accept every change in these files that still waits for you';
   acceptThese.hidden = true;
@@ -163,6 +199,7 @@ export function createReviewPane(opts) {
     const mine = st.mine || [];
     const shown = new Set(_files.map((f) => f.path));
     const these = files.filter((f) => shown.has(f.path)).length;
+    settledNote.hidden = !(_files.length && PD.reviewSettled([...shown], _pendingPaths(), _waited));
     acceptThese.hidden = !these;
     acceptThese.textContent = these ? `Accept these (${these})` : 'Accept these';
     pend.hidden = !files.length && !mine.length;
@@ -170,7 +207,7 @@ export function createReviewPane(opts) {
     if (files.length) {
       const top = _el('div', 'cde-review-pend-head');
       top.appendChild(_el('h6', 'cde-review-pend-t', files.length === 1 ? '1 file waits for you' : `${files.length} files wait for you`));
-      const all = opts.btn('Accept all', () => p.accept(files.map((f) => f.path)), 'cde-btn-primary');
+      const all = opts.btn('Accept all', () => _accept(files.map((f) => f.path)), 'cde-btn-primary');
       all.title = 'Accept every pending change in every file';
       top.appendChild(all);
       pend.appendChild(top);
@@ -189,7 +226,7 @@ export function createReviewPane(opts) {
         // A denial the agent hasn't answered with a new write yet.
         const asked = (st.asks || []).filter((a) => a.path === f.path && a.at > (f.last || 0)).slice(-1)[0];
         if (asked) li.appendChild(_el('span', 'cde-review-asked', `Sent back: ${asked.reason}`));
-        const ok = opts.btn('Accept', () => p.accept([f.path]));
+        const ok = opts.btn('Accept', () => _accept([f.path]));
         ok.title = `Accept every change in ${f.path}`;
         const no = opts.btn('Deny…', () => p.deny(f.path));
         no.title = `Say what's wrong with the changes in ${f.path}; nothing is removed unless you choose to`;
@@ -229,6 +266,12 @@ export function createReviewPane(opts) {
     const openBtn = opts.btn('Open', () => opts.open(f.path, 1));
     bar.appendChild(openBtn);
     view.appendChild(bar);
+    if (_marks()[f.path] === 'accepted') {
+      // Accepted: the change is shown as it stands, with nothing left to decide.
+      bar.appendChild(_el('span', 'cde-review-mark cde-review-mark-ok', 'Accepted'));
+      if (f.text) _show(f.before || '', f.status === 'D' ? '' : f.after, f.path);
+      return;
+    }
     if (!f.text || f.status !== 'M') {
       const why = f.binary ? 'This file is not text, so it is not shown.'
         : f.too_big ? 'This file is too big to show here.'
@@ -386,9 +429,27 @@ export function createReviewPane(opts) {
     opts.onShown(false);
   }
 
-  /** The pending list changed (`code-ide` P14). */
+  /** The pending list changed (`code-ide` P14): what was accepted is marked,
+   *  and an Accept pressed here that leaves nothing here waiting closes the
+   *  pane, since the review is done (`code-ide` P26, `B2440`). */
   function pendingChanged() {
-    if (!node.hidden) _drawPending();
+    if (node.hidden) return;
+    const now = _noteWaited();
+    if (_acceptedHere && _files.length && PD.reviewSettled(_files.map((f) => f.path), now, _waited)
+        && ![...now].length) {
+      const n = _files.filter((f) => _waited.has(f.path)).length;
+      hide();
+      opts.status(n === 1 ? 'Accepted. Nothing waits for you.' : `Accepted all ${n} files. Nothing waits for you.`, 'ok');
+      return;
+    }
+    _drawPending();
+    // The list and the file are drawn again only when a mark changed, so a
+    // poll of the list never resets the diff being read.
+    const sig = JSON.stringify(_marks());
+    if (sig === _markSig) return;
+    _markSig = sig;
+    _drawList();
+    _drawFile();
   }
 
   return { node, show, hide, pendingChanged, showPage, isShown: () => !node.hidden, destroy: () => { hide(); node.remove(); } };

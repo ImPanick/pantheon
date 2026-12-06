@@ -243,7 +243,9 @@ export function acpView({ api, project, status, filesChanged, drawCard, onState 
       if (_state !== was) onState(_state);
       const ready = events.find((e) => e.type === 'ready');
       if (ready && ready.name) _name = ready.name;
-      if (events.some((e) => e.type === 'wrote')) filesChanged();
+      // `B2441`: the files it wrote, so the tree, Watch and the pending list follow them.
+      const wrote = events.filter((e) => e.type === 'wrote' && e.path).map((e) => e.path);
+      if (events.some((e) => e.type === 'wrote')) filesChanged(wrote.length ? wrote : null);
       if (events.length) paint();
       if (_state === 'ended') { _sid = ''; onState(''); return; }
     }
@@ -318,6 +320,8 @@ export function acpView({ api, project, status, filesChanged, drawCard, onState 
     busy: () => _state === 'working',
     active: () => !!_agent,
     agent: () => _agent,
+    /** `B2441`: where this agent's own checkpoints are, for the chat's Undo. */
+    marks: () => ({ session: _sid ? `acp-${_sid}` : '', turns: _sid ? _turns : 0, busy: _state === 'working', name: _name }),
   };
 }
 
