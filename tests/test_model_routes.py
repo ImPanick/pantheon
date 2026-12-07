@@ -2280,4 +2280,4 @@ def test_manual_refresh_timeout_offers_nothing_and_says_why(monkeypatch):
     assert ep.cached_models is None
     assert db.commits == 1
     assert response.headers["X-Model-Refresh-Status"] == "failed"
-    assert response.headers["X-Model-Refresh-Warning"] == "proxy isn't answering."
+    assert response.headers["X-Model-Refresh-Warning"] == "proxy didn't answer in time."

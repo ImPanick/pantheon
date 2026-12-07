@@ -146,7 +146,7 @@ def test_a_chat_on_an_endpoint_that_is_not_answering_is_refused_at_once(world):
     world.chat("s1", url + "/chat/completions", "alpha-7b")
     res = _send(world, "s1")
     assert res.status_code == 503
-    assert res.json()["detail"] == "Office LLM isn't answering. Pick another from the model menu."
+    assert res.json()["detail"] == "Nothing is listening at Office LLM's address. Pick another from the model menu."
 
 
 def test_a_chat_on_a_model_its_endpoint_no_longer_lists_is_refused_unsent(world):
@@ -379,7 +379,7 @@ def test_the_agents_list_models_names_only_what_was_listed(world, monkeypatch):
     world.add("dead", f"http://127.0.0.1:{closed_port()}/v1", name="Dead box", endpoint_kind="local")
     out = asyncio.run(list_models("", owner="ada"))["results"]
     assert "`alpha-7b`" in out and "`claude-fixture-sonnet`" in out
-    assert "Dead box isn't answering." in out
+    assert "Nothing is listening at Dead box's address." in out
     assert "(endpoint offline)" not in out
     assert "claude-sonnet-4" not in out and "claude-opus-4" not in out
 
