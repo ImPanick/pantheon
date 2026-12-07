@@ -194,7 +194,10 @@ async def list_checkpoints(client, account: str, home: str, project: str, *,
     """The project's checkpoints, newest first; only one chat's with `session`."""
     gdir = git_dir(home, project)
     g = _git(gdir, project)
-    n = max(1, min(int(limit), LIST_MAX * 5))
+    # One chat's marks are read from further back (`B2441`): with several
+    # lanes and agents at work, its own message's mark can be hundreds of
+    # checkpoints behind the newest.
+    n = LIST_MAX * 5 if session else max(1, min(int(limit), LIST_MAX * 5))
     script = (f"[ -f {shlex.quote(gdir)}/HEAD ] || exit 0; "
               f"{g} rev-parse -q --verify HEAD >/dev/null || exit 0; "
               f"{g} log -n {n} --format='%H{_FIELD}%P{_FIELD}%ct{_FIELD}%B{_SEP}'")

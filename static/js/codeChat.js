@@ -51,6 +51,7 @@ import { renderAskUserCard } from './chatRenderer.js?v=20261009census';
 import { sseEvents, approvalOf } from './apolloPaneModel.js';
 import * as M from './codeChatModel.js';
 import { childStrip, REVIEW_MESSAGE } from './codeChildren.js';
+import { changedLine } from './codePending.js';
 import { acpView, acpOptions, isAcpValue, loadAcpAgents, ACP_PREFIX } from './codeAcp.js';
 import { compactionNoticeText } from './agentStops.js';
 import { createQuoteTray, createQuoteBar, afterTake, cleanQuote, withQuotes, splitQuotes, queueLabel, renderQuoteCards } from './replyQuotes.js';
@@ -206,7 +207,7 @@ export function createCodeChat(opts) {
     api: (url, init) => opts.api(url, init),
     project: () => _project,
     status: (t, tone) => opts.status(t, tone),
-    filesChanged: () => opts.filesChanged(),
+    filesChanged: (paths) => opts.filesChanged(paths),
     drawCard: renderAskUserCard,   // Pantheon's own approval card, for the outside agent's questions too
     onState: (state) => { stopBtn.hidden = state !== 'working'; },
   });
@@ -841,9 +842,34 @@ export function createCodeChat(opts) {
     }
   }
 
+  // `code-ide` P26 (`B2440`): the files the last message changed, and which
+  // of them waited for the person's Accept, so the line says when they are
+  // all accepted rather than reading as still under review.
+  let _changed = [];
+  let _waited = new Set();
+  let _pendingNow = new Set();
+
+  function _paintChanged() {
+    const span = changes.querySelector('.cde-chat-changed');
+    if (!span || !_changed.length) return;
+    const waiting = _changed.filter((p) => _pendingNow.has(p)).length;
+    const n = _changed.length;
+    span.textContent = _waited.size ? changedLine(n, waiting) : `${n} file${n === 1 ? '' : 's'} changed`;
+    span.classList.toggle('is-accepted', !!_waited.size && !waiting);
+  }
+
+  /** The window's pending list changed: `paths`, a Set of what waits now. */
+  function pendingChanged(paths) {
+    _pendingNow = paths instanceof Set ? paths : new Set(paths || []);
+    for (const p of _changed) if (_pendingNow.has(p)) _waited.add(p);
+    _paintChanged();
+  }
+
   async function _showChanges() {
     changes.textContent = '';
     changes.hidden = true;
+    _changed = [];
+    _waited = new Set();
     // `B2435`: after a chain, everything it changed, from its first message.
     const base = _chain.base || _lastMark;
     if (!base || !_project) return 0;
@@ -853,7 +879,10 @@ export function createCodeChat(opts) {
     } catch (_) { return 0; }   // the line is a shortcut; Review still lists everything
     const n = ((got && got.files) || []).length;
     if (!n) return 0;
-    changes.appendChild(_el('span', 'cde-chat-changed', `${n} file${n === 1 ? '' : 's'} changed`));
+    _changed = (got.files || []).map((f) => f.path);
+    _waited = new Set(_changed.filter((p) => _pendingNow.has(p)));
+    changes.appendChild(_el('span', 'cde-chat-changed', ''));
+    _paintChanged();
     changes.appendChild(opts.btn('Review', () => opts.review(base, _words())));
     changes.appendChild(opts.btn('Undo', () => undo()));
     changes.hidden = false;
@@ -1081,8 +1110,8 @@ export function createCodeChat(opts) {
     redoBtn.disabled = !list.length;
   }
 
-  async function _mark(n) {
-    const got = await opts.api(`/api/code/checkpoints?project=${encodeURIComponent(_project)}&session=${encodeURIComponent(_sid)}`);
+  async function _mark(n, session = _sid) {
+    const got = await opts.api(`/api/code/checkpoints?project=${encodeURIComponent(_project)}&session=${encodeURIComponent(session)}`);
     return M.markFor((got && got.checkpoints) || [], n);
   }
 
@@ -1102,10 +1131,10 @@ export function createCodeChat(opts) {
     }
   }
 
-  async function _filesBack(n) {
-    const mark = await _mark(n);
+  async function _filesBack(n, session = _sid) {
+    const mark = await _mark(n, session);
     if (!mark) throw new Error(`There is no checkpoint from before message ${n}, so its files cannot be put back.`);
-    const got = await opts.api('/api/code/checkpoints/restore', { method: 'POST', body: { project: _project, to: mark.id, session: _sid, revert_message: n, ..._keep() } });
+    const got = await opts.api('/api/code/checkpoints/restore', { method: 'POST', body: { project: _project, to: mark.id, session, revert_message: n, ..._keep() } });
     opts.filesChanged();
     _sayKept(got);
     return got;
@@ -1115,10 +1144,15 @@ export function createCodeChat(opts) {
    *  puts the files back as they were before Undo. */
   async function undo() {
     if (_busy) { opts.status('Stop the run first, or let it finish.', 'warn'); return; }
-    const total = _turns.filter((t) => t.role === 'user').length;
-    if (!total || !_sid) return;
+    // `B2441`: with an outside agent picked, Undo is its newest message's, from
+    // its own marks; Pantheon's agent's mark would undo every change since.
+    const acp = outside.active() ? outside.marks() : null;
+    if (acp && acp.busy) { opts.status('Stop the outside agent first, or let it finish.', 'warn'); return; }
+    const total = acp ? acp.turns : _turns.filter((t) => t.role === 'user').length;
+    const session = acp ? acp.session : _sid;
+    if (!total || !session) { if (acp) opts.status(`${acp.name || 'The outside agent'} has changed nothing here to undo.`); return; }
     try {
-      const got = await _filesBack(total);
+      const got = await _filesBack(total, session);
       _setRedo([..._redoStack(), got.undo]);
       _say(`Put the files back as they were before message ${total}. Redo brings the changes back.`);
       changes.hidden = true;
@@ -1550,6 +1584,7 @@ export function createCodeChat(opts) {
     setProject,
     askAboutSelection,
     handOver,
+    pendingChanged,
     /** The model this chat sends to, for Ctrl+K (`B2335`): `{endpoint_id, model, label}` or null. */
     model: () => _route(),
     // `code-ide` P16: the models the person can reach, for the completion picker.
@@ -1557,7 +1592,9 @@ export function createCodeChat(opts) {
     undo,
     redo,
     focus: () => input.focus(),
-    destroy: () => { ++_gen; outside.stop(); node.remove(); },
+    // `B2441`: the sub-task strip stops too, or a reviewer finishing later
+    // starts a turn in a chat that is gone.
+    destroy: () => { ++_gen; outside.stop(); kids.stop(); node.remove(); },
     // `B2438`: what the lanes' strip shows and asks of each lane.
     session: () => _sid,
     project: () => _project,
