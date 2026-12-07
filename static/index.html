@@ -3849,10 +3849,10 @@
               </div>
               <div class="settings-row">
                 <label class="settings-label" for="set-agentBudgetMax">Ceiling when scaling</label>
-                <input id="set-agentBudgetMax" type="text" inputmode="numeric" placeholder="200000" class="settings-select settings-control-wide">
+                <input id="set-agentBudgetMax" type="text" inputmode="numeric" placeholder="No ceiling" class="settings-select settings-control-wide">
               </div>
               <div class="admin-toggle-sub" style="margin:-4px 0 4px;font-size:11px;opacity:0.6;line-height:1.4;">
-                Caps the scaled budget. A fixed number above is used as typed.
+                Caps the scaled budget. Empty: the model's window decides. A fixed number above is used as typed.
               </div>
               <!-- P3-21 / D-2026-09-08-02. This number is the MACHINE's, not
                    the preset's. On local inference every preset's max_tokens

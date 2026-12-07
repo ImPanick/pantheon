@@ -1498,14 +1498,35 @@ def endpoint_down_line(ep: Any) -> str:
     if state.get("loading"):
         return f"{name} is loading its model."
     if state.get("answered"):
+        # A local server that is up with nothing loaded answers an empty list
+        # (Strata does this until a model is loaded), so say that plainly.
+        if (getattr(ep, "endpoint_kind", "") or "").lower() == "local":
+            return f"{name} answered, but has no model loaded."
         return f"{name} lists no models."
     # A list call answered 401/403 did answer: it refused the credential.
     # Driven (fx4-models, 8751): an Anthropic key Anthropic refuses read
     # "isn't answering", which says the wrong why.
-    if str(state.get("error") or "").startswith(("HTTP 401", "HTTP 403")):
+    error = str(state.get("error") or "")
+    if error.startswith(("HTTP 401", "HTTP 403")):
         if getattr(ep, "api_key", None) or getattr(ep, "provider_auth_id", None):
             return f"{name} refused its key."
         return f"{name} wants a key."
+    # Two local servers on one machine (LM Studio and Strata, Cybertooth,
+    # 2026-12-07): one stopped listing while the other ran, Retry included,
+    # and the line said "isn't answering" whatever the server did. A 404 from
+    # something else on that port, a 503 from a server that could not start
+    # its engine and a list that took too long all read alike. The line says
+    # which, so the cause is on the screen and not in a log.
+    status = re.match(r"HTTP (\d{3})\b", error)
+    if status:
+        return f"{name} answered HTTP {status.group(1)} when asked for its models."
+    low = error.lower()
+    if "rate-limited us" in low:
+        return f"{name} asked Pantheon to slow down, so it is waiting before asking again."
+    if any(k in low for k in ("refused", "all connection attempts failed")):
+        return f"Nothing is listening at {name}'s address."
+    if "timed out" in low or "timeout" in low:
+        return f"{name} didn't answer in time."
     return f"{name} isn't answering."
 
 
