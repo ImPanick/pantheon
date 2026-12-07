@@ -389,6 +389,10 @@ PLAN_MODE_READONLY_TOOLS = {
     # `B1755`. Reads the tool register and loads names into the turn's set;
     # writes nothing.
     "find_tools",
+    # The owner's Keystone run (2026-12-07): a plan is a task list, and
+    # `todowrite` writes only this run's own (`coding_tools._TODO_DIR`) —
+    # nothing in the project, so planning can keep one.
+    "todowrite",
 }
 
 
@@ -406,7 +410,7 @@ PLAN_MODE_READONLY_TOOLS = {
 # here — read-only tools are covered by the allowlist. Keep in sync when adding
 # new mutating tools.
 _PLAN_MODE_KNOWN_MUTATORS = {
-    "write_file", "edit_file", "apply_patch", "todowrite",
+    "write_file", "edit_file", "apply_patch",
     "create_document", "edit_document", "update_document",
     "suggest_document", "manage_documents", "create_session", "manage_session",
     "send_to_session", "pipeline", "manage_memory", "manage_skills",
