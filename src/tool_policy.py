@@ -263,6 +263,19 @@ DISABLED_FOR_TURN = "Tool use is disabled for this turn."
 GENERIC_REFUSALS = frozenset({DISABLED_FOR_REQUEST, DISABLED_FOR_TURN})
 
 
+# The owner's Keystone run in Code (2026-12-07): an Apollo goal lead, whose
+# kit keeps a plan with `update_plan` and changes files with `write_file`, was
+# told by the workspace coding rules to keep its task list with `todowrite`,
+# and the call was refused as outside the agent's tools. `todowrite` writes
+# only this run's own checklist (`coding_tools._TODO_DIR`), so an agent's kit
+# that lets it keep a plan or change files lets it keep its task list. A
+# workflow step's list is its author's pick, and stays exactly that.
+AGENT_KIT = "this agent's"
+CHECKLIST_RIDERS: Mapping[str, frozenset] = {
+    "todowrite": frozenset({"update_plan", "write_file", "edit_file", "apply_patch"}),
+}
+
+
 @dataclass(frozen=True)
 class ToolPolicy:
     """Effective tool behavior for one agent turn."""
@@ -350,8 +363,19 @@ class ToolPolicy:
             return False
         if not isinstance(tool_name, str) or not tool_name:
             return True
+        if (self.allowed_owner == AGENT_KIT and tool_name in CHECKLIST_RIDERS
+                and not CHECKLIST_RIDERS[tool_name].isdisjoint(self.allowed_tools)):
+            return False
         from src.tool_security import email_tool_policy_names
         return email_tool_policy_names(tool_name).isdisjoint(self.allowed_tools)
+
+    def selection(self) -> Optional[frozenset]:
+        """The allowlist with the tools that ride on it (`CHECKLIST_RIDERS`),
+        or `None` when the turn has no list."""
+        if self.allowed_tools is None:
+            return None
+        return frozenset(self.allowed_tools) | frozenset(
+            name for name in CHECKLIST_RIDERS if not self.outside_allowed(name))
 
     def blocks(self, tool_name: Optional[str]) -> bool:
         if not tool_name:
