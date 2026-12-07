@@ -159,6 +159,12 @@ export function createCodeChat(opts) {
   const ask = _el('div', 'cde-chat-ask');
   const changes = _el('div', 'cde-chat-changes');
   changes.hidden = true;
+  // `B2446`: a finished plan waits here for the person's go-ahead before the
+  // chat leaves Plan mode; Until done never carries a plan into Build alone.
+  const planGate = _el('div', 'cde-chat-plan-gate');
+  planGate.hidden = true;
+  planGate.setAttribute('role', 'group');
+  planGate.setAttribute('aria-label', 'The plan is ready');
   const queued = _el('div', 'cde-chat-queued');
   queued.hidden = true;
 
@@ -211,7 +217,7 @@ export function createCodeChat(opts) {
     drawCard: renderAskUserCard,   // Pantheon's own approval card, for the outside agent's questions too
     onState: (state) => { stopBtn.hidden = state !== 'working'; },
   });
-  node.append(head, route, log, outside.node, ask, changes, kids.node, queued, form, grip);  // last, so the positioned grip paints above the rest without a z-index
+  node.append(head, route, log, outside.node, ask, planGate, changes, kids.node, queued, form, grip);  // last, so the positioned grip paints above the rest without a z-index
 
   let _project = '';
   let _sid = '';
@@ -268,9 +274,43 @@ export function createCodeChat(opts) {
     buildBtn.setAttribute('aria-checked', String(!_plan));
     node.classList.toggle('cde-chat-planning', _plan);
   }
-  planBtn.addEventListener('click', () => { _plan = true; _lsSet(PLAN_LS, true); _paintPlan(); });
-  buildBtn.addEventListener('click', () => { _plan = false; _lsSet(PLAN_LS, false); _paintPlan(); });
+  planBtn.addEventListener('click', () => { _plan = true; _lsSet(PLAN_LS, true); _paintPlan(); _paintGate(); });
+  buildBtn.addEventListener('click', () => { _plan = false; _lsSet(PLAN_LS, false); _paintPlan(); _paintGate(); });
   _paintPlan();
+
+  // `B2446`: the two answers to a finished plan.
+  planGate.append(
+    _el('span', 'cde-chat-plan-gate-t', 'The plan is ready.'),
+    opts.btn("I've reviewed the plan and concur", () => _approvePlan(), 'cde-btn-primary'),
+    opts.btn('Make changes', () => _revisePlan()),
+  );
+
+  /** Show the plan gate when Plan mode's newest reply is a finished plan. */
+  function _paintGate() {
+    const show = _plan && !_busy && M.planReady(_replyOf(_turns), _stepOf(_turns));
+    planGate.hidden = !show;
+    if (show) nextRow.hidden = true;
+    return show;
+  }
+
+  /** The person concurs: Build mode, and the plan runs to the end. */
+  async function _approvePlan() {
+    if (_busy) return;
+    planGate.hidden = true;
+    _plan = false;
+    _lsSet(PLAN_LS, false);
+    _paintPlan();
+    _chain = { on: true, runs: 0, idle: 0, base: '' };
+    _stopAsked = false;
+    await _send(M.PLAN_GO_PROMPT);
+  }
+
+  /** The person wants changes: stay in Plan, and wait for their words. */
+  function _revisePlan() {
+    planGate.hidden = true;
+    _say('Still planning. Say what to change, and the revised plan comes back here for your go-ahead.', 'cde-chat-plan-held');
+    input.focus();
+  }
 
   /* ── chats, per project ── */
 
@@ -493,14 +533,20 @@ export function createCodeChat(opts) {
     }
     _drawAll();
     // `B2435`: the meter and the next step follow the chat on screen.
-    if (!_busy) _paintNext(_stepOf(_turns));
+    if (!_busy) { _paintNext(_stepOf(_turns)); _paintGate(); }
     _measure();
+  }
+
+  /** The newest reply's text, or ''. */
+  function _replyOf(turns) {
+    const reply = [...turns].reverse().find((t) => t.role === 'assistant' && !t.note);
+    return reply ? reply.text : '';
   }
 
   /** The newest reply's next step (`B2435`). */
   function _stepOf(turns) {
-    const reply = [...turns].reverse().find((t) => t.role === 'assistant' && !t.note);
-    return reply ? M.nextStepOf(reply.text) : null;
+    const text = _replyOf(turns);
+    return text ? M.nextStepOf(text) : null;
   }
 
   function _say(text, cls = '') {
@@ -791,6 +837,7 @@ export function createCodeChat(opts) {
     _lastEnd = null;
     _setBusy(true);
     _paintNext(null);
+    planGate.hidden = true;
     changes.hidden = true;
     try {
       if (!_sid) {
@@ -833,6 +880,7 @@ export function createCodeChat(opts) {
     const step = _stepOf(_turns);
     if (_chain.on && await _keepGoing(step)) return;
     _paintNext(step);
+    _paintGate();
     const changed = await _showChanges();
     if (changed && _autoReview && !ask.firstChild && !_queue.length) await _startReview();
     if (_queue.length && !ask.firstChild) {
@@ -961,11 +1009,18 @@ export function createCodeChat(opts) {
     const verdict = M.shouldContinue({
       end: _lastEnd || {}, step, stopped: _stopAsked, asked: !!ask.firstChild,
       idle: _chain.idle, runs: _chain.runs,
+      planned: _plan && M.planReady(_replyOf(_turns), step),
     });
     if (!verdict.go) {
       _chain.on = false;
       _paintNext(step);
       const runs = _chain.runs;
+      // `B2446`: a finished plan stops the chain and waits for the person.
+      if (verdict.planned) {
+        _say(`The plan is ready after ${runs} run${runs === 1 ? '' : 's'}. Read it, then concur or ask for changes.`, 'cde-chat-chain-end');
+        _paintGate();
+        return false;
+      }
       _say(verdict.complete
         ? `Done after ${runs} run${runs === 1 ? '' : 's'}: the agent says the task is complete.`
         : `Stopped after ${runs} run${runs === 1 ? '' : 's'}: ${verdict.why}.`, 'cde-chat-chain-end');
@@ -985,9 +1040,11 @@ export function createCodeChat(opts) {
       return true;
     }
     // A message the person queued goes first, and the chain goes on after it.
-    const next = _queue.length ? _queue.shift() : M.UNTIL_DONE_PROMPT;
+    // `B2446`: Plan mode goes on planning, never building.
+    const own = _plan ? M.UNTIL_PLAN_PROMPT : M.UNTIL_DONE_PROMPT;
+    const next = _queue.length ? _queue.shift() : own;
     _paintQueue();
-    _continuing = next === M.UNTIL_DONE_PROMPT;
+    _continuing = next === own;
     await _send(next);
     return true;
   }
