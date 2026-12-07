@@ -8826,8 +8826,9 @@ async def stream_agent_loop(
     _relevant_tools = relevant_tools
     if _allowed_tools is not None:
         # `P22-16`. The author's list is the selection: no retrieval over the
-        # prompt, and no caller's set in its place.
-        _relevant_tools = set(_allowed_tools)
+        # prompt, and no caller's set in its place — with the run's own
+        # checklist where the list lets it ride (`CHECKLIST_RIDERS`).
+        _relevant_tools = set(tool_policy.selection())
     yield _agent_prep_frame(prep_timings, running="tool_selection")   # `P4-08`
     _t1 = time.time()
     if _relevant_tools:

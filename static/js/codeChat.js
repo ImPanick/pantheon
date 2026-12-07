@@ -844,6 +844,7 @@ export function createCodeChat(opts) {
         _sid = await _newSession(`Code: ${(words || intent.text).slice(0, 48)}`, (words || intent.text).slice(0, 48));
         _paintPick();
       }
+      if (_chain.on && !own) _offerAuto(_sid);
       // `B2435`: room first. A chat at 70% of the model's window is compacted
       // before the message goes, and the wait is said.
       await _compactIfFull();
@@ -1001,6 +1002,45 @@ export function createCodeChat(opts) {
     input.value = _next.text;
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  /** The owner's Keystone run (2026-12-07): Until done stopped at "Allow
+   *  this task to continue?" before the work began. He wants the Code chat to
+   *  run on by itself and ask only before what can't be undone — which is this
+   *  chat's Auto (`src/approval_mode.py`: everything runs, except a
+   *  destructive step). Turning Auto on stays the person's act: when a chain
+   *  starts in a chat that isn't on Auto, the server's own warning is offered
+   *  once, with its two labels, and only Proceed sends it, with the warning's
+   *  id. Nothing is offered to a person who may not use Auto. */
+  const _autoOffered = new Set();
+  async function _offerAuto(sid) {
+    if (!sid || _autoOffered.has(sid)) return;
+    _autoOffered.add(sid);
+    let got;
+    try { got = await opts.api(`/api/session/${encodeURIComponent(sid)}/approval-mode`); } catch (_) { return; }
+    if (!got || got.auto || !got.may_set || !got.warning_id) return;
+    const box = _el('div', 'cde-chat-note cde-chat-auto-offer');
+    const go = _el('button', 'cde-btn', got.proceed_label || 'Proceed');
+    const keep = _el('button', 'cde-btn', got.keep_asking_label || 'Keep asking');
+    go.type = 'button';
+    keep.type = 'button';
+    box.append(_el('p', '', 'Until done asks you at each step this chat would ask. To run without asking, except a step that can’t be undone:'),
+      _el('p', '', got.warning || ''), go, keep);
+    log.appendChild(box);
+    log.scrollTop = log.scrollHeight;
+    keep.addEventListener('click', () => box.remove());
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      try {
+        await opts.api(`/api/session/${encodeURIComponent(sid)}/approval-mode`,
+          { method: 'POST', body: { mode: 'auto', accept_warning: got.warning_id } });
+        box.remove();
+        _say('This chat now runs without asking, except a step that can’t be undone.', 'cde-chat-auto-on');
+      } catch (e) {
+        go.disabled = false;
+        opts.status(e.message, 'error');
+      }
+    });
   }
 
   /** After a run in a chain: send it on, or end the chain and say why.
