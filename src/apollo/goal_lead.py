@@ -53,13 +53,16 @@ NAME_MAX = 48
 ROLE_MAX = 140
 STEP_MAX = 400
 STEPS_MAX = 12
-TOOLS_MAX = 12
+TOOLS_MAX = 13
 
 # A lead with no kit named gets the working kit: look things up, keep a plan,
 # and do the work in the person's workstation — its shell, its files and its
 # screen. `READING_TOOLS` is the part of it that only looks.
 READING_TOOLS = ("web_search", "web_fetch", "read_file", "ls", "update_plan", "use_skill")
-WORK_TOOLS = ("bash", "write_file", "edit_file", "grep", "glob", "computer")
+# `git` (2026-12-07, the owner: "use git when available and when directed"):
+# its commits are the workspace's own writes; a push or a pull request reaches
+# outside, so the lead's table asks before either (`_effects`).
+WORK_TOOLS = ("bash", "write_file", "edit_file", "grep", "glob", "computer", "git")
 DEFAULT_TOOLS = READING_TOOLS + WORK_TOOLS
 READ_EFFECTS = frozenset({"read_private", "read_public", "read_workspace", "brokered_network_read",
                           "user_interaction", "ui_side_effect"})

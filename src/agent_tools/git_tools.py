@@ -47,12 +47,18 @@ logger = logging.getLogger(__name__)
 
 TOOL_NAME = "git"
 ACTIONS: Tuple[str, ...] = ("status", "diff", "log", "blame", "branch", "stage", "unstage", "commit",
-                             "worktree", "pull", "push", "clone")
+                             "worktree", "pull", "push", "clone", "pull_request")
 READ_ACTIONS = frozenset({"status", "diff", "log", "blame"})
 #: `code-ide` P5. What `worktree` does: list them, add one, remove one (never
 #: forced: git refuses a worktree with changes, and that refusal stands).
 WORKTREE_OPS = ("list", "add", "remove")
-REACHING_ACTIONS = frozenset({"pull", "push", "clone"})
+REACHING_ACTIONS = frozenset({"pull", "push", "clone", "pull_request"})
+#: The owner's ask (2026-12-07): "use git when available and when directed.
+#: Writing PR's doing merge requests on behalf of the user". `pull_request`
+#: opens one from a pushed branch, with the token a push to that host uses: a
+#: pull request on GitHub, a merge request on GitLab. Merging one is not here.
+TITLE_MAX = 200
+PR_BODY_MAX = 20_000
 
 TIMEOUT_S = 120.0
 REACH_TIMEOUT_S = 600.0
@@ -171,6 +177,21 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
             a["remote"] = remote
             if a.get("branch") is not None and not _BRANCH_RE.match(str(a["branch"])):
                 raise _GitProblem(f"“{a['branch']}” is not a branch name git accepts.")
+        if action == "pull_request":
+            title = str(a.get("title") or "").strip()
+            if not title:
+                raise _GitProblem("A pull request needs a title: say what it changes.")
+            if len(title) > TITLE_MAX or len(str(a.get("body") or "")) > PR_BODY_MAX:
+                raise _GitProblem(f"A pull request's title is at most {TITLE_MAX} characters and "
+                                 f"its body {PR_BODY_MAX:,}.")
+            a["title"], a["body"] = title, str(a.get("body") or "")
+            remote = str(a.get("remote") or "origin")
+            if not _REMOTE_RE.match(remote):
+                raise _GitProblem(f"“{remote}” is not a remote's name.")
+            a["remote"] = remote
+            for k in ("base", "branch"):
+                if a.get(k) is not None and not _BRANCH_RE.match(str(a[k])):
+                    raise _GitProblem(f"“{a[k]}” is not a branch name git accepts.")
         if action == "clone":
             url = str(a.get("url") or "").strip()
             parts = urlsplit(url)
@@ -227,6 +248,10 @@ def describe(args: Dict[str, Any]) -> str:
         return f"{action} {args.get('remote', 'origin')}{b}{repo}"
     if action == "clone":
         return f"clone {args.get('url')}"
+    if action == "pull_request":
+        t = args.get("title", "")
+        into = f" into {args['base']}" if args.get("base") else ""
+        return f"open pull request “{t if len(t) <= 60 else t[:59] + '…'}”{into}{repo}"
     if action == "log":
         return f"log, last {args.get('limit', 10)}{repo}"
     if action == "blame":
@@ -523,6 +548,7 @@ async def run_git(content: Any, *, owner: Optional[str], station_workspace: Opti
         env: Dict[str, str] = {}
         secret: Optional[str] = None
         host: Optional[str] = None
+        remote_url = ""
         vault_hint = ""
         if args["action"] in REACHING_ACTIONS:
             if args["action"] == "clone":
@@ -533,19 +559,30 @@ async def run_git(content: Any, *, owner: Optional[str], station_workspace: Opti
                     return {"error": _scrub(got.get("stderr") or got.get("stdout") or
                                             f"There is no remote called {args['remote']}.", None).strip(),
                             "exit_code": 1, **_where(place)}
-                host = host_of(got.get("stdout", "").strip().splitlines()[0] if got.get("stdout") else "")
+                remote_url = got.get("stdout", "").strip().splitlines()[0] if got.get("stdout") else ""
+                host = host_of(remote_url)
             cred = G.credential_for(db, owner, host) if host else None
             if not cred and host:
                 cred, vault_hint = await _vault_credential(db, owner, host, session_id, agent_id, args["action"])
             if cred:
                 env = {"PANTHEON_GIT_HOST": host, "PANTHEON_GIT_USER": cred[0], "PANTHEON_GIT_TOKEN": cred[1]}
                 secret = cred[1]
-        try:
-            commands = plan(args, identity)
-        except _GitProblem as p:
-            return {"error": str(p), "exit_code": 1, **_where(place)}
+        if args["action"] == "pull_request":
+            commands = []
+        else:
+            try:
+                commands = plan(args, identity)
+            except _GitProblem as p:
+                return {"error": str(p), "exit_code": 1, **_where(place)}
     finally:
         db.close()
+
+    if args["action"] == "pull_request":
+        if not secret:
+            return {"error": (f"You have no token for {host or 'that host'} in Settings → Git or in "
+                              "your vault, so a pull request can't be opened as you."
+                              + vault_hint), "exit_code": 1, **_where(place)}
+        return {**await _open_pull_request(args, place, cwd, remote_url, host, secret), **_where(place)}
 
     timeout = REACH_TIMEOUT_S if args["action"] in REACHING_ACTIONS else TIMEOUT_S
     out_parts: List[str] = []
@@ -580,6 +617,77 @@ async def run_git(content: Any, *, owner: Optional[str], station_workspace: Opti
         result["host"] = host
         result["as"] = "your token" if secret else "no token"
     return result
+
+
+def forge_of(remote_url: str, host: Optional[str]) -> Optional[Tuple[str, str]]:
+    """`(forge, "owner/repo")` for a remote on GitHub or GitLab, or None."""
+    m = _SCP_RE.match(remote_url or "")
+    path = remote_url[m.end():] if m else urlsplit(remote_url or "").path
+    path = path.strip("/")
+    path = path[:-4] if path.endswith(".git") else path
+    if not host or path.count("/") < 1:
+        return None
+    if host == "github.com":
+        return "github", path
+    if host == "gitlab.com" or host.startswith("gitlab."):
+        return "gitlab", path
+    return None
+
+
+async def _open_pull_request(args: Dict[str, Any], place: "_Place", cwd: str, remote_url: str,
+                             host: Optional[str], token: str) -> Dict[str, Any]:
+    """Open one pull (or merge) request from a pushed branch, as the person."""
+    from urllib.parse import quote
+    from src import paced_http
+
+    forge = forge_of(remote_url, host)
+    if forge is None:
+        return {"error": f"Opening a pull request works on GitHub and GitLab; {host or 'this remote'} "
+                         "is neither.", "exit_code": 1}
+    kind, path = forge
+    head = args.get("branch")
+    if not head:
+        got = await place.run(_git(None, "symbolic-ref", "--short", "HEAD"), cwd, {}, TIMEOUT_S)
+        head = (got.get("stdout") or "").strip()
+        if got.get("exit_code") != 0 or not head:
+            return {"error": "No branch is checked out: name the branch to open it from.", "exit_code": 1}
+    base = args.get("base")
+    if not base:
+        got = await place.run(_git(None, "symbolic-ref", "--short", f"refs/remotes/{args['remote']}/HEAD"),
+                              cwd, {}, TIMEOUT_S)
+        base = (got.get("stdout") or "").strip().split("/", 1)[-1]
+        if got.get("exit_code") != 0 or not base:
+            return {"error": "Name the branch it goes into (base).", "exit_code": 1}
+    if kind == "github":
+        url = f"https://api.github.com/repos/{path}/pulls"
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+        payload = {"title": args["title"], "body": args["body"], "head": head, "base": base}
+    else:
+        url = f"https://{host}/api/v4/projects/{quote(path, safe='')}/merge_requests"
+        headers = {"PRIVATE-TOKEN": token}
+        payload = {"title": args["title"], "description": args["body"],
+                   "source_branch": head, "target_branch": base}
+    try:
+        r = await paced_http.post(url, headers=headers, json=payload, authenticated=True, timeout=60)
+    except Exception as exc:  # noqa: BLE001 — an unreachable host is a sentence
+        return {"error": f"{host} did not answer ({type(exc).__name__}).", "exit_code": 1}
+    try:
+        body = r.json()
+    except ValueError:
+        body = {}
+    if r.status_code not in (200, 201):
+        said = body.get("message") if isinstance(body, dict) else None
+        errors = body.get("errors") if isinstance(body, dict) else None
+        if errors:
+            said = f"{said or ''} {json.dumps(errors)[:500]}".strip()
+        return {"error": _scrub(f"{host} refused the pull request ({r.status_code}): "
+                                f"{said or 'no reason given'}. Push {head} first if it isn't on "
+                                f"{args['remote']}.", token), "exit_code": 1}
+    link = body.get("html_url") or body.get("web_url")
+    number = body.get("number") or body.get("iid")
+    what = "Merge request" if kind == "gitlab" else "Pull request"
+    return {"output": f"{what} {'#' if kind == 'github' else '!'}{number} opened: {head} into {base}. {link}",
+            "url": link, "number": number, "exit_code": 0, "repo": cwd, "host": host, "as": "your token"}
 
 
 async def _vault_credential(db, owner: Optional[str], host: str, session_id: Optional[str],

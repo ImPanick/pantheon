@@ -731,7 +731,9 @@ FUNCTION_TOOL_SCHEMAS = [
                 "removes one (op remove, never forced); pull "
                 "fast-forwards from remote (default origin); push sends the current branch "
                 "or branch to remote, never forced; clone copies an https:// url into a "
-                "folder (into). repo is the repository's folder, relative to the "
+                "folder (into); pull_request opens a pull request (GitHub) or merge request "
+                "(GitLab) from branch (default the current one, pushed first) into base "
+                "(default the remote's), with title and body. repo is the repository's folder, relative to the "
                 "workspace; leave it out for the one attached to the chat. Prefer this "
                 "tool to git through bash."
             ),
@@ -740,7 +742,8 @@ FUNCTION_TOOL_SCHEMAS = [
                 "properties": {
                     "action": {"type": "string",
                                "enum": ["status", "diff", "log", "blame", "branch", "stage",
-                                        "unstage", "commit", "worktree", "pull", "push", "clone"],
+                                        "unstage", "commit", "worktree", "pull", "push", "clone",
+                                        "pull_request"],
                                "description": "What to do."},
                     "repo": {"type": "string",
                              "description": "The repository's folder, relative to the workspace."},
@@ -761,8 +764,14 @@ FUNCTION_TOOL_SCHEMAS = [
                     "limit": {"type": "integer", "description": "log: how many commits, 1 to 50."},
                     "name": {"type": "string", "description": "branch: the branch to switch to."},
                     "create": {"type": "boolean", "description": "branch, worktree add: make the branch first."},
-                    "remote": {"type": "string", "description": "pull, push: the remote (default origin)."},
-                    "branch": {"type": "string", "description": "pull, push, worktree add: the branch."},
+                    "remote": {"type": "string",
+                               "description": "pull, push, pull_request: the remote (default origin)."},
+                    "branch": {"type": "string",
+                               "description": "pull, push, worktree add: the branch; pull_request: "
+                                              "the branch it comes from."},
+                    "base": {"type": "string", "description": "pull_request: the branch it goes into."},
+                    "title": {"type": "string", "description": "pull_request: its title."},
+                    "body": {"type": "string", "description": "pull_request: what it changes and why."},
                     "set_upstream": {"type": "boolean",
                                      "description": "push: remember remote/branch as the upstream."},
                     "url": {"type": "string", "description": "clone: the https:// address."},

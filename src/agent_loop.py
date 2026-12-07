@@ -1986,7 +1986,8 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "create), stage (files), unstage (files), commit (message, files or staged), worktree "
         "(op list/add/remove, path, branch, create; never forced), pull (remote, branch), "
         "push (remote, branch, set_upstream; never forced), "
-        "clone (url, https only; into). repo is the repository's folder relative to the "
+        "clone (url, https only; into), pull_request (title, body, branch, base; GitHub or "
+        "GitLab, from a pushed branch). repo is the repository's folder relative to the "
         "workspace; leave it out for the one attached to the chat. Prefer it to git in bash."
     ),
     # `code-ide` P9 (`B2329`). The fenced form of the `subtask` schema.
@@ -3396,6 +3397,7 @@ def _workspace_coding_rules(workspace: Optional[str]) -> str:
         "- Change repo files with `apply_patch` for related source edits, `edit_file` for one exact replacement, or `write_file` for new/full files. Do not use `create_document`, shell redirects, heredocs, or `sed -i` to modify repo files.\n"
         "- Run commands with `bash` in this folder, so the person sees each one in Code as it happens.\n"
         "- Use `computer` only to look at the running result (a page or app you served), never to type files or commands.\n"
+        "- When the folder is a git repository, use `git`: work on a branch and commit each finished step. Push and open a pull request when the person asks.\n"
         "- For code repair tasks, find the canonical helper, parser, validator, service, or boundary function responsible for the behavior and patch it there when possible. Hidden tests often call helpers directly.\n"
         "- If output is huge, use `rg`, `grep`, `head`, `tail`, focused `sed -n`, or scripts that summarize only relevant parts. Do not flood the context with full logs or full files.\n"
         "- If a command fails, use the failure output to choose the next diagnostic or patch. Do not silently stop or claim success.\n"
@@ -4674,8 +4676,12 @@ COMPUTER_USE_CODING_RULES = (
     "\n\n🖥️ COMPUTER USE IS ON, AND THIS IS CODING WORK. Do it with the tools made for it, "
     "not through the screen. Steps inside the workstation run without asking the person; only "
     "a command that deletes or overwrites files still asks.\n"
-    "- Files: read, write and edit them with the file tools (`read_file`, `apply_patch`, "
-    "`edit_file`, `write_file`), never by typing into an editor on the screen.\n"
+    "- Files: write and edit them with `apply_patch`, `edit_file` or `write_file`.\n"
+    # The owner's Keystone run (2026-12-07): with no write tool that turn, a
+    # model planned heredocs typed blind into the desktop's terminal. This line
+    # names no tool, so it stays whatever the turn has.
+    "- Never type a file or a command into the screen. If this turn has no tool that writes "
+    "a file or runs a command, say so and stop.\n"
     "- Build, run, test, git, installs, containers and deploys: `bash`, reading its output "
     "as text, never from a screenshot of a terminal.\n"
     "- The person's Code page and its projects, review list and problems: `code`.\n"
@@ -4696,9 +4702,10 @@ COMPUTER_USE_VERIFY_RULE = (
     "every requirement met."
 )
 COMPUTER_USE_NO_VISION_RULE = (
-    "\nThis model cannot see pictures, so there is no visual check: verify with tests, "
-    "commands and the page's text, and say in your final reply that the visual check was "
-    "skipped because the model has no vision."
+    "\nThis model cannot see pictures, so check what you built by its text instead of the "
+    "screen: run its tests, serve it and fetch it with `bash` (`curl -s` for the status and "
+    "the page's HTML), and compare each requirement with what that output shows. Say in your "
+    "final reply that the visual check was text only, because this model can't see images."
 )
 #: The words of a devops request that `_looks_like_workspace_coding_request`
 #: does not read as code (`code-ide` P22).
@@ -4709,6 +4716,14 @@ _DEVOPS_REQUEST_RE = re.compile(
     r"migrations?|devops|staging|production|release)\b",
     re.IGNORECASE,
 )
+
+
+def _rules_for_a_model_that_cannot_see(messages: List[Dict]) -> List[Dict]:
+    """The request's system prompt with `COMPUTER_USE_VERIFY_RULE` swapped for
+    `COMPUTER_USE_NO_VISION_RULE`, once a model refused a tool's picture."""
+    return [{**m, "content": m["content"].replace(COMPUTER_USE_VERIFY_RULE, COMPUTER_USE_NO_VISION_RULE)}
+            if m.get("role") == "system" and isinstance(m.get("content"), str) else m
+            for m in messages]
 
 
 def _turn_is_coding_work(messages: List[Dict], workspace: Optional[str] = None) -> bool:
@@ -8884,7 +8899,7 @@ async def stream_agent_loop(
     # the Code page checkpoints and shows live. Capped below like every other
     # pin, so plan mode and a step's own list still decide.
     if workspace and workspace_rules:
-        _turn_pinned_tools |= _within_allowed(_DOMAIN_TOOL_MAP["files"])
+        _turn_pinned_tools |= _within_allowed(_DOMAIN_TOOL_MAP["files"] | {"git"})
 
     # `B1394`. The `pantheon-qwen3` route modes, decided here — before the
     # planner — rather than after it. Every input (the model's name, the turn's
@@ -9641,6 +9656,10 @@ async def stream_agent_loop(
             return None
 
     _route_sees_cache: Dict[tuple, bool] = {}   # `code-ide` P22
+    # `B1281`. Set when a round is refused for a tool's picture: every request
+    # after it, this turn, carries the pictures in words, and a coding turn's
+    # rules say to check by text (`_build_route_request_state`).
+    _pictures_refused = False
 
     async def _build_route_request_state(candidate_url, candidate_model, candidate_headers, source_messages,
                                          _compacted: Optional[tuple] = None):
@@ -9695,7 +9714,13 @@ async def stream_agent_loop(
         # check its work on, asked once per model and run, and only with
         # Computer Use on (the endpoint may be asked over the network).
         _route_sees = True
-        if _workstation_lift:
+        if _workstation_lift and _pictures_refused:
+            # A model that refused a tool's picture this turn is told, from
+            # the next round on, to check its work by text (the owner's
+            # Keystone run, 2026-12-07: told it could see, it planned to drive
+            # the desktop blind).
+            _route_sees = False
+        elif _workstation_lift:
             _sees_key = (candidate_url, candidate_model)
             if _sees_key not in _route_sees_cache:
                 _route_sees_cache[_sees_key] = await asyncio.to_thread(
@@ -9940,9 +9965,6 @@ async def stream_agent_loop(
     # `B1606`: a hired run's holder never guesses the person's latest document.
     _doc_holder = new_turn_document(getattr(_prompt_active_document, "id", None),
                                     hired=bool(getattr(tool_policy, "hired", False)))
-    # `B1281`. Set when a round is refused for a tool's picture: every request
-    # after it, this turn, carries the pictures in words.
-    _pictures_refused = False
     _effectful_ever = False
     _ticked_without_work = False
     # `P4-17`. Every verdict this turn, in order, for the metrics envelope —
@@ -11477,6 +11499,8 @@ async def stream_agent_loop(
         if _retry_round_in_words:
             # `B1281`: the same step, asked again with the pictures in words —
             # not a step of its own (`_round_numbers` does not count it).
+            # A coding turn's rules stop saying this model can see the screen.
+            messages = _rules_for_a_model_that_cannot_see(messages)
             _redo_round.append(round_num)
             _next_round_reason = "retry:in_words"   # `B2120`
             continue

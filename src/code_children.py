@@ -75,7 +75,7 @@ REPORT_CLIP = 12_000
 #: `explore`: read, search and look up; nothing that writes, runs or sends.
 EXPLORE_TOOLS = ("read_file", "ls", "glob", "grep", "lsp", "get_workspace", "web_search",
                  "update_plan")
-#: `general`: the editing and shell kit (12, `goal_lead.TOOLS_MAX`).
+#: `general`: the editing and shell kit (12, within `goal_lead.TOOLS_MAX`).
 GENERAL_TOOLS = ("read_file", "write_file", "edit_file", "apply_patch", "ls", "glob", "grep",
                  "lsp", "bash", "git", "web_search", "update_plan")
 
