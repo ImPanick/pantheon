@@ -423,7 +423,9 @@ def test_only_put_the_old_lines_back_reverts_and_a_deny_goes_to_the_agent():
     src = (ROOT / "static" / "js" / "codeWindow.js").read_text(encoding="utf-8")
     assert "import * as PD from './codePending.js';" in src
     assert "PD.kit(_cm).comp.of(_pendingExt(doc))" in src
-    assert "_chat.handOver(got.message)" in src and "_chat.handOver(res.message)" in src
+    # Deny goes back to the lane that wrote it (`B2441`), not the front one.
+    assert "_handBack(doc, got.message)" in src and "_handBack(doc, res.message)" in src
+    assert "_chat.handOverTo(" in src
     # Every revert is inside a `revert:` choice; send and mine never revert.
     body = src[src.index("function _denyAt("):src.index("/** Accept every hunk in `paths`")]
     for part in body.split("revert: async")[:-1]:

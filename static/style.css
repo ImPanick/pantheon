@@ -52701,7 +52701,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-tab-peers { font-size: 10px; min-width: 16px; padding: 1px 5px; border-radius: 999px; background: var(--ctl-tint-2); color: var(--ctl-text-2); text-align: center; }
 .cde-peer-c0 { --peer: light-dark(#1f6feb, #58a6ff); }
 .cde-peer-c1 { --peer: light-dark(#b35900, #f0883e); }
-.cde-peer-c2 { --peer: light-dark(#1a7f37, #3fb950); }
+.cde-peer-c2 { --peer: var(--ctl-ok); }
 .cde-peer-c3 { --peer: light-dark(#8250df, #bc8cff); }
 .cde-peer-c4 { --peer: light-dark(#bf3989, #f778ba); }
 .cde-peer-c5 { --peer: light-dark(#0e7c86, #39c5cf); }
@@ -52898,7 +52898,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat-ctx[data-level="high"] .cde-chat-ctx-fill { background: var(--color-error); }
 .cde-chat-ctx.is-busy .cde-chat-ctx-fill { animation: cde-ctx-pulse 1.2s ease-in-out infinite; }
 @keyframes cde-ctx-pulse { 50% { background: var(--ctl-text-3); } }
-@media (prefers-reduced-motion: reduce) { .cde-chat-ctx-fill { transition: none; } .cde-chat-ctx.is-busy .cde-chat-ctx-fill { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .cde-chat-ctx-fill { transition-duration: 0.01ms; } .cde-chat-ctx.is-busy .cde-chat-ctx-fill { animation-duration: 0.01ms; animation-iteration-count: 1; } }
 .cde-chat-ctx-t { font-variant-numeric: tabular-nums; }
 .cde-chat-wait { color: var(--ctl-text); font-style: italic; }
 .cde-chat-cont, .cde-chat-compacted { color: var(--ctl-text-3); font-size: 11.5px; text-align: center; }
@@ -52930,7 +52930,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-lane-add:hover:not(:disabled) { border-color: var(--ctl-accent); color: var(--ctl-text); }
 .cde-lane-add:disabled { cursor: default; color: var(--ctl-text-3); }
 .cde-chat-kept { color: var(--ctl-text-2); }
-@media (prefers-reduced-motion: reduce) { .cde-lane.is-busy .cde-lane-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .cde-lane.is-busy .cde-lane-dot { animation-duration: 0.01ms; animation-iteration-count: 1; } }
 .cde-chat-agent[hidden] { display: none; }
 .cde-seg { display: inline-flex; align-items: stretch; height: var(--cde-ctl-h); box-sizing: border-box; border: 1px solid var(--ctl-edge); border-radius: 999px; overflow: hidden; flex: 0 0 auto; }
 .cde-seg-b { display: inline-flex; align-items: center; height: auto; font: inherit; font-size: 12px; padding: 0 12px; border: 0; background: transparent; color: var(--ctl-text-2); cursor: pointer; }
@@ -53113,7 +53113,7 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
    merge view's own red and green mark the hunk; its buttons are ours. */
 .cde-host .cm-merge-b .cm-chunkButtons { display: flex; gap: 6px; padding: 3px 6px; }
 .cde-hunk-btn { font: 600 11.5px/1.4 var(--font-ui, system-ui, sans-serif); padding: 2px 10px; border-radius: 999px; border: 1px solid var(--ctl-edge); background: var(--ctl-tint); color: var(--ctl-text); cursor: pointer; }
-.cde-hunk-accept { border-color: color-mix(in oklab, var(--success, #3fb950) 55%, var(--ctl-edge)); color: light-dark(#1a7f37, #3fb950); }
+.cde-hunk-accept { border-color: color-mix(in oklab, var(--success, #3fb950) 55%, var(--ctl-edge)); color: var(--ctl-ok); }
 .cde-hunk-accept:hover { background: color-mix(in oklab, var(--success, #3fb950) 16%, var(--ctl-tint)); }
 .cde-hunk-deny { border-color: color-mix(in oklab, var(--danger, #f85149) 50%, var(--ctl-edge)); color: light-dark(#cf222e, #ff7b72); }
 .cde-hunk-deny:hover { background: color-mix(in oklab, var(--danger, #f85149) 14%, var(--ctl-tint)); }
@@ -53134,6 +53134,14 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-review-pend-row .cde-review-pick { flex: 1 1 200px; min-width: 0; }
 .cde-review-asked { font-size: 11px; color: var(--ctl-text-2); font-style: italic; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cde-review-mine .cde-review-path { color: light-dark(#8250df, #bc8cff); }
+/* `code-ide` P26 (`B2440`): accepted is done. The pane marks each file it
+   shows, and the chat's line says when everything is accepted. */
+.cde-review-mark { flex: 0 0 auto; font-size: 11px; padding: 0 6px; border-radius: 999px; color: var(--ctl-accent); background: color-mix(in oklab, var(--ctl-accent) 12%, transparent); white-space: nowrap; }
+.cde-review-mark-ok { color: var(--ctl-ok); background: color-mix(in oklab, var(--ctl-ok) 12%, transparent); }
+.cde-review-file.is-accepted .cde-review-path { color: var(--ctl-text-2); }
+.cde-review-settled { margin: 6px 8px 0; padding: 6px 8px; font-size: 12.5px; color: var(--ctl-ok); }
+.cde-review-settled[hidden] { display: none; }
+.cde-chat-changed.is-accepted { color: var(--ctl-ok); }
 
 /* `code-ide` P15 (`B2335`): alongside or watching the agent, and Ctrl+K. */
 .cde-mode-btn { padding: 2px 8px; border-radius: 999px; }

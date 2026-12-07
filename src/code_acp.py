@@ -715,12 +715,46 @@ class Session:
             if answer not in _YES:
                 raise AcpError(403, f"You said no to writing {rel}.")
         from src.workstation_client import WorkstationError
+        marked = await self._checkpoint("before")
         try:
             await self.client.write(self.account, path, content)
         except WorkstationError as e:
             raise AcpError(502, str(e))
+        finally:
+            if marked:
+                await self._note_pending(path)
+        if marked:
+            await self._checkpoint("after")
         await self._emit({"type": "wrote", "path": rel})
         return None
+
+    # `code-ide` P26 (`B2441`): an outside agent's write is recorded and waits
+    # for the person like Pantheon's own agent's: a checkpoint before and after
+    # it, named for the agent, and the file on the pending list with Accept and
+    # Deny. Neither ever stops the write.
+
+    async def _checkpoint(self, when: str) -> bool:
+        from src import code_checkpoints as C
+        from src.agent_tools.workstation_tools import _home_path
+        try:
+            home = await _home_path(self.client, self.account)
+            await C.checkpoint(self.client, self.account, home, self.root, when=when,
+                               session=f"acp-{self.id}", tool="write_file", agent=f"acp:{self.agent.id}")
+        except Exception as e:  # noqa: BLE001 — the write goes ahead; only its undo point is missing
+            logger.info("outside agent's checkpoint %s skipped: %s", when, getattr(e, "message", type(e).__name__))
+            return False
+        return True
+
+    async def _note_pending(self, path: str) -> None:
+        from src import code_pending
+        from src.agent_tools.workstation_tools import _home_path
+        try:
+            home = await _home_path(self.client, self.account)
+            await code_pending.note_agent_writes(self.client, self.account, home, self.root,
+                                                 agent=f"acp:{self.agent.id}", session=f"acp-{self.id}",
+                                                 written=[path])
+        except Exception as e:  # noqa: BLE001 — the write stands; only its review is missing
+            logger.info("outside agent's write not noted: %s", type(e).__name__)
 
     # -- what the person sends ---------------------------------------------------
 
