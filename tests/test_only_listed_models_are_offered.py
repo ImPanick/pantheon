@@ -163,7 +163,7 @@ def test_a_dead_endpoint_offers_none_of_the_names_it_listed_before(world):
     item = world.item(c, "office", refresh="false")
     assert item["models"] == [] and item["models_extra"] == []
     assert item["offline"] is True
-    assert item["down_line"] == "Office LLM isn't answering."
+    assert item["down_line"] == "Nothing is listening at Office LLM's address."
 
 
 def test_retry_asks_again_and_the_names_come_back(world):
@@ -175,7 +175,7 @@ def test_retry_asks_again_and_the_names_come_back(world):
     srv.stop()
     member = world.client(user="bob")
     down = world.item(member, "office", retry="office")
-    assert down["models"] == [] and down["down_line"] == "Office LLM isn't answering."
+    assert down["models"] == [] and down["down_line"] == "Nothing is listening at Office LLM's address."
     world.serve(["alpha-7b", "gamma-3b"], port=port)          # it comes back
     back = world.item(member, "office", retry="office")
     assert sorted(back["models"] + back["models_extra"]) == ["alpha-7b", "gamma-3b"]
