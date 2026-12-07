@@ -20,6 +20,13 @@ touched or reordered. A folder whose rules live in `CLAUDE.md` gets no
 `AGENTS.md`, since `AGENTS.md` would take its place (`code_rules.RULE_FILES`);
 it still gets `notes.md`, and every turn's rules block tells the agent about
 it (`code_rules.render`).
+
+`B2448` (the owner: "a developer log handoff, an idea handoff, repo laws doc
+etc... defining rules. that way all agents are all on the same page"): three
+more, made the same way: `LAWS.md` (the project's binding rules, the
+person's to change), `DEVLOG.md` (the developer log, newest entry first: done,
+state, next) and `IDEAS.md` (ideas raised but not built). Every turn carries
+all of them after the rules (`code_rules.DOCS`).
 """
 from __future__ import annotations
 
@@ -29,9 +36,14 @@ from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-#: The two files, at the project's top.
+#: The files, at the project's top.
 AGENTS_FILE = "AGENTS.md"
 NOTES_FILE = "notes.md"
+#: `B2448`: the project's binding rules, the developer log and the idea handoff.
+LAWS_FILE = "LAWS.md"
+DEVLOG_FILE = "DEVLOG.md"
+IDEAS_FILE = "IDEAS.md"
+ALL_FILES = [AGENTS_FILE, NOTES_FILE, LAWS_FILE, DEVLOG_FILE, IDEAS_FILE]
 GITIGNORE = ".gitignore"
 #: A folder with this and no AGENTS.md keeps its rules there.
 CLAUDE_FILE = "CLAUDE.md"
@@ -42,24 +54,26 @@ Rules for any AI agent working in this project. Read this file and notes.md befo
 
 ## Read first
 
-notes.md holds what the last agent knew: what this project is for, how it is put together, where the work stands and what comes next. Start there instead of reading the whole codebase, then open only the files the task needs.
+LAWS.md holds this project's binding rules; follow them. notes.md holds what the last agent knew: what this project is for, how it is put together, where the work stands and what comes next. Start there instead of reading the whole codebase, then open only the files the task needs.
 
 ## Keep notes as you work
 
-Before you end a turn that changed the project, update notes.md:
+Before you end a turn that changed the project:
 
-- Handoff: what you did, what is unfinished, and the next step, written for the agent who comes after you.
-- Vision and intent: what the project is meant to become, in the person's words where you have them.
-- Design: how it is put together and the decisions behind it, with the reason for each.
-- Current state: what works, what is broken, what is in progress.
+- DEVLOG.md: add a dated entry at the top: what you did, where it stands, and the next step, written for the agent who comes after you.
+- IDEAS.md: add any idea you or the person raised but did not build, and take out any you built.
+- notes.md: bring these up to date:
+  - Vision and intent: what the project is meant to become, in the person's words where you have them.
+  - Design: how it is put together and the decisions behind it, with the reason for each.
+  - Current state: what works, what is broken, what is in progress.
 
-Keep it short and true. Replace what is no longer true rather than adding to the end, so the file stays quick to read.
+Keep notes.md short and true: replace what is no longer true rather than adding to the end, so it stays quick to read. Trim old DEVLOG.md entries once they stop mattering.
 
 ## This project's rules
 
 Add this project's own conventions here: how to build, test and run it, its code style, and anything an agent must never do.
 
-AGENTS.md and notes.md are listed in .gitignore, so they stay on this machine unless you choose to commit them.
+AGENTS.md, notes.md, LAWS.md, DEVLOG.md and IDEAS.md are listed in .gitignore, so they stay on this machine unless you choose to commit them.
 """
 
 NOTES_TEMPLATE = """# notes.md
@@ -80,7 +94,50 @@ Not written yet: what works, what is broken, what is in progress.
 
 ## Handoff
 
-Not written yet: what the last session did, what is unfinished, and the next step.
+The running handoff is DEVLOG.md, newest entry first. Ideas not built yet go in IDEAS.md, and the project's binding rules in LAWS.md.
+"""
+
+LAWS_TEMPLATE = """# LAWS.md
+
+This project's laws: binding rules every agent follows, whatever model it is and whoever started it. The person writes and changes them; an agent changes this file only when the person asks.
+
+## Laws
+
+- (none yet) Add one law per line: what must always or never happen, and why.
+
+## Build, test and run
+
+Not written yet: the commands that build, test and run this project, and what counts as passing.
+
+## Style
+
+Not written yet: naming, formatting and structure this project keeps to.
+"""
+
+DEVLOG_TEMPLATE = """# DEVLOG.md
+
+The developer log: every agent that changes this project adds an entry at the top before it stops, so the next one picks up where it left off. Newest first.
+
+Each entry:
+
+## YYYY-MM-DD: what this session was for
+
+- Done: what changed, and where.
+- State: what works now, and what is broken or half done.
+- Next: the next step, specific enough to start on.
+"""
+
+IDEAS_TEMPLATE = """# IDEAS.md
+
+The idea handoff: ideas and intent raised but not built yet, so they are not lost between sessions. Add one when you or the person raise an idea you are not building now; take it out once it is built or dropped, and say so in DEVLOG.md.
+
+Each idea:
+
+## The idea, in a few words
+
+- Why: what it would give the person.
+- Raised: when, and by whom.
+- Notes: anything known about how it might work.
 """
 
 
@@ -154,13 +211,15 @@ async def scaffold(client, account: str, root: str) -> Dict[str, List[str]]:
         if not await _exists(client, account, posixpath.join(root, CLAUDE_FILE)):
             await client.write(account, agents, AGENTS_TEMPLATE.encode("utf-8"), make_dirs=False)
             made.append(AGENTS_FILE)
-    notes = posixpath.join(root, NOTES_FILE)
-    if not await _exists(client, account, notes):
-        await client.write(account, notes, NOTES_TEMPLATE.encode("utf-8"), make_dirs=False)
-        made.append(NOTES_FILE)
+    for name, template in ((NOTES_FILE, NOTES_TEMPLATE), (LAWS_FILE, LAWS_TEMPLATE),
+                           (DEVLOG_FILE, DEVLOG_TEMPLATE), (IDEAS_FILE, IDEAS_TEMPLATE)):
+        path = posixpath.join(root, name)
+        if not await _exists(client, account, path):
+            await client.write(account, path, template.encode("utf-8"), make_dirs=False)
+            made.append(name)
     ignore_path = posixpath.join(root, GITIGNORE)
     current = await _read(client, account, ignore_path)
-    names = [AGENTS_FILE, NOTES_FILE]
+    names = list(ALL_FILES)
     new = with_ignores(current, names)
     ignored: List[str] = []
     if new is not None:
@@ -172,6 +231,7 @@ async def scaffold(client, account: str, root: str) -> Dict[str, List[str]]:
 
 
 __all__ = [
+    "LAWS_FILE", "DEVLOG_FILE", "IDEAS_FILE", "ALL_FILES", "LAWS_TEMPLATE", "DEVLOG_TEMPLATE", "IDEAS_TEMPLATE",
     "AGENTS_FILE", "NOTES_FILE", "GITIGNORE", "CLAUDE_FILE", "AGENTS_TEMPLATE",
     "NOTES_TEMPLATE", "NotesError", "ignore_lines_missing", "with_ignores", "scaffold",
 ]

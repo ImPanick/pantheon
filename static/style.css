@@ -53230,3 +53230,9 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-chat-plan-gate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 10px 8px; padding: 8px 10px; border: 1px solid var(--ctl-accent); border-radius: 8px; color: var(--ctl-text); font-size: 12.5px; }
 .cde-chat-plan-gate[hidden] { display: none; }
 .cde-chat-plan-gate-t { flex: 1 1 100%; font-weight: 600; }
+/* `B2447`: the clean-up list. */
+.cde-clean { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; }
+.cde-clean-row { padding: 4px 0; border-bottom: 1px solid var(--ctl-edge); }
+.cde-clean-l { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; cursor: pointer; }
+.cde-clean-p { font-family: var(--font-mono, monospace); color: var(--ctl-text); word-break: break-all; }
+.cde-clean-n { flex: 1 1 100%; padding-left: 22px; color: var(--ctl-text-2); font-size: 12px; }

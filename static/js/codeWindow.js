@@ -103,6 +103,7 @@ const SVG = {
   page: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 8.5h17M8.5 8.5v11"/>',
   dock: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M13.5 4.5v15"/><path d="M16 10l2 2-2 2"/>',
   eyeOff: '<path d="M2.5 12s3.5-6.5 9.5-6.5c1.6 0 3 .4 4.2 1M21.5 12s-3.5 6.5-9.5 6.5c-1.6 0-3-.4-4.2-1"/><path d="M4.5 19.5l15-15"/>',
+  sweep: '<path d="M14.5 3.5l-5 9M7 12.5h7l2.5 8h-12z"/><path d="M8.5 16.5l-.5 4M12 16.5v4"/>',
   locate: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
   // `code-ide` P18: the side bar's Problems and Testing tabs.
   problems: '<path d="M12 4 3 19.5h18z"/><path d="M12 10v4.5M12 17v.01"/>',
@@ -346,6 +347,7 @@ function _build() {
   filesBar.appendChild(_ibtn('refresh', 'Read the folder again', () => _refreshTree()));
   filesBar.appendChild(_ibtn('collapse', 'Collapse folders', () => { for (const [k, v] of _tree) if (k) v.open = false; _renderTree(); _saveDirs(); }));
   filesBar.appendChild(_ibtn('locate', 'Reveal the open file in the tree', () => revealInTree()));
+  filesBar.appendChild(_ibtn('sweep', 'Clean up build and test output', () => _cleanUp()));
   const allBtn = _ibtn('eyeOff', '', () => _setShowAll(!_showAll), 'cde-tree-all');
   filesBar.appendChild(allBtn);
   const tree = _el('ul', 'cde-tree');
@@ -3215,6 +3217,67 @@ function _dialog({ title, text, fields = [], node = null, buttons, wide = false 
       focusFirst.setSelectionRange(slash + 1, dot > slash + 1 ? dot : v.length);
     }
   });
+}
+
+/* ───────────── clean-up ───────────── */
+
+function _size(bytes) {
+  const u = ['B', 'KB', 'MB', 'GB'];
+  let n = Number(bytes) || 0;
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i += 1; }
+  return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
+}
+
+/** `code-ide` P29 (`B2447`): the project's stale build and test output,
+ *  listed with counts and sizes; only what the person ticks and confirms is
+ *  removed. `node_modules` is listed unticked, since it needs an install. */
+async function _cleanUp() {
+  if (!_project) { _status('Open a project first.', 'error'); return; }
+  const project = _project;
+  _status('Looking for build and test output…');
+  let got;
+  try { got = await _api(`/api/code/project/cleanup?project=${encodeURIComponent(project)}`); } catch (e) { _status(e.message, 'error'); return; }
+  _status('');
+  const items = (got && got.items) || [];
+  if (!items.length) { _status('Nothing to clean up: no build or test output found.'); return; }
+  const KIND = { cache: 'cache', build: 'build output', deps: 'dependencies, needs an install to come back' };
+  const list = _el('ul', 'cde-clean');
+  const boxes = [];
+  for (const it of items) {
+    const li = _el('li', 'cde-clean-row');
+    const l = _el('label', 'cde-clean-l');
+    const c = _el('input');
+    c.type = 'checkbox';
+    c.checked = !!it.ticked;
+    c.dataset.path = it.path;
+    boxes.push([c, it]);
+    l.append(c, _el('span', 'cde-clean-p', it.path),
+      _el('span', 'cde-clean-n', `${Number(it.files).toLocaleString()} files · ${_size(it.bytes)} · ${KIND[it.kind] || it.kind}`));
+    li.appendChild(l);
+    list.appendChild(li);
+  }
+  const res = await _dialog({
+    title: 'Clean up build and test output',
+    text: 'Builds, test runs and installs make these again. Nothing git tracks is listed. Only what you tick is removed, and it can’t be undone.',
+    node: list,
+    wide: true,
+    buttons: [{ id: 'remove', label: 'Remove ticked', primary: true, danger: true }, { id: 'cancel', label: 'Cancel' }],
+  });
+  if (!res || res.button !== 'remove' || project !== _project) return;
+  const picked = boxes.filter(([c]) => c.checked).map(([, it]) => it);
+  if (!picked.length) { _status('Nothing ticked, so nothing removed.'); return; }
+  _status(`Removing ${picked.length} folder${picked.length === 1 ? '' : 's'}…`);
+  try {
+    const done = await _api('/api/code/project/cleanup', { method: 'POST', body: { project, paths: picked.map((x) => x.path), confirm: true } });
+    const n = (done.removed || []).length;
+    const kept = (done.refused || []).length;
+    _status(`Removed ${n} folder${n === 1 ? '' : 's'}, ${Number(done.files || 0).toLocaleString()} files, ${_size(done.bytes)}.`
+      + (kept ? ` Left ${kept} that changed since the list was made.` : ''));
+    await _refreshTree();
+  } catch (e) {
+    _status(e.message, 'error');
+  }
 }
 
 /* ───────────── settings ───────────── */

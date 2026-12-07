@@ -148,6 +148,11 @@ Code as its own page (`code-ide` P12, `B2332`, `static/js/codePage.js`):
                                own projects folders in their workstation.
   POST /api/code/project/notes `code-ide` P27 (`B2444`): the project's AGENTS.md
                                and notes.md where missing, kept out of git.
+  GET  /api/code/project/cleanup `code-ide` P29 (`B2447`): the stale build and
+                               test output a clean-up would remove, with counts
+                               and sizes. Removes nothing.
+  POST /api/code/project/cleanup the folders the person ticked, removed only
+                               when a fresh scan still offers them.
 
 Live editing together (`code-ide` P13, `B2333`, `src/code_live.py`): one
 shared document per open file, held here, edited by every editor of the file
@@ -345,7 +350,7 @@ def _is_text(data: bytes) -> bool:
 
 
 #: `B2444`: shown at a project's top though `.gitignore` lists them.
-_NOTES_SHOWN = frozenset({"AGENTS.md", "notes.md"})
+_NOTES_SHOWN = frozenset({"AGENTS.md", "notes.md", "LAWS.md", "DEVLOG.md", "IDEAS.md"})
 
 
 def _http(e: WorkstationError) -> HTTPException:
@@ -642,9 +647,19 @@ def setup_code_routes() -> APIRouter:
         (`src/code_notes.py`). The Code window asks as a project opens. A
         folder that holds projects (home, the projects folder) is refused."""
         from src import code_notes as CN
-        from src.agent_tools.workstation_tools import _home_path, project_roots
         body = await _json(request)
         place = await _place(request, body.get("project"))
+        await _one_project(place)
+        try:
+            return await CN.scaffold(place.client, place.account, place.root)
+        except WorkstationError as e:
+            raise _http(e)
+        except CN.NotesError as e:
+            raise HTTPException(400, str(e))
+
+    async def _one_project(place):
+        """Refuse a folder that holds projects (home, the projects folder)."""
+        from src.agent_tools.workstation_tools import _home_path, project_roots
         try:
             home = await _home_path(place.client, place.account)
             daemon = await place.client.health()
@@ -653,11 +668,38 @@ def setup_code_routes() -> APIRouter:
         holders = {posixpath.normpath(h) for h in [home, *project_roots(daemon, place.account, home)]}
         if posixpath.normpath(place.root) in holders:
             raise HTTPException(409, "That folder holds your projects; open one of them.")
+
+    @router.get("/project/cleanup")
+    async def code_project_cleanup_scan(request: Request, project: str = ""):
+        """`code-ide` P29 (`B2447`): what a clean-up would remove. Nothing
+        is removed here (`src/code_cleanup.py`)."""
+        from src import code_cleanup as CC
+        place = await _place(request, project)
+        await _one_project(place)
         try:
-            return await CN.scaffold(place.client, place.account, place.root)
+            return await CC.scan(place.client, place.account, place.root)
         except WorkstationError as e:
             raise _http(e)
-        except CN.NotesError as e:
+
+    @router.post("/project/cleanup")
+    async def code_project_cleanup(request: Request):
+        """`code-ide` P29 (`B2447`): remove the folders the person ticked
+        and confirmed. `confirm` must be the JSON `true`; each path is removed
+        only when a fresh scan still offers it, the rest come back refused."""
+        from src import code_cleanup as CC
+        body = await _json(request)
+        if body.get("confirm") is not True:
+            raise HTTPException(400, "Confirm the clean-up first.")
+        paths = body.get("paths")
+        if not isinstance(paths, list) or not all(isinstance(x, str) for x in paths):
+            raise HTTPException(400, "Name the folders to remove.")
+        place = await _place(request, body.get("project"))
+        await _one_project(place)
+        try:
+            return await CC.remove(place.client, place.account, place.root, paths)
+        except WorkstationError as e:
+            raise _http(e)
+        except CC.CleanupError as e:
             raise HTTPException(400, str(e))
 
     @router.get("/file")
