@@ -52714,6 +52714,8 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cm-line:first-child .cde-peer-name { bottom: auto; top: 100%; border-radius: 0 3px 3px 3px; }
 .cde-tab-act { margin-left: auto; align-self: center; }
 .cde-tab-act + .cde-tab-act { margin-left: 0; }
+.cde-tab-save { color: var(--ctl-text-2); }
+.cde-tab-save.is-dirty { color: var(--ctl-accent); }
 .cde-host { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--hl-bg, var(--panel)); }
 .cde-host > .cm-editor { flex: 1 1 auto; min-height: 0; }
 .cde-host > .cm-editor[hidden] { display: none; }

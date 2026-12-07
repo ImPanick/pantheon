@@ -82,6 +82,7 @@ const SVG = {
   bug: '<rect x="7.5" y="8" width="9" height="11" rx="4.5"/><path d="M9.5 8a2.5 2.5 0 015 0M12 11v8M4.5 10.5l3 1.5M19.5 10.5l-3 1.5M4.5 17l3-1.5M19.5 17l-3-1.5"/>',
   collapse: '<path d="M7 9.5l5-4 5 4M7 18.5l5-4 5 4"/>',
   split: '<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M12 5v14"/>',
+  save: '<path d="M5.5 4.5h10l3 3v11a1 1 0 01-1 1h-12a1 1 0 01-1-1v-13a1 1 0 011-1z"/><path d="M8 4.5v4.5h7V4.5M8 19.5v-5.5h8v5.5"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2L18 18M6 18l1.8-1.8M16.2 7.8L18 6"/>',
   project: '<path d="M3.5 7.5a2 2 0 012-2h4l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/><path d="M8 13h8"/>',
   menu: '<path d="M4.5 7h15M4.5 12h15M4.5 17h15"/>',
@@ -533,6 +534,15 @@ function _docLabel(doc) {
   return doc.preview ? `Preview ${_base(doc.of)}` : _base(doc.path);
 }
 
+/** `B2443`: the Save button shows whether the file has changes not on disk. */
+function _paintSave(btn, doc) {
+  const dirty = _dirty(doc);
+  btn.classList.toggle('is-dirty', dirty);
+  const label = dirty ? `Save ${_base(doc.path)} (Ctrl+S)` : `${_base(doc.path)} is saved`;
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+}
+
 function _renderTabs(g) {
   g.tabs.textContent = '';
   const gi = _groups.indexOf(g);
@@ -584,6 +594,13 @@ function _renderTabs(g) {
     }
     tab.appendChild(x);
     g.tabs.appendChild(tab);
+  }
+  // `B2443`: Save, beside the tabs, says whether the file on screen is saved.
+  const act = _docs.get(g.active);
+  if (act && act.kind === 'text') {
+    const sv = _ibtn('save', 'Save (Ctrl+S)', () => { const d = _docs.get(g.active); if (d) _save(d); }, 'cde-tab-act cde-tab-save');
+    _paintSave(sv, act);
+    g.tabs.appendChild(sv);
   }
   if (_docs.get(g.active)?.kind === 'text' && _ext(g.active) === 'md') {
     const pv = _ibtn('preview', 'Preview Markdown', () => _preview(g.active), 'cde-tab-act');
@@ -719,7 +736,8 @@ function _textState(doc) {
 
 function _dirty(doc) {
   if (doc.kind !== 'text') return false;
-  if (doc.live && doc.live.isLive()) return doc.live.pending();   // `B2333`: the server writes it
+  // `B2333`, `B2443`: typed here or by someone else in the file, and not on disk yet.
+  if (doc.live && doc.live.isLive()) return doc.live.unsaved();
   const st = _textState(doc);
   return !!(st && doc.saved && !st.doc.eq(doc.saved));
 }
@@ -831,6 +849,10 @@ function _paintDirty(doc) {
     const i = g.paths.indexOf(doc.path);
     const tab = g.tabs.children[i];
     if (tab) tab.classList.toggle('is-dirty', _dirty(doc));
+    const x = tab ? tab.querySelector('.cde-tab-x') : null;
+    if (x) x.title = _dirty(doc) ? 'Unsaved changes. Close' : 'Close';
+    const sv = g.active === doc.path ? g.tabs.querySelector('.cde-tab-save') : null;
+    if (sv) _paintSave(sv, doc);
   }
   _syncTitle();
 }
@@ -940,6 +962,7 @@ async function _closeTab(gi, path) {
     });
     if (!got || got.button === 'cancel') return;
     if (got.button === 'save' && !(await _save(doc))) return;
+    if (got.button === 'drop') doc.discard = true;   // `B2443`: the file stays as it is on disk
   }
   const i = g.paths.indexOf(path);
   g.paths.splice(i, 1);
@@ -963,7 +986,9 @@ function _dropDoc(path) {
   if (!doc) return;
   if (doc.blob) URL.revokeObjectURL(doc.blob);
   if (doc.baseTimer) { clearTimeout(doc.baseTimer); doc.baseTimer = 0; _postBase(doc); }
-  if (doc.live) { doc.live.leave(); doc.live = null; }   // `B2333`: what's typed goes first
+  // `B2333`: what's typed goes first. `B2443`: unless they said Don't save, or
+  // autosave is off and they didn't save it.
+  if (doc.live) { doc.live.leave({ save: !doc.discard && _settings.autosave !== 'off' }); doc.live = null; }
   // The server's copy goes back to the file on disk (the agent may still ask).
   if (doc.kind === 'text' && _project && _lspFor(path)) {
     _api('/api/code/lsp/closed', { method: 'POST', body: { project: _project, path } }).catch(() => {});
@@ -1459,6 +1484,9 @@ async function _goLive(doc) {
     api: _api,
     project: _project,
     path: doc.path,
+    // `B2443`: the server writes on its own only when autosave after typing is on.
+    autosave: () => _settings.autosave === 'delay',
+    onSaved: () => { if (doc.live === live) _paintDirty(doc); },
     onRemote: (changes, names) => {
       if (doc.live !== live) return;
       const T = _cm.state.Transaction;
@@ -1988,6 +2016,8 @@ async function _delete(path, type) {
       if (g.active === p) { g.active = ''; if (g.paths.length) _show(_groups.indexOf(g), g.paths[Math.max(0, i - 1)]); }
       _renderTabs(g);
     }
+    const gone = _docs.get(p);
+    if (gone) gone.discard = true;   // `B2443`: writing it out would bring the file back
     _dropDoc(p);
   }
   for (const k of [..._tree.keys()]) if (k === path || k.startsWith(`${path}/`)) _tree.delete(k);
@@ -3536,7 +3566,13 @@ async function _mayLeave() {
   });
   if (!got || got.button === 'cancel') return false;
   if (got.button === 'save' && !(await _saveAll())) return false;
+  if (got.button === 'drop') _discardAll();
   return true;
+}
+
+/** `B2443`: Don't save for every open file: none is written as it closes. */
+function _discardAll() {
+  for (const d of _docs.values()) if (_dirty(d)) d.discard = true;
 }
 
 /** `code-ide` P19 (`B2433`): close the project and show the welcome page's
@@ -3584,6 +3620,11 @@ async function _setProject(path) {
   }
   if (gen !== _gen) return;
   _status('');
+  // `code-ide` P27 (`B2444`): the project gets AGENTS.md and notes.md, kept
+  // out of git, where it has none; the tree shows them once they're made.
+  _api('/api/code/project/notes', { method: 'POST', body: { project: path } }).then((got) => {
+    if (gen === _gen && got && got.made && got.made.length) _loadDir('').then(() => _renderTree()).catch(() => {});
+  }).catch(() => { /* a project that can't take them opens as before */ });
   const recent = [path, ...(_settings.recent_projects || []).filter((p) => p !== path)].slice(0, 10);
   if (JSON.stringify(recent) !== JSON.stringify(_settings.recent_projects || [])) _saveSettings({ ..._settings, recent_projects: recent });
   _renderTree();
@@ -4052,6 +4093,7 @@ export async function closeCode() {
     });
     if (!got || got.button === 'cancel') return false;
     if (got.button === 'save' && !(await _saveAll())) return false;
+    if (got.button === 'drop') _discardAll();
   }
   if (Modals.isRegistered(MODAL_ID)) Modals.close(MODAL_ID);
   else _teardown();

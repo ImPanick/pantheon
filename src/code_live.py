@@ -270,6 +270,7 @@ class Peer:
     color: int
     sel: Optional[Dict[str, int]] = None   # {"anchor", "head", "version"}
     seen: float = field(default_factory=time.monotonic)
+    autosave: bool = True   # `B2443`: this person's editor writes on its own after typing
 
     def public(self) -> Dict[str, Any]:
         return {"id": self.client_id, "name": self.name, "kind": self.kind,
@@ -346,6 +347,16 @@ class LiveDoc:
             limit = PEER_GONE_S if p.kind == "person" else AGENT_SHOWN_S
             if now - p.seen > limit * 2:
                 del self.peers[cid]
+
+    def autosaves(self) -> bool:
+        """`B2443`: someone in the file has autosave after typing on."""
+        now = time.monotonic()
+        return any(p.kind == "person" and p.autosave and now - p.seen <= PEER_GONE_S
+                   for p in self.peers.values())
+
+    def unsaved(self) -> bool:
+        """`B2443`: the text differs from what the file holds."""
+        return self.text != self.disk_text
 
     def people(self) -> int:
         now = time.monotonic()
@@ -484,6 +495,7 @@ async def _flush_locked(doc: LiveDoc) -> bool:
     await doc.client.write(doc.account, doc.path, on_disk(text, doc.eol).encode("utf-8"), make_dirs=True)
     doc.disk_text = text
     doc.disk_sha = _sha(text)
+    doc._bump()   # `B2443`: editors waiting on a pull see it saved
     return True
 
 
@@ -504,6 +516,8 @@ def _schedule_flush(doc: LiveDoc) -> None:
                     return
                 if time.monotonic() - doc.dirty_at < FLUSH_DELAY_S:
                     continue
+                if not doc.autosaves():
+                    return   # `B2443`: nobody asked for it; Save or Ctrl+S writes it
                 await flush(doc)
                 return
         except Exception as e:  # noqa: BLE001 — the next change or save writes it
@@ -527,6 +541,15 @@ async def check_disk(doc: LiveDoc, *, force: bool = False) -> bool:
 
 # ── what the routes call ─────────────────────────────────────────────────────
 
+def _autosave(raw: Any, name: str = "autosave") -> Optional[bool]:
+    """`B2443`: an editor's autosave choice, when it sent one."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool):   # JSON's own true and false, nothing spelled
+        return raw
+    raise LiveError(400, f"“{name}” is true or false.")
+
+
 def _client_id(raw: Any) -> str:
     cid = str(raw or "").strip()
     if not cid or len(cid) > 40 or not all(c.isalnum() or c in "-_" for c in cid):
@@ -534,10 +557,12 @@ def _client_id(raw: Any) -> str:
     return cid
 
 
-async def join(client, account: str, path: str, *, user: str, name: str, client_id: Any) -> Dict[str, Any]:
+async def join(client, account: str, path: str, *, user: str, name: str, client_id: Any,
+               autosave: Any = None) -> Dict[str, Any]:
     """Open `path`'s live document for `user`'s editor (made from disk the
     first time): its text and version, and who else is in it."""
     cid = _client_id(client_id)
+    auto = _autosave(autosave)
     doc = doc_for(account, path)
     if doc is None:
         got = await _read_disk_eol(client, account, path)
@@ -559,9 +584,11 @@ async def join(client, account: str, path: str, *, user: str, name: str, client_
         elif peer.who != user:
             raise LiveError(403, "That editor belongs to someone else.")
         peer.seen = time.monotonic()
+        if auto is not None:
+            peer.autosave = auto
         doc._bump()
         return {"version": doc.version, "text": doc.text, "client": cid, "color": peer.color,
-                "peers": doc.peer_list(cid)}
+                "peers": doc.peer_list(cid), "unsaved": doc.unsaved()}
 
 
 def _peer(doc: LiveDoc, cid: str, user: str) -> Peer:
@@ -585,7 +612,7 @@ def _sel(raw: Any, version: int) -> Optional[Dict[str, int]]:
 
 
 async def push(account: str, path: str, *, user: str, client_id: Any, version: Any,
-               updates: Any, sel: Any = None) -> Dict[str, Any]:
+               updates: Any, sel: Any = None, autosave: Any = None) -> Dict[str, Any]:
     doc = doc_for(account, path)
     if doc is None:
         raise LiveError(409, "Open the file again: nobody has it open live.")
@@ -596,17 +623,20 @@ async def push(account: str, path: str, *, user: str, client_id: Any, version: A
         v = int(version)
     except (TypeError, ValueError):
         raise LiveError(400, "“version” is the version the changes were made on.")
+    auto = _autosave(autosave)
     async with doc.lock:
         peer = _peer(doc, cid, user)
+        if auto is not None:
+            peer.autosave = auto
         ok = doc.push(v, updates, peer)
         if ok:
             s = _sel(sel, doc.version)
             if s is not None:
                 peer.sel = s
                 doc._bump()
-    if ok and updates:
+    if ok and updates and doc.autosaves():
         _schedule_flush(doc)
-    return {"ok": ok, "version": doc.version}
+    return {"ok": ok, "version": doc.version, "unsaved": doc.unsaved()}
 
 
 async def pull(account: str, path: str, *, user: str, client_id: Any, version: Any,
@@ -638,11 +668,13 @@ async def pull(account: str, path: str, *, user: str, client_id: Any, version: A
         got = doc.since(v)
         if got is None:
             return {"reset": True, "version": doc.version, "text": doc.text,
-                    "peers": doc.peer_list(cid)}
+                    "peers": doc.peer_list(cid), "unsaved": doc.unsaved()}
         peers = doc.peer_list(cid)
-        sig = _peers_sig(peers)
+        # `B2443`: a save by anyone changes the mark, so a waiting editor hears of it.
+        sig = _peers_sig(peers) + ("u" if doc.unsaved() else "s")
         if got or sig != marker or time.monotonic() >= deadline:
-            return {"updates": got, "version": doc.version, "peers": peers, "peers_sig": sig}
+            return {"updates": got, "version": doc.version, "peers": peers, "peers_sig": sig,
+                    "unsaved": doc.unsaved()}
         doc._bind()
         ev = doc._event
         assert ev is not None
@@ -667,7 +699,8 @@ async def save(account: str, path: str, *, user: str, client_id: Any) -> Dict[st
         await check_disk_locked(doc)
         await _flush_locked(doc)
         # The file's own hash, endings and all, so a later plain save's base matches it.
-        return {"version": doc.version, "sha256": _sha(on_disk(doc.disk_text, doc.eol))}
+        return {"version": doc.version, "sha256": _sha(on_disk(doc.disk_text, doc.eol)),
+                "unsaved": doc.unsaved()}
 
 
 async def check_disk_locked(doc: LiveDoc) -> None:
@@ -678,12 +711,16 @@ async def check_disk_locked(doc: LiveDoc) -> None:
                        name=WORKSTATION, kind="workstation")
 
 
-async def leave(account: str, path: str, *, user: str, client_id: Any) -> Dict[str, Any]:
-    """This editor closed the file. The last person out writes it and lets it go."""
+async def leave(account: str, path: str, *, user: str, client_id: Any,
+                save: Any = True) -> Dict[str, Any]:
+    """This editor closed the file. The last person out writes it and lets it go,
+    unless they chose not to save (`B2443`: Don't save, or autosave off)."""
     doc = doc_for(account, path)
     if doc is None:
         return {"left": True}
     cid = _client_id(client_id)
+    keep = _autosave(save, "save")
+    keep = True if keep is None else keep
     async with doc.lock:
         peer = doc.peers.get(cid)
         if peer is not None and peer.who == user:
@@ -691,7 +728,8 @@ async def leave(account: str, path: str, *, user: str, client_id: Any) -> Dict[s
             doc._bump()
         if not doc.people():
             try:
-                await _flush_locked(doc)
+                if keep:
+                    await _flush_locked(doc)
             finally:
                 doc.gone = True
                 _docs.pop((account, path), None)
