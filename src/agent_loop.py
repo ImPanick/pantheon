@@ -3394,6 +3394,8 @@ def _workspace_coding_rules(workspace: Optional[str]) -> str:
         "- Start by orienting with `get_workspace` plus `grep`/`glob`/`ls`/`read_file`; prefer targeted reads over dumping whole files.\n"
         "- For multi-step coding work, call `todowrite` and keep the task list current.\n"
         "- Change repo files with `apply_patch` for related source edits, `edit_file` for one exact replacement, or `write_file` for new/full files. Do not use `create_document`, shell redirects, heredocs, or `sed -i` to modify repo files.\n"
+        "- Run commands with `bash` in this folder, so the person sees each one in Code as it happens.\n"
+        "- Use `computer` only to look at the running result (a page or app you served), never to type files or commands.\n"
         "- For code repair tasks, find the canonical helper, parser, validator, service, or boundary function responsible for the behavior and patch it there when possible. Hidden tests often call helpers directly.\n"
         "- If output is huge, use `rg`, `grep`, `head`, `tail`, focused `sed -n`, or scripts that summarize only relevant parts. Do not flood the context with full logs or full files.\n"
         "- If a command fails, use the failure output to choose the next diagnostic or patch. Do not silently stop or claim success.\n"
@@ -8836,15 +8838,12 @@ async def stream_agent_loop(
     if not guide_only and not _relevant_tools and _low_signal_turn and _allowed_tools is None:
         from src.tool_index import ALWAYS_AVAILABLE
         if workspace:
-            # An active workspace IS the file-work signal: a vague "look at the
-            # project" means explore this folder. Surface only the READ-ONLY file
-            # tools (intersection with the plan-mode read-only allowlist) so the
-            # agent can investigate; write/shell tools stay out until the request
-            # actually calls for them (RAG retrieval adds those on a real ask).
+            # An active workspace IS the file-work signal: a vague "keep going"
+            # means work in this folder. The project's file and shell tools are
+            # pinned below (the Keystone run, 2026-12-07); plan mode's cap keeps
+            # only the reading ones.
             _relevant_tools = _always_available_for_turn(disabled_tools)
-            from src.tool_security import PLAN_MODE_READONLY_TOOLS
-            _relevant_tools |= (_DOMAIN_TOOL_MAP["files"] & PLAN_MODE_READONLY_TOOLS)
-            logger.info("[tool-rag] Low-signal but workspace active; including read-only file tools")
+            logger.info("[tool-rag] Low-signal but workspace active; the project's file tools are pinned")
         else:
             # Don't short-circuit: fall through to RAG retrieval below.
             # Non-English queries are flagged low_signal by the English-only
@@ -8876,6 +8875,16 @@ async def stream_agent_loop(
             _turn_pinned_tools.add("api_call")
     except Exception as _named_err:
         logger.debug("integration names skipped: %s", _named_err)
+    # The owner's Keystone run in Code (2026-12-07): a Build turn in a project
+    # was told by the workspace coding rules to change files with `apply_patch`
+    # and `write_file` and to run commands with `bash`, but a short "continue"
+    # turn was offered only the reading tools — so it planned to type whole
+    # files into the workstation's desktop terminal through `computer`. A turn
+    # working in a project keeps the project's own file and shell tools, which
+    # the Code page checkpoints and shows live. Capped below like every other
+    # pin, so plan mode and a step's own list still decide.
+    if workspace and workspace_rules:
+        _turn_pinned_tools |= _within_allowed(_DOMAIN_TOOL_MAP["files"])
 
     # `B1394`. The `pantheon-qwen3` route modes, decided here — before the
     # planner — rather than after it. Every input (the model's name, the turn's

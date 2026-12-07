@@ -338,17 +338,16 @@ def _sent_tool_names(monkeypatch, *, workspace, message="look at the local proje
     return {t["function"]["name"] for t in schemas if isinstance(t, dict) and "function" in t}
 
 
-def test_low_signal_with_workspace_surfaces_readonly_file_tools(monkeypatch):
+def test_low_signal_with_workspace_keeps_the_projects_file_tools(monkeypatch):
     names = _sent_tool_names(monkeypatch, workspace="/tmp")
-    # read-only nav tools surface so the agent can explore
     assert "read_file" in names
     assert "get_workspace" in names
     assert "grep" in names
-    # write/shell tools do NOT surface on a vague message
-    assert "write_file" not in names
-    assert "edit_file" not in names
-    assert "bash" not in names
-    assert "python" not in names
+    # The owner's Keystone run in Code (2026-12-07): a "keep going" turn in a
+    # project offered only these, so the lead planned to type its files into
+    # the workstation's desktop. A turn in a project keeps its file and shell
+    # tools; whether each call asks is the approval mode's answer, not this.
+    assert {"write_file", "edit_file", "apply_patch", "bash"} <= names
 
 
 def test_workspace_coding_request_surfaces_edit_and_verify_tools(monkeypatch):
