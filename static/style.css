@@ -52714,6 +52714,8 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cm-line:first-child .cde-peer-name { bottom: auto; top: 100%; border-radius: 0 3px 3px 3px; }
 .cde-tab-act { margin-left: auto; align-self: center; }
 .cde-tab-act + .cde-tab-act { margin-left: 0; }
+.cde-tab-save { color: var(--ctl-text-2); }
+.cde-tab-save.is-dirty { color: var(--ctl-accent); }
 .cde-host { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--hl-bg, var(--panel)); }
 .cde-host > .cm-editor { flex: 1 1 auto; min-height: 0; }
 .cde-host > .cm-editor[hidden] { display: none; }
@@ -53224,3 +53226,7 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
   color: var(--red);
   border-color: color-mix(in oklab, var(--red) 55%, var(--border));
 }
+/* `B2446`: a finished plan waits for the person's go-ahead. */
+.cde-chat-plan-gate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 10px 8px; padding: 8px 10px; border: 1px solid var(--ctl-accent); border-radius: 8px; color: var(--ctl-text); font-size: 12.5px; }
+.cde-chat-plan-gate[hidden] { display: none; }
+.cde-chat-plan-gate-t { flex: 1 1 100%; font-weight: 600; }

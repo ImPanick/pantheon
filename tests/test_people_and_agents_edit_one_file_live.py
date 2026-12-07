@@ -126,11 +126,11 @@ def test_a_stale_push_is_refused_and_the_pull_brings_what_was_missed():
         assert [p["id"] for p in b["peers"]] == ["ea"]   # each sees the other
         got = await LV.push("acct", "/p/a.txt", user="ann", client_id="ea", version=0,
                             updates=[{"clientID": "ea", "changes": [5, [0, " world"], 1]}])
-        assert got == {"ok": True, "version": 1}
+        assert got == {"ok": True, "version": 1, "unsaved": True}
         # B typed on version 0 too: refused, nothing applied.
         got = await LV.push("acct", "/p/a.txt", user="ann", client_id="eb", version=0,
                             updates=[{"clientID": "eb", "changes": [[0, "> "], 6]}])
-        assert got == {"ok": False, "version": 1}
+        assert got == {"ok": False, "version": 1, "unsaved": True}
         pulled = await LV.pull("acct", "/p/a.txt", user="ann", client_id="eb", version=0)
         assert [u["clientID"] for u in pulled["updates"]] == ["ea"]
         # Rebased over it (the client's `receiveUpdates`), B sends again.
@@ -320,7 +320,7 @@ def test_people_edit_through_the_routes_and_ctrl_s_writes_the_file(code):
     got = _live(c, "ann", "push", root, "notes.md", "tab1", version=0,
                 updates=[{"clientID": "tab1", "changes": [8, [0, "- one\n"]]}],
                 sel={"anchor": 14, "head": 14})
-    assert got.json() == {"ok": True, "version": 1}, got.text
+    assert got.json() == {"ok": True, "version": 1, "unsaved": True}, got.text
     pulled = _live(c, "ann", "pull", root, "notes.md", "tab2", version=0, wait_ms=0).json()
     assert [u["clientID"] for u in pulled["updates"]] == ["tab1"]
     assert pulled["peers"][0]["sel"]["head"] == 14          # tab1's cursor, for tab2 to draw
@@ -491,7 +491,7 @@ def test_the_window_goes_live_and_keeps_remote_changes_out_of_undo():
     src = (ROOT / "static" / "js" / "codeWindow.js").read_text(encoding="utf-8")
     for needle in ("import * as LV from './codeLive.js'", "_goLive(doc)", "doc.live.local(u.changes)",
                    "T.addToHistory.of(false)", "T.remote.of(true)", "LV.peersField(_cm).field",
-                   "doc.live.leave()", "return _saveLive(doc)", "cde-tab-peers"):
+                   "doc.live.leave({ save: ", "return _saveLive(doc)", "cde-tab-peers"):
         assert needle in src, needle
     live = (ROOT / "static" / "js" / "codeLive.js").read_text(encoding="utf-8")
     for needle in ("C.receiveUpdates", "C.sendableUpdates", "C.getSyncedVersion", "'/api/code/live/pull'"):
