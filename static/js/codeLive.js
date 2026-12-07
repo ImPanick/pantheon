@@ -38,7 +38,10 @@ export function newClientId() {
  * `onRemote(changes, names)` (apply a change made elsewhere to every editor of
  * the file), `onPeers(peers)`, `onReset(text)` (the editor fell too far behind:
  * replace its text), `onLost(error)` (live editing stopped; the window goes on
- * as before), `wait(ms)` (for tests).
+ * as before), `wait(ms)` (for tests), `autosave()` (`B2443`: true when the
+ * server may write the file on its own after typing; false leaves writing to
+ * Save and Ctrl+S), `onSaved(unsaved)` (the file on disk caught up with the
+ * text, or fell behind it).
  */
 export function createLive(deps) {
   const { cm, api, project, path } = deps;
@@ -53,8 +56,17 @@ export function createLive(deps) {
   let pulling = false;
   let peersSig = '';
   let fails = 0;
+  let unsavedNow = false;     // `B2443`: the server's text differs from the file on disk
   const wait = deps.wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const body = (extra) => ({ project, path, client: clientID, ...extra });
+  const autosave = () => (deps.autosave ? !!deps.autosave() : true);
+
+  /** `B2443`: what the server says about the file on disk. */
+  function _heard(got) {
+    if (!got || typeof got.unsaved !== 'boolean' || got.unsaved === unsavedNow) return;
+    unsavedNow = got.unsaved;
+    if (deps.onSaved) deps.onSaved(unsavedNow);
+  }
 
   function _shadow(text, version) {
     shadow = S.EditorState.create({ doc: text, extensions: [C.collab({ startVersion: version, clientID })] });
@@ -62,8 +74,9 @@ export function createLive(deps) {
 
   /** Join the file's document: `{ text, version, peers, color }`. */
   async function start() {
-    const got = await api('/api/code/live/join', { method: 'POST', body: body({}) });
+    const got = await api('/api/code/live/join', { method: 'POST', body: body({ autosave: autosave() }) });
     _shadow(String(got.text), got.version);
+    _heard(got);
     if (deps.onPeers) deps.onPeers(got.peers || []);
     _pullLoop();
     return got;
@@ -73,6 +86,7 @@ export function createLive(deps) {
   function local(changes) {
     if (!shadow || stopped || changes.empty) return;
     shadow = shadow.update({ changes }).state;
+    if (!unsavedNow) { unsavedNow = true; if (deps.onSaved) deps.onSaved(true); }
     _schedulePush();
   }
 
@@ -96,8 +110,10 @@ export function createLive(deps) {
         version,
         updates: sendable.map((u) => ({ clientID: u.clientID, changes: u.changes.toJSON() })),
         sel,
+        autosave: autosave(),
       }) });
       fails = 0;
+      _heard(got);
       if (!got.ok) await _pullOnce(0);   // behind: take what's new, rebase, send again
     } catch (e) {
       if (_fatal(e)) return;
@@ -133,6 +149,7 @@ export function createLive(deps) {
         deps.onRemote(tr.changes, names);
       }
     }
+    _heard(got);
     if (got.peers && got.peers_sig !== peersSig) {
       peersSig = got.peers_sig || '';
       if (deps.onPeers) deps.onPeers(got.peers);
@@ -177,7 +194,14 @@ export function createLive(deps) {
       await _push();
       if (pending()) await _pullOnce(0);
     }
-    return api('/api/code/live/save', { method: 'POST', body: body({}) });
+    const got = await api('/api/code/live/save', { method: 'POST', body: body({}) });
+    _heard(got);
+    return got;
+  }
+
+  /** `B2443`: what's typed here isn't in the file on disk yet. */
+  function unsaved() {
+    return pending() || unsavedNow;
   }
 
   function stop() {
@@ -185,12 +209,15 @@ export function createLive(deps) {
     clearTimeout(pushTimer);
   }
 
-  /** Close the file here: what's typed goes first, then the server is told. */
-  async function leave() {
+  /** Close the file here: what's typed goes first, then the server is told.
+   *  `B2443`: `{ save: false }` (Don't save, or autosave off) leaves the file
+   *  on disk as it is. */
+  async function leave(opts = {}) {
     if (stopped) return;
-    try { if (pending()) await save(); } catch (_) { /* the server writes what it has */ }
+    const keep = opts.save !== false;
+    try { if (keep && pending()) await save(); } catch (_) { /* the server writes what it has */ }
     stop();
-    try { await api('/api/code/live/leave', { method: 'POST', body: body({}) }); } catch (_) { /* it forgets an editor that stops pulling */ }
+    try { await api('/api/code/live/leave', { method: 'POST', body: body({ save: keep }) }); } catch (_) { /* it forgets an editor that stops pulling */ }
   }
 
   return {
@@ -199,6 +226,7 @@ export function createLive(deps) {
     local,
     select,
     pending,
+    unsaved,
     save,
     leave,
     stop,

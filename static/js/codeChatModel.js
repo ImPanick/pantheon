@@ -377,9 +377,36 @@ export const UNTIL_DONE_PROMPT = `${UNTIL_DONE_MARK} Pick up exactly where you l
   + 'Ask the person only when you truly cannot go on without them. When everything asked for is done '
   + 'and checked, say so and end with "Next step: none".';
 
-/** Whether a message is one `UNTIL_DONE_PROMPT` sent. */
+/** `B2446`: in Plan mode, Until done plans until the plan is final, then
+ *  stops for the person; this sends a planning run on. */
+export const UNTIL_PLAN_MARK = 'Continue until the plan is final.';
+export const UNTIL_PLAN_PROMPT = `${UNTIL_PLAN_MARK} You are in plan mode: read and investigate, `
+  + 'change nothing. Pick up where you left off. When the plan is complete, give it whole under a '
+  + 'heading "Plan" as numbered steps, and end with "Next step: none".';
+
+/** `B2446`: what "I've reviewed the plan and concur" sends, in Build. */
+export const PLAN_GO_PROMPT = "I've reviewed the plan and concur. Execute the plan to completion. "
+  + 'Then stand up a mock deployment in the VM, inspect it visually, and run QA on it there. For any '
+  + 'imperfection or error you find, go back, patch it, and run the mock deployment and QA again until '
+  + 'it is clean. Ask me first only before a step that is destructive or that shifts the design; '
+  + 'otherwise keep going.';
+
+/** Whether a message is one that `UNTIL_DONE_PROMPT` or `UNTIL_PLAN_PROMPT` sent. */
 export function isContinuation(text) {
-  return String(text || '').trim().startsWith(UNTIL_DONE_MARK);
+  const t = String(text || '').trim();
+  return t.startsWith(UNTIL_DONE_MARK) || t.startsWith(UNTIL_PLAN_MARK);
+}
+
+/** `B2446`: whether a reply written in Plan mode holds a finished plan: two
+ *  or more numbered steps, and either a heading or line naming the plan, or
+ *  a next step that is none or is to carry the plan out. */
+export function planReady(text, step = null) {
+  const t = String(text || '');
+  const steps = (t.match(/^\s*\d+[.)]\s+\S/gm) || []).length;
+  if (steps < 2) return false;
+  if (/^\s*(?:#{1,4}\s*|\*\*|__)?[^\n]{0,40}\bplan\b[^\n]{0,40}(?:\*\*|__|:)?\s*$/im.test(t)) return true;
+  if (step && step.done) return true;
+  return !!(step && /\b(?:implement|execute|build|apply|carry\s+out|start\s+(?:on|with)|proceed|switch\s+to\s+build|approve)\b/i.test(step.text || ''));
 }
 
 /** How many runs in a row "until done" sends before it stops and says so. */
@@ -401,8 +428,10 @@ const CUT_STOPS = new Set(['rounds_exhausted', 'budget_exceeded']);
  *  with nothing done before this one; `runs`: runs sent so far.
  *  Gives `{ go, resume, idle, why, complete }`: `resume` is to reattach to a
  *  run the server is still doing rather than start another. */
-export function shouldContinue({ end = {}, step = null, stopped = false, asked = false, idle = 0, runs = 0, max = UNTIL_DONE_MAX_RUNS } = {}) {
+export function shouldContinue({ end = {}, step = null, stopped = false, asked = false, idle = 0, runs = 0, max = UNTIL_DONE_MAX_RUNS, planned = false } = {}) {
   if (stopped) return { go: false, why: 'you stopped it' };
+  // `B2446`: in Plan mode a finished plan ends the chain; the person decides.
+  if (planned && end.ok && end.done && !CUT_STOPS.has(end.stop)) return { go: false, planned: true, why: 'the plan is ready for you' };
   if (asked) return { go: false, why: 'the agent is waiting on your answer' };
   if (!end.ok) return { go: false, why: end.error ? `the run failed: ${end.error}` : 'the run failed' };
   if (!end.done) return { go: true, resume: true, idle, why: 'the connection dropped; picking the run back up' };
@@ -465,6 +494,7 @@ export default {
   REF_MAX_LINES, REF_MAX, parseRefs, escapePath, selectionRef, refAt, snippet, withReferences, bangCommand,
   intentOf, commandAt, commandsFor, modelFor, toolLine, turnsOf, cutBefore, markFor, applyDecisions, checkpointLabel,
   teamOptions, changedBy, nextStepOf, untilDone, UNTIL_DONE_MARK, UNTIL_DONE_PROMPT, isContinuation,
+  UNTIL_PLAN_MARK, UNTIL_PLAN_PROMPT, PLAN_GO_PROMPT, planReady,
   UNTIL_DONE_MAX_RUNS, UNTIL_DONE_IDLE, shouldContinue, AUTO_COMPACT_AT, contextOf, needsCompact, contextLine,
   compactedLine,
 };

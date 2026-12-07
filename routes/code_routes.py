@@ -146,6 +146,8 @@ Code as its own page (`code-ide` P12, `B2332`, `static/js/codePage.js`):
                                hides unless `?all=1`, which marks each `hidden`.
   GET  /api/code/projects      the switcher's list: the folders in the person's
                                own projects folders in their workstation.
+  POST /api/code/project/notes `code-ide` P27 (`B2444`): the project's AGENTS.md
+                               and notes.md where missing, kept out of git.
 
 Live editing together (`code-ide` P13, `B2333`, `src/code_live.py`): one
 shared document per open file, held here, edited by every editor of the file
@@ -340,6 +342,10 @@ def _is_text(data: bytes) -> bool:
         # else that is not UTF-8 is not text the editor can save back as it was.
         return e.start >= len(data) - 3
     return True
+
+
+#: `B2444`: shown at a project's top though `.gitignore` lists them.
+_NOTES_SHOWN = frozenset({"AGENTS.md", "notes.md"})
 
 
 def _http(e: WorkstationError) -> HTTPException:
@@ -590,6 +596,10 @@ def setup_code_routes() -> APIRouter:
                 continue
             kind = e.get("type") if e.get("type") in P.ENTRY_TYPES else "other"
             out = {"name": name, "type": kind, "size": e.get("size"), "mtime": e.get("mtime")}
+            # `B2444`: the agents' rules and notes at the project's top stay in
+            # view though `.gitignore` keeps them out of git.
+            if name in _NOTES_SHOWN and full.rstrip("/") == place.root.rstrip("/"):
+                ignored = ignored - {name}
             if name.startswith(".") or name in ignored:
                 hidden += 1
                 if not all:
@@ -624,6 +634,31 @@ def setup_code_routes() -> APIRouter:
         # window never opens as one.
         return {"home": home, "roots": roots,
                 "projects": await workstation_projects(client, account, roots)}
+
+    @router.post("/project/notes")
+    async def code_project_notes(request: Request):
+        """`code-ide` P27 (`B2444`): the project gets its `AGENTS.md` and
+        `notes.md` where missing, both listed in its `.gitignore`
+        (`src/code_notes.py`). The Code window asks as a project opens. A
+        folder that holds projects (home, the projects folder) is refused."""
+        from src import code_notes as CN
+        from src.agent_tools.workstation_tools import _home_path, project_roots
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        try:
+            home = await _home_path(place.client, place.account)
+            daemon = await place.client.health()
+        except WorkstationError as e:
+            raise _http(e)
+        holders = {posixpath.normpath(h) for h in [home, *project_roots(daemon, place.account, home)]}
+        if posixpath.normpath(place.root) in holders:
+            raise HTTPException(409, "That folder holds your projects; open one of them.")
+        try:
+            return await CN.scaffold(place.client, place.account, place.root)
+        except WorkstationError as e:
+            raise _http(e)
+        except CN.NotesError as e:
+            raise HTTPException(400, str(e))
 
     @router.get("/file")
     async def code_file(request: Request, project: str = "", path: str = ""):
@@ -1836,7 +1871,7 @@ def setup_code_routes() -> APIRouter:
         await place.real(_rel(body.get("path")), full)   # `B2433`
         try:
             return await LV.join(place.client, place.account, full, user=owner, name=owner,
-                                 client_id=body.get("client"))
+                                 client_id=body.get("client"), autosave=body.get("autosave"))
         except LV.LiveError as e:
             raise _live_http(e)
         except WorkstationError as e:
@@ -1849,7 +1884,7 @@ def setup_code_routes() -> APIRouter:
         try:
             return await LV.push(place.account, full, user=owner, client_id=body.get("client"),
                                  version=body.get("version"), updates=body.get("updates"),
-                                 sel=body.get("sel"))
+                                 sel=body.get("sel"), autosave=body.get("autosave"))
         except LV.LiveError as e:
             raise _live_http(e)
 
@@ -1887,7 +1922,8 @@ def setup_code_routes() -> APIRouter:
         body = await _json(request)
         place, full, owner = await _live_place(request, body)
         try:
-            return await LV.leave(place.account, full, user=owner, client_id=body.get("client"))
+            return await LV.leave(place.account, full, user=owner, client_id=body.get("client"),
+                                  save=body.get("save", True))
         except LV.LiveError as e:
             raise _live_http(e)
         except WorkstationError as e:
