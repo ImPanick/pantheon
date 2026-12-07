@@ -949,7 +949,7 @@ async function _watchInCode(task) {
   const code = window.pantheonCode;
   const p = task && task.code_project;
   if (!code || !p || !p.path || typeof code.project !== 'function') return false;
-  const got = await code.project({ path: p.path });
+  const got = await code.project({ path: p.path, goal: task.id });
   if (got && typeof code.watch === 'function') code.watch();
   return !!got;
 }
