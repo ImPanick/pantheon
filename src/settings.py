@@ -862,11 +862,12 @@ DEFAULT_SETTINGS = {
     # Ceiling on the *auto-derived* input budget; a configurable setting since #1273
     # (the merged #1230 left it a module constant). No effect on an explicit budget
     # — a deliberate value is honoured (#1230). Default matches
-    # `src.context_budget.DEFAULT_HARD_MAX`; lower this for
-    # cost-paranoid setups, raise it on premium APIs with very large windows you
-    # want to actually use (e.g. 900_000 to fill a 1M-context model). See
-    # `compute_input_token_budget`.
-    "agent_input_token_hard_max": 200_000,
+    # `src.context_budget.DEFAULT_HARD_MAX`: 0, no ceiling — the budget follows
+    # the model's own window, so a 1M-context model gets 85% of 1M. Set a number
+    # to hold every auto budget under it (cost-paranoid setups). 200,000 was the
+    # old shipped default and reads as unset (`context_budget.hard_max_is_explicit`);
+    # to pin that size use 199,999. See `compute_input_token_budget`.
+    "agent_input_token_hard_max": 0,
     "agent_stream_timeout_seconds": 300,
     # `B1755`. Ceiling, in tokens, on the tool definitions sent to a model
     # served locally (LM Studio, llama.cpp, Ollama, vLLM on this machine or

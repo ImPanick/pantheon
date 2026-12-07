@@ -117,6 +117,42 @@ function _share(tokens, total) {
   return `${pct.toFixed(pct >= 10 ? 0 : 1)}%`;
 }
 
+/**
+ * 2026-12-06. The panel's shares, rounded once so they add up: each measured
+ * row and Free space in tenths of a percent, the rows summing to the figure in
+ * the header and the whole to 100%. Rounding each row on its own read "5.5%
+ * full" over rows of 1.7 + 0.9 + 1.4 + 1.4 and "Free space 95%" — 100.5% in
+ * all. Largest remainder hands out the tenths. Tokens the server counted in
+ * `used` but no row names (`used` above the rows' sum) take their tenths and
+ * are drawn nowhere, as before. Answers `{ header, rows: {key: text}, free }`.
+ */
+export function panelShares(categories, used, total, pct) {
+  const tenth = (u) => `${(u / 10).toFixed(1)}%`;
+  const out = { header: tenth(Math.round(Math.max(0, Math.min(100, Number(pct) || 0)) * 10)), rows: {}, free: '' };
+  if (!(total > 0)) return out;
+  const usedUnits = Math.round(Math.max(0, Math.min(100, Number(pct) || 0)) * 10);
+  const parts = (categories || [])
+    .filter((c) => c && c.measured !== false && Number(c.tokens) > 0)
+    .map((c) => ({ key: c.key, tokens: Number(c.tokens) }));
+  const named = parts.reduce((a, p) => a + p.tokens, 0);
+  const gap = Math.max(0, Number(used || 0) - named);
+  const weights = parts.concat(gap > 0 ? [{ key: null, tokens: gap }] : []);
+  const whole = weights.reduce((a, p) => a + p.tokens, 0);
+  if (whole > 0) {
+    const raw = weights.map((p) => (p.tokens / whole) * usedUnits);
+    const units = raw.map(Math.floor);
+    let left = usedUnits - units.reduce((a, u) => a + u, 0);
+    raw.map((r, i) => [r - units[i], i]).sort((a, b) => b[0] - a[0])
+      .forEach(([, i]) => { if (left > 0) { units[i] += 1; left -= 1; } });
+    weights.forEach((p, i) => {
+      if (p.key === null) return;
+      out.rows[p.key] = units[i] > 0 ? tenth(units[i]) : '<0.1%';
+    });
+  }
+  out.free = tenth(1000 - usedUnits);
+  return out;
+}
+
 /** The window's figures, whichever shape the payload came in. */
 export function usageFigures(data) {
   const d = data || {};
@@ -253,7 +289,7 @@ function _itemRow(doc, item, total, catTokens = 0) {
   return li;
 }
 
-function _categoryRow(doc, cat, total) {
+function _categoryRow(doc, cat, total, shareText) {
   const items = Array.isArray(cat.items) ? cat.items : [];
   const unmeasured = cat.measured === false;
   const row = _el(doc, items.length ? 'details' : 'div', 'ctx-usage-cat');
@@ -275,7 +311,7 @@ function _categoryRow(doc, cat, total) {
     row.title = 'Measured when this chat gets its next reply: it is assembled per request and not stored in the chat.';
   } else {
     tokens.textContent = formatTokens(cat.tokens);
-    share.textContent = _share(cat.tokens, total);
+    share.textContent = shareText || _share(cat.tokens, total);
     tokens.title = `${Number(cat.tokens || 0).toLocaleString()} tokens`;
   }
   head.appendChild(tokens);
@@ -337,7 +373,8 @@ export function buildUsagePanel(doc, data, { pending = [], meterHost = null } = 
 
   const head = _el(doc, 'div', 'ctx-usage-head');
   head.appendChild(_el(doc, 'span', 'ctx-usage-title', 'Context window'));
-  head.appendChild(_el(doc, 'span', 'ctx-usage-pct', data ? `${pct.toFixed(pct >= 10 || pct === 0 ? 0 : 1)}% full` : ''));
+  const shares = panelShares(categories, used, total, pct);
+  head.appendChild(_el(doc, 'span', 'ctx-usage-pct', data ? `${shares.header} full` : ''));
   panel.appendChild(head);
 
   if (data) {
@@ -380,7 +417,7 @@ export function buildUsagePanel(doc, data, { pending = [], meterHost = null } = 
     const list = _el(doc, 'div', 'ctx-usage-list');
     categories.forEach((cat) => {
       if (cat.measured !== false && !(Number(cat.tokens) > 0) && !(cat.items || []).length) return;
-      list.appendChild(_categoryRow(doc, cat, total));
+      list.appendChild(_categoryRow(doc, cat, total, shares.rows[cat.key]));
     });
     if (total) {
       const free = _el(doc, 'div', 'ctx-usage-cat ctx-usage-free');
@@ -388,7 +425,7 @@ export function buildUsagePanel(doc, data, { pending = [], meterHost = null } = 
       fh.appendChild(_el(doc, 'span', 'ctx-usage-swatch ctx-usage-swatch-free'));
       fh.appendChild(_el(doc, 'span', 'ctx-usage-cat-label', 'Free space'));
       fh.appendChild(_el(doc, 'span', 'ctx-usage-cat-tokens', formatTokens(Math.max(0, total - used))));
-      fh.appendChild(_el(doc, 'span', 'ctx-usage-cat-share', _share(Math.max(0, total - used), total)));
+      fh.appendChild(_el(doc, 'span', 'ctx-usage-cat-share', shares.free));
       free.appendChild(fh);
       list.appendChild(free);
     }

@@ -11,10 +11,19 @@ the user has NOT set an explicit budget, while still honouring an explicit setti
 exactly (clamped to the window). Pure and side-effect free so it is unit-testable.
 """
 
-# Generous ceiling so long-context models are unblocked without sending a
-# pathologically large prompt every agent turn. Tunable; chosen to fully cover
-# 128K models and give 1M models a large but bounded budget.
-DEFAULT_HARD_MAX = 200_000
+# The ceiling on the *auto-derived* budget. 0 is no ceiling: the budget follows
+# the model's proven window (`headroom` of it), for a local model and a paid one
+# alike. An operator who wants a ceiling sets `agent_input_token_hard_max`.
+#
+# 2026-12-06. This shipped as 200,000, so a model with a 1M window was held to
+# 200K and the context panel said "The agent keeps 200K of the model's 1M"
+# while every figure under it (the bar, Free space, Auto compact) was a share
+# of the 200K. The settings page and every admin save wrote that 200,000 into
+# `settings.json`, so a stored 200,000 is read as that old default, not as a
+# choice — the reading `budget_is_explicit` gives the 6000 below. To pin a
+# ceiling at that size, use a neighbouring number (199,999).
+DEFAULT_HARD_MAX = 0
+LEGACY_DEFAULT_HARD_MAX = 200_000
 DEFAULT_BUDGET = 6000
 DEFAULT_HEADROOM = 0.85
 
@@ -52,7 +61,8 @@ def compute_input_token_budget(
           window when that window is known (the user's deliberate choice wins;
           ``hard_max`` is an auto-budget ceiling only — see #1230).
         - Otherwise (auto), scale to ``headroom`` of the context window, capped at
-          ``hard_max`` — so long-context models use their capacity.
+          ``hard_max`` when one is set (``hard_max <= 0`` is no ceiling) — so
+          long-context models use their capacity.
         - When the window is unknown (context_length <= 0), use the conservative
           ``default`` budget and do NOT scale off the fallback.
     """
@@ -64,7 +74,10 @@ def compute_input_token_budget(
 
     if context_length > 0:
         scaled = int(context_length * headroom)
-        return max(1, min(scaled, hard_max))
+        hard_max = _int_or_zero(hard_max)
+        if hard_max > 0:
+            scaled = min(scaled, hard_max)
+        return max(1, scaled)
 
     return configured if configured > 0 else default
 
@@ -123,13 +136,21 @@ def agent_input_budget(context_length: int, get_setting, *, owner=None) -> int:
     soft = _int_or_zero(resolve_agent_input_budget_setting(owner).value)
     if soft <= 0:
         return 0
-    try:
-        hard_max = int(get_setting("agent_input_token_hard_max", DEFAULT_HARD_MAX) or DEFAULT_HARD_MAX)
-    except (TypeError, ValueError):
-        hard_max = DEFAULT_HARD_MAX
-    if hard_max <= 0:
-        hard_max = DEFAULT_HARD_MAX
+    raw = get_setting("agent_input_token_hard_max", DEFAULT_HARD_MAX)
+    hard_max = _int_or_zero(raw) if hard_max_is_explicit(raw) else 0
     return compute_input_token_budget(soft, context_length, budget_is_explicit(soft), hard_max=hard_max)
+
+
+def hard_max_is_explicit(configured) -> bool:
+    """Whether a stored `agent_input_token_hard_max` is a ceiling somebody set.
+
+    0 (and nothing) is no ceiling. `LEGACY_DEFAULT_HARD_MAX` is the number this
+    setting shipped as and the settings page wrote back on every save, so it
+    reads as unset rather than as a decision (see `DEFAULT_HARD_MAX`). Any other
+    positive number is a ceiling, and it holds.
+    """
+    value = _int_or_zero(configured)
+    return value > 0 and value != LEGACY_DEFAULT_HARD_MAX
 
 
 def budget_is_explicit(configured: int, *, default: int = DEFAULT_BUDGET) -> bool:

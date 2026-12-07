@@ -635,6 +635,9 @@ async function initSafesearch() {
    auto. `context_budget.budget_is_explicit` is that rule; this is it with a
    face. 0 disables trimming entirely. */
 const _AGENT_BUDGET_AUTO = 6000;
+// 2026-12-06. The ceiling's old shipped default; stored, it reads as no ceiling
+// (`context_budget.LEGACY_DEFAULT_HARD_MAX`).
+const _AGENT_BUDGET_MAX_LEGACY = 200000;
 
 async function initAgentBudget() {
   var mode = el('set-agentBudgetMode');
@@ -658,7 +661,11 @@ async function initAgentBudget() {
       mode.value = 'fixed';
       box.value = budget;
     }
-    if (settings.agent_input_token_hard_max) maxBox.value = settings.agent_input_token_hard_max;
+    // 2026-12-06. Empty is no ceiling: the scaled budget follows the model's
+    // window. The old shipped 200000 was written back by every save, so it
+    // reads as empty too (`context_budget.hard_max_is_explicit`).
+    var hm = parseInt(settings.agent_input_token_hard_max, 10);
+    maxBox.value = (hm > 0 && hm !== _AGENT_BUDGET_MAX_LEGACY) ? hm : '';
   } catch (e) { /* saving reports its own errors */ }
   syncRow();
 
@@ -683,7 +690,16 @@ async function initAgentBudget() {
       box.value = n;
     }
     var m = parseInt(maxBox.value, 10);
-    if (!isNaN(m) && m > 0) { payload.agent_input_token_hard_max = m; maxBox.value = m; }
+    if (String(maxBox.value || '').trim() === '' || (!isNaN(m) && m <= 0)) {
+      payload.agent_input_token_hard_max = 0;
+      maxBox.value = '';
+    } else if (!isNaN(m) && m > 0) {
+      if (m === _AGENT_BUDGET_MAX_LEGACY) {
+        if (msg) { msg.textContent = _AGENT_BUDGET_MAX_LEGACY + ' was the old default and reads as no ceiling. Use ' + (_AGENT_BUDGET_MAX_LEGACY - 1) + ' for a ceiling that size.'; msg.style.color = 'var(--red)'; }
+        return;
+      }
+      payload.agent_input_token_hard_max = m; maxBox.value = m;
+    }
     try {
       await _postSettings(payload);
       if (msg) {
