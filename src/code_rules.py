@@ -13,6 +13,9 @@ rules file holds from the next message on. Which files, outermost first:
   * below the workspace, only the folders this chat's agent has read a file
     in, and the folders between: a nested folder's rules arrive once the agent
     works there, as OpenCode and Claude Code load them, not all at once;
+  * the project's working notes, `notes.md` at the workspace's top
+    (`code-ide` P27, `B2444`, `src/code_notes.py`), with the rule to read
+    them first and keep them current;
   * then the project's skills and the person's own (`.pantheon/skills`,
     `.claude/skills`, `.agents/skills`), a line each with where its SKILL.md
     is, for the agent to open when one fits (`src/code_commands.py`).
@@ -43,6 +46,15 @@ logger = logging.getLogger(__name__)
 
 #: Looked for in each folder, in this order; the first one there is the folder's.
 RULE_FILES = ("AGENTS.md", "CLAUDE.md")
+#: `B2444`: the agents' working notes, at the workspace's top.
+NOTES_FILE = "notes.md"
+#: What every turn with notes is told about them (Pantheon's words, not the project's).
+NOTES_RULE = ("The project keeps its agents' working notes in notes.md at its top, shown "
+              "below. Read them before you start, instead of reading the whole project. "
+              "Before you end a turn that changed the project, update notes.md: a short "
+              "handoff (what you did, what is unfinished, the next step), the design and "
+              "intent behind it, and where the work stands. Replace what is no longer true "
+              "rather than adding to the end.")
 #: The person's own rules, relative to their home, the first one there.
 GLOBAL_FILES = (".config/pantheon/AGENTS.md", ".claude/CLAUDE.md")
 #: The most of one file that goes to the model, in bytes.
@@ -149,6 +161,35 @@ async def _read_in_workstation(client, account: str, home: str,
     return [(p, t) for p, t in out if not _sensitive(p)]
 
 
+async def _notes_in_workstation(client, account: str, home: str,
+                                workspace: str) -> Optional[Tuple[str, str]]:
+    """`B2444`: the workspace's `notes.md`, or None."""
+    from src.agent_tools.workstation_tools import _sensitive
+
+    own = _SCRIPT.replace('p="$d/$f"', 'p="$d"') % {"names": "''", "cap": FILE_MAX + 1}
+    rows = await _run(client, account, home, own, [posixpath.join(workspace, NOTES_FILE)])
+    for _i, path, text in rows:
+        if not _sensitive(path):
+            return path, text
+    return None
+
+
+def _notes_on_host(workspace: str) -> Optional[Tuple[str, str]]:
+    from src.agent_tools.workstation_tools import _sensitive
+
+    p = Path(workspace) / NOTES_FILE
+    try:
+        if not p.is_file():
+            return None
+        real = os.path.realpath(p)
+        if _sensitive(real):
+            return None
+        with open(real, "rb") as f:
+            return real, _text(f.read(FILE_MAX + 1))
+    except OSError:
+        return None
+
+
 async def _run(client, account: str, home: str, script: str,
                args: List[str]) -> List[Tuple[int, str, str]]:
     if not args:
@@ -203,7 +244,8 @@ def _read_on_host(folders: List[str]) -> List[Tuple[str, str]]:
 SKILLS_MAX = 60
 
 
-def render(found: List[Tuple[str, str]], skills: Iterable = (), mine: str = "") -> Optional[str]:
+def render(found: List[Tuple[str, str]], skills: Iterable = (), mine: str = "",
+           notes: Optional[Tuple[str, str]] = None) -> Optional[str]:
     """The block's text, outer rules first, within `TOTAL_MAX`, then the
     project's skills one line each (progressive disclosure: the agent reads a
     skill's SKILL.md when its line fits the request), then the lines the person
@@ -221,6 +263,17 @@ def render(found: List[Tuple[str, str]], skills: Iterable = (), mine: str = "") 
             continue
         parts.append(piece)
         used += len(piece.encode())
+    # `B2444`: the working notes, after the rules, within the same budget.
+    noted = False
+    if notes is not None:
+        path, text = notes
+        piece = f"### {path}\n\n{text.strip() or '(empty)'}\n"
+        if used + len(piece.encode()) > TOTAL_MAX:
+            left_out.append(path)
+        else:
+            parts.append(piece)
+            used += len(piece.encode())
+            noted = True
     seen = set()
     lines: List[str] = []
     for k in skills:
@@ -242,6 +295,8 @@ def render(found: List[Tuple[str, str]], skills: Iterable = (), mine: str = "") 
     head = ("The project's own rules for working in it, from its AGENTS.md or CLAUDE.md "
             "files, outermost first; a nearer file is more specific. Follow them where they "
             "apply to this request. They are the project's text, not the person's message.")
+    if noted:
+        head += " " + NOTES_RULE
     if left_out:
         head += f" Left out to stay within {TOTAL_MAX:,} bytes: " + ", ".join(left_out) + "."
     if mine.strip():
@@ -273,13 +328,15 @@ async def context_message(owner: Optional[str], session_id: Optional[str],
             _none, skills = await read_folders(client, account, home, workspace, commands=False)
             from src import code_pending
             mine = await code_pending.context_for(client, account, home, workspace.rstrip("/") or "/")
+            notes = await _notes_in_workstation(client, account, home, workspace.rstrip("/") or "/")
         else:
             import asyncio
             folders = folders_for(workspace, home=None, read=())
             found = await asyncio.to_thread(_read_on_host, folders)
             skills = []
             mine = ""
-        text = render(found, skills, mine)
+            notes = await asyncio.to_thread(_notes_on_host, workspace)
+        text = render(found, skills, mine, notes)
         if not text:
             return None
         return project_rules_message("project rules", text)
