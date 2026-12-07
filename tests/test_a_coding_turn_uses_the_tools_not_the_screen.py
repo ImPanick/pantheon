@@ -70,7 +70,7 @@ def test_a_coding_goal_picks_the_code_tool_and_bash_over_screenshots():
     look = next(line for line in rules.splitlines() if line.startswith("- `computer`"))
     assert "only for what needs eyes" in look
     assert "never from a screenshot of a terminal" in rules
-    assert "never by typing into an editor on the screen" in rules
+    assert "Never type a file or a command into the screen" in rules
 
 
 def test_a_code_page_turn_gets_the_coding_rules_whatever_it_says():
@@ -119,7 +119,7 @@ def test_a_model_that_does_not_see_skips_the_check_and_says_so():
     text = _prompt("build the Keystone site and deploy it", sees=False)
     assert COMPUTER_USE_NO_VISION_RULE.strip() in text
     assert "Then look at it." not in text
-    assert "visual check was skipped because the model has no vision" in COMPUTER_USE_NO_VISION_RULE
+    assert "the visual check was text only, because this model can't see images" in COMPUTER_USE_NO_VISION_RULE
 
 
 def test_a_screen_task_gets_neither_check_line():

@@ -996,7 +996,8 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                  "annotate": "blame", "add": "stage", "reset": "unstage",
                                  "restore_staged": "unstage", "worktrees": "worktree",
                                  "checkout": "branch", "switch": "branch", "ci": "commit",
-                                 "fetch": "pull", "publish": "push"}),
+                                 "fetch": "pull", "publish": "push", "pr": "pull_request",
+                                 "merge_request": "pull_request", "mr": "pull_request"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
         "ledger_table": MappingProxyType(
             {"create": "add", "new": "add", "post": "add", "record": "add",
@@ -1269,6 +1270,9 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "push": _capabilities(ToolEffect.NETWORK_EGRESS, ToolEffect.EXTERNAL_SIDE_EFFECT,
                               result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        # Opens one on the host, as the person, like a push.
+        "pull_request": _capabilities(ToolEffect.NETWORK_EGRESS, ToolEffect.EXTERNAL_SIDE_EFFECT,
+                                      result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
     }),
 })
 
