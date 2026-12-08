@@ -210,11 +210,13 @@ def test_a_project_gets_agents_md_and_notes_md_kept_out_of_git():
     async def go():
         disk = _Disk({"/p/x/.gitignore": "node_modules\n"})
         got = await CN.scaffold(disk, "acct", "/p/x")
-        assert got == {"made": ["AGENTS.md", "notes.md"], "ignored": ["AGENTS.md", "notes.md"]}
+        # `B2448`: the laws, the dev log and the idea handoff come with them.
+        five = ["AGENTS.md", "notes.md", "LAWS.md", "DEVLOG.md", "IDEAS.md"]
+        assert got == {"made": five, "ignored": five}
         assert disk.files["/p/x/AGENTS.md"].decode() == CN.AGENTS_TEMPLATE
         assert "## Handoff" in disk.files["/p/x/notes.md"].decode()
         ignore = disk.files["/p/x/.gitignore"].decode()
-        assert ignore.startswith("node_modules\n") and ignore.endswith("AGENTS.md\nnotes.md\n")
+        assert ignore.startswith("node_modules\n") and ignore.endswith("AGENTS.md\nnotes.md\nLAWS.md\nDEVLOG.md\nIDEAS.md\n")
         # Again: nothing changes.
         before = dict(disk.files)
         assert await CN.scaffold(disk, "acct", "/p/x") == {"made": [], "ignored": []}
@@ -228,15 +230,16 @@ def test_what_is_already_there_is_kept():
 
     async def go():
         disk = _Disk({"/p/y/CLAUDE.md": "mine\n", "/p/y/notes.md": "keep me\n",
-                      "/p/y/.gitignore": "/AGENTS.md\n!notes.md"})
+                      "/p/y/LAWS.md": "law\n", "/p/y/DEVLOG.md": "log\n", "/p/y/IDEAS.md": "idea\n",
+                      "/p/y/.gitignore": "/AGENTS.md\n!notes.md\nLAWS.md\nDEVLOG.md\n**/IDEAS.md\n"})
         got = await CN.scaffold(disk, "acct", "/p/y")
         assert got == {"made": [], "ignored": []}
         assert "/p/y/AGENTS.md" not in disk.files   # CLAUDE.md keeps its place
-        assert disk.files["/p/y/notes.md"] == b"keep me\n"
+        assert disk.files["/p/y/notes.md"] == b"keep me\n" and disk.files["/p/y/LAWS.md"] == b"law\n"
         assert disk.writes == []
         fresh = _Disk({})
         got = await CN.scaffold(fresh, "acct", "/p/z")
-        assert fresh.files["/p/z/.gitignore"].decode().splitlines()[-2:] == ["AGENTS.md", "notes.md"]
+        assert fresh.files["/p/z/.gitignore"].decode().splitlines()[-5:] == ["AGENTS.md", "notes.md", "LAWS.md", "DEVLOG.md", "IDEAS.md"]
 
     asyncio.run(go())
     assert CN.with_ignores("a", ["notes.md"]).startswith("a\n\n# ")

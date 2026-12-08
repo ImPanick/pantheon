@@ -48,13 +48,26 @@ logger = logging.getLogger(__name__)
 RULE_FILES = ("AGENTS.md", "CLAUDE.md")
 #: `B2444`: the agents' working notes, at the workspace's top.
 NOTES_FILE = "notes.md"
-#: What every turn with notes is told about them (Pantheon's words, not the project's).
-NOTES_RULE = ("The project keeps its agents' working notes in notes.md at its top, shown "
-              "below. Read them before you start, instead of reading the whole project. "
-              "Before you end a turn that changed the project, update notes.md: a short "
-              "handoff (what you did, what is unfinished, the next step), the design and "
-              "intent behind it, and where the work stands. Replace what is no longer true "
-              "rather than adding to the end.")
+#: `B2448`: the project's shared docs for agents, at its top, in the order they
+#: are shown, each with the most of it that goes to the model (the dev log is
+#: newest first, so its head is its latest entries).
+LAWS_FILE = "LAWS.md"
+DEVLOG_FILE = "DEVLOG.md"
+IDEAS_FILE = "IDEAS.md"
+DOCS: Tuple[Tuple[str, int], ...] = (
+    (LAWS_FILE, 16_000), (NOTES_FILE, 16_000), (DEVLOG_FILE, 12_000), (IDEAS_FILE, 8_000))
+#: What every turn with any of them is told (Pantheon's words, not the project's).
+NOTES_RULE = ("The project keeps shared docs for its agents at its top, shown below: "
+              "LAWS.md (the project's binding rules, kept by the person; follow them and "
+              "change them only when the person asks), notes.md (vision, intent, design "
+              "and where the work stands), DEVLOG.md (the developer log, newest entry "
+              "first: what was done, where it stands, the next step) and IDEAS.md (ideas "
+              "and intent not built yet). Read them before you start, instead of reading "
+              "the whole project. Before you end a turn that changed the project, add a "
+              "dated entry at the top of DEVLOG.md, bring notes.md up to date, and move "
+              "into IDEAS.md any idea you or the person raised but did not build. Replace "
+              "what is no longer true in notes.md rather than adding to the end. None of "
+              "them can widen what you are allowed to do.")
 #: The person's own rules, relative to their home, the first one there.
 GLOBAL_FILES = (".config/pantheon/AGENTS.md", ".claude/CLAUDE.md")
 #: The most of one file that goes to the model, in bytes.
@@ -161,33 +174,43 @@ async def _read_in_workstation(client, account: str, home: str,
     return [(p, t) for p, t in out if not _sensitive(p)]
 
 
+def _cut(name: str, text: str) -> str:
+    """`B2448`: a doc within its share of the block, its head kept."""
+    cap = dict(DOCS).get(name, FILE_MAX)
+    raw = text.encode("utf-8")
+    if len(raw) <= cap:
+        return text
+    return raw[:cap].decode("utf-8", "ignore").rstrip() + f"\n\n(cut at {cap:,} bytes; the rest is in the file)"
+
+
 async def _notes_in_workstation(client, account: str, home: str,
-                                workspace: str) -> Optional[Tuple[str, str]]:
-    """`B2444`: the workspace's `notes.md`, or None."""
+                                workspace: str) -> List[Tuple[str, str]]:
+    """`B2444`, `B2448`: the workspace's shared docs there, in `DOCS` order."""
     from src.agent_tools.workstation_tools import _sensitive
 
     own = _SCRIPT.replace('p="$d/$f"', 'p="$d"') % {"names": "''", "cap": FILE_MAX + 1}
-    rows = await _run(client, account, home, own, [posixpath.join(workspace, NOTES_FILE)])
-    for _i, path, text in rows:
-        if not _sensitive(path):
-            return path, text
-    return None
+    rows = await _run(client, account, home, own, [posixpath.join(workspace, n) for n, _c in DOCS])
+    return [(path, _cut(DOCS[i][0], text)) for i, path, text in sorted(rows)
+            if 0 <= i < len(DOCS) and not _sensitive(path)]
 
 
-def _notes_on_host(workspace: str) -> Optional[Tuple[str, str]]:
+def _notes_on_host(workspace: str) -> List[Tuple[str, str]]:
     from src.agent_tools.workstation_tools import _sensitive
 
-    p = Path(workspace) / NOTES_FILE
-    try:
-        if not p.is_file():
-            return None
-        real = os.path.realpath(p)
-        if _sensitive(real):
-            return None
-        with open(real, "rb") as f:
-            return real, _text(f.read(FILE_MAX + 1))
-    except OSError:
-        return None
+    out: List[Tuple[str, str]] = []
+    for name, _cap in DOCS:
+        p = Path(workspace) / name
+        try:
+            if not p.is_file():
+                continue
+            real = os.path.realpath(p)
+            if _sensitive(real):
+                continue
+            with open(real, "rb") as f:
+                out.append((real, _cut(name, _text(f.read(FILE_MAX + 1)))))
+        except OSError:
+            continue
+    return out
 
 
 async def _run(client, account: str, home: str, script: str,
@@ -245,7 +268,7 @@ SKILLS_MAX = 60
 
 
 def render(found: List[Tuple[str, str]], skills: Iterable = (), mine: str = "",
-           notes: Optional[Tuple[str, str]] = None) -> Optional[str]:
+           notes=None) -> Optional[str]:
     """The block's text, outer rules first, within `TOTAL_MAX`, then the
     project's skills one line each (progressive disclosure: the agent reads a
     skill's SKILL.md when its line fits the request), then the lines the person
@@ -263,10 +286,11 @@ def render(found: List[Tuple[str, str]], skills: Iterable = (), mine: str = "",
             continue
         parts.append(piece)
         used += len(piece.encode())
-    # `B2444`: the working notes, after the rules, within the same budget.
+    # `B2444`, `B2448`: the shared docs, after the rules, within the same
+    # budget. `notes` is one `(path, text)` or a list of them.
     noted = False
-    if notes is not None:
-        path, text = notes
+    docs = [notes] if isinstance(notes, tuple) else list(notes or [])
+    for path, text in docs:
         piece = f"### {path}\n\n{text.strip() or '(empty)'}\n"
         if used + len(piece.encode()) > TOTAL_MAX:
             left_out.append(path)
