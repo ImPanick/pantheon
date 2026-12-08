@@ -52416,7 +52416,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-side-toggle { display: none; }
 .cde-status { margin: 0; padding: 4px 14px; min-height: 24px; font-size: 12px; color: var(--ctl-text-2); border-bottom: 1px solid var(--ctl-edge); }
 /* `code-ide` P11 (`B2331`): who is working in the project. */
-.cde-presence { display: flex; align-items: center; gap: 8px; padding: 4px 14px; border-bottom: 1px solid var(--ctl-edge); font-size: 12px; min-height: 28px; }
+.cde-presence { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 14px; border-bottom: 1px solid var(--ctl-edge); font-size: 12px; min-height: 28px; }
 .cde-presence[hidden] { display: none; }
 /* `code-ide` P19 (`B2433`): the offer to follow an agent to the project it
    started, under the window's header, in the site's accent. */
@@ -52883,12 +52883,17 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 /* P18: the menus were cut ("192.168.1.71:", "Reasoning: de"); the second row wraps instead. */
 .cde-chat-head, .cde-chat-route { display: flex; align-items: center; gap: 6px; padding: 8px 8px 0; min-width: 0; }
 .cde-chat-route { flex-wrap: wrap; row-gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--ctl-edge); }
-.cde-chat-pick { flex: 1 1 96px; min-width: 0; }
-.cde-chat-model { flex: 1 1 150px; min-width: 0; }
+/* `B2449`: in a narrow panel the chat menu had shrunk to its arrow and the
+   agent and model menus were cut ("Pantheon's", "qwen4-35b-a3b-ba"): the
+   head wraps its buttons under the menu, and each menu takes a row of its
+   own before it is cut. */
+.cde-chat-head { flex-wrap: wrap; row-gap: 6px; }
+.cde-chat-pick { flex: 1 1 120px; min-width: min(120px, 100%); }
+.cde-chat-model { flex: 1 1 200px; min-width: min(200px, 100%); }
 .cde-chat-effort { flex: 0 0 auto; width: auto; max-width: 100%; }
 .cde-chat-effort[hidden] { display: none; }
 .cde-chat-autoreview { flex: 0 0 auto; height: var(--cde-ctl-h); white-space: nowrap; }
-.cde-chat-agent { flex: 0 1 auto; width: auto; min-width: 0; max-width: 40%; }
+.cde-chat-agent { flex: 1 1 140px; width: auto; min-width: min(140px, 100%); max-width: 100%; }
 /* `B2435`: Until done, and how full the chat's context is (against the model's window). */
 .cde-chat-untildone { flex: 0 0 auto; height: var(--cde-ctl-h); white-space: nowrap; }
 .cde-chat-ctx { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; height: var(--cde-ctl-h); padding: 0 8px; border: 1px solid var(--ctl-edge); border-radius: 999px; background: transparent; color: var(--ctl-text-2); font: inherit; font-size: 11.5px; cursor: pointer; }
@@ -52916,7 +52921,12 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 /* `B2438`: the agent's chats side by side, one tab each over the panel. A dot
    says a lane is working; a filled one, that it finished out of sight. */
 .cde-lanes { display: contents; }
-.cde-lanes-strip { display: flex; align-items: center; gap: 4px; padding: 6px 8px 0; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+/* `B2449`: the column's rows keep their height and only the logs give way.
+   The tab strip scrolls sideways, so as a flex row a long log could squeeze
+   it to a sliver, cutting the tab titles and its + in half. */
+.cde-chat > * { flex-shrink: 0; }
+.cde-chat > :is(.cde-chat-log, .cde-acp) { flex-shrink: 1; }
+.cde-lanes-strip { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px 0; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 .cde-lane { flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 180px; border: 1px solid var(--ctl-edge); border-radius: 999px; background: transparent; }
 .cde-lane.is-on { border-color: var(--ctl-accent); background: var(--ctl-tint-2); }
 .cde-lane-go { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 10px; border: 0; background: none; color: var(--ctl-text-2); font: inherit; font-size: 11.5px; cursor: pointer; }
