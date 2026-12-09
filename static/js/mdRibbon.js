@@ -110,7 +110,7 @@ export const STYLES = [
   ['style:quote', 'Quote', '“'],
 ];
 
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 /** The ribbon's markup. Every control is a plain button with a name. */
 export function ribbonHtml(chevron = '') {
