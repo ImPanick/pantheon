@@ -511,9 +511,11 @@ class WriteFileTool:
             note_made(raw_path)
         # `B2501`: said done only over a file that reads back.
         from src import file_readback
+        # An undeclared empty body is added, never written over (`B1783`), so
+        # what it promises is the append's: the file ends with what was sent.
         readback = await asyncio.to_thread(
             file_readback.read_back, lambda: open(path, "r", encoding="utf-8"), body,
-            append=append)
+            append=append or undeclared_empty)
         return file_readback.apply(_write_result(path, old_content, body, append),
                                    "write_file", path, readback)
 

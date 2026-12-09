@@ -848,7 +848,7 @@ async def _write_file(content: str, st: _Station) -> Dict:
     # workstation's own reader.
     from src import file_readback
     readback = await asyncio.to_thread(
-        file_readback.read_back, st.text_opener(written["path"], None), body, append=append)
+        file_readback.read_back, st.text_opener(written["path"], None), body, append=keep)
     return file_readback.apply(fs._write_result(written["path"], old, body, append),
                                "write_file", written["path"], readback)
 
