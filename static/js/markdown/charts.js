@@ -231,7 +231,7 @@ function _chartCartesianSvg(spec) {
     const band = plotH / n;
     const V = (v) => padL + ((v - t0) / span) * plotW;
     ticks.forEach((t) => {
-      axes += `<line class="md-chart-grid" y1="${padT}" y2="${padT + plotH}" x1="${V(t).toFixed(1)}" x2="${V(t).toFixed(1)}"/>`
+      axes += `<line class="md-chart-grid${t === 0 ? ' md-chart-zero' : ''}" y1="${padT}" y2="${padT + plotH}" x1="${V(t).toFixed(1)}" x2="${V(t).toFixed(1)}"/>`
         + `<text class="md-chart-tick" y="${padT + plotH + 16}" x="${V(t).toFixed(1)}" text-anchor="middle">${_chartEsc(compactNumber(t))}</text>`;
     });
     labels.forEach((l, j) => {
