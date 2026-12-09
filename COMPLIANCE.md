@@ -74,7 +74,7 @@ These are what stand between "mapped" and "aligned". Each one says whether the s
 | G3 | No single export of everything a person has. `/api/export` is admin-only and leaves out chats and documents, so a person has to export chat by chat. | Software | GDPR 15, 20. CCPA right to know. SOC 2 P5.1. |
 | G4 | The main backup is a plain gzip tarball, and it carries `data/.app_key` beside the database, so whoever has the backup can open every encrypted secret and every simple-key label. Strict labels and compartments aren't affected. Filed as `B2451`. | Software, and where backups are kept is the operator's | HIPAA 164.310(d)(2)(iv), 164.312(a)(2)(iv). SOC 2 A1.2, CC6.1. ISO 8.13, 8.24. 800-171 3.8.9. |
 | G5 | Chats, memories and documents without a label are stored in plain text in the database. Disk encryption on the host covers this for most audits. | Operator (disk encryption), or software if it should encrypt everything | GDPR 32(1)(a). HIPAA 164.312(a)(2)(iv) if PHI lands in an unlabeled chat. 800-171 3.13.16. |
-| G6 | An admin can't require a second factor, and there's no single sign-on (OIDC or SAML), so an operator can't bring their own identity provider. | Software | 800-171 3.5.3, which CMMC Level 2 requires. SOC 2 CC6.1. HIPAA 164.312(d). |
+| G6 | Required 2FA and single sign-on aren't wired yet. Being ready only needs the capability: an admin switch that makes a second factor required for everyone, and an OIDC or SAML connection an operator can point at their own identity provider. Turning them on is the operator's call. | Software (the switch and the connector), operator (turning them on) | 800-171 3.5.3, which CMMC Level 2 requires. SOC 2 CC6.1. HIPAA 164.312(d). |
 | G7 | TOTP secrets and backup codes are stored in plain text in `data/auth.json`, browser session tokens in plain text in `data/sessions.json` (API tokens are hashed), and a TOTP code can be used twice within its window. Filed as `B2452`. | Software | 800-171 3.5.10. SOC 2 CC6.1. ISO 5.17. |
 | G8 | No idle timeout or automatic logoff. A browser session lasts 7 days whether it's used or not. | Software | HIPAA 164.312(a)(2)(iii). 800-171 3.1.10, 3.1.11. SOC 2 CC6.1. |
 | G9 | Sign-in limits are per IP address. There's no lockout per account. | Software | 800-171 3.1.8. |
@@ -87,7 +87,7 @@ These are what stand between "mapped" and "aligned". Each one says whether the s
 | G16 | Releases ship no SBOM, signed images or build provenance. | Software | SOC 2 CC8.1. ISO 5.21. SLSA, NIST SSDF. |
 | G17 | Cryptography runs on the standard `cryptography` package, not a FIPS 140-3 validated module, and bcrypt and scrypt aren't FIPS-approved. | Software, a large change | 800-171 3.13.11. FedRAMP. |
 | G18 | No security alerting (repeated failed sign-ins, a strict key going missing) and no incident or breach runbook. | Operator mostly. Software can raise the alerts. | HIPAA 164.308(a)(6), 164.400 to 414. GDPR 33, 34. SOC 2 CC7.3, CC7.4. |
-| G19 | `docs/hipaa-ready.md` says multi-factor and single sign-on are "the operator's choice in their identity setup". Pantheon uses its own accounts and has no SSO, so the operator can't plug one in (see G6). | Docs | Accuracy of the HIPAA claim. |
+| G19 | `docs/hipaa-ready.md` says multi-factor and single sign-on are "the operator's choice in their identity setup". That's the right split, but Pantheon has no admin switch for required 2FA and no SSO connector yet, so there's nothing for the operator to choose (see G6). | Docs, once G6 lands | Accuracy of the HIPAA claim. |
 
 ## What the operator still owns
 
@@ -98,6 +98,7 @@ Every framework above needs these no matter what the software does.
 - TLS in front of the server, disk encryption on the host, host hardening and patching. Pantheon doesn't terminate TLS itself.
 - Where backups go and who can read them. Offsite copies, restore tests on a schedule.
 - Access reviews: who has an account, who's an admin, who still needs it. SOC 2 CC6.2, ISO 5.18.
+- Deciding whether to require 2FA or sign-in through their own identity provider, once G6 gives them the switch. The frameworks ask that it's possible and that the choice is written down, not that the software forces it.
 - Records of processing, DPIAs, transfer safeguards, answering data subject requests. GDPR 30, 35, 44 to 49, 12 to 22.
 - Incident response and breach notification. HIPAA 164.308(a)(6) and 164.400 to 414, GDPR 33 and 34.
 - Workforce training, vendor management, physical security.
