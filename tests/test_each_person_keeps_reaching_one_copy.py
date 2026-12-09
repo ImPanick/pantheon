@@ -20,27 +20,35 @@ app's `AuthMiddleware` with a session the account store accepts.
 """
 from __future__ import annotations
 
+import sys
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src import leader
 from src import route_cookie
-from src import secret_storage
 
 
+# Patched by name, not through a module bound at import: another test may
+# have imported `src.secret_storage` or `src.leader` afresh, and the code reads
+# whichever is current when it runs.
 @pytest.fixture
 def key(monkeypatch):
-    monkeypatch.setattr(secret_storage, "_load_or_create_key", lambda: b"k" * 44)
-    route_cookie._key.cache_clear()
+    monkeypatch.setattr("src.secret_storage._load_or_create_key", lambda: b"k" * 44)
+    _clear_keys()
     yield
+    _clear_keys()
+
+
+def _clear_keys():
     route_cookie._key.cache_clear()
+    sys.modules.get("src.route_cookie", route_cookie)._key.cache_clear()
 
 
 @pytest.fixture
 def copies(monkeypatch):
     """More than one copy is possible: the database is not SQLite."""
-    monkeypatch.setattr(leader, "alone", lambda: False)
+    monkeypatch.setattr("src.leader.alone", lambda: False)
 
 
 def test_one_person_gets_one_value_and_two_people_two(key):
@@ -55,13 +63,13 @@ def test_the_value_follows_the_instance_key(monkeypatch, key):
     # Every copy reads the same `.app_key` from the shared data directory, so
     # every copy gives one person the same value; another instance does not.
     first = route_cookie.route_for("ana")
-    monkeypatch.setattr(secret_storage, "_load_or_create_key", lambda: b"z" * 44)
-    route_cookie._key.cache_clear()
+    monkeypatch.setattr("src.secret_storage._load_or_create_key", lambda: b"z" * 44)
+    _clear_keys()
     assert route_cookie.route_for("ana") != first
 
 
 def test_one_copy_on_sqlite_sets_nothing(key, monkeypatch):
-    monkeypatch.setattr(leader, "alone", lambda: True)
+    monkeypatch.setattr("src.leader.alone", lambda: True)
     assert route_cookie.wanted("ana", None) is None
 
 
@@ -121,7 +129,7 @@ def test_signing_in_sets_the_routing_cookie_beside_the_session(sign_in, key, cop
 
 
 def test_signing_in_on_one_copy_sets_no_routing_cookie(sign_in, key, monkeypatch):
-    monkeypatch.setattr(leader, "alone", lambda: True)
+    monkeypatch.setattr("src.leader.alone", lambda: True)
     done = sign_in.post("/api/auth/login", json={"username": "ana", "password": "right password"})
     assert done.status_code == 200, done.text
     assert "pantheon_route" not in _set_cookies(done)
@@ -164,7 +172,7 @@ def test_someone_with_their_own_cookie_is_not_sent_it_again(signed_in_app, key, 
 
 
 def test_one_copy_never_sends_the_cookie(signed_in_app, key, monkeypatch):
-    monkeypatch.setattr(leader, "alone", lambda: True)
+    monkeypatch.setattr("src.leader.alone", lambda: True)
     done = signed_in_app.get("/api/nothing-answers-here")
     assert "pantheon_route" not in done.headers.get("set-cookie", "")
 
