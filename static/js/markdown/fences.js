@@ -74,7 +74,23 @@ const PREFIX_LANGS = KNOWN_LANGS.filter((l) => l.length >= 2).sort((a, b) => b.l
 const LANG_WORD_RE = /^[A-Za-z0-9_+#.-]+/;
 // What may follow a language tag on an opener without being code: `{...}`
 // attributes, `key=value` pairs, or a single file name (`main.py`).
-const INFO_ATTRS_RE = /^(?:\{[^}]*\}|(?:[\w-]+=(?:"[^"]*"|'[^']*'|\S+)\s*)+|[\w./-]+\.\w+)$/;
+// The pairs are read one at a time rather than with a repeated group, because
+// a repeated group lets `-=!-=!-=…` split many ways and backtrack for ever.
+const INFO_BRACES_RE = /^\{[^}]*\}$/;
+const INFO_FILE_RE = /^[\w./-]+\.\w+$/;
+const INFO_PAIR_RE = /[\w-]+=(?:"[^"]*"|'[^']*'|[^\s"']\S*)(?=\s|$)/y;
+
+function isInfoAttrs(text) {
+  if (INFO_BRACES_RE.test(text) || INFO_FILE_RE.test(text)) return true;
+  let i = 0;
+  while (i < text.length) {
+    INFO_PAIR_RE.lastIndex = i;
+    if (!INFO_PAIR_RE.exec(text)) return false;
+    i = INFO_PAIR_RE.lastIndex;
+    while (i < text.length && /\s/.test(text[i])) i++;
+  }
+  return true;
+}
 
 /**
  * Split an opener's info string into the language tag and any code glued to it.
@@ -93,7 +109,7 @@ export function splitFenceInfo(info) {
   const restTrim = rest.trim();
   const lower = word.toLowerCase();
   if (LANG_SET.has(lower)) {
-    if (!restTrim || INFO_ATTRS_RE.test(restTrim)) return { lang: word, code: '', known: true };
+    if (!restTrim || isInfoAttrs(restTrim)) return { lang: word, code: '', known: true };
     return { lang: word, code: rest.replace(/^[ \t]/, ''), known: true };
   }
   if (restTrim) {
@@ -104,7 +120,7 @@ export function splitFenceInfo(info) {
         return { lang: word.slice(0, p.length), code: word.slice(p.length) + rest, known: true };
       }
     }
-    if (INFO_ATTRS_RE.test(restTrim)) return { lang: word, code: '', known: false };
+    if (isInfoAttrs(restTrim)) return { lang: word, code: '', known: false };
     return { lang: word, code: rest.replace(/^[ \t]/, ''), known: false };
   }
   return { lang: word, code: '', known: false };

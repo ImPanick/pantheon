@@ -501,3 +501,24 @@ def test_streaming_leaves_an_arriving_fence_open():
     out = _fence_node("return fences.normalizeCodeFences(input, { close: false });",
                 "```pythonimport os")
     assert out == "```python\nimport os"
+
+
+@_needs_node
+def test_an_opener_full_of_dash_equals_does_not_hang():
+    # A run of `-=!` after the tag split many ways under the old attribute
+    # regex, so each extra `!-=` doubled the time (CodeQL js/redos).
+    info = "-=" + "!-=" * 40 + ' "'
+    out = _fence_node(
+        "const t = Date.now(); const r = fences.splitFenceInfo(input);"
+        " return { ms: Date.now() - t, lang: r.lang };",
+        "python " + info)
+    assert out["lang"] == "python"
+    assert out["ms"] < 500, out
+
+
+@_needs_node
+def test_opener_attributes_and_file_names_still_read_as_attributes():
+    for info, lang in (("js {1,3}", "js"), ("py title=\"a b.py\" hl=2", "py"),
+                       ("py app.py", "py"), ("sh a=1 b='x y'", "sh")):
+        out = _fence_node("return fences.splitFenceInfo(input);", info)
+        assert out["code"] == "" and out["lang"] == lang, (info, out)
