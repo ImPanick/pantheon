@@ -77,6 +77,7 @@ class _Accounts:
     """The parts of `AuthManager` sign-in reads."""
     load_error = None
     signup_enabled = False
+    require_2fa = False   # `B2455`: off by default, as on a fresh install
 
     def verify_password(self, username, password):
         return password == "right password"
