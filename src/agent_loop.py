@@ -51,6 +51,7 @@ from src.context_compactor import (
 )
 from src.settings import get_setting
 from src import file_readback as _file_readback   # `B2501`
+from src import command_place as _command_place   # `B2502`
 from src.prompt_security import (
     capability_manifest_message,
     is_framed_context_content,
@@ -13114,6 +13115,8 @@ async def stream_agent_loop(
             # `B2501`. Whether the file read back as written, live and below
             # persisted, so the card and the answer's closing line agree.
             tool_output_data.update(_file_readback.event_fields(result))
+            # `B2502`. Or that it ran on Pantheon's own machine.
+            tool_output_data.update(_command_place.ran_on_fields(block.tool_type, result))
             # `B1878`. A result about one workflow names it, and the card
             # offers to open the Workbench on it (`agentThread.workflowDoorHtml`).
             if result.get("workflow_id"):
@@ -13403,6 +13406,7 @@ async def stream_agent_loop(
                 if result.get(k):
                     tool_event[k] = result[k]
             tool_event.update(_file_readback.event_fields(result))   # `B2501`
+            tool_event.update(_command_place.ran_on_fields(block.tool_type, result))   # `B2502`
             # `B1878`. Persisted, so a reloaded card still opens its workflow.
             if result.get("workflow_id"):
                 tool_event["workflow_id"] = str(result["workflow_id"])

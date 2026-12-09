@@ -388,6 +388,7 @@ function fillSettings(settings) {
   if ($('ws-sudo')) $('ws-sudo').checked = !!settings.sudo;
   if ($('ws-route-tools')) $('ws-route-tools').checked = !!settings.route_tools;
   if ($('ws-lan-reach')) $('ws-lan-reach').checked = settings.lan_reach !== false;  // `P16-20`, default on
+  if ($('ws-commands-only')) $('ws-commands-only').checked = settings.commands_only === true;  // `B2502`, default off
   // `SET-M-13` (P23-03): what the admin typed and has not saved yet is kept —
   // a re-read on reopen or a status poll emptied the field without a word.
   if ($('ws-url') && !_typed($('ws-url'))) $('ws-url').value = settings.url_setting || '';
@@ -1176,6 +1177,7 @@ function wire() {
   onChange('ws-sudo', 'workstation_sudo', (n) => !!n.checked);
   onChange('ws-route-tools', 'workstation_route_tools', (n) => !!n.checked);
   onChange('ws-lan-reach', 'agent_lan_reach', (n) => !!n.checked);        // `P16-20`
+  onChange('ws-commands-only', 'agent_commands_only_in_workstation', (n) => !!n.checked);   // `B2502`
   // `B1478`: choosing a backend switches it — stored, and with the host's
   // Docker, that one started and the other stopped.
   $('ws-backend')?.addEventListener('change', () => { switchBackend($('ws-backend').value); });

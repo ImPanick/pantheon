@@ -548,7 +548,13 @@ export const WORKSTATION_ICON =
  * label makes a claim about where code ran, and a hand-built replay event
  * cannot buy it with a truthy value. The account is in the tooltip, escaped.
  */
-export function whereBadgeHtml(ranIn, ranAs) {
+export function whereBadgeHtml(ranIn, ranAs, ranOn) {
+  // `B2502`. A shell or Python command that ran on the machine Pantheon runs
+  // on, not in a workstation, says so too: the one other place it could be.
+  if (ranIn !== 'workstation' && ranOn === 'pantheon') {
+    return '<span class="agent-thread-where agent-thread-where-server" '
+      + 'title="Ran on the machine Pantheon runs on, not in a workstation">Pantheon server</span>';
+  }
   if (ranIn !== 'workstation') return '';
   const who = typeof ranAs === 'string' && ranAs ? ranAs : '';
   const title = who ? `Ran in the workstation, as ${who}` : 'Ran in the workstation';
@@ -772,6 +778,8 @@ export function nodeClassName(state, ok, outcome) {
  * @param {boolean} [o.approved] exactly `true` badges the card as authorised
  * @param {string} [o.ranIn]  exactly `'workstation'` labels where it ran (`P20-03`)
  * @param {string} [o.ranAs]  the workstation account, for that label's tooltip
+ * @param {string} [o.ranOn]  exactly `'pantheon'`: a command that ran on
+ *                            Pantheon's own machine (`B2502`)
  *                            — and with `ranIn`, or a `computer` card, the
  *                            *View screen* door (`P20-05`)
  * @param {string} [o.workflowId] the workflow a result is about: the
@@ -818,7 +826,7 @@ export function agentThreadNodeHtml(o) {
     + `<span class="agent-thread-icon">${icon}</span>`
     + `<span class="agent-thread-tool">${esc(label)}</span>`
     + approvedBadgeHtml(o.approved)
-    + whereBadgeHtml(o.ranIn, o.ranAs)
+    + whereBadgeHtml(o.ranIn, o.ranAs, o.ranOn)
     + workstationDoorHtml(o.tool, o.ranIn)
     + workflowDoorHtml(o.workflowId)
     + roundBadgeHtml(o.round)

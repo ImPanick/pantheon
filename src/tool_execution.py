@@ -1751,6 +1751,17 @@ async def _execute_tool_block_impl(
             "blocked": True, "policy": "computer_use",
         }
 
+    # `B2502`. The admin's "commands only in a workstation": a command that
+    # would run on this machine is not run, for an admin too. `git` and
+    # `shell_with_login` run where the shell runs, which `_works_in_workstation`
+    # says for them as `routes` does for the nine.
+    from src import command_place
+    if command_place.refused_here(
+            tool, in_workstation or (tool in ("git", "shell_with_login")
+                                     and _works_in_workstation(owner))):
+        logger.warning("Command tool %s not run: an admin keeps commands in the workstation", tool)
+        return command_place.refusal(tool)
+
     # A non-admin is refused `bash` and the file tools because here they reach
     # the process that holds every secret. In the workstation they reach the
     # person's own home, which is what `can_use_workstation` granted — so the
