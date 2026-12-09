@@ -17686,7 +17686,6 @@ mark.doc-find-mark.current {
   -webkit-tap-highlight-color: transparent;
 }
 .md-ribbon-btn:hover { opacity: 1; background: color-mix(in srgb, var(--fg) 8%, transparent); }
-.md-ribbon-btn:focus-visible { outline: 2px solid var(--accent, var(--red)); outline-offset: -2px; }
 .md-ribbon-btn.is-active {
   opacity: 1;
   color: var(--accent, var(--red));
@@ -17790,7 +17789,6 @@ mark.doc-find-mark.current {
   cursor: pointer;
 }
 .md-sel-bar-btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
-.md-sel-bar-btn:focus-visible { outline: 2px solid var(--accent, var(--red)); outline-offset: -2px; }
 /* `B2485`: the template picker and its fill form */
 .doc-templates-box { width: min(520px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 48px)); display: flex; flex-direction: column; }
 .doc-templates-box .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
