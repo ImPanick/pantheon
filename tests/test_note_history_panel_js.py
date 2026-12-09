@@ -14,6 +14,7 @@ Driven under node: the two helpers from the shipped module, and
 form, `fetch` and `uiModule`.
 """
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -88,13 +89,14 @@ let _notes = [{ id: 'n1', title: 'Trip', content: 'old' }];
 const uiModule = { styledConfirm: async (q, o) => { log.asked.push([q, o.confirmText]); return true; },
   showToast: (m) => log.toasts.push(m), showError: (m) => log.toasts.push('error: ' + m) };
 const _esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const _attrEscRaw = (s) => _esc(s).replace(/'/g, '&#39;');
 const _clearDraft = (id) => log.cleared.push(id);
 const _renderNotes = () => { log.rendered++; };
 const _closeMobileFullscreenEdit = (o) => log.closed.push(o);
-const _wireNoteHistory = new Function('document', 'fetch', 'API_BASE', 'uiModule', '_esc', '_clearDraft',
+const _wireNoteHistory = new Function('document', 'fetch', 'API_BASE', 'uiModule', '_esc', '_attrEscRaw', '_clearDraft',
   '_renderNotes', '_closeMobileFullscreenEdit', 'versionWho', 'versionPreview', 'getNotes', 'setNote',
   SRC.replace(/_notes\.findIndex/g, 'getNotes().findIndex').replace(/_notes\[i\] = updated/g, 'setNote(i, updated)')
-  + '\nreturn _wireNoteHistory;')(document, fetch, API_BASE, uiModule, _esc, _clearDraft, _renderNotes,
+  + '\nreturn _wireNoteHistory;')(document, fetch, API_BASE, uiModule, _esc, _attrEscRaw, _clearDraft, _renderNotes,
   _closeMobileFullscreenEdit, versionWho, versionPreview, () => _notes, (i, v) => { _notes[i] = v; });
 _wireNoteHistory(form, 'n1');
 await btn.listeners.click[0]();
@@ -145,5 +147,7 @@ def test_the_control_is_on_an_open_note_only_and_its_panel_is_styled():
     assert form_src.rfind("${isEdit ? `", 0, i) > form_src.rfind("` : ''}", 0, i), "edit mode only"
     assert "if (isEdit) _wireNoteHistory(form, note.id);" in form_src
     assert "import { attachNoteEditor, noteBase, draftFromSave, versionWho, versionPreview } from './noteEditor.js';" in NOTES_JS
+    panel = js_function(NOTES_JS, "function _wireNoteHistory(form, noteId)")
+    assert not re.search(r'="\$\{_esc\(', panel), "a value in an attribute is escaped for an attribute (_attrEscRaw)"
     for sel in (".note-history {", ".note-history-row {", ".note-history-preview {"):
         assert sel in CSS
