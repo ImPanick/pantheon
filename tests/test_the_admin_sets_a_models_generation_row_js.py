@@ -84,3 +84,17 @@ def test_every_model_row_carries_the_generation_row():
     model's checkbox, and the panel binds it after drawing."""
     assert "${_modelGenerationRowHtml(m)}" in ADMIN
     assert "_bindModelGenerationRows(epId, panel);" in ADMIN
+
+
+# ── `B2477`: the context window, in the same row ───────────────────────────
+
+def test_the_context_window_is_a_whole_number_in_the_same_row():
+    assert _run("""return [summarizeModelSettings({context_window: 32768}),
+        readModelSettingsForm({context_window: '32768'}),
+        readModelSettingsForm({context_window: '4096.5'}),
+        readModelSettingsForm({context_window: '100'})];""") == [
+        "Set: context 32,768", {"entry": {"context_window": 32768}},
+        {"error": "Context window must be a whole number."},
+        {"error": "Context window must be between 512 and 10,000,000."}]
+    html = _run("""return _modelGenerationRowHtml({id: 'm', settings: {context_window: 8192}});""")
+    assert 'value="8192" data-ep-gen-field="context_window"' in html

@@ -253,9 +253,15 @@ REQUEST_TIMEOUT = 5
 BASIS_REPORTED = "reported"
 BASIS_KNOWN_TABLE = "known_table"
 BASIS_FALLBACK = "fallback"
+# `B2477`. `admin_set` — an admin gave this model a context window in Settings >
+# Models (`src/model_settings.py`). It is the operator's statement about their
+# own server, so it wins over everything below and is not cached here (the
+# settings module keeps its own short cache). It proves less than a server's
+# own report, more than a name match, and sits between them in the order.
+BASIS_ADMIN_SET = "admin_set"
 
 #: Every value a basis may take, in descending order of how much it proves.
-CONTEXT_BASES = (BASIS_REPORTED, BASIS_KNOWN_TABLE, BASIS_FALLBACK)
+CONTEXT_BASES = (BASIS_REPORTED, BASIS_ADMIN_SET, BASIS_KNOWN_TABLE, BASIS_FALLBACK)
 
 # Known context windows for major API models (used as fallback when /models
 # endpoint doesn't report context_length).
@@ -399,7 +405,21 @@ def _get_context_length_cached(endpoint_url: str, model: str) -> Tuple[int, bool
         return _get_context_length_once(endpoint_url, model)
 
 
+def _admin_set_window(endpoint_url: str, model: str) -> int:
+    """`B2477`. The admin's window for this model, or 0. Never raises: a
+    settings table that cannot be read is no setting."""
+    try:
+        from src.model_settings import context_window_for
+        return context_window_for(endpoint_url, model)
+    except Exception:   # noqa: BLE001
+        return 0
+
+
 def _get_context_length_once(endpoint_url: str, model: str) -> Tuple[int, bool, str]:
+    # `B2477`: what the admin set wins, before the cache and before any probe.
+    admin_ctx = _admin_set_window(endpoint_url, model)
+    if admin_ctx:
+        return admin_ctx, True, BASIS_ADMIN_SET
     configured_kind = _configured_endpoint_kind(endpoint_url)
     is_local = is_local_endpoint(endpoint_url)
     # Key on (endpoint_url, model): the same model id can be served by two

@@ -7,6 +7,8 @@
 export const MODEL_SETTING_RANGES = Object.freeze({
   temperature: Object.freeze({ min: 0, max: 2, label: 'Temperature' }),
   top_p: Object.freeze({ min: 0, max: 1, label: 'Top-p' }),
+  // `B2477`. The window the server holds for this model, in tokens.
+  context_window: Object.freeze({ min: 512, max: 10000000, label: 'Context window', whole: true }),
 });
 
 function _fmt(n) {
@@ -19,6 +21,7 @@ export function summarizeModelSettings(settings) {
   const parts = [];
   if (typeof s.temperature === 'number') parts.push(`temperature ${_fmt(s.temperature)}`);
   if (typeof s.top_p === 'number') parts.push(`top-p ${_fmt(s.top_p)}`);
+  if (typeof s.context_window === 'number') parts.push(`context ${Number(s.context_window).toLocaleString('en-US')}`);
   return parts.length ? `Set: ${parts.join(', ')}` : 'Model defaults';
 }
 
@@ -33,8 +36,10 @@ export function readModelSettingsForm(values) {
     if (!raw) continue;
     const n = Number(raw);
     if (!Number.isFinite(n)) return { error: `${range.label} must be a number.` };
+    if (range.whole && !Number.isInteger(n)) return { error: `${range.label} must be a whole number.` };
     if (n < range.min || n > range.max) {
-      return { error: `${range.label} must be between ${range.min} and ${range.max}.` };
+      const fmt = (v) => (range.whole ? v.toLocaleString('en-US') : String(v));
+      return { error: `${range.label} must be between ${fmt(range.min)} and ${fmt(range.max)}.` };
     }
     if (field === 'top_p' && n === 0) return { error: 'Top-p must be above 0.' };
     entry[field] = n;

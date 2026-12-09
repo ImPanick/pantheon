@@ -47,6 +47,14 @@ FIELDS: Dict[str, Tuple[float, float]] = {
     "top_p": (0.0, 1.0),
 }
 
+# `B2477`. Whole-number fields: field -> (lowest, highest), both included. The
+# context window is the admin's statement of what the server holds for this
+# model; it is read as the window itself (`model_context`, basis `admin_set`),
+# so it reaches the agent's budget and Ollama's `num_ctx`.
+INT_FIELDS: Dict[str, Tuple[int, int]] = {
+    "context_window": (512, 10_000_000),
+}
+
 _CACHE_SECONDS = 15.0
 _cache: Dict[str, Any] = {"at": 0.0, "rows": None}
 
@@ -73,18 +81,32 @@ def _number(field: str, value: Any) -> float:
     return value
 
 
-def validate_entry(entry: Any) -> Dict[str, float]:
+def _whole_number(field: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ModelSettingError(field, f"{field} must be a whole number")
+    if isinstance(value, float):
+        if math.isnan(value) or math.isinf(value) or value != int(value):
+            raise ModelSettingError(field, f"{field} must be a whole number")
+        value = int(value)
+    low, high = INT_FIELDS[field]
+    if value < low or value > high:
+        raise ModelSettingError(field, f"{field} must be between {low:,} and {high:,}")
+    return value
+
+
+def validate_entry(entry: Any) -> Dict[str, Any]:
     """One model's settings, cleaned. A field set to null is dropped; an
     unknown field is refused by name rather than stored and ignored."""
     if not isinstance(entry, dict):
         raise ModelSettingError("settings", "each model's settings must be an object")
     clean: Dict[str, float] = {}
     for field, value in entry.items():
-        if field not in FIELDS:
+        if field not in FIELDS and field not in INT_FIELDS:
             raise ModelSettingError(str(field), f"{field} is not a setting a model can have")
         if value is None:
             continue
-        clean[field] = _number(field, value)
+        clean[field] = (_whole_number(field, value) if field in INT_FIELDS
+                        else _number(field, value))
     return clean
 
 
@@ -168,6 +190,13 @@ def settings_for(url: str, model: str) -> Dict[str, float]:
     return dict(found[0][1])
 
 
+def context_window_for(url: str, model: str) -> int:
+    """`B2477`. The window the admin set for *model* at *url*, or 0 for none
+    (or when two endpoints on the address disagree, as `settings_for`)."""
+    value = settings_for(url, model).get("context_window")
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def resolve(url: str, model: str, temperature: Any,
             explicit_params=frozenset()) -> Tuple[Any, frozenset, Dict[str, float]]:
     """``(temperature, explicit_params, settings)`` for one call.
@@ -206,6 +235,7 @@ def apply_to_payload(payload: Dict[str, Any], url: str, model: str, *,
         payload["top_p"] = top_p
 
 
-__all__ = ["FIELDS", "ModelSettingError", "apply_to_payload", "invalidate",
+__all__ = ["FIELDS", "INT_FIELDS", "ModelSettingError", "apply_to_payload",
+           "context_window_for", "invalidate",
            "matching_entries", "parse_stored", "resolve", "settings_for",
            "validate", "validate_entry"]

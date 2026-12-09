@@ -80,7 +80,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 | **`models.js`** | Model discovery / scanning, local model port probing, provider management, model selection UI state. |
 | **`modelPicker.js`** | Composer model-picker dropdown and endpoint selection. |
 | **`modelSort.js`** | Sorting helpers for model lists. |
-| **`modelSettings.js`** | An admin's temperature and top-p for one model: the summary line and the form read into the models PATCH (`B2476`). |
+| **`modelSettings.js`** | An admin's temperature, top-p and context window for one model: the summary line and the form read into the models PATCH (`B2476`, `B2477`). |
 | **`model/matchKey.js`** | Model-to-key matching helper. |
 | **`providers.js`** | Provider metadata and account-management helpers. |
 | **`providerDeviceFlow.js`** | OAuth device-flow support for providers. |
