@@ -64,6 +64,7 @@ import reasoningEffortModule from './reasoningEffort.js';   // reasoning effort 
 import reactionsModule from './reactions.js';   // `B1736` emoji reactions
 reactionsModule.useSessionId(() => sessionModule.getCurrentSessionId());
 import * as contextUsage from './contextUsage.js';
+import { describeModelSettings } from './modelSettings.js';   // `B2478`
 // `P10-06`. The context panel closes through the one popup registry, like
 // every other popup appended to <body> (see `_openContextPanel`).
 import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
@@ -347,6 +348,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     const popup = contextUsage.buildUsagePanel(document, d, {
       pending,
       meterHost: document.getElementById('context-meter'),
+      describeSettings: describeModelSettings,   // `B2478`
     });
     // 2026-12-06. The allowance under "Attaching to this message" is read
     // again for this chat as the panel opens. It was read once at start-up,

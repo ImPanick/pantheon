@@ -608,6 +608,25 @@ def _explicit_model_list_timeout(base_url: str, endpoint_kind: str = "auto", req
     return 15.0 if category == "local" else (3.0 if _is_ollama_base(base_url) else 2.0)
 
 
+def _effective_model_settings(ep: Any, chat_url: str, listed) -> Dict[str, Dict[str, Any]]:
+    """`B2478`. ``{model: settings}`` for this endpoint's listed models that an
+    admin gave settings (`B2476`, `B2477`), each as `model_settings.settings_for`
+    resolves it for a call to *chat_url*, so a model two endpoints on one
+    address both set shows nothing, as nothing applies. Never raises."""
+    try:
+        from src import model_settings as _ms
+        stored = _ms.parse_stored(getattr(ep, "model_settings", None))
+        out = {}
+        for model in stored:
+            if model in listed:
+                effective = _ms.settings_for(chat_url, model)
+                if effective:
+                    out[model] = effective
+        return out
+    except Exception:   # noqa: BLE001 — a listing never fails over this
+        return {}
+
+
 def _cached_model_ids(ep: Any) -> List[str]:
     return _parse_model_list(getattr(ep, "cached_models", None))
 
@@ -1912,6 +1931,9 @@ def setup_model_routes(model_discovery):
                     "category": category,
                     "endpoint_kind": kind,
                     "model_type": ep_model_type,
+                    # `B2478`: what an admin set for each listed model, as the
+                    # calls will use it (none when two endpoints disagree).
+                    "model_settings": _effective_model_settings(ep, chat_url, listed),
                 })
             else:
                 # `D-2026-10-07-02` §1. Nothing listed: the endpoint is shown
