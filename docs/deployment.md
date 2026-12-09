@@ -78,8 +78,8 @@ does not build yet (`B2362`).
 | [Compose plus a remote workstation](#a-workstation-on-another-machine) | **Shipped** | The desktops should live on a different machine (a Proxmox or libvirt VM, a spare box) from the app. |
 | [Pantheon on a hypervisor host](#hypervisor-hosts) | **Shipped** (it's Compose, inside a VM) | Your estate is ESXi, vSphere, Proxmox or Hyper-V and Pantheon gets a VM like everything else. |
 | [Windows with Docker Desktop](#windows-and-docker-desktop) | **Shipped**, for development | A workstation or laptop. Fine for building and testing, not where you want people's phones. |
-| [Docker Swarm](#docker-swarm) | **Shipped** (`deploy/swarm/`) | You already run Swarm. The app and its helpers run as a stack; the workstations and VMs run with Compose on a KVM node joined to it. |
-| [Kubernetes and k3s](#kubernetes-and-k3s) | **Shipped** (`deploy/helm/pantheon`) | You run k3s or Kubernetes. One Helm chart for the whole family; the VMs need KVM on their node. |
+| [Docker Swarm](#docker-swarm) | **Shipped** (`deploy/swarm/`) | You already run Swarm. The app and its helpers run as a stack; the workstations and VMs run with Compose on a KVM node joined to it. More than one copy of the app on PostgreSQL. |
+| [Kubernetes and k3s](#kubernetes-and-k3s) | **Shipped** (`deploy/helm/pantheon`) | You run k3s or Kubernetes. One Helm chart for the whole family; the VMs need KVM on their node. More than one copy of the app on PostgreSQL. |
 | [Direct hypervisor backend](#direct-hypervisor-backend) | **Roadmap** | You want each person's desktop and phone created as real VMs on vSphere, Proxmox or KubeVirt, with HA and migration. |
 
 ### One replica of the app
@@ -109,20 +109,31 @@ Whatever the target, run **exactly one** `pantheon` container. It's not a statel
   doesn't answer, the person gets a 503 asking them to retry, and a new holder takes over within
   thirty seconds.
 - Approvals in a chat, live agent runs and the workstation sessions they drive stay in the copy that
-  started them, so a person's requests have to keep reaching the same copy: the chart and the Swarm
-  router send each signed-in person to one copy by a cookie.
+  started them, so a person's requests have to keep reaching the same copy. With more than one
+  copy, each signed-in person gets a `pantheon_route` cookie, the same value on every copy and
+  different for each person (`B2457`), and the router in front of the copies (the Swarm stack's,
+  and the chart's when `app.replicas` is above one) sends every request carrying it to one copy,
+  the desktop's WebSocket included. On SQLite no cookie is set.
 
 What isn't shared yet, so plan around it with more than one copy:
 
 - An agent's own calls to task routes run on the copy the agent runs on.
-- Rate limits count the address of the copy that passed a request on, not the person's.
+- Rate limits and the audit log name the closest proxy unless the app believes it: set
+  `FORWARDED_ALLOW_IPS` to your proxies' addresses (the router's and your TLS proxy's; on Swarm the
+  `pantheon` overlay network, on Kubernetes the pod network). A request one copy passes to another
+  is named after the first copy unless that range covers it too.
+- When a copy stops or one is added, the people it had move to another copy: what they had open
+  there is gone, as on a restart, but they stay signed in. On Kubernetes the router hashes
+  consistently, so only the people of the copy that changed move; on Swarm most people move.
 - Copies talk to each other in plain HTTP, so keep them on a private network.
 - The mail cache and scheduled sends (`data/scheduled_emails.db`) are a SQLite file in the shared
   directory, which every copy writes under SQLite's own file locks. SQLite on network storage is
   fragile: give `./data` a volume whose locks work (not NFS without locking).
 
-Scale up, not out: more cores and memory on the host, more VMs per family. If you need the app to
-survive a host failure today, that's a cold standby restored from a backup, not a second replica.
+On SQLite, scale up, not out: more cores and memory on the host, more VMs per family, and a cold
+standby restored from a backup to survive a host failure. On PostgreSQL, with a data directory every
+copy mounts, run more copies: the [Swarm stack](#docker-swarm) takes `PANTHEON_REPLICAS`, the
+[chart](#kubernetes-and-k3s) `app.replicas`.
 
 ---
 
@@ -470,9 +481,10 @@ built.
 takes no device, no shared network namespace (`network_mode: "service:"`) and no `shm_size`, and
 the VMs need the first, the container workstation the second, and both the third.
 
-- **`deploy/swarm/pantheon-stack.yml`**, the stack: `pantheon` (one replica), `chromadb`, `searxng`
-  and `ntfy`, all pinned to the node labelled `pantheon.data=true`, on an attachable overlay
-  network named `pantheon`. Images are the release's, as Compose pulls them.
+- **`deploy/swarm/pantheon-stack.yml`**, the stack: `pantheon` (one copy unless you
+  [ask for more](#more-than-one-copy-on-swarm)) behind `router`, then `chromadb`, `searxng` and
+  `ntfy`, pinned to the node labelled `pantheon.data=true`, on an attachable overlay network named
+  `pantheon`. Images are the release's, as Compose pulls them.
 - **`docker/swarm-vm-node.yml`**, a Compose overlay for the KVM node: the workstations and VM
   services from `docker-compose.yml`, joined to that network under the names the app already dials
   (`workstation`, `workstation-vm`, `android-vm`). Compose runs them, so the device rule, the shared
@@ -498,9 +510,11 @@ COMPOSE_FILE=docker-compose.yml:docker/swarm-vm-node.yml docker compose up -d
 
 Things that differ from Compose on one host:
 
-- **The app listens on every address of the data node** (host mode on `APP_PORT`, 7000 by
-  default). Swarm can't bind `127.0.0.1` the way Compose does. Firewall it or put a TLS proxy in
-  front, and set `ALLOWED_ORIGINS` and `SECURE_COOKIES` for the address people use.
+- **The router listens on every address of the data node** (host mode on `APP_PORT`, 7000 by
+  default), and the app itself publishes nothing. Swarm can't bind `127.0.0.1` the way Compose
+  does. Firewall it or put a TLS proxy in front, and set `ALLOWED_ORIGINS` and `SECURE_COOKIES`
+  for the address people use, and `FORWARDED_ALLOW_IPS` to the `pantheon` network's range so the
+  app sees people's addresses rather than the router's.
 - **Paths are absolute.** `APP_DATA_DIR` and `APP_LOGS_DIR` default to `/srv/pantheon/data` and
   `/srv/pantheon/logs`, `PANTHEON_PAIRING_DIR` to `/srv/pantheon/pairing`.
 - **The projects folder is shared.** Each workstation mounts `$APP_DATA_DIR/projects`. When the KVM
@@ -512,8 +526,30 @@ Things that differ from Compose on one host:
 - If Compose on a worker node says the `pantheon` network can't be found, attach one container to
   it first so the node learns it: `docker run --rm --network pantheon busybox true`.
 
+### More than one copy on Swarm
+
+**Shipped** (`B2457`). With `DATABASE_URL` on PostgreSQL, deploy the stack again with
+`PANTHEON_REPLICAS` set:
+
+```sh
+DATABASE_URL=postgresql://pantheon:secret@db:5432/pantheon PANTHEON_REPLICAS=3 \
+  docker stack deploy -c deploy/swarm/pantheon-stack.yml pantheon
+```
+
+Copies run on nodes labelled `pantheon.app=true`; `setup.sh data` labels the data node, so by default
+they all run there. To spread them over more nodes, mount the data node's `APP_DATA_DIR` and
+`APP_LOGS_DIR` on each at the same paths, from storage whose file locks work (NFS with locking,
+CephFS), and run `sudo deploy/swarm/setup.sh app` there; it refuses a plain local directory, which
+would be a second Pantheon sharing only the database. `docker service scale` works too, until the
+next `docker stack deploy` sets the count back.
+
+The router is `nginx` from `deploy/helm/pantheon/files/router.conf.template`, the file the chart
+uses. One router runs, on the data node: two would each see the copies in their own order and send
+one person to two copies.
+
 `.pantheon/check-deploy.py` holds the stack to `docker-compose.yml` (the app's environment entry for
-entry, the pinned images, every pairing path), and CI renders it with Swarm's own loader.
+entry, the pinned images, every pairing path, one copy by default behind the router), and CI renders
+it with Swarm's own loader, with one copy and with three.
 
 ---
 
@@ -574,7 +610,8 @@ nodes are themselves VMs, the [hypervisor host](#hypervisor-hosts) rules apply t
 
 | Compose | The chart |
 |---|---|
-| `pantheon` | A `StatefulSet`, **one replica** (the chart refuses more), with its own claims for `/app/data` and the projects folder. Readiness and startup probes on `/api/ready`; no liveness probe, for the reason Compose's healthcheck doesn't restart either. |
+| `pantheon` | A `StatefulSet`, one replica by default (`app.replicas`; more needs PostgreSQL and `ReadWriteMany` volumes, or the chart refuses), sharing claims for `/app/data` and the projects folder. Readiness and startup probes on `/api/ready`; no liveness probe, for the reason Compose's healthcheck doesn't restart either. |
+| *(none)* | With `app.replicas` above one, a `router` `Deployment` (nginx) that the app's `Service` and the ingress point at, keeping each person on one copy |
 | `chromadb`, `ntfy` | A `StatefulSet` each with a volume; `ClusterIP` services only |
 | `searxng` | A `Deployment`. Its settings are made from the template on every start, with a secret the chart keeps |
 | `workstation-net` + `workstation` (+ `debian`, `fedora`, `rocky`) | **One pod.** They share a network namespace in Compose (`network_mode: service:`), which is exactly what containers in a pod do. `NET_ADMIN` on the gate container only; `NET_RAW` dropped from the rest |
@@ -585,6 +622,28 @@ nodes are themselves VMs, the [hypervisor host](#hypervisor-hosts) rules apply t
 
 The projects folder is shared by the app and every workstation. `ReadWriteOnce` (the default)
 works while they share a node; across nodes give `persistence.projects` a `ReadWriteMany` class.
+
+### More than one copy on Kubernetes
+
+**Shipped** (`B2457`). Put `DATABASE_URL` in the Secret `app.existingSecret` names and give both
+volumes a `ReadWriteMany` class:
+
+```sh
+kubectl -n pantheon create secret generic pantheon-env \
+  --from-literal=DATABASE_URL=postgresql://pantheon:secret@db:5432/pantheon
+helm upgrade --install pantheon deploy/helm/pantheon -n pantheon \
+  --set app.replicas=3 --set app.existingSecret=pantheon-env --set app.env.DATABASE_URL=null \
+  --set persistence.data.storageClass=cephfs --set 'persistence.data.accessModes={ReadWriteMany}' \
+  --set persistence.projects.storageClass=cephfs --set 'persistence.projects.accessModes={ReadWriteMany}'
+```
+
+`app.env.DATABASE_URL=null` drops the chart's SQLite default, so the Secret's value is the one the
+app reads; a `postgresql://` URL in `app.env` works too. The chart refuses more than one copy on
+SQLite or on `ReadWriteOnce` volumes. Each pod records its own address in the duties lease
+(`PANTHEON_REPLICA_ADDRESS`, from the pod's IP), and the router (`router.replicas`, two by default)
+lists every pod by its stable name and hashes consistently, so every router sends a person to the
+same copy and losing a pod moves only that pod's people. Any ingress controller works: stickiness is
+the router's, not the controller's. Set `app.env.FORWARDED_ALLOW_IPS` to the pod network's range.
 
 ### k3s specifically
 

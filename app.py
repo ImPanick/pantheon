@@ -697,7 +697,19 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # Attach current username to request state for downstream routes
         request.state.current_user = auth_manager.get_username_for_token(token)
         request.state.api_token = False
-        return await call_next(request)
+        response = await call_next(request)
+        # `B2457`: a person signed in before there was more than one copy, or
+        # whose cookie was lost, gets the routing cookie on their next request
+        # (`src/route_cookie.py`). Nothing on SQLite.
+        try:
+            from src.route_cookie import ROUTE_COOKIE, set_on, wanted
+            _route = wanted(request.state.current_user, request.cookies.get(ROUTE_COOKIE))
+            if _route:
+                from routes.auth_routes import _secure_cookie
+                set_on(response, _route, secure=_secure_cookie(request))
+        except Exception as _e:
+            logger.warning("Could not set the routing cookie", exc_info=_e)
+        return response
 
 app.add_middleware(AuthMiddleware)
 # `B2456`: outermost. With more than one copy, a request about tasks is

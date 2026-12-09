@@ -26,9 +26,12 @@ kvm:
   tolerations: []
 
 app:
-  # One replica. SQLite, the in-process pollers and task runner, and the
-  # approvals waiting on a person live in this one process
-  # (`docs/deployment.md`, "One replica of the app"); the chart refuses more.
+  # How many copies of the app. One by default, on SQLite. More needs
+  # PostgreSQL in DATABASE_URL and ReadWriteMany volumes for data and projects
+  # (the chart refuses otherwise); the copies then share one database and one
+  # data directory, one of them runs the scheduled work, and the router below
+  # keeps each person on one copy (`docs/deployment.md`, "One replica of the
+  # app").
   replicas: 1
   repository: pantheon
   # The same defaults as `docker-compose.yml`'s, by name. Anything else the app
@@ -42,6 +45,10 @@ app:
     PANTHEON_ADMIN_USER: "admin"
     # Set to the address people open, e.g. https://pantheon.example.com.
     ALLOWED_ORIGINS: "http://localhost,http://127.0.0.1"
+    # The proxies whose X-Forwarded-For the app believes: your ingress
+    # controller's and, with more than one copy, the router's pods (the pod
+    # network's range). `.env.example` says more.
+    FORWARDED_ALLOW_IPS: "127.0.0.1"
     FASTEMBED_MODEL: "sentence-transformers/all-MiniLM-L6-v2"
     CLEANUP_INTERVAL_HOURS: "24"
     PANTHEON_INPROCESS_POLLERS: "1"
@@ -97,6 +104,19 @@ persistence:
     size: 20Gi
     storageClass: ""
     accessModes: [ReadWriteOnce]
+
+# With app.replicas above 1: nginx in front of the copies, sending each signed-
+# in person to the same one by the `pantheon_route` cookie
+# (`files/router.conf.template`). The app's Service and ingress point at it.
+router:
+  image: docker.io/library/nginx:1.30.8-alpine
+  # One router, or more: every router sends a person to the same copy.
+  replicas: 2
+  # Your cluster's DNS domain, if it isn't the default.
+  clusterDomain: cluster.local
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
 
 ingress:
   enabled: false

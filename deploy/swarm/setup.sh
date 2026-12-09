@@ -5,8 +5,13 @@
 #
 #   setup.sh data      on the node that keeps the data: makes the directories
 #                      the stack bind-mounts, writes the pairing tokens, and
-#                      labels this node `pantheon.data=true` when it is a
-#                      Swarm manager (otherwise prints the command to run on one).
+#                      labels this node `pantheon.data=true` and
+#                      `pantheon.app=true` when it is a Swarm manager
+#                      (otherwise prints the commands to run on one).
+#   setup.sh app       on another node to run copies of the app (`B2457`,
+#                      PostgreSQL only): checks that the data directory is
+#                      mounted here from shared storage and labels this node
+#                      `pantheon.app=true`.
 #   setup.sh vm-node   on the KVM node that runs `docker/swarm-vm-node.yml`:
 #                      checks the pairing tokens copied from the data node and
 #                      makes the projects folder.
@@ -69,15 +74,48 @@ data() {
   echo "Directories ready under $DATA_DIR and $LOGS_DIR."
   echo "Pairing tokens in $PAIRING_DIR:"
   tokens
+  label pantheon.data pantheon.app
+  echo "Copy $PAIRING_DIR to the KVM node (same path), then run 'setup.sh vm-node' there."
+}
+
+label() {
   if [ "$(docker info --format '{{.Swarm.ControlAvailable}}' 2>/dev/null || true)" = "true" ]; then
     node=$(docker info --format '{{.Swarm.NodeID}}')
-    docker node update --label-add pantheon.data=true "$node" >/dev/null
-    echo "Labelled this node pantheon.data=true."
+    for l in "$@"; do
+      docker node update --label-add "$l=true" "$node" >/dev/null
+      echo "Labelled this node $l=true."
+    done
   else
     echo "This node is not a Swarm manager. On a manager, run:"
-    echo "  docker node update --label-add pantheon.data=true <this node>"
+    for l in "$@"; do
+      echo "  docker node update --label-add $l=true <this node>"
+    done
   fi
-  echo "Copy $PAIRING_DIR to the KVM node (same path), then run 'setup.sh vm-node' there."
+}
+
+app() {
+  # Every copy reads and writes the same accounts, sign-ins and files, so the
+  # directory has to be the data node's own, mounted here: a local directory
+  # of the same name would be a second Pantheon that shares only its database.
+  for d in "$DATA_DIR" "$LOGS_DIR"; do
+    if [ ! -d "$d" ]; then
+      echo "setup.sh: $d is not here. Mount the data node's $d at the same path first." >&2
+      exit 1
+    fi
+  done
+  if ! mountpoint -q "$DATA_DIR" 2>/dev/null; then
+    echo "setup.sh: $DATA_DIR is a plain directory on this node, not a mount of the" >&2
+    echo "data node's. Mount the shared one there (NFS with locking, CephFS, ...) first." >&2
+    exit 1
+  fi
+  for d in "$DATA_DIR/ssh" "$DATA_DIR/huggingface" "$DATA_DIR/local"; do
+    if [ ! -d "$d" ]; then
+      echo "setup.sh: $d is missing; run 'setup.sh data' on the data node first." >&2
+      exit 1
+    fi
+  done
+  label pantheon.app
+  echo "Copies of the app may now run here. Set PANTHEON_REPLICAS and deploy the stack again."
 }
 
 vm_node() {
@@ -108,6 +146,7 @@ vm_node() {
 
 case "${1:-}" in
   data) data ;;
+  app) app ;;
   vm-node) vm_node ;;
-  *) sed -n '4,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '4,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

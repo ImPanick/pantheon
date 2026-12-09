@@ -29,6 +29,7 @@ FILES = (
     "deploy/helm/pantheon/templates/_helpers.tpl",
     "deploy/helm/pantheon/files/searxng-settings.yml",
     "deploy/helm/pantheon/files/migrate-searxng-settings.py",
+    "deploy/helm/pantheon/files/router.conf.template",
     "config/searxng/settings.yml",
     "scripts/migrate_searxng_settings.py",
     "src/constants.py",
@@ -132,12 +133,31 @@ def test_the_chart_searxng_files_are_compose_s(tree):
     assert any("searxng-settings.yml is not" in p for p in _problems(tree))
 
 
-def test_more_than_one_app_replica_is_caught(tree):
+def test_more_than_one_app_copy_by_default_is_caught(tree):
+    # `B2457`: more copies are a choice (PostgreSQL first), never the default.
     _edit(tree / "deploy/helm/pantheon/values.yaml", "  replicas: 1\n", "  replicas: 3\n")
-    _edit(tree / "deploy/swarm/pantheon-stack.yml", "      replicas: 1\n", "      replicas: 2\n")
+    _edit(tree / "deploy/swarm/pantheon-stack.yml", "${PANTHEON_REPLICAS:-1}", "${PANTHEON_REPLICAS:-2}")
     found = _problems(tree)
     assert any("app.replicas is not 1" in p for p in found)
-    assert any("runs 2 replicas" in p for p in found)
+    assert any("PANTHEON_REPLICAS:-2" in p for p in found)
+
+
+def test_the_stack_app_publishing_a_port_again_is_caught(tree):
+    # A host-mode port on the app is one copy per node: the second could not
+    # start beside the first.
+    _edit(tree / "deploy/swarm/pantheon-stack.yml",
+          "    # No published port: people reach the app through `router`, below.\n",
+          "    ports:\n      - target: 7000\n        published: 7000\n        mode: host\n")
+    assert any("pantheon publishes a port" in p for p in _problems(tree))
+
+
+def test_a_router_the_stack_drops_or_routes_from_another_file_is_caught(tree):
+    _edit(tree / "deploy/swarm/pantheon-stack.yml",
+          "    file: ../helm/pantheon/files/router.conf.template\n",
+          "    file: ./router.conf\n")
+    assert any("one file routes both" in p for p in _problems(tree))
+    (tree / "deploy/helm/pantheon/files/router.conf.template").unlink()
+    assert any("router.conf.template is missing" in p for p in _problems(tree))
 
 
 # ---- The chart itself, where Helm is installed. ----------------------------
@@ -168,10 +188,64 @@ def test_the_chart_renders_every_service_compose_runs_by_default():
     assert ("Deployment", "t-pantheon-searxng") in kinds
 
 
+SHARED = ("persistence.data.accessModes={ReadWriteMany}",
+          "persistence.projects.accessModes={ReadWriteMany}")
+
+
 @needs_helm
-def test_the_chart_refuses_a_second_app_replica():
-    done = _render("app.replicas=2")
-    assert done.returncode != 0 and "app.replicas must be 1" in done.stderr
+def test_the_chart_refuses_a_second_copy_on_sqlite():
+    done = _render("app.replicas=2", *SHARED)
+    assert done.returncode != 0 and "needs PostgreSQL" in done.stderr
+
+
+@needs_helm
+def test_the_chart_refuses_a_second_copy_on_a_one_node_volume():
+    done = _render("app.replicas=2", "app.env.DATABASE_URL=postgresql://p@db/pantheon")
+    assert done.returncode != 0 and "ReadWriteMany" in done.stderr
+
+
+@needs_helm
+def test_the_chart_refuses_a_second_copy_with_no_database_named_anywhere():
+    done = _render("app.replicas=2", "app.env.DATABASE_URL=null", *SHARED)
+    assert done.returncode != 0 and "no app.existingSecret" in done.stderr
+
+
+@needs_helm
+def test_one_copy_is_reached_directly_and_makes_no_router():
+    done = _render()
+    assert done.returncode == 0, done.stderr
+    docs = _docs(done.stdout)
+    assert not [d for d in docs if d["metadata"]["name"] == "t-pantheon-router"]
+    service = next(d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "t-pantheon")
+    assert service["spec"]["selector"]["app.kubernetes.io/component"] == "app"
+
+
+@needs_helm
+def test_more_copies_go_through_the_router_one_line_per_pod():
+    done = _render("app.replicas=3", "app.env.DATABASE_URL=null", "app.existingSecret=pantheon-env",
+                   *SHARED)
+    assert done.returncode == 0, done.stderr
+    docs = _docs(done.stdout)
+    service = next(d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "t-pantheon")
+    assert service["spec"]["selector"]["app.kubernetes.io/component"] == "router"
+    copies = next(d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "t-pantheon-copies")
+    assert copies["spec"]["clusterIP"] == "None"
+    app = next(d for d in docs if d["kind"] == "StatefulSet" and d["metadata"]["name"] == "t-pantheon")
+    assert app["spec"]["replicas"] == 3 and app["spec"]["serviceName"] == "t-pantheon-copies"
+    env = {e["name"]: e for e in app["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert "DATABASE_URL" not in env  # from the Secret, not overridden here
+    assert env["PANTHEON_REPLICA_ADDRESS"]["value"] == "http://$(POD_IP):7000"
+    router = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "t-pantheon-router")
+    renv = {e["name"]: e.get("value") for e in router["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert renv["PANTHEON_HASH"] == "consistent"
+    assert renv["PANTHEON_COPIES"].split(";")[:3] == [
+        f"server t-pantheon-{i}.t-pantheon-copies.default.svc.cluster.local:7000 resolve"
+        if i == 0 else
+        f" server t-pantheon-{i}.t-pantheon-copies.default.svc.cluster.local:7000 resolve"
+        for i in range(3)]
+    config = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-pantheon-router")
+    assert config["data"]["default.conf.template"] == (
+        ROOT / "deploy/helm/pantheon/files/router.conf.template").read_text(encoding="utf-8")
 
 
 @needs_helm

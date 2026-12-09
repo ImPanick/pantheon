@@ -31,8 +31,12 @@ The rules:
      workstation daemon's pairing directory on the KVM node is rebound to the
      token files the stack's secrets are made from.
   6  The chart's SearXNG files are byte for byte the ones compose mounts.
-  7  One replica of the app, in both (tier 1: `docs/deployment.md`, "One
-     replica of the app").
+  7  One copy of the app by default in both: the stack's is
+     `${PANTHEON_REPLICAS:-1}` and the chart's `app.replicas` is 1 (`docs/
+     deployment.md`, "One replica of the app"). More are tier 2 (`B2457`) and
+     reach people through the router: in the stack the app publishes no port,
+     `router` publishes `APP_PORT` and reads the chart's
+     `files/router.conf.template`, so one file routes both.
 
 Offline. PyYAML is installed by requirements.txt (chromadb-client and
 huggingface_hub require it) and by requirements-dev.txt by name; the chart is
@@ -67,6 +71,11 @@ WIRING_WITH_DEFAULT = {"PANTHEON_ANDROID_URL"}
 # Set by each chart template from the app's PGID rather than repeated.
 PAIRING_GID = {"PANTHEON_WORKSTATION_PAIRING_GID", "PANTHEON_ANDROID_PAIRING_GID"}
 STACK_SERVICES = ("pantheon", "chromadb", "searxng", "ntfy")
+# The stack's own, with nothing in compose to follow: the router in front of
+# the copies (`B2457`).
+STACK_ONLY = ("router",)
+ROUTER_FILE = "files/router.conf.template"
+DEFAULT_REPLICAS = "${PANTHEON_REPLICAS:-1}"
 THIRD_PARTY = {"chromadb": "chromadb", "searxng": "searxng", "ntfy": "ntfy"}
 
 
@@ -119,9 +128,9 @@ def stack_problems(root: Path, compose: dict, version: str) -> list[str]:
     problems: list[str] = []
     stack = _load(root, STACK)
     services = stack.get("services") or {}
-    if set(services) != set(STACK_SERVICES):
+    if set(services) != set(STACK_SERVICES) | set(STACK_ONLY):
         problems.append(f"{STACK}: runs {sorted(services)}; the stack is "
-                        f"{list(STACK_SERVICES)} and the workstations are {VM_NODE}'s")
+                        f"{list(STACK_SERVICES + STACK_ONLY)} and the workstations are {VM_NODE}'s")
     app, capp = services.get("pantheon") or {}, compose["services"]["pantheon"]
     if env_entries(app) != env_entries(capp):
         mine, theirs = env_entries(app), env_entries(capp)
@@ -131,8 +140,22 @@ def stack_problems(root: Path, compose: dict, version: str) -> list[str]:
                         f"(missing {missing[:3]}, extra {extra[:3]}"
                         f"{', same entries in another order' if not missing and not extra else ''})")
     replicas = ((app.get("deploy") or {}).get("replicas"))
-    if replicas != 1:
-        problems.append(f"{STACK}: pantheon runs {replicas!r} replicas; tier 1 is one")
+    if replicas != DEFAULT_REPLICAS:
+        problems.append(f"{STACK}: pantheon runs {replicas!r} replicas; the default is "
+                        f"one, as {DEFAULT_REPLICAS}")
+    if app.get("ports"):
+        problems.append(f"{STACK}: pantheon publishes a port; people reach it through "
+                        "the router, or a second copy could not start beside the first")
+    router = services.get("router") or {}
+    published = [str(p.get("published")) for p in router.get("ports") or [] if isinstance(p, dict)]
+    if "${APP_PORT:-7000}" not in published:
+        problems.append(f"{STACK}: router does not publish ${{APP_PORT:-7000}}, the "
+                        "address people open")
+    files = {str(c.get("file")) for c in (stack.get("configs") or {}).values()
+             if isinstance(c, dict)}
+    if f"../helm/pantheon/{ROUTER_FILE}" not in files:
+        problems.append(f"{STACK}: the router's config is not {CHART}/{ROUTER_FILE}; "
+                        "one file routes both")
     want = f"{REGISTRY}pantheon:${{PANTHEON_VERSION:-{version}}}"
     if app.get("image") != want:
         problems.append(f"{STACK}: pantheon pulls {app.get('image')!r}; a release of "
@@ -222,7 +245,9 @@ def chart_problems(root: Path, compose: dict, version: str) -> list[str]:
         problems.append(f"{CHART}/values.yaml: image is {image!r}; the release's is "
                         f"{REGISTRY.rstrip('/')} at the chart's appVersion (tag empty)")
     if (values.get("app") or {}).get("replicas") != 1:
-        problems.append(f"{CHART}/values.yaml: app.replicas is not 1")
+        problems.append(f"{CHART}/values.yaml: app.replicas is not 1; one copy is the default")
+    if not (chart / ROUTER_FILE).is_file():
+        problems.append(f"{CHART}/{ROUTER_FILE} is missing; the router reads it")
     helpers = (chart / "templates/_helpers.tpl").read_text(encoding="utf-8")
     block = re.search(r'define "pantheon.pairingDirs" -}}(.*?){{- end', helpers, re.S)
     dirs = set(yaml.safe_load(block.group(1)).values()) if block else set()
