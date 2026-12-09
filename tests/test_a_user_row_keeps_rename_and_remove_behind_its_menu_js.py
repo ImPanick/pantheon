@@ -54,6 +54,8 @@ def _script() -> str:
         "const topPortalZ = () => 10000;",
         "function chevronIcon() { return '<svg></svg>'; }",
         "function el(id) { return document.getElementById(id); }",
+        "// `B2450`: a removal also refreshes the Left behind card.",
+        "function loadLeftBehind() {}",
         js_binding(src, "PRIV_LABELS") + ";",
         js_binding(src, "NON_ADMIN_RETIRED_PRIVS") + ";",
         js_binding(src, "PRIV_TAKES") + ";",

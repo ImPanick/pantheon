@@ -454,6 +454,10 @@ Re-measured 2026-12-06, after `code-ide` P26 (`B2440`–`B2442`, each filed and 
 
 **Direction as of 2026-12-06, after `code-ide` P26: the open count is falling.**
 
+Re-measured 2026-12-09, after the compliance rows (`B2450`, and `B2451` and `B2452` filed from the control map's gaps): **15 filed, 13 closed**, open **263 → 265**, rising. The two still open are backup and stored-secret hardening the map found, not regressions. The ship-line composition is unchanged: none of the last 40 `B` rows is on the ship line.
+
+**Direction as of 2026-12-09, after the compliance map: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
