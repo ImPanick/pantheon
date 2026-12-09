@@ -284,7 +284,9 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
                 due = due.astimezone(timezone.utc).replace(tzinfo=None)
             if ev.dtstart - timedelta(days=7) <= due <= ev.dtstart:
                 from src.note_versions import drop_note_versions  # `B2491`
+                from src.note_access import drop_note_shares  # `B2492`
                 drop_note_versions(db, note.id)
+                drop_note_shares(db, note.id)
                 db.delete(note)
                 removed += 1
         return removed

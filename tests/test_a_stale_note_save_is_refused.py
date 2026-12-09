@@ -69,8 +69,10 @@ def test_the_route_refuses_a_stale_save_before_it_writes():
     model = ROUTES[ROUTES.index("class NoteUpdate"):ROUTES.index("def _note_to_dict")]
     assert re.search(r"^\s+base: Optional\[dict\] = None$", model, re.M)
     route = ROUTES[ROUTES.index("def update_note("):ROUTES.index("def delete_note(")]
-    owner = route.index('raise HTTPException(404, "Note not found")', route.index("note.owner != user"))
+    # `B2492`: who may write is settled by `_access` (the owner, or an editor
+    # the note is shared with) and `check_fields`; both come before the check.
+    owner = route.index("check_fields(access, body.model_fields_set)", route.index("access = _access(db, user, note_id)"))
     check = route.index("if not note_base_is_current(note.title, note.content, note.items, body.base):")
-    refuse = route.index('raise HTTPException(409, {"error": "note_changed", "note": _note_to_dict(note)})')
+    refuse = route.index('raise HTTPException(409, {"error": "note_changed", "note": _as_seen()})')
     first_write = route.index("_reserve_note_uploads(")
     assert owner < check < refuse < first_write

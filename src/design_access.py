@@ -184,7 +184,10 @@ def shares_of(db, user: Optional[str], access: Access) -> List[Dict[str, Any]]:
 def revoke(db, user: Optional[str], share_id: str) -> None:
     """The owner takes a share back. Another person's share is not found."""
     from core.database import DesignShare
-    row = db.query(DesignShare).filter(DesignShare.id == str(share_id), DesignShare.owner == (user or "")).first()
+    # `B2492`: the table also holds notes' shares (`src/note_access.py`); the
+    # studio takes back only its own kinds.
+    row = db.query(DesignShare).filter(DesignShare.id == str(share_id), DesignShare.owner == (user or ""),
+                                       DesignShare.kind.in_(KINDS)).first()
     if row is None or not user:
         raise AccessRefused("There is no such share of yours.", 404)
     db.delete(row)
@@ -197,7 +200,8 @@ def shared_with(db, user: Optional[str]) -> Dict[str, List[Dict[str, Any]]]:
     from core.database import DesignShare
     if not user:
         return {"designs": [], "systems": []}
-    rows = db.query(DesignShare).filter(DesignShare.invitee == user).order_by(DesignShare.name).all()
+    rows = (db.query(DesignShare).filter(DesignShare.invitee == user, DesignShare.kind.in_(KINDS))
+            .order_by(DesignShare.name).all())  # `B2492`: not a shared note
     out: Dict[str, List[Dict[str, Any]]] = {"designs": [], "systems": []}
     for r in rows:
         out["designs" if r.kind == "design" else "systems"].append(

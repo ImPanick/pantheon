@@ -14,6 +14,7 @@ Driven under node: the two helpers from the shipped module, and
 form, `fetch` and `uiModule`.
 """
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -144,6 +145,6 @@ def test_the_control_is_on_an_open_note_only_and_its_panel_is_styled():
     i = form_src.index("note-form-history-btn")
     assert form_src.rfind("${isEdit ? `", 0, i) > form_src.rfind("` : ''}", 0, i), "edit mode only"
     assert "if (isEdit) _wireNoteHistory(form, note.id);" in form_src
-    assert "import { attachNoteEditor, noteBase, draftFromSave, versionWho, versionPreview } from './noteEditor.js';" in NOTES_JS
+    assert re.search(r"import \{[^}]*\bversionWho, versionPreview\b[^}]*\} from './noteEditor\.js';", NOTES_JS)
     for sel in (".note-history {", ".note-history-row {", ".note-history-preview {"):
         assert sel in CSS
