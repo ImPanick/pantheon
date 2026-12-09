@@ -458,6 +458,10 @@ Re-measured 2026-12-09, after the compliance rows (`B2450` to `B2456`; `B2451` a
 
 **Direction as of 2026-12-09, after the compliance map: the open count is rising.**
 
+Re-measured 2026-12-09, after the per-model settings rows (`B2476` to `B2478`, each filed and closed in its own wave): **13 filed, 14 closed**, open **266 → 265**, falling. The ship-line composition is unchanged: none of the last 40 `B` rows (`B2426`–`B2478`) is on the ship line.
+
+**Direction as of 2026-12-09, after the per-model settings: the open count is falling.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
