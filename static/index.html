@@ -3569,6 +3569,17 @@
               </div>
               <label class="admin-switch"><input type="checkbox" id="adm-signupToggle" aria-labelledby="adm-signupLabel" aria-describedby="adm-signupSub"><span class="admin-slider"></span></label>
             </div>
+            <div class="admin-toggle-row" style="margin-top:10px;">
+              <div>
+                <div class="admin-toggle-label" id="adm-require2faLabel">Everyone signs in with a second factor</div>
+                <div class="admin-toggle-sub" id="adm-require2faSub">On: nobody gets in on a password alone. Anyone without an authenticator sets one up at their next sign-in, and their open sessions end now. Turn on two-factor for your own account first. API tokens are not affected. Off on a new install.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="adm-require2faToggle" aria-labelledby="adm-require2faLabel" aria-describedby="adm-require2faSub"><span class="admin-slider"></span></label>
+            </div>
+            <div class="admin-add-form" style="margin-top:6px;">
+              <input id="adm-require2faPassword" type="password" placeholder="Your password, to change this" autocomplete="current-password" aria-label="Your password, to change whether two-factor is required">
+            </div>
+            <div id="adm-require2faMsg" class="admin-toggle-sub" style="margin:6px 0 0 2px;" role="status"></div>
           </div>
           <div class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Users</h2>

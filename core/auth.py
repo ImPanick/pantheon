@@ -504,6 +504,37 @@ class AuthManager:
             self._save()
 
     @property
+    def require_2fa(self) -> bool:
+        """`B2455`. Everyone signs in with a second factor. Off unless an admin
+        turns it on; someone with none sets one up at their next sign-in."""
+        return bool(self._config.get("require_2fa", False))
+
+    @require_2fa.setter
+    def require_2fa(self, value: bool):
+        with self._config_lock:
+            self._config["require_2fa"] = bool(value)
+            self._save()
+
+    def totp_pending_secret(self, username: str) -> Optional[str]:
+        """The secret an unfinished set-up is waiting on, so a second look at
+        the sign-in page shows the same code the phone may already hold."""
+        user = self.users.get(username.strip().lower())
+        return (user or {}).get("totp_secret_pending") or None
+
+    def revoke_sessions_without_2fa(self) -> int:
+        """`B2455`. End the sessions of everyone who has no second factor, so
+        they set one up when they sign in again. Returns how many ended."""
+        with self._config_lock:
+            bare = {name for name, rec in self.users.items() if not rec.get("totp_enabled")}
+        with self._sessions_lock:
+            to_drop = [t for t, sess in self._sessions.items() if sess.get("username") in bare]
+            for token in to_drop:
+                self._sessions.pop(token, None)
+            if to_drop:
+                self._save_sessions()
+        return len(to_drop)
+
+    @property
     def load_error(self) -> Optional[str]:
         """Why `auth.json` could not be read at startup, or None (`P3-16`)."""
         return self._load_error
@@ -555,6 +586,7 @@ class AuthManager:
             "password_max_bytes": PASSWORD_MAX_BYTES,
             "reserved_usernames": sorted(RESERVED_USERNAMES),
             "signup_enabled": self.signup_enabled,
+            "require_2fa": self.require_2fa,
             "session_days": TOKEN_TTL // 86400,
         }
 

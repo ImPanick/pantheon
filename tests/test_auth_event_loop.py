@@ -96,6 +96,7 @@ def test_login_offloads_bcrypt_bearing_calls(monkeypatch):
     monkeypatch.setattr("routes.auth_routes.asyncio.to_thread", fake_to_thread)
     auth.verify_password.return_value = True
     auth.totp_enabled.return_value = False
+    auth.require_2fa = False
     auth.create_session_trusted.return_value = "tok-123"
 
     login = _login_endpoint(auth)

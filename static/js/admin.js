@@ -776,6 +776,55 @@ function initSignupToggle() {
   });
 }
 
+async function loadRequire2fa() {
+  const toggle = el('adm-require2faToggle');
+  const msg = el('adm-require2faMsg');
+  if (!toggle) return;
+  try {
+    const res = await fetch('/api/auth/require-2fa', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const d = await res.json();
+    toggle.checked = !!d.enabled;
+    const n = (d.without_2fa || []).length;
+    msg.textContent = n ? `${n} ${n === 1 ? 'person has' : 'people have'} no second factor yet: ${d.without_2fa.join(', ')}.` : 'Everyone has a second factor.';
+  } catch (_) { /* the switch keeps the last answer */ }
+}
+
+function initRequire2fa() {
+  const toggle = el('adm-require2faToggle');
+  const msg = el('adm-require2faMsg');
+  if (!toggle) return;
+  toggle.addEventListener('change', async () => {
+    const desired = toggle.checked;
+    const pw = el('adm-require2faPassword').value;
+    if (!pw) { toggle.checked = !desired; msg.textContent = 'Type your password first.'; return; }
+    if (desired && !await uiModule.styledConfirm('Require a second factor for everyone? Anyone without one is signed out now and sets one up at their next sign-in.', { confirmText: 'Require it', danger: true })) { toggle.checked = !desired; return; }
+    toggle.disabled = true;
+    try {
+      const res = await fetch('/api/auth/require-2fa', {
+        method: 'PUT', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: desired, password: pw }),
+      });
+      if (!res.ok) {
+        toggle.checked = !desired;
+        msg.textContent = (await readRefusal(res, 'Not changed.')).sentence;
+        return;
+      }
+      const d = await res.json();
+      toggle.checked = !!d.enabled;
+      el('adm-require2faPassword').value = '';
+      await loadRequire2fa();
+      if (d.enabled && d.sessions_ended) msg.textContent += ` ${d.sessions_ended} session${d.sessions_ended === 1 ? '' : 's'} ended.`;
+    } catch (_) {
+      toggle.checked = !desired;
+      msg.textContent = 'Pantheon did not answer. Nothing changed.';
+    } finally {
+      toggle.disabled = false;
+    }
+  });
+}
+
 function initAddUser() {
   fetch('/api/auth/policy', { credentials: 'same-origin' })
     .then(r => r.ok ? r.json() : null)
@@ -3913,7 +3962,7 @@ function initAll(mayAdminister = true) {
 }
 
 const _adminInits = [
-  initSignupToggle, initAddUser, initKeys, initCalDAV, initBackup, initDangerZone,
+  initSignupToggle, initAddUser, initKeys, initRequire2fa, initCalDAV, initBackup, initDangerZone,
   () => settingsModule.initIntegrations()
 ];
 let _adminInitialized = false;
@@ -3941,6 +3990,7 @@ function refreshAll(mayAdminister = true) {
   loadAutoApprove();
   loadLeftBehind();
   loadKeys();
+  loadRequire2fa();
   loadBuiltinTools();
   loadFeatures();
 }

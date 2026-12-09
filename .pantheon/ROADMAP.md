@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 1826 | 81 | 0 | **1581** |
-| **Total** | | **2321** | **98** | **3** | **2056** |
+| Backlog | Bugs and hardening found in flight | 1827 | 81 | 0 | **1582** |
+| **Total** | | **2322** | **98** | **3** | **2057** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### An admin can require a second factor for everyone (2026-12-09)
+
+**2322 tracked, 2057 done.** `compliance` (`B2455`). The owner: *"Wire both"*, of required 2FA and SSO, each off until turned on. Admin > Users > Registration has the switch; with it on, anyone without an authenticator sets one up on the sign-in page before they get in. Branch `claude/require-2fa`, on top of `claude/key-rotation`.
 
 ### Admins can rotate the keys (2026-12-09)
 
@@ -24585,3 +24589,4 @@ this is the same thing happening to the row that corrected the store.
 - [ ] **B2452** **Second-factor secrets, backup codes and browser session tokens are stored in plain text.** Found by the compliance map (`COMPLIANCE.md` G7), 2026-12-09, read from source. `core/auth.py` keeps `totp_secret` and `totp_backup_codes` as given in `data/auth.json`, and `_save_sessions` writes each live session token as a key of `data/sessions.json`; API tokens, by contrast, are bcrypt-hashed (`routes/api_token_routes.py`). `totp_verify` keeps no last-used step, so one code signs in twice within its window. Not built. — agent:`compliance`
 - [x] **B2453** **An upgrade that rewrites a store keeps the old one as a retired copy; only an admin deletes it.** The owner, 2026-12-09: *"Ensure the prior database is retired, not deleted. The deletion/purge is on the admin."* `src/retired_stores.py` copies the files to `data/retired/<when>-<reason>/` (folder 0700, files 0600) with a RETIRED.txt note before the account-id migration writes; if the copy fails, the migration does not run. Admin > Left behind lists the copies, and `DELETE /api/auth/retired/{name}` (admin, a person, audited) is the only thing that removes one. `Verify:` `tests/test_deleted_account_data_is_never_inherited.py::test_the_accounts_file_from_before_ids_is_retired_not_deleted`. — agent:`compliance`
 - [x] **B2454** **Admins can rotate the data key and the webhook key, and sign everyone out.** The owner, 2026-12-09: *"Ensure admins have key rotations etc."* Admin > Keys (password asked again, a person only, audited `key_rotate`) writes the new key as `.app_key.next`; while it exists every reader opens with either key and seals with the new one. `src/key_rotation.py` re-seals every `enc:` value in the database and the JSON stores and rewraps simple-key label keys, checks the result, then retires the old key under `data/retired/` and puts the new one in place. A stopped rotation resumes; a value no key opens is left as it was and counted. The webhook key (`data/.key`) rotates the same way. Session and API tokens are random and signed by no key, so `POST /api/auth/sessions/revoke-all` ("Sign everyone out", keeps the caller signed in) is their rotation. Approvals sealed with the old key ask again. `Verify:` `tests/test_an_admin_can_rotate_the_keys.py`. — agent:`compliance`
+- [x] **B2455** **An admin can require a second factor for everyone; off by default.** The owner, 2026-12-09: *"We dont technically *need* enforced 2FA/SSO... to be *compliance ready*... just wired and prepped"* and *"Wire both"*. `AuthManager.require_2fa` (in `data/auth.json`, off unless set). With it on, `POST /api/auth/login` gives a person without a second factor no session: the answer carries a set-up code (the same one until it is used), and the password with the six digits from it turns two-factor on, signs them in and returns their backup codes, so nothing but the sign-in door answers a person without a session. `/api/auth/2fa/disable` refuses while it is on; `scripts/reset_password.py` still clears a lost authenticator, and that person sets a new one up at sign-in. `PUT /api/auth/require-2fa` (admin, a person, password again, audited `require_2fa`) refuses to turn it on until the admin has their own second factor, and ends the sessions of everyone without one. API tokens are not affected. Closes half of COMPLIANCE.md G6; SSO is the other half. `Verify:` `tests/test_two_factor_can_be_required.py`. — agent:`compliance`

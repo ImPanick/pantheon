@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 99 · Depends 14 · total 113
+derived: direct 101 · Depends 14 · total 115
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 92 |
+| `superuser` | 94 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **92 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **94 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -165,6 +165,8 @@ derived: direct 99 · Depends 14 · total 113
 | `routes/auth_routes.py` | `key_status` | `GET /api/auth/keys` | whether a key rotation was left part way. `B2454` |
 | `routes/auth_routes.py` | `rotate_keys` | `POST /api/auth/keys/rotate` | seals every saved secret on the instance again under new keys and retires the old ones. `B2454` |
 | `routes/auth_routes.py` | `sign_everyone_out` | `POST /api/auth/sessions/revoke-all` | ends every person's browser session but the caller's. `B2454` |
+| `routes/auth_routes.py` | `get_require_2fa` | `GET /api/auth/require-2fa` | whether a second factor is required, and the names of everyone who has none yet. `B2455` |
+| `routes/auth_routes.py` | `set_require_2fa` | `PUT /api/auth/require-2fa` | requires a second factor for everyone, or stops requiring it; turning it on ends every session without one. `B2455` |
 | `routes/auth_routes.py` | `set_settings` | `POST /api/auth/settings` | writes every app setting, credentials included. Not auth-exempt since `B542`; on this gate since `B543` |
 | `routes/shell_routes.py` | `shell_exec` | `POST /api/shell/exec` | runs a shell command on the serving host — "RCE-after-signup" if it were anyone's. On this gate since `B543` folded the file's own `_require_admin` into it |
 | `routes/shell_routes.py` | `shell_stream` | `POST /api/shell/stream` | the same, streamed. `B543` |
@@ -358,7 +360,7 @@ The largest file in the fifteen and the one that matters most. Until `B543` (202
 
 The four role routes (`P11-02`) were the first here on `require_admin`, and they are the reason § A's superuser tier moved from 37 to 41 and this file's count from 35 to 39.
 
-routes: 56
+routes: 58
 
 | route | handler | gate | intended |
 |---|---|---|---|
@@ -418,6 +420,8 @@ routes: 56
 | `GET /api/auth/keys` | `key_status` | `middleware + require_admin` | yes — `B2454`: two booleans, whether either key's rotation is open. Admin. |
 | `POST /api/auth/keys/rotate` | `rotate_keys` | `middleware + get_current_user + require_admin` | yes — `B2454`: every secret on the instance, so admin, a person, and the admin's password asked again. |
 | `POST /api/auth/sessions/revoke-all` | `sign_everyone_out` | `middleware + get_current_user + require_admin` | yes — `B2454`: signs every other person out. Admin and a person; it keeps the caller's own session. |
+| `GET /api/auth/require-2fa` | `get_require_2fa` | `middleware + require_admin` | yes — `B2455`: the switch and who has no second factor. Admin. |
+| `PUT /api/auth/require-2fa` | `set_require_2fa` | `middleware + get_current_user + require_admin` | yes — `B2455`: admin and a person, password asked again, and the admin's own second factor first so it can't lock them out. |
 
 #### `routes/chat_routes.py`
 
@@ -584,11 +588,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **92 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **94 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  92 superuser sites moved. The only way to let someone keep the instance up was to make
+  94 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

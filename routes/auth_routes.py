@@ -79,6 +79,23 @@ class LoginRequest(BaseModel):
     totp_code: Optional[str] = None
 
 
+def _totp_qr(uri: str) -> str:
+    """The set-up code as a PNG data URL, for the authenticator to scan."""
+    import base64
+    import io
+
+    import qrcode
+    qr = qrcode.make(uri, box_size=6, border=2)
+    buf = io.BytesIO()
+    qr.save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+class RequireTwoFactorRequest(BaseModel):
+    enabled: bool
+    password: str
+
+
 class SetupRequest(BaseModel):
     username: str
     password: str
@@ -643,6 +660,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 "until it can. The accounts in it are untouched; the server log "
                 "says what is wrong with the file.",
             )
+        backup_codes: list = []
         # Verify password first
         if not await asyncio.to_thread(auth_manager.verify_password, username, body.password):
             # The reason is `invalid_credentials` whether the account exists or
@@ -661,6 +679,28 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 await _audit("login", actor=username, outcome="error",
                              detail={"reason": "invalid_totp"})
                 raise HTTPException(401, "Invalid 2FA code")
+        elif auth_manager.require_2fa:
+            # `B2455`. A second factor is required and this account has none:
+            # no session until one is set up. The password has just been
+            # checked, so the set-up happens here, through the sign-in door,
+            # and nothing else answers a person without a session.
+            if not body.totp_code:
+                secret = (auth_manager.totp_pending_secret(username)
+                          or auth_manager.totp_generate_secret(username))
+                if not secret:
+                    raise HTTPException(500, "Could not start two-factor set-up")
+                uri = auth_manager.totp_get_provisioning_uri(username, secret)
+                await _audit("login", actor=username, outcome="error",
+                             detail={"reason": "totp_setup_required"})
+                return {"ok": False, "requires_totp_setup": True, "username": username,
+                        "secret": secret, "uri": uri, "qr_code": _totp_qr(uri)}
+            if not auth_manager.totp_confirm_enable(username, body.totp_code):
+                await _audit("login", actor=username, outcome="error",
+                             detail={"reason": "invalid_totp_setup"})
+                raise HTTPException(401, "That code didn't match. Enter the six digits "
+                                         "your authenticator shows now.")
+            backup_codes = list(auth_manager.users.get(username, {}).get("totp_backup_codes", []))
+            await _audit("totp_enable", actor=username, detail={"via": "required_at_sign_in"})
         # All checks passed — create session (password already verified above)
         token = await asyncio.to_thread(auth_manager.create_session_trusted, username)
         if not token:
@@ -681,6 +721,8 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         await _audit("login", actor=username,
                      detail={"remember": bool(body.remember),
                              "totp": auth_manager.totp_enabled(username)})
+        if backup_codes:
+            return {"ok": True, "username": username, "backup_codes": backup_codes}
         return {"ok": True, "username": username}
 
     @router.post("/logout")
@@ -698,6 +740,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         token = request.cookies.get(SESSION_COOKIE)
         result = auth_manager.status(token)
         result["signup_enabled"] = auth_manager.signup_enabled
+        result["require_2fa"] = auth_manager.require_2fa
         # Include the caller's effective privileges so the frontend can
         # hide / dim UI controls the user isn't allowed to use. Admins get
         # ADMIN_PRIVILEGES (everything on), regular users get their stored
@@ -842,13 +885,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         if not secret:
             raise HTTPException(500, "Failed to generate secret")
         uri = auth_manager.totp_get_provisioning_uri(user, secret)
-        # Generate QR code as base64 PNG
-        import qrcode, io, base64
-        qr = qrcode.make(uri, box_size=6, border=2)
-        buf = io.BytesIO()
-        qr.save(buf, format="PNG")
-        qr_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        return {"secret": secret, "uri": uri, "qr_code": f"data:image/png;base64,{qr_b64}"}
+        return {"secret": secret, "uri": uri, "qr_code": _totp_qr(uri)}
 
     class TotpVerifyRequest(BaseModel):
         code: str
@@ -873,6 +910,10 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         user = _get_current_user(request)
         if not user:
             raise HTTPException(401, "Not authenticated")
+        if auth_manager.require_2fa:
+            raise HTTPException(409, "Your admin requires two-factor sign-in, so it "
+                                     "can't be turned off. An admin can reset it if "
+                                     "you've lost your authenticator.")
         if not auth_manager.totp_disable(user, body.password):
             raise HTTPException(400, "Invalid password")
         return {"ok": True}
@@ -1402,6 +1443,38 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                              "retired": [r.get("retired") for r in report.values()],
                              "finished": all(r.get("ok") for r in report.values())})
         return report
+
+    @router.get("/require-2fa")
+    async def get_require_2fa(request: Request):
+        """`B2455`. Whether a second factor is required, and who has none yet.
+        Admin only."""
+        require_admin(request)
+        missing = sorted(n for n, rec in auth_manager.users.items() if not rec.get("totp_enabled"))
+        return {"enabled": auth_manager.require_2fa, "without_2fa": missing}
+
+    @router.put("/require-2fa")
+    async def set_require_2fa(body: RequireTwoFactorRequest, request: Request):
+        """`B2455`. Require a second factor for everyone, or stop requiring it.
+        Admin only, a person, password asked again. Turning it on needs the
+        admin's own second factor first, and ends the sessions of everyone
+        without one, who set theirs up at their next sign-in."""
+        require_admin(request)
+        actor = get_current_user(request)
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("change whether two-factor is required"))
+        if not await asyncio.to_thread(auth_manager.verify_password, actor, body.password or ""):
+            await _audit("require_2fa", actor=actor, outcome="error", detail={"reason": "bad_password"})
+            raise HTTPException(403, "That password isn't right")
+        if body.enabled and not auth_manager.totp_enabled(actor):
+            raise HTTPException(409, "Set up two-factor on your own account first, under "
+                                     "Settings > Account, so turning this on can't lock you out.")
+        ended = 0
+        auth_manager.require_2fa = body.enabled
+        if body.enabled:
+            ended = await asyncio.to_thread(auth_manager.revoke_sessions_without_2fa)
+        await _audit("require_2fa", actor=actor,
+                     detail={"enabled": body.enabled, "sessions_ended": ended})
+        return {"ok": True, "enabled": auth_manager.require_2fa, "sessions_ended": ended}
 
     @router.post("/sessions/revoke-all")
     async def sign_everyone_out(request: Request):
