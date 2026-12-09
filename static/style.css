@@ -17867,7 +17867,6 @@ mark.doc-find-mark.current {
   font: inherit;
   font-size: 13px;
 }
-.md-comment-input:focus-visible { outline: 2px solid var(--accent-primary, var(--red, #4a9eff)); outline-offset: 1px; }
 .md-comment-save {
   align-self: flex-end;
   padding: 4px 12px;
@@ -17881,7 +17880,6 @@ mark.doc-find-mark.current {
   box-shadow: var(--shadow-ink-1);
 }
 .md-comment-save:disabled { cursor: progress; }
-.md-comment-save:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .md-comments-hint, .md-comments-empty {
   padding: 8px 6px;
   font-size: 12px;
@@ -17909,11 +17907,6 @@ mark.doc-find-mark.current {
   overflow-wrap: anywhere;
 }
 .md-comment.is-detached .md-comment-go { color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); text-decoration: line-through; }
-.md-comment-go:focus-visible, .md-comment-act:focus-visible, .md-comments-toggle:focus-visible {
-  outline: 2px solid var(--accent-primary, var(--red, #4a9eff));
-  outline-offset: 1px;
-  border-radius: 3px;
-}
 .md-comment-body {
   margin: 3px 0 4px;
   font-size: 13px;
