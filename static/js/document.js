@@ -11,6 +11,7 @@ import uiModule from './ui.js';
 import sessionModule from './sessions.js';
 import emojiPicker from './emojiPicker.js';
 import markdownModule from './markdown.js';
+import mdRibbon from './mdRibbon.js';   // `B2481`: the writing ribbon
 import codeRunnerModule from './codeRunner.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
@@ -2397,6 +2398,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       mdToolbar.classList.toggle('md-preview-active', lang === 'markdown' && !!_mdActive);
       mdToolbar.classList.toggle('md-write-active', lang === 'markdown' && !_mdActive);
     }
+    _syncMdRibbon(lang === 'markdown' && !_mdActive && !isForm);   // `B2481`
     if (_mdPreview) _mdPreview.classList.toggle('md-preview-active', lang === 'markdown' && !!_mdActive);
     if (mdToolbar && mdToolbar._syncOverflow) requestAnimationFrame(mdToolbar._syncOverflow);
 
@@ -5321,17 +5323,19 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
           <button id="doc-email-ai-reply-btn" class="doc-action-icon-btn md-toolbar-email-only" type="button" title="Draft a reply with AI (fast + optional context)" style="display:none;align-items:center;gap:4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="color:var(--accent, var(--red));flex-shrink:0;position:relative;top:-1px;"><path d="M12 0L14.59 8.41L23 12L14.59 15.59L12 24L9.41 15.59L1 12L9.41 8.41Z"/></svg><span style="font-size:11px;">Reply</span></button>
           <button id="doc-fontsize-btn" class="doc-action-icon-btn" title="Font size" style="position:relative;width:28px;height:26px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.7;"><path d="M4 7V4h16v3"/><path d="M12 4v16"/><path d="M8 20h8"/></svg><span class="doc-fontsize-levels"><i data-sz="s">S</i><i data-sz="m">M</i><i data-sz="l">L</i></span></button>
           <button id="doc-diff-toggle-btn" class="doc-action-icon-btn" title="Compare changes" style="opacity:0.7;display:none;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 12H2l5-5 5 5H9"/><path d="M19 12h3l-5 5-5-5h3"/></svg></button>
-          <span class="md-toolbar-sep md-toolbar-edit-only"></span>
-          <button type="button" class="md-toolbar-edit-only" data-md="bold" title="Bold (Ctrl+B)"><b>B</b></button>
-          <button type="button" class="md-toolbar-edit-only" data-md="italic" title="Italic (Ctrl+I)"><i>I</i></button>
-          <button type="button" class="md-toolbar-edit-only" data-md="strike" title="Strikethrough"><s>S</s></button>
-          <span class="md-toolbar-sep md-toolbar-edit-only"></span>
-          <button type="button" class="md-dd-toggle md-toolbar-edit-only" data-dd="heading" title="Heading"><b>H</b>${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
-          <button type="button" class="md-dd-toggle md-toolbar-edit-only" data-dd="list" title="List"><span style="font-variant-numeric:tabular-nums;">1.</span>${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
-          <span class="md-toolbar-sep md-toolbar-edit-only"></span>
-          <button type="button" class="md-toolbar-edit-only" data-md="link" title="Link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
-          <button type="button" id="md-toolbar-attach-btn" class="md-toolbar-attach-btn md-toolbar-edit-only" title="Insert image"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 17.93 8.8l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
-          <button type="button" class="md-dd-toggle md-toolbar-email-hide md-toolbar-edit-only" data-dd="code" title="Code">\`${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
+          <!-- \`B2481\`: on a written document the ribbon below carries these, so
+               the ones marked md-ribbon-moves step aside while it shows. -->
+          <span class="md-toolbar-sep md-toolbar-edit-only md-ribbon-moves"></span>
+          <button type="button" class="md-toolbar-edit-only md-ribbon-moves" data-md="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+          <button type="button" class="md-toolbar-edit-only md-ribbon-moves" data-md="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+          <button type="button" class="md-toolbar-edit-only md-ribbon-moves" data-md="strike" title="Strikethrough"><s>S</s></button>
+          <span class="md-toolbar-sep md-toolbar-edit-only md-ribbon-moves"></span>
+          <button type="button" class="md-dd-toggle md-toolbar-edit-only md-ribbon-moves" data-dd="heading" title="Heading"><b>H</b>${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
+          <button type="button" class="md-dd-toggle md-toolbar-edit-only md-ribbon-moves" data-dd="list" title="List"><span style="font-variant-numeric:tabular-nums;">1.</span>${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
+          <span class="md-toolbar-sep md-toolbar-edit-only md-ribbon-moves"></span>
+          <button type="button" class="md-toolbar-edit-only md-ribbon-moves" data-md="link" title="Link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
+          <button type="button" id="md-toolbar-attach-btn" class="md-toolbar-attach-btn md-toolbar-edit-only md-ribbon-moves" title="Insert image"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 17.93 8.8l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+          <button type="button" class="md-dd-toggle md-toolbar-email-hide md-toolbar-edit-only md-ribbon-moves" data-dd="code" title="Code">\`${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
           <span class="md-toolbar-sep md-toolbar-edit-only"></span>
           <span id="md-toolbar-emoji-slot" class="md-toolbar-edit-only"></span>
           <span class="md-toolbar-sep md-toolbar-pdf-only" style="display:none"></span>
@@ -5350,6 +5354,12 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         </div>
         <button type="button" class="md-scroll-arrow md-scroll-left" id="md-scroll-left" title="Scroll left" style="display:none">${chevronIcon({ direction: 'left', size: 16 })}</button>
         <button type="button" class="md-scroll-arrow md-scroll-right" id="md-scroll-right" title="Scroll right" style="display:none">${chevronIcon({ direction: 'right', size: 16 })}</button>
+      </div>
+      <!-- \`B2481\`: the writing ribbon, shown on a markdown document while it
+           is being written (Visual or Source). Built from mdRibbon.js. -->
+      <div class="doc-md-ribbon" id="doc-md-ribbon" role="toolbar" aria-label="Writing tools" style="display:none">
+        <div class="md-ribbon-groups">${mdRibbon.ribbonHtml(chevronIcon({ size: 8, strokeWidth: 3.5 }))}</div>
+        <span class="md-ribbon-count" id="doc-md-ribbon-count"></span>
       </div>
       <div id="doc-find-bar" class="doc-find-bar" style="display:none">
         <input id="doc-find-input" class="doc-find-input" type="text" placeholder="Find..." />
@@ -6244,6 +6254,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
     // Markdown formatting toolbar
     initMdToolbar();
+    initMdRibbon();   // `B2481`
 
     // Wire highlighting sync
     const ta = document.getElementById('doc-editor-textarea');
@@ -6690,6 +6701,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const before = val.substring(0, start);
     const after = val.substring(end);
 
+    // `B2481`: the ribbon's own actions, each one plain-text edit.
+    const ribbonEdit = _ribbonEdit(action, val, start, end, sel);
+    if (ribbonEdit !== undefined) {
+      if (ribbonEdit) _applyTextEdit(ta, ribbonEdit);
+      return;
+    }
+
     // Inline wrap toggles: bold, italic, strike, code
     const wrapMarks = { bold: '**', italic: '*', strike: '~~', code: '`' };
     if (wrapMarks[action]) {
@@ -6939,6 +6957,173 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     }
   }
 
+
+  // ── `B2481`: the writing ribbon ──
+
+  /**
+   * The edit a ribbon action makes, worked out by `mdRibbon.js` from the text
+   * and the selection. `undefined` means the action is not the ribbon's;
+   * `null` means there is nothing to change.
+   */
+  function _ribbonEdit(action, val, start, end, sel) {
+    if (action.startsWith('style:')) return mdRibbon.setBlockStyle(val, start, end, action.slice(6));
+    if (action.startsWith('table:')) {
+      const m = /^table:(\d+)x(\d+)$/.exec(action);
+      return m ? mdRibbon.insertTable(val, end, Number(m[1]), Number(m[2])) : null;
+    }
+    switch (action) {
+      case 'indent': return mdRibbon.shiftIndent(val, start, end, 1);
+      case 'outdent': return mdRibbon.shiftIndent(val, start, end, -1);
+      case 'clear': {
+        if (!sel) return null;
+        const insert = mdRibbon.clearInline(sel);
+        return insert === sel ? null : { from: start, to: end, insert, selFrom: start, selTo: start + insert.length };
+      }
+      case 'math': {
+        // A selected formula goes inside the new block, in place of itself.
+        const ed = mdRibbon.insertMath(val.slice(0, start) + val.slice(end), start, sel);
+        return { ...ed, to: end };
+      }
+      case 'diagram': return mdRibbon.insertDiagram(val, end);
+      case 'footnote': return mdRibbon.insertFootnote(val, end);
+      default: return undefined;
+    }
+  }
+
+  /** Apply a ribbon edit through the toolbar's one undoable path. */
+  function _applyTextEdit(ta, ed) {
+    _replaceRange(ta, ed.from, ed.to, ed.insert);
+    ta.selectionStart = ed.selFrom;
+    ta.selectionEnd = ed.selTo;
+    _syncRibbonState();
+  }
+
+  function _ribbonShown() {
+    const r = document.getElementById('doc-md-ribbon');
+    return !!(r && r.style.display !== 'none');
+  }
+
+  /** The paragraph kind at the cursor, as the Style menu names it. */
+  function _ribbonBlockKind() {
+    const ta = document.getElementById('doc-editor-textarea');
+    return ta ? mdRibbon.blockStyleAt(ta.value, ta.selectionStart) : 'p';
+  }
+
+  /** Show the ribbon on a markdown document being written, and hide it otherwise. */
+  function _syncMdRibbon(on) {
+    const ribbon = document.getElementById('doc-md-ribbon');
+    const toolbar = document.getElementById('doc-md-toolbar');
+    if (!ribbon) return;
+    const was = ribbon.style.display !== 'none';
+    ribbon.style.display = on ? '' : 'none';
+    if (toolbar) toolbar.classList.toggle('has-ribbon', !!on);
+    if (on) _syncRibbonState();
+    if (was !== !!on && toolbar && toolbar._syncOverflow) requestAnimationFrame(toolbar._syncOverflow);
+  }
+
+  // Light the buttons that match the text at the cursor, name its paragraph
+  // style, and count the words: once a frame at most.
+  let _ribbonFrame = 0;
+  function _syncRibbonState() {
+    if (_ribbonFrame) return;
+    _ribbonFrame = requestAnimationFrame(() => {
+      _ribbonFrame = 0;
+      if (!_ribbonShown()) return;
+      const ribbon = document.getElementById('doc-md-ribbon');
+      const ta = document.getElementById('doc-editor-textarea');
+      if (!ribbon || !ta) return;
+      const text = ta.value;
+      const a = ta.selectionStart;
+      const b = ta.selectionEnd;
+      const kind = mdRibbon.blockStyleAt(text, a);
+      const marks = mdRibbon.inlineMarksAt(text, a);
+      const name = ribbon.querySelector('.md-ribbon-style-name');
+      if (name) name.textContent = mdRibbon.styleName(kind);
+      for (const btn of ribbon.querySelectorAll('[data-md]')) {
+        const md = btn.dataset.md;
+        const on = marks.has(md) || (md === kind && ['ul', 'ol', 'check', 'quote'].includes(md));
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+      const count = document.getElementById('doc-md-ribbon-count');
+      if (count) {
+        const all = mdRibbon.countWords(text);
+        const words = (n) => `${n.toLocaleString()} ${n === 1 ? 'word' : 'words'}`;
+        if (b > a) {
+          const part = mdRibbon.countWords(text.slice(a, b));
+          count.textContent = `${part.words.toLocaleString()} of ${words(all.words)}`;
+        } else {
+          count.textContent = all.words ? `${words(all.words)} \u00b7 ${all.minutes} min read` : '';
+        }
+        count.title = `${all.chars.toLocaleString()} characters`;
+      }
+    });
+  }
+
+  /** The Table button's size grid: hover to size it, click to insert. */
+  function _fillTablePicker(menu) {
+    const ROWS = 6;
+    const COLS = 6;
+    menu.classList.add('md-table-picker');
+    const label = document.createElement('div');
+    label.className = 'md-table-picker-label';
+    label.textContent = 'Table size';
+    const grid = document.createElement('div');
+    grid.className = 'md-table-picker-grid';
+    grid.style.gridTemplateColumns = `repeat(${COLS}, 18px)`;
+    const mark = (r, c) => {
+      for (const cell of grid.children) {
+        cell.classList.toggle('on', Number(cell.dataset.r) <= r && Number(cell.dataset.c) <= c);
+      }
+      label.textContent = r ? `${c} \u00d7 ${r} table` : 'Table size';
+    };
+    for (let r = 1; r <= ROWS; r++) {
+      for (let c = 1; c <= COLS; c++) {
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'md-table-picker-cell';
+        cell.dataset.r = String(r);
+        cell.dataset.c = String(c);
+        // Rows counted with the header, as the grid shows them.
+        cell.setAttribute('aria-label', `${c} columns by ${r} rows`);
+        cell.addEventListener('mouseenter', () => mark(r, c));
+        cell.addEventListener('focus', () => mark(r, c));
+        cell.addEventListener('mousedown', (ev) => ev.preventDefault());
+        cell.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          menu.remove();
+          applyMdFormat(`table:${Math.max(1, r - 1)}x${c}`);
+        });
+        grid.appendChild(cell);
+      }
+    }
+    grid.addEventListener('mouseleave', () => mark(0, 0));
+    menu.append(label, grid);
+  }
+
+  function initMdRibbon() {
+    const ribbon = document.getElementById('doc-md-ribbon');
+    if (!ribbon || ribbon._wired) return;
+    ribbon._wired = true;
+    // Keep the editor's focus and selection when a ribbon button is pressed.
+    ribbon.addEventListener('mousedown', (e) => {
+      if (e.target.closest('button')) e.preventDefault();
+    });
+    ribbon.addEventListener('click', (e) => {
+      const dd = e.target.closest('.md-dd-toggle');
+      if (dd) { e.preventDefault(); _showMdDropdown(dd); return; }
+      const md = e.target.closest('[data-md]');
+      if (md) { e.preventDefault(); applyMdFormat(md.dataset.md); return; }
+      const act = e.target.closest('[data-ribbon]')?.dataset.ribbon;
+      if (act === 'image') document.getElementById('md-toolbar-attach-btn')?.click();
+      else if (act === 'find') document.getElementById('doc-find-btn')?.click();
+    });
+    const ta = document.getElementById('doc-editor-textarea');
+    if (ta) {
+      for (const ev of ['input', 'keyup', 'mouseup', 'select', 'focus']) ta.addEventListener(ev, _syncRibbonState);
+    }
+  }
+
   /** Wire up the markdown formatting toolbar */
   // Grouped formatting dropdown (headings / code / lists). Menu is appended to
   // <body> so the draggable panel's transform can't clip its fixed position.
@@ -6960,6 +7145,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       heading: [['h1', 'Heading 1', 'H1'], ['h2', 'Heading 2', 'H2'], ['h3', 'Heading 3', 'H3']],
       code: [['code', 'Inline code', '`'], ['codeblock', 'Code block', '```']],
       list: [['ul', 'Bullet list', '•'], ['ol', 'Numbered list', '1.']],
+      // `B2481`: the ribbon's paragraph styles, and its table-size grid.
+      style: mdRibbon.STYLES.map(([md, label, ico]) => [md, label, ico]),
+      table: [],
     };
     const items = groups[kind];
     if (!items) return;
@@ -6975,6 +7163,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // `P3-18`: below the dock-chip floor (10030), so a long-pressed dock chip
     // covered this menu; and below a tool window raised past it.
     menu.style.zIndex = String(topPortalZ());
+    if (kind === 'table') _fillTablePicker(menu);
+    const _curStyle = kind === 'style' ? _ribbonBlockKind() : '';
     items.forEach(([md, label, ico]) => {
       const it = document.createElement('button');
       it.className = 'doc-overflow-item';
@@ -6984,6 +7174,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const lbl = document.createElement('span');
       lbl.textContent = label;
       it.append(icoSpan, lbl);
+      if (_curStyle && md === 'style:' + _curStyle) it.classList.add('is-current');
       // Don't let the menu item steal focus from the editor (preserve selection).
       it.addEventListener('mousedown', (ev) => ev.preventDefault());
       it.addEventListener('click', (ev) => { ev.stopPropagation(); menu.remove(); applyMdFormat(md); });
@@ -11282,7 +11473,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         const live = mod.createMdLiveEditor(cm, host, {
           text: ta.value,
           onChange: (text) => mirror && mirror.fromEditor(text),
-          onSelection: (anchor, head) => mirror && mirror.selectionFromEditor(anchor, head),
+          onSelection: (anchor, head) => { if (mirror) mirror.selectionFromEditor(anchor, head); _syncRibbonState(); },
           blocks: mod.liveBlocks(_drawMdBlock),
           keys: [
             { key: 'Mod-b', run: fmt('bold') },
