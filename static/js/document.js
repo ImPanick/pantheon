@@ -5359,6 +5359,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
            is being written (Visual or Source). Built from mdRibbon.js. -->
       <div class="doc-md-ribbon" id="doc-md-ribbon" role="toolbar" aria-label="Writing tools" style="display:none">
         <div class="md-ribbon-groups">${mdRibbon.ribbonHtml(chevronIcon({ size: 8, strokeWidth: 3.5 }))}</div>
+        <button type="button" class="md-ribbon-btn md-ribbon-stop" id="doc-md-ribbon-stop" data-ribbon="stop" title="Stop the assistant" style="display:none">Writing… Stop</button>
         <span class="md-ribbon-count" id="doc-md-ribbon-count"></span>
       </div>
       <div id="doc-find-bar" class="doc-find-bar" style="display:none">
@@ -6359,6 +6360,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
           if (e.key === 'b') { e.preventDefault(); applyMdFormat('bold'); }
           else if (e.key === 'i') { e.preventDefault(); applyMdFormat('italic'); }
           else if (e.key === 'k') { e.preventDefault(); applyMdFormat('link'); }
+          else if (e.key === 'j' && _openAssistMenu()) { e.preventDefault(); }   // `B2482`
         }
       });
 
@@ -7101,6 +7103,155 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     menu.append(label, grid);
   }
 
+
+  // ── `B2482`: the writing assistant ──
+
+  let _assistBusy = null;   // { controller, docId } while a request runs
+
+  /** The assistant's menu: a field for any instruction, then the usual asks. */
+  function _fillAssistMenu(menu) {
+    menu.classList.add('md-assist-menu');
+    const ta = document.getElementById('doc-editor-textarea');
+    const hasSel = !!(ta && ta.selectionEnd > ta.selectionStart);
+    const run = (action, opts = {}) => { menu.remove(); _runAssist(action, opts); };
+
+    const form = document.createElement('form');
+    form.className = 'md-assist-ask';
+    const field = document.createElement('input');
+    field.type = 'text';
+    field.className = 'md-assist-input';
+    field.placeholder = hasSel ? 'Tell the assistant what to do with the selection' : 'Tell the assistant what to write here';
+    field.setAttribute('aria-label', field.placeholder);
+    field.maxLength = 1000;
+    form.appendChild(field);
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const instruction = field.value.trim();
+      if (instruction) run('custom', { instruction });
+    });
+    menu.appendChild(form);
+    setTimeout(() => field.focus({ preventScroll: true }), 0);
+
+    const item = (label, onPick, disabled = false) => {
+      const it = document.createElement('button');
+      it.type = 'button';
+      it.className = 'doc-overflow-item';
+      it.textContent = label;
+      it.disabled = disabled;
+      it.addEventListener('mousedown', (ev) => ev.preventDefault());
+      it.addEventListener('click', (ev) => { ev.stopPropagation(); if (!it.disabled) onPick(); });
+      return it;
+    };
+    if (!hasSel) {
+      const hint = document.createElement('div');
+      hint.className = 'md-assist-hint';
+      hint.textContent = 'Select text to rewrite it, or continue from the cursor.';
+      menu.appendChild(hint);
+    }
+    for (const a of mdRibbon.ASSIST_ACTIONS) {
+      menu.appendChild(item(a.label, () => run(a.action), a.needs && !hasSel));
+    }
+    const label = (t) => { const d = document.createElement('div'); d.className = 'md-assist-label'; d.textContent = t; return d; };
+    menu.appendChild(label('Change tone'));
+    const tones = document.createElement('div');
+    tones.className = 'md-assist-chips';
+    for (const tone of mdRibbon.ASSIST_TONES) {
+      const chip = item(tone[0].toUpperCase() + tone.slice(1), () => run('tone', { tone }), !hasSel);
+      chip.className = 'md-assist-chip';
+      tones.appendChild(chip);
+    }
+    menu.appendChild(tones);
+    menu.appendChild(label('Translate to'));
+    const tr = document.createElement('select');
+    tr.className = 'md-assist-select';
+    tr.disabled = !hasSel;
+    tr.setAttribute('aria-label', 'Translate the selection to');
+    tr.innerHTML = '<option value="">Choose a language</option>';
+    for (const lang of mdRibbon.ASSIST_LANGUAGES) {
+      const o = document.createElement('option');
+      o.value = lang;
+      o.textContent = lang;
+      tr.appendChild(o);
+    }
+    tr.addEventListener('change', () => { if (tr.value) run('translate', { language: tr.value }); });
+    menu.appendChild(tr);
+  }
+
+  /** Show the assistant's state on the ribbon: busy, with a way to stop. */
+  function _setAssistBusy(busy) {
+    const btn = document.querySelector('#doc-md-ribbon [data-dd="assist"]');
+    if (btn) {
+      btn.classList.toggle('is-busy', !!busy);
+      btn.setAttribute('aria-busy', busy ? 'true' : 'false');
+    }
+    const stop = document.getElementById('doc-md-ribbon-stop');
+    if (stop) stop.style.display = busy ? '' : 'none';
+  }
+
+  /**
+   * Ask the assistant, then show its answer in the diff review: nothing in
+   * the document changes until the writer accepts it there.
+   */
+  async function _runAssist(action, opts = {}) {
+    const ta = document.getElementById('doc-editor-textarea');
+    const docId = activeDocId;
+    if (!ta || !docId || _assistBusy) return;
+    if (_diffModeActive) {
+      uiModule?.showToast?.('Finish reviewing the changes on screen first.');
+      return;
+    }
+    const text = ta.value;
+    const start = ta.selectionStart;
+    const end = action === 'continue' && ta.selectionEnd === ta.selectionStart ? start : ta.selectionEnd;
+    const controller = new AbortController();
+    _assistBusy = { controller, docId };
+    _setAssistBusy(true);
+    try {
+      const r = await fetch(`${API_BASE}/api/document/${encodeURIComponent(docId)}/assist`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, text, start, end, ...opts }),
+        signal: controller.signal,
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        uiModule?.showToast?.(j.detail || `The assistant could not do that (${r.status}).`);
+        return;
+      }
+      // The writer may have moved on while the model wrote: the answer is
+      // for the text that was sent, and only that text.
+      if (activeDocId !== docId || ta.value !== text) {
+        uiModule?.showToast?.('The document changed while the assistant was writing, so nothing was changed. Try again.');
+        return;
+      }
+      if (typeof j.proposed !== 'string' || j.proposed === text) {
+        uiModule?.showToast?.('The assistant suggested no change.');
+        return;
+      }
+      enterDiffMode(text, j.proposed);
+    } catch (e) {
+      if (e && e.name === 'AbortError') uiModule?.showToast?.('Stopped.');
+      else uiModule?.showToast?.('The assistant could not be reached. Check your connection and try again.');
+    } finally {
+      _assistBusy = null;
+      _setAssistBusy(false);
+    }
+  }
+
+  function _stopAssist() {
+    if (_assistBusy) _assistBusy.controller.abort();
+  }
+
+  /** Open the assistant's menu from the keyboard (Ctrl+J). */
+  function _openAssistMenu() {
+    if (!_ribbonShown()) return false;
+    const btn = document.querySelector('#doc-md-ribbon [data-dd="assist"]');
+    if (!btn) return false;
+    _showMdDropdown(btn);
+    return true;
+  }
+
   function initMdRibbon() {
     const ribbon = document.getElementById('doc-md-ribbon');
     if (!ribbon || ribbon._wired) return;
@@ -7117,6 +7268,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const act = e.target.closest('[data-ribbon]')?.dataset.ribbon;
       if (act === 'image') document.getElementById('md-toolbar-attach-btn')?.click();
       else if (act === 'find') document.getElementById('doc-find-btn')?.click();
+      else if (act === 'stop') _stopAssist();
     });
     const ta = document.getElementById('doc-editor-textarea');
     if (ta) {
@@ -7148,6 +7300,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       // `B2481`: the ribbon's paragraph styles, and its table-size grid.
       style: mdRibbon.STYLES.map(([md, label, ico]) => [md, label, ico]),
       table: [],
+      assist: [],   // `B2482`: filled by _fillAssistMenu
     };
     const items = groups[kind];
     if (!items) return;
@@ -7164,6 +7317,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // covered this menu; and below a tool window raised past it.
     menu.style.zIndex = String(topPortalZ());
     if (kind === 'table') _fillTablePicker(menu);
+    if (kind === 'assist') _fillAssistMenu(menu);
     const _curStyle = kind === 'style' ? _ribbonBlockKind() : '';
     items.forEach(([md, label, ico]) => {
       const it = document.createElement('button');
@@ -7194,6 +7348,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         if (Date.now() - _mdDdOpenedAt < 400) return;
         if (menu.contains(ev.target) || toggleBtn.contains(ev.target)) return;
       }
+      // `B2482`: typing in the assistant's field raises a phone's keyboard,
+      // which resizes the page; that is not a reason to close the menu.
+      if (ev && (ev.type === 'resize' || ev.type === 'scroll') && menu.contains(document.activeElement)) return;
       menu.remove();
       document.removeEventListener('click', close, true);
       document.removeEventListener('keydown', close, true);
@@ -11479,6 +11636,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
             { key: 'Mod-b', run: fmt('bold') },
             { key: 'Mod-i', run: fmt('italic') },
             { key: 'Mod-k', run: fmt('link') },
+            { key: 'Mod-j', run: () => _openAssistMenu() },   // `B2482`
           ],
         });
         mirror = mod.mirrorTextarea(ta, live, { isOn: _mdLiveIsOn });
