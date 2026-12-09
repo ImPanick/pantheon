@@ -825,19 +825,20 @@ function initRequire2fa() {
   });
 }
 
-// `B2456`: single sign-on. The form mirrors `src/sso.py` DEFAULTS; the client
-// secret is never sent back, only whether one is stored.
+// `B2456`: single sign-on. The form mirrors `src/sso.py` DEFAULTS, keyed by
+// each field's whole id; the client secret is never sent back, only whether
+// one is stored.
 const SSO_TEXT = {
-  publicUrl: ['public_url'],
-  oidcName: ['oidc', 'name'], oidcIssuer: ['oidc', 'issuer'], oidcClientId: ['oidc', 'client_id'],
-  oidcScopes: ['oidc', 'scopes'], oidcUsernameClaim: ['oidc', 'username_claim'],
-  samlName: ['saml', 'name'], samlIdpEntityId: ['saml', 'idp_entity_id'], samlIdpSsoUrl: ['saml', 'idp_sso_url'],
-  samlIdpCert: ['saml', 'idp_cert'], samlSpEntityId: ['saml', 'sp_entity_id'],
-  samlUsernameAttribute: ['saml', 'username_attribute'],
+  'adm-sso-publicUrl': ['public_url'],
+  'adm-sso-oidcName': ['oidc', 'name'], 'adm-sso-oidcIssuer': ['oidc', 'issuer'], 'adm-sso-oidcClientId': ['oidc', 'client_id'],
+  'adm-sso-oidcScopes': ['oidc', 'scopes'], 'adm-sso-oidcUsernameClaim': ['oidc', 'username_claim'],
+  'adm-sso-samlName': ['saml', 'name'], 'adm-sso-samlIdpEntityId': ['saml', 'idp_entity_id'], 'adm-sso-samlIdpSsoUrl': ['saml', 'idp_sso_url'],
+  'adm-sso-samlIdpCert': ['saml', 'idp_cert'], 'adm-sso-samlSpEntityId': ['saml', 'sp_entity_id'],
+  'adm-sso-samlUsernameAttribute': ['saml', 'username_attribute'],
 };
 const SSO_SWITCH = {
-  enabled: ['enabled'], autoCreate: ['auto_create'], trustIdpMfa: ['trust_idp_mfa'],
-  oidcEnabled: ['oidc', 'enabled'], samlEnabled: ['saml', 'enabled'],
+  'adm-sso-enabled': ['enabled'], 'adm-sso-autoCreate': ['auto_create'], 'adm-sso-trustIdpMfa': ['trust_idp_mfa'],
+  'adm-sso-oidcEnabled': ['oidc', 'enabled'], 'adm-sso-samlEnabled': ['saml', 'enabled'],
 };
 
 function _ssoGet(obj, path) { return path.reduce((o, k) => (o || {})[k], obj); }
@@ -867,11 +868,11 @@ async function loadSso() {
     if (!res.ok) return;
     const cfg = await res.json();
     for (const [id, path] of Object.entries(SSO_TEXT)) {
-      const input = el(`adm-sso-${id}`);
+      const input = el(id);
       if (input) input.value = _ssoGet(cfg, path) || '';
     }
     for (const [id, path] of Object.entries(SSO_SWITCH)) {
-      const input = el(`adm-sso-${id}`);
+      const input = el(id);
       if (input) input.checked = !!_ssoGet(cfg, path);
     }
     const secret = el('adm-sso-oidcClientSecret');
@@ -892,8 +893,8 @@ function initSso() {
     const put = (path, value) => {
       if (path.length === 1) config[path[0]] = value; else config[path[0]][path[1]] = value;
     };
-    for (const [id, path] of Object.entries(SSO_TEXT)) put(path, el(`adm-sso-${id}`).value);
-    for (const [id, path] of Object.entries(SSO_SWITCH)) put(path, el(`adm-sso-${id}`).checked);
+    for (const [id, path] of Object.entries(SSO_TEXT)) put(path, el(id).value);
+    for (const [id, path] of Object.entries(SSO_SWITCH)) put(path, el(id).checked);
     config.oidc.client_secret = el('adm-sso-oidcClientSecret').value;
     save.disabled = true;
     try {
