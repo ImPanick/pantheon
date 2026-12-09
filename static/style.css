@@ -17589,7 +17589,8 @@ mark.doc-find-mark.current {
   --doc-font-size: 14px;
 }
 .doc-md-live .cm-editor { height: 100%; }
-.doc-md-live .cm-editor.cm-focused { outline: none; }
+/* The app's ring paints on .cm-content, the focused element; this hides only CodeMirror's own dotted box around the wrapper. */
+.doc-md-live .cm-editor.cm-focused { outline-color: transparent; }
 .doc-editor-wrap.doc-font-m .doc-md-live { --doc-font-size: 15px; }
 .doc-editor-wrap.doc-font-l .doc-md-live { --doc-font-size: 17px; }
 .doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-md-live { display: block; }
