@@ -15,6 +15,7 @@ import mdRibbon from './mdRibbon.js';
 import mdSlash from './mdSlash.js';   // `B2481`: the writing ribbon
 import docTemplates from './docTemplates.js';   // `B2485`: templates to reuse
 import mdDocx from './mdDocx.js';   // `B2486`: Word export that keeps the formatting
+import mdOutline from './mdOutline.js';   // `B2487`: the outline menu
 import codeRunnerModule from './codeRunner.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
@@ -6120,6 +6121,12 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (!wantPreview && _mdVisualWanted('markdown')) _mdLive?.focus();
     });
     document.getElementById('doc-md-preview')?.addEventListener('click', _handleMarkdownPreviewClickHint);
+    // `B2487`: a footnote number in the Preview goes to its note, and the
+    // note's number comes back; Enter does the same from the keyboard.
+    document.getElementById('doc-md-preview')?.addEventListener('click', _followFootnote, true);
+    document.getElementById('doc-md-preview')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') _followFootnote(e);
+    });
 
     // Unified Code / Run-or-View two-icon switch — language-aware: CSV flips
     // between code and the table view, Python/JS/etc. between code and run
@@ -7113,6 +7120,80 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   let _assistBusy = null;   // { controller, docId } while a request runs
 
   /** The assistant's menu: a field for any instruction, then the usual asks. */
+  /**
+   * `B2487`. The outline: every heading, indented by level, the one the caret
+   * is in marked. A row jumps there; its arrows move the whole section (its
+   * subsections with it) past the neighbour at the same level, as one undoable
+   * edit, and the menu stays open so a section can be moved more than once.
+   */
+  function _fillOutlineMenu(menu) {
+    menu.classList.add('md-outline-menu');
+    const ta = document.getElementById('doc-editor-textarea');
+    const draw = () => {
+      menu.replaceChildren();
+      const text = ta ? ta.value : '';
+      const outline = mdOutline.outlineOf(text);
+      if (!outline.length) {
+        const hint = document.createElement('div');
+        hint.className = 'md-outline-empty';
+        hint.textContent = 'No headings yet. Choose a heading from the Paragraph style menu and it will show here.';
+        menu.appendChild(hint);
+        return;
+      }
+      const cur = mdOutline.currentHeading(outline, ta.selectionStart);
+      const top = Math.min(...outline.map((h) => h.level));
+      outline.forEach((h, i) => {
+        const row = document.createElement('div');
+        row.className = 'md-outline-row';
+        row.style.setProperty('--md-outline-depth', String(h.level - top));
+        if (i === cur) row.classList.add('is-current');
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'doc-overflow-item md-outline-go';
+        go.textContent = h.text;
+        go.title = 'Go to ' + h.text;
+        go.addEventListener('mousedown', (ev) => ev.preventDefault());
+        go.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          menu.remove();
+          _outlineJump(ta, h.from);
+        });
+        row.appendChild(go);
+        [['up', -1, 'Move this section up', '\u2191'], ['down', 1, 'Move this section down', '\u2193']].forEach(([name, dir, label, face]) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'md-outline-move md-outline-' + name;
+          b.textContent = face;
+          b.title = label;
+          b.setAttribute('aria-label', label + ': ' + h.text);
+          const move = mdOutline.moveSection(text, outline, i, dir);
+          b.disabled = !move;
+          b.addEventListener('mousedown', (ev) => ev.preventDefault());
+          b.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (!move) return;
+            _replaceRange(ta, move.from, move.to, move.insert);
+            ta.setSelectionRange(move.selFrom, move.selFrom);
+            requestAnimationFrame(draw);
+          });
+          row.appendChild(b);
+        });
+        menu.appendChild(row);
+      });
+    };
+    draw();
+  }
+
+  /** Put the caret on a heading and bring it into view. */
+  function _outlineJump(ta, at) {
+    if (!ta) return;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(at, at);
+    const linesBefore = ta.value.slice(0, at).split('\n').length;
+    const lineH = parseFloat(getComputedStyle(ta).lineHeight) || 18;
+    ta.scrollTop = Math.max(0, (linesBefore - 3) * lineH);
+  }
+
   function _fillAssistMenu(menu) {
     menu.classList.add('md-assist-menu');
     const ta = document.getElementById('doc-editor-textarea');
@@ -7602,6 +7683,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       style: mdRibbon.STYLES.map(([md, label, ico]) => [md, label, ico]),
       table: [],
       assist: [],   // `B2482`: filled by _fillAssistMenu
+      outline: [],  // `B2487`: filled by _fillOutlineMenu
     };
     const items = groups[kind];
     if (!items) return;
@@ -7619,6 +7701,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     menu.style.zIndex = String(topPortalZ());
     if (kind === 'table') _fillTablePicker(menu);
     if (kind === 'assist') _fillAssistMenu(menu);
+    if (kind === 'outline') _fillOutlineMenu(menu);
     const _curStyle = kind === 'style' ? _ribbonBlockKind() : '';
     items.forEach(([md, label, ico]) => {
       const it = document.createElement('button');
@@ -10705,7 +10788,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const lang = document.getElementById('doc-language-select')?.value || '';
     const text = (textarea && textarea.value) || '';
     if (lang === 'markdown' && markdownModule?.mdToHtml) {
-      return markdownModule.mdToHtml(text, { shortcodes: false }); // export: keep :shortcodes: literal
+      return markdownModule.mdToHtml(text, { shortcodes: false, footnotes: true }); // export: keep :shortcodes: literal
     }
     return '<pre style="white-space:pre-wrap;font-size:12px;font-family:monospace;">' +
       text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + '</pre>';
@@ -10795,7 +10878,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // Render content as HTML for PDF
     let html;
     if (lang === 'markdown' && markdownModule?.mdToHtml) {
-      html = markdownModule.mdToHtml(text, { shortcodes: false }); // export: keep :shortcodes: literal
+      html = markdownModule.mdToHtml(text, { shortcodes: false, footnotes: true }); // export: keep :shortcodes: literal
     } else {
       html = '<pre style="white-space:pre-wrap;font-size:11px;font-family:monospace;color:#000;background:#fff;">' +
         text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + '</pre>';
@@ -12023,7 +12106,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (active) {
       const md = textarea.value || '';
       if (markdownModule && markdownModule.mdToHtml) {
-        preview.innerHTML = markdownModule.mdToHtml(md, { shortcodes: false }); // doc preview: keep :shortcodes: literal
+        preview.innerHTML = markdownModule.mdToHtml(md, { shortcodes: false, footnotes: true }); // doc preview: keep :shortcodes: literal
       } else {
         preview.innerHTML = md.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g, '<br>');
       }
@@ -12687,6 +12770,20 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   function _isMarkdownPreviewVisible() {
     const preview = document.getElementById('doc-md-preview');
     return !!(preview && preview.style.display !== 'none');
+  }
+
+  /** `B2487`. Scroll from a footnote's number to its note in the Preview. */
+  function _followFootnote(e) {
+    const ref = e.target.closest?.('[data-footnote]');
+    if (!ref) return;
+    const preview = ref.closest('.doc-md-preview');
+    const note = preview?.querySelector('[data-footnote-note="' + ref.dataset.footnote + '"]');
+    if (!note) return;
+    e.preventDefault();
+    e.stopPropagation();
+    note.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
+    note.classList.add('is-flash');
+    setTimeout(() => note.classList.remove('is-flash'), 1200);
   }
 
   function _handleMarkdownPreviewClickHint() {

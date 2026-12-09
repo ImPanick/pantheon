@@ -900,6 +900,34 @@ export function mdToHtml(src, opts) {
     return placeholder;
   });
 
+  // `B2487`: footnotes, for a written document (`opts.footnotes`; the chat
+  // leaves them as typed). A `[^label]: note` line comes out of the text, and
+  // each `[^label]` that has one becomes a small number, counted in reading
+  // order, with the notes listed under the document. Code is already out of
+  // the way, so a `[^x]` in code stays code; a mark with no note stays as typed.
+  const footnoteRefs = [];
+  let footnoteHtml = '';
+  if (opts && opts.footnotes) {
+    const notes = new Map();
+    s = s.replace(/^ {0,3}\[\^([^\]\s]+)\]:[ \t]?(.*(?:\n(?: {2,}|\t)\S.*)*)(?:\n|$)/gm, (m, label, body) => {
+      if (!notes.has(label)) notes.set(label, body.replace(/\n(?: {2,}|\t)/g, '\n'));
+      return '';
+    });
+    const order = [];
+    s = s.replace(/\[\^([^\]\s]+)\]/g, (m, label) => {
+      if (!notes.has(label)) return m;
+      let n = order.indexOf(label) + 1;
+      if (!n) { order.push(label); n = order.length; }
+      footnoteRefs.push(`<sup class="footnote-ref"><a role="link" tabindex="0" data-footnote="${n}" aria-label="Footnote ${n}">${n}</a></sup>`);
+      return `___FOOTNOTE_REF_${footnoteRefs.length - 1}___`;
+    });
+    if (order.length) {
+      footnoteHtml = '<section class="footnotes" aria-label="Footnotes"><ol>'
+        + order.map((label, k) => `<li data-footnote-note="${k + 1}">${mdToHtml(notes.get(label), { ...opts, footnotes: false })}</li>`).join('')
+        + '</ol></section>';
+    }
+  }
+
   // Repair common ways the agent mangles the entity-anchor convention
   // (`[Name](#kind-<id>)`). Models reliably get the single-link case
   // right but slip into other formats when listing many in a table.
@@ -1135,6 +1163,11 @@ export function mdToHtml(src, opts) {
   // sequences are ordinary content in fenced code (`perl -pe 's/x/$& y/'`,
   // `echo "$$USD"`). A function replacer inserts its return value verbatim.
 
+  // `B2487`: the notes were rendered on their own, but code, links and
+  // formulas in them were set aside by this pass, so they join the text
+  // before the restores below put those back.
+  s += footnoteHtml;
+
   // CRITICAL: Restore allowed HTML blocks first
   allowedHtmlBlocks.forEach((block, index) => {
     s = s.replace(`___ALLOWED_HTML_${index}___`, () => block);
@@ -1159,6 +1192,10 @@ export function mdToHtml(src, opts) {
   // <a>/allowed-HTML blocks are resolved too.
   inlineCodeBlocks.forEach((block, index) => {
     s = s.replace(`___INLINE_CODE_${index}___`, () => block);
+  });
+
+  footnoteRefs.forEach((block, index) => {
+    s = s.replace(`___FOOTNOTE_REF_${index}___`, () => block);
   });
 
   return _useSvgEmoji() ? svgifyEmoji(s, opts) : s;
