@@ -572,6 +572,12 @@ jobs:
       - name: check-release
         run: python3 .pantheon/check-release.py
 
+      # `B2450`. The Swarm stack and the Helm chart copy what docker-compose.yml
+      # says (the app's environment, the pinned images, the pairing paths) and
+      # this holds the copies to it. Rendering them is the Deploy manifests job.
+      - name: check-deploy
+        run: python3 .pantheon/check-deploy.py
+
       # `B330`. A vendored library's version lived in CREDITS.md prose and
       # nowhere a machine looked, so the versions drifted and the only way
       # anyone learned how far was a hand research pass — which on 2026-09-16
@@ -750,3 +756,61 @@ jobs:
         if: steps.docs-check.outputs.docs_only != 'true'
       - run: python -m pytest -q
         if: steps.docs-check.outputs.docs_only != 'true'
+
+  # `B2450`. The Swarm stack and the Helm chart are deployment files nobody
+  # runs on a pull request, so this runs them as far as a runner can: the
+  # chart linted and rendered with its defaults and with everything on, then
+  # sent to a real API server in a throwaway kind cluster with
+  # `--dry-run=server` (the server validates every object and keeps none);
+  # the stack rendered by Swarm's own loader on a one-node swarm; the KVM-node
+  # overlay merged by compose. `.pantheon/check-deploy.py` (above) is what
+  # holds all three to docker-compose.yml. helm, kind and kubectl come with
+  # the runner image.
+  deploy-manifests:
+    name: Deploy manifests (Helm, kind, Swarm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: helm lint
+        run: helm lint --strict deploy/helm/pantheon
+      - name: helm template (defaults, and everything on)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/render"
+          helm template pantheon deploy/helm/pantheon > "$RUNNER_TEMP/render/defaults.yaml"
+          helm template pantheon deploy/helm/pantheon \
+            --set kvm.mode=privileged --set workstation.phone=true \
+            --set workstation.systems.debian.enabled=true \
+            --set workstation.systems.fedora.enabled=true \
+            --set workstation.systems.rocky.enabled=true \
+            --set workstation.systems.rocky.image=example.invalid/rocky:1 \
+            --set ingress.enabled=true --set app.persistLogs=true \
+            > "$RUNNER_TEMP/render/everything.yaml"
+          if helm template pantheon deploy/helm/pantheon --set app.replicas=2 >/dev/null 2>&1; then
+            echo "the chart rendered two app replicas; it must refuse" >&2
+            exit 1
+          fi
+      - name: kind cluster
+        run: kind create cluster --name deploy-check --wait 120s
+      - name: kubectl apply --dry-run=server
+        run: |
+          set -euo pipefail
+          for f in "$RUNNER_TEMP"/render/*.yaml; do
+            echo "== $f"
+            kubectl apply --dry-run=server -f "$f"
+          done
+      - name: docker stack config (Swarm's own loader)
+        run: |
+          set -euo pipefail
+          docker swarm init >/dev/null
+          pairing="$RUNNER_TEMP/pairing"
+          for d in workstation workstation-net workstation-vm android-vm \
+                   workstation-debian workstation-fedora workstation-rocky; do
+            mkdir -p "$pairing/$d"
+            echo "pws_ci" > "$pairing/$d/token"
+          done
+          PANTHEON_PAIRING_DIR="$pairing" docker stack config -c deploy/swarm/pantheon-stack.yml > /dev/null
+      - name: docker compose config (KVM-node overlay)
+        run: docker compose -f docker-compose.yml -f docker/swarm-vm-node.yml config --quiet

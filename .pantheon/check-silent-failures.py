@@ -44,7 +44,11 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / ".pantheon") not in sys.path:
     sys.path.insert(0, str(ROOT / ".pantheon"))
 from ledger.source import tracked_files  # noqa: E402  (`B571`)
-SKIP_PREFIXES = ("tests/", ".pantheon/")
+# `B2450`: the Helm chart carries a copy of `scripts/migrate_searxng_settings.py`
+# (Helm reads only files inside the chart). `check-deploy.py` holds it byte for
+# byte to the original, which is counted here, so counting the copy would count
+# the same handlers twice.
+SKIP_PREFIXES = ("tests/", ".pantheon/", "deploy/helm/pantheon/files/")
 
 # A `try` that only tears things down is *supposed* to swallow: the file is
 # already gone, the task is already finished, the connection is already closed.
