@@ -11,7 +11,8 @@ import uiModule from './ui.js';
 import sessionModule from './sessions.js';
 import emojiPicker from './emojiPicker.js';
 import markdownModule from './markdown.js';
-import mdRibbon from './mdRibbon.js';   // `B2481`: the writing ribbon
+import mdRibbon from './mdRibbon.js';
+import mdSlash from './mdSlash.js';   // `B2481`: the writing ribbon
 import codeRunnerModule from './codeRunner.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
@@ -7201,8 +7202,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       return;
     }
     const text = ta.value;
-    const start = ta.selectionStart;
-    const end = action === 'continue' && ta.selectionEnd === ta.selectionStart ? start : ta.selectionEnd;
+    // `B2483`: a section command names its own span; otherwise the selection.
+    const { span, ...ask } = opts;
+    const start = span ? span[0] : ta.selectionStart;
+    const end = span ? span[1] : ta.selectionEnd;
     const controller = new AbortController();
     _assistBusy = { controller, docId };
     _setAssistBusy(true);
@@ -7211,7 +7214,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, text, start, end, ...opts }),
+        body: JSON.stringify({ action, text, start, end, ...ask }),
         signal: controller.signal,
       });
       const j = await r.json().catch(() => ({}));
@@ -7252,6 +7255,165 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     return true;
   }
 
+
+  // ── `B2483`: the slash menu ──
+
+  let _slash = null;        // { from, to, items, index, el } while the menu shows
+  let _slashPrevLen = -1;   // the text's length at the last look, to tell typing from a paste
+  let _slashRaf = 0;
+
+  /** Where the caret at `pos` is on screen, in either editor. */
+  function _caretRect(ta, pos) {
+    if (_mdLive && _mdLiveIsOn()) {
+      const c = _mdLive.view.coordsAtPos(pos);
+      if (c) return { left: c.left, top: c.top, bottom: c.bottom };
+    }
+    // Source: measure in a copy of the textarea that wraps the same way.
+    const cs = getComputedStyle(ta);
+    const m = document.createElement('div');
+    for (const k of ['boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+      'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'fontFamily',
+      'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'tabSize', 'textIndent',
+      'wordSpacing', 'textTransform']) m.style[k] = cs[k];
+    Object.assign(m.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre-wrap',
+      overflowWrap: 'break-word', top: '0', left: '-9999px' });
+    m.textContent = ta.value.slice(0, pos);
+    const mark = document.createElement('span');
+    mark.textContent = '​';
+    m.appendChild(mark);
+    document.body.appendChild(m);
+    const r = ta.getBoundingClientRect();
+    const top = r.top + mark.offsetTop - ta.scrollTop;
+    const left = r.left + mark.offsetLeft - ta.scrollLeft;
+    const h = mark.offsetHeight || parseFloat(cs.lineHeight) || 18;
+    m.remove();
+    return { left, top, bottom: top + h };
+  }
+
+  function _closeSlash() {
+    if (!_slash) return;
+    _slash.el.remove();
+    _slash = null;
+    document.removeEventListener('keydown', _slashKeys, true);
+    document.removeEventListener('mousedown', _slashOutside, true);
+  }
+
+  function _slashOutside(e) {
+    if (_slash && !_slash.el.contains(e.target)) _closeSlash();
+  }
+
+  /** Look at the text before the cursor: open, narrow or close the menu. */
+  function _slashCheck() {
+    cancelAnimationFrame(_slashRaf);
+    _slashRaf = requestAnimationFrame(() => {
+      const ta = document.getElementById('doc-editor-textarea');
+      if (!ta) return _closeSlash();
+      const len = ta.value.length;
+      const grewByOne = len === _slashPrevLen + 1;
+      _slashPrevLen = len;
+      if (!_ribbonShown() || _diffModeActive || ta.selectionStart !== ta.selectionEnd) return _closeSlash();
+      const q = mdSlash.slashQuery(ta.value, ta.selectionStart);
+      // The menu opens on a slash just typed, never on one pasted in or
+      // reached with the arrow keys; once open, it follows the typing.
+      if (!q || (!_slash && (q.query !== '' || !grewByOne))) return _closeSlash();
+      const items = mdSlash.filterSlash(q.query);
+      if (!items.length) return _closeSlash();
+      _showSlash(ta, q, items);
+    });
+  }
+
+  function _showSlash(ta, q, items) {
+    let el = _slash?.el;
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'doc-slash-menu';
+      el.className = 'doc-overflow-menu open md-slash-menu';
+      el.setAttribute('role', 'listbox');
+      el.setAttribute('aria-label', 'Insert');
+      el.style.position = 'fixed';
+      el.style.zIndex = String(topPortalZ());
+      el.addEventListener('mousedown', (ev) => ev.preventDefault());
+      document.body.appendChild(el);
+      document.addEventListener('keydown', _slashKeys, true);
+      document.addEventListener('mousedown', _slashOutside, true);
+    }
+    const prevId = _slash?.items[_slash.index]?.id;
+    let index = Math.max(0, items.findIndex((c) => c.id === prevId));
+    _slash = { from: q.from, to: q.to, items, index, el };
+    el.textContent = '';
+    items.forEach((c, i) => {
+      const it = document.createElement('button');
+      it.type = 'button';
+      it.className = 'doc-overflow-item md-slash-item' + (i === index ? ' is-current' : '');
+      it.setAttribute('role', 'option');
+      it.setAttribute('aria-selected', i === index ? 'true' : 'false');
+      const name = document.createElement('span');
+      name.className = 'md-slash-name';
+      name.textContent = c.label;
+      const hint = document.createElement('span');
+      hint.className = 'md-slash-hint';
+      hint.textContent = c.hint;
+      it.append(name, hint);
+      it.addEventListener('click', (ev) => { ev.stopPropagation(); _slashPick(c); });
+      el.appendChild(it);
+    });
+    const at = _caretRect(ta, q.from);
+    const h = el.offsetHeight;
+    const below = at.bottom + 4 + h <= window.innerHeight;
+    el.style.top = Math.max(4, below ? at.bottom + 4 : at.top - 4 - h) + 'px';
+    el.style.left = Math.max(4, Math.min(at.left, window.innerWidth - el.offsetWidth - 4)) + 'px';
+    el.children[index]?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function _slashKeys(e) {
+    if (!_slash) return;
+    const n = _slash.items.length;
+    let move = 0;
+    if (e.key === 'ArrowDown') move = 1;
+    else if (e.key === 'ArrowUp') move = -1;
+    else if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      _slashPick(_slash.items[_slash.index]);
+      return;
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      _closeSlash();
+      return;
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+    _slash.index = (_slash.index + move + n) % n;
+    _slash.el.querySelectorAll('.md-slash-item').forEach((it, i) => {
+      it.classList.toggle('is-current', i === _slash.index);
+      it.setAttribute('aria-selected', i === _slash.index ? 'true' : 'false');
+    });
+    _slash.el.children[_slash.index]?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Take the typed `/word` out, then do what was picked, where it was typed. */
+  function _slashPick(cmd) {
+    const ta = document.getElementById('doc-editor-textarea');
+    if (!_slash || !ta || !cmd) return _closeSlash();
+    const { from, to } = _slash;
+    _closeSlash();
+    _replaceRange(ta, from, to, '');
+    ta.selectionStart = ta.selectionEnd = from;
+    _slashPrevLen = ta.value.length;
+    if (cmd.md) {
+      applyMdFormat(cmd.md);
+    } else if (cmd.open === 'assist') {
+      _openAssistMenu();
+    } else if (cmd.assist && cmd.section) {
+      const sec = mdSlash.sectionAt(ta.value, from);
+      if (sec.to <= sec.from) { uiModule?.showToast?.('This section has nothing in it yet.'); return; }
+      _runAssist(cmd.assist, { span: [sec.from, sec.to] });
+    } else if (cmd.assist) {
+      _runAssist(cmd.assist);
+    }
+  }
+
   function initMdRibbon() {
     const ribbon = document.getElementById('doc-md-ribbon');
     if (!ribbon || ribbon._wired) return;
@@ -7273,6 +7435,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const ta = document.getElementById('doc-editor-textarea');
     if (ta) {
       for (const ev of ['input', 'keyup', 'mouseup', 'select', 'focus']) ta.addEventListener(ev, _syncRibbonState);
+      // `B2483`: the slash menu follows the text in both editors (the Visual
+      // view's typing reaches the textarea as input), and closes on a click.
+      for (const ev of ['input', 'keyup', 'mouseup']) ta.addEventListener(ev, _slashCheck);
     }
   }
 
@@ -11630,7 +11795,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         const live = mod.createMdLiveEditor(cm, host, {
           text: ta.value,
           onChange: (text) => mirror && mirror.fromEditor(text),
-          onSelection: (anchor, head) => { if (mirror) mirror.selectionFromEditor(anchor, head); _syncRibbonState(); },
+          onSelection: (anchor, head) => { if (mirror) mirror.selectionFromEditor(anchor, head); _syncRibbonState(); _slashCheck(); },
           blocks: mod.liveBlocks(_drawMdBlock),
           keys: [
             { key: 'Mod-b', run: fmt('bold') },

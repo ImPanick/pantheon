@@ -109,6 +109,10 @@ def build_messages(action: str, *, selection: str = "", before: str = "", after:
     parts.append("Text before (context only):\n<<<\n" + _clip(before, CONTEXT_BEFORE, keep_end=True) + "\n>>>")
     if action == "continue" and not selection.strip():
         parts.append("The cursor is at the end of the text before. Write what comes next.")
+    elif action == "custom" and not selection.strip():
+        # `B2483`: "Ask AI" with nothing selected writes at the cursor.
+        parts.append("Nothing is selected: the cursor is at the end of the text before. "
+                     "Write what the instruction asks for, to go there.")
     else:
         parts.append("Selected text (replace this):\n<<<\n" + selection + "\n>>>")
     parts.append("Text after (context only):\n<<<\n" + _clip(after, CONTEXT_AFTER, keep_end=False) + "\n>>>")
@@ -154,7 +158,7 @@ def clean_reply(reply: str, *, selection: str = "", action: str = "") -> str:
             break
     if not t:
         raise AssistError("The model sent back nothing to use. Try again.")
-    if action == "continue":
+    if action == "continue" or (action == "custom" and not (selection or "").strip()):
         return t
     lead = re.match(r"\s*", selection or "").group(0)
     trail = re.search(r"\s*$", selection or "").group(0)
@@ -164,12 +168,12 @@ def clean_reply(reply: str, *, selection: str = "", action: str = "") -> str:
 def splice(text: str, start: int, end: int, new: str, *, action: str = "") -> str:
     """The whole document with `new` in place of `start`..`end`.
 
-    `continue` inserts at the cursor and starts a new paragraph when the
-    cursor is not already at one.
+    `continue`, and an instruction with nothing selected, insert at the
+    cursor and start a new paragraph when the cursor is not already at one.
     """
     start = max(0, min(start, len(text)))
     end = max(start, min(end, len(text)))
-    if action == "continue" and start == end:
+    if action in ("continue", "custom") and start == end:
         before = text[:start]
         gap = "" if not before or before.endswith("\n\n") else ("\n" if before.endswith("\n") else "\n\n")
         after = text[end:]
