@@ -454,11 +454,16 @@ def test_the_three_populations_hold_at_their_counts():
     # 903 -> 906, 895 -> 898 bare: the writing ribbon (`B2481`), three quiet
     # `color:` rungs mixed toward `--fg`: a group's caption, the word count
     # and the table picker's size label. All text, secondary on purpose.
-    assert len(uses) == 906, f"expected 906 uses of --fg-muted, found {len(uses)}"
+    # 906 -> 908, 898 -> 900 bare: the writing assistant (`B2482`), two quiet
+    # `color:` rungs: its menu's hint and field labels, and a disabled control's
+    # text. Text, secondary on purpose.
+    # 908 -> 909, 900 -> 901 bare: the slash menu (`B2483`), one quiet `color:`
+    # rung: an entry's hint line. Text, secondary on purpose.
+    assert len(uses) == 909, f"expected 909 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 898, (
-        f"expected 898 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 901, (
+        f"expected 901 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -526,7 +531,9 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 880 -> 884: sensitivity labels, the four `color:` rungs (above).
     # 884 -> 885: `code-ide` P8's `.allow-rule-row-project` (above).
     # 885 -> 888: the writing ribbon's three quiet lines (above).
-    assert tally == {"color": 888, "border-color": 4, "background": 3, "--ctx-stroke": 3}, tally
+    # 888 -> 890: the same lines, all `color:` (above).
+    # 890 -> 891: the same lines, all `color:` (above).
+    assert tally == {"color": 891, "border-color": 4, "background": 3, "--ctx-stroke": 3}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():
