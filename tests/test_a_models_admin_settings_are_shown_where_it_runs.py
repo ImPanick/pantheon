@@ -63,10 +63,10 @@ def db(monkeypatch):
                             model_settings=json.dumps({MODEL: SET})))
         s.commit()
     model_settings.invalidate()
-    model_routes._models_cache.clear()
+    model_routes._invalidate_models_cache()
     yield factory
     model_settings.invalidate()
-    model_routes._models_cache.clear()
+    model_routes._invalidate_models_cache()
 
 
 # ── where a person reads it: the context panel's route ─────────────────────
