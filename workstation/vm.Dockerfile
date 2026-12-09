@@ -13,7 +13,7 @@
 #
 # `B1677`. The same base as `Dockerfile`, by the same content address, and why
 # is written there.
-FROM ubuntu:noble-20261024.1@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
+FROM ubuntu:noble-20261120.1@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG DEBIAN_FRONTEND=noninteractive
 # The same two optional knobs as `Dockerfile`, for a builder that cannot reach
