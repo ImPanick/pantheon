@@ -3760,3 +3760,370 @@ html.cockpit .cde-chat .reply-quotes.cde-chat-quotes { padding: 0 0 6px; }
 @media (prefers-reduced-motion: reduce) {
   html.cockpit .reply-quote-bar { animation: none; }
 }
+
+/* ─────────────────────── Pantheon Boards (`B2450`) ───────────────────────
+   One board view (`boardsView.js`) in two seats: the centre of Apollo's deck
+   (`apolloDeck.js:openBoard`) and a page of its own at `#/boards`
+   (`boardsPage.js`). The app's primary look: glass lanes on the field, the
+   display face for the board's name, mono refs, the accent as light rather
+   than paint, and controls that sit raised on the surface. */
+
+#boards-page { display: none; }
+html.boards-paged #boards-page {
+  display: flex; flex-direction: column; flex: 1 1 0; order: 2; min-width: 0; min-height: 0;
+  height: 100%; height: 100dvh; position: relative; overflow: hidden; padding: 18px 22px 16px;
+}
+html.boards-paged #chat-container, html.boards-paged #ck-resizer, html.boards-paged #ck-workspace,
+html.boards-paged #code-page { display: none !important; }
+
+html.cockpit .bd-view {
+  --bd-lane-w: 288px;
+  display: flex; flex-direction: column; gap: 14px; min-height: 0; min-width: 0; flex: 1 1 auto;
+  font-family: var(--ck-font-ui); color: var(--ck-text);
+}
+html.cockpit .bd-in-apollo { padding-top: 14px; max-height: min(78vh, 900px); }
+html.cockpit .apo-deck.has-board .apo-deck-board { padding-bottom: 14px; }
+html.cockpit .bd-ico { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+
+/* the header */
+html.cockpit .bd-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+html.cockpit .bd-ident { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1 1 260px; }
+html.cockpit .bd-ident > .bd-ico { align-self: center; color: var(--ck-accent-2); filter: drop-shadow(0 0 6px var(--ck-accent-glow)); }
+html.cockpit .bd-name {
+  margin: 0; font-family: var(--ck-font-display); font-weight: 400; font-size: 28px; line-height: 1.05;
+  letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+html.cockpit .bd-in-apollo .bd-name { font-size: 24px; }
+html.cockpit .bd-key, html.cockpit .bd-ref, html.cockpit .apo-board-key {
+  font-family: var(--ck-font-mono); font-size: 11px; font-weight: 500; letter-spacing: .04em; color: var(--ck-text-2);
+}
+html.cockpit .bd-key {
+  padding: 2px 7px; border-radius: 6px; border: 1px solid var(--ck-accent-line); background: var(--ck-accent-wash);
+  color: var(--ck-text); align-self: center;
+}
+html.cockpit .bd-pick { max-width: 200px; align-self: center; }
+html.cockpit .bd-pick[hidden] { display: none; }
+
+/* the Autopilot switch: a raised track with a lit thumb */
+html.cockpit .bd-seg {
+  position: relative; display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px;
+  background: var(--ck-glass-soft); border: 1px solid var(--ck-edge);
+  box-shadow: inset 0 1px 0 var(--ck-sheen-hi), inset 0 -1px 0 var(--ck-sheen-lo);
+}
+html.cockpit .bd-seg[hidden] { display: none; }
+html.cockpit .bd-btn.bd-seg-b {
+  min-height: 26px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; box-shadow: none;
+  font-size: 12px; font-weight: 600; color: var(--ck-text-2);
+}
+html.cockpit .bd-btn.bd-seg-b:hover:not(:disabled) { color: var(--ck-text); background: var(--ck-tint); transform: none; }
+html.cockpit .bd-btn.bd-seg-b.is-on {
+  color: var(--ck-text); background: var(--ck-glass-strong);
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 0 0 1px var(--ck-edge), 0 4px 14px -6px var(--ck-shade-deep);
+}
+html.cockpit .bd-seg[data-v="auto"] .bd-seg-b.is-on {
+  color: var(--ck-on-accent); background: linear-gradient(180deg, var(--ck-accent-2), var(--ck-accent));
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 0 18px -4px var(--ck-accent-glow);
+}
+html.cockpit .bd-btn.bd-seg-b:disabled { cursor: default; opacity: 1; }
+
+/* the filter */
+html.cockpit .bd-find {
+  display: flex; align-items: center; gap: 8px; flex: 0 1 260px; min-width: 160px; height: 34px; padding: 0 12px;
+  border-radius: 10px; border: 1px solid var(--ck-edge); background: var(--ck-glass-soft); color: var(--ck-text-2);
+  box-shadow: inset 0 1px 2px var(--ck-sheen-lo); transition: border-color var(--ck-t-fast) var(--ck-ease), box-shadow var(--ck-t-fast) var(--ck-ease);
+}
+html.cockpit .bd-find[hidden] { display: none; }
+html.cockpit .bd-find:focus-within { border-color: var(--ck-accent-line); box-shadow: 0 0 0 3px var(--ck-accent-wash); }
+html.cockpit .bd-find input { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; color: var(--ck-text); font: inherit; font-size: 13px; outline: none; }
+html.cockpit .bd-tools { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+
+/* buttons: raised glass, a primary lit with the accent */
+html.cockpit .bd-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 14px;
+  border-radius: 10px; border: 1px solid var(--ck-edge); background: var(--ck-glass-strong); color: var(--ck-text);
+  font: inherit; font-size: 13px; font-weight: 600; letter-spacing: .01em; cursor: pointer; white-space: nowrap;
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 1px 2px var(--ck-shade);
+  transition: transform var(--ck-t-fast) var(--ck-spring), background var(--ck-t-fast) var(--ck-ease),
+    box-shadow var(--ck-t-fast) var(--ck-ease), border-color var(--ck-t-fast) var(--ck-ease);
+}
+html.cockpit .bd-btn[hidden] { display: none; }
+html.cockpit .bd-btn:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--ck-accent-line); box-shadow: inset 0 1px 0 var(--ck-edge-hi), var(--ck-lift-1); }
+html.cockpit .bd-btn:active:not(:disabled) { transform: translateY(0) scale(.98); }
+html.cockpit .bd-btn:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 2px; }
+html.cockpit .bd-btn:disabled { opacity: .55; cursor: default; }
+html.cockpit .bd-btn.is-primary {
+  color: var(--ck-on-accent); border-color: transparent;
+  background: linear-gradient(180deg, var(--ck-accent-2), var(--ck-accent));
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 6px 20px -8px var(--ck-accent-glow);
+}
+html.cockpit .bd-btn.is-primary:hover:not(:disabled) { box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 10px 26px -8px var(--ck-accent-glow); }
+html.cockpit .bd-btn.is-ghost { background: transparent; box-shadow: none; border-color: transparent; color: var(--ck-text-2); }
+html.cockpit .bd-btn.is-ghost:hover:not(:disabled) { background: var(--ck-tint); color: var(--ck-text); border-color: var(--ck-edge); box-shadow: none; }
+html.cockpit .bd-btn.is-danger { color: var(--ck-danger-text); }
+html.cockpit .bd-btn.is-danger:hover:not(:disabled) { border-color: var(--ck-danger); }
+html.cockpit .bd-btn.is-icon { width: 34px; padding: 0; }
+html.cockpit .bd-btn.is-small { min-height: 28px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+html.cockpit .bd-btn.is-icon.is-small { width: 28px; }
+
+/* the lanes */
+html.cockpit .bd-lanes {
+  display: flex; gap: 12px; align-items: stretch; min-height: 0; flex: 1 1 auto; overflow-x: auto; overflow-y: hidden;
+  padding: 2px 2px 10px; scroll-snap-type: x proximity; scrollbar-width: thin;
+}
+html.cockpit .bd-lanes[hidden] { display: none; }
+html.cockpit .bd-lane {
+  --bd-lamp: var(--ck-text-3);
+  position: relative; display: flex; flex-direction: column; flex: 0 0 var(--bd-lane-w); min-height: 0; max-height: 100%;
+  border-radius: var(--ck-r-m); border: 1px solid var(--ck-edge); background: var(--ck-glass-soft);
+  box-shadow: inset 0 1px 0 var(--ck-sheen-hi); scroll-snap-align: start;
+  -webkit-backdrop-filter: blur(var(--ck-blur)) saturate(1.2); backdrop-filter: blur(var(--ck-blur)) saturate(1.2);
+}
+html.cockpit .bd-lane[data-kind="inbox"] { --bd-lamp: var(--ck-accent-2); }
+html.cockpit .bd-lane[data-kind="ready"] { --bd-lamp: var(--ck-ok); }
+html.cockpit .bd-lane[data-kind="in_progress"] { --bd-lamp: var(--ck-accent); }
+html.cockpit .bd-lane[data-kind="review"] { --bd-lamp: var(--ck-warn); }
+html.cockpit .bd-lane[data-kind="done"] { --bd-lamp: var(--ck-ok); background: var(--ck-tint); }
+html.cockpit .bd-lane.is-over { border-color: color-mix(in oklab, var(--ck-warn) 55%, transparent); }
+html.cockpit .bd-lane-h { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 12px; }
+html.cockpit .bd-lane-lamp { width: 7px; height: 7px; border-radius: 50%; background: var(--bd-lamp); box-shadow: 0 0 8px var(--bd-lamp); flex: 0 0 auto; }
+html.cockpit .bd-lane-t { margin: 0; flex: 1 1 auto; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--ck-text-2); }
+html.cockpit .bd-lane-n {
+  min-width: 22px; padding: 1px 7px; border-radius: 999px; text-align: center; font-family: var(--ck-font-mono); font-size: 11px;
+  color: var(--ck-text-2); background: var(--ck-tint);
+}
+html.cockpit .bd-lane.is-over .bd-lane-n { color: var(--ck-warn-text); background: color-mix(in oklab, var(--ck-warn) 18%, transparent); }
+html.cockpit .bd-lane-add { opacity: .7; }
+html.cockpit .bd-lane-h:hover .bd-lane-add, html.cockpit .bd-lane-add:focus-visible { opacity: 1; }
+html.cockpit .bd-wip { height: 2px; margin: 0 12px 6px; border-radius: 2px; background: var(--ck-tint); overflow: hidden; }
+html.cockpit .bd-wip-fill { display: block; height: 100%; background: var(--bd-lamp); transition: width var(--ck-t) var(--ck-ease); }
+html.cockpit .bd-lane.is-over .bd-wip-fill { background: var(--ck-warn); }
+html.cockpit .bd-cards {
+  display: flex; flex-direction: column; gap: 8px; min-height: 64px; padding: 4px 8px 10px; overflow-y: auto; flex: 1 1 auto;
+  border-radius: 0 0 var(--ck-r-m) var(--ck-r-m); transition: background var(--ck-t-fast) var(--ck-ease); scrollbar-width: thin;
+}
+html.cockpit .bd-cards.is-target { background: var(--ck-accent-wash); }
+html.cockpit .bd-lane-none { margin: 6px 4px; font-size: 12px; color: var(--ck-text-3); }
+html.cockpit .bd-drop { height: 3px; margin: -2px 2px; border-radius: 3px; background: var(--ck-accent); box-shadow: 0 0 10px var(--ck-accent-glow); }
+
+/* a card: raised glass with its priority as a lit edge */
+html.cockpit .bd-card {
+  --bd-edge: transparent;
+  position: relative; display: flex; flex-direction: column; gap: 7px; padding: 10px 12px 10px 13px;
+  border-radius: 12px; border: 1px solid var(--ck-edge); background: var(--ck-glass-strong); cursor: pointer;
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 1px 2px var(--ck-shade);
+  transition: transform var(--ck-t-fast) var(--ck-spring), box-shadow var(--ck-t-fast) var(--ck-ease), border-color var(--ck-t-fast) var(--ck-ease);
+}
+html.cockpit .bd-card::before {
+  content: ""; position: absolute; left: -1px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0;
+  background: var(--bd-edge); box-shadow: 0 0 10px var(--bd-edge);
+}
+html.cockpit .bd-card[data-priority="low"] { --bd-edge: var(--ck-text-3); }
+html.cockpit .bd-card[data-priority="medium"] { --bd-edge: var(--ck-accent-2); }
+html.cockpit .bd-card[data-priority="high"] { --bd-edge: var(--ck-warn); }
+html.cockpit .bd-card[data-priority="urgent"] { --bd-edge: var(--ck-danger); }
+html.cockpit .bd-card:hover { transform: translateY(-2px); border-color: var(--ck-accent-line); box-shadow: inset 0 1px 0 var(--ck-edge-hi), var(--ck-lift-1); }
+html.cockpit .bd-card:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 2px; }
+html.cockpit .bd-card.is-open { border-color: var(--ck-accent-line); box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 0 0 1px var(--ck-accent-line), 0 8px 26px -12px var(--ck-accent-glow); }
+html.cockpit .bd-card.is-dragging { opacity: .45; transform: rotate(1.2deg) scale(.98); }
+html.cockpit .bd-card.is-proposed { border-style: dashed; border-color: var(--ck-accent-line); }
+html.cockpit .bd-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+html.cockpit .bd-card-t { margin: 0; font-size: 13.5px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+html.cockpit .bd-kind {
+  padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase;
+  color: var(--ck-text-2); background: var(--ck-tint);
+}
+html.cockpit .bd-kind.is-bug { color: var(--ck-danger-text); background: color-mix(in oklab, var(--ck-danger) 14%, transparent); }
+html.cockpit .bd-kind.is-feature { color: var(--ck-text); background: var(--ck-accent-wash); }
+html.cockpit .bd-badge {
+  margin-left: auto; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+  color: var(--ck-text); border: 1px solid var(--ck-accent-line); background: var(--ck-accent-wash);
+}
+html.cockpit .bd-labels { display: flex; flex-wrap: wrap; gap: 4px; }
+html.cockpit .bd-label {
+  padding: 1px 7px; border-radius: 999px; font-size: 11px; color: var(--ck-text-2);
+  border: 1px solid var(--ck-edge); background: var(--ck-glass-soft);
+}
+html.cockpit .bd-label.is-more { color: var(--ck-text-3); }
+html.cockpit .bd-card-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
+html.cockpit .bd-lamp { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--ck-text-2); }
+html.cockpit .bd-lamp-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .bd-lamp-dot { --bd-l: var(--ck-lamp-off); width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--bd-l); box-shadow: 0 0 0 3px color-mix(in oklab, var(--bd-l) 18%, transparent); }
+html.cockpit .bd-lamp.is-working .bd-lamp-dot { --bd-l: var(--ck-accent); animation: bd-beat var(--ck-beat) var(--ck-ease) infinite; }
+html.cockpit .bd-lamp.is-needs .bd-lamp-dot { --bd-l: var(--ck-warn); }
+html.cockpit .bd-lamp.is-needs { color: var(--ck-warn-text); font-weight: 600; }
+html.cockpit .bd-lamp.is-waiting .bd-lamp-dot { --bd-l: var(--ck-text-3); }
+html.cockpit .bd-lamp.is-done .bd-lamp-dot { --bd-l: var(--ck-ok); }
+@keyframes bd-beat { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--bd-l) 18%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--bd-l) 6%, transparent), 0 0 12px var(--bd-l); } }
+html.cockpit .bd-check { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-family: var(--ck-font-mono); font-size: 11px; color: var(--ck-text-2); }
+html.cockpit .bd-check-track { width: 42px; height: 4px; border-radius: 4px; background: var(--ck-tint-2); overflow: hidden; }
+html.cockpit .bd-check-fill { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--ck-accent), var(--ck-ok)); }
+html.cockpit .bd-who {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; flex: 0 0 auto; border-radius: 50%;
+  font-size: 9.5px; font-weight: 700; letter-spacing: .02em; color: var(--ck-text); background: var(--ck-tint-2); border: 1px solid var(--ck-edge);
+}
+html.cockpit .bd-check + .bd-who { margin-left: 0; }
+html.cockpit .bd-card-foot > .bd-who:first-child, html.cockpit .bd-lamp + .bd-who { margin-left: auto; }
+html.cockpit .bd-who.is-agent { color: var(--ck-on-accent); background: linear-gradient(160deg, var(--ck-accent-2), var(--ck-accent)); border-color: transparent; box-shadow: 0 0 10px -2px var(--ck-accent-glow); }
+
+/* quick add */
+html.cockpit .bd-quick { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; border: 1px solid var(--ck-accent-line); background: var(--ck-glass-strong); box-shadow: 0 0 0 3px var(--ck-accent-wash); }
+html.cockpit .bd-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* fields */
+html.cockpit .bd-input {
+  width: 100%; min-height: 34px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--ck-edge);
+  background: var(--ck-glass-soft); color: var(--ck-text); font: inherit; font-size: 13px; resize: vertical;
+  box-shadow: inset 0 1px 2px var(--ck-sheen-lo); transition: border-color var(--ck-t-fast) var(--ck-ease), box-shadow var(--ck-t-fast) var(--ck-ease);
+}
+html.cockpit .bd-input:focus { outline: none; border-color: var(--ck-accent-line); box-shadow: 0 0 0 3px var(--ck-accent-wash); }
+html.cockpit .bd-input:disabled, html.cockpit .bd-input[readonly] { opacity: .8; }
+html.cockpit .bd-select { appearance: none; padding-right: 28px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat; }
+html.cockpit .bd-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+html.cockpit .bd-field-l { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ck-text-2); }
+html.cockpit .bd-hint { font-size: 11.5px; color: var(--ck-text-3); }
+
+/* the empty board */
+html.cockpit .bd-empty {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px; max-width: 520px; padding: 26px 28px;
+  border-radius: var(--ck-r-l); border: 1px solid var(--ck-edge); background: var(--ck-glass); box-shadow: inset 0 1px 0 var(--ck-edge-hi), var(--ck-lift-1);
+}
+html.cockpit .bd-empty[hidden] { display: none; }
+html.cockpit .bd-empty-t { margin: 0; font-family: var(--ck-font-display); font-weight: 400; font-size: 30px; }
+html.cockpit .bd-empty-p { margin: 0; color: var(--ck-text-2); line-height: 1.5; }
+html.cockpit .bd-status { margin: 0; font-size: 12px; color: var(--ck-text-2); }
+html.cockpit .bd-status:empty { display: none; }
+
+/* the card's drawer: a sheet from the right, over the page */
+html.cockpit .bd-drawer {
+  position: fixed; inset: 0 0 0 auto; width: min(560px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0;
+  padding: 18px 20px 28px; border: 0; border-left: 1px solid var(--ck-edge); border-radius: var(--ck-r-l) 0 0 var(--ck-r-l);
+  background: var(--ck-glass-solid); color: var(--ck-text); overflow-y: auto; font-family: var(--ck-font-ui);
+  box-shadow: inset 1px 0 0 var(--ck-edge-hi), var(--ck-lift-2);
+  -webkit-backdrop-filter: blur(var(--ck-blur)) saturate(1.3); backdrop-filter: blur(var(--ck-blur)) saturate(1.3);
+}
+html.cockpit .bd-drawer[open] { display: flex; flex-direction: column; gap: 14px; animation: bd-sheet var(--ck-t) var(--ck-ease); }
+html.cockpit .bd-drawer::backdrop, html.cockpit .bd-dialog::backdrop { background: var(--ck-shade); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+@keyframes bd-sheet { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+html.cockpit .bd-drawer::before {
+  content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; border-radius: 0 3px 3px 0; pointer-events: none;
+  background: transparent;
+}
+html.cockpit .bd-drawer[data-priority="high"]::before { background: var(--ck-warn); box-shadow: 0 0 12px var(--ck-warn); }
+html.cockpit .bd-drawer[data-priority="urgent"]::before { background: var(--ck-danger); box-shadow: 0 0 12px var(--ck-danger); }
+html.cockpit .bd-dr-head { display: flex; align-items: center; gap: 10px; }
+html.cockpit .bd-dr-crumbs { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
+html.cockpit .bd-dr-board { font-size: 12px; color: var(--ck-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .bd-input.bd-dr-title {
+  min-height: 0; padding: 2px 0; border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; box-shadow: none;
+  font-family: var(--ck-font-display); font-size: 30px; line-height: 1.12; resize: none; field-sizing: content;
+}
+html.cockpit .bd-input.bd-dr-title:focus { border-bottom-color: var(--ck-accent-line); box-shadow: none; }
+html.cockpit .bd-dr-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+html.cockpit .bd-field.is-wide { grid-column: 1 / -1; }
+html.cockpit .bd-dr-sec { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--ck-edge-lo); }
+html.cockpit .bd-dr-sec-t { margin: 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--ck-text-2); }
+
+/* the goal panel: the card's link to Apollo, lit by the goal's state */
+html.cockpit .bd-goal {
+  --bd-g: var(--ck-accent);
+  position: relative; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--ck-r-m);
+  border: 1px solid var(--ck-accent-line); overflow: hidden;
+  background: radial-gradient(120% 140% at 0% 0%, var(--ck-accent-wash), transparent 60%), var(--ck-glass);
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 12px 32px -18px var(--ck-accent-glow);
+}
+html.cockpit .bd-goal[hidden] { display: none; }
+html.cockpit .bd-goal.is-needs_you { border-color: color-mix(in oklab, var(--ck-warn) 55%, transparent); background: radial-gradient(120% 140% at 0% 0%, color-mix(in oklab, var(--ck-warn) 14%, transparent), transparent 60%), var(--ck-glass); }
+html.cockpit .bd-goal.is-done { border-color: color-mix(in oklab, var(--ck-ok) 45%, transparent); }
+html.cockpit .bd-goal-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+html.cockpit .bd-goal-h > .bd-ico { color: var(--ck-accent-2); filter: drop-shadow(0 0 6px var(--ck-accent-glow)); }
+html.cockpit .bd-goal-t { margin: 0; font-family: var(--ck-font-display); font-weight: 400; font-size: 20px; }
+html.cockpit .bd-goal-lead { font-size: 12.5px; font-weight: 600; }
+html.cockpit .bd-goal-spend { margin-left: auto; font-family: var(--ck-font-mono); font-size: 11px; color: var(--ck-text-3); }
+html.cockpit .bd-goal-p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ck-text-2); }
+html.cockpit .bd-goal-plan, html.cockpit .bd-pre-t { margin: 0; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; color: var(--ck-text); }
+html.cockpit .bd-goal-out { margin: 0; padding: 8px 10px; border-radius: 9px; background: color-mix(in oklab, var(--ck-ok) 12%, transparent); font-size: 13px; }
+html.cockpit .bd-ask { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--ck-glass-strong); border: 1px solid var(--ck-edge); }
+html.cockpit .bd-ask-q { margin: 0; font-size: 13.5px; font-weight: 500; line-height: 1.45; }
+html.cockpit .bd-ask-f { display: flex; gap: 8px; align-items: flex-end; }
+html.cockpit .bd-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--ck-text-2); }
+html.cockpit .bd-steps li.is-done { color: var(--ck-text-3); text-decoration: line-through; text-decoration-color: var(--ck-ok); }
+
+/* the checklist */
+html.cockpit .bd-acc { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+html.cockpit .bd-acc li { display: flex; align-items: flex-start; gap: 10px; padding: 6px 8px; border-radius: 8px; font-size: 13px; line-height: 1.4; }
+html.cockpit .bd-acc li:hover { background: var(--ck-tint); }
+html.cockpit .bd-acc li.is-done .bd-acc-t { color: var(--ck-text-3); text-decoration: line-through; }
+html.cockpit .bd-tick { width: 16px; height: 16px; margin: 1px 0 0; flex: 0 0 auto; accent-color: var(--ck-accent); cursor: pointer; }
+html.cockpit .bd-acc-add { display: flex; gap: 6px; margin-top: 4px; }
+
+/* links, the work, comments, activity */
+html.cockpit .bd-work { display: flex; flex-direction: column; gap: 10px; }
+html.cockpit .bd-pre { display: flex; flex-direction: column; gap: 4px; }
+html.cockpit .bd-kv { display: flex; align-items: center; gap: 10px; margin: 0; }
+html.cockpit .bd-kv-v { font-family: var(--ck-font-mono); font-size: 12px; overflow-wrap: anywhere; }
+html.cockpit .bd-rel { display: flex; flex-direction: column; gap: 4px; }
+html.cockpit .bd-btn.bd-rel-row { justify-content: flex-start; gap: 10px; min-height: 32px; padding: 0 10px; background: transparent; box-shadow: none; border-color: transparent; font-weight: 400; }
+html.cockpit .bd-btn.bd-rel-row:hover:not(:disabled) { background: var(--ck-tint); transform: none; box-shadow: none; }
+html.cockpit .bd-rel-k { font-size: 11px; color: var(--ck-text-3); min-width: 74px; text-align: left; }
+html.cockpit .bd-rel-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+html.cockpit .bd-comments { display: flex; flex-direction: column; gap: 10px; }
+html.cockpit .bd-comment { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--ck-glass-soft); border: 1px solid var(--ck-edge-lo); }
+html.cockpit .bd-comment.is-agent { border-color: var(--ck-accent-line); background: linear-gradient(180deg, var(--ck-accent-wash), transparent), var(--ck-glass-soft); }
+html.cockpit .bd-comment-h { display: flex; align-items: center; gap: 8px; }
+html.cockpit .bd-comment-a { font-size: 12.5px; font-weight: 600; }
+html.cockpit .bd-comment-at, html.cockpit .bd-act-at { margin-left: auto; font-size: 11px; color: var(--ck-text-3); }
+html.cockpit .bd-comment-b { margin: 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+html.cockpit .bd-comment-f { display: flex; gap: 8px; align-items: flex-end; }
+html.cockpit .bd-activity { list-style: none; margin: 0; padding: 0 0 0 12px; display: flex; flex-direction: column; gap: 6px; border-left: 1px solid var(--ck-edge); }
+html.cockpit .bd-act { position: relative; display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--ck-text-2); }
+html.cockpit .bd-act::before { content: ""; position: absolute; left: -16px; top: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--ck-glass-solid); border: 1px solid var(--ck-accent-line); }
+html.cockpit .bd-act-a { font-weight: 600; color: var(--ck-text); }
+html.cockpit .bd-act-d { font-family: var(--ck-font-mono); font-size: 11px; }
+
+/* dialogs: a new board, the board's settings */
+html.cockpit .bd-dialog {
+  width: min(520px, calc(100vw - 32px)); max-height: min(86dvh, 760px); padding: 0; border-radius: var(--ck-r-l);
+  border: 1px solid var(--ck-edge); background: var(--ck-glass-solid); color: var(--ck-text); font-family: var(--ck-font-ui);
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), var(--ck-lift-2); overflow: hidden;
+  -webkit-backdrop-filter: blur(var(--ck-blur)) saturate(1.3); backdrop-filter: blur(var(--ck-blur)) saturate(1.3);
+}
+html.cockpit .bd-dialog[open] { animation: bd-rise var(--ck-t) var(--ck-spring); }
+@keyframes bd-rise { from { transform: translateY(10px) scale(.98); opacity: 0; } to { transform: none; opacity: 1; } }
+html.cockpit .bd-dlg { display: flex; flex-direction: column; max-height: inherit; }
+html.cockpit .bd-dlg-h { display: flex; align-items: center; gap: 10px; padding: 18px 20px 6px; }
+html.cockpit .bd-dlg-t { margin: 0; flex: 1 1 auto; font-family: var(--ck-font-display); font-weight: 400; font-size: 26px; }
+html.cockpit .bd-dlg-b { display: flex; flex-direction: column; gap: 14px; padding: 10px 20px; overflow-y: auto; }
+html.cockpit .bd-dlg-acts { justify-content: flex-end; padding: 12px 20px 18px; border-top: 1px solid var(--ck-edge-lo); }
+html.cockpit .bd-set-cols { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
+html.cockpit .bd-set-cols > legend { margin-bottom: 6px; }
+html.cockpit .bd-set-row { display: grid; grid-template-columns: 92px 1fr 96px; gap: 6px; align-items: center; }
+html.cockpit .bd-set-mem .bd-set-row { grid-template-columns: 1fr 110px 34px; }
+html.cockpit .bd-set-kind { font-size: 11.5px; color: var(--ck-text-3); }
+html.cockpit .bd-set-add { grid-template-columns: 120px 1fr; }
+html.cockpit .bd-own { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+html.cockpit .bd-own-t { flex: 1 1 auto; font-size: 13px; color: var(--ck-text-2); }
+html.cockpit .bd-link-f { display: grid; grid-template-columns: 120px 1fr auto; gap: 6px; margin-top: 4px; }
+
+/* Apollo's control pane: the Boards section */
+html.cockpit .apo-ctl-boards .apo-ctl-t { display: flex; align-items: center; gap: 6px; }
+html.cockpit .apo-board-nav .apo-board-key {
+  min-width: 34px; padding: 1px 5px; border-radius: 5px; text-align: center; border: 1px solid var(--ck-edge); background: var(--ck-glass-soft);
+}
+html.cockpit .apo-board-nav.is-open .apo-board-key { border-color: var(--ck-accent-line); background: var(--ck-accent-wash); color: var(--ck-text); }
+
+@media (max-width: 768px) {
+  html.boards-paged #boards-page { padding: 12px 12px 10px; }
+  html.cockpit .bd-view { --bd-lane-w: 82vw; }
+  html.cockpit .bd-name { font-size: 22px; }
+  html.cockpit .bd-find { flex: 1 1 100%; }
+  html.cockpit .bd-tools { margin-left: 0; }
+  html.cockpit .bd-drawer { width: 100vw; border-radius: 0; border-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.cockpit .bd-card, html.cockpit .bd-btn { transition: none; }
+  html.cockpit .bd-card:hover, html.cockpit .bd-btn:hover:not(:disabled) { transform: none; }
+  html.cockpit .bd-drawer[open], html.cockpit .bd-dialog[open] { animation: none; }
+  html.cockpit .bd-lamp.is-working .bd-lamp-dot { animation: none; }
+}

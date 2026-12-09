@@ -67,6 +67,12 @@ let _liveTimer = null;       // the open goal's run, read between the deck's pol
 let _polls = 0;              // how many times the deck has read the server since it was mounted
 let _split = null;           // the handle between the deck and the conversation: { bar, off }
 let _end = null;             // what keeps the conversation at its newest line as its box changes height
+let _bv = null;              // the board open in the centre (`boardsView.js`), in place of a goal or home
+let _boardId = '';           // which board that is
+let _boardOn = false;        // a board holds the centre (set before its module has loaded)
+let _boardGen = 0;           // which press of a board is the latest
+let _pending = null;         // a board or goal asked for before the deck was on the page
+let _lastTasks = [];         // the goals the rail last drew, to redraw it when a board opens
 const LIVE_MS = 1500;
 const API_MS = 15000;
 
@@ -167,6 +173,7 @@ const HOME = _SVG('<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/>')
 const SEARCH = _SVG('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>');
 const LIST = _SVG('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>');
 const MAIL = _SVG('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6 8.5-6"/>');
+const BOARD = _SVG('<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>');
 
 /** One of the deck's own icons (fixed markup, never server text). */
 function _icon(svg) {
@@ -265,8 +272,8 @@ function _drawRail(tasks) {
   const sig = JSON.stringify([_goal, rows.open.map(D.cardOf), rows.done.map(D.cardOf), rows.moreDone]);
   if (_sigs.rail === sig) return;
   _sigs.rail = sig;
-  _deck.home.classList.toggle('is-open', !_goal);
-  _deck.home.setAttribute('aria-current', _goal ? 'false' : 'true');
+  _deck.home.classList.toggle('is-open', !_goal && !_boardOn);
+  _deck.home.setAttribute('aria-current', _goal || _boardOn ? 'false' : 'true');
   const list = _deck.railList;
   list.replaceChildren();
   if (!rows.open.length && !rows.done.length) {
@@ -279,6 +286,105 @@ function _drawRail(tasks) {
     for (const t of rows.done) list.appendChild(_card(t));
     if (rows.moreDone) list.appendChild(_el('p', 'apo-deck-none', `${rows.moreDone} more done`));
   }
+}
+
+// ── boards (`B2450`) ───────────────────────────────────────────────────────
+//
+// Pantheon Boards live inside Apollo first: the pane lists the person's
+// boards, and one pressed opens in the deck's centre, where a goal or home
+// would be. A card handed to Apollo there becomes a goal in the rail above, and
+// the card follows the goal across the board.
+
+async function _drawBoards() {
+  if (!_deck) return;
+  let got = null;
+  try { got = await _api('/api/boards'); } catch (_) { return; }
+  if (!_deck) return;
+  const list = (got && got.boards) || [];
+  const sig = JSON.stringify([_boardId, list.map((b) => [b.id, b.key, b.name, b.needs_you])]);
+  if (_sigs.boards === sig) return;
+  _sigs.boards = sig;
+  const box = _deck.boardList;
+  box.replaceChildren();
+  if (!list.length) {
+    box.appendChild(_el('p', 'apo-deck-none', 'No boards yet. A board holds work as cards that Apollo can take on.'));
+    return;
+  }
+  for (const b of list) {
+    const n = _el('button', `apo-nav apo-board-nav${b.id === _boardId ? ' is-open' : ''}`);
+    n.type = 'button';
+    n.dataset.boardId = b.id;
+    n.setAttribute('aria-current', b.id === _boardId ? 'true' : 'false');
+    n.appendChild(_el('span', 'apo-board-key', b.key));
+    n.appendChild(_el('span', 'apo-nav-t', b.name));
+    if (b.needs_you) {
+      const c = _el('span', 'apo-count apo-nav-n', String(b.needs_you));
+      c.title = `${b.needs_you} need${b.needs_you === 1 ? 's' : ''} you`;
+      n.appendChild(c);
+    }
+    n.addEventListener('click', () => openBoard(b.id));
+    box.appendChild(n);
+  }
+}
+
+function _closeBoard() {
+  if (_bv) { _bv.destroy(); _bv = null; }
+  _boardId = '';
+  _boardOn = false;
+  _boardGen += 1;
+  if (_deck) _deck.root.classList.remove('has-board');
+}
+
+/** Open a board in the deck's centre; '' opens the first one (or offers a new one). */
+export async function openBoard(id = '', { card = '' } = {}) {
+  if (!_deck) { _pending = { board: id || '', card }; return; }
+  if (_bv && id && id === _boardId) { if (card) _bv.openCard(card); return; }
+  _goal = null;
+  _stopLive();
+  _parts = null;
+  if (_chat) { _chat.destroy(); _chat = null; }
+  _closeBoard();
+  _boardId = id || '';
+  _boardOn = true;
+  const gen = ++_boardGen;
+  _sigs.rail = null;
+  _sigs.boards = null;
+  _sigs.board = 'board';
+  _deck.board.replaceChildren();
+  _deck.root.classList.add('has-board');
+  _drawRail(_lastTasks);
+  let V;
+  try { V = await import('./boardsView.js'); } catch (_) { _say('Boards did not load. Reload the page and try again.'); return; }
+  if (!_deck || !_boardOn || gen !== _boardGen) return;
+  _bv = V.createBoardView(_deck.board, {
+    board: id, card, seat: 'apollo', toast: _say,
+    onRoute: ({ board }) => { if (board !== _boardId) { _boardId = board; _sigs.boards = null; _drawBoards(); } },
+    onSeat: () => {
+      const board = _boardId;
+      import('./boardsPage.js').then((m) => m.boardsPage().go({ board })).catch(() => _say('The Boards page did not load.'));
+    },
+    onGoal: (gid) => openGoal(gid),
+  });
+  _drawBoards();
+  _showBoard();
+}
+
+export function openBoardId() { return _boardId; }
+
+/** From anywhere (the Boards page's switch back): Apollo's page, on `board`. */
+export async function openApolloBoard(board = '') {
+  if (_deck) return openBoard(board);
+  _pending = { board };
+  const A = await import('./assistant.js');
+  await A.openAssistantChat();
+}
+
+/** From anywhere: Apollo's page, on a goal. */
+export async function openApolloGoal(id) {
+  if (_deck) return openGoal(id);
+  _pending = { goal: id };
+  const A = await import('./assistant.js');
+  await A.openAssistantChat();
 }
 
 // ── the person's other chats and their mail ────────────────────────────────
@@ -987,12 +1093,16 @@ export async function refresh() {
   }
   if (gen !== _gen || !_deck) return;
   _deck.status.textContent = '';
+  _lastTasks = tasks;
   _showLines(tasks);
   _drawRail(tasks);
   _drawNeeds(tasks, approvals);
   _followCode(tasks);
   _drawMail();
   _drawChats().catch(() => { /* the goals still draw */ });
+  _drawBoards().catch(() => { /* the goals still draw */ });
+  // A board open in the centre draws itself and keeps itself live.
+  if (_boardOn) return;
   if (_goal) {
     let task = tasks.find((x) => x.id === _goal);
     let team = null;
@@ -1031,6 +1141,9 @@ export async function refresh() {
 
 /** Open a goal on the board; `null` is home. */
 export async function openGoal(id) {
+  if (!_deck && id) { _pending = { goal: id }; return; }
+  _closeBoard();
+  _sigs.boards = null;
   _goal = id || null;
   _sigs.rail = null;
   _sigs.board = null;
@@ -1324,6 +1437,18 @@ export function mountDeck() {
   goalsSec.appendChild(railList);
   control.appendChild(goalsSec);
 
+  const boardsSec = _el('section', 'apo-ctl-sec apo-ctl-boards');
+  const boardsHead = _el('div', 'apo-ctl-h');
+  const boardsT = _el('h4', 'apo-ctl-t');
+  boardsT.appendChild(_icon(BOARD));
+  boardsT.appendChild(document.createTextNode(' Boards'));
+  boardsHead.appendChild(boardsT);
+  boardsHead.appendChild(_iconBtn('apo-ctl-act', PLUS, 'New board', () => openBoard(_boardId || '').then(() => _bv && _bv.newBoard())));
+  boardsSec.appendChild(boardsHead);
+  const boardList = _el('div', 'apo-ctl-list apo-deck-boards');
+  boardsSec.appendChild(boardList);
+  control.appendChild(boardsSec);
+
   const chats = _el('section', 'apo-ctl-sec apo-ctl-chats');
   chats.hidden = true;
   const chatsHead = _el('div', 'apo-ctl-h');
@@ -1378,12 +1503,16 @@ export function mountDeck() {
   else host.appendChild(root);
   _split = _mountSplit(host, root, history);
 
-  _deck = { root, control, home, railList, chats, chatList, mail, inbox, mailCount, board, needsList, needsCount, status };
+  _deck = { root, control, home, railList, boardList, chats, chatList, mail, inbox, mailCount, board, needsList, needsCount, status };
   _sigs = {};
   placeControl();
   _watch = _watchPlace();
-  _offSpace = Sp.onSpaceChange(() => { _sigs = {}; openGoal(null); });
-  refresh();
+  _offSpace = Sp.onSpaceChange(() => { if (_bv) return; _sigs = {}; openGoal(null); });
+  const want = _pending;
+  _pending = null;
+  if (want && want.goal) openGoal(want.goal);
+  else if (want) openBoard(want.board || '', { card: want.card || '' });
+  else refresh();
   _loop();
   return root;
 }
@@ -1395,6 +1524,7 @@ export function unmountDeck() {
   _stopLive();
   _parts = null;
   _gen += 1;
+  _closeBoard();
   if (_chat) { _chat.destroy(); _chat = null; }
   if (_offSpace) { _offSpace(); _offSpace = null; }
   if (_watch) { _watch(); _watch = null; }
@@ -1406,6 +1536,7 @@ export function unmountDeck() {
   _deck?.root.remove();
   _deck = null;
   _goal = null;
+  _lastTasks = [];
   _sigs = {};
   _polls = 0;
 }

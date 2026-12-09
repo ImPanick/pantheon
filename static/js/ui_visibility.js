@@ -24,6 +24,7 @@ export const UI_VIS_MAP = {
   // Per-tool entries pair the sidebar button with its rail launcher.
   'tool-agents':         '#tool-agents-btn, #rail-agents',         // P24-12
   'tool-assistant':      '#tool-assistant-btn, #rail-assistant',   // B1044
+  'tool-boards':         '#tool-boards-btn, #rail-boards',         // B2450
   'tool-calendar':       '#tool-calendar-btn, #rail-calendar',
   'tool-code':           '#tool-code-btn, #rail-code',             // code-ide P12
   'tool-compare':        '#tool-compare-btn, #rail-compare',
@@ -165,6 +166,12 @@ export const TOOL_VISIBILITY = Object.freeze({
   assistant: _tool({
     label: 'Apollo', doors: ['tool-assistant-btn', 'rail-assistant'],
     feature: 'assistant', privilege: 'can_use_assistant', ui: 'tool-assistant',
+  }),
+  // Pantheon Boards (`B2450`): inside Apollo first, so behind Apollo's own
+  // switch and privilege (`routes/board_routes.py` gates the same way).
+  boards: _tool({
+    label: 'Boards', doors: ['tool-boards-btn', 'rail-boards'],
+    feature: 'assistant', privilege: 'can_use_assistant', ui: 'tool-boards',
   }),
   brain: _tool({
     label: 'Brain', doors: ['tool-memory-btn', 'rail-memory'],

@@ -1,0 +1,1170 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// boardsView.js — Pantheon Boards on the page (`B2450`).
+//
+// The owner's ask (2026-12-08): "Incorporate this into Apollo directly as a
+// product inside apollo.. but also give it standalone access/view as well...
+// Primarily though for/with apollo." So one view, two seats: Apollo's deck
+// opens a board in its centre (`apolloDeck.js`), and `#/boards` gives it a page
+// of its own (`boardsPage.js`). Both are this module; neither knows the other.
+//
+// What it draws: a header (the board picker, the board's name and key, the
+// Autopilot switch, a filter, New card), the columns side by side with their
+// counts and WIP limits, the cards (ref, title, labels, priority edge, the
+// lamp of the Apollo goal a card is bound to, its checklist), and a card's
+// drawer (its fields, its checklist, its goal with the question it asks and
+// the answer box, Hand to Apollo, its comments, links and activity). Cards
+// move by dragging; the drawer's Column picker moves one without a mouse.
+//
+// The board stays live: `/api/boards/<id>/watch` answers as soon as anything
+// moves (an agent's claim, a goal finishing, another person's drag), and the
+// view reads the board again. Nothing the person is typing is redrawn under
+// them: a drawer with focus in it is read again once focus leaves.
+//
+// Every word from the server is set as text. The only markup written is the
+// view's own icons.
+
+import * as BM from './boardsModel.js';
+import { STOP_GLYPH } from './icons.js';
+
+const API_MS = 15000;
+const WATCH_MS = 20000;
+
+const _SVG = (d) => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  plus: _SVG('<path d="M12 5v14M5 12h14"/>'),
+  search: _SVG('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
+  gear: _SVG('<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>'),
+  expand: _SVG('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>'),
+  back: _SVG('<path d="M15 18l-6-6 6-6"/>'),
+  close: _SVG('<path d="M6 6l12 12M18 6 6 18"/>'),
+  spark: _SVG('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5"/>'),
+  stop: _SVG(STOP_GLYPH),   // the one stop square (`icons.js`)
+  board: _SVG('<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>'),
+};
+
+function _el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined && text !== null && text !== '') n.textContent = String(text);
+  return n;
+}
+
+function _icon(name) {
+  const i = _el('span', 'bd-ico');
+  i.setAttribute('aria-hidden', 'true');
+  i.innerHTML = ICONS[name];   // the view's own markup, never the server's
+  return i;
+}
+
+function _btn(cls, text, onClick, { icon, label, type = 'button' } = {}) {
+  const b = _el('button', `bd-btn ${cls || ''}`.trim());
+  b.type = type;
+  if (icon) b.appendChild(_icon(icon));
+  if (text) b.appendChild(_el('span', 'bd-btn-t', text));
+  if (label) { b.setAttribute('aria-label', label); b.title = label; }
+  if (onClick) b.addEventListener('click', onClick);
+  return b;
+}
+
+function _field(labelText, control, cls = '') {
+  const f = _el('label', `bd-field ${cls}`.trim());
+  f.appendChild(_el('span', 'bd-field-l', labelText));
+  f.appendChild(control);
+  return f;
+}
+
+function _input(type, value, attrs = {}) {
+  const i = _el(type === 'textarea' ? 'textarea' : 'input', 'bd-input');
+  if (type !== 'textarea') i.type = type;
+  i.value = value == null ? '' : String(value);
+  for (const [k, v] of Object.entries(attrs)) i.setAttribute(k, String(v));
+  return i;
+}
+
+function _select(options, value) {
+  const s = _el('select', 'bd-input bd-select');
+  for (const o of options) {
+    const [v, words] = Array.isArray(o) ? o : [o, o];
+    const opt = _el('option', '', words);
+    opt.value = v;
+    if (v === value) opt.selected = true;
+    s.appendChild(opt);
+  }
+  return s;
+}
+
+const _words = (s) => String(s || '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+export async function api(path, { method = 'GET', body, signal, timeout = API_MS } = {}) {
+  const opts = { method, credentials: 'same-origin', headers: {} };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  let giveUp = null;
+  if (typeof AbortController === 'function') {
+    const stop = new AbortController();
+    if (signal) signal.addEventListener('abort', () => stop.abort(), { once: true });
+    opts.signal = stop.signal;
+    giveUp = setTimeout(() => stop.abort(), timeout);
+  }
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch (err) {
+    const gone = signal && signal.aborted;
+    throw Object.assign(new Error(err && err.name === 'AbortError' && !gone ? 'Boards took too long to answer.' : 'Boards could not be reached.'), { aborted: !!gone });
+  } finally {
+    if (giveUp) clearTimeout(giveUp);
+  }
+  let data = null;
+  try { data = await res.json(); } catch (_) { data = null; }
+  if (!res.ok) {
+    const why = data && typeof data.detail === 'string' ? data.detail : `Boards could not do that (${res.status}).`;
+    throw Object.assign(new Error(why), { status: res.status });
+  }
+  return data;
+}
+
+/**
+ * A board view in `host`. `opts`:
+ *  - `board`: the board to open first (id or key); none opens the first one.
+ *  - `card`: a card to open in the drawer once the board shows.
+ *  - `seat`: 'apollo' or 'page' (which way the switch beside the name goes).
+ *  - `onSeat()`: open the other seat (the full page, or back to Apollo).
+ *  - `onRoute({board, card})`: the open board and card changed.
+ *  - `onGoal(id)`: open an Apollo goal.
+ *  - `toast(words)`.
+ */
+export function createBoardView(host, opts = {}) {
+  const toast = opts.toast || (() => {});
+  const seat = opts.seat === 'page' ? 'page' : 'apollo';
+  const root = _el('section', `bd-view bd-in-${seat}`);
+  root.setAttribute('aria-label', 'Board');
+  host.appendChild(root);
+
+  let boards = [];
+  let view = null;
+  let filter = '';
+  let openCardId = opts.card || '';
+  let watchStop = null;
+  let fails = 0;
+  let reloadTimer = null;
+  let drawerStale = false;
+  let dragId = '';
+  let dead = false;
+  let lastSig = '';
+
+  // ── the frame ────────────────────────────────────────────────────────────
+
+  const head = _el('header', 'bd-head');
+  const ident = _el('div', 'bd-ident');
+  const pick = _select([], '');
+  pick.classList.add('bd-pick');
+  pick.setAttribute('aria-label', 'Board');
+  const name = _el('h2', 'bd-name');
+  const key = _el('span', 'bd-key');
+  ident.appendChild(_icon('board'));
+  ident.appendChild(name);
+  ident.appendChild(key);
+  ident.appendChild(pick);
+
+  const pilot = _el('div', 'bd-seg');
+  pilot.setAttribute('role', 'radiogroup');
+  pilot.setAttribute('aria-label', 'Autopilot');
+  const pilotBtns = BM.AUTOPILOT.map(([v, words, why]) => {
+    const b = _btn('bd-seg-b', words, () => setPilot(v), { label: `Autopilot: ${words}. ${why}` });
+    b.setAttribute('role', 'radio');
+    b.dataset.v = v;
+    pilot.appendChild(b);
+    return b;
+  });
+
+  const find = _el('label', 'bd-find');
+  find.appendChild(_icon('search'));
+  const findIn = _input('search', '', { placeholder: 'Filter: words, #label, @me, !', 'aria-label': 'Filter cards' });
+  find.appendChild(findIn);
+  findIn.addEventListener('input', () => { filter = findIn.value; drawLanes(true); });
+
+  const tools = _el('div', 'bd-tools');
+  const newCard = _btn('is-primary', 'New card', () => quickAdd(null), { icon: 'plus' });
+  const settings = _btn('is-icon', '', () => openSettings(), { icon: 'gear', label: 'Board settings' });
+  const newBoard = _btn('is-icon', '', () => openNewBoard(), { icon: 'plus', label: 'New board' });
+  const seatBtn = seat === 'page'
+    ? _btn('is-ghost', 'Apollo', () => opts.onSeat && opts.onSeat(), { icon: 'back', label: 'Back to Apollo' })
+    : _btn('is-icon', '', () => opts.onSeat && opts.onSeat(), { icon: 'expand', label: 'Open as a page' });
+  tools.appendChild(newCard);
+  tools.appendChild(newBoard);
+  tools.appendChild(settings);
+  tools.appendChild(seatBtn);
+
+  head.appendChild(ident);
+  head.appendChild(pilot);
+  head.appendChild(find);
+  head.appendChild(tools);
+
+  const lanesEl = _el('div', 'bd-lanes');
+  const empty = _el('div', 'bd-empty');
+  const status = _el('p', 'bd-status');
+  status.setAttribute('role', 'status');
+  root.appendChild(head);
+  root.appendChild(lanesEl);
+  root.appendChild(empty);
+  root.appendChild(status);
+
+  const drawer = _el('dialog', 'bd-drawer');
+  drawer.setAttribute('aria-label', 'Card');
+  const dialog = _el('dialog', 'bd-dialog');
+  document.body.appendChild(drawer);
+  document.body.appendChild(dialog);
+  drawer.addEventListener('close', () => {
+    if (openCardId) { openCardId = ''; _route(); }
+  });
+  drawer.addEventListener('click', (e) => { if (e.target === drawer) drawer.close(); });
+  drawer.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (drawerStale && !drawer.contains(document.activeElement)) { drawerStale = false; drawCard(); }
+    }, 0);
+  });
+  pick.addEventListener('change', () => { if (pick.value) load(pick.value); });
+
+  const role = () => (view && view.role) || 'viewer';
+  const editor = () => BM.may(role(), 'editor');
+
+  function _route() {
+    if (opts.onRoute) opts.onRoute({ board: view ? view.id : '', card: openCardId });
+  }
+
+  function _fail(err) {
+    if (dead || (err && err.aborted)) return;
+    toast((err && err.message) || 'Boards could not do that.');
+  }
+
+  // ── reading ──────────────────────────────────────────────────────────────
+
+  async function readBoards() {
+    const got = await api('/api/boards');
+    boards = (got && got.boards) || [];
+    pick.replaceChildren();
+    for (const b of boards) {
+      const line = BM.boardLine(b);
+      const o = _el('option', '', `${line.key} · ${line.name}${line.needs ? ` (${line.needs})` : ''}`);
+      o.value = b.id;
+      pick.appendChild(o);
+    }
+    return boards;
+  }
+
+  /** Open a board (id or key); none opens the first. */
+  async function load(which) {
+    status.textContent = '';
+    try {
+      if (!boards.length) await readBoards();
+    } catch (err) {
+      status.textContent = err.message;
+      return;
+    }
+    const want = which || (view && view.id) || '';
+    const hit = boards.find((b) => b.id === want || b.key === String(want).toUpperCase());
+    const id = (hit && hit.id) || (!want && boards[0] && boards[0].id) || want;
+    if (!id) { drawNone(); return; }
+    let got;
+    try {
+      got = await api(`/api/boards/${encodeURIComponent(id)}`);
+    } catch (err) {
+      if (err.status === 404 || err.status === 403) {
+        // A board that went (or was never shared): the first one left, or none.
+        if (want) toast(err.message);
+        view = null;
+        await readBoards().catch(() => {});
+        if (boards[0] && boards[0].id !== id) return load(boards[0].id);
+        drawNone();
+        return;
+      }
+      status.textContent = err.message;
+      return;
+    }
+    if (dead) return;
+    const switched = !view || view.id !== got.id;
+    view = got;
+    lastSig = '';
+    if (switched) { _route(); watch(); }
+    drawHead();
+    drawLanes();
+    if (openCardId) openCard(openCardId, { quiet: true });
+  }
+
+  async function reload() {
+    if (!view || dead) return;
+    try {
+      const got = await api(`/api/boards/${encodeURIComponent(view.id)}`);
+      if (dead || !view || got.id !== view.id) return;
+      view = got;
+      drawHead();
+      if (!dragId) drawLanes();
+    } catch (err) {
+      if (err.status === 404 || err.status === 403) { view = null; boards = []; load(''); }
+    }
+  }
+
+  function soon() {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => { reload(); readBoards().catch(() => {}); }, 120);
+  }
+
+  // ── the live feed ────────────────────────────────────────────────────────
+
+  function watch() {
+    if (watchStop) watchStop.abort();
+    if (!view || typeof AbortController !== 'function') return;
+    const stop = new AbortController();
+    watchStop = stop;
+    const id = view.id;
+    let since = Number(view.seq) || 0;
+    fails = 0;
+    const turn = async () => {
+      if (stop.signal.aborted || dead) return;
+      let result = 'quiet';
+      try {
+        const got = await api(`/api/boards/${encodeURIComponent(id)}/watch?since=${since}&wait_ms=${WATCH_MS}`,
+          { signal: stop.signal, timeout: WATCH_MS + 10000 });
+        if (stop.signal.aborted) return;
+        fails = 0;
+        const evs = (got && got.events) || [];
+        if (evs.length) {
+          result = 'news';
+          since = Math.max(since, ...evs.map((e) => Number(e.seq) || 0));
+          soon();
+          if (BM.touches(evs, openCardId)) {
+            if (drawer.contains(document.activeElement)) drawerStale = true;
+            else openCard(openCardId, { quiet: true });
+          }
+        } else if (got && Number(got.seq) > since) {
+          since = Number(got.seq);
+        }
+      } catch (err) {
+        if (stop.signal.aborted) return;
+        result = 'failed';
+        fails += 1;
+        if (err.status === 404 || err.status === 403) return;
+      }
+      setTimeout(turn, BM.nextWait(result, fails));
+    };
+    turn();
+  }
+
+  // ── drawing the board ────────────────────────────────────────────────────
+
+  function drawNone() {
+    view = null;
+    lanesEl.replaceChildren();
+    lanesEl.hidden = true;
+    pilot.hidden = true;
+    find.hidden = true;
+    newCard.hidden = true;
+    settings.hidden = true;
+    pick.hidden = true;
+    name.textContent = 'Boards';
+    key.textContent = '';
+    empty.hidden = false;
+    empty.replaceChildren();
+    empty.appendChild(_el('h3', 'bd-empty-t', 'No boards yet'));
+    empty.appendChild(_el('p', 'bd-empty-p',
+      'A board holds the work as cards. Hand a card to Apollo and it becomes a goal with a lead; the card moves as the goal does.'));
+    empty.appendChild(_btn('is-primary', 'New board', () => openNewBoard(), { icon: 'plus' }));
+    _route();
+  }
+
+  function drawHead() {
+    if (!view) return;
+    empty.hidden = true;
+    lanesEl.hidden = false;
+    pilot.hidden = false;
+    find.hidden = false;
+    pick.hidden = boards.length < 2;
+    pick.value = view.id;
+    name.textContent = view.name;
+    key.textContent = view.key;
+    newCard.hidden = !editor();
+    settings.hidden = !BM.may(role(), 'admin');
+    const adm = BM.may(role(), 'admin');
+    for (const b of pilotBtns) {
+      const on = b.dataset.v === (view.autopilot || 'off');
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+      b.disabled = !adm;
+    }
+    pilot.dataset.v = view.autopilot || 'off';
+  }
+
+  function drawLanes(force = false) {
+    if (!view) return;
+    const me = view.owner && view.role === 'owner' ? view.owner : '';
+    const ls = BM.lanes(view, filter, me);
+    const sig = JSON.stringify([filter, view.role, ls.map((l) => [l.column, l.count, l.cards])]);
+    if (!force && sig === lastSig) return;
+    lastSig = sig;
+    const scroll = lanesEl.scrollLeft;
+    lanesEl.replaceChildren();
+    for (const l of ls) lanesEl.appendChild(drawLane(l));
+    lanesEl.scrollLeft = scroll;
+  }
+
+  function drawLane(l) {
+    const col = l.column;
+    const lane = _el('section', `bd-lane${l.over ? ' is-over' : ''}`);
+    lane.dataset.kind = col.kind;
+    lane.dataset.columnId = col.id;
+    lane.setAttribute('aria-label', col.name);
+    const h = _el('header', 'bd-lane-h');
+    h.appendChild(_el('span', 'bd-lane-lamp'));
+    h.appendChild(_el('h3', 'bd-lane-t', col.name));
+    const n = _el('span', 'bd-lane-n', col.wip_limit ? `${l.count}/${col.wip_limit}` : String(l.count));
+    if (l.over) n.title = `Over its limit of ${col.wip_limit}`;
+    h.appendChild(n);
+    if (editor() && col.kind !== 'done') {
+      h.appendChild(_btn('is-icon bd-lane-add', '', () => quickAdd(col, lane), { icon: 'plus', label: `Add a card to ${col.name}` }));
+    }
+    lane.appendChild(h);
+    if (col.wip_limit) {
+      const meter = _el('div', 'bd-wip');
+      const fill = _el('span', 'bd-wip-fill');
+      fill.style.width = `${Math.min(100, Math.round((l.count / col.wip_limit) * 100))}%`;
+      meter.appendChild(fill);
+      lane.appendChild(meter);
+    }
+    const list = _el('div', 'bd-cards');
+    list.dataset.columnId = col.id;
+    for (const c of l.cards) list.appendChild(drawCardTile(c));
+    if (!l.cards.length) list.appendChild(_el('p', 'bd-lane-none', filter ? 'Nothing matches.' : (col.kind === 'inbox' ? 'New work lands here.' : 'Empty')));
+    if (editor()) wireDrop(list, col, l.cards);
+    lane.appendChild(list);
+    return lane;
+  }
+
+  function drawCardTile(c) {
+    const t = _el('article', `bd-card${c.id === openCardId ? ' is-open' : ''}${c.proposal ? ' is-proposed' : ''}`);
+    t.dataset.cardId = c.id;
+    t.dataset.priority = c.priority || 'none';
+    t.tabIndex = 0;
+    t.setAttribute('role', 'button');
+    t.setAttribute('aria-label', `${c.ref}: ${c.title}`);
+    const top = _el('div', 'bd-card-top');
+    top.appendChild(_el('span', 'bd-ref', c.ref));
+    if (c.kind && c.kind !== 'task') top.appendChild(_el('span', `bd-kind is-${c.kind}`, c.kind));
+    if (c.proposal) top.appendChild(_el('span', 'bd-badge', 'Proposed'));
+    t.appendChild(top);
+    t.appendChild(_el('h4', 'bd-card-t', c.title));
+    if ((c.labels || []).length) {
+      const labs = _el('div', 'bd-labels');
+      for (const lab of c.labels.slice(0, 4)) labs.appendChild(_el('span', 'bd-label', lab));
+      if (c.labels.length > 4) labs.appendChild(_el('span', 'bd-label is-more', `+${c.labels.length - 4}`));
+      t.appendChild(labs);
+    }
+    const foot = _el('div', 'bd-card-foot');
+    const lp = BM.lamp(c);
+    if (lp) {
+      const l = _el('span', `bd-lamp ${lp.cls}`);
+      l.appendChild(_el('span', 'bd-lamp-dot'));
+      l.appendChild(_el('span', 'bd-lamp-t', lp.words));
+      foot.appendChild(l);
+    }
+    const ck = BM.checklist(c);
+    if (ck) {
+      const bar = _el('span', 'bd-check');
+      bar.title = `${ck.text} done`;
+      const track = _el('span', 'bd-check-track');
+      const fill = _el('span', 'bd-check-fill');
+      fill.style.width = `${Math.round(ck.share * 100)}%`;
+      track.appendChild(fill);
+      bar.appendChild(track);
+      bar.appendChild(_el('span', 'bd-check-t', ck.text));
+      foot.appendChild(bar);
+    }
+    const who = BM.holder(c);
+    if (who) {
+      const m = _el('span', `bd-who${c.goal || c.delegate ? ' is-agent' : ''}`, BM.initials(c.goal ? (c.goal.lead_agent || 'Apollo') : (c.delegate || c.assignee)));
+      m.title = who;
+      foot.appendChild(m);
+    }
+    if (foot.childNodes.length) t.appendChild(foot);
+    t.addEventListener('click', () => openCard(c.id));
+    t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCard(c.id); } });
+    if (editor()) {
+      t.draggable = true;
+      t.addEventListener('dragstart', (e) => {
+        dragId = c.id;
+        t.classList.add('is-dragging');
+        root.classList.add('is-dragging');
+        try { e.dataTransfer.setData('text/plain', c.id); e.dataTransfer.effectAllowed = 'move'; } catch (_) { /* no data transfer */ }
+      });
+      t.addEventListener('dragend', () => {
+        dragId = '';
+        t.classList.remove('is-dragging');
+        root.classList.remove('is-dragging');
+        for (const m of root.querySelectorAll('.bd-drop')) m.remove();
+        for (const z of root.querySelectorAll('.bd-cards.is-target')) z.classList.remove('is-target');
+      });
+    }
+    return t;
+  }
+
+  function wireDrop(list, col, cards) {
+    let marker = null;
+    const beforeAt = (y) => {
+      for (const n of list.querySelectorAll('.bd-card:not(.is-dragging)')) {
+        const r = n.getBoundingClientRect();
+        if (y < r.top + r.height / 2) return n;
+      }
+      return null;
+    };
+    list.addEventListener('dragover', (e) => {
+      if (!dragId) return;
+      e.preventDefault();
+      list.classList.add('is-target');
+      if (!marker) marker = _el('div', 'bd-drop');
+      const at = beforeAt(e.clientY);
+      if (at) list.insertBefore(marker, at);
+      else list.appendChild(marker);
+    });
+    list.addEventListener('dragleave', (e) => {
+      if (e.relatedTarget && list.contains(e.relatedTarget)) return;
+      list.classList.remove('is-target');
+      if (marker) { marker.remove(); marker = null; }
+    });
+    list.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      const id = dragId || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+      const at = beforeAt(e.clientY);
+      list.classList.remove('is-target');
+      if (marker) { marker.remove(); marker = null; }
+      if (!id) return;
+      const tile = root.querySelector(`.bd-card[data-card-id="${CSS.escape(id)}"]`);
+      if (tile) { if (at) list.insertBefore(tile, at); else list.appendChild(tile); }
+      const place = BM.dropPlace(cards, id, at ? at.dataset.cardId : '');
+      dragId = '';
+      await move(id, col.id, place);
+    });
+  }
+
+  async function move(cardId, columnId, place = {}) {
+    try {
+      await api(`/api/boards/cards/${encodeURIComponent(cardId)}/move`, { method: 'POST', body: { column: columnId, ...place } });
+    } catch (err) {
+      _fail(err);
+    }
+    lastSig = '';
+    await reload();
+    if (openCardId === cardId) openCard(cardId, { quiet: true });
+  }
+
+  async function setPilot(v) {
+    if (!view || view.autopilot === v) return;
+    try {
+      view = await api(`/api/boards/${encodeURIComponent(view.id)}`, { method: 'PATCH', body: { autopilot: v } });
+      drawHead();
+      toast(v === 'auto' ? 'Autopilot is on: Apollo hands Ready cards to goals.' : v === 'suggest' ? 'Apollo will propose a lead for each card.' : 'Autopilot is off.');
+    } catch (err) { _fail(err); }
+  }
+
+  // ── adding ───────────────────────────────────────────────────────────────
+
+  function quickAdd(col, laneEl) {
+    if (!view || !editor()) return;
+    const target = col || (view.columns || []).find((c) => c.kind === 'backlog') || (view.columns || [])[0];
+    const lane = laneEl || lanesEl.querySelector(`.bd-lane[data-column-id="${CSS.escape(target.id)}"]`);
+    if (!lane) return;
+    const had = lane.querySelector('.bd-quick');
+    if (had) { had.querySelector('textarea').focus(); return; }
+    const form = _el('form', 'bd-quick');
+    const t = _input('textarea', '', { rows: 2, maxlength: 160, placeholder: 'What needs doing?', 'aria-label': 'New card title' });
+    const acts = _el('div', 'bd-acts');
+    acts.appendChild(_btn('is-primary is-small', 'Add', null, { type: 'submit' }));
+    acts.appendChild(_btn('is-ghost is-small', 'Cancel', () => form.remove()));
+    form.appendChild(t);
+    form.appendChild(acts);
+    lane.querySelector('.bd-cards').prepend(form);
+    t.focus();
+    t.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+      if (e.key === 'Escape') form.remove();
+    });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const title = t.value.trim();
+      if (!title) { t.focus(); return; }
+      t.disabled = true;
+      try {
+        const got = await api(`/api/boards/${encodeURIComponent(view.id)}/cards`, { method: 'POST', body: { title, column: target.id } });
+        if (got && got.possible_duplicate) toast(`Filed. It looks like ${got.possible_duplicate.ref}: ${got.possible_duplicate.title}`);
+        form.remove();
+        lastSig = '';
+        await reload();
+      } catch (err) {
+        t.disabled = false;
+        _fail(err);
+      }
+    });
+  }
+
+  // ── the card's drawer ────────────────────────────────────────────────────
+
+  let card = null;
+
+  async function openCard(id, { quiet = false } = {}) {
+    if (!id) return;
+    openCardId = id;
+    try {
+      card = await api(`/api/boards/cards/${encodeURIComponent(id)}`);
+    } catch (err) {
+      if (!quiet) _fail(err);
+      if (err.status === 404 || err.status === 403) { openCardId = ''; if (drawer.open) drawer.close(); }
+      return;
+    }
+    if (dead || openCardId !== id) return;
+    if (view && card.board && card.board.id !== view.id) { await load(card.board.id); }
+    drawCard();
+    if (!drawer.open) { try { drawer.showModal(); } catch (_) { drawer.setAttribute('open', ''); } }
+    for (const n of root.querySelectorAll('.bd-card.is-open')) n.classList.remove('is-open');
+    const tile = root.querySelector(`.bd-card[data-card-id="${CSS.escape(id)}"]`);
+    if (tile) tile.classList.add('is-open');
+    if (!quiet) _route();
+  }
+
+  async function patch(fields) {
+    if (!card) return;
+    try {
+      card = await api(`/api/boards/cards/${encodeURIComponent(card.id)}`, { method: 'PATCH', body: fields });
+      lastSig = '';
+      reload();
+    } catch (err) {
+      _fail(err);
+    }
+  }
+
+  /** A press that asks the server to do something with the open card; the
+   *  button says it is busy, and a second press sends nothing. */
+  async function act(url, body, busyBtn, words) {
+    if (!card) return null;
+    if (busyBtn) { busyBtn.disabled = true; busyBtn.dataset.words = busyBtn.textContent; busyBtn.querySelector('.bd-btn-t').textContent = words; }
+    try {
+      const got = await api(url, { method: 'POST', body: body || {} });
+      card = got;
+      lastSig = '';
+      reload();
+      drawCard();
+      return got;
+    } catch (err) {
+      _fail(err);
+      if (busyBtn && busyBtn.isConnected) { busyBtn.disabled = false; busyBtn.querySelector('.bd-btn-t').textContent = busyBtn.dataset.words; }
+      return null;
+    }
+  }
+
+  function drawCard() {
+    if (!card) return;
+    const c = card;
+    const can = BM.may((c.board && c.board.role) || role(), 'editor');
+    drawer.replaceChildren();
+    drawer.dataset.priority = c.priority || 'none';
+
+    const top = _el('header', 'bd-dr-head');
+    const crumbs = _el('div', 'bd-dr-crumbs');
+    crumbs.appendChild(_el('span', 'bd-ref', c.ref));
+    if (c.board) crumbs.appendChild(_el('span', 'bd-dr-board', c.board.name));
+    top.appendChild(crumbs);
+    top.appendChild(_btn('is-icon', '', () => drawer.close(), { icon: 'close', label: 'Close' }));
+    drawer.appendChild(top);
+
+    const title = _input('textarea', c.title, { rows: 1, maxlength: 160, 'aria-label': 'Title' });
+    title.classList.add('bd-dr-title');
+    title.readOnly = !can;
+    title.addEventListener('change', () => { const v = title.value.trim(); if (v && v !== c.title) patch({ title: v }); });
+    title.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); title.blur(); } });
+    drawer.appendChild(title);
+
+    // The facts, side by side.
+    const facts = _el('div', 'bd-dr-facts');
+    const colSel = _select((view ? view.columns : []).map((x) => [x.id, x.name]), c.column_id);
+    colSel.disabled = !can;
+    colSel.addEventListener('change', () => move(c.id, colSel.value, {}));
+    facts.appendChild(_field('Column', colSel));
+    const pri = _select(BM.PRIORITIES.map((p) => [p, _words(p)]), c.priority || 'none');
+    pri.disabled = !can;
+    pri.addEventListener('change', () => patch({ priority: pri.value }));
+    facts.appendChild(_field('Priority', pri));
+    const kind = _select(BM.KINDS.map((k) => [k, _words(k)]), c.kind || 'task');
+    kind.disabled = !can;
+    kind.addEventListener('change', () => patch({ kind: kind.value }));
+    facts.appendChild(_field('Kind', kind));
+    const due = _input('date', c.due ? String(c.due).slice(0, 10) : '', { 'aria-label': 'Due' });
+    due.disabled = !can;
+    due.addEventListener('change', () => patch({ due: due.value || null }));
+    facts.appendChild(_field('Due', due));
+    const labels = _input('text', (c.labels || []).join(', '), { placeholder: 'ui, api', maxlength: 400 });
+    labels.disabled = !can;
+    labels.addEventListener('change', () => patch({ labels: labels.value.split(',').map((s) => s.trim()).filter(Boolean) }));
+    facts.appendChild(_field('Labels', labels, 'is-wide'));
+    const own = _el('div', 'bd-own');
+    own.appendChild(_el('span', 'bd-own-t', c.assignee ? c.assignee : 'No one has it yet'));
+    if (can && !c.goal) {
+      const mine = !!c.assignee;
+      const b = _btn('is-ghost is-small', mine ? 'Let go' : 'Take it', async () => {
+        const got = await act(mine ? `/api/boards/cards/${encodeURIComponent(c.id)}/release` : `/api/boards/cards/${encodeURIComponent(c.id)}/claim`, {}, b, mine ? 'Letting go…' : 'Taking…');
+        if (got) toast(mine ? 'Let go.' : 'It is yours.');
+      });
+      own.appendChild(b);
+    }
+    facts.appendChild(_field('Assignee', own, 'is-wide'));
+    drawer.appendChild(facts);
+
+    drawer.appendChild(drawGoal(c, can));
+
+    const body = _input('textarea', c.body || '', { rows: 5, maxlength: 20000, placeholder: can ? 'Describe the work' : '' });
+    body.readOnly = !can;
+    body.addEventListener('change', () => { if (body.value !== (c.body || '')) patch({ body: body.value }); });
+    drawer.appendChild(_sec('Description', body));
+
+    drawer.appendChild(drawChecklist(c, can));
+
+    if (c.plan || c.notes || c.branch || c.pr_url) {
+      const work = _el('div', 'bd-work');
+      if (c.plan) work.appendChild(_pre('Plan', c.plan));
+      if (c.notes) work.appendChild(_pre('Notes', c.notes));
+      if (c.branch) work.appendChild(_kv('Branch', c.branch));
+      if (c.pr_url) work.appendChild(_kv('Pull request', c.pr_url));
+      drawer.appendChild(_sec('The work so far', work));
+    }
+
+    if ((c.links || []).length || (c.sub_cards || []).length || can) {
+      const rel = _el('div', 'bd-rel');
+      for (const l of c.links || []) rel.appendChild(_relRow(_words(l.kind), l));
+      for (const s of c.sub_cards || []) rel.appendChild(_relRow('Sub-card', { card_id: s.id, ref: s.ref, title: s.title }));
+      if (can) rel.appendChild(drawLinkForm(c));
+      drawer.appendChild(_sec('Linked', rel));
+    }
+
+    drawer.appendChild(drawComments(c, can));
+    const activity = _el('ol', 'bd-activity');
+    drawer.appendChild(_sec('Activity', activity));
+    readActivity(c.id, activity);
+  }
+
+  function _sec(title, content) {
+    const s = _el('section', 'bd-dr-sec');
+    s.appendChild(_el('h5', 'bd-dr-sec-t', title));
+    s.appendChild(content);
+    return s;
+  }
+
+  function _pre(label, text) {
+    const d = _el('div', 'bd-pre');
+    d.appendChild(_el('span', 'bd-field-l', label));
+    d.appendChild(_el('p', 'bd-pre-t', text));
+    return d;
+  }
+
+  function _kv(k, v) {
+    const d = _el('p', 'bd-kv');
+    d.appendChild(_el('span', 'bd-field-l', k));
+    d.appendChild(_el('code', 'bd-kv-v', v));
+    return d;
+  }
+
+  function _relRow(kindWords, l) {
+    const r = _btn('bd-rel-row', '', () => openCard(l.card_id));
+    r.appendChild(_el('span', 'bd-rel-k', kindWords));
+    r.appendChild(_el('span', 'bd-ref', l.ref));
+    r.appendChild(_el('span', 'bd-rel-t', l.title));
+    return r;
+  }
+
+  function drawLinkForm(c) {
+    const f = _el('form', 'bd-link-f');
+    const kind = _select([['blocks', 'Blocks'], ['relates', 'Relates to'], ['duplicates', 'Duplicates']], 'relates');
+    kind.setAttribute('aria-label', 'How they are linked');
+    const other = _input('text', '', { maxlength: 40, placeholder: `${(view && view.key) || 'KEY'}-12`, 'aria-label': 'The other card' });
+    const add = _btn('is-ghost is-small', 'Link', null, { type: 'submit' });
+    f.appendChild(kind);
+    f.appendChild(other);
+    f.appendChild(add);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ref = other.value.trim().toUpperCase();
+      if (!ref) { other.focus(); return; }
+      const got = await act(`/api/boards/cards/${encodeURIComponent(c.id)}/links`, { other: ref, kind: kind.value }, add, 'Linking…');
+      if (got) { await openCard(c.id, { quiet: true }); }
+    });
+    return f;
+  }
+
+  function drawGoal(c, can) {
+    const g = c.goal;
+    const box = _el('section', `bd-goal${g ? ` is-${g.state}` : ''}`);
+    if (!g) {
+      if (!can || c.column === 'done') { box.hidden = true; return box; }
+      const p = c.proposal;
+      const head = _el('div', 'bd-goal-h');
+      head.appendChild(_icon('spark'));
+      head.appendChild(_el('h5', 'bd-goal-t', p ? 'Apollo proposes' : 'Hand it to Apollo'));
+      box.appendChild(head);
+      if (p) {
+        if (p.lead_agent || (p.lead && p.lead.name)) box.appendChild(_el('p', 'bd-goal-p', `Lead: ${p.lead_agent || p.lead.name}`));
+        if (p.why) box.appendChild(_el('p', 'bd-goal-p', p.why));
+        if (p.plan) box.appendChild(_el('p', 'bd-goal-plan', p.plan));
+      } else {
+        box.appendChild(_el('p', 'bd-goal-p', 'Apollo makes it a goal, picks a lead and starts. The card follows the goal across the board.'));
+      }
+      // A lead by name (a saved agent) is optional: without one Apollo writes a
+      // temporary lead for this goal alone.
+      const lead = _input('text', p ? (p.lead_agent || '') : '', { maxlength: 120, placeholder: 'Apollo picks one', 'aria-label': 'Lead agent (optional)' });
+      box.appendChild(_field('Lead (optional)', lead));
+      const acts = _el('div', 'bd-acts');
+      const go = _btn('is-primary', p ? 'Start it' : 'Hand to Apollo', async () => {
+        const who = lead.value.trim();
+        const body = who ? { lead_agent: who } : (p ? { lead_agent: p.lead_agent || null, lead: p.lead || null } : {});
+        const got = await act(`/api/boards/cards/${encodeURIComponent(c.id)}/delegate`, body, go, 'Starting…');
+        if (got) toast(got.started === false ? (got.why || 'Made a goal, but it has not started.') : 'On it. The card moves as the goal does.');
+      }, { icon: 'spark' });
+      acts.appendChild(go);
+      if (!p) {
+        // On a Suggest board a person can leave the lead for later: the card
+        // shows as Proposed until someone presses Start.
+        const later = _btn('is-ghost', 'Propose for later', async () => {
+          const who = lead.value.trim();
+          const got = await act(`/api/boards/cards/${encodeURIComponent(c.id)}/propose`, { lead_agent: who || null, why: 'Proposed from the board.' }, later, 'Saving…');
+          if (got) toast('Proposed. Press Start it when you are ready.');
+        });
+        acts.appendChild(later);
+      }
+      box.appendChild(acts);
+      return box;
+    }
+    const head = _el('div', 'bd-goal-h');
+    const lp = BM.lamp(c);
+    const lamp = _el('span', `bd-lamp ${lp ? lp.cls : ''}`);
+    lamp.appendChild(_el('span', 'bd-lamp-dot'));
+    lamp.appendChild(_el('span', 'bd-lamp-t', g.state_words || _words(g.state)));
+    head.appendChild(lamp);
+    head.appendChild(_el('span', 'bd-goal-lead', g.lead_agent ? `Led by ${g.lead_agent}` : 'Apollo goal'));
+    if (g.tokens || g.spent_tokens) head.appendChild(_el('span', 'bd-goal-spend', `${Number(g.spent_tokens || g.tokens).toLocaleString()} tokens`));
+    box.appendChild(head);
+    if (g.sealed) {
+      box.appendChild(_el('p', 'bd-goal-p', 'This goal is sealed; only its owner sees inside it.'));
+    } else {
+      if (g.question && g.state === 'needs_you') {
+        const q = _el('div', 'bd-ask');
+        q.appendChild(_el('p', 'bd-ask-q', g.question));
+        if (can) {
+          const f = _el('form', 'bd-ask-f');
+          const a = _input('textarea', '', { rows: 2, maxlength: 8000, placeholder: 'Your answer', 'aria-label': 'Your answer' });
+          const send = _btn('is-primary is-small', 'Answer', null, { type: 'submit' });
+          f.appendChild(a);
+          f.appendChild(send);
+          f.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const words = a.value.trim();
+            if (!words) { a.focus(); return; }
+            const got = await act(`/api/boards/cards/${encodeURIComponent(c.id)}/answer`, { answer: words }, send, 'Sending…');
+            if (got) toast('Answered. The lead picks it up from here.');
+          });
+          q.appendChild(f);
+        }
+        box.appendChild(q);
+      } else if (g.next_step) {
+        box.appendChild(_el('p', 'bd-goal-p', g.next_step));
+      }
+      if (g.outcome) box.appendChild(_el('p', 'bd-goal-out', g.outcome));
+      if ((g.steps || []).length) {
+        const ol = _el('ol', 'bd-steps');
+        for (const s of g.steps) {
+          const li = _el('li', s.done ? 'is-done' : '', s.text);
+          ol.appendChild(li);
+        }
+        box.appendChild(ol);
+      }
+    }
+    const acts = _el('div', 'bd-acts');
+    if (opts.onGoal) acts.appendChild(_btn('is-ghost is-small', 'Open in Apollo', () => { drawer.close(); opts.onGoal(g.id); }));
+    if (can && g.state !== 'done') {
+      const stop = _btn('is-danger is-small', 'Stop', async () => {
+        const got = await act(`/api/boards/cards/${encodeURIComponent(c.id)}/stop`, {}, stop, 'Stopping…');
+        if (got) toast('Stopped.');
+      }, { icon: 'stop' });
+      acts.appendChild(stop);
+    }
+    if (acts.childNodes.length) box.appendChild(acts);
+    return box;
+  }
+
+  function drawChecklist(c, can) {
+    const list = _el('ul', 'bd-acc');
+    const items = c.acceptance || [];
+    items.forEach((a, i) => {
+      const li = _el('li', a.done ? 'is-done' : '');
+      const box = _el('input', 'bd-tick');
+      box.type = 'checkbox';
+      box.checked = !!a.done;
+      box.disabled = !can;
+      box.setAttribute('aria-label', a.text);
+      box.addEventListener('change', () => {
+        const next = items.map((x, j) => ({ text: x.text, done: j === i ? box.checked : !!x.done }));
+        patch({ acceptance: next }).then(() => drawCard());
+      });
+      li.appendChild(box);
+      li.appendChild(_el('span', 'bd-acc-t', a.text));
+      list.appendChild(li);
+    });
+    const wrap = _el('div', 'bd-acc-wrap');
+    wrap.appendChild(list);
+    if (can) {
+      const f = _el('form', 'bd-acc-add');
+      const t = _input('text', '', { maxlength: 300, placeholder: 'Add what "done" means', 'aria-label': 'Add a checklist line' });
+      f.appendChild(t);
+      f.appendChild(_btn('is-ghost is-small', 'Add', null, { type: 'submit' }));
+      f.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const line = t.value.trim();
+        if (!line) return;
+        patch({ acceptance: [...items.map((x) => ({ text: x.text, done: !!x.done })), { text: line, done: false }] }).then(() => drawCard());
+      });
+      wrap.appendChild(f);
+    }
+    const ck = BM.checklist(c);
+    return _sec(ck ? `Done when (${ck.text})` : 'Done when', wrap);
+  }
+
+  function drawComments(c, can) {
+    const wrap = _el('div', 'bd-comments');
+    for (const m of c.comments || []) {
+      const row = _el('div', `bd-comment${/^(agent:|goal:|apollo$)/.test(m.author || '') ? ' is-agent' : ''}`);
+      const h = _el('div', 'bd-comment-h');
+      h.appendChild(_el('span', 'bd-who', BM.initials(m.author)));
+      h.appendChild(_el('span', 'bd-comment-a', m.author));
+      h.appendChild(_el('time', 'bd-comment-at', m.at ? new Date(m.at).toLocaleString() : ''));
+      row.appendChild(h);
+      row.appendChild(_el('p', 'bd-comment-b', m.body));
+      wrap.appendChild(row);
+    }
+    if (!(c.comments || []).length) wrap.appendChild(_el('p', 'bd-lane-none', 'No comments yet.'));
+    if (can) {
+      const f = _el('form', 'bd-comment-f');
+      const t = _input('textarea', '', { rows: 2, maxlength: 8000, placeholder: 'Comment, or tell the lead something', 'aria-label': 'Comment' });
+      const send = _btn('is-small', 'Comment', null, { type: 'submit' });
+      f.appendChild(t);
+      f.appendChild(send);
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const body = t.value.trim();
+        if (!body) return;
+        send.disabled = true;
+        try {
+          await api(`/api/boards/cards/${encodeURIComponent(c.id)}/comments`, { method: 'POST', body: { body } });
+          t.value = '';
+          await openCard(c.id, { quiet: true });
+        } catch (err) { _fail(err); send.disabled = false; }
+      });
+      wrap.appendChild(f);
+    }
+    return _sec('Comments', wrap);
+  }
+
+  async function readActivity(id, list) {
+    if (!view) return;
+    try {
+      const got = await api(`/api/boards/${encodeURIComponent(view.id)}/events?card=${encodeURIComponent(id)}`);
+      const evs = ((got && got.events) || []).slice(-30).reverse();
+      list.replaceChildren();
+      for (const e of evs) {
+        const li = _el('li', 'bd-act');
+        li.appendChild(_el('span', 'bd-act-a', e.actor || 'Pantheon'));
+        li.appendChild(_el('span', 'bd-act-k', _words(e.kind)));
+        if (e.data && e.data.column) li.appendChild(_el('span', 'bd-act-d', `→ ${_words(e.data.column)}`));
+        li.appendChild(_el('time', 'bd-act-at', e.at ? new Date(e.at).toLocaleString() : ''));
+        list.appendChild(li);
+      }
+      if (!evs.length) list.appendChild(_el('li', 'bd-lane-none', 'Nothing yet.'));
+    } catch (_) { /* the drawer is whole without it */ }
+  }
+
+  // ── dialogs: a new board, the board's settings ──────────────────────────
+
+  function _dialog(titleText, build, onSave, saveWords = 'Save') {
+    dialog.replaceChildren();
+    const f = _el('form', 'bd-dlg');
+    f.method = 'dialog';
+    const h = _el('header', 'bd-dlg-h');
+    h.appendChild(_el('h3', 'bd-dlg-t', titleText));
+    h.appendChild(_btn('is-icon', '', () => dialog.close(), { icon: 'close', label: 'Close' }));
+    f.appendChild(h);
+    const body = _el('div', 'bd-dlg-b');
+    build(body);
+    f.appendChild(body);
+    const acts = _el('div', 'bd-acts bd-dlg-acts');
+    const save = _btn('is-primary', saveWords, null, { type: 'submit' });
+    acts.appendChild(_btn('is-ghost', 'Cancel', () => dialog.close()));
+    acts.appendChild(save);
+    f.appendChild(acts);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      save.disabled = true;
+      try {
+        if (await onSave()) dialog.close();
+      } catch (err) { _fail(err); } finally { save.disabled = false; }
+    });
+    dialog.appendChild(f);
+    try { dialog.showModal(); } catch (_) { dialog.setAttribute('open', ''); }
+  }
+
+  function _pilotPicker(value) {
+    const sel = _select(BM.AUTOPILOT.map(([v, w, why]) => [v, `${w}: ${why}`]), value || 'suggest');
+    return sel;
+  }
+
+  function openNewBoard() {
+    let nm; let k; let proj; let ap;
+    _dialog('New board', (b) => {
+      nm = _input('text', '', { maxlength: 80, placeholder: 'Pantheon', required: 'required' });
+      k = _input('text', '', { maxlength: 6, placeholder: 'PAN', 'aria-describedby': 'bd-key-hint' });
+      proj = _input('text', '', { maxlength: 400, placeholder: '/workspace/pantheon (optional)' });
+      ap = _pilotPicker('suggest');
+      b.appendChild(_field('Name', nm));
+      const kf = _field('Key', k);
+      kf.appendChild(_el('span', 'bd-hint', 'Cards are numbered with it: PAN-12.'));
+      b.appendChild(kf);
+      b.appendChild(_field('Project folder', proj));
+      b.appendChild(_field('Autopilot', ap));
+      setTimeout(() => nm.focus(), 0);
+    }, async () => {
+      const got = await api('/api/boards', { method: 'POST', body: {
+        name: nm.value.trim(), key: k.value.trim() || null, project_path: proj.value.trim() || null, autopilot: ap.value,
+      } });
+      boards = [];
+      await readBoards();
+      view = null;
+      await load(got.id);
+      toast(`${got.name} is ready. New work lands in its Inbox.`);
+      return true;
+    }, 'Make it');
+  }
+
+  function openSettings() {
+    if (!view) return;
+    const v = view;
+    const owner = v.role === 'owner';
+    let nm; let proj; let guide; let budget; let newColKind; let newColName; const colRows = []; const memberRows = [];
+    _dialog('Board settings', (b) => {
+      nm = _input('text', v.name, { maxlength: 80 });
+      proj = _input('text', v.project_path || '', { maxlength: 400, placeholder: 'Where its code lives (optional)' });
+      guide = _input('textarea', v.guidance || '', { rows: 4, maxlength: 12000, placeholder: 'What Apollo should know when it sorts and hands out this board\'s cards' });
+      budget = _input('number', v.budget_tokens || '', { min: 0, step: 1000, placeholder: 'No cap' });
+      b.appendChild(_field('Name', nm));
+      b.appendChild(_field('Project folder', proj));
+      b.appendChild(_field('Guidance for Apollo', guide));
+      const bf = _field('Token budget per goal', budget);
+      bf.appendChild(_el('span', 'bd-hint', 'Paid models only. Local models have no cap.'));
+      b.appendChild(bf);
+
+      const cols = _el('fieldset', 'bd-set-cols');
+      cols.appendChild(_el('legend', 'bd-field-l', 'Columns'));
+      for (const c of v.columns || []) {
+        const row = _el('div', 'bd-set-row');
+        const n = _input('text', c.name, { maxlength: 40, 'aria-label': 'Column name' });
+        const w = _input('number', c.wip_limit || '', { min: 0, max: 999, placeholder: 'No limit', 'aria-label': `${c.name} WIP limit` });
+        row.appendChild(_el('span', 'bd-set-kind', _words(c.kind)));
+        row.appendChild(n);
+        row.appendChild(w);
+        colRows.push({ c, n, w });
+        cols.appendChild(row);
+      }
+      const addCol = _el('div', 'bd-set-row bd-set-add');
+      newColKind = _select(BM.COLUMN_KINDS.map((k) => [k, _words(k)]), 'review');
+      newColKind.setAttribute('aria-label', 'Kind of the new column');
+      newColName = _input('text', '', { maxlength: 40, placeholder: 'Add a column', 'aria-label': 'New column name' });
+      addCol.appendChild(newColKind);
+      addCol.appendChild(newColName);
+      cols.appendChild(addCol);
+      b.appendChild(cols);
+
+      if (owner) {
+        const mem = _el('fieldset', 'bd-set-cols');
+        mem.appendChild(_el('legend', 'bd-field-l', 'Shared with'));
+        const list = _el('div', 'bd-set-mem');
+        const addRow = (m = { name: '', role: 'editor' }) => {
+          const row = _el('div', 'bd-set-row');
+          const n = _input('text', m.name, { maxlength: 120, placeholder: 'Their account name', 'aria-label': 'Account name' });
+          const r = _select(BM.ROLES.map((x) => [x, _words(x)]), m.role);
+          const x = _btn('is-icon', '', () => { row.remove(); memberRows.splice(memberRows.indexOf(entry), 1); }, { icon: 'close', label: 'Remove' });
+          const entry = { n, r };
+          row.appendChild(n); row.appendChild(r); row.appendChild(x);
+          memberRows.push(entry);
+          list.appendChild(row);
+        };
+        for (const m of v.members || []) addRow(m);
+        mem.appendChild(list);
+        mem.appendChild(_btn('is-ghost is-small', 'Add a person', () => addRow(), { icon: 'plus' }));
+        b.appendChild(mem);
+      }
+    }, async () => {
+      const fields = {};
+      if (nm.value.trim() && nm.value.trim() !== v.name) fields.name = nm.value.trim();
+      if ((proj.value.trim() || null) !== (v.project_path || null)) fields.project_path = proj.value.trim() || null;
+      if (guide.value !== (v.guidance || '')) fields.guidance = guide.value;
+      const bt = budget.value === '' ? null : Number(budget.value);
+      if (bt !== (v.budget_tokens || null)) fields.budget_tokens = bt;
+      if (owner) {
+        const members = memberRows.map((m) => ({ name: m.n.value.trim(), role: m.r.value })).filter((m) => m.name);
+        if (JSON.stringify(members) !== JSON.stringify((v.members || []).map((m) => ({ name: m.name, role: m.role })))) fields.members = members;
+      }
+      if (Object.keys(fields).length) {
+        view = await api(`/api/boards/${encodeURIComponent(v.id)}`, { method: 'PATCH', body: fields });
+      }
+      for (const { c, n, w } of colRows) {
+        const change = {};
+        if (n.value.trim() && n.value.trim() !== c.name) change.name = n.value.trim();
+        const wl = w.value === '' || Number(w.value) === 0 ? null : Number(w.value);
+        if (wl !== (c.wip_limit || null)) change.wip_limit = wl;
+        if (Object.keys(change).length) {
+          await api(`/api/boards/${encodeURIComponent(v.id)}/columns/${encodeURIComponent(c.id)}`, { method: 'PATCH', body: change });
+        }
+      }
+      if (newColName.value.trim()) {
+        await api(`/api/boards/${encodeURIComponent(v.id)}/columns`, { method: 'POST', body: { name: newColName.value.trim(), kind: newColKind.value } });
+      }
+      boards = [];
+      await readBoards();
+      lastSig = '';
+      await reload();
+      return true;
+    });
+  }
+
+  // ── the view's handle ────────────────────────────────────────────────────
+
+  function destroy() {
+    dead = true;
+    clearTimeout(reloadTimer);
+    if (watchStop) watchStop.abort();
+    if (drawer.open) drawer.close();
+    if (dialog.open) dialog.close();
+    drawer.remove();
+    dialog.remove();
+    root.remove();
+  }
+
+  load(opts.board || '');
+
+  return {
+    root,
+    load,
+    openCard,
+    reload,
+    newBoard: openNewBoard,
+    destroy,
+    boardId: () => (view ? view.id : ''),
+    cardId: () => openCardId,
+  };
+}
+
+export default { createBoardView, api };

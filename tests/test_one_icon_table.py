@@ -362,6 +362,8 @@ def test_no_module_hand_writes_a_play_stop_or_chevron_svg_any_more():
                 n.strip() for n in m.group(1).split(",") if n.strip())
     assert importers == {
         "static/js/admin.js": ["chevronIcon"],
+        # `B2450`: Stop on a card's Apollo goal, in the board's drawer.
+        "static/js/boardsView.js": ["STOP_GLYPH"],
         "static/js/chat.js": ["playIcon", "stopIcon"],
         # `B1530`: the drawn fork, on the message action that makes one.
         "static/js/chatRenderer.js": ["forkIcon"],
