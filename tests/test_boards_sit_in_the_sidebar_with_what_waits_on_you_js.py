@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Boards in the sidebar, with what waits on the person (`B2465`, "Add both").
 
 The owner asked for Boards out of the Tools and easy to reach on the left, then
