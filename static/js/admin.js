@@ -319,6 +319,69 @@ async function loadLeftBehind() {
   });
 }
 
+/** `B2454`. Rotate the instance's keys, and sign everyone out. Wired once;
+ *  the status line is read each time the Users tab opens. */
+async function loadKeys() {
+  const msg = el('adm-keysMsg');
+  if (!msg) return;
+  try {
+    const res = await fetch('/api/auth/keys', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const s = await res.json();
+    msg.textContent = (s.app_key_rotation_open || s.webhook_key_rotation_open)
+      ? 'A rotation was left part way. Everything still opens; rotate again to finish it.' : '';
+  } catch (_) { /* the buttons still say what happened */ }
+}
+
+function initKeys() {
+  const rotate = el('adm-keysRotate');
+  const out = el('adm-signEveryoneOut');
+  const msg = el('adm-keysMsg');
+  if (!rotate || !out) return;
+  rotate.addEventListener('click', async () => {
+    const pw = el('adm-keysPassword').value;
+    if (!pw) { msg.textContent = 'Type your password first.'; return; }
+    if (!await uiModule.styledConfirm('Rotate the data key and the webhook key? Every saved secret is sealed again under new keys, and people are asked again before steps they approved for a chat. Backups taken before now open only with the old keys, which stay under Left behind until you purge them.', { confirmText: 'Rotate keys', danger: true })) return;
+    rotate.disabled = true;
+    msg.textContent = 'Rotating…';
+    try {
+      const res = await fetch('/api/auth/keys/rotate', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pw, which: 'both' }),
+      });
+      if (!res.ok) { msg.textContent = (await readRefusal(res, 'Not rotated.')).sentence; return; }
+      const r = await res.json();
+      const data = r.data || {};
+      if (data.ok === false) { msg.textContent = data.detail; return; }
+      const sealed = Object.values(data.database || {}).concat(Object.values(data.files || {}))
+        .reduce((n, t) => n + (t.resealed || 0), 0);
+      const lost = data.unreadable ? ` ${data.unreadable} saved secrets couldn't be opened before the rotation either and were left as they were.` : '';
+      msg.textContent = `Rotated. ${sealed} secrets and ${data.label_keys || 0} label keys sealed under the new data key, ${(r.webhook || {}).webhooks || 0} webhook secrets under the new webhook key.${lost}`;
+      el('adm-keysPassword').value = '';
+      loadLeftBehind();
+    } catch (_) {
+      msg.textContent = 'Pantheon did not answer. Both keys still open everything; rotate again to finish.';
+    } finally {
+      rotate.disabled = false;
+    }
+  });
+  out.addEventListener('click', async () => {
+    if (!await uiModule.styledConfirm('Sign everyone out? Every browser but this one goes back to the sign-in page. API tokens keep working; revoke those one by one.', { confirmText: 'Sign everyone out', danger: true })) return;
+    out.disabled = true;
+    try {
+      const res = await fetch('/api/auth/sessions/revoke-all', { method: 'POST', credentials: 'same-origin' });
+      if (!res.ok) { msg.textContent = (await readRefusal(res, 'Nobody was signed out.')).sentence; return; }
+      const r = await res.json();
+      msg.textContent = r.revoked === 1 ? 'One other session ended.' : `${r.revoked} other sessions ended.`;
+    } catch (_) {
+      msg.textContent = 'Pantheon did not answer.';
+    } finally {
+      out.disabled = false;
+    }
+  });
+}
+
 async function loadUsers() {
   const list = el('adm-userList');
   try {
@@ -3850,7 +3913,7 @@ function initAll(mayAdminister = true) {
 }
 
 const _adminInits = [
-  initSignupToggle, initAddUser, initCalDAV, initBackup, initDangerZone,
+  initSignupToggle, initAddUser, initKeys, initCalDAV, initBackup, initDangerZone,
   () => settingsModule.initIntegrations()
 ];
 let _adminInitialized = false;
@@ -3877,6 +3940,7 @@ function refreshAll(mayAdminister = true) {
   loadUsers();
   loadAutoApprove();
   loadLeftBehind();
+  loadKeys();
   loadBuiltinTools();
   loadFeatures();
 }

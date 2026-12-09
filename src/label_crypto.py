@@ -146,6 +146,17 @@ def _app_key() -> bytes:
     return _load_or_create_key()
 
 
+def _app_keys() -> list:
+    """Every app key a simple label key may be wrapped under, newest first.
+    Two only while an app-key rotation is under way (`B2454`)."""
+    from src.secret_storage import key_ring
+    newest = _app_key()
+    ring = key_ring()
+    if not ring or ring[0] != newest:
+        return [newest]
+    return ring
+
+
 def _read_strict_material(kek_ref: Optional[str]) -> Tuple[Optional[bytes], str]:
     """The external key a strict label names, and a reason when there is
     none. ``env:NAME`` reads an environment variable; anything else is a file
@@ -212,10 +223,14 @@ def recovery_copy(label_key: str, label_name: str, kek_ref: Optional[str]) -> Op
     ])
 
 
+def _simple_kek(app_key: bytes, kek_id: str, label: str) -> bytes:
+    return _hkdf(app_key, f"pantheon-label-kek|{label}|{kek_id}")
+
+
 def _kek(kek_id: str, label: str, kek_ref: Optional[str]) -> bytes:
     """The KEK *kek_id* names, for *label*."""
     if kek_id.startswith("simple:g"):
-        return _hkdf(_app_key(), f"pantheon-label-kek|{label}|{kek_id}")
+        return _simple_kek(_app_key(), kek_id, label)
     if kek_id.startswith("strict:"):
         material, why = _read_strict_material(kek_ref)
         if material is None:
@@ -275,11 +290,15 @@ def _open_label_key(wrapped: str, kek_id: str, owner: str, label: str,
     aad = _label_key_aad(owner, label) + "|" + kek_id
 
     def opener():
-        kek = _kek(kek_id, label, kek_ref)
-        try:
-            return _decrypt(kek, _unb64(wrapped), _label_key_aad(owner, label))
-        except Exception as e:
-            raise LabelKeyMissing(f"the {label} key does not open ({e.__class__.__name__})") from None
+        keks = ([_simple_kek(k, kek_id, label) for k in _app_keys()]
+                if kek_id.startswith("simple:g") else [_kek(kek_id, label, kek_ref)])
+        err = None
+        for kek in keks:
+            try:
+                return _decrypt(kek, _unb64(wrapped), _label_key_aad(owner, label))
+            except Exception as e:  # noqa: BLE001 — the next key in the ring may open it
+                err = e
+        raise LabelKeyMissing(f"the {label} key does not open ({err.__class__.__name__})") from None
     return _cached(wrapped, aad, opener)
 
 
@@ -344,6 +363,42 @@ def shred(db, session_id: str) -> bool:
     n = db.query(ChatDataKey).filter(ChatDataKey.session_id == session_id).delete(
         synchronize_session=False)
     return bool(n)
+
+
+def rewrap_for_app_key(db) -> Dict[str, int]:
+    """`B2454`. Rewrap every simple label key under the newest app key,
+    keeping its key id. Rows already under it are left alone, so a rotation
+    that stopped part way finishes here. The label keys themselves, and so
+    every chat key and message, stay as they are."""
+    from core.database import LabelKey, utcnow_naive
+    newest = _app_key()
+    done = 0
+    for row in db.query(LabelKey).filter(LabelKey.kek_id.like("simple:%")).all():
+        aad = _label_key_aad(row.owner, row.label)
+        try:
+            _decrypt(_simple_kek(newest, row.kek_id, row.label), _unb64(row.wrapped_key), aad)
+            continue
+        except Exception:  # noqa: BLE001 — not yet under the new key
+            pass
+        raw = _open_label_key(row.wrapped_key, row.kek_id, row.owner, row.label, None)
+        row.wrapped_key = _b64(_encrypt(_simple_kek(newest, row.kek_id, row.label), raw, aad))
+        row.rotated_at = utcnow_naive()
+        done += 1
+    db.commit()
+    forget_cached_keys()
+    return {"rewrapped": done}
+
+
+def simple_keys_all_under(db, app_key: bytes) -> bool:
+    """Whether every simple label key opens with *app_key* alone."""
+    from core.database import LabelKey
+    for row in db.query(LabelKey).filter(LabelKey.kek_id.like("simple:%")).all():
+        try:
+            _decrypt(_simple_kek(app_key, row.kek_id, row.label), _unb64(row.wrapped_key),
+                     _label_key_aad(row.owner, row.label))
+        except Exception:  # noqa: BLE001
+            return False
+    return True
 
 
 def rewrap_all(db) -> Dict[str, int]:

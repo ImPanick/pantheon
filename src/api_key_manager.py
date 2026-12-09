@@ -3,7 +3,7 @@ import os
 import json
 import logging
 from typing import Dict
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from core.platform_compat import safe_chmod
 
@@ -36,19 +36,30 @@ class APIKeyManager:
             safe_chmod(self.key_file, 0o600)
             return key
     
+    def _fernet(self):
+        """The key, or while a rotation of it is open (`B2454`, `.key.next`)
+        the new key to seal with and both to open with."""
+        current = Fernet(self.get_or_create_key())
+        nxt = self.key_file + ".next"
+        if os.path.exists(nxt):
+            try:
+                with open(nxt, "rb") as f:
+                    return MultiFernet([Fernet(f.read()), current])
+            except (OSError, ValueError) as e:
+                logger.warning("Ignoring an unusable %s: %s", nxt, e)
+        return current
+
     def encrypt_api_key(self, api_key: str) -> str:
         """Encrypt an API key"""
         if not api_key:
             return ""
-        f = Fernet(self.get_or_create_key())
-        return f.encrypt(api_key.encode()).decode()
-    
+        return self._fernet().encrypt(api_key.encode()).decode()
+
     def decrypt_api_key(self, encrypted_key: str) -> str:
         """Decrypt an API key"""
         if not encrypted_key:
             return ""
-        f = Fernet(self.get_or_create_key())
-        return f.decrypt(encrypted_key.encode()).decode()
+        return self._fernet().decrypt(encrypted_key.encode()).decode()
     
     def _load_raw(self) -> Dict[str, str]:
         """Load the raw, still-encrypted keys dict from disk.

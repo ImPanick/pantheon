@@ -152,6 +152,11 @@ class DeleteOwnAccountRequest(BaseModel):
     password: str
 
 
+class RotateKeysRequest(BaseModel):
+    password: str
+    which: str = "both"  # "data", "webhook" or "both"
+
+
 class RenameUserRequest(BaseModel):
     username: str
 
@@ -1345,6 +1350,69 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(404, "No retired copy by that name")
         await _audit("retired_purge", actor=actor, subject=name, detail={})
         return {"ok": True}
+
+    # ---- Keys (`B2454`) ----
+
+    @router.get("/keys")
+    async def key_status(request: Request):
+        """Whether a key rotation was left open. Admin only."""
+        require_admin(request)
+        from src.key_rotation import status
+        return status(_data_dir())
+
+    @router.post("/keys/rotate")
+    async def rotate_keys(body: RotateKeysRequest, request: Request):
+        """Seal every saved secret again under a new key and retire the old
+        key. The admin's password is asked again. Admin only, and a person."""
+        require_admin(request)
+        actor = get_current_user(request)
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("rotate the instance's keys"))
+        if body.which not in ("data", "webhook", "both"):
+            raise HTTPException(400, "Say which key: data, webhook or both")
+        if not await asyncio.to_thread(auth_manager.verify_password, actor, body.password or ""):
+            await _audit("key_rotate", actor=actor, outcome="error", detail={"reason": "bad_password"})
+            raise HTTPException(403, "That password isn't right")
+        from src.key_rotation import RotationBusy, rotate_app_key, rotate_webhook_key
+        report: dict = {}
+        try:
+            if body.which in ("data", "both"):
+                report["data"] = await asyncio.to_thread(rotate_app_key, _data_dir())
+            if body.which in ("webhook", "both"):
+                report["webhook"] = await asyncio.to_thread(rotate_webhook_key, _data_dir())
+        except RotationBusy as e:
+            raise HTTPException(409, str(e))
+        except Exception as e:  # noqa: BLE001 — logged and audited; both keys still work
+            logger.exception("Key rotation failed")
+            await _audit("key_rotate", actor=actor, outcome="error",
+                         detail={"which": body.which, "error": e.__class__.__name__})
+            raise HTTPException(500, "The rotation stopped part way. Both keys still "
+                                     "open everything; rotate again to finish.")
+        if (report.get("data") or {}).get("finished"):
+            # The mail tools run in their own process, which loaded the old key.
+            from src.tool_utils import get_mcp_manager
+            manager = get_mcp_manager()
+            if manager is not None and "email" in getattr(manager, "_sessions", {}):
+                try:
+                    await manager._reconnect_builtin("email")
+                except Exception as e:  # noqa: BLE001 — reconnects on its next failed call
+                    logger.warning("Mail tools not restarted after the key rotation: %s", e)
+        await _audit("key_rotate", actor=actor,
+                     detail={"which": body.which,
+                             "retired": [r.get("retired") for r in report.values()],
+                             "finished": all(r.get("ok") for r in report.values())})
+        return report
+
+    @router.post("/sessions/revoke-all")
+    async def sign_everyone_out(request: Request):
+        """Sign every browser out but the caller's. Admin only, and a person."""
+        require_admin(request)
+        actor = get_current_user(request)
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("sign everyone out"))
+        n = auth_manager.revoke_all_sessions(except_token=request.cookies.get(SESSION_COOKIE))
+        await _audit("sessions_revoke_all", actor=actor, detail={"revoked": n})
+        return {"ok": True, "revoked": n}
 
     # ---- Feature visibility (admin-managed) ----
 

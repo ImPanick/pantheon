@@ -1467,6 +1467,18 @@ class AuthManager:
                 self._save_sessions()
         return revoked
 
+    def revoke_all_sessions(self, except_token: Optional[str] = None) -> int:
+        """`B2454`. Sign everyone out, the caller's own session aside. Session
+        tokens are random and signed by no key, so this is what "rotating"
+        them means."""
+        with self._sessions_lock:
+            to_drop = [token for token in self._sessions if token != except_token]
+            for token in to_drop:
+                self._sessions.pop(token, None)
+            if to_drop:
+                self._save_sessions()
+        return len(to_drop)
+
     def status(self, token: Optional[str]) -> Dict[str, Any]:
         username = self.get_username_for_token(token)
         authenticated = username is not None
