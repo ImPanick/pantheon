@@ -462,6 +462,10 @@ Re-measured 2026-12-09, after the `swarm-k8s` rows (`B2457` to `B2464`, Pantheon
 
 **Direction as of 2026-12-09, after `swarm-k8s` tier 2: the open count is rising, by the compliance map's two open rows.**
 
+Re-measured 2026-12-09, after Pantheon Boards phases 1 and 2 (`B2465`, filed and closed in the same wave) on top of the compliance and `swarm-k8s` rows: **16 filed, 14 closed**, open **263 → 265**, rising only by the two compliance rows still open. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2426`–`B2465`).
+
+**Direction as of 2026-12-09, after Pantheon Boards phases 1 and 2: the open count is rising, by the compliance map's two open rows.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
