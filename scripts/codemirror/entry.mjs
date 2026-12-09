@@ -32,6 +32,12 @@ export { html } from '@codemirror/lang-html';
 export { css } from '@codemirror/lang-css';
 export { json } from '@codemirror/lang-json';
 export { markdown } from '@codemirror/lang-markdown';
+// `B2489`: GitHub's tables, task lists and strikethrough, for the documents
+// editor's Visual view (`static/js/mdLiveEditor.js`). Handed to `markdown()`
+// as parser extensions; `@lezer/markdown` is already in the bundle under
+// lang-markdown, so this adds no package.
+import { Table, TaskList, Strikethrough } from '@lezer/markdown';
+export const gfm = { Table, TaskList, Strikethrough };
 export { rust } from '@codemirror/lang-rust';
 export { cpp } from '@codemirror/lang-cpp';
 export { java } from '@codemirror/lang-java';
