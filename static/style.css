@@ -17571,6 +17571,30 @@ mark.doc-find-mark.current {
 .doc-font-l .doc-line-numbers { font-size: 15px !important; }
 .doc-email-richbody.doc-font-m { font-size: 15px !important; }
 .doc-email-richbody.doc-font-l { font-size: 17px !important; }
+
+/* `B2479`: the Visual view of a markdown document (`static/js/mdLiveEditor.js`).
+   It sits over the source editor inside the same wrap, so every view that
+   hides the wrap (Preview, the PDF pane, a run) hides it too. The source
+   layers stay laid out underneath, only unseen: the textarea keeps its text
+   and selection, which the toolbar and save still read. While an edit waits
+   for review (diff mode) the source view comes back, because the review is
+   drawn there. */
+.doc-md-live {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--bg);
+  --doc-font-size: 14px;
+}
+.doc-md-live .cm-editor { height: 100%; }
+.doc-md-live .cm-editor.cm-focused { outline: none; }
+.doc-editor-wrap.doc-font-m .doc-md-live { --doc-font-size: 15px; }
+.doc-editor-wrap.doc-font-l .doc-md-live { --doc-font-size: 17px; }
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-md-live { display: block; }
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-line-numbers,
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-editor-highlight,
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-editor-textarea { visibility: hidden; }
 /* Markdown base text should match chat text color, not code color */
 .doc-editor-highlight .language-markdown {
   color: var(--fg) !important;
