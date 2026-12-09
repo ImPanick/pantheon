@@ -37,6 +37,14 @@ from tests.helpers.signed_in import ADMIN, MEMBER, PASSWORD, as_person
 from tests.test_auth_audit_log import _db  # noqa: F401 — the fixture
 from tests.test_rename_user_owner_sync import _request, rename_endpoint  # noqa: F401 — the fixture
 
+
+@pytest.fixture(autouse=True)
+def _no_held_names(monkeypatch):
+    """`B2450` checks a new name against a deleted person's leftovers in the
+    real database; these tests stub it. The check has its own tests."""
+    import routes.auth_routes as ar
+    monkeypatch.setattr(ar, "held_or_owned", lambda *a, **k: None)
+
 REFUSED = {
     "a slash": "a/b",
     "a path up": "../x",

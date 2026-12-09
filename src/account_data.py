@@ -1,0 +1,767 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Everything one person owns, found, erased or exported in one place (`B2450`).
+
+Data in Pantheon is filed under the owner's username: a column on most tables,
+an `account` on a few, an `owner` field in the JSON stores and a folder name
+for personal uploads. Deleting a person used to remove the account row and
+their tokens and leave all of that where it was, so a new account made later
+with the same name walked straight into it.
+
+Three things live here:
+
+* `name_has_data` says which stores still hold something under a name, so a
+  name with a deleted person's data on it is never handed out again.
+* `erase_owner` removes everything filed under one or more owner keys and
+  answers what it couldn't remove.
+* `export_owner` writes everything one person owns into a zip they can
+  download, which is the GDPR Article 15 and 20 copy (`G3`).
+
+The owner key is still the username. Moving every row onto the account's
+permanent id is the next phase; until then a deleted person's data is erased
+under their name, and the name stays held while anything is left under it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import tempfile
+import time
+import zipfile
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional
+
+logger = logging.getLogger(__name__)
+
+#: Tables whose person column is `account` rather than `owner`. `ledger_entries`
+#: has an `account` too, but that one is a bank account, not a person.
+ACCOUNT_TABLES = ("person_networks", "git_identities", "git_credentials",
+                  "design_systems", "vault_keys", "vault_items")
+
+#: Rows that are about the person but kept when they are erased: the
+#: hash-chained label audit (`src/events.py`), whose owner is part of each
+#: row's hash and whose retention is the label's, not the person's.
+KEPT_EVENT_KINDS = ("label_audit",)
+
+#: Columns never written into an export: hashes, sealed blobs, wrapped keys and
+#: credentials. The person gets told each one was left out.
+_SECRET_COLUMN = re.compile(
+    r"(^|_)(password|passwd|secret|token|hash|sealed|wrapped|api_key|private_key|"
+    r"cipher|ciphertext|nonce|embedding|key_material)(_|$)", re.IGNORECASE)
+
+
+def _keys(owner_keys: Iterable[str]) -> List[str]:
+    out: List[str] = []
+    for key in owner_keys:
+        key = str(key or "").strip().lower()
+        if key and key not in out:
+            out.append(key)
+    return out
+
+
+def _account_keys(owner_keys: List[str]) -> List[str]:
+    """The `account` spellings of these owners (`workstation_access.account_of`)."""
+    out = list(owner_keys)
+    try:
+        from src.workstation_access import account_of
+        for key in owner_keys:
+            spelled = str(account_of(key) or "").strip().lower()
+            if spelled and spelled not in out:
+                out.append(spelled)
+    except Exception as e:  # noqa: BLE001 — the plain names are still checked
+        logger.debug("account spelling unavailable: %s", e)
+    return out
+
+
+def _person_tables():
+    """`(table, column)` for every table that files rows under a person."""
+    from core.database import Base
+    out = []
+    for table in Base.metadata.sorted_tables:
+        cols = {c.name for c in table.columns}
+        if "owner" in cols:
+            out.append((table, "owner"))
+        if table.name in ACCOUNT_TABLES and "account" in cols:
+            out.append((table, "account"))
+        if table.name == "design_shares" and "invitee" in cols:
+            out.append((table, "invitee"))
+        if table.name == "design_notes" and "author" in cols:
+            out.append((table, "author"))
+        if table.name == "email_account_owner_locks" and "owner_key" in cols:
+            out.append((table, "owner_key"))
+    return out
+
+
+def _match(table, column, keys):
+    from sqlalchemy import func
+    clause = func.lower(table.c[column]).in_(keys)
+    if table.name == "events" and "kind" in table.c:
+        clause = clause & ~table.c.kind.in_(KEPT_EVENT_KINDS)
+    return clause
+
+
+# ── what is still there ─────────────────────────────────────────────────────
+
+def name_has_data(username: str, *, app_state: Any = None) -> List[str]:
+    """The stores that still hold something filed under *username*. Empty
+    when a new account could take the name without inheriting anything."""
+    keys = _keys([username])
+    if not keys:
+        return []
+    found: List[str] = []
+    try:
+        from sqlalchemy import select
+        from core.database import SessionLocal
+        db = SessionLocal()
+        try:
+            for table, column in _person_tables():
+                ks = _account_keys(keys) if column == "account" else keys
+                hit = db.execute(select(table.c[column]).where(_match(table, column, ks)).limit(1)).first()
+                if hit is not None:
+                    found.append(f"{table.name}")
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001 — unknown is not empty
+        logger.warning("Could not check the database for %r's data: %s", username, e)
+        found.append("database (could not be checked)")
+    found.extend(_file_stores_holding(keys, app_state))
+    return found
+
+
+def _owned_json_rows(path: str, keys: List[str]) -> int:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rows = json.load(fh)
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(rows, list):
+        return 0
+    return sum(1 for r in rows if isinstance(r, dict) and str(r.get("owner") or "").strip().lower() in keys)
+
+
+def _research_files(keys: List[str]) -> List[Path]:
+    from src.constants import DEEP_RESEARCH_DIR
+    out = []
+    root = Path(DEEP_RESEARCH_DIR)
+    if root.is_dir():
+        for p in root.glob("*.json"):
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(d, dict) and str(d.get("owner") or "").strip().lower() in keys:
+                out.append(p)
+    return out
+
+
+_OWNER_LINE = re.compile(r"(?m)^owner:\s*(.+?)\s*$")
+
+
+def _skill_dirs(keys: List[str]) -> List[Path]:
+    from src.constants import SKILLS_DIR
+    out = []
+    root = Path(SKILLS_DIR)
+    if root.is_dir():
+        for p in root.rglob("SKILL.md"):
+            try:
+                m = _OWNER_LINE.search(p.read_text(encoding="utf-8"))
+            except OSError:
+                continue
+            if m and m.group(1).strip().strip("'\"").lower() in keys:
+                out.append(p.parent)
+    return out
+
+
+def _upload_rows(app_state: Any, keys: List[str]) -> Dict[str, Dict[str, Any]]:
+    handler = getattr(app_state, "upload_handler", None)
+    loader = getattr(handler, "_load_upload_index", None)
+    if not callable(loader):
+        return {}
+    if _upload_index_never_written(handler):
+        return {}
+    try:
+        index = loader(fail_on_error=True)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"upload index unreadable: {e}") from e
+    return {k: v for k, v in index.items()
+            if isinstance(v, dict) and str(v.get("owner") or "").strip().lower() in keys}
+
+
+def _upload_index_never_written(handler: Any) -> bool:
+    """True when no upload index exists at all, live or backup: nobody has
+    uploaded anything, so there is nothing of anyone's to find. A missing live
+    index beside a backup is not this; that one stays unknown."""
+    upload_dir = getattr(handler, "upload_dir", None)
+    if not upload_dir:
+        return False
+    live = os.path.join(upload_dir, "uploads.json")
+    return not os.path.exists(live) and not os.path.exists(live + ".bak")
+
+
+def _personal_dirs(keys: List[str]) -> List[str]:
+    try:
+        from routes.personal_routes import _personal_upload_dir_for_owner
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for key in keys:
+        try:
+            d = _personal_upload_dir_for_owner(key, create=False)
+        except ValueError:
+            continue
+        if os.path.isdir(d):
+            out.append(d)
+    return out
+
+
+def _prefs_keys(keys: List[str]) -> List[str]:
+    try:
+        from routes.prefs_routes import _load as load_prefs
+        users = (load_prefs() or {}).get("_users")
+    except Exception:  # noqa: BLE001
+        return []
+    if not isinstance(users, dict):
+        return []
+    return [k for k in users if str(k).strip().lower() in keys]
+
+
+def _file_stores_holding(keys: List[str], app_state: Any) -> List[str]:
+    from src.constants import MEMORY_FILE
+    found = []
+    if _owned_json_rows(MEMORY_FILE, keys):
+        found.append("memory.json")
+    if _research_files(keys):
+        found.append("deep research reports")
+    if _skill_dirs(keys):
+        found.append("skills")
+    try:
+        if _upload_rows(app_state, keys):
+            found.append("uploads")
+    except RuntimeError:
+        found.append("uploads (could not be checked)")
+    if _personal_dirs(keys):
+        found.append("personal knowledge uploads")
+    if _prefs_keys(keys):
+        found.append("preferences")
+    return found
+
+
+# ── erase ───────────────────────────────────────────────────────────────────
+
+def erase_owner(app_state: Any, owner_keys: Iterable[str], *,
+                workstation_owner: Optional[str] = None) -> Dict[str, Any]:
+    """Erase everything filed under *owner_keys*. Answers
+    `{"erased": {store: count}, "left": [store, ...]}`; `left` names each
+    store that still holds something, which is what keeps a name held.
+
+    Chats go through the session manager's own delete, so their messages,
+    pictures, tags, label keys, compartments and search index go with them.
+    *workstation_owner* is the name whose workstation home is reset, when a
+    workstation is set up."""
+    keys = _keys(owner_keys)
+    erased: Dict[str, int] = {}
+    left: List[str] = []
+    if not keys:
+        return {"erased": erased, "left": left}
+
+    # Chats first, through the thorough delete.
+    try:
+        from core.database import SessionLocal, Session as DbSession
+        from sqlalchemy import func
+        db = SessionLocal()
+        try:
+            ids = [r[0] for r in db.query(DbSession.id).filter(func.lower(DbSession.owner).in_(keys)).all()]
+        finally:
+            db.close()
+        sm = getattr(app_state, "session_manager", None)
+        done = 0
+        if sm is not None and callable(getattr(sm, "delete_session", None)):
+            for sid in ids:
+                if sm.delete_session(sid):
+                    done += 1
+        erased["chats"] = done
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Erasing chats for %s failed: %s", keys, e)
+
+    # Memories leave the vector index before their rows go.
+    try:
+        from core.database import SessionLocal, Memory
+        from sqlalchemy import func
+        db = SessionLocal()
+        try:
+            mids = [r[0] for r in db.query(Memory.id).filter(func.lower(Memory.owner).in_(keys)).all()]
+        finally:
+            db.close()
+        if mids:
+            from src.memory_vector import get_memory_vector_store
+            store = get_memory_vector_store()
+            if store is not None:
+                for mid in mids:
+                    try:
+                        store.remove(str(mid))
+                    except Exception:  # noqa: BLE001 — the row goes regardless
+                        pass
+    except Exception as e:  # noqa: BLE001
+        logger.info("Memory vector cleanup skipped for %s: %s", keys, e)
+
+    # Gallery files, then every row.
+    try:
+        from core.database import SessionLocal, GalleryImage
+        from sqlalchemy import func
+        from src.session_image_cleanup import _generated_image_path_for_cleanup
+        db = SessionLocal()
+        try:
+            names = [r[0] for r in db.query(GalleryImage.filename).filter(func.lower(GalleryImage.owner).in_(keys)).all()]
+        finally:
+            db.close()
+        for name in names:
+            path = _generated_image_path_for_cleanup(name) if name else None
+            if path and path.exists():
+                try:
+                    path.unlink()
+                except OSError as e:
+                    logger.warning("Could not remove gallery file %s: %s", name, e)
+    except Exception as e:  # noqa: BLE001
+        logger.info("Gallery file cleanup skipped for %s: %s", keys, e)
+
+    erased.update(_erase_rows(keys))
+    erased.update(_erase_files(app_state, keys))
+
+    if workstation_owner:
+        result = _reset_workstation_home(workstation_owner)
+        if result is False:
+            left.append("workstation home")
+        elif result:
+            erased["workstation home"] = 1
+
+    invalidator = getattr(app_state, "invalidate_token_cache", None)
+    if callable(invalidator):
+        try:
+            invalidator()
+        except Exception:  # noqa: BLE001
+            pass
+
+    for key in keys:
+        for store in name_has_data(key, app_state=app_state):
+            if store not in left:
+                left.append(store)
+    return {"erased": {k: v for k, v in erased.items() if v}, "left": left}
+
+
+def _erase_rows(keys: List[str]) -> Dict[str, int]:
+    """Every person-filed row, children before parents, in one transaction."""
+    from sqlalchemy import delete, func, select
+    from core.database import SessionLocal, CalendarCal, CalendarEvent
+    out: Dict[str, int] = {}
+    db = SessionLocal()
+    try:
+        cal_ids = select(CalendarCal.id).where(func.lower(CalendarCal.owner).in_(keys))
+        n = db.execute(delete(CalendarEvent).where(CalendarEvent.calendar_id.in_(cal_ids))).rowcount or 0
+        if n:
+            out["calendar_events"] = n
+        # Reverse dependency order, so a child table empties before its parent.
+        for table, column in reversed(_person_tables()):
+            ks = _account_keys(keys) if column == "account" else keys
+            n = db.execute(delete(table).where(_match(table, column, ks))).rowcount or 0
+            if n:
+                out[table.name] = out.get(table.name, 0) + n
+        db.commit()
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        logger.error("Erasing database rows for %s failed, nothing removed: %s", keys, e)
+        return {}
+    finally:
+        db.close()
+    return out
+
+
+def _erase_files(app_state: Any, keys: List[str]) -> Dict[str, int]:
+    from core.atomic_io import atomic_write_json
+    from src.constants import MEMORY_FILE, SKILLS_DIR
+    out: Dict[str, int] = {}
+
+    try:
+        if os.path.isfile(MEMORY_FILE):
+            with open(MEMORY_FILE, encoding="utf-8") as fh:
+                rows = json.load(fh)
+            if isinstance(rows, list):
+                kept = [r for r in rows if not (isinstance(r, dict) and str(r.get("owner") or "").strip().lower() in keys)]
+                if len(kept) != len(rows):
+                    atomic_write_json(MEMORY_FILE, kept)
+                    out["memory.json"] = len(rows) - len(kept)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Erasing memory.json entries for %s failed: %s", keys, e)
+
+    n = 0
+    for p in _research_files(keys):
+        try:
+            p.unlink()
+            n += 1
+        except OSError as e:
+            logger.warning("Could not remove research report %s: %s", p.name, e)
+    if n:
+        out["deep research reports"] = n
+
+    n = 0
+    for d in _skill_dirs(keys):
+        try:
+            shutil.rmtree(d)
+            n += 1
+        except OSError as e:
+            logger.warning("Could not remove skill %s: %s", d, e)
+    if n:
+        out["skills"] = n
+    usage = Path(SKILLS_DIR) / "_usage.json"
+    try:
+        if usage.is_file():
+            data = json.loads(usage.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                kept = {k: v for k, v in data.items() if k.partition("::")[0].lower() not in keys}
+                if len(kept) != len(data):
+                    atomic_write_json(str(usage), kept)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Erasing skill usage for %s failed: %s", keys, e)
+
+    n = _erase_uploads(app_state, keys)
+    if n:
+        out["uploads"] = n
+
+    n = 0
+    pdm = getattr(app_state, "personal_docs_manager", None)
+    rag = getattr(pdm, "rag_manager", None) if pdm is not None else None
+    for d in _personal_dirs(keys):
+        try:
+            if rag is not None and callable(getattr(rag, "remove_directory", None)):
+                rag.remove_directory(d)
+            if pdm is not None and d in getattr(pdm, "indexed_directories", []):
+                pdm.remove_directory(d)
+            n += sum(len(files) for _r, _d, files in os.walk(d))
+            shutil.rmtree(d)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not remove personal uploads in %s: %s", d, e)
+    if pdm is not None:
+        owners = getattr(pdm, "directory_owners", None)
+        if isinstance(owners, dict):
+            for d in [d for d, o in owners.items() if str(o or "").strip().lower() in keys]:
+                try:
+                    pdm.remove_directory(d)
+                    owners.pop(d, None)
+                    pdm.save_directories()
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("Could not untrack folder %s: %s", d, e)
+    if n:
+        out["personal knowledge uploads"] = n
+
+    try:
+        from routes.prefs_routes import _load as load_prefs, _save as save_prefs
+        prefs = load_prefs()
+        users = prefs.get("_users") if isinstance(prefs, dict) else None
+        if isinstance(users, dict):
+            gone = [k for k in users if str(k).strip().lower() in keys]
+            for k in gone:
+                users.pop(k, None)
+            if gone:
+                save_prefs(prefs)
+                out["preferences"] = len(gone)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Erasing preferences for %s failed: %s", keys, e)
+
+    sm = getattr(app_state, "session_manager", None)
+    if sm is not None:
+        for sid, sess in list(getattr(sm, "sessions", {}).items()):
+            if str(getattr(sess, "owner", None) or "").strip().lower() in keys:
+                sm.sessions.pop(sid, None)
+    return out
+
+
+def _erase_uploads(app_state: Any, keys: List[str]) -> int:
+    handler = getattr(app_state, "upload_handler", None)
+    if handler is None:
+        return 0
+    lock = getattr(handler, "_index_lock", None)
+    if lock is None:
+        return 0
+    if _upload_index_never_written(handler):
+        return 0
+    removed = 0
+    with lock:
+        try:
+            index = handler._load_upload_index(fail_on_error=True)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Upload index unreadable, uploads kept: %s", e)
+            return 0
+        kept = {}
+        for key, info in index.items():
+            if isinstance(info, dict) and str(info.get("owner") or "").strip().lower() in keys:
+                upload_id = info.get("id")
+                path = handler._find_upload_path(upload_id, info.get("stored_name")) if upload_id else None
+                if path:
+                    try:
+                        os.remove(path)
+                        parent = os.path.dirname(path)
+                        if os.path.basename(parent) == upload_id:
+                            shutil.rmtree(parent, ignore_errors=True)
+                    except OSError as e:
+                        logger.warning("Could not remove upload %s: %s", upload_id, e)
+                        kept[key] = info
+                        continue
+                removed += 1
+            else:
+                kept[key] = info
+        if removed:
+            handler._atomic_write_json(os.path.join(handler.upload_dir, "uploads.json"), kept)
+    return removed
+
+
+def _reset_workstation_home(username: str):
+    """True when the home was reset, None when there is no workstation, False
+    when there is one and the reset failed (the name then stays held, because
+    a new account with it would get the same home)."""
+    try:
+        from src import workstation_client as wc
+        from src.workstation_access import account_of
+        if not wc.enabled():
+            return None
+        client = wc.from_settings()
+        if client is None:
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        import asyncio
+        coro = client.reset(account_of(username))
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(coro)
+        else:
+            # Called from a worker thread of a running app: its own loop.
+            loop = asyncio.new_event_loop()
+            try:
+                loop.run_until_complete(coro)
+            finally:
+                loop.close()
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not reset the workstation home of %r: %s", username, e)
+        return False
+
+
+# ── export ──────────────────────────────────────────────────────────────────
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return None
+    return value
+
+
+def export_owner(app_state: Any, username: str, *, auth_manager: Any) -> Dict[str, Any]:
+    """Write everything *username* owns into a zip in a temporary file. Answers
+    `{"path": ..., "filename": ..., "manifest": {...}}`; the caller sends the
+    file and removes it."""
+    keys = _keys([username])
+    if not keys:
+        raise ValueError("No account named")
+    name = keys[0]
+    manifest: Dict[str, Any] = {"username": name, "exported": datetime.now().isoformat(),
+                                "counts": {}, "left_out": []}
+    fd, path = tempfile.mkstemp(prefix="pantheon-export-", suffix=".zip")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            _export_account(zf, name, auth_manager, manifest)
+            _export_chats(zf, app_state, name, manifest)
+            _export_tables(zf, keys, manifest)
+            _export_files(zf, app_state, keys, manifest)
+            zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
+            zf.writestr("README.txt", _README)
+    except Exception:
+        os.remove(path)
+        raise
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    return {"path": path, "filename": f"pantheon-{name}-{stamp}.zip", "manifest": manifest}
+
+
+_README = """This is everything Pantheon holds that belongs to you.
+
+account.json   your account: name, permanent id, profile, role and privileges
+chats/         every chat, one JSON file each, with reasoning and tool calls
+database/      every other record filed under you, one JSON file per kind
+files/         your uploads, personal knowledge files, skills, research
+               reports and profile picture
+manifest.json  how many of each, and anything left out and why
+
+Passwords, keys, tokens and sealed vault entries are never exported. Chats
+whose label keeps them from leaving are listed in manifest.json instead.
+Files in your workstation home are not in here; download them from the
+workstation's file panel.
+"""
+
+
+def _export_account(zf, name, auth_manager, manifest):
+    row = (getattr(auth_manager, "users", {}) or {}).get(name) or {}
+    account = {
+        "username": name,
+        "id": row.get("id"),
+        "created": row.get("created"),
+        "is_admin": bool(row.get("is_admin")),
+        "role": auth_manager.get_role(name) if hasattr(auth_manager, "get_role") else None,
+        "privileges": auth_manager.get_privileges(name) if hasattr(auth_manager, "get_privileges") else {},
+        "profile": auth_manager.get_profile(name) if hasattr(auth_manager, "get_profile") else {},
+        "two_factor": bool(auth_manager.totp_enabled(name)) if hasattr(auth_manager, "totp_enabled") else False,
+    }
+    zf.writestr("account.json", json.dumps(account, indent=2, ensure_ascii=False, default=str))
+    manifest["left_out"].append("password hash, two-factor secret and backup codes")
+
+
+def _export_chats(zf, app_state, name, manifest):
+    from sqlalchemy import func
+    from core.database import SessionLocal, Session as DbSession
+    from routes.session_routes import _transcript_entries
+    from src.chat_labels import export_refusal
+    sm = getattr(app_state, "session_manager", None)
+    db = SessionLocal()
+    try:
+        rows = db.query(DbSession.id, DbSession.name).filter(func.lower(DbSession.owner) == name).all()
+        count = 0
+        for sid, chat_name in rows:
+            refused = export_refusal(db, sid, name)
+            if refused:
+                manifest["left_out"].append(f"chat {chat_name!r}: {refused}")
+                continue
+            if sm is None:
+                continue
+            cached = sid in getattr(sm, "sessions", {})
+            try:
+                session = sm.get_session(sid)
+            except KeyError:
+                continue
+            try:
+                messages = []
+                for entry in _transcript_entries(session):
+                    messages.append({k: v for k, v in entry.items() if v not in (None, [], "", False)})
+                safe = re.sub(r"[^\w\-]+", "_", chat_name or "chat")[:60]
+                zf.writestr(f"chats/{safe}-{sid}.json", json.dumps(
+                    {"id": sid, "name": chat_name, "model": getattr(session, "model", None),
+                     "messages": messages}, indent=2, ensure_ascii=False, default=str))
+                count += 1
+            finally:
+                if not cached:
+                    sm.sessions.pop(sid, None)
+        manifest["counts"]["chats"] = count
+    finally:
+        db.close()
+
+
+def _export_tables(zf, keys, manifest):
+    from sqlalchemy import select
+    from core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        for table, column in _person_tables():
+            if table.name in ("sessions", "email_account_owner_locks"):
+                continue
+            ks = _account_keys(keys) if column == "account" else keys
+            rows = db.execute(select(table).where(_match(table, column, ks))).mappings().all()
+            if not rows:
+                continue
+            hidden = sorted(c for c in table.c.keys() if _SECRET_COLUMN.search(c))
+            out = [{k: _jsonable(v) for k, v in row.items() if k not in hidden} for row in rows]
+            suffix = "" if column == "owner" else f"-{column}"
+            zf.writestr(f"database/{table.name}{suffix}.json",
+                        json.dumps(out, indent=2, ensure_ascii=False, default=str))
+            manifest["counts"][f"{table.name}{suffix}"] = len(out)
+            if hidden:
+                manifest["left_out"].append(f"{table.name}: {', '.join(hidden)}")
+    finally:
+        db.close()
+
+
+def _export_files(zf, app_state, keys, manifest):
+    from src.constants import MEMORY_FILE
+    try:
+        with open(MEMORY_FILE, encoding="utf-8") as fh:
+            rows = json.load(fh)
+        mine = [r for r in rows if isinstance(r, dict) and str(r.get("owner") or "").strip().lower() in keys] \
+            if isinstance(rows, list) else []
+        if mine:
+            zf.writestr("files/memory.json", json.dumps(mine, indent=2, ensure_ascii=False))
+            manifest["counts"]["memory.json"] = len(mine)
+    except (OSError, ValueError):
+        pass
+    reports = _research_files(keys)
+    for p in reports:
+        zf.write(p, f"files/research/{p.name}")
+    if reports:
+        manifest["counts"]["research reports"] = len(reports)
+    skills = _skill_dirs(keys)
+    for d in skills:
+        for f in d.rglob("*"):
+            if f.is_file():
+                zf.write(f, f"files/skills/{d.name}/{f.relative_to(d)}")
+    if skills:
+        manifest["counts"]["skills"] = len(skills)
+    n = 0
+    handler = getattr(app_state, "upload_handler", None)
+    try:
+        for info in _upload_rows(app_state, keys).values():
+            upload_id = info.get("id")
+            src = handler._find_upload_path(upload_id, info.get("stored_name")) if upload_id else None
+            if src:
+                shown = info.get("original_name") or info.get("filename") or os.path.basename(src)
+                zf.write(src, f"files/uploads/{upload_id}/{os.path.basename(str(shown))}")
+                n += 1
+    except RuntimeError as e:
+        manifest["left_out"].append(f"uploads: {e}")
+    if n:
+        manifest["counts"]["uploads"] = n
+    n = 0
+    for d in _personal_dirs(keys):
+        for root, _dirs, files in os.walk(d):
+            for f in files:
+                full = os.path.join(root, f)
+                zf.write(full, f"files/knowledge/{os.path.relpath(full, d)}")
+                n += 1
+    if n:
+        manifest["counts"]["personal knowledge uploads"] = n
+    for k in _prefs_keys(keys):
+        try:
+            from routes.prefs_routes import _load as load_prefs
+            zf.writestr("files/preferences.json",
+                        json.dumps(load_prefs()["_users"][k], indent=2, ensure_ascii=False))
+        except Exception:  # noqa: BLE001
+            pass
+    _export_avatar(zf, app_state, keys[0])
+
+
+def _export_avatar(zf, app_state, name):
+    am = getattr(app_state, "auth_manager", None)
+    if am is None or not hasattr(am, "get_profile"):
+        return
+    avatar = (am.get_profile(name) or {}).get("avatar") or ""
+    if not avatar or Path(avatar).name != avatar or avatar.startswith("."):
+        return
+    path = Path(am.auth_path).resolve().parent / "avatars" / avatar
+    if path.is_file():
+        zf.write(path, f"files/avatar/{avatar}")
+
+
+def held_or_owned(username: str, auth_manager: Any, app_state: Any = None) -> Optional[str]:
+    """Why a new account can't take *username* now, or None when it can."""
+    name = (username or "").strip().lower()
+    held = getattr(auth_manager, "held_names", {}) or {}
+    if name in held:
+        return "That name belonged to a deleted account and can't be used yet."
+    if name_has_data(name, app_state=app_state):
+        return "That name belonged to a deleted account whose data is still here. An admin can erase it first."
+    return None
+
+
+__all__ = ["ACCOUNT_TABLES", "KEPT_EVENT_KINDS", "erase_owner", "export_owner",
+           "held_or_owned", "name_has_data"]

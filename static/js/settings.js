@@ -3635,6 +3635,32 @@ function initAccount() {
     });
   }
 
+  // ── Your data (`B2450`): close the account and erase everything ──
+  const myDataDel = el('settings-mydata-delete');
+  if (myDataDel) {
+    myDataDel.addEventListener('click', async () => {
+      const msg = el('settings-mydata-msg');
+      const pw = el('settings-mydata-password').value;
+      msg.style.color = '';
+      if (!pw) { msg.textContent = 'Type your password first'; msg.style.color = 'var(--red)'; return; }
+      if (!await uiModule.styledConfirm('Close your account and erase every chat, memory, document and file of yours? This can\'t be undone. Download your data first if you want a copy.', { confirmText: 'Close and erase', danger: true })) return;
+      myDataDel.disabled = true;
+      try {
+        const res = await fetch('/api/auth/me/delete', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: pw })
+        });
+        if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.detail || 'Failed'); }
+        window.location.href = '/login';
+      } catch (e) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = e.message;
+        myDataDel.disabled = false;
+      }
+    });
+  }
+
   // ── Two-Factor Authentication ──
   const tfaContent = el('settings-2fa-content');
   if (tfaContent) {

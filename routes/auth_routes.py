@@ -3,6 +3,7 @@
 
 from fastapi import APIRouter, Request, Response, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel
 from typing import Optional
 import asyncio
@@ -24,7 +25,9 @@ from src.events import record_auth_event
 # invisible to `.pantheon/check-auth-map.py`'s call-graph closure — which
 # is the exact defect that hid five `require_admin` gates in
 # `webhook_routes.py` and made `P11-02b`'s count wrong in both directions.
-from src.auth_helpers import get_current_user, require_user
+from src.auth_helpers import (get_current_user, only_a_person_can, request_is_a_person,
+                               require_user)
+from src.account_data import erase_owner, export_owner, held_or_owned
 from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.roles import RoleError, describe as describe_role
 from src.constants import DEEP_RESEARCH_DIR, MEMORY_FILE, PASSWORD_MIN_LENGTH, SKILLS_DIR
@@ -145,6 +148,10 @@ class DeleteUserRequest(BaseModel):
     username: str
 
 
+class DeleteOwnAccountRequest(BaseModel):
+    password: str
+
+
 class RenameUserRequest(BaseModel):
     username: str
 
@@ -235,6 +242,249 @@ def _make_their_workspace(username: str, auth_manager) -> None:
         return
     _WORKSPACE_TASKS.add(task)
     task.add_done_callback(_WORKSPACE_TASKS.discard)
+
+
+def move_owner_rows(old_username: str, new_username: str) -> None:
+    """Every owner-scoped database row of *old_username* becomes *new_username*'s,
+    in one transaction. Raises when it can't, and then nothing moved.
+
+    Usernames are ownership keys for user data. Renaming them keeps the account's
+    access to its sessions, docs, email accounts, tasks, etc. Moved out of the
+    rename route so a deletion can move a person's rows off their name too
+    (`B2450`)."""
+    from sqlalchemy import func
+    from core.database import (
+        Base,
+        EmailAccount,
+        SessionLocal,
+        lock_email_account_owner_mutations,
+    )
+    db = SessionLocal()
+    try:
+        # Email-account defaults are protected by per-owner mutex rows.
+        # A rename crosses two owner partitions, so lock both in the
+        # shared helper's canonical order before inspecting either.
+        lock_email_account_owner_mutations(
+            db, old_username, new_username
+        )
+
+        source_default_ids = [
+            row[0]
+            for row in (
+                db.query(EmailAccount.id)
+                .filter(
+                    func.lower(EmailAccount.owner) == old_username,
+                    EmailAccount.is_default == True,  # noqa: E712
+                )
+                .order_by(EmailAccount.created_at.asc(), EmailAccount.id.asc())
+                .all()
+            )
+        ]
+        destination_default_ids = [
+            row[0]
+            for row in (
+                db.query(EmailAccount.id)
+                .filter(
+                    func.lower(EmailAccount.owner) == new_username,
+                    EmailAccount.is_default == True,  # noqa: E712
+                )
+                .order_by(EmailAccount.created_at.asc(), EmailAccount.id.asc())
+                .all()
+            )
+        ]
+        if destination_default_ids:
+            clear_default_ids = (
+                destination_default_ids[1:] + source_default_ids
+            )
+        else:
+            clear_default_ids = source_default_ids[1:]
+        if clear_default_ids:
+            (
+                db.query(EmailAccount)
+                .filter(EmailAccount.id.in_(clear_default_ids))
+                .update(
+                    {EmailAccount.is_default: False},
+                    synchronize_session=False,
+                )
+            )
+
+        for mapper in Base.registry.mappers:
+            model = mapper.class_
+            if not hasattr(model, "owner"):
+                continue
+            (
+                db.query(model)
+                .filter(func.lower(model.owner) == old_username)
+                .update({"owner": new_username}, synchronize_session=False)
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def move_owner_files(app_state, old_username: str, new_username: str) -> None:
+    """Everything of *old_username*'s kept outside the database, best effort:
+    preferences, running and finished research, memory.json, uploads, personal
+    knowledge uploads, skills, the chat cache and the API token cache. Each
+    store that fails is logged and the rest still move. *app_state* is the
+    app's `request.app.state`."""
+    # Per-user prefs are JSON-backed, not SQL-backed.
+    try:
+        from routes.prefs_routes import _load as _load_prefs, _save as _save_prefs
+        prefs = _load_prefs()
+        users = prefs.get("_users") if isinstance(prefs, dict) else None
+        if isinstance(users, dict):
+            prefs_key = next(
+                (k for k in users if str(k).strip().lower() == old_username),
+                None,
+            )
+            new_taken = any(str(k).strip().lower() == new_username for k in users)
+            if prefs_key is not None and not new_taken:
+                users[new_username] = users.pop(prefs_key)
+                _save_prefs(prefs)
+    except Exception as e:
+        logger.warning("Failed to rename user prefs %s -> %s: %s", old_username, new_username, e)
+
+    # In-flight deep-research tasks live in the process-local
+    # ResearchHandler registry. They are not covered by the persisted JSON
+    # migration above, but the research routes filter and cancel by this
+    # owner field while the job is running. Do this before sweeping
+    # completed JSON files so a job that finishes during the rename saves
+    # with the new owner or is caught by the disk sweep below.
+    try:
+        rh = getattr(app_state, "research_handler", None)
+        rename_owner = getattr(rh, "rename_owner", None)
+        if callable(rename_owner):
+            rename_owner(old_username, new_username)
+    except Exception as e:
+        logger.warning("Failed to rename active research tasks %s -> %s: %s", old_username, new_username, e)
+
+    # deep_research: each completed report is a standalone JSON file with
+    # an `owner` field. research_routes filters by d.get("owner") == user,
+    # so a stale owner makes every report invisible to the renamed user.
+    try:
+        dr_dir = Path(DEEP_RESEARCH_DIR)
+        if dr_dir.is_dir():
+            for p in dr_dir.glob("*.json"):
+                try:
+                    d = json.loads(p.read_text(encoding="utf-8"))
+                    if str(d.get("owner", "")).strip().lower() == old_username:
+                        d["owner"] = new_username
+                        atomic_write_json(str(p), d)
+                except Exception as err:
+                    logger.warning("Failed to update research owner in %s: %s", p.name, err)
+    except Exception as e:
+        logger.warning("Failed to rename research owner references %s -> %s: %s", old_username, new_username, e)
+
+    # memory.json: a flat JSON array where each entry carries an `owner`
+    # field. memory_manager.load(owner=user) filters on it, so stale
+    # entries disappear from the memory panel.
+    try:
+        if os.path.isfile(MEMORY_FILE):
+            with open(MEMORY_FILE, encoding="utf-8") as fh:
+                entries = json.loads(fh.read())
+            if isinstance(entries, list):
+                changed = False
+                for entry in entries:
+                    if isinstance(entry, dict) and str(entry.get("owner", "")).strip().lower() == old_username:
+                        entry["owner"] = new_username
+                        changed = True
+                if changed:
+                    atomic_write_json(MEMORY_FILE, entries)
+    except Exception as e:
+        logger.warning("Failed to rename memory.json owner references %s -> %s: %s", old_username, new_username, e)
+
+    # uploads.json: upload rows use owner metadata for access checks and
+    # owner-prefixed index keys for dedupe. Rename both so attachments keep
+    # resolving after the account username changes.
+    try:
+        upload_handler = getattr(app_state, "upload_handler", None)
+        rename_owner = getattr(upload_handler, "rename_owner", None)
+        if callable(rename_owner):
+            rename_owner(old_username, new_username)
+    except Exception as e:
+        logger.warning("Failed to rename upload owner references %s -> %s: %s", old_username, new_username, e)
+
+    # direct personal RAG uploads live in per-owner directories and the
+    # vector metadata also carries the username used for owner-filtered
+    # search. Keep both in sync with the auth rename.
+    try:
+        from routes.personal_routes import rename_personal_upload_owner
+        personal_docs_manager = getattr(app_state, "personal_docs_manager", None)
+        if personal_docs_manager is not None:
+            rag_manager = getattr(personal_docs_manager, "rag_manager", None)
+            rename_personal_upload_owner(
+                old_username,
+                new_username,
+                personal_docs_manager=personal_docs_manager,
+                rag_manager=rag_manager,
+            )
+    except Exception as e:
+        logger.warning("Failed to rename personal RAG upload owner references %s -> %s: %s", old_username, new_username, e)
+
+    # skills: SKILL.md frontmatter carries owner: <username>; the usage
+    # sidecar (_usage.json) keys entries as owner::skill-name. Both must
+    # be updated or the renamed user's Skills panel goes empty.
+    try:
+        skills_root = Path(SKILLS_DIR)
+        if skills_root.is_dir():
+            _owner_re = re.compile(
+                r'(?m)^(owner:\s*)' + re.escape(old_username) + r'\s*$',
+                re.IGNORECASE,
+            )
+            for p in skills_root.rglob("SKILL.md"):
+                try:
+                    text = p.read_text(encoding="utf-8")
+                    new_text = _owner_re.sub(r'\g<1>' + new_username, text)
+                    if new_text != text:
+                        atomic_write_text(str(p), new_text)
+                except Exception as err:
+                    logger.warning("Failed to update skill owner in %s: %s", p, err)
+            usage_path = skills_root / "_usage.json"
+            if usage_path.is_file():
+                try:
+                    usage = json.loads(usage_path.read_text(encoding="utf-8"))
+                    if isinstance(usage, dict):
+                        new_usage = {}
+                        changed = False
+                        for k, v in usage.items():
+                            owner_part, sep, skill_part = k.partition("::")
+                            if sep and owner_part.lower() == old_username:
+                                new_usage[new_username + "::" + skill_part] = v
+                                changed = True
+                            else:
+                                new_usage[k] = v
+                        if changed:
+                            atomic_write_json(str(usage_path), new_usage)
+                except Exception as err:
+                    logger.warning("Failed to update skills usage keys %s -> %s: %s", old_username, new_username, err)
+    except Exception as e:
+        logger.warning("Failed to rename skills owner references %s -> %s: %s", old_username, new_username, e)
+
+    # The in-memory session cache (session_manager.sessions) stores each
+    # session's owner at load time. Without this patch the renamed user's
+    # chats that have no message yet are missing from the next
+    # /api/sessions call: `list_page` lists such a chat only when the cache
+    # says it is this person's (an exact `s.owner == username`), and the
+    # cache still holds the old name. (`B1510`: this comment named
+    # `get_sessions_for_user`, which nothing called after `B1224`.)
+    sm = getattr(app_state, "session_manager", None)
+    if sm is not None:
+        for sess in list(getattr(sm, "sessions", {}).values()):
+            if str(getattr(sess, "owner", None) or "").strip().lower() == old_username:
+                sess.owner = new_username
+
+    # The owner-rename loop above updated ApiToken.owner in the DB, but the
+    # bearer-token cache still maps each token to the OLD owner. Without
+    # refreshing it, the renamed user's API tokens resolve to the old (now
+    # non-existent) owner and stop reaching their data until the cache next
+    # goes dirty. Invalidate it now, like the token CRUD routes do.
+    invalidator = getattr(app_state, "invalidate_token_cache", None)
+    if callable(invalidator):
+        invalidator()
 
 
 def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
@@ -352,10 +602,14 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             profile = clean_profile(_profile_fields(body))
         except ValueError as exc:
             raise HTTPException(400, str(exc))
-        ok = await asyncio.to_thread(auth_manager.create_user, body.username, body.password, is_admin=False)
+        # `B2450`: a name a deleted person's data is still filed under is
+        # taken, as far as a stranger is told.
+        held = await asyncio.to_thread(held_or_owned, body.username, auth_manager, request.app.state)
+        ok = (not held) and await asyncio.to_thread(
+            auth_manager.create_user, body.username, body.password, is_admin=False)
         if not ok:
             await _audit("user_create", subject=body.username, outcome="error",
-                         detail={"via": "signup", "reason": "username_taken"})
+                         detail={"via": "signup", "reason": "name_held" if held else "username_taken"})
             raise HTTPException(409, "Username already taken")
         if profile:
             await asyncio.to_thread(auth_manager.update_profile, body.username, profile)
@@ -688,6 +942,12 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(400, name_error)
         if body.username.lower() in RESERVED_USERNAMES:
             raise HTTPException(403, "Username is reserved")
+        # `B2450`: the admin is told why, and that they can erase what is left.
+        held = await asyncio.to_thread(held_or_owned, body.username, auth_manager, request.app.state)
+        if held:
+            await _audit("user_create", actor=user, subject=body.username,
+                         outcome="error", detail={"via": "admin", "reason": "name_held"})
+            raise HTTPException(409, held)
         # `B1580`: in a worker thread, as `signup` does — it hashes a password
         # and writes the account store, and both are a wait for every request.
         ok = await asyncio.to_thread(auth_manager.create_user, body.username, body.password,
@@ -839,6 +1099,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(404, "User not found")
         if new_username in auth_manager.users:
             raise HTTPException(409, "Username already taken")
+        # `B2450`: renaming into a name a deleted person's data sits under
+        # would hand it all to this account.
+        held = held_or_owned(new_username, auth_manager, request.app.state)
+        if held:
+            raise HTTPException(409, held)
 
         # Gate on auth first. Every mutation below is contingent on this
         # succeeding — doing it last meant a rejected rename (e.g. reserved
@@ -861,81 +1126,9 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 )
                 return False
 
-        # Usernames are ownership keys for user data. Rename the common
-        # owner-scoped DB rows so the account keeps access to its sessions,
-        # docs, email accounts, tasks, etc.
+        # Usernames are ownership keys for user data (`move_owner_rows`).
         try:
-            from sqlalchemy import func
-            from core.database import (
-                Base,
-                EmailAccount,
-                SessionLocal,
-                lock_email_account_owner_mutations,
-            )
-            db = SessionLocal()
-            try:
-                # Email-account defaults are protected by per-owner mutex rows.
-                # A rename crosses two owner partitions, so lock both in the
-                # shared helper's canonical order before inspecting either.
-                lock_email_account_owner_mutations(
-                    db, old_username, new_username
-                )
-
-                source_default_ids = [
-                    row[0]
-                    for row in (
-                        db.query(EmailAccount.id)
-                        .filter(
-                            func.lower(EmailAccount.owner) == old_username,
-                            EmailAccount.is_default == True,  # noqa: E712
-                        )
-                        .order_by(EmailAccount.created_at.asc(), EmailAccount.id.asc())
-                        .all()
-                    )
-                ]
-                destination_default_ids = [
-                    row[0]
-                    for row in (
-                        db.query(EmailAccount.id)
-                        .filter(
-                            func.lower(EmailAccount.owner) == new_username,
-                            EmailAccount.is_default == True,  # noqa: E712
-                        )
-                        .order_by(EmailAccount.created_at.asc(), EmailAccount.id.asc())
-                        .all()
-                    )
-                ]
-                if destination_default_ids:
-                    clear_default_ids = (
-                        destination_default_ids[1:] + source_default_ids
-                    )
-                else:
-                    clear_default_ids = source_default_ids[1:]
-                if clear_default_ids:
-                    (
-                        db.query(EmailAccount)
-                        .filter(EmailAccount.id.in_(clear_default_ids))
-                        .update(
-                            {EmailAccount.is_default: False},
-                            synchronize_session=False,
-                        )
-                    )
-
-                for mapper in Base.registry.mappers:
-                    model = mapper.class_
-                    if not hasattr(model, "owner"):
-                        continue
-                    (
-                        db.query(model)
-                        .filter(func.lower(model.owner) == old_username)
-                        .update({"owner": new_username}, synchronize_session=False)
-                    )
-                db.commit()
-            except Exception:
-                db.rollback()
-                raise
-            finally:
-                db.close()
+            move_owner_rows(old_username, new_username)
         except Exception as e:
             logger.error("Failed to rename owner references %s -> %s: %s", old_username, new_username, e)
             if not _rollback_auth_rename():
@@ -945,160 +1138,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 )
             raise HTTPException(500, "Failed to rename user data")
 
-        # Per-user prefs are JSON-backed, not SQL-backed.
-        try:
-            from routes.prefs_routes import _load as _load_prefs, _save as _save_prefs
-            prefs = _load_prefs()
-            users = prefs.get("_users") if isinstance(prefs, dict) else None
-            if isinstance(users, dict):
-                prefs_key = next(
-                    (k for k in users if str(k).strip().lower() == old_username),
-                    None,
-                )
-                new_taken = any(str(k).strip().lower() == new_username for k in users)
-                if prefs_key is not None and not new_taken:
-                    users[new_username] = users.pop(prefs_key)
-                    _save_prefs(prefs)
-        except Exception as e:
-            logger.warning("Failed to rename user prefs %s -> %s: %s", old_username, new_username, e)
-
-        # In-flight deep-research tasks live in the process-local
-        # ResearchHandler registry. They are not covered by the persisted JSON
-        # migration above, but the research routes filter and cancel by this
-        # owner field while the job is running. Do this before sweeping
-        # completed JSON files so a job that finishes during the rename saves
-        # with the new owner or is caught by the disk sweep below.
-        try:
-            rh = getattr(request.app.state, "research_handler", None)
-            rename_owner = getattr(rh, "rename_owner", None)
-            if callable(rename_owner):
-                rename_owner(old_username, new_username)
-        except Exception as e:
-            logger.warning("Failed to rename active research tasks %s -> %s: %s", old_username, new_username, e)
-
-        # deep_research: each completed report is a standalone JSON file with
-        # an `owner` field. research_routes filters by d.get("owner") == user,
-        # so a stale owner makes every report invisible to the renamed user.
-        try:
-            dr_dir = Path(DEEP_RESEARCH_DIR)
-            if dr_dir.is_dir():
-                for p in dr_dir.glob("*.json"):
-                    try:
-                        d = json.loads(p.read_text(encoding="utf-8"))
-                        if str(d.get("owner", "")).strip().lower() == old_username:
-                            d["owner"] = new_username
-                            atomic_write_json(str(p), d)
-                    except Exception as err:
-                        logger.warning("Failed to update research owner in %s: %s", p.name, err)
-        except Exception as e:
-            logger.warning("Failed to rename research owner references %s -> %s: %s", old_username, new_username, e)
-
-        # memory.json: a flat JSON array where each entry carries an `owner`
-        # field. memory_manager.load(owner=user) filters on it, so stale
-        # entries disappear from the memory panel.
-        try:
-            if os.path.isfile(MEMORY_FILE):
-                with open(MEMORY_FILE, encoding="utf-8") as fh:
-                    entries = json.loads(fh.read())
-                if isinstance(entries, list):
-                    changed = False
-                    for entry in entries:
-                        if isinstance(entry, dict) and str(entry.get("owner", "")).strip().lower() == old_username:
-                            entry["owner"] = new_username
-                            changed = True
-                    if changed:
-                        atomic_write_json(MEMORY_FILE, entries)
-        except Exception as e:
-            logger.warning("Failed to rename memory.json owner references %s -> %s: %s", old_username, new_username, e)
-
-        # uploads.json: upload rows use owner metadata for access checks and
-        # owner-prefixed index keys for dedupe. Rename both so attachments keep
-        # resolving after the account username changes.
-        try:
-            upload_handler = getattr(request.app.state, "upload_handler", None)
-            rename_owner = getattr(upload_handler, "rename_owner", None)
-            if callable(rename_owner):
-                rename_owner(old_username, new_username)
-        except Exception as e:
-            logger.warning("Failed to rename upload owner references %s -> %s: %s", old_username, new_username, e)
-
-        # direct personal RAG uploads live in per-owner directories and the
-        # vector metadata also carries the username used for owner-filtered
-        # search. Keep both in sync with the auth rename.
-        try:
-            from routes.personal_routes import rename_personal_upload_owner
-            personal_docs_manager = getattr(request.app.state, "personal_docs_manager", None)
-            if personal_docs_manager is not None:
-                rag_manager = getattr(personal_docs_manager, "rag_manager", None)
-                rename_personal_upload_owner(
-                    old_username,
-                    new_username,
-                    personal_docs_manager=personal_docs_manager,
-                    rag_manager=rag_manager,
-                )
-        except Exception as e:
-            logger.warning("Failed to rename personal RAG upload owner references %s -> %s: %s", old_username, new_username, e)
-
-        # skills: SKILL.md frontmatter carries owner: <username>; the usage
-        # sidecar (_usage.json) keys entries as owner::skill-name. Both must
-        # be updated or the renamed user's Skills panel goes empty.
-        try:
-            skills_root = Path(SKILLS_DIR)
-            if skills_root.is_dir():
-                _owner_re = re.compile(
-                    r'(?m)^(owner:\s*)' + re.escape(old_username) + r'\s*$',
-                    re.IGNORECASE,
-                )
-                for p in skills_root.rglob("SKILL.md"):
-                    try:
-                        text = p.read_text(encoding="utf-8")
-                        new_text = _owner_re.sub(r'\g<1>' + new_username, text)
-                        if new_text != text:
-                            atomic_write_text(str(p), new_text)
-                    except Exception as err:
-                        logger.warning("Failed to update skill owner in %s: %s", p, err)
-                usage_path = skills_root / "_usage.json"
-                if usage_path.is_file():
-                    try:
-                        usage = json.loads(usage_path.read_text(encoding="utf-8"))
-                        if isinstance(usage, dict):
-                            new_usage = {}
-                            changed = False
-                            for k, v in usage.items():
-                                owner_part, sep, skill_part = k.partition("::")
-                                if sep and owner_part.lower() == old_username:
-                                    new_usage[new_username + "::" + skill_part] = v
-                                    changed = True
-                                else:
-                                    new_usage[k] = v
-                            if changed:
-                                atomic_write_json(str(usage_path), new_usage)
-                    except Exception as err:
-                        logger.warning("Failed to update skills usage keys %s -> %s: %s", old_username, new_username, err)
-        except Exception as e:
-            logger.warning("Failed to rename skills owner references %s -> %s: %s", old_username, new_username, e)
-
-        # The in-memory session cache (session_manager.sessions) stores each
-        # session's owner at load time. Without this patch the renamed user's
-        # chats that have no message yet are missing from the next
-        # /api/sessions call: `list_page` lists such a chat only when the cache
-        # says it is this person's (an exact `s.owner == username`), and the
-        # cache still holds the old name. (`B1510`: this comment named
-        # `get_sessions_for_user`, which nothing called after `B1224`.)
-        sm = getattr(request.app.state, "session_manager", None)
-        if sm is not None:
-            for sess in list(getattr(sm, "sessions", {}).values()):
-                if str(getattr(sess, "owner", None) or "").strip().lower() == old_username:
-                    sess.owner = new_username
-
-        # The owner-rename loop above updated ApiToken.owner in the DB, but the
-        # bearer-token cache still maps each token to the OLD owner. Without
-        # refreshing it, the renamed user's API tokens resolve to the old (now
-        # non-existent) owner and stop reaching their data until the cache next
-        # goes dirty. Invalidate it now, like the token CRUD routes do.
-        invalidator = getattr(request.app.state, "invalidate_token_cache", None)
-        if callable(invalidator):
-            invalidator()
+        move_owner_files(request.app.state, old_username, new_username)
         return {"ok": True, "username": new_username, "renamed_self": old_username == user}
 
     @router.put("/users/{username}/admin")
@@ -1155,10 +1195,22 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         auth_manager.signup_enabled = body.enabled
         return {"ok": True,"signup_enabled": auth_manager.signup_enabled}
 
+    def _erase_deleted(username: str, account_id, app_state) -> dict:
+        """`B2450`. Erase what a just-deleted account owned, hold its name
+        while anything is left, and write down that it happened."""
+        report = erase_owner(app_state, [username], workstation_owner=username)
+        if report["left"]:
+            auth_manager.hold_name(username, account_id=account_id, left=report["left"])
+        auth_manager.record_deleted_account(username, account_id,
+                                            erased=not report["left"], left=report["left"])
+        return report
+
     @router.delete("/users")
     async def admin_delete_user(body: DeleteUserRequest, request: Request):
         require_admin(request)
         user = get_current_user(request)
+        target = (body.username or "").strip().lower()
+        account_id = auth_manager.account_id(target)
 
         def _invalidate_api_token_cache():
             try:
@@ -1180,13 +1232,118 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             await _audit("user_delete", actor=user, subject=body.username,
                          outcome="error", detail={"reason": "refused"})
             raise HTTPException(400, "Cannot delete user")
-        await _audit("user_delete", actor=user, subject=body.username)
         # delete_user removes the user's ApiToken rows, but the bearer-auth
         # middleware serves from an in-memory prefix->token cache that only
         # rebuilds when flagged dirty. Without this, a deleted user's already
         # cached token keeps authenticating until some other token op or a
         # restart clears the cache. Mirror what the token routes do.
         _invalidate_api_token_cache()
+        # `B2450`: and everything they owned goes with them.
+        report = await asyncio.to_thread(_erase_deleted, target, account_id, request.app.state)
+        await _audit("user_delete", actor=user, subject=body.username,
+                     detail={"id": account_id, "erased": report["erased"], "left": report["left"]})
+        return {"ok": True, "erased": report["erased"], "left": report["left"]}
+
+    # ---- A person's own data (`B2450`, GDPR 15, 17 and 20) ----
+
+    @router.get("/me/export")
+    async def export_my_data(request: Request):
+        """Everything of the caller's, as one zip."""
+        user = get_current_user(request)
+        if not user or user not in auth_manager.users:
+            raise HTTPException(401, "Sign in first")
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("download everything of theirs"))
+        result = await asyncio.to_thread(export_owner, request.app.state, user,
+                                         auth_manager=auth_manager)
+        await _audit("data_export", actor=user, subject=user,
+                     detail={"counts": result["manifest"]["counts"]})
+        return FileResponse(result["path"], media_type="application/zip",
+                            filename=result["filename"],
+                            background=BackgroundTask(os.remove, result["path"]))
+
+    @router.post("/me/delete")
+    async def delete_my_account(body: DeleteOwnAccountRequest, request: Request):
+        """Close the caller's own account and erase everything of theirs. The
+        password is asked again; the last admin can't close theirs."""
+        user = get_current_user(request)
+        if not user or user not in auth_manager.users:
+            raise HTTPException(401, "Sign in first")
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("close their own account"))
+        ok = await asyncio.to_thread(auth_manager.verify_password, user, body.password or "")
+        if not ok:
+            await _audit("user_delete", actor=user, subject=user, outcome="error",
+                         detail={"via": "self", "reason": "bad_password"})
+            raise HTTPException(403, "That password isn't right")
+        account_id = auth_manager.account_id(user)
+        result = await asyncio.to_thread(auth_manager.close_own_account, user)
+        if result == "last_admin":
+            raise HTTPException(400, "You're the last admin. Make someone else an admin first.")
+        if result != "ok":
+            raise HTTPException(500, "Couldn't close the account")
+        invalidator = getattr(request.app.state, "invalidate_token_cache", None)
+        if callable(invalidator):
+            invalidator()
+        report = await asyncio.to_thread(_erase_deleted, user, account_id, request.app.state)
+        await _audit("user_delete", actor=user, subject=user,
+                     detail={"via": "self", "id": account_id, "erased": report["erased"],
+                             "left": report["left"]})
+        return {"ok": True, "erased": report["erased"], "left": report["left"]}
+
+    @router.get("/held-names")
+    async def list_held_names(request: Request):
+        """Names a deleted account's data still sits under, and every deleted
+        account with whether its data is gone. Admin only."""
+        require_admin(request)
+        return {"held": auth_manager.held_names, "deleted": auth_manager.deleted_accounts}
+
+    @router.post("/held-names/{username}/erase")
+    async def erase_held_name(username: str, request: Request):
+        """Erase what is still filed under a name no account has, and free the
+        name when nothing is left. Also reaches data from accounts deleted
+        before deletion erased it. Admin only."""
+        require_admin(request)
+        actor = get_current_user(request)
+        name = (username or "").strip().lower()
+        if name in auth_manager.users:
+            raise HTTPException(409, "An account has that name. Delete the account instead.")
+        held = auth_manager.held_names.get(name) or {}
+        report = await asyncio.to_thread(erase_owner, request.app.state, [name],
+                                         workstation_owner=name)
+        if not report["left"]:
+            auth_manager.release_name(name)
+            auth_manager.record_deleted_account(name, held.get("id"), erased=True, left=[])
+        else:
+            auth_manager.hold_name(name, account_id=held.get("id"), left=report["left"])
+        await _audit("data_erase", actor=actor, subject=name,
+                     detail={"erased": report["erased"], "left": report["left"]})
+        return {"ok": True, "erased": report["erased"], "left": report["left"],
+                "released": not report["left"]}
+
+    # ---- Retired copies (`B2453`) ----
+
+    def _data_dir() -> str:
+        return os.path.dirname(auth_manager.auth_path) or "."
+
+    @router.get("/retired")
+    async def list_retired_copies(request: Request):
+        """What a migration set aside before it changed a store. Admin only."""
+        require_admin(request)
+        from src.retired_stores import list_retired
+        return {"retired": await asyncio.to_thread(list_retired, _data_dir())}
+
+    @router.delete("/retired/{name}")
+    async def purge_retired_copy(name: str, request: Request):
+        """Delete one retired copy for good. Nothing else ever does. Admin only."""
+        require_admin(request)
+        actor = get_current_user(request)
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("purge a retired copy"))
+        from src.retired_stores import purge_retired
+        if not await asyncio.to_thread(purge_retired, _data_dir(), name):
+            raise HTTPException(404, "No retired copy by that name")
+        await _audit("retired_purge", actor=actor, subject=name, detail={})
         return {"ok": True}
 
     # ---- Feature visibility (admin-managed) ----

@@ -3386,6 +3386,22 @@
               <!-- Populated by JS -->
             </div>
           </div>
+          <!-- `B2450`: a person's own copy of their data, and closing the account. -->
+          <div class="admin-card" id="settings-mydata-card">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Your data</h2>
+            <div class="settings-row" style="align-items:center;">
+              <div class="admin-toggle-sub" style="margin:0;flex:1;">Download everything Pantheon holds that's yours, in one zip: chats, memories, documents, files, skills and settings.</div>
+              <a class="admin-btn-add" id="settings-mydata-export" href="/api/auth/me/export" download style="text-decoration:none;">Download my data</a>
+            </div>
+            <div class="settings-col" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
+              <div class="admin-toggle-sub" style="margin:0;">Close your account and erase everything of yours. This can't be undone.</div>
+              <input id="settings-mydata-password" type="password" placeholder="Your password" autocomplete="current-password" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;">
+              <div class="settings-row" style="margin-top:2px;justify-content:flex-end;">
+                <span id="settings-mydata-msg" style="font-size:11px;margin-right:auto;"></span>
+                <button class="admin-btn-add" id="settings-mydata-delete" style="color:var(--color-error);border-color:var(--color-error);">Close account and erase</button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- ═══ EMAIL TAB ═══ -->
@@ -3562,6 +3578,12 @@
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>Auto-approve in use</h2>
             <div class="admin-toggle-sub" style="margin:0 0 10px 2px;">Chats and hired agents whose person accepted Auto-approve's warning, so steps run without asking. <em>Turn off</em> puts that chat back to Manual approve, or makes that hire ask again.</div>
             <div id="adm-autoApproveList"><div class="lib-loading-row" role="status">Loading…</div></div>
+          </div>
+          <div class="admin-card">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>Left behind</h2>
+            <div class="admin-toggle-sub" style="margin:0 0 10px 2px;">Names a removed account's data still sits under, which nobody can take until it is erased, and copies an upgrade set aside before it changed a file. Nothing here is deleted unless you press its button.</div>
+            <div id="adm-heldNameList"><div class="lib-loading-row" role="status">Loading…</div></div>
+            <div id="adm-retiredList" style="margin-top:10px;"></div>
           </div>
           <div class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>Add User</h2>

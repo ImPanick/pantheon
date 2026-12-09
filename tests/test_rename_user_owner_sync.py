@@ -37,6 +37,15 @@ import pytest
 from fastapi import HTTPException
 
 
+@pytest.fixture(autouse=True)
+def _no_held_names(monkeypatch):
+    """`B2450` checks the new name against a deleted person's leftovers, which
+    reads the real database; these tests stub the database, and the check has
+    its own tests (`test_deleted_account_data_is_never_inherited.py`)."""
+    import routes.auth_routes as ar
+    monkeypatch.setattr(ar, "held_or_owned", lambda *a, **k: None)
+
+
 def _route(router, name):
     for r in router.routes:
         if getattr(getattr(r, "endpoint", None), "__name__", "") == name:

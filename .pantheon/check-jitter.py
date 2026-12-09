@@ -139,9 +139,20 @@ INDEXING_ALLOWED = {
         "Reads each research run's small JSON sidecar to average a duration. "
         "Bounded by the number of research runs this install has made, and the "
         "files are metadata, not documents.",
-    ("routes/auth_routes.py", "rename_user"):
-        "A one-off admin rename, walking the renamed user's own skill files. "
-        "Human-triggered, once, and the person is watching it.",
+    ("routes/auth_routes.py", "move_owner_files"):
+        "A one-off admin rename, walking the renamed user's own skill files and "
+        "research sidecars. Moved out of `rename_user` so the rename and the "
+        "B2450 erasure share it. Human-triggered, once, and the person is "
+        "watching it.",
+    ("src/account_data.py", "_research_files"):
+        "B2450: finds one person's research runs by reading each run's small "
+        "JSON sidecar for its `owner`. Runs on an account's deletion, export or "
+        "a signup under a held name, all human-triggered and once. The files are "
+        "metadata this product wrote, not documents.",
+    ("src/account_data.py", "_skill_dirs"):
+        "B2450: finds one person's skills by reading the `owner:` line of each "
+        "SKILL.md. Same triggers as `_research_files`, and SKILL.md is a "
+        "manifest the skill importer already capped on the way in.",
     ("routes/research/research_routes.py", "research_library"):
         "Lists the research library by reading each run's metadata JSON. A "
         "listing, per request, over files this product wrote.",

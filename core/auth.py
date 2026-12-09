@@ -13,6 +13,7 @@ import secrets
 import threading
 import time
 import logging
+import uuid
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
@@ -196,6 +197,16 @@ PASSWORD_TOO_LONG = (f"Password must be at most {PASSWORD_MAX_BYTES} bytes: plai
                      "digits and punctuation take one each, any other character two to four.")
 
 
+def _valid_account_id(value: Any) -> bool:
+    """A UUID in its canonical text form."""
+    if not isinstance(value, str):
+        return False
+    try:
+        return str(uuid.UUID(value)) == value
+    except ValueError:
+        return False
+
+
 def password_too_long(password: str) -> bool:
     """Whether ``password`` is longer than bcrypt takes (`B1812`)."""
     return len(password.encode("utf-8")) > PASSWORD_MAX_BYTES
@@ -296,6 +307,7 @@ class AuthManager:
         self._migrate_single_user()
         self._drop_reserved_loaded_users()
         self._migrate_legacy_admin_role()
+        self._assign_account_ids()
 
     def _load(self):
         try:
@@ -423,6 +435,49 @@ class AuthManager:
         if changed:
             self._save()
 
+    def _assign_account_ids(self):
+        """`B2450`. Every account gets a permanent id, a UUID, the first time
+        this runs and at creation after. The id never changes on a rename and
+        is never handed to another account, so a session, a held name and,
+        later, every row of a person's data can say which person they belong
+        to and not only which name they had. Existing sessions are bound to
+        the id of the account they were issued for."""
+        users = self._config.get("users")
+        if not isinstance(users, dict) or self._load_error:
+            return
+        changed = False
+        with self._config_lock:
+            missing = [row for row in users.values()
+                       if isinstance(row, dict) and not _valid_account_id(row.get("id"))]
+            if missing:
+                # `B2453`: the accounts file as it was is retired, not lost.
+                # No retired copy, no migration: try again next start.
+                try:
+                    from src.retired_stores import retire
+                    retire(os.path.dirname(self.auth_path) or ".", "pre-account-ids",
+                           [self.auth_path, self._sessions_path],
+                           note="The accounts before each was given a permanent id (B2450).")
+                except Exception as e:  # noqa: BLE001 — logged, and the migration waits
+                    logger.error("Could not retire a copy of the accounts file, so accounts "
+                                 "were not given ids this start: %s", e)
+                    return
+                for row in missing:
+                    row["id"] = str(uuid.uuid4())
+                changed = True
+                self._save()
+        bound = False
+        with self._sessions_lock:
+            for sess in self._sessions.values():
+                if isinstance(sess, dict) and not sess.get("uid"):
+                    row = users.get(sess.get("username"))
+                    if isinstance(row, dict) and row.get("id"):
+                        sess["uid"] = row["id"]
+                        bound = True
+        if bound:
+            self._save_sessions()
+        if changed:
+            logger.info("Gave every account a permanent id")
+
     def _save(self):
         if self._load_error:
             # `P3-16`: no write may be derived from a read that failed.
@@ -473,7 +528,7 @@ class AuthManager:
                 return False
             logger.warning("Auth config readable again (was: %s); accounts loaded", previous)
             for step in (self._migrate_single_user, self._drop_reserved_loaded_users,
-                         self._migrate_legacy_admin_role):
+                         self._migrate_legacy_admin_role, self._assign_account_ids):
                 try:
                     step()
                 except Exception:
@@ -525,9 +580,15 @@ class AuthManager:
         with self._config_lock:
             if username in self.users:
                 return False
+            if username in self.held_names:
+                # `B2450`. A deleted account's data is still filed under this
+                # name; whoever took it would inherit it.
+                logger.warning("Refused to create '%s': the name is held for a deleted account", username)
+                return False
             if "users" not in self._config:
                 self._config["users"] = {}
             self._config["users"][username] = {
+                "id": str(uuid.uuid4()),
                 "password_hash": _hash_password(password),
                 "created": time.time(),
                 "is_admin": is_admin,
@@ -564,25 +625,59 @@ class AuthManager:
                 return False
             if not self.users.get(requesting_user, {}).get("is_admin"):
                 return False
-            # Revoke API bearer tokens before removing the auth row. The bearer
-            # path authenticates from ApiToken rows and does not require the
-            # owner to still exist, so a successful delete must not leave active
-            # rows behind. If the token store is unavailable, fail closed and
-            # keep the user/session state intact so the admin can retry.
-            try:
-                from core.database import get_db_session, ApiToken
-                with get_db_session() as db:
-                    removed_tokens = db.query(ApiToken).filter(ApiToken.owner == username).delete()
-                if removed_tokens:
-                    logger.info(
-                        f"Revoked {removed_tokens} API token(s) owned by deleted user '{username}'"
-                    )
-            except Exception:
-                logger.warning(f"Failed to revoke API tokens for deleted user '{username}'")
+            avatar = self._remove_account_locked(username)
+            if avatar is None:
                 return False
-            avatar = ((self._config["users"][username] or {}).get("profile") or {}).get("avatar") or ""
-            del self._config["users"][username]
-            self._save()
+        self._after_account_removed(username, requesting_user, avatar)
+        return True
+
+    def close_own_account(self, username: str) -> str:
+        """`B2450`. A person closes their own account (GDPR 17). Answers "ok",
+        "not_found", or "last_admin" — the last admin can't, so the install is
+        never left with nobody to run it. The caller checks the password and
+        erases their data."""
+        username = (username or "").strip().lower()
+        with self._config_lock:
+            row = self.users.get(username)
+            if not isinstance(row, dict):
+                return "not_found"
+            if row.get("is_admin") and not any(
+                    isinstance(r, dict) and r.get("is_admin")
+                    for n, r in self.users.items() if n != username):
+                return "last_admin"
+            avatar = self._remove_account_locked(username)
+            if avatar is None:
+                return "failed"
+        self._after_account_removed(username, username, avatar)
+        return "ok"
+
+    def _remove_account_locked(self, username: str) -> Optional[str]:
+        """Revoke the account's API tokens and drop its row, answering its
+        profile picture's file name ("" when none). Holds `_config_lock`. None,
+        with nothing changed, when the tokens can't be revoked."""
+        # Revoke API bearer tokens before removing the auth row. The bearer
+        # path authenticates from ApiToken rows and does not require the
+        # owner to still exist, so a successful delete must not leave active
+        # rows behind. If the token store is unavailable, fail closed and
+        # keep the user/session state intact so the admin can retry.
+        try:
+            from core.database import get_db_session, ApiToken
+            with get_db_session() as db:
+                removed_tokens = db.query(ApiToken).filter(ApiToken.owner == username).delete()
+            if removed_tokens:
+                logger.info(
+                    f"Revoked {removed_tokens} API token(s) owned by deleted user '{username}'"
+                )
+        except Exception:
+            logger.warning(f"Failed to revoke API tokens for deleted user '{username}'")
+            return None
+        avatar = ((self._config["users"][username] or {}).get("profile") or {}).get("avatar") or ""
+        del self._config["users"][username]
+        self._save()
+        return avatar
+
+    def _after_account_removed(self, username: str, requesting_user: str, avatar: str) -> None:
+        """What follows a removed account row: its picture and its sessions."""
         # Their profile picture goes with the account (2026-10-31).
         if avatar and Path(avatar).name == avatar and not avatar.startswith("."):
             try:
@@ -602,7 +697,6 @@ class AuthManager:
         if revoked:
             self._save_sessions()
         logger.info(f"Deleted user '{username}' (by {requesting_user}); revoked {revoked} active session(s)")
-        return True
 
     def rename_user(self, old_username: str, new_username: str, requesting_user: str) -> bool:
         """Rename a user in auth config and active sessions. Admin only."""
@@ -641,6 +735,73 @@ class AuthManager:
 
     def is_admin(self, username: str) -> bool:
         return self.users.get(username, {}).get("is_admin", False)
+
+    # ------------------------------------------------------------------
+    # Account ids and held names (`B2450`).
+    # ------------------------------------------------------------------
+
+    def account_id(self, username: Optional[str]) -> Optional[str]:
+        """The permanent id of the account that has this name now, or None."""
+        row = self.users.get((username or "").strip().lower())
+        if isinstance(row, dict) and _valid_account_id(row.get("id")):
+            return row["id"]
+        return None
+
+    def username_for_id(self, account_id: Optional[str]) -> Optional[str]:
+        """The name the account with this id has now, or None."""
+        if not _valid_account_id(account_id):
+            return None
+        for name, row in self.users.items():
+            if isinstance(row, dict) and row.get("id") == account_id:
+                return name
+        return None
+
+    @property
+    def held_names(self) -> Dict[str, Dict[str, Any]]:
+        """Names nobody can take: something a deleted account owned is still
+        filed under the name, so a new account with it would inherit it. Each
+        says whose it was (`id`, when known) and what is still there (`left`)."""
+        held = self._config.get("held_names")
+        return held if isinstance(held, dict) else {}
+
+    def hold_name(self, username: str, *, account_id: Optional[str], left: List[str]) -> None:
+        username = (username or "").strip().lower()
+        if not username:
+            return
+        with self._config_lock:
+            held = self._config.setdefault("held_names", {})
+            held[username] = {"id": account_id, "since": time.time(), "left": sorted(set(left))}
+            self._save()
+        logger.warning("Holding the name '%s': a deleted account's data is still filed under it (%s)",
+                       username, ", ".join(sorted(set(left))) or "unknown")
+
+    def release_name(self, username: str) -> bool:
+        username = (username or "").strip().lower()
+        with self._config_lock:
+            held = self._config.get("held_names")
+            if not isinstance(held, dict) or username not in held:
+                return False
+            del held[username]
+            self._save()
+        logger.info("Released the held name '%s'", username)
+        return True
+
+    def record_deleted_account(self, username: str, account_id: Optional[str], *,
+                               erased: bool, left: List[str]) -> None:
+        """Who was deleted, when, and whether everything of theirs is gone.
+        Names and ids only, never their data: the record an operator shows
+        an auditor that an erasure request was carried out."""
+        with self._config_lock:
+            log = self._config.setdefault("deleted_accounts", {})
+            key = account_id or f"name:{(username or '').strip().lower()}"
+            log[key] = {"username": (username or "").strip().lower(), "deleted": time.time(),
+                        "erased": bool(erased), "left": sorted(set(left))}
+            self._save()
+
+    @property
+    def deleted_accounts(self) -> Dict[str, Dict[str, Any]]:
+        log = self._config.get("deleted_accounts")
+        return log if isinstance(log, dict) else {}
 
     # ------------------------------------------------------------------
     # Profile (2026-10-31). Who a person is, beside how they sign in: kept on
@@ -705,7 +866,7 @@ class AuthManager:
 
     def list_users(self) -> List[Dict[str, Any]]:
         return [
-            {"username": u, "is_admin": d.get("is_admin", False),
+            {"username": u, "id": d.get("id"), "is_admin": d.get("is_admin", False),
              "display_name": str(((d.get("profile") or {}) if isinstance(d.get("profile"), dict) else {}).get("display_name") or ""),
              "role": self.get_role(u),
              "privileges": self.get_privileges(u)}
@@ -1217,6 +1378,8 @@ class AuthManager:
             with self._sessions_lock:
                 self._sessions[token] = {
                     "username": username,
+                    # `B2450`: the account, not only the name it had.
+                    "uid": self.users[username].get("id"),
                     "expiry": time.time() + TOKEN_TTL,
                 }
         self._save_sessions()
@@ -1239,7 +1402,7 @@ class AuthManager:
                 # deleted them while their cookie was still valid), drop the
                 # session so the next request kicks them out instead of
                 # silently authenticating against a non-existent account.
-                if session.get("username") not in self.users:
+                if not self._session_account_matches(session):
                     self._sessions.pop(token, None)
                     deleted_user = True
         if expired or deleted_user:
@@ -1263,7 +1426,7 @@ class AuthManager:
             else:
                 _u = session["username"]
                 # SECURITY: orphan check — same rationale as validate_token.
-                if _u not in self.users:
+                if not self._session_account_matches(session):
                     self._sessions.pop(token, None)
                     deleted_user = True
                 else:
@@ -1271,6 +1434,17 @@ class AuthManager:
         if expired or deleted_user:
             self._save_sessions()
         return None
+
+    def _session_account_matches(self, session: Dict[str, Any]) -> bool:
+        """The session's account still exists and is the one it was issued
+        for. `B2450`: a name can be deleted and taken again; the id says
+        whether this is still the same person. A session from before ids has
+        none and is bound when loaded (`_assign_account_ids`)."""
+        row = self.users.get(session.get("username"))
+        if not isinstance(row, dict):
+            return False
+        uid = session.get("uid")
+        return not uid or uid == row.get("id")
 
     def revoke_token(self, token: str):
         with self._sessions_lock:
@@ -1302,6 +1476,8 @@ class AuthManager:
             "username": username,
             "is_admin": self.is_admin(username) if username else False,
         }
+        if authenticated:
+            result["id"] = self.account_id(username)
         if authenticated:
             result["privileges"] = self.get_privileges(username)
             # `P11-02`. The resolved privileges already carry the role's effect;

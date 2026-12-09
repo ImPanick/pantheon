@@ -242,6 +242,83 @@ async function loadAutoApprove() {
   });
 }
 
+/** `B2450` and `B2453`. What a removal or an upgrade left behind: names
+ *  that still have a removed person's data under them, and the copies a
+ *  migration retired. Each goes only on its own button. */
+async function loadLeftBehind() {
+  const held = el('adm-heldNameList');
+  const retired = el('adm-retiredList');
+  if (!held || !retired) return;
+  let h, r;
+  try {
+    [h, r] = await Promise.all([
+      fetch('/api/auth/held-names', { credentials: 'same-origin' }),
+      fetch('/api/auth/retired', { credentials: 'same-origin' }),
+    ]);
+  } catch (_) {
+    _refusedState(held, 0, 'Pantheon did not answer.', loadLeftBehind);
+    retired.innerHTML = '';
+    return;
+  }
+  if (!h.ok || !r.ok) {
+    const bad = h.ok ? r : h;
+    const refused = bad.status === 401 || bad.status === 403
+      ? '' : (await readRefusal(bad, `The server answered ${bad.status}.`)).sentence;
+    _refusedState(held, bad.status, refused, loadLeftBehind);
+    retired.innerHTML = '';
+    return;
+  }
+  const names = Object.entries((await h.json()).held || {});
+  const copies = (await r.json()).retired || [];
+  const row = (title, sub, label, onPress) => {
+    const div = document.createElement('div');
+    div.className = 'admin-user-row';
+    div.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0;">
+        <div style="min-width:0;">
+          <div class="admin-user-name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(title)}</div>
+          <div class="admin-toggle-sub">${esc(sub)}</div>
+        </div>
+        <button type="button" class="admin-btn-sm admin-btn-danger" style="font-size:11px;flex-shrink:0;">${esc(label)}</button>
+      </div>`;
+    const btn = div.querySelector('button');
+    btn.setAttribute('aria-label', `${label} ${title}`);
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try { await onPress(); } finally { btn.disabled = false; }
+    });
+    return div;
+  };
+  held.innerHTML = '';
+  if (!names.length) {
+    uiModule.renderEmptyState(held, { kind: 'empty', className: 'admin-empty',
+      title: 'No names held', message: 'Every removed account\'s data is gone, so every name is free.' });
+  }
+  names.forEach(([name, info]) => {
+    const left = Array.isArray(info && info.left) ? info.left.join(', ') : '';
+    held.appendChild(row(name, left ? `Still holds: ${left}` : 'Held by a removed account', 'Erase', async () => {
+      if (!await uiModule.styledConfirm(`Erase everything still filed under ${name}? This can't be undone, and the name is free again once nothing is left.`, { confirmText: 'Erase', danger: true })) return;
+      const res = await fetch(`/api/auth/held-names/${encodeURIComponent(name)}/erase`, { method: 'POST', credentials: 'same-origin' });
+      if (!res.ok) { uiModule.showError((await readRefusal(res, 'Not erased.')).sentence); return; }
+      const data = await res.json().catch(() => ({}));
+      if (data.left && data.left.length) uiModule.showError(`Some of it couldn't be erased (${data.left.join(', ')}), so ${name} stays held.`);
+      else uiModule.showToast(`${name} is erased and free to use.`);
+      loadLeftBehind();
+    }));
+  });
+  retired.innerHTML = '';
+  copies.forEach(c => {
+    const kb = Math.max(1, Math.round((c.bytes || 0) / 1024));
+    retired.appendChild(row(`Retired copy · ${c.name}`, `${c.reason || 'set aside by an upgrade'} · ${(c.files || []).join(', ')} · ${kb} KB`, 'Purge', async () => {
+      if (!await uiModule.styledConfirm(`Purge the retired copy ${c.name}? It holds the files as they were before an upgrade changed them, password hashes included. Once purged, that upgrade can't be rolled back by hand.`, { confirmText: 'Purge', danger: true })) return;
+      const res = await fetch(`/api/auth/retired/${encodeURIComponent(c.name)}`, { method: 'DELETE', credentials: 'same-origin' });
+      if (!res.ok) { uiModule.showError((await readRefusal(res, 'Not purged.')).sentence); return; }
+      uiModule.showToast('Retired copy purged.');
+      loadLeftBehind();
+    }));
+  });
+}
+
 async function loadUsers() {
   const list = el('adm-userList');
   try {
@@ -282,6 +359,7 @@ async function loadUsers() {
           <div>
             <span class="admin-user-name">${esc(u.username)}</span>
             ${u.is_admin ? '<span class="admin-badge" style="margin-left:6px;">ADMIN</span>' : ''}
+            ${u.id ? `<span class="admin-user-id" title="This account's permanent id. It never changes and is never given to another account." style="display:block;font-size:10px;opacity:0.45;font-family:var(--font-mono,monospace);">${esc(u.id)}</span>` : ''}
           </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
@@ -458,9 +536,17 @@ async function loadUsers() {
         delBtn.addEventListener('click', async (e) => {
           e.stopPropagation();
           const username = delBtn.dataset.admDelUser;
-          if (!await uiModule.styledConfirm(`Remove user "${username}"?`, { confirmText: 'Remove', danger: true })) return;
+          // `B2450`: removing someone erases everything of theirs.
+          if (!await uiModule.styledConfirm(`Remove ${username} and erase everything of theirs? Their chats, memories, documents, files and workstation home are deleted, and this can't be undone. They can download a copy first from Settings, Account.`, { confirmText: 'Remove and erase', danger: true })) return;
           const res = await fetch('/api/auth/users', { method: 'DELETE', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username }) });
-          if (res.ok) loadUsers();
+          if (res.ok) {
+            const data = await res.json().catch(() => ({}));
+            if (data.left && data.left.length) {
+              uiModule.showError(`${username} was removed, but some of their data couldn't be erased (${data.left.join(', ')}). The name stays held until it is.`);
+            }
+            loadUsers();
+            loadLeftBehind();
+          }
           else uiModule.showError('Failed to delete user');
         });
       }
@@ -3790,6 +3876,7 @@ function refreshAll(mayAdminister = true) {
   }
   loadUsers();
   loadAutoApprove();
+  loadLeftBehind();
   loadBuiltinTools();
   loadFeatures();
 }
