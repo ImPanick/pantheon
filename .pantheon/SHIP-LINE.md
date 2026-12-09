@@ -462,6 +462,10 @@ Re-measured 2026-12-09, after the per-model settings rows (`B2476` to `B2478`, e
 
 **Direction as of 2026-12-09, after the per-model settings: the open count is falling.**
 
+Re-measured 2026-12-09, after the agent harness rows (`B2500` to `B2503`, each filed and closed in its own wave): **13 filed, 13 closed**, open **265 → 265**, flat. The ship-line composition is unchanged: none of the last 40 `B` rows (`B2430`–`B2503`) is on the ship line.
+
+**Direction as of 2026-12-09, after the agent harness: the open count is flat.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
