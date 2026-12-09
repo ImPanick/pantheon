@@ -86,8 +86,10 @@ export function initSectionCollapse(Storage) {
       }
     }
 
-    // Click title to collapse/expand
-    const title = header.querySelector('h4') || header.querySelector('.section-title');
+    // Click title to collapse/expand. A section whose title opens something
+    // (`data-title-opens`, Boards `B2465`) keeps its title for that: the
+    // chevron folds it.
+    const title = section.dataset.titleOpens ? null : (header.querySelector('h4') || header.querySelector('.section-title'));
     if (title) {
       title.style.cursor = 'pointer';
       title.addEventListener('click', (e) => {

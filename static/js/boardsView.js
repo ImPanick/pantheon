@@ -337,6 +337,8 @@ export function createBoardView(host, opts = {}) {
           result = 'news';
           since = Math.max(since, ...evs.map((e) => Number(e.seq) || 0));
           soon();
+          // The sidebar's Boards counts read again (`boardsSidebar.js`).
+          document.dispatchEvent(new CustomEvent('pantheon:boards-changed', { detail: { board: id } }));
           if (BM.touches(evs, openCardId)) {
             if (drawer.contains(document.activeElement)) drawerStale = true;
             else openCard(openCardId, { quiet: true });
