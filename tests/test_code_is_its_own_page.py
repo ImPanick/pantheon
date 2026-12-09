@@ -345,7 +345,7 @@ def test_the_column_and_the_chat_leave_the_page_alone():
     ws = _read("static/js/cockpitWorkspace.js")
     assert "if (n.dataset.paged) return false;" in ws       # never re-docks a paged window
     sessions = _read("static/js/sessions.js")
-    # Shared with the Boards page since `B2450`: `#/boards` is a page, not a chat id either.
+    # Shared with the Boards page since `B2465`: `#/boards` is a page, not a chat id either.
     assert sessions.count(r"/^\/(code|boards)(\/|$)/.test(hashId)") == 2   # not a chat id, at boot or on a hash change
     assert r"(replace || fromHistory) && /^#\/(code|boards)(\/|$)/.test(window.location.hash)" in sessions
     assert r"/^#\/(code|boards)(\/|$)/.test(hash)" in _read("static/js/init.js")

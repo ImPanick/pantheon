@@ -1948,7 +1948,7 @@ async def _execute_tool_block_impl(
         result = await _document_tool_dispatch(tool, content, session_id, owner) \
             or {"error": "apollo: execution failed", "exit_code": 1}
     elif tool == "board":
-        # `B2450`. Pantheon Boards, by name with the owner, the session (Apollo's
+        # `B2465`. Pantheon Boards, by name with the owner, the session (Apollo's
         # chat, or a goal's run) and the agent: who acts decides what they may.
         from src.boards.tool import board as _board, command_line as _board_line
         desc = f"board: {_board_line(content)}"

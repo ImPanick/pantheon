@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The `board` tool (`B2450`): how any model works a Pantheon Board.
+"""The `board` tool (`B2465`): how any model works a Pantheon Board.
 
 One tool with an `action`, like `apollo`, `fleet` and `code`, so a model that
 calls tools natively sees one schema and a model that writes a fenced block

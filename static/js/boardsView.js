@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// boardsView.js — Pantheon Boards on the page (`B2450`).
+// boardsView.js — Pantheon Boards on the page (`B2465`).
 //
 // The owner's ask (2026-12-08): "Incorporate this into Apollo directly as a
 // product inside apollo.. but also give it standalone access/view as well...

@@ -3761,7 +3761,7 @@ html.cockpit .cde-chat .reply-quotes.cde-chat-quotes { padding: 0 0 6px; }
   html.cockpit .reply-quote-bar { animation: none; }
 }
 
-/* ─────────────────────── Pantheon Boards (`B2450`) ───────────────────────
+/* ─────────────────────── Pantheon Boards (`B2465`) ───────────────────────
    One board view (`boardsView.js`) in two seats: the centre of Apollo's deck
    (`apolloDeck.js:openBoard`) and a page of its own at `#/boards`
    (`boardsPage.js`). The app's primary look: glass lanes on the field, the

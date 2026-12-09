@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pantheon Boards' routes (`B2450`): the Kanban inside Apollo, and on its own.
+"""Pantheon Boards' routes (`B2465`): the Kanban inside Apollo, and on its own.
 
 Boards are part of Apollo, so Apollo's switches are theirs: the Assistant's
 switch for everyone and the person's own (`can_use_assistant`). Every route

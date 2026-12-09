@@ -72,7 +72,7 @@ AREAS: Tuple[Tuple[str, Dict[str, str]], ...] = (
     ("Memory, skills and chats", {
         "manage_memory": "facts about the person", "apollo": "your partner's tasks, notebook",
         "fleet": "an Apollo lead's team",
-        # `B2450`: bare, so the whole index stays under its 2600-character budget;
+        # `B2465`: bare, so the whole index stays under its 2600-character budget;
         # a turn that says board, card or Kanban is offered it by `tool_index`.
         "board": "",
         "use_skill": "open a how-to",

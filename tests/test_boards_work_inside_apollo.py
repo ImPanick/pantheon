@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pantheon Boards (`B2450`): the Kanban inside Apollo, and on its own.
+"""Pantheon Boards (`B2465`): the Kanban inside Apollo, and on its own.
 
 The owner's ask, 2026-12-08: "Incorporate this into Apollo directly as a
 product inside apollo.. but also give it standalone access/view as well...

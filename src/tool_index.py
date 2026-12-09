@@ -790,7 +790,7 @@ class ToolIndex:
                    "can you reach", "is it reachable", "reachable", "connectivity",
                    "can't connect", "cannot connect", "my interfaces", "ip address"}):
             {"network"},
-        # `B2450`. Pantheon Boards.
+        # `B2465`. Pantheon Boards.
         frozenset({"board", "boards", "kanban", "the board", "card", "cards", "backlog", "sprint",
                    "ticket", "tickets", "in progress", "move the card", "file a card", "triage",
                    "inbox card", "wip"}):

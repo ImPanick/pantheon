@@ -304,7 +304,7 @@ _register(
         "manage_memory",
         "manage_notes",
         "apollo",            # Apollo's tasks, notebook and Brain lines (`src/apollo/tool.py`)
-        "board",             # `B2450`: Pantheon Boards' cards (`src/boards/tool.py`)
+        "board",             # `B2465`: Pantheon Boards' cards (`src/boards/tool.py`)
         "fleet",             # an Apollo lead's team: sub-tasks, asks, escalations (`src/apollo/fleet_tool.py`)
         "ledger_table",      # `P24-30`: the person's ledger, read and written by its actions below
         "manage_research",
@@ -879,7 +879,7 @@ _PRIVATE_ACTION_READS: Mapping[str, frozenset[str]] = MappingProxyType(
                                        "list_folders"}),
         "manage_memory": frozenset({"list", "search"}),
         "apollo": frozenset({"status", "knows"}),
-        "board": frozenset({"boards", "list", "get"}),      # `B2450`
+        "board": frozenset({"boards", "list", "get"}),      # `B2465`
         "subtask": frozenset({"list", "wait"}),      # `B2329`
         "manage_notes": frozenset({"list", "search", "find", "view"}),
         "ledger_table": frozenset({"list", "sum"}),      # `P24-30`
@@ -908,7 +908,7 @@ _PRIVATE_ACTION_WRITES: Mapping[str, frozenset[str]] = MappingProxyType(
                              "settle_note", "remember", "confirm", "forget",
                              "nudge_voice"}),
         "board": frozenset({"new_board", "add", "update", "move", "comment", "claim", "release",
-                            "plan", "note", "tick", "link", "propose", "delegate"}),      # `B2450`
+                            "plan", "note", "tick", "link", "propose", "delegate"}),      # `B2465`
         "subtask": frozenset({"start"}),      # `B2329`
         "manage_notes": frozenset({"add", "update", "delete", "toggle_item"}),
         "ledger_table": frozenset({"add", "update", "delete", "import"}),      # `P24-30`
@@ -971,7 +971,7 @@ _ACTION_DEFAULTS: Mapping[str, str] = MappingProxyType(
         "manage_workflows": "list",      # `B1878`
         "apollo": "status",
         "fleet": "roster",
-        "board": "boards",      # `B2450`: `src/boards/tool.parse`'s default
+        "board": "boards",      # `B2465`: `src/boards/tool.parse`'s default
         "subtask": "start",      # `B2329`: the tool's own default
     }
 )

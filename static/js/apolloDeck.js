@@ -288,7 +288,7 @@ function _drawRail(tasks) {
   }
 }
 
-// ── boards (`B2450`) ───────────────────────────────────────────────────────
+// ── boards (`B2465`) ───────────────────────────────────────────────────────
 //
 // Pantheon Boards live inside Apollo first: the pane lists the person's
 // boards, and one pressed opens in the deck's centre, where a goal or home

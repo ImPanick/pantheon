@@ -250,7 +250,7 @@ function initRailHoverLabels() {
     'rail-workbench': 'Workbench',   // P22-02
     'rail-agents': 'Agents',         // P24-12
     'rail-code': 'Code',             // code-ide P12
-    'rail-boards': 'Boards',         // B2450
+    'rail-boards': 'Boards',         // B2465
     'rail-settings': 'Settings',
   };
   document.querySelectorAll('#icon-rail .icon-rail-btn').forEach(btn => {
@@ -1226,7 +1226,7 @@ function initializeEventListeners() {
   const toolCodeBtn = el('tool-code-btn');
   if (toolCodeBtn) toolCodeBtn.addEventListener('click', () => { _codePage().then((p) => p.go()).catch(() => _routeCode()); });
 
-  // Pantheon Boards (`B2450`). Apollo first: with Apollo's page up, the
+  // Pantheon Boards (`B2465`). Apollo first: with Apollo's page up, the
   // sidebar's Boards and `#rail-boards` open the board in Apollo's deck; from
   // anywhere else they open Boards as its own page at `#/boards`
   // (`boardsPage.js`), which has a switch back to Apollo. Fetched on first use.
@@ -3917,7 +3917,7 @@ function startPantheonApp() {
     'rail-workbench': 'tool-workbench-btn',   // P22-02
     'rail-agents':    'tool-agents-btn',      // P24-12
     'rail-code':      'tool-code-btn',        // code-ide P12
-    'rail-boards':    'tool-boards-btn',      // B2450
+    'rail-boards':    'tool-boards-btn',      // B2465
     'rail-email':     'email-section-title',
   };
   Object.entries(_railToolMap).forEach(([railId, toolId]) => {

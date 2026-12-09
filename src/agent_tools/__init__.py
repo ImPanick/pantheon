@@ -84,7 +84,7 @@ TOOL_HANDLERS = {
     # Apollo's tasks, notebook and what it knows (`src/apollo/tool.py`).
     "apollo": ApolloTool().execute,
     "fleet": FleetTool().execute,
-    # `B2450`. Pantheon Boards. Dispatched by name in `tool_execution` with the
+    # `B2465`. Pantheon Boards. Dispatched by name in `tool_execution` with the
     # owner, the session and the agent: who acts on a card is the whole question.
     "board": BoardTool().execute,
     # `P20-04`. The workstation's screen, mouse and keyboard. Dispatched by name

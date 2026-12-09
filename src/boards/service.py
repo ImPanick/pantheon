@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Boards, columns, cards, comments, links and the board's event feed (`B2450`).
+"""Boards, columns, cards, comments, links and the board's event feed (`B2465`).
 
 Every function takes an `Actor`: the person whose privileges apply, and, when
 a model is acting, which agent it is (`apollo` for Apollo itself). An agent

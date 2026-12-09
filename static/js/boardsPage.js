@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// boardsPage.js — Pantheon Boards as a page of its own, at `#/boards` (`B2450`).
+// boardsPage.js — Pantheon Boards as a page of its own, at `#/boards` (`B2465`).
 //
 // The owner's ask gives Boards "standalone access/view as well", with Apollo
 // first. The sidebar's Boards and `#rail-boards` open this page; Apollo's deck

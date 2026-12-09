@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// boardsModel.js — Pantheon Boards' pure half (`B2450`).
+// boardsModel.js — Pantheon Boards' pure half (`B2465`).
 //
 // What the board view draws, worked out without a DOM so node can check it:
 // the route of the page of its own, the cards of each column in order with a

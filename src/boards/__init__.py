@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pantheon Boards (`B2450`): the Kanban that people, Apollo and agents work from.
+"""Pantheon Boards (`B2465`): the Kanban that people, Apollo and agents work from.
 
 A board is part of Apollo. Apollo sees every board its person can see, sorts
 what comes in and hands a card to a lead; the card is then bound to an Apollo

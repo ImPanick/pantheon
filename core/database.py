@@ -2724,7 +2724,7 @@ class ApolloRhythm(Base):
     last_spoke_at   = Column(DateTime, nullable=True)
 
 
-# ── Pantheon Boards (`B2450`) ─────────────────────────────────────────────────
+# ── Pantheon Boards (`B2465`) ─────────────────────────────────────────────────
 # The Kanban that people, Apollo and agents work from
 # (`/mnt/project-files/pantheon/kanban/plan.md`; `src/boards/`). A board has no
 # runtime of its own: a card handed to an agent is bound to an Apollo goal
@@ -2876,7 +2876,7 @@ class CardLink(Base):
 
 @event.listens_for(_OrmSession, "before_flush")
 def _boards_follow_their_goals(session, flush_context, instances):
-    """A card bound to an Apollo goal moves with it (`B2450`). Every write of
+    """A card bound to an Apollo goal moves with it (`B2465`). Every write of
     a goal's state goes through a flush, wherever in Apollo it is made, so
     this is the one place that sees them all. Cheap when no goal moved."""
     moved = []

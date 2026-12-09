@@ -454,7 +454,7 @@ Re-measured 2026-12-06, after `code-ide` P26 (`B2440`–`B2442`, each filed and 
 
 **Direction as of 2026-12-06, after `code-ide` P26: the open count is falling.**
 
-Re-measured 2026-12-09, after Pantheon Boards phases 1 and 2 (`B2450`, filed and closed in the same wave): **13 filed, 13 closed**, open **263 → 263**, flat. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2411`–`B2450`).
+Re-measured 2026-12-09, after Pantheon Boards phases 1 and 2 (`B2465`, filed and closed in the same wave): **13 filed, 13 closed**, open **263 → 263**, flat. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2411`–`B2465`).
 
 **Direction as of 2026-12-09, after Pantheon Boards phases 1 and 2: the open count is flat.**
 

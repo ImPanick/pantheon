@@ -337,7 +337,7 @@ def test_calendar_off_for_everyone_is_gone_from_every_door_and_comes_back():
         const on = { button: shown('tool-calendar-btn'), rail: shown('rail-calendar'), door: V.toolDoor('calendar') };
         console.log(JSON.stringify({ features, off, on, toasts }));
     """)
-    # Boards (`B2450`) answers to Apollo's switch: it is part of Apollo.
+    # Boards (`B2465`) answers to Apollo's switch: it is part of Apollo.
     assert out["features"] == {"assistant": "assistant", "boards": "assistant", "calendar": "calendar", "compare": "compare",
                                "email": "email", "notes": "notes", "tasks": "tasks", "theme": "theme",
                                "workbench": "workbench"}

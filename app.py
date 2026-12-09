@@ -1272,7 +1272,7 @@ app.include_router(setup_assistant_routes(task_scheduler))
 # Apollo: the pane's tasks, open loops and what Apollo knows.
 from routes.apollo_routes import setup_apollo_routes
 app.include_router(setup_apollo_routes())
-# Pantheon Boards: the Kanban inside Apollo, and its standalone view (B2450).
+# Pantheon Boards: the Kanban inside Apollo, and its standalone view (B2465).
 from routes.board_routes import setup_board_routes
 app.include_router(setup_board_routes())
 
