@@ -4339,7 +4339,7 @@ function _wireNoteShare(form, noteId) {
         const row = rm.closest('.note-share-row');
         const who = row?.querySelector('.note-share-who')?.textContent || 'this account';
         try {
-          await _noteShareCall(`${base}/${encodeURIComponent(row.dataset.shareId)}`, { method: 'DELETE' });
+          await _noteShareCall(`${API_BASE}/api/notes/${noteId}/shares/${encodeURIComponent(row.dataset.shareId)}`, { method: 'DELETE' });
           uiModule.showToast(`${who} no longer has this note`);
           await load();
         } catch (err) { uiModule.showError(err.message); }
