@@ -62,6 +62,7 @@ Each control has an ID so the framework sections and the gap list can point at i
 | C25 | The app container drops root through gosu, and the compose services drop capabilities and get no Docker socket unless they need it. | `Dockerfile`, `docker-compose.yml` | CC6.8 | | 32 | 8.9 | 3.4.6, 3.4.7 |
 | C26 | Backup, verify and restore from the command line. Label compartments are backed up nightly on their own, with a restore check that opens a sample with the backup's own keys. | `scripts/pantheon-backup`, `docs/backup-restore.md`, `core/label_stores.py` | A1.2, A1.3 | 164.308(a)(7)(ii)(A), (B), (D), 164.310(d)(2)(iv) | 32(1)(c) | 8.13 | 3.8.9 (partial) |
 | C27 | Prompt-injection hardening and human oversight: untrusted content is wrapped before a model sees it, risky steps stop for approval, and each chat is Manual approve or Auto. | `src/prompt_security.py`, `src/tool_approvals.py`, `src/approval_mode.py`, `src/tool_capabilities.py` | CC7.2 (partial) | | 22 (supports), 25 | 8.28 | |
+| C28 | Every account has a permanent id that is never reused, and sessions are bound to it. Removing a person, by an admin or by themselves, erases everything filed under them; a name with anything left is held until an admin erases the rest. Each person can download one zip of everything of theirs. Files an upgrade replaces are kept as retired copies under `data/retired/`, purged only by an admin. | `core/auth.py`, `src/account_data.py`, `src/retired_stores.py`, `routes/auth_routes.py`, `tests/test_deleted_account_data_is_never_inherited.py` | CC6.2, P4.3, P5.1, C1.2 | 164.308(a)(3)(ii)(C) | 15, 17, 20 | 5.18, 8.10 | 3.1.1 |
 
 ## What's missing
 
@@ -69,9 +70,9 @@ These are what stand between "mapped" and "aligned". Each one says whether the s
 
 | ID | Gap | Who fixes it | Frameworks it blocks |
 |---|---|---|---|
-| G1 | Deleting a person removes their account and tokens but leaves every chat, memory, document and file they owned. Because data is keyed by username, a new account made later with the same name inherits all of it. Filed as `B2450`. | Software | GDPR 17, 32. SOC 2 CC6.2, C1.2, P4.3. ISO 5.18, 8.10. 800-171 3.1.1. |
-| G2 | No per-person erasure. A person can't delete everything of theirs, and the admin wipes clear one kind of data for everybody at once. | Software | GDPR 17. CCPA right to delete. SOC 2 P4.3, C1.2. |
-| G3 | No single export of everything a person has. `/api/export` is admin-only and leaves out chats and documents, so a person has to export chat by chat. | Software | GDPR 15, 20. CCPA right to know. SOC 2 P5.1. |
+| G1 | **Closed by C28 (`B2450`).** Deleting a person removes their account and tokens but leaves every chat, memory, document and file they owned. Because data is keyed by username, a new account made later with the same name inherits all of it. Filed as `B2450`. | Software | GDPR 17, 32. SOC 2 CC6.2, C1.2, P4.3. ISO 5.18, 8.10. 800-171 3.1.1. |
+| G2 | **Closed by C28 (`B2450`).** No per-person erasure. A person can't delete everything of theirs, and the admin wipes clear one kind of data for everybody at once. | Software | GDPR 17. CCPA right to delete. SOC 2 P4.3, C1.2. |
+| G3 | **Closed by C28 (`B2450`).** No single export of everything a person has. `/api/export` is admin-only and leaves out chats and documents, so a person has to export chat by chat. | Software | GDPR 15, 20. CCPA right to know. SOC 2 P5.1. |
 | G4 | The main backup is a plain gzip tarball, and it carries `data/.app_key` beside the database, so whoever has the backup can open every encrypted secret and every simple-key label. Strict labels and compartments aren't affected. Filed as `B2451`. | Software, and where backups are kept is the operator's | HIPAA 164.310(d)(2)(iv), 164.312(a)(2)(iv). SOC 2 A1.2, CC6.1. ISO 8.13, 8.24. 800-171 3.8.9. |
 | G5 | Chats, memories and documents without a label are stored in plain text in the database. Disk encryption on the host covers this for most audits. | Operator (disk encryption), or software if it should encrypt everything | GDPR 32(1)(a). HIPAA 164.312(a)(2)(iv) if PHI lands in an unlabeled chat. 800-171 3.13.16. |
 | G6 | Required 2FA and single sign-on aren't wired yet. Being ready only needs the capability: an admin switch that makes a second factor required for everyone, and an OIDC or SAML connection an operator can point at their own identity provider. Turning them on is the operator's call. | Software (the switch and the connector), operator (turning them on) | 800-171 3.5.3, which CMMC Level 2 requires. SOC 2 CC6.1. HIPAA 164.312(d). |
@@ -116,7 +117,7 @@ For chats with the Health label, the technical safeguards in 164.312 are covered
 
 ### GDPR
 
-Data protection by design (Article 25) is where Pantheon is strongest: local-first models, nothing leaving the machine by default (C13, C22), Nobody mode (C17), labels for special category data under Article 9 (C11). The rights are where it's weakest. Erasure (G1, G2) and a complete export (G3) are the blockers. CCPA and CPRA ride on the same features. The badge moves to aligned when G1 to G3 and G12 are closed.
+Data protection by design (Article 25) is where Pantheon is strongest: local-first models, nothing leaving the machine by default (C13, C22), Nobody mode (C17), labels for special category data under Article 9 (C11). The rights are where it's weakest. Erasure (G1, G2) and a complete export (G3) were the blockers and are closed by C28; G12 is what is left. CCPA and CPRA ride on the same features. The badge moves to aligned when G1 to G3 and G12 are closed.
 
 ### ISO/IEC 27001:2022
 
