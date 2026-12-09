@@ -17808,7 +17808,6 @@ mark.doc-find-mark.current {
 .doc-templates-btn.is-primary { background: var(--accent-primary, var(--red, #4a9eff)); border-color: transparent; color: var(--on-accent, #fff); }
 .doc-templates-btn.is-primary:hover { background: var(--accent-primary, var(--red, #4a9eff)); filter: brightness(1.15); }
 .doc-templates-btn:disabled { cursor: default; filter: saturate(0.6); }
-.doc-templates-btn:focus-visible, .doc-templates-input:focus-visible { outline: 2px solid var(--accent, var(--red)); outline-offset: 1px; }
 .doc-templates-form { display: flex; flex-direction: column; gap: 4px; }
 .doc-templates-label { font-size: 12px; font-weight: 600; color: var(--fg); margin-top: 6px; }
 .doc-templates-input { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; resize: vertical; }
