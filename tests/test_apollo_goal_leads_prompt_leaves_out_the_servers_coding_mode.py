@@ -49,8 +49,9 @@ async def test_a_lead_on_the_workstation_is_not_told_to_work_in_the_servers_fold
     # block alone was about 540 of them.
     # `git` joined the lead's kit (2026-12-07, the owner's ask): about 280 more.
     # How a reply is drawn (`src/chat_formatting.py`, 2026-12-08, the owner's
-    # ask for every model): about 220 more, 4,846 measured.
-    assert estimate_tokens(sent) < 4_900, estimate_tokens(sent)
+    # ask for every model): about 220 more, 4,846 measured; with callouts,
+    # footnotes and file names in it (the same day), about 30 more.
+    assert estimate_tokens(sent) < 4_950, estimate_tokens(sent)
 
 
 @pytest.mark.asyncio

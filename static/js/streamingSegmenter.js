@@ -120,6 +120,30 @@ function cutIsRenderSafe(before, after, render) {
 }
 
 /**
+ * Where the first line outside a code block that cites a footnote (`[^1]`)
+ * starts, or Infinity. A footnote's number and its note come from a `[^1]: …`
+ * line that may not have arrived yet (`markdown/extras.js`), so nothing from
+ * the citing block on is frozen: it stays live until the reply ends.
+ */
+function firstFootnoteLine(text, from) {
+  if (text.indexOf('[^', from) < 0) return Infinity;
+  let fence = null;
+  let pos = from;
+  for (const line of text.slice(from).split('\n')) {
+    const f = /^[ \t]*(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !line.slice(f[0].length).trim()) fence = null;
+    } else if (f) {
+      fence = f[1];
+    } else if (/\[\^[^\]\s]{1,40}\]/.test(line)) {
+      return pos;
+    }
+    pos += line.length + 1;
+  }
+  return Infinity;
+}
+
+/**
  * Return how many leading characters of `text` can be safely finalized, scanning
  * forward from `committedLen` (the amount already finalized).
  *
@@ -133,12 +157,14 @@ function cutIsRenderSafe(before, after, render) {
  */
 export function splitFinalized(text, render, committedLen = 0) {
   const { boundaries } = findBoundaries(text, committedLen);
+  const footnoteAt = firstFootnoteLine(text, committedLen);
 
   let best = committedLen;
   let segStart = committedLen;
 
   for (let k = 0; k < boundaries.length; k++) {
     const { offset, afterClosedFence } = boundaries[k];
+    if (offset > footnoteAt) break;
 
     if (afterClosedFence) {
       // A completed code block — always safe to freeze through here.

@@ -501,3 +501,92 @@ def test_streaming_leaves_an_arriving_fence_open():
     out = _fence_node("return fences.normalizeCodeFences(input, { close: false });",
                 "```pythonimport os")
     assert out == "```python\nimport os"
+
+
+# ----------------------------------------------------------------------
+# The owner, 2026-12-08: "a light expansion of the Markdown capabilities...
+# Maximize what's available for... beautiful markdown." What the renderer did
+# not draw before `static/js/markdown/extras.js`: each case below fails on the
+# renderer before it.
+
+def _strip_svg(html: str) -> str:
+    import re
+    return re.sub(r"<svg\b[\s\S]*?</svg>", "<svg/>", html)
+
+
+@_needs_node
+def test_nested_lists_nest_and_numbers_count_on():
+    html = _fence_render(
+        "- one\n  - nested a\n  - nested b\n    1. deep\n- two\n+ plus\n\n3. three\n4) four")
+    assert ("<ul><li>one<ul><li>nested a</li><li>nested b<ol><li>deep</li></ol></li></ul></li>"
+            "<li>two</li><li>plus</li></ul>") in html
+    assert '<ol start="3"><li>three</li><li>four</li></ol>' in html
+    assert "  - nested" not in html
+
+
+@_needs_node
+def test_a_task_list_keeps_plan_modes_markup():
+    html = _fence_render("- [ ] todo\n- [x] done")
+    assert ('<ul><li class="task-item"><span class="task-check" aria-hidden="true"></span>'
+            '<span class="task-text">todo</span></li><li class="task-item task-done">') in html
+
+
+@_needs_node
+def test_callouts_draw_with_their_kind_and_title():
+    html = _strip_svg(_fence_render("> [!WARNING]\n> Back up first.\n>\n> Then **run** it."))
+    assert html.startswith('<blockquote class="md-callout md-callout-warning">'
+                           '<p class="md-callout-title"><span class="md-callout-icon"><svg/></span>Warning</p>')
+    assert "<p>Back up first.</p>" in html and "<strong>run</strong>" in html
+    assert "<p><p>" not in html and "[!WARNING]" not in html
+    titled = _strip_svg(_fence_render("> [!TIP] Shortcut\n> Use `ls`."))
+    assert "md-callout-tip" in titled and "</span>Shortcut</p>" in titled
+    plain = _fence_render("> just a quote\n> second line")
+    assert plain == "<blockquote><p>just a quote</p><p>second line</p></blockquote>"
+
+
+@_needs_node
+def test_footnotes_are_numbered_and_listed_at_the_end():
+    html = _fence_render("Claim one[^a] and two[^b], one again[^a].\n\n[^b]: Second.\n[^a]: First *note*.")
+    assert '<sup class="md-fnref" title="First note.">1</sup>' in html
+    assert '<sup class="md-fnref" title="Second.">2</sup>' in html
+    assert html.count(">1</sup>") == 2
+    assert html.endswith('<section class="md-footnotes"><ol><li>First <em>note</em>.</li><li>Second.</li></ol></section>')
+    assert "[^" not in html
+    # A reference with no note is left as written.
+    assert "[^z]" in _fence_render("Nothing to cite[^z].")
+
+
+@_needs_node
+def test_table_columns_follow_their_alignment_row_and_are_not_in_a_paragraph():
+    html = _fence_render("| L | C | R |\n|:--|:-:|--:|\n| 1 | 2 | 3 |")
+    assert "text-align: left;" in html and "text-align: center;" in html and "text-align: right;" in html
+    assert html.startswith("<table")
+
+
+@_needs_node
+def test_highlight_marks_text_but_not_a_comparison():
+    assert _fence_render("This is ==important== but a == b stays.") == \
+        "<p>This is <mark>important</mark> but a == b stays.</p>"
+
+
+@_needs_node
+def test_a_code_block_names_its_file():
+    for src, name in (("```py app.py\nx = 1\n```", "app.py"),
+                      ('```js title="src/a.js"\nconst a = 1;\n```', "src/a.js"),
+                      ("```python conftest.py\nimport pytest\n```", "conftest.py")):
+        html = _fence_render(src)
+        assert f'<span class="code-block-file" title="{name}">{name}</span>' in html, src
+        assert name not in _fence_blocks(html)[0][1]
+    assert "code-block-file" not in _fence_render("```py\nx = 1\n```")
+
+
+@_needs_node
+def test_a_long_block_gets_line_numbers_outside_its_code():
+    code = "\n".join(f"x{i} = {i}" for i in range(13))
+    html = _fence_render(f"```py\n{code}\n```")
+    assert '<pre class="has-gutter">' in html
+    assert '<span class="code-gutter" aria-hidden="true">' + "\n".join(str(n) for n in range(1, 14)) + "</span>" in html
+    assert _fence_blocks(html) == [("py", code)]
+    assert "has-gutter" not in _fence_render("```py\nx = 1\ny = 2\n```")
+    assert "has-gutter" in _fence_render("```py showLineNumbers\nx = 1\n```")
+    assert "has-gutter" not in _fence_render(f"```py nolinenums\n{code}\n```")

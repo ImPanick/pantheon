@@ -74,7 +74,7 @@ const PREFIX_LANGS = KNOWN_LANGS.filter((l) => l.length >= 2).sort((a, b) => b.l
 const LANG_WORD_RE = /^[A-Za-z0-9_+#.-]+/;
 // What may follow a language tag on an opener without being code: `{...}`
 // attributes, `key=value` pairs, or a single file name (`main.py`).
-const INFO_ATTRS_RE = /^(?:\{[^}]*\}|(?:[\w-]+=(?:"[^"]*"|'[^']*'|\S+)\s*)+|[\w./-]+\.\w+)$/;
+const INFO_ATTRS_RE = /^(?:\{[^}]*\}|(?:(?:[\w-]+=(?:"[^"]*"|'[^']*'|\S+)|showLineNumbers|linenums|line-?numbers|numberLines|no-?line-?numbers|nolinenums|[\w./-]+\.\w+)\s*)+)$/i;
 
 /**
  * Split an opener's info string into the language tag and any code glued to it.
@@ -228,14 +228,15 @@ export function normalizeCodeFences(src, opts) {
 }
 
 /**
- * Replace every fenced block in `src` with `fn(lang, code)`'s return value,
+ * Replace every fenced block in `src` with `fn(lang, code, info)`'s return value,
  * pairing fences the way `normalizeCodeFences` does: an opener is a line of
  * three or more backticks or tildes and an info string, the closer a line of at
  * least as many of the same character and nothing else. Run on normalized text; a fence left open
  * is kept as text.
  *
  * @param {string} src
- * @param {(lang: string, code: string) => string} fn
+ * @param {(lang: string, code: string, info: string) => string} fn  `info` is
+ *   the whole info string, for what follows the language (a file name).
  * @returns {string}
  */
 export function replaceFencedBlocks(src, fn) {
@@ -252,7 +253,7 @@ export function replaceFencedBlocks(src, fn) {
     while (j < lines.length && !closeRe.test(lines[j])) j++;
     if (j >= lines.length) { out.push(lines[i]); continue; }
     const lang = (LANG_WORD_RE.exec(info.trim()) || [''])[0];
-    out.push(indent + fn(lang, lines.slice(i + 1, j).join('\n')));
+    out.push(indent + fn(lang, lines.slice(i + 1, j).join('\n'), info.trim()));
     i = j;
   }
   return out.join('\n');

@@ -6395,6 +6395,42 @@ body.bg-pattern-ascii {
       min-width: 0;
     }
     .code-block-lang svg { flex-shrink: 0; opacity: 0.85; }
+    /* The file a fence names (```py app.py), beside the language. */
+    .code-block-file {
+      color: color-mix(in oklab, var(--fg) 78%, var(--fg-muted));
+      font-family: 'Fira Code', 'Courier New', monospace;
+      font-size: 10.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    /* Line numbers on a long block: their own column, outside the <code>,
+       so copy, edit, run and the highlighter see the code alone. Lines do
+       not wrap here, or a wrapped line would push every number below it off
+       its line; the block scrolls sideways instead. */
+    pre.has-gutter {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      white-space: pre;
+    }
+    pre.has-gutter > .code-block-header { grid-column: 1 / -1; }
+    pre.has-gutter > .code-gutter {
+      padding: 8px 8px 8px 4px;
+      text-align: right;
+      font-size: 0.95em;
+      line-height: 1.5;
+      color: color-mix(in oklab, var(--fg) 45%, var(--fg-muted));
+      border-right: 1px solid var(--border);
+      user-select: none;
+      white-space: pre;
+    }
+    pre.has-gutter > code {
+      padding: 8px 8px 8px 10px;
+      white-space: pre;
+      overflow-x: auto;
+      min-width: 0;
+    }
     .code-block-actions {
       display: flex;
       align-items: center;
@@ -10955,6 +10991,57 @@ button.hamburger {
 }
 .msg blockquote p { margin: 0.3em 0; }
 
+/* The owner, 2026-12-08: "beautiful markdown". What `markdown/extras.js`
+   draws. Every colour is a theme token, so all palettes follow; the kind's
+   colour is on the rule and the icon, never on text somebody reads. */
+.md-callout {
+  --callout: var(--hl-function, #5b8def);
+  border-left: 3px solid var(--callout);
+  background: color-mix(in srgb, var(--callout) 8%, transparent);
+  border-radius: 0 8px 8px 0;
+  padding: 6px 12px 8px;
+  margin: 0.6em 0;
+  color: var(--fg);
+}
+.md-callout-tip { --callout: var(--success, var(--hl-string, #3fb950)); }
+.md-callout-important { --callout: var(--hl-keyword, #a371f7); }
+.md-callout-warning { --callout: var(--warning, var(--hl-number, #d29922)); }
+.md-callout-caution { --callout: var(--danger, var(--accent-error, #f85149)); }
+.md-callout .md-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  margin: 0.1em 0 0.3em;
+}
+.md-callout-icon { display: inline-flex; color: var(--callout); }
+.md-callout-icon svg { flex-shrink: 0; }
+
+sup.md-fnref {
+  font-size: 0.72em;
+  font-weight: 600;
+  color: var(--hl-function, #5b8def);
+  cursor: help;
+  padding: 0 1px;
+}
+.md-footnotes {
+  margin-top: 0.8em;
+  padding-top: 0.5em;
+  border-top: 1px solid var(--border);
+  font-size: 0.88em;
+  color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted));
+}
+.md-footnotes ol { margin: 0 0 0 1.4em; padding: 0; }
+
+mark {
+  background: color-mix(in srgb, var(--hl-string, #e5c07b) 32%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.msg ul ul, .msg ul ol, .msg ol ul, .msg ol ol { margin: 0.1em 0 0.1em 1.1em; }
+
 /* Horizontal rules */
 .msg hr {
   border: none;
@@ -13361,6 +13448,17 @@ details a:hover {
 .hljs-string,
 .hljs-regexp,
 .hljs-addition { color: var(--hl-string); }
+
+/* ```diff: whole added and removed lines get a tint, as in a review. */
+code.language-diff .hljs-addition,
+code.language-diff .hljs-deletion {
+  display: inline-block;
+  min-width: 100%;
+}
+code.language-diff .hljs-addition { background: color-mix(in srgb, var(--success, #3fb950) 16%, transparent); }
+code.language-diff .hljs-deletion {
+  background: color-mix(in srgb, var(--danger, #f85149) 16%, transparent);
+}
 
 /* Comments & docs — muted. font-style intentionally omitted: italics shift
    glyph widths in the highlight overlay relative to the transparent textarea
