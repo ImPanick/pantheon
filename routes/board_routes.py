@@ -111,6 +111,14 @@ class AnswerIn(BaseModel):
     answer: str
 
 
+class PlanIn(BaseModel):
+    """A plan from the Code page's Plan mode (`src/boards/plans.py`)."""
+    project: str
+    session: str
+    text: str = ""
+    title: Optional[str] = None
+
+
 def _refused(err: ApolloRefused) -> JSONResponse:
     return JSONResponse(err.body(), status_code=err.status)
 
@@ -426,6 +434,24 @@ def setup_board_routes() -> APIRouter:
                 # finished or vanished meanwhile has nothing left to stop.
                 pass
         return await _call(lambda db: S.card_view(db, actor, cid))
+
+    # ── a plan from the Code page ───────────────────────────────────────────
+
+    @router.post("/plans")
+    async def file_plan(request: Request, body: PlanIn):
+        """File (or refile) a Code chat's finished plan on its project's board."""
+        actor = _actor(request)
+        from src.boards import plans as PL
+        return await _call(lambda db: PL.file_plan(db, actor, project=body.project, session=body.session,
+                                                   text=body.text, title=body.title))
+
+    @router.post("/plans/go")
+    async def start_plan(request: Request, body: PlanIn):
+        """The person concurred with the plan: its cards go to In progress, held
+        by the chat's agent, which ticks them as it builds."""
+        actor = _actor(request)
+        from src.boards import plans as PL
+        return await _call(lambda db: PL.start_plan(db, actor, project=body.project, session=body.session))
 
     # ── the feed ────────────────────────────────────────────────────────────
 

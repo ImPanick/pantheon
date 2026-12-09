@@ -114,6 +114,7 @@ def triage(db, board, card, *, pick=None) -> Dict[str, Any]:
     if board.autopilot == "auto":
         try:
             S.move_card(db, actor, card.id, "ready")
+            db.flush()      # the session doesn't autoflush: the next card's WIP check counts this one
             out["moved"] = "ready"
         except BoardRefused as refused:
             # Ready is at its WIP limit: the card waits in the Inbox, proposed.

@@ -334,3 +334,17 @@ def test_a_filed_or_moved_card_nudges_the_pulse_and_the_duties_copy_runs_it():
     assert "nudge()" in (root / "src" / "boards" / "tool.py").read_text(encoding="utf-8")
     app = (root / "app.py").read_text(encoding="utf-8")
     assert "_as_leader(lambda: _board_pulse_loop(auth_manager))" in app
+
+
+def test_triage_holds_readys_wip_limit_across_cards_in_one_pass(apollo_db, room_for, no_runs):
+    db = apollo_db()
+    b = _board(db)
+    _set(db, b, autopilot="auto")
+    ready = S.column_for(db, b, "ready")
+    S.update_column(db, ADA, b.id, ready.id, {"wip_limit": 1})
+    S.add_card(db, ADA, b.id, title="Rotate the API keys", column="inbox")
+    S.add_card(db, ADA, b.id, title="Renew the cert", column="inbox")
+    db.commit()
+    room_for(cap=0)
+    out = P.pass_board(db, b, pick=_ops)
+    assert [t["moved"] for t in out["triaged"]] == ["ready", None]

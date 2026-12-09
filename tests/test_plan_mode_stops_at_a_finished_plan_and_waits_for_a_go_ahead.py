@@ -111,7 +111,7 @@ def test_the_chat_gates_a_finished_plan_before_build():
     assert "_plan ? M.UNTIL_PLAN_PROMPT : M.UNTIL_DONE_PROMPT" in keep
     assert keep.index("if (verdict.planned)") < keep.index("_paintGate();")
     approve = src[src.index("async function _approvePlan("):src.index("function _revisePlan(")]
-    assert approve.index("_plan = false") < approve.index("_send(M.PLAN_GO_PROMPT)")
+    assert approve.index("_plan = false") < approve.index("_send(M.planGoPrompt(refs))")
     assert "_lsSet(PLAN_LS, false)" in approve and "_paintPlan()" in approve
     assert "_chain = { on: true" in approve
     revise = src[src.index("function _revisePlan("):]

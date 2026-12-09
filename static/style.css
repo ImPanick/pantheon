@@ -53240,6 +53240,8 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-chat-plan-gate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 10px 8px; padding: 8px 10px; border: 1px solid var(--ctl-accent); border-radius: 8px; color: var(--ctl-text); font-size: 12.5px; }
 .cde-chat-plan-gate[hidden] { display: none; }
 .cde-chat-plan-gate-t { flex: 1 1 100%; font-weight: 600; }
+.cde-chat-plan-board-link { color: var(--ctl-accent); font-weight: 600; text-decoration: none; }
+.cde-chat-plan-board-link:hover { text-decoration: underline; }
 /* `B2447`: the clean-up list. */
 .cde-clean { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; }
 .cde-clean-row { padding: 4px 0; border-bottom: 1px solid var(--ctl-edge); }
