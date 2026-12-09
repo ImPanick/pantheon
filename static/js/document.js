@@ -2267,6 +2267,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (!actionBtn) return;
 
     const lang = (document.getElementById('doc-language-select')?.value || '').toLowerCase();
+    _syncMdVisual(lang);   // `B2479`
     const canPreview = ['markdown', 'csv'].includes(lang) || _isRenderLang(lang);
     const canRun = ['javascript', 'js', 'python', 'py', 'bash', 'sh', 'shell', 'zsh'].includes(lang);
 
@@ -2351,7 +2352,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (lang === 'markdown') {
       show = false;
       if (mdToggle) {
-        mdToggle.querySelector('[data-mdview="edit"]')?.classList.toggle('active', !_mdActive);
+        const _visual = _mdVisualWanted(lang);
+        mdToggle.querySelector('[data-mdview="visual"]')?.classList.toggle('active', !_mdActive && _visual);
+        mdToggle.querySelector('[data-mdview="edit"]')?.classList.toggle('active', !_mdActive && !_visual);
         mdToggle.querySelector('[data-mdview="preview"]')?.classList.toggle('active', _mdActive);
         mdToggle.classList.toggle('is-preview-active', !!_mdActive);
       }
@@ -5306,8 +5309,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       <input type="file" id="doc-md-image-input" accept="image/*" multiple style="display:none" />
       <div class="doc-md-toolbar" id="doc-md-toolbar" style="display:none">
         <div class="md-toolbar-items" id="md-toolbar-items">
-          <span class="md-view-toggle" id="doc-md-view-toggle" style="display:none" role="group" aria-label="Edit or preview">
-            <button type="button" class="md-view-opt" data-mdview="edit" title="Edit source (Ctrl+Alt+M to toggle)"><span class="md-view-label">Write</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
+          <span class="md-view-toggle" id="doc-md-view-toggle" style="display:none" role="group" aria-label="Visual, source or preview">
+            <button type="button" class="md-view-opt" data-mdview="visual" title="Visual: edit the text with its markup tucked away (Ctrl+Alt+M toggles Preview)"><span class="md-view-label">Visual</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg></button>
+            <button type="button" class="md-view-opt" data-mdview="edit" title="Source: edit the markdown as written (Ctrl+Alt+M toggles Preview)"><span class="md-view-label">Source</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
             <button type="button" class="md-view-opt" data-mdview="preview" title="Preview (Ctrl+Alt+M to toggle)"><span class="md-view-label">Preview</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
           </span>
           <span class="md-view-toggle" id="doc-render-view-toggle" style="display:none" role="group" aria-label="Code or run">
@@ -5358,6 +5362,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         <div id="doc-line-numbers" class="doc-line-numbers">1</div>
         <pre id="doc-editor-highlight" class="doc-editor-highlight"><code id="doc-editor-code"></code></pre>
         <textarea id="doc-editor-textarea" class="doc-editor-textarea" placeholder="Document content..." spellcheck="false"></textarea>
+        <!-- B2479: the Visual view of a markdown document, over the source editor. -->
+        <div id="doc-md-live" class="doc-md-live" data-no-swipe-dismiss></div>
       </div>
       <!-- WYSIWYG email body. In email mode this replaces the source editor:
            B/I/S act on the live text (execCommand), and on send its HTML becomes
@@ -6090,10 +6096,14 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const opt = e.target.closest('.md-view-opt');
       if (!opt) return;
       const wantPreview = opt.dataset.mdview === 'preview';
+      // `B2479`: Visual and Source are the two ways to edit; Preview leaves
+      // whichever was in use to come back to.
+      if (!wantPreview) _chooseMdVisual(opt.dataset.mdview === 'visual');
       const mdPrev = document.getElementById('doc-md-preview');
       const isPreview = mdPrev && mdPrev.style.display !== 'none';
       if (wantPreview !== isPreview) toggleMarkdownPreview();
       _syncHeaderActions();
+      if (!wantPreview && _mdVisualWanted('markdown')) _mdLive?.focus();
     });
     document.getElementById('doc-md-preview')?.addEventListener('click', _handleMarkdownPreviewClickHint);
 
@@ -6771,6 +6781,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
   /** Replace a range in the textarea using execCommand to preserve undo stack */
   function _replaceRange(ta, from, to, text) {
+    // `B2480`: in the Visual view the edit is the editor's own, so it is one
+    // step its undo takes back, and the textarea hears it as typing.
+    if (_mdLive && _mdLiveIsOn()) {
+      _mdLive.replaceRange(from, to, text);
+      _mdLive.focus();
+      return;
+    }
     ta.focus();
     ta.selectionStart = from;
     ta.selectionEnd = to;
@@ -11217,6 +11234,108 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // Re-check md toolbar overflow after layout change
     const mdToolbar = document.getElementById('doc-md-toolbar');
     if (mdToolbar?._syncOverflow) requestAnimationFrame(mdToolbar._syncOverflow);
+  }
+
+  /* ───────────── `B2479`: the Visual view of a markdown document ─────────────
+   * `static/js/mdLiveEditor.js` edits the text itself with its markup tucked
+   * away, so a save of what was not touched is the text as it was. It is
+   * loaded the first time someone picks Visual. The textarea stays what
+   * everything else reads and writes; `mirrorTextarea` keeps the two the same.
+   * The choice is kept per document, and the last one made is where a
+   * document nobody has chosen for starts. */
+  const MD_VIEW_PREF = 'pantheon-doc-md-view';
+  let _mdLive = null;
+  let _mdLiveMirror = null;
+  let _mdLiveLoading = null;
+  let _mdLiveDocId = undefined;
+
+  function _mdVisualWanted(lang) {
+    if (lang !== 'markdown') return false;
+    const doc = activeDocId && docs.get(activeDocId);
+    if (doc && doc.language === 'email') return false;
+    if (doc && typeof doc._mdVisual === 'boolean') return doc._mdVisual;
+    try { return localStorage.getItem(MD_VIEW_PREF) === 'visual'; } catch (_) { return false; }
+  }
+
+  function _chooseMdVisual(on) {
+    const doc = activeDocId && docs.get(activeDocId);
+    if (doc) doc._mdVisual = !!on;
+    try { localStorage.setItem(MD_VIEW_PREF, on ? 'visual' : 'source'); } catch (_) {}
+  }
+
+  function _mdLiveIsOn() {
+    return !!document.getElementById('doc-editor-wrap')?.classList.contains('md-visual-active');
+  }
+
+  async function _ensureMdLive() {
+    if (_mdLive) return _mdLive;
+    if (!_mdLiveLoading) {
+      _mdLiveLoading = (async () => {
+        const mod = await import('./mdLiveEditor.js');
+        const cm = await mod.loadCM();
+        const host = document.getElementById('doc-md-live');
+        const ta = document.getElementById('doc-editor-textarea');
+        if (!host || !ta) throw new Error('document editor is not on the page');
+        let mirror = null;
+        // `B2480`: the toolbar's shortcuts, the same three Source answers.
+        const fmt = (action) => () => { applyMdFormat(action); return true; };
+        const live = mod.createMdLiveEditor(cm, host, {
+          text: ta.value,
+          onChange: (text) => mirror && mirror.fromEditor(text),
+          onSelection: (anchor, head) => mirror && mirror.selectionFromEditor(anchor, head),
+          blocks: mod.liveBlocks(_drawMdBlock),
+          keys: [
+            { key: 'Mod-b', run: fmt('bold') },
+            { key: 'Mod-i', run: fmt('italic') },
+            { key: 'Mod-k', run: fmt('link') },
+          ],
+        });
+        mirror = mod.mirrorTextarea(ta, live, { isOn: _mdLiveIsOn });
+        _mdLive = live;
+        _mdLiveMirror = mirror;
+        return live;
+      })().catch((e) => { _mdLiveLoading = null; throw e; });
+    }
+    return _mdLiveLoading;
+  }
+
+  /**
+   * `B2480`. How the Visual view draws a table, a diagram, a formula or a
+   * picture: with the Preview's own renderer, so the two never disagree. A
+   * formula on its own is typeset straight from KaTeX; a block goes through
+   * `mdToHtml`, then the math and Mermaid passes the Preview runs.
+   */
+  function _drawMdBlock(kind, text, el) {
+    if (kind === 'math-inline') {
+      return markdownModule.ensureKatex().then((katex) => {
+        el.innerHTML = katex.renderToString(text, { displayMode: false, throwOnError: false });
+      });
+    }
+    el.innerHTML = markdownModule.mdToHtml(text);
+    return Promise.all([markdownModule.renderMath(el), markdownModule.renderMermaid(el)]);
+  }
+
+  function _syncMdVisual(lang) {
+    const wrap = document.getElementById('doc-editor-wrap');
+    const ta = document.getElementById('doc-editor-textarea');
+    if (!wrap || !ta) return;
+    const want = _mdVisualWanted(lang);
+    if (!want) { wrap.classList.remove('md-visual-active'); return; }
+    if (!_mdLive) {
+      _ensureMdLive().then(() => _syncHeaderActions()).catch((e) => {
+        console.warn('Visual markdown editor did not load:', e);
+        _chooseMdVisual(false);
+        _syncHeaderActions();
+      });
+      return;
+    }
+    // Another document, or text written while the view was closed: start
+    // from the textarea, with an undo history of its own.
+    if (_mdLiveDocId !== activeDocId || _mdLive.getText() !== ta.value) {
+      _mdLive.load(ta.value);
+      _mdLiveDocId = activeDocId;
+    }
+    wrap.classList.add('md-visual-active');
   }
 
   /** Toggle markdown preview */
