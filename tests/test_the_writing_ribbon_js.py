@@ -28,6 +28,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.js_source import js_function
+
 ROOT = Path(__file__).resolve().parents[1]
 DOC_JS = (ROOT / "static/js/document.js").read_text(encoding="utf-8")
 CSS = (ROOT / "static/style.css").read_text(encoding="utf-8")
@@ -137,16 +139,7 @@ def test_inserted_blocks_are_paragraphs_and_one_edit(result):
 
 
 def _function_body(name):
-    start = DOC_JS.index(f"function {name}(")
-    depth = 0
-    for i in range(DOC_JS.index("{", start), len(DOC_JS)):
-        if DOC_JS[i] == "{":
-            depth += 1
-        elif DOC_JS[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return DOC_JS[start:i]
-    raise AssertionError(name)
+    return js_function(DOC_JS, f"function {name}(")
 
 
 @node
