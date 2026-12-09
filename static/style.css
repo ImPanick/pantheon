@@ -17825,7 +17825,6 @@ mark.doc-find-mark.current {
   cursor: pointer;
 }
 .md-outline-move:hover:not(:disabled) { border-color: var(--border); color: var(--fg); }
-.md-outline-move:focus-visible { outline: 2px solid var(--accent-primary, var(--red, #4a9eff)); outline-offset: 1px; }
 .md-outline-move:disabled { color: color-mix(in oklab, var(--fg) 20%, var(--fg-muted)); cursor: default; }
 .md-outline-empty {
   padding: 10px 12px;
@@ -18991,11 +18990,6 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
   padding: 0 1px;
 }
 .doc-md-preview sup.footnote-ref a:hover { text-decoration: underline; }
-.doc-md-preview sup.footnote-ref a:focus-visible {
-  outline: 2px solid var(--accent-primary, var(--red, #4a9eff));
-  outline-offset: 1px;
-  border-radius: 2px;
-}
 .footnotes {
   margin-top: 1.6em;
   padding-top: 0.6em;
