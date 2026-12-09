@@ -1537,6 +1537,10 @@ async def execute_tool_block(
     _tool_name = getattr(block, "tool_type", None)
     _tool_outcome = "ok"
     _tool_detail = None
+    # `B2500`. A step that changes something says so before it runs, so a stop
+    # that cuts it off can be told apart from one that never started.
+    from src import step_ledger
+    _intent = step_ledger.begin(_tool_name, session_id=session_id, owner=owner)
     try:
         output = await _execute_tool_block_impl(
             block,
@@ -1602,6 +1606,11 @@ async def execute_tool_block(
         _tool_person.reset(person_token)
         _hired_call.reset(hired_token)
         unmark_token_run(token_run_token)
+        # A Stop cancels the task: the step ended here, cut short, which the
+        # ledger says rather than "ok".
+        step_ledger.settle(_intent, _tool_name, session_id=session_id, owner=owner,
+                           outcome=("cancelled" if isinstance(sys.exc_info()[1], asyncio.CancelledError)
+                                    else _tool_outcome))
         # P14-02. Guarded and last: instrumentation never changes whether a tool
         # call succeeded, and never delays its result.
         try:

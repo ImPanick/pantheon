@@ -1875,6 +1875,13 @@ async def _startup_event():
             _db.close()
     except Exception as e:
         logger.debug(f"Incognito purge skipped: {e}")
+    # `B2500`. A step the last stop cut off is closed, and its chat told, before
+    # any turn can open a new one.
+    try:
+        from src.step_ledger import sweep_interrupted as _sweep_interrupted
+        await asyncio.to_thread(_sweep_interrupted)
+    except Exception as e:
+        logger.warning(f"Cut-off step sweep skipped: {e}")
     # Strong refs to fire-and-forget startup tasks. Without this, Python may
     # GC tasks created with `asyncio.create_task(...)` before they finish.
     _startup_tasks: list[asyncio.Task] = getattr(app.state, "_startup_tasks", [])

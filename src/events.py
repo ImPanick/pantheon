@@ -1048,6 +1048,9 @@ def receipt(run_id: str) -> Dict[str, Any]:
                     out["retrievals"].append(item)
                 elif e.kind == "approval":
                     out["approvals"].append(item)
+                elif e.kind == "tool_interrupted":
+                    # `B2500`. A step a stop cut off, closed at the next start.
+                    out.setdefault("interrupted", []).append(item)
                 elif e.kind == "replay":
                     # `P4-26` writes these and `P4-28` reads them: without this
                     # branch the link back to the original run was recorded and
