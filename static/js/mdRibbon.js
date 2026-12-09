@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // `B2481`. The ribbon over a written document: the controls a writer reaches
 // for, in labelled groups, and the plain-text work each one does.
 //
