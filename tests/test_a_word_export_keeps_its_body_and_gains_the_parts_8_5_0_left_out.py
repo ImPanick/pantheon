@@ -68,7 +68,8 @@ SHAPES = "\n".join([
 ])
 
 # `<w:body>…</w:body>` as docx **8.5.0** wrote it for `SHAPES`, through the real
-# `exportAsDocx`, on 2026-10-29 (the bundle as it stood at `558767a3`).
+# `exportAsDocx`, on 2026-10-29 (the bundle as it stood at `558767a3`). Its runs
+# are still the runs written; `B2486` regrouped them into paragraphs (see below).
 BODY_8_5_0 = (
     '<w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t xml:space="preserve">'
     'Title</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t xml:'
@@ -108,10 +109,16 @@ def export(tmp_path: Path, text: str, bundle: Path = DOCX_BUNDLE) -> bytes:
         "const ensureDocx = async () => {};\n"
         "const uiModule = { showToast: (m) => { toast = m; }, showError: (m) => { toast = 'ERR ' + m; } };\n"
         "const _getExportBaseName = () => 'probe';\n"
+        # `B2486`: the body comes from `static/js/mdDocx.js`, with no picture loader.
+        "const docs = new Map([['d1', { title: 'Probe' }]]);\n"
+        "const _docxImage = async () => null;\n"
+        f"import({json.dumps((ROOT / 'static' / 'js' / 'mdDocx.js').as_uri())}).then((mod) => {{\n"
+        "const mdDocx = mod.default;\n"
         + fn + "\n"
-        "exportAsDocx().then(async () => {\n"
+        "return exportAsDocx().then(async () => {\n"
         "  fs.writeFileSync(process.argv[3], Buffer.from(await saved.arrayBuffer()));\n"
         "  console.log(JSON.stringify({ toast }));\n"
+        "});\n"
         "}).catch((e) => { console.error(e); process.exit(1); });\n",
         encoding="utf-8")
     proc = subprocess.run(["node", str(case), json.dumps(text), str(out)],
@@ -133,16 +140,29 @@ def _body(document_xml: str) -> str:
 
 
 def test_the_body_pantheon_writes_is_the_body_8_5_0_wrote(package):
-    """`B424`'s `Verify:` — the export still round-trips: the body XML for
-    every shape `exportAsDocx` makes is byte-identical to 8.5.0's, and it
-    parses."""
+    """`B424`'s `Verify:` — the export still round-trips: every run 8.5.0 wrote
+    for `SHAPES` is there, in order, with its heading style, bold and italic,
+    and the part parses.
+
+    `B2486` changed the body on purpose, and only its grouping: the export now
+    reads the document as the preview does, so lines that follow each other
+    are one paragraph with line breaks between them (`<w:br/>`), and a blank
+    line separates paragraphs instead of becoming an empty one. `BODY_8_5_0`
+    is the body before that, kept to show exactly what moved."""
     body = _body(package["word/document.xml"])
-    assert body == BODY_8_5_0
+    paragraphs = re.findall(r"<w:p>.*?</w:p>", body)
+    old = re.findall(r"<w:p>.*?</w:p>", BODY_8_5_0)
+    assert paragraphs[:3] == old[:3]               # the three headings, as they were
+    assert "<w:p><w:r><w:t xml:space=\"preserve\"></w:t></w:r></w:p>" not in body
+    assert len(paragraphs) == 5 and paragraphs[3].count("<w:br/>") == 1 and paragraphs[4].count("<w:br/>") == 2
+    old_runs = re.findall(r"<w:r>(?:(?!<w:r>).)*?<w:t[^>]*>[^<]+</w:t></w:r>", BODY_8_5_0)
+    new_runs = re.findall(r"<w:r>(?:(?!<w:r>).)*?<w:t[^>]*>[^<]+</w:t></w:r>", body)
+    assert new_runs == old_runs
     dom = minidom.parseString(package["word/document.xml"])
     texts = ["".join(n.data for n in t.childNodes if n.nodeType == n.TEXT_NODE)
              for t in dom.getElementsByTagName("w:t")]
     assert texts == ["Title", "Section", "Sub", "plain line", "a ", "bold", " b ", "italic",
-                     " c", "", "x < y & z > w", "tab\there", "Привет 你好 🎉"], texts
+                     " c", "x < y & z > w", "tab\there", "Привет 你好 🎉"], texts
 
 
 def test_the_document_marks_its_newer_namespaces_ignorable(package):
