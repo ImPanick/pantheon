@@ -99,7 +99,7 @@ def parent_of(pid: int) -> Optional[int]:
             if line.startswith("PPid:"):
                 return int(line.split()[1])
     except (OSError, ValueError, IndexError):
-        pass
+        pass  # no /proc here (macOS) or the process just went: ask ps instead
     said = _ps(pid, "ppid")
     try:
         return int(said) if said else None
@@ -122,7 +122,7 @@ def _signal(pid: int, sig: int) -> None:
         else:
             os.kill(pid, sig)
     except (ProcessLookupError, PermissionError, OSError):
-        pass
+        pass  # already gone, or not ours to stop: either way nothing is left to do
 
 
 def _stop(pid: int, wait_s: float) -> None:
