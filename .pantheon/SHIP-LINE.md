@@ -458,6 +458,10 @@ Re-measured 2026-12-09, after the compliance rows (`B2450` to `B2456`; `B2451` a
 
 **Direction as of 2026-12-09, after the compliance map: the open count is rising.**
 
+Re-measured 2026-12-09, after the `swarm-k8s` rows (`B2457` to `B2464`, Pantheon on Docker Swarm and Kubernetes, each filed and closed in the same wave) on top of the compliance rows: **16 filed, 14 closed**, open **263 → 265**, rising only by the two compliance rows still open. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2425`–`B2464`).
+
+**Direction as of 2026-12-09, after `swarm-k8s` tier 2: the open count is rising, by the compliance map's two open rows.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus

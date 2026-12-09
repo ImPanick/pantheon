@@ -704,9 +704,26 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # Attach current username to request state for downstream routes
         request.state.current_user = auth_manager.get_username_for_token(token)
         request.state.api_token = False
-        return await call_next(request)
+        response = await call_next(request)
+        # `B2464`: a person signed in before there was more than one copy, or
+        # whose cookie was lost, gets the routing cookie on their next request
+        # (`src/route_cookie.py`). Nothing on SQLite.
+        try:
+            from src.route_cookie import ROUTE_COOKIE, set_on, wanted
+            _route = wanted(request.state.current_user, request.cookies.get(ROUTE_COOKIE))
+            if _route:
+                from routes.auth_routes import _secure_cookie
+                set_on(response, _route, secure=_secure_cookie(request))
+        except Exception as _e:
+            logger.warning("Could not set the routing cookie", exc_info=_e)
+        return response
 
 app.add_middleware(AuthMiddleware)
+# `B2463`: outermost. With more than one copy, a request about tasks is
+# passed to the copy that runs them (`src/leader_forward.py`), which checks
+# who is asking itself. A no-op on SQLite.
+from src.leader_forward import ForwardToTheLeader
+app.add_middleware(ForwardToTheLeader)
 logger.info("Auth middleware enabled")
 
 # ========= STATIC FILES =========
@@ -1862,7 +1879,13 @@ async def _startup_event():
         logger.warning(f"Startup readiness check skipped: {e}")
     # Wipe any leftover incognito sessions from previous process — they're
     # ephemeral by design and must not survive a restart.
+    # `B2459`: on a shared database another copy may be serving a Nobody chat
+    # right now, so a copy starting up wipes only on SQLite, where it is the
+    # only one.
     try:
+        from src import leader as _leader_here
+        if not _leader_here.alone():
+            raise RuntimeError("a shared database: other copies may hold live Nobody chats")
         from core.database import SessionLocal as _SL, Session as _DbSess
         _db = _SL()
         try:
@@ -1884,6 +1907,15 @@ async def _startup_event():
     # GC tasks created with `asyncio.create_task(...)` before they finish.
     _startup_tasks: list[asyncio.Task] = getattr(app.state, "_startup_tasks", [])
     app.state._startup_tasks = _startup_tasks
+
+    # `B2459`. The work only one copy of Pantheon may run. On SQLite there is
+    # one copy and each duty starts here as it always has; on a shared database
+    # (more than one copy) it starts on whichever copy holds the duties lease,
+    # when it takes it (`src/leader.py`).
+    from src import leader as _leader
+
+    def _as_leader(duty):
+        _startup_tasks.append(asyncio.create_task(_leader.run_as_leader(duty)))
     if upload_cleanup_func:
         upload_cleanup_task = asyncio.create_task(upload_cleanup_func())
     # Always-on monitor that auto-continues the agent when a background bash
@@ -1899,7 +1931,7 @@ async def _startup_event():
     # creation"; accounts made before that get theirs here).
     try:
         from src.workstation_access import provision_all as _provision_all
-        _startup_tasks.append(asyncio.create_task(_provision_all(auth_manager)))
+        _as_leader(lambda: _provision_all(auth_manager))
     except Exception as _e:
         logger.warning("Could not start making every account's workspace: %s", _e)
     # MCP servers can be slow or blocked by local tooling. Connect them after
@@ -1937,17 +1969,23 @@ async def _startup_event():
         except Exception as e:  # noqa: BLE001 — never a reason not to start
             logger.warning("Holding the workstation backend failed (non-critical): %s", e)
 
-    _startup_tasks.append(asyncio.create_task(_hold_workstation_backend()))
+    _as_leader(_hold_workstation_backend)
 
     # `B1639`. The Knowledge index refills itself as memories, chat search and
     # the tool index do: when it comes back empty (a lost ChromaDB volume),
     # every listed folder is read into it again, on its own thread and behind
     # the embedder's download gate (`personal_docs.start_refill`).
-    try:
-        from src.personal_docs import start_refill
-        start_refill(personal_docs_mgr)
-    except Exception as e:  # noqa: BLE001 — each folder can still be added again by hand
-        logger.warning("The Knowledge index refill did not start: %s", e)
+    async def _refill_knowledge():
+        try:
+            from src.personal_docs import start_refill
+            start_refill(personal_docs_mgr)
+        except Exception as e:  # noqa: BLE001 — each folder can still be added again by hand
+            logger.warning("The Knowledge index refill did not start: %s", e)
+
+    if _leader.alone():
+        await _refill_knowledge()
+    else:
+        _as_leader(_refill_knowledge)
 
     # `P9-15c`. Chat search by meaning: the index builds its embedding lanes,
     # catches up on old chats and embeds each new message on its own worker
@@ -2065,55 +2103,65 @@ async def _startup_event():
         except Exception as e:
             logger.debug(f"Default tasks: {e}")
 
-    # Reconcile built-in tasks before the runner starts. Otherwise legacy
-    # scheduled built-ins can fire once before being converted to event tasks.
-    await _ensure_default_tasks()
+    # `B2459`. The scheduled work, in the order it always ran: built-in tasks
+    # reconciled, skill files given owners, then the task runner and the email
+    # pollers. One duty, so on a shared database the copy that takes the lease
+    # runs all of it, in this order.
+    async def _scheduled_work():
+        # Reconcile built-in tasks before the runner starts. Otherwise legacy
+        # scheduled built-ins can fire once before being converted to event tasks.
+        await _ensure_default_tasks()
 
-    # Disk-backed skills are not covered by the DB legacy-owner sweep. Repair
-    # ownerless or deleted/test-owner SKILL.md files so strict owner filtering
-    # does not make an existing library look empty after auth/account changes.
-    try:
-        import json as _json
-        auth_path = AUTH_FILE
-        with open(auth_path, encoding="utf-8") as f:
-            users = _json.load(f).get("users", {})
-        primary_owner = None
-        for uname, udata in users.items():
-            if udata.get("is_admin") is True:
-                primary_owner = uname
-                break
-        if not primary_owner and users:
-            primary_owner = next(iter(users))
-        if primary_owner:
-            changed = skills_manager.backfill_owner(primary_owner, set(users.keys()))
-            if changed:
-                logger.info("Assigned %s legacy skill file(s) to %s", changed, primary_owner)
-    except Exception as e:
-        logger.debug(f"Skill owner backfill skipped: {e}")
+        # Disk-backed skills are not covered by the DB legacy-owner sweep. Repair
+        # ownerless or deleted/test-owner SKILL.md files so strict owner filtering
+        # does not make an existing library look empty after auth/account changes.
+        try:
+            import json as _json
+            auth_path = AUTH_FILE
+            with open(auth_path, encoding="utf-8") as f:
+                users = _json.load(f).get("users", {})
+            primary_owner = None
+            for uname, udata in users.items():
+                if udata.get("is_admin") is True:
+                    primary_owner = uname
+                    break
+            if not primary_owner and users:
+                primary_owner = next(iter(users))
+            if primary_owner:
+                changed = skills_manager.backfill_owner(primary_owner, set(users.keys()))
+                if changed:
+                    logger.info("Assigned %s legacy skill file(s) to %s", changed, primary_owner)
+        except Exception as e:
+            logger.debug(f"Skill owner backfill skipped: {e}")
 
-    # Start scheduled task runner — skip when running under a cron-driven
-    # deployment where an external worker drives task firing. Mirrors
-    # `PANTHEON_INPROCESS_POLLERS` from the email pollers.
-    # `B91`. Was an inline off-list that read a bare `PANTHEON_INPROCESS_TASKS=`
-    # as *off*; blank now means unset, which is the rule `settings.env_backed`
-    # already established for the string half of this question.
-    if env_flag("PANTHEON_INPROCESS_TASKS", True):
-        await task_scheduler.start()
+        # Start scheduled task runner — skip when running under a cron-driven
+        # deployment where an external worker drives task firing. Mirrors
+        # `PANTHEON_INPROCESS_POLLERS` from the email pollers.
+        # `B91`. Was an inline off-list that read a bare `PANTHEON_INPROCESS_TASKS=`
+        # as *off*; blank now means unset, which is the rule `settings.env_backed`
+        # already established for the string half of this question.
+        if env_flag("PANTHEON_INPROCESS_TASKS", True):
+            await task_scheduler.start()
+        else:
+            logger.info(
+                "In-process task scheduler disabled (PANTHEON_INPROCESS_TASKS=0); "
+                "drive task firing externally (e.g. cron)."
+            )
+        # `B1137`. The email pollers — the scheduled-mail sender and the background
+        # inbox check — start here, where a loop is running. `setup_email_routes`
+        # starts them at import only when the import itself ran inside a loop
+        # (`uvicorn app:app`); otherwise their start waited for the first inbox
+        # listing. Idempotent, and it honours `PANTHEON_INPROCESS_POLLERS`.
+        try:
+            from routes.email_pollers import _start_poller as _start_email_pollers
+            _start_email_pollers()
+        except Exception as e:
+            logger.warning("Email pollers did not start: %s", e)
+
+    if _leader.alone():
+        await _scheduled_work()
     else:
-        logger.info(
-            "In-process task scheduler disabled (PANTHEON_INPROCESS_TASKS=0); "
-            "drive task firing externally (e.g. cron)."
-        )
-    # `B1137`. The email pollers — the scheduled-mail sender and the background
-    # inbox check — start here, where a loop is running. `setup_email_routes`
-    # starts them at import only when the import itself ran inside a loop
-    # (`uvicorn app:app`); otherwise their start waited for the first inbox
-    # listing. Idempotent, and it honours `PANTHEON_INPROCESS_POLLERS`.
-    try:
-        from routes.email_pollers import _start_poller as _start_email_pollers
-        _start_email_pollers()
-    except Exception as e:
-        logger.warning("Email pollers did not start: %s", e)
+        _as_leader(_scheduled_work)
     # Periodic null-owner sweep — re-runs the legacy-owner assignment hourly
     # so any data created while auth was disabled / localhost-bypassed gets
     # claimed by the admin instead of staying world-visible (M19).
@@ -2132,7 +2180,7 @@ async def _startup_event():
                 logger.debug(f"Null-owner sweep skipped: {e}")
                 await sleep_jittered(3600)
 
-    _startup_tasks.append(asyncio.create_task(_null_owner_sweep_loop()))
+    _as_leader(_null_owner_sweep_loop)
 
     # `B560`. An unanswered approval is denied at its deadline, not whenever
     # the store is next touched: on an idle box nothing else would reach
@@ -2175,7 +2223,7 @@ async def _startup_event():
             except Exception as e:
                 logger.warning(f"Nightly skill audit failed: {e}")
 
-    _startup_tasks.append(asyncio.create_task(_skill_audit_nightly_loop()))
+    _as_leader(_skill_audit_nightly_loop)
 
     # `B2425`. Strict label keys: checked now and every hour. A key that went
     # missing, or is not the one its data was sealed with, locks its label
@@ -2190,7 +2238,7 @@ async def _startup_event():
                 logger.warning("Label key health check failed: %s", type(e).__name__)
             await sleep_jittered(label_key_health.CHECK_EVERY_SECONDS)
 
-    _startup_tasks.append(asyncio.create_task(_label_key_health_loop()))
+    _as_leader(_label_key_health_loop)
 
     # `B2423`. Labeled chats past their label set's purge window and hold are
     # deleted once a night (their keys shredded); a set whose key is locked
@@ -2233,8 +2281,8 @@ async def _startup_event():
         except Exception as e:  # noqa: BLE001
             logger.warning("Compartment sweep failed: %s", type(e).__name__)
 
-    _startup_tasks.append(asyncio.create_task(_label_compartment_sweep()))
-    _startup_tasks.append(asyncio.create_task(_label_retention_nightly_loop()))
+    _as_leader(_label_compartment_sweep)
+    _as_leader(_label_retention_nightly_loop)
 
     # Forge serve lifecycle — kills scheduler-launched serves whose
     # window-end has passed. Paired with the cookbook_serve builtin
@@ -2243,7 +2291,7 @@ async def _startup_event():
     # cookbook_serve entry in BUILTIN_ACTIONS + src/cookbook_serve_lifecycle.py
     # removes the feature.
     from src.cookbook_serve_lifecycle import cookbook_serve_lifecycle_loop
-    _startup_tasks.append(asyncio.create_task(cookbook_serve_lifecycle_loop()))
+    _as_leader(cookbook_serve_lifecycle_loop)
 
     # OTLP metrics push (`P16-19`) — the push half of `P16-12`, for a Pantheon
     # a collector cannot scrape into. The loop is unconditional and the WORK is
@@ -2272,6 +2320,12 @@ async def _shutdown_event():
             await upload_cleanup_task
         except asyncio.CancelledError:
             pass
+    # `B2459`: give the duties lease up, so the next copy takes it at once
+    try:
+        from src import leader as _leader
+        await _leader.stop()
+    except Exception as e:
+        logger.warning(f"Error giving up the duties lease: {e}")
     # Stop task scheduler (no-op if it never started under the gate)
     try:
         await task_scheduler.stop()
