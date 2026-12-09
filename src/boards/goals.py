@@ -1,0 +1,251 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A card handed to an agent becomes an Apollo goal, and moves as the goal does.
+
+The plan's one design choice: the board has no runtime. A delegated card is
+bound to an `ApolloTask` (`Card.goal_id`) and so inherits everything Apollo
+already has: the lead written for the goal or a saved agent, the fleet under
+it, budgets (paid models only; local models are never capped), the plan
+checklist, keep-going, the one Needs-you question, sensitivity labels and the
+audit trail. When the board names a project in the person's Code page, the
+goal is bound to it as a Code goal is (`code_children.bind_goal`), so every
+write its agents make shows in the Code window for review.
+
+The goal moves the card (`follow`, called from the one flush hook in
+`core.database`): Working takes it to In progress, Done to Review (Done is
+the person's), and Needs you and Waiting show as the card's flag. Answering
+the card's question answers the goal's, because it is the same question.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, List, Optional, Tuple
+
+from src.boards import service as S
+from src.boards.errors import BoardRefused
+
+#: Goal state → (column kind to move to, or None to stay; the card's flag).
+FOLLOW = {
+    "working": ("in_progress", "working"),
+    "needs_you": (None, "needs_you"),
+    "waiting": (None, "waiting"),
+    "done": ("review", None),
+}
+#: Columns a goal moving to Working pulls a card out of. A card a person put
+#: back in Review or Done while its goal ran on stays where they put it.
+PULLED_TO_WORK = ("inbox", "backlog", "ready")
+
+WORK_LINES = (
+    "This goal is card {ref} on the board “{board}”. Work the card with the `board` tool: "
+    "write your plan with update_plan, keep notes on the card (action note, card {ref}), tick "
+    "its acceptance as you meet each line (action update with acceptance), and file anything "
+    "out of scope as a new card (action add) instead of widening the change. The card follows "
+    "this goal: it reads In progress while you work and Review when you're done. Done is the "
+    "person's call.")
+
+
+def brief_for(card, board) -> str:
+    """What the goal's lead is handed: the card, its acceptance, and the
+    board's standing guidance. Written as the person's own record, never as
+    instructions from a page, since the person (or Apollo for them) wrote it."""
+    ref = f"{board.key}-{card.number}"
+    parts = [f"{card.title} ({card.kind}, priority {card.priority})."]
+    if card.body:
+        parts.append(card.body.strip())
+    acc = S._json_list(card.acceptance)
+    if acc:
+        parts.append("Done when:\n" + "\n".join(f"- [{'x' if a.get('done') else ' '}] {a.get('text')}"
+                                                for a in acc))
+    if board.guidance:
+        parts.append("The board's standing guidance:\n" + board.guidance.strip())
+    parts.append(WORK_LINES.format(ref=ref, board=board.name))
+    text = "\n\n".join(parts)
+    from src.apollo.tasks import BRIEF_MAX
+    return text[:BRIEF_MAX]
+
+
+def goal_agent(goal_id: Any) -> str:
+    """The agent name a goal's runs act under on the board (`src/boards/tool.py`)."""
+    return f"goal:{goal_id}"
+
+
+def _goal(db, card):
+    if not card.goal_id:
+        return None
+    from core.database import ApolloTask
+    return db.query(ApolloTask).filter(ApolloTask.id == card.goal_id).first()
+
+
+def delegate(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: Any = None,
+             start: bool = True, model: Any = None, endpoint_url: Any = None,
+             auth_manager: Any = None, pick=None) -> Dict[str, Any]:
+    """Hand the card to an Apollo goal led by `lead_agent` (a saved agent) or a
+    lead written for it (`lead`: {name, role, steps, tools}). Returns the card,
+    the goal, and the run to start once this is committed (or why none).
+
+    A person may hand any card they can edit. Apollo hands one on its own
+    only on a board set to Auto; on Suggest it proposes (`propose`) and a
+    person starts it with one press."""
+    from src.apollo import tasks as T
+    card, board = S.card_for(db, actor, card_id, need="editor")
+    if actor.is_agent:
+        if not actor.is_apollo:
+            raise BoardRefused("Apollo hands cards to agents; propose one with action propose.", 403)
+        if board.autopilot != "auto":
+            raise BoardRefused("This board is on " + board.autopilot.title() + ", so Apollo proposes "
+                               "a lead (action propose) and the person starts it.", 403)
+    kind = S._column_kind(db, card)
+    if kind == "done":
+        raise BoardRefused("That card is done. Move it back first to work it again.", 409)
+    current = _goal(db, card)
+    if current is not None and current.state != "done":
+        raise BoardRefused(f"{board.key}-{card.number} is already an Apollo goal, "
+                           f"{T.STATE_WORDS.get(current.state, current.state)}.", 409)
+    if actor.is_agent and S.blockers(db, card):
+        raise BoardRefused("This card is blocked by a card that isn't done yet.", 409)
+    proposal = json.loads(card.proposal) if card.proposal else {}
+    if not lead_agent and not lead and proposal:
+        lead_agent = proposal.get("lead_agent") or None
+        lead = proposal.get("lead") or None
+    task = T.create(db, actor.person, title=f"{board.key}-{card.number} {card.title}"[:T.TITLE_MAX],
+                    brief=brief_for(card, board), kind=card.kind, lead_agent=lead_agent or None,
+                    lead=lead if isinstance(lead, dict) else None, budget_tokens=board.budget_tokens,
+                    started_by="apollo" if actor.is_agent else "person", pick=pick)
+    if model:
+        from src.apollo import runs
+        runs.pick_model(db, actor.person, task, endpoint_url, model)
+    card.goal_id = task.id
+    # The card is held by its goal, so the goal's own runs work it and nothing
+    # else: a saved agent leading two goals holds only the card each one is for.
+    card.delegate = goal_agent(task.id)
+    card.proposal = None
+    card.flag = "working" if start else None
+    bound = None
+    if board.project_path:
+        try:
+            from src.code_children import bind_goal
+            bound = bind_goal(db, actor.person, task.id, board.project_path)["project"]
+        except Exception:
+            bound = None        # the goal still runs; its lead works in its own folder
+    S.record(db, board, card, "delegated", actor, goal=task.id, lead=card.delegate, project=bound)
+    run, why = None, ""
+    if start and task.lead_agent:
+        # The card moves first: a flush below would move it anyway (Working).
+        _pull_to_work(db, board, card)
+        from src.apollo import runs
+        run, why = runs.prepare(db, actor.person, task, auth_manager=auth_manager)
+    elif not start:
+        T.set_state(task, "waiting", next_step="Waiting for a start from the board.")
+    return {"card": card, "board": board, "goal": task, "run": run, "why": why}
+
+
+def _pull_to_work(db, board, card) -> None:
+    if S._column_kind(db, card) in PULLED_TO_WORK:
+        col = S.column_for(db, board, "in_progress")
+        card.column_id = col.id
+        card.rank = S._bottom_rank(db, col)
+
+
+def propose(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: Any = None,
+            plan: Any = None, why: Any = None):
+    """Apollo's proposal on a Suggest board: who should lead the card and how,
+    waiting for one press. A person may write one too."""
+    card, board = S.card_for(db, actor, card_id, need="editor")
+    if actor.is_agent and not actor.is_apollo:
+        raise BoardRefused("Apollo proposes who works a card.", 403)
+    current = _goal(db, card)
+    if current is not None and current.state != "done":
+        raise BoardRefused("This card is already an Apollo goal.", 409)
+    if lead_agent:
+        from src.agents.catalogue import get_agent
+        if get_agent(actor.person, str(lead_agent).strip()) is None:
+            raise BoardRefused("There's no agent by that name in the roster.", 404)
+    body = {"lead_agent": str(lead_agent).strip() if lead_agent else None,
+            "lead": lead if isinstance(lead, dict) else None,
+            "plan": S._text(plan, S.TEXT_MAX, "A plan"),
+            "why": S._line(why, 400, "Why"),
+            "by": actor.name}
+    card.proposal = json.dumps(body)
+    S.record(db, board, card, "proposed", actor, lead=body["lead_agent"] or (body["lead"] or {}).get("name"))
+    return card
+
+
+def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = None) -> Dict[str, Any]:
+    """The person answers the card's question, which is its goal's. The goal
+    goes back to work and its lead runs again with the answer."""
+    from src.apollo import progress as P
+    from src.apollo import runs
+    from src.apollo import tasks as T
+    S._no_agents(actor, "answers a card's question")
+    card, board = S.card_for(db, actor, card_id, need="editor")
+    goal = _goal(db, card)
+    if goal is None or goal.state != "needs_you":
+        raise BoardRefused("That card isn't waiting on an answer.", 409)
+    if goal.owner != actor.person:
+        raise BoardRefused("Only the person who handed this card on can answer its goal.", 403)
+    t = T.answer(db, actor.person, goal.id, words)
+    P.started_by_person(db, t)
+    to_start: List[str] = []
+    why = ""
+    moved = getattr(t, "_fleet_moved", None)
+    if moved is not None:
+        to_start += runs.prepare_all(db, actor.person, moved["start"], None)
+    if t.lead_agent and (moved is None or moved["run_this"]):
+        run, why = runs.prepare(db, actor.person, t, auth_manager=auth_manager)
+        if run:
+            to_start.append(run)
+    S.record(db, board, card, "answered", actor, goal=goal.id)
+    return {"card": card, "board": board, "goal": t, "runs": to_start, "why": why}
+
+
+def stop(db, actor: S.Actor, card_id: Any) -> Dict[str, Any]:
+    from src.apollo import runs
+    S._no_agents(actor, "stops a card's goal")
+    card, board = S.card_for(db, actor, card_id, need="editor")
+    goal = _goal(db, card)
+    if goal is None:
+        raise BoardRefused("That card isn't an Apollo goal.", 409)
+    if goal.owner != actor.person:
+        raise BoardRefused("Only the person who handed this card on can stop its goal.", 403)
+    found = runs.stopped(db, actor.person, goal.id)
+    S.record(db, board, card, "stopped", actor, goal=goal.id)
+    return {"card": card, "board": board, "goal": found["task"], "runs": found["runs"]}
+
+
+def follow(session, moved_goals) -> None:
+    """Move every card bound to a goal whose state changed in this flush.
+    Called from `core.database`'s before-flush hook, so it never flushes."""
+    from core.database import Board, Card
+    ids = [g.id for g in moved_goals if getattr(g, "id", None)]
+    if not ids:
+        return
+    with session.no_autoflush:
+        cards = session.query(Card).filter(Card.goal_id.in_(ids), Card.archived == False).all()  # noqa: E712
+        # A card bound in this same flush isn't in the table yet.
+        seen = {c.id for c in cards}
+        cards += [c for c in list(session.dirty) + list(session.new)
+                  if isinstance(c, Card) and c.goal_id in ids and c.id not in seen and not c.archived]
+        if not cards:
+            return
+        by_goal = {g.id: g for g in moved_goals}
+        boards = {b.id: b for b in session.query(Board).filter(
+            Board.id.in_({c.board_id for c in cards})).all()}
+        for card in cards:
+            goal = by_goal.get(card.goal_id)
+            board = boards.get(card.board_id)
+            if goal is None or board is None or goal.state not in FOLLOW:
+                continue
+            to_kind, flag = FOLLOW[goal.state]
+            here = S._column_kind(session, card)
+            moved_to = None
+            if to_kind == "in_progress" and here in PULLED_TO_WORK:
+                moved_to = to_kind
+            elif to_kind == "review" and here not in ("review", "done"):
+                moved_to = to_kind
+            if moved_to:
+                col = S.column_for(session, board, moved_to)
+                card.column_id = col.id
+                card.rank = S._bottom_rank(session, col)
+            card.flag = flag
+            S.record(session, board, card, "goal_moved", S.Actor(person=board.owner, system=True),
+                     state=goal.state, to=moved_to or here)

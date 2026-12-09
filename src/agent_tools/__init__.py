@@ -41,6 +41,7 @@ from .model_interaction_tools import ChatWithModelTool, AskTeacherTool, ListMode
 from .bg_job_tools import ManageBgJobsTool
 from src.apollo.tool import ApolloTool
 from src.apollo.fleet_tool import FleetTool
+from src.boards.tool import BoardTool
 from .session_tools import CreateSessionTool, ListSessionsTool, SendToSessionTool, ManageSessionTool, ReadChatTool
 from .admin_tools import (
     ADMIN_TOOL_HANDLERS,
@@ -83,6 +84,9 @@ TOOL_HANDLERS = {
     # Apollo's tasks, notebook and what it knows (`src/apollo/tool.py`).
     "apollo": ApolloTool().execute,
     "fleet": FleetTool().execute,
+    # `B2450`. Pantheon Boards. Dispatched by name in `tool_execution` with the
+    # owner, the session and the agent: who acts on a card is the whole question.
+    "board": BoardTool().execute,
     # `P20-04`. The workstation's screen, mouse and keyboard. Dispatched by name
     # in `tool_execution` (it needs the owner, which the registry fallback does
     # not pass), offered only when the workstation would answer this person.
@@ -131,7 +135,7 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              "apply_patch", "todowrite",
              "grep", "glob", "ls", "get_workspace", "manage_bg_jobs",
              "create_document", "update_document", "edit_document",
-             "search_chats", "read_chat", "apollo", "fleet",
+             "search_chats", "read_chat", "apollo", "fleet", "board",
              "chat_with_model", "create_session", "list_sessions",
              "send_to_session",
              "pipeline",

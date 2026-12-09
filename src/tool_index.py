@@ -140,6 +140,7 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "search_chats": "Search past session transcripts across chats.",
     # `B1621`.
     "read_chat": "Read one of the user's own past chats through, in order, a page at a time — to summarise or quote a whole conversation.",
+    "board": "The person's Kanban boards in Pantheon (Pantheon Boards, part of Apollo): list boards and cards, read a card, file one, move it, claim it, write its plan and notes, tick its checklist, comment, link cards, propose a lead, or hand a card to an Apollo goal.",
     "apollo": "Apollo's tasks, notebook and what it knows about the person: make a task led by a roster agent, ask its one question, keep a note or a stated or inferred fact.",
     "fleet": "An Apollo lead's team: find a roster agent that fits, hand it a sub-task or one question, or put a decision to the person.",
     "ask_user": "Ask the user a multiple-choice question to get a decision or clarification. Use this when the task is genuinely ambiguous and the answer changes what you do next — pick between approaches, confirm an assumption, choose among options — instead of guessing. Provide a clear `question` and 2-6 `options` (each with a short `label`, optional `description`). To gather several answers at once (plan mode, before a plan), pass `questions`: up to 5, each a `question` with optional `options`. Omit `multi`/keep it false unless the question explicitly permits choosing multiple options. Calling this ENDS your turn: the user sees clickable buttons and their choice arrives as your next message. Don't use it for things you can decide from context or sensible defaults, or for irreversible-action confirmation if a dedicated flow exists.",
@@ -789,6 +790,11 @@ class ToolIndex:
                    "can you reach", "is it reachable", "reachable", "connectivity",
                    "can't connect", "cannot connect", "my interfaces", "ip address"}):
             {"network"},
+        # `B2450`. Pantheon Boards.
+        frozenset({"board", "boards", "kanban", "the board", "card", "cards", "backlog", "sprint",
+                   "ticket", "tickets", "in progress", "move the card", "file a card", "triage",
+                   "inbox card", "wip"}):
+            {"board"},
         # `code-ide` P20. The Code page: projects, review, problems, tests.
         frozenset({"code page", "ide", "the ide", "open the project", "open project", "my projects",
                    "which projects", "pending changes", "waiting for review", "run the tests",

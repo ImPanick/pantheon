@@ -14,6 +14,7 @@ from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import declarative_base, declared_attr
 from sqlalchemy.orm import relationship, sessionmaker, backref, deferred
+from sqlalchemy.orm import Session as _OrmSession
 from sqlalchemy.pool import Pool, StaticPool
 
 from src.runtime_paths import get_app_root
@@ -2721,6 +2722,174 @@ class ApolloRhythm(Base):
     quiet_end       = Column(String, nullable=True)
     reported        = Column(Text, nullable=False, default="{}")
     last_spoke_at   = Column(DateTime, nullable=True)
+
+
+# ── Pantheon Boards (`B2450`) ─────────────────────────────────────────────────
+# The Kanban that people, Apollo and agents work from
+# (`/mnt/project-files/pantheon/kanban/plan.md`; `src/boards/`). A board has no
+# runtime of its own: a card handed to an agent is bound to an Apollo goal
+# (`Card.goal_id`), and the goal's state moves the card
+# (`_boards_follow_their_goals` below, `src.boards.goals.follow`). Every row
+# carries the board owner's name in `owner`; a member a board is shared with
+# reaches it through `Board.members`, never through a row of their own. New
+# tables, so `create_all` is their whole migration.
+
+
+class Board(TimestampMixin, Base):
+    """One board. `key` prefixes its cards' numbers (PAN-42). `project_path` is
+    a project in the owner's Code page, or NULL for work that is not code
+    (marketing, ops). `autopilot`: `off` (people start every card), `suggest`
+    (Apollo proposes the lead, a person starts it) or `auto` (Ready cards
+    start on their own). `budget_tokens` caps a card's goal on paid models
+    only; local models have no cap. `members` is JSON: [{"name", "role"}],
+    role `viewer`, `editor` or `admin`. `seq` is the last `CardEvent.seq`."""
+    __tablename__ = "boards"
+
+    id            = Column(String, primary_key=True)
+    owner         = Column(String, nullable=False, index=True)
+    key           = Column(String, nullable=False)
+    name          = Column(String, nullable=False)
+    project_path  = Column(Text, nullable=True)
+    guidance      = Column(Text, nullable=True)
+    autopilot     = Column(String, nullable=False, default="suggest")
+    budget_tokens = Column(Integer, nullable=True)
+    members       = Column(Text, nullable=False, default="[]")
+    next_number   = Column(Integer, nullable=False, default=1)
+    seq           = Column(Integer, nullable=False, default=0)
+    archived      = Column(Boolean, nullable=False, default=False, server_default=false())
+
+
+class BoardColumn(Base):
+    """A column. `kind` is what automation reads (`inbox`, `backlog`, `ready`,
+    `in_progress`, `review`, `done`); a renamed or added column keeps one, so
+    a goal moving to Working always finds the in-progress column."""
+    __tablename__ = "board_columns"
+
+    id        = Column(String, primary_key=True)
+    board_id  = Column(String, nullable=False, index=True)
+    owner     = Column(String, nullable=False, index=True)
+    name      = Column(String, nullable=False)
+    kind      = Column(String, nullable=False)
+    wip_limit = Column(Integer, nullable=True)
+    position  = Column(Integer, nullable=False, default=0)
+
+
+class Card(TimestampMixin, Base):
+    """One unit of work on a board. `assignee` is the person accountable;
+    `delegate` the agent doing it (a saved agent's id, `apollo`, or a lead
+    written for its goal). `acceptance` is JSON [{"text", "done"}]; `plan`
+    is a markdown checklist in `ApolloProgress.plan`'s form; `notes` is what
+    was done and why. `flag` is the live badge: `working`, `needs_you`,
+    `waiting`, `stuck` or NULL. `rank` orders a column (a float between its
+    neighbours, so a drag rewrites one row)."""
+    __tablename__ = "board_cards"
+
+    id          = Column(String, primary_key=True)
+    board_id    = Column(String, nullable=False, index=True)
+    owner       = Column(String, nullable=False, index=True)
+    number      = Column(Integer, nullable=False)
+    title       = Column(String, nullable=False)
+    body        = Column(Text, nullable=True)
+    kind        = Column(String, nullable=False, default="task")
+    priority    = Column(String, nullable=False, default="none")
+    labels      = Column(Text, nullable=False, default="[]")
+    due         = Column(DateTime, nullable=True)
+    column_id   = Column(String, nullable=False, index=True)
+    rank        = Column(Float, nullable=False, default=0.0)
+    assignee    = Column(String, nullable=True)
+    delegate    = Column(String, nullable=True)
+    parent_id   = Column(String, nullable=True, index=True)
+    acceptance  = Column(Text, nullable=False, default="[]")
+    plan        = Column(Text, nullable=True)
+    notes       = Column(Text, nullable=True)
+    #: Apollo's proposal on a Suggest board: the lead and the plan it would
+    #: start with, waiting for a person's press (JSON {"lead", "plan", "why"}).
+    proposal    = Column(Text, nullable=True)
+    source      = Column(String, nullable=False, default="person")
+    source_ref  = Column(Text, nullable=True)
+    goal_id     = Column(String, nullable=True, index=True)
+    branch      = Column(String, nullable=True)
+    pr_url      = Column(Text, nullable=True)
+    flag        = Column(String, nullable=True)
+    created_by  = Column(String, nullable=False)
+    archived    = Column(Boolean, nullable=False, default=False, server_default=false())
+    done_at     = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("board_id", "number", name="uq_board_cards_board_number"),
+        Index("ix_board_cards_board_column_rank", "board_id", "column_id", "rank"),
+    )
+
+
+class CardEvent(Base):
+    """Append-only: what happened on a board, numbered per board (`seq`). It
+    is a card's activity tab, the board's audit trail and its live feed
+    (`GET /api/boards/{id}/watch?since=`). `data` is JSON."""
+    __tablename__ = "board_card_events"
+
+    id         = Column(String, primary_key=True)
+    board_id   = Column(String, nullable=False)
+    owner      = Column(String, nullable=False, index=True)
+    card_id    = Column(String, nullable=True, index=True)
+    seq        = Column(Integer, nullable=False)
+    kind       = Column(String, nullable=False)
+    actor      = Column(String, nullable=False)
+    data       = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+    __table_args__ = (
+        UniqueConstraint("board_id", "seq", name="uq_board_card_events_board_seq"),
+    )
+
+
+class CardComment(Base):
+    """A comment on a card, by a person or an agent (`agent:<name>`)."""
+    __tablename__ = "board_card_comments"
+
+    id         = Column(String, primary_key=True)
+    board_id   = Column(String, nullable=False, index=True)
+    owner      = Column(String, nullable=False, index=True)
+    card_id    = Column(String, nullable=False, index=True)
+    author     = Column(String, nullable=False)
+    body       = Column(Text, nullable=False)
+    reply_to   = Column(String, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
+class CardLink(Base):
+    """`card_id` `kind` `other_id`: blocks, duplicates or relates. "Blocked
+    by" is the same row read from the other end."""
+    __tablename__ = "board_card_links"
+
+    id         = Column(String, primary_key=True)
+    board_id   = Column(String, nullable=False, index=True)
+    owner      = Column(String, nullable=False, index=True)
+    card_id    = Column(String, nullable=False, index=True)
+    other_id   = Column(String, nullable=False, index=True)
+    kind       = Column(String, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+    __table_args__ = (
+        UniqueConstraint("card_id", "other_id", "kind", name="uq_board_card_links"),
+    )
+
+
+@event.listens_for(_OrmSession, "before_flush")
+def _boards_follow_their_goals(session, flush_context, instances):
+    """A card bound to an Apollo goal moves with it (`B2450`). Every write of
+    a goal's state goes through a flush, wherever in Apollo it is made, so
+    this is the one place that sees them all. Cheap when no goal moved."""
+    moved = []
+    for obj in session.dirty:
+        if isinstance(obj, ApolloTask):
+            try:
+                if inspect(obj).attrs.state.history.has_changes():
+                    moved.append(obj)
+            except Exception:
+                continue
+    if moved:
+        from src.boards import goals as _board_goals
+        _board_goals.follow(session, moved)
 
 
 class Event(Base):
