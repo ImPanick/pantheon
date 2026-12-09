@@ -69,8 +69,9 @@ async def test_the_first_call_carries_one_date_note_and_still_fits_a_light_model
     assert len(notes) == 1, [m["content"][:200] for m in notes]
     # `git` joined the lead's kit (2026-12-07, the owner's ask): about 280 more.
     # How a reply is drawn (`src/chat_formatting.py`, 2026-12-08, the owner's
-    # ask for every model): about 220 more, 4,843 measured.
-    assert estimate_tokens(sent) < 4_900, estimate_tokens(sent)
+    # ask for every model): about 220 more, 4,843 measured; with callouts,
+    # footnotes and file names in it (the same day), about 30 more.
+    assert estimate_tokens(sent) < 4_950, estimate_tokens(sent)
 
 
 def test_apollos_own_steps_come_after_learning_the_intent(monkeypatch):
