@@ -1527,6 +1527,12 @@ async def execute_tool_block(
     person_token = _tool_person.set(normalize_owner(owner))
     # `B1646`. Whether it is a hire's run, for what `$PANTHEON_PROJECTS` names.
     hired_token = _hired_call.set(bool(getattr(tool_policy, "hired", False)))
+    # `B2474`. Whether a bearer token drives this call, for the decisions a tool
+    # makes inside itself (the LAN grant), which the tool list cannot reach.
+    from src.outbound_fetch import mark_token_run, unmark_token_run
+    token_run_token = mark_token_run(
+        isinstance(security_context, ToolRunSecurityContext)
+        and bool(security_context.delegated_credential))
     _t0 = time.monotonic()
     _tool_name = getattr(block, "tool_type", None)
     _tool_outcome = "ok"
@@ -1595,6 +1601,7 @@ async def execute_tool_block(
         _active_workspace.reset(token)
         _tool_person.reset(person_token)
         _hired_call.reset(hired_token)
+        unmark_token_run(token_run_token)
         # P14-02. Guarded and last: instrumentation never changes whether a tool
         # call succeeded, and never delays its result.
         try:
