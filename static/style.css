@@ -17789,7 +17789,6 @@ mark.doc-find-mark.current {
   cursor: pointer;
 }
 .md-sel-bar-btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
-.md-sel-bar-btn:focus-visible { outline: 2px solid var(--accent, var(--red)); outline-offset: -2px; }
 @media (max-width: 600px) {
   .md-ribbon-caption, .md-ribbon-count { display: none; }
   .md-ribbon-wide { min-width: 108px; }
