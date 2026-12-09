@@ -347,7 +347,7 @@ def forget_session(db, session_id: str) -> None:
 
     A Nobody turn writes none of these now; this is for what an older build
     wrote, and for a session someone ends while a turn is still running."""
-    from core.database import ChatMessage, Document, DocumentVersion
+    from core.database import ChatMessage, Document, DocumentComment, DocumentVersion
     from src.session_image_cleanup import (
         _generated_image_path_for_cleanup,
         session_gallery_images,
@@ -365,6 +365,8 @@ def forget_session(db, session_id: str) -> None:
     doc_ids = [row[0] for row in db.query(Document.id).filter(Document.session_id == session_id).all()]
     if doc_ids:
         db.query(DocumentVersion).filter(DocumentVersion.document_id.in_(doc_ids)).delete(
+            synchronize_session=False)
+        db.query(DocumentComment).filter(DocumentComment.document_id.in_(doc_ids)).delete(
             synchronize_session=False)
         db.query(Document).filter(Document.id.in_(doc_ids)).delete(synchronize_session=False)
 
