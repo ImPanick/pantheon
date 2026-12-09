@@ -4197,9 +4197,9 @@ function _wireNoteHistory(form, noteId) {
     panel.innerHTML = `<div class="note-history-head">Earlier versions</div>
       <ul class="note-history-list">${versions.map((v, i) => `
         <li class="note-history-row">
-          <div class="note-history-meta"><span class="note-history-who">${_esc(versionWho(v.source))}</span><time datetime="${_esc(v.created_at || '')}">${_esc(when(v.created_at))}</time></div>
+          <div class="note-history-meta"><span class="note-history-who">${_esc(versionWho(v.source))}</span><time datetime="${_attrEscRaw(v.created_at || '')}">${_esc(when(v.created_at))}</time></div>
           <div class="note-history-preview">${_esc(versionPreview(v))}</div>
-          <button type="button" class="note-form-text-btn note-history-restore" data-vid="${_esc(v.id)}" data-label="${i === 0 && v.source === 'agent' ? 'Undo' : 'Restore'}">${i === 0 && v.source === 'agent' ? 'Undo' : 'Restore'}</button>
+          <button type="button" class="note-form-text-btn note-history-restore" data-vid="${_attrEscRaw(v.id)}" data-label="${i === 0 && v.source === 'agent' ? 'Undo' : 'Restore'}">${i === 0 && v.source === 'agent' ? 'Undo' : 'Restore'}</button>
         </li>`).join('')}
       </ul>`;
   };
