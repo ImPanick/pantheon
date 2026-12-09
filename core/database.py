@@ -4096,6 +4096,8 @@ def _migrate_backfill_document_owner_from_session():
     legacy-owner sweep, so session-linked docs get their *true* owner
     while only genuinely orphaned (sessionless) docs fall through to the
     admin assignment. Idempotent — only touches NULL-owner rows."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(documents)"))]
@@ -4118,6 +4120,8 @@ def _migrate_backfill_document_owner_from_session():
 
 def _migrate_add_tidy_verdict():
     """Add tidy_verdict column to documents table if missing."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(documents)"))]
@@ -4131,6 +4135,8 @@ def _migrate_add_tidy_verdict():
 
 def _migrate_add_doc_source_email_cols():
     """Add source-email provenance columns to documents (for the Sign-and-Reply flow)."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     cols_to_add = {
         "source_email_uid":        "VARCHAR",
         "source_email_folder":     "VARCHAR",
@@ -4198,6 +4204,8 @@ def _migrate_add_document_provenance_column():
     reads NULL as not the person's own — the envelope those documents already
     had. Backfilling `authored_here` would hand an imported PDF the trusted one.
     """
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = {r[1] for r in conn.execute(text("PRAGMA table_info(documents)"))}
@@ -4217,6 +4225,8 @@ def _migrate_add_document_source_name_column():
     it came from, and guessing from the title would invent a name the person
     never gave it.
     """
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = {r[1] for r in conn.execute(text("PRAGMA table_info(documents)"))}
@@ -4279,6 +4289,8 @@ def _rebuild_relaxing_not_null(conn, table: str, relax) -> bool:
 
 def _migrate_add_task_automation_columns():
     """Add automation columns to scheduled_tasks table if missing."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     new_cols = {
         "task_type": "VARCHAR DEFAULT 'llm'",
         "action": "VARCHAR",
@@ -4314,6 +4326,8 @@ def _migrate_add_task_automation_columns():
 
 def _migrate_add_email_oauth_columns():
     """Add Google OAuth and display_name columns to email_accounts if missing."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(email_accounts)"))]
@@ -4333,6 +4347,8 @@ def _migrate_add_email_oauth_columns():
 
 def _migrate_add_oauth_config():
     """Add oauth_config column to mcp_servers table if missing."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(mcp_servers)"))]
@@ -4345,6 +4361,8 @@ def _migrate_add_oauth_config():
 
 def _migrate_add_disabled_tools():
     """Add disabled_tools column to mcp_servers table if missing."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(mcp_servers)"))]
@@ -4368,6 +4386,8 @@ def _migrate_add_mcp_tool_overrides_column():
     Nullable with no default: an existing row reads as "this operator has said
     nothing about any of these tools", which is exactly what those rows mean.
     """
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(mcp_servers)"))]
@@ -4386,6 +4406,8 @@ def _migrate_add_mcp_oauth_tokens_column():
     TEXT on purpose: EncryptedText is a SQLAlchemy TypeDecorator that encrypts at
     the Python layer and stores the ciphertext as TEXT, so the DB column type is
     TEXT. This matches the existing encrypted columns (see _migrate_encrypt_*)."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(mcp_servers)"))]
@@ -4398,6 +4420,8 @@ def _migrate_add_mcp_oauth_tokens_column():
 
 def _migrate_add_task_v2_columns():
     """Add cron_expression, then_task_id, webhook_token to scheduled_tasks."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     new_cols = {
         "cron_expression": "VARCHAR",
         "then_task_id": "VARCHAR",
@@ -4439,6 +4463,8 @@ def _migrate_drop_ping_notes_tasks():
 
 def _migrate_add_notifications_enabled():
     """Per-task notification on/off toggle (default ON)."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(scheduled_tasks)"))]
@@ -4452,6 +4478,8 @@ def _migrate_add_notifications_enabled():
 
 def _migrate_add_crew_member_id():
     """Add crew_member_id column to sessions and scheduled_tasks tables if missing."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(sessions)"))]
@@ -4469,6 +4497,8 @@ def _migrate_add_crew_member_id():
 
 def _migrate_add_assistant_columns():
     """Add is_default_assistant + timezone columns to crew_members for the personal-assistant feature."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(crew_members)"))]
@@ -5154,6 +5184,8 @@ def _migrate_backfill_task_folders():
     older sessions that predate that assignment.  Idempotent — only touches
     rows where folder is NULL or empty and the title matches known prefixes.
     """
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(sessions)"))]
@@ -5413,6 +5445,8 @@ def _migrate_encrypt_signatures():
     """Encrypt any plaintext signature images still in the signatures table.
     Idempotent — rows already prefixed with `enc:` are skipped. Uses raw SQL
     so the EncryptedText type decorator isn't applied twice."""
+    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         from src.secret_storage import encrypt, is_encrypted
     except Exception as e:

@@ -122,6 +122,7 @@ _WHAT_IS_MISSING = """
 
 @needs_postgres
 def test_a_new_postgres_database_is_made_whole_and_making_it_again_changes_nothing(postgres_url, tmp_path):
+    # Importing `core.database` runs `init_db` once; this runs it a second time.
     _run("import core.database as d; d.init_db(); print('null')", postgres_url, tmp_path)
     assert _run(_WHAT_IS_MISSING, postgres_url, tmp_path) == []
     _run("import core.database as d; d.init_db(); print('null')", postgres_url, tmp_path)
@@ -141,20 +142,45 @@ _TAKEN_AWAY = [
 
 @needs_postgres
 def test_a_postgres_database_an_older_pantheon_made_gets_what_was_added_since(postgres_url, tmp_path):
-    _run("import core.database as d; d.init_db(); print('null')", postgres_url, tmp_path)
-    _run(f"""
-        import core.database as d
-        from sqlalchemy import text
-        with d.engine.begin() as conn:
-            for table, column in {_TAKEN_AWAY!r}:
-                conn.execute(text(f'ALTER TABLE "{{table}}" DROP COLUMN "{{column}}" CASCADE'))
-        print('null')
-    """, postgres_url, tmp_path)
-    gone = _run(_WHAT_IS_MISSING, postgres_url, tmp_path)
-    assert {f"{t}.{c}" for t, c in _TAKEN_AWAY} <= set(gone), gone
+    from sqlalchemy import create_engine, inspect, text
 
-    _run("import core.database as d; d.init_db(); print('null')", postgres_url, tmp_path)
+    _run("import core.database as d; print('null')", postgres_url, tmp_path)
+    # Made older from outside the app: importing `core.database` starts it,
+    # and starting it is what puts the columns back (`init_db` at import).
+    engine = create_engine(_with_driver(postgres_url))
+    try:
+        with engine.begin() as conn:
+            for table, column in _TAKEN_AWAY:
+                conn.execute(text(f'ALTER TABLE "{table}" DROP COLUMN "{column}" CASCADE'))
+        insp = inspect(engine)
+        for table, column in _TAKEN_AWAY:
+            assert column not in {c["name"] for c in insp.get_columns(table)}
+    finally:
+        engine.dispose()
+
     assert _run(_WHAT_IS_MISSING, postgres_url, tmp_path) == []
+
+
+@needs_postgres
+def test_starting_on_postgres_sends_it_nothing_only_sqlite_understands(postgres_url, tmp_path):
+    """`B2454`: SQLite's own migrations stay on SQLite. Each sent `PRAGMA
+    table_info` to Postgres on every start, which failed in a `try` and left
+    a syntax error in the database's log for an operator to find."""
+    got = _run("""
+        import json
+        from sqlalchemy import event
+        from sqlalchemy.engine import Engine
+        sent = []
+        @event.listens_for(Engine, "before_cursor_execute")
+        def _seen(conn, cursor, statement, parameters, context, executemany):
+            if conn.dialect.name != "sqlite":
+                sent.append(statement)
+        import core.database as d
+        d.init_db()
+        print(json.dumps(sorted({s.strip()[:60] for s in sent
+                                 if s.lstrip().upper().startswith("PRAGMA") or "sqlite_" in s})))
+    """, postgres_url, tmp_path)
+    assert got == []
 
 
 @needs_postgres
