@@ -590,3 +590,25 @@ def test_a_long_block_gets_line_numbers_outside_its_code():
     assert "has-gutter" not in _fence_render("```py\nx = 1\ny = 2\n```")
     assert "has-gutter" in _fence_render("```py showLineNumbers\nx = 1\n```")
     assert "has-gutter" not in _fence_render(f"```py nolinenums\n{code}\n```")
+
+
+@_needs_node
+def test_an_opener_full_of_dash_equals_does_not_hang():
+    # A run of `-=!` after the tag split many ways under the old attribute
+    # regex, so each extra `!-=` doubled the time (CodeQL js/redos).
+    info = "-=" + "!-=" * 40 + ' "'
+    out = _fence_node(
+        "const t = Date.now(); const r = fences.splitFenceInfo(input);"
+        " return { ms: Date.now() - t, lang: r.lang };",
+        "python " + info)
+    assert out["lang"] == "python"
+    assert out["ms"] < 500, out
+
+
+@_needs_node
+def test_opener_attributes_and_file_names_still_read_as_attributes():
+    for info, lang in (("js {1,3}", "js"), ("py title=\"a b.py\" hl=2", "py"),
+                       ("py app.py", "py"), ("sh a=1 b='x y'", "sh"),
+                       ("py app.py showLineNumbers hl=2", "py")):
+        out = _fence_node("return fences.splitFenceInfo(input);", info)
+        assert out["code"] == "" and out["lang"] == lang, (info, out)
