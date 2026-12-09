@@ -268,7 +268,7 @@ def clean_profile(changes: Dict[str, Any]) -> Dict[str, str]:
     return out
 
 
-# ── `B2455`. One data directory, more than one copy of Pantheon ──────────────
+# ── `B2462`. One data directory, more than one copy of Pantheon ──────────────
 #
 # Accounts (`auth.json`) and sign-in sessions (`sessions.json`) are files every
 # copy reads into memory. With one copy that is the whole story. With more than
@@ -385,7 +385,7 @@ class AuthManager:
         # Guards mutations of self._sessions and the on-disk sessions.json.
         # Validate/create/revoke run concurrently from the FastAPI threadpool.
         self._sessions_lock = threading.RLock()
-        # `B2455`: on a shared data directory, what each file held when this
+        # `B2462`: on a shared data directory, what each file held when this
         # copy last read or wrote it, so a change on disk shows and a merge
         # knows which side changed a session.
         self._shared = _shared_data_dir()
@@ -394,7 +394,7 @@ class AuthManager:
         self._sessions_seen: Dict[str, Dict[str, Any]] = {}
         # Guards all mutations of self._config and the on-disk auth.json so
         # concurrent create/delete/rename/privilege operations don't interleave
-        # and corrupt the user database. `B2455`: and, on a shared data
+        # and corrupt the user database. `B2462`: and, on a shared data
         # directory, other copies' changes too (`_ConfigLock`).
         self._config_lock = _ConfigLock(self)
         # Guards the first-run setup check-and-write so concurrent requests
@@ -407,7 +407,7 @@ class AuthManager:
         self._migrate_legacy_admin_role()
 
     def _load(self):
-        self._config_stamp = _file_stamp(self.auth_path)   # `B2455`: before the read
+        self._config_stamp = _file_stamp(self.auth_path)   # `B2462`: before the read
         try:
             if os.path.exists(self.auth_path):
                 with open(self.auth_path, "r", encoding="utf-8") as f:
@@ -478,7 +478,7 @@ class AuthManager:
         except Exception as e:
             logger.error(f"Failed to save sessions: {e}")
 
-    # ── `B2455`: sessions on a shared data directory ────────────────────────
+    # ── `B2462`: sessions on a shared data directory ────────────────────────
 
     def _read_sessions_file(self) -> Dict[str, Dict[str, Any]]:
         try:
@@ -538,7 +538,7 @@ class AuthManager:
             self._sessions_seen = _copied(disk)
             self._sessions_stamp = stamp
 
-    # ── `B2455`: accounts on a shared data directory ────────────────────────
+    # ── `B2462`: accounts on a shared data directory ────────────────────────
 
     def _reload_config_if_changed(self) -> None:
         """Called holding `_config_lock`'s thread lock."""
@@ -638,7 +638,7 @@ class AuthManager:
                 "users. Repair the file and restart."
             )
         _atomic_write_json(self.auth_path, self._config, indent=2, preserve_unreadable=True)
-        self._config_stamp = _file_stamp(self.auth_path)   # `B2455`: our own write is not news
+        self._config_stamp = _file_stamp(self.auth_path)   # `B2462`: our own write is not news
 
     @property
     def users(self) -> Dict[str, Any]:
@@ -801,7 +801,7 @@ class AuthManager:
         # cross-check `self.users`, so without this step a deleted user's
         # cookie keeps authenticating.
         revoked = 0
-        self._refresh_sessions()   # `B2455`: another copy's sign-ins too
+        self._refresh_sessions()   # `B2462`: another copy's sign-ins too
         with self._sessions_lock:
             to_drop = [tok for tok, sess in self._sessions.items()
                        if (sess or {}).get("username") == username]
@@ -834,7 +834,7 @@ class AuthManager:
             self._save()
 
         renamed_sessions = 0
-        self._refresh_sessions()   # `B2455`: another copy's sign-ins too
+        self._refresh_sessions()   # `B2462`: another copy's sign-ins too
         with self._sessions_lock:
             for sess in self._sessions.values():
                 sess_user = str((sess or {}).get("username") or "").strip().lower()
@@ -1486,7 +1486,7 @@ class AuthManager:
         return None
 
     def revoke_token(self, token: str):
-        self._refresh_sessions()   # `B2455`: a sign-in made on another copy
+        self._refresh_sessions()   # `B2462`: a sign-in made on another copy
         with self._sessions_lock:
             self._sessions.pop(token, None)
         self._save_sessions()
@@ -1495,7 +1495,7 @@ class AuthManager:
         """Revoke active browser sessions for a user, optionally preserving one."""
         username = username.strip().lower()
         revoked = 0
-        self._refresh_sessions()   # `B2455`: another copy's sign-ins too
+        self._refresh_sessions()   # `B2462`: another copy's sign-ins too
         with self._sessions_lock:
             to_drop = [
                 token for token, session in self._sessions.items()

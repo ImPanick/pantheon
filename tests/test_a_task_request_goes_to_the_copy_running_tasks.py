@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2456`. With more than one copy, a request about tasks reaches the copy running them.
+"""`B2463`. With more than one copy, a request about tasks reaches the copy running them.
 
 What a running task is doing lives in the memory of the copy holding the duties
 lease. A person's *Run now*, *Stop*, or answer to a workflow's question can

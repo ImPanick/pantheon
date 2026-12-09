@@ -1,4 +1,4 @@
-# Pantheon on Kubernetes and k3s (`B2450`). `docs/deployment.md`, "Kubernetes
+# Pantheon on Kubernetes and k3s (`B2457`). `docs/deployment.md`, "Kubernetes
 # and k3s", is the walk-through. Every default here is what `docker-compose.yml`
 # does with nothing set in `.env`, and `.pantheon/check-deploy.py` holds the two
 # together.

@@ -1834,7 +1834,7 @@ def _start_poller():
             "drive `pantheon-mail poll-scheduled` externally."
         )
         return
-    # `B2452`. On a shared database only the copy holding the duties lease
+    # `B2459`. On a shared database only the copy holding the duties lease
     # polls: two copies would send each scheduled mail twice. The app calls
     # this again on the copy that takes the lease (`src/leader.py`).
     from src import leader as _leader

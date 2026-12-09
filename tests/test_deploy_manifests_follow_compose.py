@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2450`: the Swarm stack and the Helm chart follow `docker-compose.yml`.
+"""`B2457`: the Swarm stack and the Helm chart follow `docker-compose.yml`.
 
 `.pantheon/check-deploy.py` is what holds them together, so this bends a copy
 of the tree in each way they can drift and asserts the checker notices. A
@@ -134,7 +134,7 @@ def test_the_chart_searxng_files_are_compose_s(tree):
 
 
 def test_more_than_one_app_copy_by_default_is_caught(tree):
-    # `B2457`: more copies are a choice (PostgreSQL first), never the default.
+    # `B2464`: more copies are a choice (PostgreSQL first), never the default.
     _edit(tree / "deploy/helm/pantheon/values.yaml", "  replicas: 1\n", "  replicas: 3\n")
     _edit(tree / "deploy/swarm/pantheon-stack.yml", "${PANTHEON_REPLICAS:-1}", "${PANTHEON_REPLICAS:-2}")
     found = _problems(tree)

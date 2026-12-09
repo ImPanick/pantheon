@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Two copies of Pantheon on one data directory share accounts and sign-ins (`B2455`).
+"""Two copies of Pantheon on one data directory share accounts and sign-ins (`B2462`).
 
 More than one copy of the app shares one database and one data directory (an
 NFS share or a `ReadWriteMany` volume). Accounts live in `auth.json` and

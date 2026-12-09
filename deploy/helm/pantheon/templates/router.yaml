@@ -1,4 +1,4 @@
-{{- /* `B2457`: with more than one copy of the app, the router keeps each
+{{- /* `B2464`: with more than one copy of the app, the router keeps each
    person on one copy (`files/router.conf.template`). With one copy nothing
    here is made and the app's Service reaches it directly. */ -}}
 {{- if gt (int .Values.app.replicas) 1 }}

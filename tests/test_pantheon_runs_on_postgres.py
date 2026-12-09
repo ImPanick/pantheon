@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pantheon on Postgres, and still on SQLite (`B2451`).
+"""Pantheon on Postgres, and still on SQLite (`B2458`).
 
 More than one copy of the app needs one database they all reach, and that is
 Postgres: `DATABASE_URL` has always taken one, and nothing ran it. These tests
@@ -14,10 +14,10 @@ the engine is made once, when `core.database` is imported.
     migrations read the file by its path, so on Postgres nobody added them;
   * the app starts on it and says it is ready, and a chat written through
     the ORM reads back;
-  * one copy holds the duties lease (`B2452`, `src/leader.py`), and the app
+  * one copy holds the duties lease (`B2459`, `src/leader.py`), and the app
     takes it when it starts;
   * a bare `postgresql://` URL, the one every guide shows, reaches the
-    driver Pantheon ships (`B2453`): SQLAlchemy 2.1 reads it as psycopg 3,
+    driver Pantheon ships (`B2460`): SQLAlchemy 2.1 reads it as psycopg 3,
     which Pantheon does not install. The children here are handed the bare
     URL, so they would fail the way an install did.
 
@@ -163,7 +163,7 @@ def test_a_postgres_database_an_older_pantheon_made_gets_what_was_added_since(po
 
 @needs_postgres
 def test_starting_on_postgres_sends_it_nothing_only_sqlite_understands(postgres_url, tmp_path):
-    """`B2454`: SQLite's own migrations stay on SQLite. Each sent `PRAGMA
+    """`B2461`: SQLite's own migrations stay on SQLite. Each sent `PRAGMA
     table_info` to Postgres on every start, which failed in a `try` and left
     a syntax error in the database's log for an operator to find."""
     got = _run("""

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2450` — the Swarm stack and the Helm chart say what `docker-compose.yml` says.
+"""`B2457` — the Swarm stack and the Helm chart say what `docker-compose.yml` says.
 
 Pantheon is deployed three ways now: compose on one host, a Swarm stack
 (`deploy/swarm/pantheon-stack.yml`, with `docker/swarm-vm-node.yml` on a KVM
@@ -33,7 +33,7 @@ The rules:
   6  The chart's SearXNG files are byte for byte the ones compose mounts.
   7  One copy of the app by default in both: the stack's is
      `${PANTHEON_REPLICAS:-1}` and the chart's `app.replicas` is 1 (`docs/
-     deployment.md`, "One replica of the app"). More are tier 2 (`B2457`) and
+     deployment.md`, "One replica of the app"). More are tier 2 (`B2464`) and
      reach people through the router: in the stack the app publishes no port,
      `router` publishes `APP_PORT` and reads the chart's
      `files/router.conf.template`, so one file routes both.
@@ -72,7 +72,7 @@ WIRING_WITH_DEFAULT = {"PANTHEON_ANDROID_URL"}
 PAIRING_GID = {"PANTHEON_WORKSTATION_PAIRING_GID", "PANTHEON_ANDROID_PAIRING_GID"}
 STACK_SERVICES = ("pantheon", "chromadb", "searxng", "ntfy")
 # The stack's own, with nothing in compose to follow: the router in front of
-# the copies (`B2457`).
+# the copies (`B2464`).
 STACK_ONLY = ("router",)
 ROUTER_FILE = "files/router.conf.template"
 DEFAULT_REPLICAS = "${PANTHEON_REPLICAS:-1}"

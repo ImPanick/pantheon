@@ -111,7 +111,7 @@ Whatever the target, run **exactly one** `pantheon` container. It's not a statel
 - Approvals in a chat, live agent runs and the workstation sessions they drive stay in the copy that
   started them, so a person's requests have to keep reaching the same copy. With more than one
   copy, each signed-in person gets a `pantheon_route` cookie, the same value on every copy and
-  different for each person (`B2457`), and the router in front of the copies (the Swarm stack's,
+  different for each person (`B2464`), and the router in front of the copies (the Swarm stack's,
   and the chart's when `app.replicas` is above one) sends every request carrying it to one copy,
   the desktop's WebSocket included. On SQLite no cookie is set.
 
@@ -477,7 +477,7 @@ built.
 
 ## Docker Swarm
 
-**Shipped** (`B2450`). Two files, because Swarm can't run the workstation family: a Swarm service
+**Shipped** (`B2457`). Two files, because Swarm can't run the workstation family: a Swarm service
 takes no device, no shared network namespace (`network_mode: "service:"`) and no `shm_size`, and
 the VMs need the first, the container workstation the second, and both the third.
 
@@ -528,7 +528,7 @@ Things that differ from Compose on one host:
 
 ### More than one copy on Swarm
 
-**Shipped** (`B2457`). With `DATABASE_URL` on PostgreSQL, deploy the stack again with
+**Shipped** (`B2464`). With `DATABASE_URL` on PostgreSQL, deploy the stack again with
 `PANTHEON_REPLICAS` set:
 
 ```sh
@@ -555,7 +555,7 @@ it with Swarm's own loader, with one copy and with three.
 
 ## Kubernetes and k3s
 
-**Shipped** (`B2450`): `deploy/helm/pantheon`, one chart for the app, Chroma, SearXNG, ntfy, the
+**Shipped** (`B2457`): `deploy/helm/pantheon`, one chart for the app, Chroma, SearXNG, ntfy, the
 container workstation and both VM families.
 
 ```sh
@@ -625,7 +625,7 @@ works while they share a node; across nodes give `persistence.projects` a `ReadW
 
 ### More than one copy on Kubernetes
 
-**Shipped** (`B2457`). Put `DATABASE_URL` in the Secret `app.existingSecret` names and give both
+**Shipped** (`B2464`). Put `DATABASE_URL` in the Secret `app.existingSecret` names and give both
 volumes a `ReadWriteMany` class:
 
 ```sh

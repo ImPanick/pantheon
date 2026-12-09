@@ -698,7 +698,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         request.state.current_user = auth_manager.get_username_for_token(token)
         request.state.api_token = False
         response = await call_next(request)
-        # `B2457`: a person signed in before there was more than one copy, or
+        # `B2464`: a person signed in before there was more than one copy, or
         # whose cookie was lost, gets the routing cookie on their next request
         # (`src/route_cookie.py`). Nothing on SQLite.
         try:
@@ -712,7 +712,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return response
 
 app.add_middleware(AuthMiddleware)
-# `B2456`: outermost. With more than one copy, a request about tasks is
+# `B2463`: outermost. With more than one copy, a request about tasks is
 # passed to the copy that runs them (`src/leader_forward.py`), which checks
 # who is asking itself. A no-op on SQLite.
 from src.leader_forward import ForwardToTheLeader
@@ -1872,7 +1872,7 @@ async def _startup_event():
         logger.warning(f"Startup readiness check skipped: {e}")
     # Wipe any leftover incognito sessions from previous process — they're
     # ephemeral by design and must not survive a restart.
-    # `B2452`: on a shared database another copy may be serving a Nobody chat
+    # `B2459`: on a shared database another copy may be serving a Nobody chat
     # right now, so a copy starting up wipes only on SQLite, where it is the
     # only one.
     try:
@@ -1901,7 +1901,7 @@ async def _startup_event():
     _startup_tasks: list[asyncio.Task] = getattr(app.state, "_startup_tasks", [])
     app.state._startup_tasks = _startup_tasks
 
-    # `B2452`. The work only one copy of Pantheon may run. On SQLite there is
+    # `B2459`. The work only one copy of Pantheon may run. On SQLite there is
     # one copy and each duty starts here as it always has; on a shared database
     # (more than one copy) it starts on whichever copy holds the duties lease,
     # when it takes it (`src/leader.py`).
@@ -2096,7 +2096,7 @@ async def _startup_event():
         except Exception as e:
             logger.debug(f"Default tasks: {e}")
 
-    # `B2452`. The scheduled work, in the order it always ran: built-in tasks
+    # `B2459`. The scheduled work, in the order it always ran: built-in tasks
     # reconciled, skill files given owners, then the task runner and the email
     # pollers. One duty, so on a shared database the copy that takes the lease
     # runs all of it, in this order.
@@ -2313,7 +2313,7 @@ async def _shutdown_event():
             await upload_cleanup_task
         except asyncio.CancelledError:
             pass
-    # `B2452`: give the duties lease up, so the next copy takes it at once
+    # `B2459`: give the duties lease up, so the next copy takes it at once
     try:
         from src import leader as _leader
         await _leader.stop()

@@ -1,4 +1,4 @@
-# The workstations and VM services beside a Swarm stack (`B2450`).
+# The workstations and VM services beside a Swarm stack (`B2457`).
 #
 # Swarm gives a service no devices, no shared network namespace and no
 # `shm_size`, and the workstation family needs all three, so on Swarm it runs

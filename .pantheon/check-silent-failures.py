@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / ".pantheon") not in sys.path:
     sys.path.insert(0, str(ROOT / ".pantheon"))
 from ledger.source import tracked_files  # noqa: E402  (`B571`)
-# `B2450`: the Helm chart carries a copy of `scripts/migrate_searxng_settings.py`
+# `B2457`: the Helm chart carries a copy of `scripts/migrate_searxng_settings.py`
 # (Helm reads only files inside the chart). `check-deploy.py` holds it byte for
 # byte to the original, which is counted here, so counting the copy would count
 # the same handlers twice.

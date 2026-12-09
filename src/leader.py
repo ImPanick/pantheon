@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2452`. One copy of Pantheon runs the work only one copy may run.
+"""`B2459`. One copy of Pantheon runs the work only one copy may run.
 
 Pantheon can run as more than one copy on one Postgres database (a Swarm
 service or a Kubernetes StatefulSet with more than one replica). Most of what
@@ -45,7 +45,7 @@ REPLICA_ID = (os.getenv("PANTHEON_REPLICA_ID", "").strip()
 
 
 def _own_address() -> str:
-    """`B2456`. Where the other copies reach this one. `PANTHEON_REPLICA_ADDRESS`
+    """`B2463`. Where the other copies reach this one. `PANTHEON_REPLICA_ADDRESS`
     when set (the chart sets it from the pod's IP); otherwise this host's
     address on its network and `PANTHEON_REPLICA_PORT`, 7000 as in the image."""
     given = os.getenv("PANTHEON_REPLICA_ADDRESS", "").strip().rstrip("/")
@@ -142,7 +142,7 @@ def holder() -> Optional[dict]:
 
 
 def leader_address() -> Optional[str]:
-    """`B2456`. Where to reach the copy that holds the lease now; None when
+    """`B2463`. Where to reach the copy that holds the lease now; None when
     nobody holds it, it has run out, or this is SQLite."""
     if alone():
         return None

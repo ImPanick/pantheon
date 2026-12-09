@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2457`: with more than one copy of Pantheon, each person keeps reaching one.
+"""`B2464`: with more than one copy of Pantheon, each person keeps reaching one.
 
 A chat waiting on an approval, a live agent run and the workstation desktop's
 WebSocket live in the copy that started them. The router in front of the

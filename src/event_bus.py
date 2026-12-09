@@ -876,7 +876,7 @@ async def _handle_event(event_name: str, owner: Optional[str] = None,
         from src import leader as _leader
         for task_id, name, threshold in due:
             if not _leader.is_leader():
-                # `B2456`. Another copy runs the tasks; `_count_event` has
+                # `B2463`. Another copy runs the tasks; `_count_event` has
                 # already written `next_run` and the trigger, so its loop takes
                 # this one. Run here, it could run beside that copy's.
                 logger.info("Event %r brought task '%s' to its threshold; the copy "

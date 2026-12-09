@@ -151,7 +151,7 @@ def is_inside_default(path: str, main_bind) -> bool:
 # ── the engine of one compartment ───────────────────────────────────────────
 
 def _new_engine(location: str, label_set: str) -> Engine:
-    from core.database import with_shipped_driver   # `B2453`: the driver Pantheon ships
+    from core.database import with_shipped_driver   # `B2460`: the driver Pantheon ships
     location = with_shipped_driver(location)
     url = make_url(location)
     if url.get_backend_name() == "sqlite":

@@ -1,4 +1,4 @@
-# Pantheon on Docker Swarm (`B2450`, tier 1 of the Swarm and Kubernetes work).
+# Pantheon on Docker Swarm (`B2457`, tier 1 of the Swarm and Kubernetes work).
 #
 # What runs here: the app, Chroma, SearXNG and ntfy, as Swarm services on one
 # overlay network. What does not: the workstations and the VM services. Swarm
@@ -194,7 +194,7 @@ services:
         condition: any
         delay: 5s
 
-  # `B2457`: the address people open. Sends each signed-in person to the same
+  # `B2464`: the address people open. Sends each signed-in person to the same
   # copy of the app by the `pantheon_route` cookie, so what they have open (a
   # chat waiting on an approval, the workstation desktop) stays reachable. The
   # Helm chart runs the same file (`deploy/helm/pantheon/files/router.conf.template`).

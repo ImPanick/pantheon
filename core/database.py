@@ -75,7 +75,7 @@ def _normalize_sqlite_url(url: str) -> str:
     )
 
 
-# `B2453`: the Postgres driver Pantheon ships. SQLAlchemy 2.1 made a bare
+# `B2460`: the Postgres driver Pantheon ships. SQLAlchemy 2.1 made a bare
 # `postgresql://` URL load psycopg 3, which Pantheon does not install, so the
 # URL every guide shows failed at startup with `No module named 'psycopg'`.
 SHIPPED_POSTGRES_DRIVER = "psycopg2"
@@ -2262,7 +2262,7 @@ class AgentRunReport(Base):
 
 
 class LeaderLease(Base):
-    """`B2452`. Which copy of Pantheon runs the work only one copy may run.
+    """`B2459`. Which copy of Pantheon runs the work only one copy may run.
 
     The scheduled-task runner, the email pollers and the nightly sweeps each
     assume they are the only one: two copies of the app on one database would
@@ -2283,7 +2283,7 @@ class LeaderLease(Base):
     expires_at = Column(DateTime, nullable=False)
     #: UTC. When the holder first took it, so a hand-over shows in the row.
     since      = Column(DateTime, nullable=False)
-    #: `B2456`. Where the other copies reach the holder (`http://10.0.3.7:7000`),
+    #: `B2463`. Where the other copies reach the holder (`http://10.0.3.7:7000`),
     #: so a request only it can answer, about a task it is running, goes to it.
     address    = Column(String, nullable=True)
 
@@ -4099,7 +4099,7 @@ def _migrate_backfill_document_owner_from_session():
     legacy-owner sweep, so session-linked docs get their *true* owner
     while only genuinely orphaned (sessionless) docs fall through to the
     admin assignment. Idempotent — only touches NULL-owner rows."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4123,7 +4123,7 @@ def _migrate_backfill_document_owner_from_session():
 
 def _migrate_add_tidy_verdict():
     """Add tidy_verdict column to documents table if missing."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4138,7 +4138,7 @@ def _migrate_add_tidy_verdict():
 
 def _migrate_add_doc_source_email_cols():
     """Add source-email provenance columns to documents (for the Sign-and-Reply flow)."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     cols_to_add = {
         "source_email_uid":        "VARCHAR",
@@ -4207,7 +4207,7 @@ def _migrate_add_document_provenance_column():
     reads NULL as not the person's own — the envelope those documents already
     had. Backfilling `authored_here` would hand an imported PDF the trusted one.
     """
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4228,7 +4228,7 @@ def _migrate_add_document_source_name_column():
     it came from, and guessing from the title would invent a name the person
     never gave it.
     """
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4292,7 +4292,7 @@ def _rebuild_relaxing_not_null(conn, table: str, relax) -> bool:
 
 def _migrate_add_task_automation_columns():
     """Add automation columns to scheduled_tasks table if missing."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     new_cols = {
         "task_type": "VARCHAR DEFAULT 'llm'",
@@ -4329,7 +4329,7 @@ def _migrate_add_task_automation_columns():
 
 def _migrate_add_email_oauth_columns():
     """Add Google OAuth and display_name columns to email_accounts if missing."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4350,7 +4350,7 @@ def _migrate_add_email_oauth_columns():
 
 def _migrate_add_oauth_config():
     """Add oauth_config column to mcp_servers table if missing."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4364,7 +4364,7 @@ def _migrate_add_oauth_config():
 
 def _migrate_add_disabled_tools():
     """Add disabled_tools column to mcp_servers table if missing."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4389,7 +4389,7 @@ def _migrate_add_mcp_tool_overrides_column():
     Nullable with no default: an existing row reads as "this operator has said
     nothing about any of these tools", which is exactly what those rows mean.
     """
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4409,7 +4409,7 @@ def _migrate_add_mcp_oauth_tokens_column():
     TEXT on purpose: EncryptedText is a SQLAlchemy TypeDecorator that encrypts at
     the Python layer and stores the ciphertext as TEXT, so the DB column type is
     TEXT. This matches the existing encrypted columns (see _migrate_encrypt_*)."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4423,7 +4423,7 @@ def _migrate_add_mcp_oauth_tokens_column():
 
 def _migrate_add_task_v2_columns():
     """Add cron_expression, then_task_id, webhook_token to scheduled_tasks."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     new_cols = {
         "cron_expression": "VARCHAR",
@@ -4466,7 +4466,7 @@ def _migrate_drop_ping_notes_tasks():
 
 def _migrate_add_notifications_enabled():
     """Per-task notification on/off toggle (default ON)."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4481,7 +4481,7 @@ def _migrate_add_notifications_enabled():
 
 def _migrate_add_crew_member_id():
     """Add crew_member_id column to sessions and scheduled_tasks tables if missing."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4500,7 +4500,7 @@ def _migrate_add_crew_member_id():
 
 def _migrate_add_assistant_columns():
     """Add is_default_assistant + timezone columns to crew_members for the personal-assistant feature."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -4797,7 +4797,7 @@ def _migrate_seed_email_account():
 # constraints will fail. To perform such operations, foreign_keys must be
 # temporarily disabled around the migration workflow.
 def _migrate_add_missing_columns(bind=None):
-    """`B2451`. Every column and index the models name and the database lacks,
+    """`B2458`. Every column and index the models name and the database lacks,
     on a database that is not SQLite.
 
     `create_all` makes a table that is missing and leaves one that is there as
@@ -4877,7 +4877,7 @@ def init_db():
     """
     _migrate_model_endpoints()
     Base.metadata.create_all(bind=engine)
-    _migrate_add_missing_columns()               # `B2451`: Postgres, before any read
+    _migrate_add_missing_columns()               # `B2458`: Postgres, before any read
     # `B2411`. First, before anything below reads a session through the ORM,
     # whose SELECT names these columns.
     _migrate_add_label_columns()
@@ -5187,7 +5187,7 @@ def _migrate_backfill_task_folders():
     older sessions that predate that assignment.  Idempotent — only touches
     rows where folder is NULL or empty and the title matches known prefixes.
     """
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         with engine.connect() as conn:
@@ -5448,7 +5448,7 @@ def _migrate_encrypt_signatures():
     """Encrypt any plaintext signature images still in the signatures table.
     Idempotent — rows already prefixed with `enc:` are skipped. Uses raw SQL
     so the EncryptedText type decorator isn't applied twice."""
-    if engine.dialect.name != "sqlite":  # `B2454`: SQLite's own; `_migrate_add_missing_columns` does the rest
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
         return
     try:
         from src.secret_storage import encrypt, is_encrypted

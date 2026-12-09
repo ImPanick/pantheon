@@ -1,4 +1,4 @@
-# Pantheon's router (`B2457`): one address in front of every copy of the app,
+# Pantheon's router (`B2464`): one address in front of every copy of the app,
 # sending each person to the same copy every time.
 #
 # The Helm chart runs it when `app.replicas` is more than one, and the Swarm

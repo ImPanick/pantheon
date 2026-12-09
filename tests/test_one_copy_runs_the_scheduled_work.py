@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2452`. With more than one copy of Pantheon on one database, one copy runs
+"""`B2459`. With more than one copy of Pantheon on one database, one copy runs
 the scheduled work: the task runner, the email pollers, the nightly sweeps.
 
 The lease (`src/leader.py`) over a database file of its own, as two copies

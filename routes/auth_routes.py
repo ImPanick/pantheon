@@ -419,7 +419,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         if body.remember:
             cookie_kwargs["max_age"] = TOKEN_TTL
         response.set_cookie(**cookie_kwargs)
-        # `B2457`: with more than one copy, the router sends this person to
+        # `B2464`: with more than one copy, the router sends this person to
         # one of them from now on (`src/route_cookie.py`).
         from src.route_cookie import ROUTE_COOKIE, set_on, wanted
         route = wanted(username, request.cookies.get(ROUTE_COOKIE))

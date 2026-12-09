@@ -170,7 +170,7 @@ def _first_file_naming() -> dict:
     """`PANTHEON_*` name → the first tracked file, in path order and outside
     the docs, that names it. One pass over the tree rather than one per name.
 
-    `B2450`: outside `deploy/` too. The Swarm stack and the Helm chart carry
+    `B2457`: outside `deploy/` too. The Swarm stack and the Helm chart carry
     Compose's environment, held to it by `.pantheon/check-deploy.py`, so an
     operator meets a variable in the Compose file they copy, and `deploy/`
     sorting first would move every variable the stack names."""

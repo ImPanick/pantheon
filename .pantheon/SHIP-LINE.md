@@ -454,9 +454,9 @@ Re-measured 2026-12-06, after `code-ide` P26 (`B2440`–`B2442`, each filed and 
 
 **Direction as of 2026-12-06, after `code-ide` P26: the open count is falling.**
 
-Re-measured 2026-12-09, after `B2450` (Pantheon on Docker Swarm and Kubernetes, filed and closed in the same wave): **13 filed, 13 closed**, open **263 → 263**, flat. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2411`–`B2450`).
+Re-measured 2026-12-09, after `B2457` (Pantheon on Docker Swarm and Kubernetes, filed and closed in the same wave): **13 filed, 13 closed**, open **263 → 263**, flat. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2411`–`B2457`).
 
-**Direction as of 2026-12-09, after `B2450`: the open count is flat.**
+**Direction as of 2026-12-09, after `B2457`: the open count is flat.**
 
 ### A second number, which is the one that moves
 

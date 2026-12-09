@@ -1,14 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Prepares a node for Pantheon on Docker Swarm (`B2450`). Run as root.
+# Prepares a node for Pantheon on Docker Swarm (`B2457`). Run as root.
 #
 #   setup.sh data      on the node that keeps the data: makes the directories
 #                      the stack bind-mounts, writes the pairing tokens, and
 #                      labels this node `pantheon.data=true` and
 #                      `pantheon.app=true` when it is a Swarm manager
 #                      (otherwise prints the commands to run on one).
-#   setup.sh app       on another node to run copies of the app (`B2457`,
+#   setup.sh app       on another node to run copies of the app (`B2464`,
 #                      PostgreSQL only): checks that the data directory is
 #                      mounted here from shared storage and labels this node
 #                      `pantheon.app=true`.

@@ -1,5 +1,5 @@
 {{- $fullname := include "pantheon.fullname" . -}}
-{{- /* `B2457`: more than one copy needs what they share to be shareable
+{{- /* `B2464`: more than one copy needs what they share to be shareable
    (`docs/deployment.md`, "One replica of the app"). */ -}}
 {{- $copies := int .Values.app.replicas -}}
 {{- if gt $copies 1 -}}
@@ -108,7 +108,7 @@ spec:
               value: {{ $v | toString | quote }}
             {{- end }}
             # Where the other copies reach this one, recorded in the duties
-            # lease so task requests reach the copy running tasks (`B2456`).
+            # lease so task requests reach the copy running tasks (`B2463`).
             - name: POD_IP
               valueFrom:
                 fieldRef:

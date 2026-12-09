@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2456`. A request about tasks goes to the copy of Pantheon that runs them.
+"""`B2463`. A request about tasks goes to the copy of Pantheon that runs them.
 
 With more than one copy on one database, one of them holds the duties lease
 and runs the scheduled tasks and workflows (`src/leader.py`). What a running
@@ -12,7 +12,7 @@ what is waiting would reach a copy that knows none of it.
 So on a copy that does not hold the lease, a request under one of the paths in
 `FORWARDED` is passed, as it came, to the copy that does, and its answer is
 passed back as it comes, streamed. The person's own sign-in travels with it
-(`B2455` shares sign-ins between copies), so the copy that runs the tasks
+(`B2462` shares sign-ins between copies), so the copy that runs the tasks
 checks who is asking exactly as it would for a request sent to it directly.
 
 Not forwarded:
