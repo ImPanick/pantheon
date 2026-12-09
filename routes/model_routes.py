@@ -261,14 +261,9 @@ def _docker_host_gateway_reachable() -> bool:
     ``host.docker.internal`` (compose maps it to ``host-gateway``). Returns
     False on native installs and on container setups without the mapping, so
     the loopback rewrite below stays a no-op there."""
-    in_container = os.path.exists("/.dockerenv")
-    if not in_container:
-        try:
-            with open("/proc/1/cgroup", encoding="utf-8") as fh:
-                in_container = any(t in fh.read() for t in ("docker", "containerd", "kubepods"))
-        except OSError:
-            in_container = False
-    if not in_container:
+    # `B2472`: the one container test, which knows Podman.
+    from src.host_docker_access import running_in_container
+    if not running_in_container():
         return False
     try:
         socket.getaddrinfo("host.docker.internal", None)
