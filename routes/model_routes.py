@@ -2790,10 +2790,14 @@ def setup_model_routes(model_discovery):
             _, pinned = _picker_models_for_endpoint(ep, base, kind)
             pinned_set = set(pinned)
             listed_set = set(all_models)
+            # `B2476`: each model's own generation settings, for the admin's row.
+            from src.model_settings import parse_stored as _parse_model_settings
+            model_settings = _parse_model_settings(getattr(ep, "model_settings", None))
             return [
                 {
                     "id": m,
                     "display": m.split("/")[-1],
+                    "settings": model_settings.get(m, {}),
                     "is_hidden": m in hidden,
                     "is_pinned": m in pinned_set,
                     # `D-2026-10-07-02` §1. A pinned name the endpoint did not
@@ -2812,9 +2816,12 @@ def setup_model_routes(model_discovery):
         """Bulk update hidden and/or pinned model lists for an endpoint.
 
         Expects JSON body with optional keys:
-          {"hidden": ["model-id-1", ...], "pinned_models": ["deploy-id", ...]}
+          {"hidden": ["model-id-1", ...], "pinned_models": ["deploy-id", ...],
+           "settings": {"model-id": {"temperature": 0.3, "top_p": 0.9}}}
         Each key is updated only when present, so callers can patch one list
-        without clobbering the other.
+        without clobbering the other. `B2476`: ``settings`` replaces the named
+        models' generation settings and leaves the rest; ``null`` or ``{}``
+        clears one. A bad value is refused by name before anything is written.
         """
         require_operator(request)
 
@@ -2839,6 +2846,21 @@ def setup_model_routes(model_discovery):
                     raise HTTPException(404, "Endpoint not found")
                 if not isinstance(body, dict):
                     raise HTTPException(400, "Body must be a JSON object")
+                # `B2476`. Validated first, so a refused value writes nothing.
+                settings_patch = None
+                if "settings" in body:
+                    from src import model_settings as _ms
+                    raw = body.get("settings")
+                    if not isinstance(raw, dict):
+                        raise HTTPException(400, "settings must be an object keyed by model id")
+                    try:
+                        settings_patch = {
+                            str(m).strip(): (_ms.validate_entry(e) if e is not None else {})
+                            for m, e in raw.items()}
+                    except _ms.ModelSettingError as e:
+                        raise HTTPException(400, str(e))
+                    if any(not m for m in settings_patch):
+                        raise HTTPException(400, "a model id cannot be empty")
                 if "hidden" in body:
                     hidden = body.get("hidden")
                     if not isinstance(hidden, list):
@@ -2865,11 +2887,37 @@ def setup_model_routes(model_discovery):
                         ep.hidden_models = None
                     else:
                         ep.pinned_models = json.dumps(pinned) if pinned else None
+                ambiguous = []
+                if settings_patch is not None:
+                    from src import model_settings as _ms
+                    stored = _ms.parse_stored(getattr(ep, "model_settings", None))
+                    for m, entry in settings_patch.items():
+                        if entry:
+                            stored[m] = entry
+                        else:
+                            stored.pop(m, None)
+                    ep.model_settings = json.dumps(stored, sort_keys=True) if stored else None
+                    # Another endpoint on this address holding settings for the
+                    # same model makes both ambiguous; neither applies, and
+                    # this answer says which.
+                    base_here = _normalize_base(ep.base_url).rstrip("/")
+                    for other in db.query(ModelEndpoint).filter(ModelEndpoint.id != ep_id).all():
+                        if _normalize_base(other.base_url).rstrip("/") != base_here:
+                            continue
+                        theirs = _ms.parse_stored(getattr(other, "model_settings", None))
+                        ambiguous.extend(m for m in stored if m in theirs)
                 db.commit()
                 _invalidate_models_cache()
+                if settings_patch is not None:
+                    from src import model_settings as _ms
+                    _ms.invalidate()
                 hidden_count = len(json.loads(ep.hidden_models)) if ep.hidden_models else 0
                 pinned_count = len(json.loads(ep.pinned_models)) if ep.pinned_models else 0
-                return {"id": ep_id, "hidden_count": hidden_count, "pinned_count": pinned_count}
+                out = {"id": ep_id, "hidden_count": hidden_count, "pinned_count": pinned_count}
+                if settings_patch is not None:
+                    out["settings"] = _ms.parse_stored(ep.model_settings)
+                    out["ambiguous"] = sorted(set(ambiguous))
+                return out
             finally:
                 db.close()
         return await asyncio.to_thread(_db_work)
