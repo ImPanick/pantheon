@@ -741,8 +741,8 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         response.set_cookie(**cookie_kwargs)
         # `B2464`: with more than one copy, the router sends this person to
         # one of them from now on (`src/route_cookie.py`).
-        from src.route_cookie import ROUTE_COOKIE, set_on, wanted
-        route = wanted(username, request.cookies.get(ROUTE_COOKIE))
+        from src.route_cookie import set_on, wanted_for
+        route = wanted_for(username, request)
         if route:
             set_on(response, route, secure=cookie_kwargs["secure"],
                    max_age=cookie_kwargs.get("max_age"))

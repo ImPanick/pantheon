@@ -56,6 +56,19 @@ def wanted(username: str | None, current: str | None) -> str | None:
     return None if current == value else value
 
 
+def wanted_for(username: str | None, request) -> str | None:
+    """`wanted` for a request. The cookie is read only when more than one
+    copy is possible, so on one copy sign-in and the middleware read nothing
+    they did not read before (`B2464`)."""
+    if not username:
+        return None
+    from src import leader
+
+    if leader.alone():
+        return None
+    return wanted(username, request.cookies.get(ROUTE_COOKIE))
+
+
 def set_on(response, value: str, *, secure: bool, max_age: int | None = None) -> None:
     """Set the cookie as the session cookie is set: whole site, Lax, not
     readable by the page."""

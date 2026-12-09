@@ -709,8 +709,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # whose cookie was lost, gets the routing cookie on their next request
         # (`src/route_cookie.py`). Nothing on SQLite.
         try:
-            from src.route_cookie import ROUTE_COOKIE, set_on, wanted
-            _route = wanted(request.state.current_user, request.cookies.get(ROUTE_COOKIE))
+            from src.route_cookie import set_on, wanted_for
+            _route = wanted_for(request.state.current_user, request)
             if _route:
                 from routes.auth_routes import _secure_cookie
                 set_on(response, _route, secure=_secure_cookie(request))

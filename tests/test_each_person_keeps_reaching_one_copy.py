@@ -167,3 +167,14 @@ def test_one_copy_never_sends_the_cookie(signed_in_app, key, monkeypatch):
     monkeypatch.setattr(leader, "alone", lambda: True)
     done = signed_in_app.get("/api/nothing-answers-here")
     assert "pantheon_route" not in done.headers.get("set-cookie", "")
+
+
+def test_on_one_copy_sign_in_reads_no_routing_cookie():
+    """On one copy the request's cookies are not even read: sign-in does what
+    it did before there could be more than one."""
+    class _NoCookies:
+        @property
+        def cookies(self):
+            raise AssertionError("read the cookies on one copy")
+
+    assert route_cookie.wanted_for("ana", _NoCookies()) is None
