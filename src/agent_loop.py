@@ -50,6 +50,7 @@ from src.context_compactor import (
     trimmed_frame,
 )
 from src.settings import get_setting
+from src import file_readback as _file_readback   # `B2501`
 from src.prompt_security import (
     capability_manifest_message,
     is_framed_context_content,
@@ -13110,6 +13111,9 @@ async def stream_agent_loop(
             for k in ("ran_in", "ran_as"):
                 if k in result:
                     tool_output_data[k] = result[k]
+            # `B2501`. Whether the file read back as written, live and below
+            # persisted, so the card and the answer's closing line agree.
+            tool_output_data.update(_file_readback.event_fields(result))
             # `B1878`. A result about one workflow names it, and the card
             # offers to open the Workbench on it (`agentThread.workflowDoorHtml`).
             if result.get("workflow_id"):
@@ -13398,6 +13402,7 @@ async def stream_agent_loop(
             for k in ("ran_in", "ran_as"):
                 if result.get(k):
                     tool_event[k] = result[k]
+            tool_event.update(_file_readback.event_fields(result))   # `B2501`
             # `B1878`. Persisted, so a reloaded card still opens its workflow.
             if result.get("workflow_id"):
                 tool_event["workflow_id"] = str(result["workflow_id"])
@@ -13611,6 +13616,15 @@ async def stream_agent_loop(
     ):
         _final_delta = full_response.strip()
         yield f"data: {json.dumps({'delta': _final_delta})}\n\n"
+
+    # `B2501`. Pantheon's own line under the answer, whatever the model said:
+    # a file that did not read back as written, one it could not read back,
+    # and a step outside this app that only reported its own success.
+    _readback_line = _file_readback.answer_line(tool_events)
+    if _readback_line:
+        _readback_delta = ("\n\n" if full_response.strip() else "") + _readback_line
+        full_response = full_response.rstrip() + _readback_delta
+        yield f"data: {json.dumps({'delta': _readback_delta})}\n\n"
 
     # --- Final metrics ---
     total_duration = time.time() - total_start
