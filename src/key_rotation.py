@@ -88,7 +88,7 @@ def _reseal(value: str, newest: Fernet, ring: MultiFernet) -> Tuple[Optional[str
         newest.decrypt(token)
         return None, "current"
     except InvalidToken:
-        pass
+        pass  # not under the newest key yet; the ring below tries the old one
     try:
         plain = ring.decrypt(token)
     except InvalidToken:
@@ -325,7 +325,7 @@ def rotate_webhook_key(data_dir: str) -> Dict[str, Any]:
                 new.decrypt(value.encode())
                 return None
             except (InvalidToken, ValueError):
-                pass
+                pass  # not under the new key yet; the ring below tries the old one
             try:
                 plain = ring.decrypt(value.encode())
             except (InvalidToken, ValueError):

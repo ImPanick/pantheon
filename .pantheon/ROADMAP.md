@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 1825 | 81 | 0 | **1580** |
-| **Total** | | **2320** | **98** | **3** | **2055** |
+| Backlog | Bugs and hardening found in flight | 1826 | 81 | 0 | **1581** |
+| **Total** | | **2321** | **98** | **3** | **2056** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Admins can rotate the keys (2026-12-09)
+
+**2321 tracked, 2056 done.** `compliance` (`B2454`). The owner: *"Ensure admins have key rotations etc."* Admin > Keys rotates the data key and the webhook key, re-sealing every stored secret under the new key and keeping the old one as a retired copy; "Sign everyone out" replaces every session. Branch `claude/key-rotation`, on top of `claude/user-uuid`.
 
 ### Every account gets a permanent id, and a removed person's data goes with them (2026-12-09)
 
@@ -24580,3 +24584,4 @@ this is the same thing happening to the row that corrected the store.
 - [ ] **B2451** **The main backup carries the key that opens it.** Found by the compliance map (`COMPLIANCE.md` G4), 2026-12-09, read from source. `scripts/pantheon-backup snapshot` writes a plain gzip tarball of `data/` with `data/.app_key` inside it, beside the database whose secrets it encrypts (`src/secret_storage.py`) and the simple-key label KEKs it derives (`src/label_crypto.py`). Anyone holding a backup opens every provider key, mail password and simple-key labeled chat. Strict labels and the compartments (`data/labels/`, backed up apart) are not affected. Not built. — agent:`compliance`
 - [ ] **B2452** **Second-factor secrets, backup codes and browser session tokens are stored in plain text.** Found by the compliance map (`COMPLIANCE.md` G7), 2026-12-09, read from source. `core/auth.py` keeps `totp_secret` and `totp_backup_codes` as given in `data/auth.json`, and `_save_sessions` writes each live session token as a key of `data/sessions.json`; API tokens, by contrast, are bcrypt-hashed (`routes/api_token_routes.py`). `totp_verify` keeps no last-used step, so one code signs in twice within its window. Not built. — agent:`compliance`
 - [x] **B2453** **An upgrade that rewrites a store keeps the old one as a retired copy; only an admin deletes it.** The owner, 2026-12-09: *"Ensure the prior database is retired, not deleted. The deletion/purge is on the admin."* `src/retired_stores.py` copies the files to `data/retired/<when>-<reason>/` (folder 0700, files 0600) with a RETIRED.txt note before the account-id migration writes; if the copy fails, the migration does not run. Admin > Left behind lists the copies, and `DELETE /api/auth/retired/{name}` (admin, a person, audited) is the only thing that removes one. `Verify:` `tests/test_deleted_account_data_is_never_inherited.py::test_the_accounts_file_from_before_ids_is_retired_not_deleted`. — agent:`compliance`
+- [x] **B2454** **Admins can rotate the data key and the webhook key, and sign everyone out.** The owner, 2026-12-09: *"Ensure admins have key rotations etc."* Admin > Keys (password asked again, a person only, audited `key_rotate`) writes the new key as `.app_key.next`; while it exists every reader opens with either key and seals with the new one. `src/key_rotation.py` re-seals every `enc:` value in the database and the JSON stores and rewraps simple-key label keys, checks the result, then retires the old key under `data/retired/` and puts the new one in place. A stopped rotation resumes; a value no key opens is left as it was and counted. The webhook key (`data/.key`) rotates the same way. Session and API tokens are random and signed by no key, so `POST /api/auth/sessions/revoke-all` ("Sign everyone out", keeps the caller signed in) is their rotation. Approvals sealed with the old key ask again. `Verify:` `tests/test_an_admin_can_rotate_the_keys.py`. — agent:`compliance`
