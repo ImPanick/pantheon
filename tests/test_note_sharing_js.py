@@ -15,6 +15,7 @@ module, and `_wireNoteShare` cut from `notes.js` and run against a stand-in
 form and `fetch`. Read: the wiring of the section and the dialog.
 """
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -87,9 +88,10 @@ const API_BASE = '';
 const _notes = [{ id: 'n1' }];
 const uiModule = { showToast: (m) => log.toasts.push(m), showError: (m) => log.errors.push(m) };
 const _esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const make = new Function('document', 'fetch', 'API_BASE', 'uiModule', '_esc', '_notes',
+const _attrEscRaw = (s) => _esc(s).replace(/'/g, '&#39;');
+const make = new Function('document', 'fetch', 'API_BASE', 'uiModule', '_esc', '_attrEscRaw', '_notes',
   SRC + '\nreturn _wireNoteShare;');
-const wire = make(document, fetch, API_BASE, uiModule, _esc, _notes);
+const wire = make(document, fetch, API_BASE, uiModule, _esc, _attrEscRaw, _notes);
 wire(form, 'n1');
 await btn.listeners.click[0]();
 const panel = form.children[0];
@@ -138,5 +140,8 @@ def test_the_shared_section_and_dialog_are_wired():
     assert "opened = err.current;" in dialog, "a second save replaces the newer copy on purpose"
     fetch = js_function(NOTES_JS, "async function _fetchNotes()")
     assert "if (!archived) _sharedNotes = await _fetchSharedNotes();" in fetch
+    for name in ("function _wireNoteShare(form, noteId)", "function _renderSharedInto(body)",
+                 "function _openSharedNote(note)", "function _sharedItemsHtml(items, canEdit)"):
+        assert not re.search(r'="\$\{_esc\(', js_function(NOTES_JS, name)), f"{name}: attribute values use _attrEscRaw"
     for sel in (".notes-shared-section {", ".notes-shared-card {", ".modal.note-shared-modal {", ".note-card-shared {"):
         assert sel in CSS

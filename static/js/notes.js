@@ -4287,7 +4287,7 @@ function _wireNoteShare(form, noteId) {
         <button type="button" class="note-form-text-btn note-share-add">Share</button>
       </div>
       ${shares.length ? `<ul class="note-history-list">${shares.map(sh => `
-        <li class="note-share-row" data-share-id="${_esc(sh.id)}">
+        <li class="note-share-row" data-share-id="${_attrEscRaw(sh.id)}">
           <span class="note-share-who">${_esc(sh.invitee)}</span>
           ${roleSelect('note-share-row-role', sh.role)}
           <button type="button" class="note-form-text-btn note-share-remove">Remove</button>
@@ -4382,7 +4382,7 @@ function _renderSharedInto(body) {
       const preview = Array.isArray(n.items) && n.items.length
         ? `<ul class="notes-shared-items">${n.items.slice(0, 6).map(it => `<li class="${it.done ? 'done' : ''}">${_esc(it.text)}</li>`).join('')}</ul>`
         : `<div class="note-content-preview note-md">${_noteHtml(String(n.content || '').slice(0, 400))}</div>`;
-      return `<button type="button" class="notes-shared-card" data-shared-id="${_esc(n.id)}">
+      return `<button type="button" class="notes-shared-card" data-shared-id="${_attrEscRaw(n.id)}">
         <span class="notes-shared-title">${_esc(n.title || 'Untitled note')}</span>
         <span class="notes-shared-who">${_esc(sharedLine(n))}</span>
         ${preview}
@@ -4402,7 +4402,7 @@ function _sharedItemsHtml(items, canEdit) {
     <li class="note-shared-item">
       <input type="checkbox" class="note-shared-done" data-idx="${i}" ${it.done ? 'checked' : ''} ${canEdit ? '' : 'disabled'} aria-label="Done" />
       ${canEdit
-        ? `<input type="text" class="note-shared-text-input" data-idx="${i}" value="${_esc(it.text)}" aria-label="Item" />`
+        ? `<input type="text" class="note-shared-text-input" data-idx="${i}" value="${_attrEscRaw(it.text)}" aria-label="Item" />`
         : `<span class="${it.done ? 'done' : ''}">${_esc(it.text)}</span>`}
     </li>`).join('')}</ul>`;
 }
@@ -4418,7 +4418,7 @@ function _openSharedNote(note) {
     <div class="modal-header"><h4 id="note-shared-heading">${_esc(sharedLine(note))}</h4></div>
     <div class="modal-body">
       ${canEdit
-        ? `<input type="text" class="note-shared-title" value="${_esc(note.title || '')}" placeholder="Title" aria-label="Title" />`
+        ? `<input type="text" class="note-shared-title" value="${_attrEscRaw(note.title || '')}" placeholder="Title" aria-label="Title" />`
         : `<div class="note-shared-title-read">${_esc(note.title || 'Untitled note')}</div>`}
       ${isList ? _sharedItemsHtml(note.items, canEdit)
         : (canEdit
