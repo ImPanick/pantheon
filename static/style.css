@@ -11006,7 +11006,7 @@ button.hamburger {
 .md-callout-tip { --callout: var(--success, var(--hl-string, #3fb950)); }
 .md-callout-important { --callout: var(--hl-keyword, #a371f7); }
 .md-callout-warning { --callout: var(--warning, var(--hl-number, #d29922)); }
-.md-callout-caution { --callout: var(--danger, var(--accent-error, #f85149)); }
+.md-callout-caution { --callout: var(--danger, #f85149); }
 .md-callout .md-callout-title {
   display: flex;
   align-items: center;
