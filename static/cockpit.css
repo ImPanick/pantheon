@@ -3938,6 +3938,26 @@ html.cockpit .bd-badge {
   margin-left: auto; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
   color: var(--ck-text); border: 1px solid var(--ck-accent-line); background: var(--ck-accent-wash);
 }
+/* One tap raises a card's priority a step (Shift lowers it): a raised pill that
+   wears the card's own edge colour, so the chip and the edge always agree. */
+html.cockpit .bd-pri {
+  --bd-p: var(--ck-text-3);
+  margin-left: auto; display: inline-flex; align-items: center; gap: 3px; min-height: 22px; padding: 1px 6px 1px 7px;
+  border-radius: 999px; font: inherit; font-size: 10.5px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase;
+  color: var(--ck-text-2); border: 1px solid var(--ck-edge); background: var(--ck-glass-soft); cursor: pointer;
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 1px 2px var(--ck-shade);
+  transition: transform var(--ck-t-fast) var(--ck-spring), border-color var(--ck-t-fast) var(--ck-ease), color var(--ck-t-fast) var(--ck-ease);
+}
+html.cockpit .bd-badge + .bd-pri { margin-left: 0; }
+html.cockpit .bd-pri .bd-ico { display: inline-flex; color: var(--bd-p); }
+html.cockpit .bd-pri.is-low { --bd-p: var(--ck-text-3); }
+html.cockpit .bd-pri.is-medium { --bd-p: var(--ck-accent-2); }
+html.cockpit .bd-pri.is-high { --bd-p: var(--ck-warn); color: var(--ck-warn-text); border-color: color-mix(in oklab, var(--ck-warn) 45%, transparent); }
+html.cockpit .bd-pri.is-urgent { --bd-p: var(--ck-danger); color: var(--ck-danger-text); border-color: color-mix(in oklab, var(--ck-danger) 50%, transparent); background: color-mix(in oklab, var(--ck-danger) 12%, transparent); }
+html.cockpit .bd-pri:hover { transform: translateY(-1px); border-color: var(--ck-accent-line); color: var(--ck-text); }
+html.cockpit .bd-pri:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 2px; }
+html.cockpit .bd-pri.is-still { cursor: default; box-shadow: none; }
+html.cockpit .bd-pri.is-still:hover { transform: none; }
 html.cockpit .bd-labels { display: flex; flex-wrap: wrap; gap: 4px; }
 html.cockpit .bd-label {
   padding: 1px 7px; border-radius: 999px; font-size: 11px; color: var(--ck-text-2);
@@ -3952,6 +3972,8 @@ html.cockpit .bd-lamp.is-working .bd-lamp-dot { --bd-l: var(--ck-accent); animat
 html.cockpit .bd-lamp.is-needs .bd-lamp-dot { --bd-l: var(--ck-warn); }
 html.cockpit .bd-lamp.is-needs { color: var(--ck-warn-text); font-weight: 600; }
 html.cockpit .bd-lamp.is-waiting .bd-lamp-dot { --bd-l: var(--ck-text-3); }
+html.cockpit .bd-lamp.is-stuck .bd-lamp-dot { --bd-l: var(--ck-danger); }
+html.cockpit .bd-lamp.is-stuck { color: var(--ck-danger-text); font-weight: 600; }
 html.cockpit .bd-lamp.is-done .bd-lamp-dot { --bd-l: var(--ck-ok); }
 @keyframes bd-beat { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--bd-l) 18%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--bd-l) 6%, transparent), 0 0 12px var(--bd-l); } }
 html.cockpit .bd-check { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-family: var(--ck-font-mono); font-size: 11px; color: var(--ck-text-2); }

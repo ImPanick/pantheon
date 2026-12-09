@@ -112,6 +112,38 @@ def test_a_card_shows_its_goal_its_checklist_and_who_holds_it():
 
 
 @needs_node
+def test_a_stuck_card_and_a_waiting_proposal_wait_on_the_person():
+    # Phase two (`B2465`): Apollo flags a stalled goal Stuck and proposes a lead
+    # for a new card; both count in Needs you and under the `!` filter.
+    goal_card = json.dumps({**VIEW["cards"][2], "flag": "stuck"})
+    assert _run(f"B.lamp({goal_card})") == {"cls": "is-stuck", "words": "Stuck: no progress lately"}
+    assert _run("B.waitsOnMe({flag: 'stuck'})") is True
+    assert _run("B.waitsOnMe({proposal: {lead_agent: 'ops'}, column: 'inbox'})") is True
+    assert _run("B.waitsOnMe({proposal: {lead_agent: 'ops'}, column: 'done'})") is False
+    assert _run("B.waitsOnMe({proposal: {}, goal: {state: 'working'}})") is False
+    assert _run("B.waitsOnMe({flag: 'working'})") is False
+
+
+@needs_node
+def test_one_tap_raises_a_priority_a_step_and_stops_at_the_ends():
+    assert _run("B.bump('none', 1)") == "low"
+    assert _run("B.bump('high', 1)") == "urgent"
+    assert _run("B.bump('urgent', 1)") == "urgent"
+    assert _run("B.bump('low', -1)") == "none"
+    assert _run("B.bump('none', -1)") == "none"
+    assert _run("B.bump('nonsense', 1)") == "low", "an unknown priority reads as none"
+
+
+def test_the_priority_chip_is_pressed_or_keyed_and_only_by_an_editor():
+    view = (JS / "boardsView.js").read_text()
+    assert "bumpPriority(c, t, e.shiftKey ? -1 : 1)" in view, "a tap raises, Shift lowers"
+    assert "'+'" in view and "'-'" in view, "a focused card takes + and -"
+    assert "is-still" in view, "a viewer sees the priority and can't press it"
+    css = (ROOT / "static" / "cockpit.css").read_text()
+    assert "html.cockpit .bd-pri {" in css and ".bd-lamp.is-stuck" in css
+
+
+@needs_node
 def test_a_viewer_presses_nothing_and_an_editor_starts_answers_or_stops():
     assert _run("B.actions({column: 'ready'}, 'viewer')") == []
     assert _run("B.actions({column: 'ready'}, 'editor')") == ["delegate"]

@@ -115,6 +115,18 @@ def _refused(err: ApolloRefused) -> JSONResponse:
     return JSONResponse(err.body(), status_code=err.status)
 
 
+def needs_you(db, board) -> int:
+    """Cards that wait on a person: a goal's question, a stalled goal, or a
+    proposal waiting for the press that starts it (`boardsModel.waitsOnMe`)."""
+    from core.database import Card
+    done = [c.id for c in S.columns_of(db, board) if c.kind == "done"]
+    q = db.query(Card).filter(Card.board_id == board.id, Card.archived == False)  # noqa: E712
+    asks = q.filter(Card.flag.in_(("needs_you", "stuck"))).count()
+    proposed = q.filter(Card.proposal.isnot(None), Card.goal_id.is_(None),
+                        Card.column_id.notin_(done)).count()
+    return asks + proposed
+
+
 def setup_board_routes() -> APIRouter:
     from fastapi import Depends as _Depends
     from src.tool_privileges import everyone_switch as _everyone_switch, tool_privilege as _tool_privilege
@@ -155,6 +167,14 @@ def setup_board_routes() -> APIRouter:
                                          "title": dup.title}
         return out
 
+    def _nudged(out: Any) -> Any:
+        """After a committed write that may give Apollo work (a new card, a
+        move, a board put on Auto), pulse now rather than at the next round."""
+        if isinstance(out, dict):
+            from src.boards.pulse import nudge
+            nudge()
+        return out
+
     async def _start(runs) -> int:
         from src.apollo.tool import start_run
         started = 0
@@ -174,7 +194,7 @@ def setup_board_routes() -> APIRouter:
             for b in S.boards_for(db, actor.person, include_archived=archived):
                 cols = S.columns_of(db, b)
                 d = S.board_dict(b, actor, cols, _counts(db, b))
-                d["needs_you"] = _needs_you(db, b)
+                d["needs_you"] = needs_you(db, b)
                 out.append(d)
             return {"boards": out}
         return await _call(read)
@@ -186,11 +206,6 @@ def setup_board_routes() -> APIRouter:
                 .filter(Card.board_id == board.id, Card.archived == False)  # noqa: E712
                 .group_by(Card.column_id).all())
         return {cid: n for cid, n in rows}
-
-    def _needs_you(db, board) -> int:
-        from core.database import Card
-        return (db.query(Card).filter(Card.board_id == board.id, Card.archived == False,  # noqa: E712
-                                      Card.flag == "needs_you").count())
 
     @router.post("")
     async def create_board(request: Request, body: BoardIn):
@@ -224,7 +239,8 @@ def setup_board_routes() -> APIRouter:
         def write(db):
             S.update_board(db, actor, board_id, fields)
             return S.view(db, actor, board_id)
-        return await _call(write)
+        out = await _call(write)
+        return _nudged(out) if "autopilot" in fields else out
 
     def _known_people(request: Request, members: Any) -> None:
         """A board is shared only with people who have an account here."""
@@ -280,7 +296,7 @@ def setup_board_routes() -> APIRouter:
                               parent=body.parent, acceptance=body.acceptance, due=body.due,
                               assignee=body.assignee, source=body.source, source_ref=body.source_ref)
             return _card_out(db, actor, card)
-        return await _call(write)
+        return _nudged(await _call(write))
 
     @router.patch("/cards/{card_id}")
     async def patch_card(request: Request, card_id: str):
@@ -299,7 +315,7 @@ def setup_board_routes() -> APIRouter:
         def write(db):
             card = S.move_card(db, actor, card_id, body.column, before=body.before, after=body.after)
             return S.card_view(db, actor, card.id)
-        return await _call(write)
+        return _nudged(await _call(write))
 
     @router.post("/cards/{card_id}/comments")
     async def add_comment(request: Request, card_id: str, body: CommentIn):

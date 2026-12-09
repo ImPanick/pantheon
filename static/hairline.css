@@ -228,6 +228,7 @@ html.cockpit[data-ck-finish="hairline"] .bd-drop { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-card { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-card.is-open { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-badge { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .bd-pri { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-label { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-who.is-agent { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-quick { border-radius: 6px; }

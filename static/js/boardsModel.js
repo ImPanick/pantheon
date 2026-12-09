@@ -69,7 +69,7 @@ export function matches(card, filter, me = '') {
     .join(' ').toLowerCase();
   return words.every((w) => {
     if (w === '@me') return !!me && card.assignee === me;
-    if (w === '!') return card.flag === 'needs_you';
+    if (w === '!') return waitsOnMe(card);
     if (w.startsWith('#')) return (card.labels || []).some((l) => l.toLowerCase() === w.slice(1));
     return hay.includes(w);
   });
@@ -102,6 +102,7 @@ export function dropPlace(cardsInColumn, draggedId, beforeId) {
 // ── a card's state ──────────────────────────────────────────────────────────
 
 const LAMPS = {
+  stuck: ['is-stuck', 'Stuck: no progress lately'],
   working: ['is-working', 'Apollo is working on it'],
   needs_you: ['is-needs', 'Needs you'],
   waiting: ['is-waiting', 'Waiting'],
@@ -111,10 +112,27 @@ const LAMPS = {
 /** The lamp on a card: its goal's state when it has one, else its flag. */
 export function lamp(card) {
   const g = card && card.goal;
+  // Stuck is the board's own word about a goal that still reads Working.
+  if (card && card.flag === 'stuck') return { cls: LAMPS.stuck[0], words: LAMPS.stuck[1] };
   const state = (g && g.state) || (card && card.flag) || '';
   const hit = LAMPS[state === 'done' ? 'done' : state];
   if (!hit) return null;
   return { cls: hit[0], words: (g && g.state_words) || hit[1] };
+}
+
+/** Whether the card waits on a person: its goal asks, it is stuck, or
+ *  Apollo proposed a lead and it waits for the press that starts it. */
+export function waitsOnMe(card) {
+  if (!card) return false;
+  if (card.flag === 'needs_you' || card.flag === 'stuck') return true;
+  const open = card.goal && card.goal.state !== 'done';
+  return !!card.proposal && !open && card.column !== 'done';
+}
+
+/** A priority one step up (`step` 1) or down (-1), held at the ends. */
+export function bump(priority, step = 1) {
+  const i = Math.max(0, PRIORITIES.indexOf(priority || 'none'));
+  return PRIORITIES[Math.min(PRIORITIES.length - 1, Math.max(0, i + (step < 0 ? -1 : 1)))];
 }
 
 /** "2/5" for a checklist, with the share done for its bar. */
@@ -177,5 +195,5 @@ export function boardLine(b) {
 
 export default {
   COLUMN_KINDS, AUTOPILOT, PRIORITIES, KINDS, ROLES, ROUTE_PREFIX, isBoardsRoute, parseRoute, routeFor,
-  may, matches, lanes, dropPlace, lamp, checklist, holder, initials, actions, nextWait, touches, boardLine,
+  may, matches, lanes, dropPlace, lamp, waitsOnMe, bump, checklist, holder, initials, actions, nextWait, touches, boardLine,
 };
