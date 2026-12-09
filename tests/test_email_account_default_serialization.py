@@ -402,6 +402,10 @@ def test_rename_serializes_old_and_new_owner_and_stale_set_default_fails_closed(
     )
     monkeypatch.setattr(auth_routes, "MEMORY_FILE", str(tmp_path / "memory.json"))
     monkeypatch.setattr(auth_routes, "SKILLS_DIR", str(tmp_path / "skills"))
+    # `B2450` refuses a rename onto a name whose data has no account, which is
+    # what bob's row is here. This test is about the owner lock, so the
+    # refusal is out of its way; the refusal has its own test.
+    monkeypatch.setattr(auth_routes, "held_or_owned", lambda *a, **k: None)
 
     auth_manager = mock.MagicMock()
     auth_manager.get_username_for_token.return_value = "admin"

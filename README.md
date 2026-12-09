@@ -27,6 +27,15 @@
 </p>
 
 <p align="center">
+  <a href="COMPLIANCE.md#soc-2-type-2"><img src="https://img.shields.io/badge/SOC%202-controls%20mapped-1f6feb" alt="SOC 2: controls mapped"></a>
+  <a href="COMPLIANCE.md#hipaa-security-rule"><img src="https://img.shields.io/badge/HIPAA-technical%20safeguards%20mapped-1f6feb" alt="HIPAA: technical safeguards mapped"></a>
+  <a href="COMPLIANCE.md#gdpr"><img src="https://img.shields.io/badge/GDPR-controls%20mapped-1f6feb" alt="GDPR: controls mapped"></a>
+  <a href="COMPLIANCE.md#isoiec-270012022"><img src="https://img.shields.io/badge/ISO%2027001-Annex%20A%20mapped-1f6feb" alt="ISO 27001: Annex A mapped"></a>
+  <a href="COMPLIANCE.md#nist-sp-800-171-and-cmmc-level-2"><img src="https://img.shields.io/badge/NIST%20800--171-controls%20mapped-1f6feb" alt="NIST 800-171: controls mapped"></a>
+  <a href="COMPLIANCE.md#nist-ai-rmf-and-isoiec-42001"><img src="https://img.shields.io/badge/NIST%20AI%20RMF-mapped-1f6feb" alt="NIST AI RMF: mapped"></a>
+</p>
+
+<p align="center">
   <a href="#why-pantheon-exists">Why</a> ·
   <a href="#a-real-phone-not-a-mobile-view">The phone</a> ·
   <a href="#a-memory-that-actually-recalls">The memory</a> ·
@@ -35,6 +44,7 @@
   <a href="docs/deployment.md">Deploy</a> ·
   <a href="docs/capabilities.md">Capabilities</a> ·
   <a href="LEDGER.md">Proof ledger</a> ·
+  <a href="COMPLIANCE.md">Compliance</a> ·
   <a href=".pantheon/ROADMAP.md">Roadmap</a> ·
   <a href="docs/setup.md">Setup guide</a>
 </p>
@@ -306,11 +316,11 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2316 tracked tasks, 2053 done.** Over the last ten waves, done went **88.5% → 88.6%** and open
-went **264 → 263**: 12 rows filed against 13 closed, a file-to-close ratio of **0.923**. That's new
+**2323 tracked tasks, 2058 done.** Over the last ten waves, done went **88.6% → 88.6%** and open
+went **263 → 265**: 13 rows filed against 11 closed, a file-to-close ratio of **1.182**. That's new
 work held open until it's been tested by hand, not a pile of defects; on 2026-11-11 I closed 177 rows
 on CI evidence, every test each one names passing. Of the last 40 rows filed
-(`B2410`–`B2449`), **none** is on the ship line, the short list of things that would stop a
+(`B2417`–`B2456`), **none** is on the ship line, the short list of things that would stop a
 stranger relying on this repository ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so

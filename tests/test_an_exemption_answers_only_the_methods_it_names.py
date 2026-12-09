@@ -27,6 +27,10 @@ from tests.helpers.gated_app import gated_app_probe
 SIGN_IN_DOORS = {
     "POST /api/auth/setup", "POST /api/auth/signup",
     "POST /api/auth/login", "POST /api/auth/logout",
+    # `B2456`: a SAML identity provider's answer arrives as a POST from the
+    # browser, before there is a session. It answers 404 while SAML is off
+    # and takes only a signed response to a request this browser started.
+    "POST /api/auth/sso/saml/acs",
 }
 WEBHOOK = "/api/tasks/{task_id}/webhook/{token}"
 

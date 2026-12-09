@@ -109,6 +109,22 @@ STORES: dict[tuple[str, str], tuple[str, str]] = {
         STRICT_READ, "rename migration: the read is unguarded, so a bad file skips the write"),
     ("routes/auth_routes.py", "str(usage_path)"): (
         STRICT_READ, "rename migration: same shape"),
+    # `B2450`: erasing a removed person's rows. Each write follows a read that
+    # raises on a damaged file, and the except around it skips the write, so a
+    # file that could not be read is left exactly as it was.
+    ("src/account_data.py", "MEMORY_FILE"): (
+        STRICT_READ, "account erasure: `json.load` raises and the except skips the write"),
+    ("src/account_data.py", "str(usage)"): (
+        STRICT_READ, "account erasure: same shape, for the skill usage counters"),
+    ("src/account_data.py", "os.path.join(handler.upload_dir, 'uploads.json')"): (
+        STRICT_READ, "account erasure: `_load_upload_index(fail_on_error=True)`; a bad read returns before the write"),
+    # `B2454`: key rotation re-seals settings, preferences, integrations and the
+    # provider keys in place. These hold credentials nothing else can rebuild,
+    # so the write refuses to land on a file it could not read.
+    ("src/key_rotation.py", "path"): (
+        GUARDED, "key rotation re-seals settings and the other credential stores in place"),
+    ("src/key_rotation.py", "keys_file"): (
+        GUARDED, "webhook key rotation re-seals the provider keys in api_keys.json"),
     ("services/memory/skills.py", "path"): (
         STRICT_READ, "`_read_skill` returns None on a parse failure, never an empty Skill"),
     ("services/memory/skills.py", "dest"): (

@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 92 · Depends 14 · total 106
+derived: direct 103 · Depends 14 · total 117
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 85 |
+| `superuser` | 96 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **85 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **96 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -157,7 +157,18 @@ derived: direct 92 · Depends 14 · total 106
 | `routes/auth_routes.py` | `set_user_admin` | `PUT /api/auth/users/{username}/admin` | promotes or demotes an administrator — the superuser role itself. `B543` |
 | `routes/auth_routes.py` | `toggle_signup` | `POST /api/auth/signup-toggle` | opens or closes registration to anyone who can reach the port (deprecated toggle form). `B543` |
 | `routes/auth_routes.py` | `set_signup_enabled` | `PUT /api/auth/open-signup` | opens or closes registration, the one switch `D-2026-10-07-02` §2 leaves. `B543` |
-| `routes/auth_routes.py` | `admin_delete_user` | `DELETE /api/auth/users` | deletes an account and revokes its sessions and tokens. `B543` |
+| `routes/auth_routes.py` | `admin_delete_user` | `DELETE /api/auth/users` | deletes an account, revokes its sessions and tokens and, since `B2450`, erases everything it owned. `B543` |
+| `routes/auth_routes.py` | `list_held_names` | `GET /api/auth/held-names` | the names a deleted account's data still sits under, and every deleted account with whether its data is gone. `B2450` |
+| `routes/auth_routes.py` | `erase_held_name` | `POST /api/auth/held-names/{username}/erase` | erases what is still filed under a name no account has, and frees the name. Irreversible, and another person's data. `B2450` |
+| `routes/auth_routes.py` | `list_retired_copies` | `GET /api/auth/retired` | the copies a migration set aside before changing a store, the accounts file among them. `B2453` |
+| `routes/auth_routes.py` | `purge_retired_copy` | `DELETE /api/auth/retired/{name}` | deletes a retired copy for good, which holds password hashes and second-factor secrets as they were. `B2453` |
+| `routes/auth_routes.py` | `key_status` | `GET /api/auth/keys` | whether a key rotation was left part way. `B2454` |
+| `routes/auth_routes.py` | `rotate_keys` | `POST /api/auth/keys/rotate` | seals every saved secret on the instance again under new keys and retires the old ones. `B2454` |
+| `routes/auth_routes.py` | `sign_everyone_out` | `POST /api/auth/sessions/revoke-all` | ends every person's browser session but the caller's. `B2454` |
+| `routes/auth_routes.py` | `get_require_2fa` | `GET /api/auth/require-2fa` | whether a second factor is required, and the names of everyone who has none yet. `B2455` |
+| `routes/auth_routes.py` | `set_require_2fa` | `PUT /api/auth/require-2fa` | requires a second factor for everyone, or stops requiring it; turning it on ends every session without one. `B2455` |
+| `routes/auth_routes.py` | `get_sso_config` | `GET /api/auth/sso` | the single sign-on set-up: providers, addresses and switches, the client secret only as set or not. `B2456` |
+| `routes/auth_routes.py` | `set_sso_config` | `PUT /api/auth/sso` | turns single sign-on on or off and points it at an identity provider, which decides who can sign in. `B2456` |
 | `routes/auth_routes.py` | `set_settings` | `POST /api/auth/settings` | writes every app setting, credentials included. Not auth-exempt since `B542`; on this gate since `B543` |
 | `routes/shell_routes.py` | `shell_exec` | `POST /api/shell/exec` | runs a shell command on the serving host — "RCE-after-signup" if it were anyone's. On this gate since `B543` folded the file's own `_require_admin` into it |
 | `routes/shell_routes.py` | `shell_stream` | `POST /api/shell/stream` | the same, streamed. `B543` |
@@ -351,7 +362,7 @@ The largest file in the fifteen and the one that matters most. Until `B543` (202
 
 The four role routes (`P11-02`) were the first here on `require_admin`, and they are the reason § A's superuser tier moved from 37 to 41 and this file's count from 35 to 39.
 
-routes: 47
+routes: 67
 
 | route | handler | gate | intended |
 |---|---|---|---|
@@ -402,6 +413,26 @@ routes: 47
 | `POST /api/auth/profile/avatar` | `upload_own_avatar` | `middleware + require_user` | yes — 2026-10-31: the caller's own profile and nobody else's; the handler takes the account from the session and has no username parameter. At most 2 MB, PNG/JPEG/GIF/WebP by their magic bytes, kept under a random name beside `auth.json`. |
 | `DELETE /api/auth/profile/avatar` | `remove_own_avatar` | `middleware + require_user` | yes — 2026-10-31: the caller's own profile and nobody else's; the handler takes the account from the session and has no username parameter. |
 | `GET /api/auth/avatar/{username}` | `read_avatar` | `middleware + require_user` | yes — 2026-10-31: anyone signed in may see anyone's picture, which is what a picture is for; with no session the gate refuses. The stored name must be a bare file name or it is 404. |
+| `GET /api/auth/me/export` | `export_my_data` | `middleware + get_current_user` | yes — `B2450`: the caller's own data and nobody else's, one zip; the handler takes the account from the session, has no username parameter, and refuses an API token or the assistant's loopback (`request_is_a_person`). GDPR 15 and 20. |
+| `POST /api/auth/me/delete` | `delete_my_account` | `middleware + get_current_user` | yes — `B2450`: closes the caller's own account and erases everything of theirs. Asks the password again, refuses an API token or the assistant's loopback, and the last admin can't close theirs. GDPR 17. |
+| `GET /api/auth/held-names` | `list_held_names` | `middleware + require_admin` | yes — `B2450`: names held by deleted accounts and the deletion record. Who was here is the instance's business, so admin. |
+| `POST /api/auth/held-names/{username}/erase` | `erase_held_name` | `middleware + get_current_user + require_admin` | yes — `B2450`: erases another person's leftover data and frees the name. Admin, and refused while an account has the name. |
+| `GET /api/auth/retired` | `list_retired_copies` | `middleware + require_admin` | yes — `B2453`: what a migration retired, by name, reason, file names and size; never the contents. Admin. |
+| `DELETE /api/auth/retired/{name}` | `purge_retired_copy` | `middleware + get_current_user + require_admin` | yes — `B2453`: the one way a retired copy is ever deleted. Admin, a person rather than a token or the assistant, and the name must match a retired folder. |
+| `GET /api/auth/keys` | `key_status` | `middleware + require_admin` | yes — `B2454`: two booleans, whether either key's rotation is open. Admin. |
+| `POST /api/auth/keys/rotate` | `rotate_keys` | `middleware + get_current_user + require_admin` | yes — `B2454`: every secret on the instance, so admin, a person, and the admin's password asked again. |
+| `POST /api/auth/sessions/revoke-all` | `sign_everyone_out` | `middleware + get_current_user + require_admin` | yes — `B2454`: signs every other person out. Admin and a person; it keeps the caller's own session. |
+| `GET /api/auth/require-2fa` | `get_require_2fa` | `middleware + require_admin` | yes — `B2455`: the switch and who has no second factor. Admin. |
+| `PUT /api/auth/require-2fa` | `set_require_2fa` | `middleware + get_current_user + require_admin` | yes — `B2455`: admin and a person, password asked again, and the admin's own second factor first so it can't lock them out. |
+| `GET /api/auth/sso/oidc/start` | `sso_oidc_start` | `exempt + _get_current_user` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; rate limited like the password sign-in, and with `link=1` it needs the caller's own session and links only that account. |
+| `GET /api/auth/sso/oidc/callback` | `sso_oidc_callback` | `exempt` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; the answer must carry a state this browser started (the binding cookie), used once, and an ID token signed by the provider's published key for this client and nonce. |
+| `GET /api/auth/sso/saml/start` | `sso_saml_start` | `exempt + _get_current_user` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; sends the browser to the identity provider; with `link=1` it needs the caller's own session. |
+| `POST /api/auth/sso/saml/acs` | `sso_saml_acs` | `exempt` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; only a response signed with the provider's certificate, answering a request this browser started, issued to this address and audience and still in date, signs anyone in. |
+| `GET /api/auth/sso/saml/metadata` | `sso_saml_metadata` | `exempt` | yes — `B2456`: public by nature, the addresses and entity ID an identity provider is given. 404 while SAML is off. |
+| `GET /api/auth/sso` | `get_sso_config` | `middleware + require_admin` | yes — `B2456`: the set-up, client secret shown only as set. Admin. |
+| `PUT /api/auth/sso` | `set_sso_config` | `middleware + get_current_user + require_admin` | yes — `B2456`: who can sign in, so admin, a person, and the admin's password asked again. |
+| `GET /api/auth/sso/links` | `my_sso_links` | `middleware + _get_current_user` | yes — `B2456`: which sign-ins are linked to the caller's own account; no username parameter. |
+| `DELETE /api/auth/sso/links/{kind}` | `unlink_my_sso` | `middleware + _get_current_user` | yes — `B2456`: unlinks a sign-in from the caller's own account and nobody else's. |
 
 #### `routes/chat_routes.py`
 
@@ -568,11 +599,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **85 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **96 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  85 superuser sites moved. The only way to let someone keep the instance up was to make
+  96 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

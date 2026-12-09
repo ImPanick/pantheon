@@ -242,6 +242,146 @@ async function loadAutoApprove() {
   });
 }
 
+/** `B2450` and `B2453`. What a removal or an upgrade left behind: names
+ *  that still have a removed person's data under them, and the copies a
+ *  migration retired. Each goes only on its own button. */
+async function loadLeftBehind() {
+  const held = el('adm-heldNameList');
+  const retired = el('adm-retiredList');
+  if (!held || !retired) return;
+  let h, r;
+  try {
+    [h, r] = await Promise.all([
+      fetch('/api/auth/held-names', { credentials: 'same-origin' }),
+      fetch('/api/auth/retired', { credentials: 'same-origin' }),
+    ]);
+  } catch (_) {
+    _refusedState(held, 0, 'Pantheon did not answer.', loadLeftBehind);
+    retired.innerHTML = '';
+    return;
+  }
+  if (!h.ok || !r.ok) {
+    const bad = h.ok ? r : h;
+    const refused = bad.status === 401 || bad.status === 403
+      ? '' : (await readRefusal(bad, `The server answered ${bad.status}.`)).sentence;
+    _refusedState(held, bad.status, refused, loadLeftBehind);
+    retired.innerHTML = '';
+    return;
+  }
+  const names = Object.entries((await h.json()).held || {});
+  const copies = (await r.json()).retired || [];
+  const row = (title, sub, label, onPress) => {
+    const div = document.createElement('div');
+    div.className = 'admin-user-row';
+    div.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0;">
+        <div style="min-width:0;">
+          <div class="admin-user-name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(title)}</div>
+          <div class="admin-toggle-sub">${esc(sub)}</div>
+        </div>
+        <button type="button" class="admin-btn-sm admin-btn-danger" style="font-size:11px;flex-shrink:0;">${esc(label)}</button>
+      </div>`;
+    const btn = div.querySelector('button');
+    btn.setAttribute('aria-label', `${label} ${title}`);
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try { await onPress(); } finally { btn.disabled = false; }
+    });
+    return div;
+  };
+  held.innerHTML = '';
+  if (!names.length) {
+    uiModule.renderEmptyState(held, { kind: 'empty', className: 'admin-empty',
+      title: 'No names held', message: 'Every removed account\'s data is gone, so every name is free.' });
+  }
+  names.forEach(([name, info]) => {
+    const left = Array.isArray(info && info.left) ? info.left.join(', ') : '';
+    held.appendChild(row(name, left ? `Still holds: ${left}` : 'Held by a removed account', 'Erase', async () => {
+      if (!await uiModule.styledConfirm(`Erase everything still filed under ${name}? This can't be undone, and the name is free again once nothing is left.`, { confirmText: 'Erase', danger: true })) return;
+      const res = await fetch(`/api/auth/held-names/${encodeURIComponent(name)}/erase`, { method: 'POST', credentials: 'same-origin' });
+      if (!res.ok) { uiModule.showError((await readRefusal(res, 'Not erased.')).sentence); return; }
+      const data = await res.json().catch(() => ({}));
+      if (data.left && data.left.length) uiModule.showError(`Some of it couldn't be erased (${data.left.join(', ')}), so ${name} stays held.`);
+      else uiModule.showToast(`${name} is erased and free to use.`);
+      loadLeftBehind();
+    }));
+  });
+  retired.innerHTML = '';
+  copies.forEach(c => {
+    const kb = Math.max(1, Math.round((c.bytes || 0) / 1024));
+    retired.appendChild(row(`Retired copy · ${c.name}`, `${c.reason || 'set aside by an upgrade'} · ${(c.files || []).join(', ')} · ${kb} KB`, 'Purge', async () => {
+      if (!await uiModule.styledConfirm(`Purge the retired copy ${c.name}? It holds the files as they were before an upgrade changed them, password hashes included. Once purged, that upgrade can't be rolled back by hand.`, { confirmText: 'Purge', danger: true })) return;
+      const res = await fetch(`/api/auth/retired/${encodeURIComponent(c.name)}`, { method: 'DELETE', credentials: 'same-origin' });
+      if (!res.ok) { uiModule.showError((await readRefusal(res, 'Not purged.')).sentence); return; }
+      uiModule.showToast('Retired copy purged.');
+      loadLeftBehind();
+    }));
+  });
+}
+
+/** `B2454`. Rotate the instance's keys, and sign everyone out. Wired once;
+ *  the status line is read each time the Users tab opens. */
+async function loadKeys() {
+  const msg = el('adm-keysMsg');
+  if (!msg) return;
+  try {
+    const res = await fetch('/api/auth/keys', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const s = await res.json();
+    msg.textContent = (s.app_key_rotation_open || s.webhook_key_rotation_open)
+      ? 'A rotation was left part way. Everything still opens; rotate again to finish it.' : '';
+  } catch (_) { /* the buttons still say what happened */ }
+}
+
+function initKeys() {
+  const rotate = el('adm-keysRotate');
+  const out = el('adm-signEveryoneOut');
+  const msg = el('adm-keysMsg');
+  if (!rotate || !out) return;
+  rotate.addEventListener('click', async () => {
+    const pw = el('adm-keysPassword').value;
+    if (!pw) { msg.textContent = 'Type your password first.'; return; }
+    if (!await uiModule.styledConfirm('Rotate the data key and the webhook key? Every saved secret is sealed again under new keys, and people are asked again before steps they approved for a chat. Backups taken before now open only with the old keys, which stay under Left behind until you purge them.', { confirmText: 'Rotate keys', danger: true })) return;
+    rotate.disabled = true;
+    msg.textContent = 'Rotating…';
+    try {
+      const res = await fetch('/api/auth/keys/rotate', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pw, which: 'both' }),
+      });
+      if (!res.ok) { msg.textContent = (await readRefusal(res, 'Not rotated.')).sentence; return; }
+      const r = await res.json();
+      const data = r.data || {};
+      if (data.ok === false) { msg.textContent = data.detail; return; }
+      const sealed = Object.values(data.database || {}).concat(Object.values(data.files || {}))
+        .reduce((n, t) => n + (t.resealed || 0), 0);
+      const lost = data.unreadable ? ` ${data.unreadable} saved secrets couldn't be opened before the rotation either and were left as they were.` : '';
+      msg.textContent = `Rotated. ${sealed} secrets and ${data.label_keys || 0} label keys sealed under the new data key, ${(r.webhook || {}).webhooks || 0} webhook secrets under the new webhook key.${lost}`;
+      el('adm-keysPassword').value = '';
+      loadLeftBehind();
+    } catch (_) {
+      msg.textContent = 'Pantheon did not answer. Both keys still open everything; rotate again to finish.';
+    } finally {
+      rotate.disabled = false;
+    }
+  });
+  out.addEventListener('click', async () => {
+    if (!await uiModule.styledConfirm('Sign everyone out? Every browser but this one goes back to the sign-in page. API tokens keep working; revoke those one by one.', { confirmText: 'Sign everyone out', danger: true })) return;
+    out.disabled = true;
+    try {
+      const res = await fetch('/api/auth/sessions/revoke-all', { method: 'POST', credentials: 'same-origin' });
+      if (!res.ok) { msg.textContent = (await readRefusal(res, 'Nobody was signed out.')).sentence; return; }
+      const r = await res.json();
+      msg.textContent = r.revoked === 1 ? 'One other session ended.' : `${r.revoked} other sessions ended.`;
+    } catch (_) {
+      msg.textContent = 'Pantheon did not answer.';
+    } finally {
+      out.disabled = false;
+    }
+  });
+}
+
 async function loadUsers() {
   const list = el('adm-userList');
   try {
@@ -282,6 +422,7 @@ async function loadUsers() {
           <div>
             <span class="admin-user-name">${esc(u.username)}</span>
             ${u.is_admin ? '<span class="admin-badge" style="margin-left:6px;">ADMIN</span>' : ''}
+            ${u.id ? `<span class="admin-user-id" title="This account's permanent id. It never changes and is never given to another account." style="display:block;font-size:10px;opacity:0.45;font-family:var(--font-mono,monospace);">${esc(u.id)}</span>` : ''}
           </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
@@ -458,9 +599,17 @@ async function loadUsers() {
         delBtn.addEventListener('click', async (e) => {
           e.stopPropagation();
           const username = delBtn.dataset.admDelUser;
-          if (!await uiModule.styledConfirm(`Remove user "${username}"?`, { confirmText: 'Remove', danger: true })) return;
+          // `B2450`: removing someone erases everything of theirs.
+          if (!await uiModule.styledConfirm(`Remove ${username} and erase everything of theirs? Their chats, memories, documents, files and workstation home are deleted, and this can't be undone. They can download a copy first from Settings, Account.`, { confirmText: 'Remove and erase', danger: true })) return;
           const res = await fetch('/api/auth/users', { method: 'DELETE', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username }) });
-          if (res.ok) loadUsers();
+          if (res.ok) {
+            const data = await res.json().catch(() => ({}));
+            if (data.left && data.left.length) {
+              uiModule.showError(`${username} was removed, but some of their data couldn't be erased (${data.left.join(', ')}). The name stays held until it is.`);
+            }
+            loadUsers();
+            loadLeftBehind();
+          }
           else uiModule.showError('Failed to delete user');
         });
       }
@@ -624,6 +773,148 @@ function initSignupToggle() {
         : desired;
       if (!res.ok) toggle.checked = !desired;
     } catch (e) { toggle.checked = !desired; }
+  });
+}
+
+async function loadRequire2fa() {
+  const toggle = el('adm-require2faToggle');
+  const msg = el('adm-require2faMsg');
+  if (!toggle) return;
+  try {
+    const res = await fetch('/api/auth/require-2fa', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const d = await res.json();
+    toggle.checked = !!d.enabled;
+    const n = (d.without_2fa || []).length;
+    msg.textContent = n ? `${n} ${n === 1 ? 'person has' : 'people have'} no second factor yet: ${d.without_2fa.join(', ')}.` : 'Everyone has a second factor.';
+  } catch (_) { /* the switch keeps the last answer */ }
+}
+
+function initRequire2fa() {
+  const toggle = el('adm-require2faToggle');
+  const msg = el('adm-require2faMsg');
+  if (!toggle) return;
+  toggle.addEventListener('change', async () => {
+    const desired = toggle.checked;
+    const pw = el('adm-require2faPassword').value;
+    if (!pw) { toggle.checked = !desired; msg.textContent = 'Type your password first.'; return; }
+    if (desired && !await uiModule.styledConfirm('Require a second factor for everyone? Anyone without one is signed out now and sets one up at their next sign-in.', { confirmText: 'Require it', danger: true })) { toggle.checked = !desired; return; }
+    toggle.disabled = true;
+    try {
+      const res = await fetch('/api/auth/require-2fa', {
+        method: 'PUT', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: desired, password: pw }),
+      });
+      if (!res.ok) {
+        toggle.checked = !desired;
+        msg.textContent = (await readRefusal(res, 'Not changed.')).sentence;
+        return;
+      }
+      const d = await res.json();
+      toggle.checked = !!d.enabled;
+      el('adm-require2faPassword').value = '';
+      await loadRequire2fa();
+      if (d.enabled && d.sessions_ended) msg.textContent += ` ${d.sessions_ended} session${d.sessions_ended === 1 ? '' : 's'} ended.`;
+    } catch (_) {
+      toggle.checked = !desired;
+      msg.textContent = 'Pantheon did not answer. Nothing changed.';
+    } finally {
+      toggle.disabled = false;
+    }
+  });
+}
+
+// `B2456`: single sign-on. The form mirrors `src/sso.py` DEFAULTS, keyed by
+// each field's whole id; the client secret is never sent back, only whether
+// one is stored.
+const SSO_TEXT = {
+  'adm-sso-publicUrl': ['public_url'],
+  'adm-sso-oidcName': ['oidc', 'name'], 'adm-sso-oidcIssuer': ['oidc', 'issuer'], 'adm-sso-oidcClientId': ['oidc', 'client_id'],
+  'adm-sso-oidcScopes': ['oidc', 'scopes'], 'adm-sso-oidcUsernameClaim': ['oidc', 'username_claim'],
+  'adm-sso-samlName': ['saml', 'name'], 'adm-sso-samlIdpEntityId': ['saml', 'idp_entity_id'], 'adm-sso-samlIdpSsoUrl': ['saml', 'idp_sso_url'],
+  'adm-sso-samlIdpCert': ['saml', 'idp_cert'], 'adm-sso-samlSpEntityId': ['saml', 'sp_entity_id'],
+  'adm-sso-samlUsernameAttribute': ['saml', 'username_attribute'],
+};
+const SSO_SWITCH = {
+  'adm-sso-enabled': ['enabled'], 'adm-sso-autoCreate': ['auto_create'], 'adm-sso-trustIdpMfa': ['trust_idp_mfa'],
+  'adm-sso-oidcEnabled': ['oidc', 'enabled'], 'adm-sso-samlEnabled': ['saml', 'enabled'],
+};
+
+function _ssoGet(obj, path) { return path.reduce((o, k) => (o || {})[k], obj); }
+
+function _ssoUrls(urls) {
+  const box = el('adm-sso-urls');
+  if (!box) return;
+  box.textContent = '';
+  const rows = [
+    ['OIDC redirect address', urls.oidc_redirect_uri],
+    ['SAML ACS address', urls.saml_acs_url],
+    ['SAML metadata', urls.saml_metadata_url],
+    ['SAML entity ID', urls.saml_sp_entity_id],
+  ].filter(r => r[1]);
+  if (!rows.length) { box.textContent = "Fill in Pantheon's own address to see what to give your provider."; return; }
+  for (const [label, value] of rows) {
+    const line = document.createElement('div');
+    line.textContent = `${label}: ${value}`;
+    box.appendChild(line);
+  }
+}
+
+async function loadSso() {
+  if (!el('adm-ssoCard')) return;
+  try {
+    const res = await fetch('/api/auth/sso', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const cfg = await res.json();
+    for (const [id, path] of Object.entries(SSO_TEXT)) {
+      const input = el(id);
+      if (input) input.value = _ssoGet(cfg, path) || '';
+    }
+    for (const [id, path] of Object.entries(SSO_SWITCH)) {
+      const input = el(id);
+      if (input) input.checked = !!_ssoGet(cfg, path);
+    }
+    const secret = el('adm-sso-oidcClientSecret');
+    secret.value = '';
+    secret.placeholder = cfg.oidc && cfg.oidc.client_secret_set ? 'Client secret (stored; blank keeps it)' : 'Client secret';
+    _ssoUrls(cfg.urls || {});
+  } catch (_) { /* the form keeps what it showed */ }
+}
+
+function initSso() {
+  const save = el('adm-sso-save');
+  const msg = el('adm-sso-msg');
+  if (!save) return;
+  save.addEventListener('click', async () => {
+    const pw = el('adm-sso-password').value;
+    if (!pw) { msg.textContent = 'Type your password first.'; return; }
+    const config = { oidc: {}, saml: {} };
+    const put = (path, value) => {
+      if (path.length === 1) config[path[0]] = value; else config[path[0]][path[1]] = value;
+    };
+    for (const [id, path] of Object.entries(SSO_TEXT)) put(path, el(id).value);
+    for (const [id, path] of Object.entries(SSO_SWITCH)) put(path, el(id).checked);
+    config.oidc.client_secret = el('adm-sso-oidcClientSecret').value;
+    save.disabled = true;
+    try {
+      const res = await fetch('/api/auth/sso', {
+        method: 'PUT', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pw, config }),
+      });
+      if (!res.ok) {
+        msg.textContent = (await readRefusal(res, 'Not saved.')).sentence;
+        return;
+      }
+      el('adm-sso-password').value = '';
+      msg.textContent = 'Saved.';
+      await loadSso();
+    } catch (_) {
+      msg.textContent = 'Pantheon did not answer. Nothing changed.';
+    } finally {
+      save.disabled = false;
+    }
   });
 }
 
@@ -3764,7 +4055,7 @@ function initAll(mayAdminister = true) {
 }
 
 const _adminInits = [
-  initSignupToggle, initAddUser, initCalDAV, initBackup, initDangerZone,
+  initSignupToggle, initAddUser, initKeys, initRequire2fa, initSso, initCalDAV, initBackup, initDangerZone,
   () => settingsModule.initIntegrations()
 ];
 let _adminInitialized = false;
@@ -3790,6 +4081,10 @@ function refreshAll(mayAdminister = true) {
   }
   loadUsers();
   loadAutoApprove();
+  loadLeftBehind();
+  loadKeys();
+  loadRequire2fa();
+  loadSso();
   loadBuiltinTools();
   loadFeatures();
 }

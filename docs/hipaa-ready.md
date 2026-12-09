@@ -86,8 +86,11 @@ per label under **Settings → Sensitivity labels**.
 - Pantheon's own accounts and API tokens authenticate every request.
 - Taking a label off needs an interactive browser session and a typed
   confirmation; API tokens are refused.
-- Multi-factor sign-in and single sign-on are the operator's choice in their
-  identity setup; Pantheon does not loosen them.
+- Multi-factor sign-in and single sign-on are the operator's choice. Pantheon
+  has the switches for both, and both start off: Admin > Users > Registration
+  can require a second factor for everyone, and Admin > Users > Single sign-on
+  connects an OIDC or SAML identity provider. Sign-on does not skip an
+  account's second factor unless the admin says the provider checks one.
 
 ## 164.312(e) Transmission security
 

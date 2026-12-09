@@ -119,6 +119,7 @@ def test_login_route_does_not_set_cookie_when_trusted_session_rejects_stale_user
     auth = MagicMock()
     auth.verify_password.return_value = True
     auth.totp_enabled.return_value = False
+    auth.require_2fa = False
     auth.create_session_trusted.return_value = None
     endpoint, LoginRequest = _login_endpoint(auth)
     monkeypatch.setattr(

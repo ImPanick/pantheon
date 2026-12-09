@@ -23,7 +23,7 @@ import os
 import logging
 from pathlib import Path
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from core.platform_compat import safe_chmod
 from src.constants import APP_KEY_FILE
@@ -32,7 +32,11 @@ logger = logging.getLogger(__name__)
 
 _KEY_PATH = Path(APP_KEY_FILE)
 _PREFIX = "enc:"
-_fernet: Fernet | None = None
+_fernet: "Fernet | MultiFernet | None" = None
+# `B2454`: a rotation writes the new key here first. While it is there, new
+# secrets are sealed with it and old ones still open with `.app_key`; when
+# every secret is under it, it replaces `.app_key` and the old key is retired.
+_NEXT_SUFFIX = ".next"
 
 
 class KeyUnavailable(RuntimeError):
@@ -47,25 +51,39 @@ class KeyUnavailable(RuntimeError):
     """
 
 
+def _next_path() -> Path:
+    return _KEY_PATH.with_name(_KEY_PATH.name + _NEXT_SUFFIX)
+
+
+def _read_key(path: Path) -> bytes:
+    try:
+        key = path.read_bytes()
+    except OSError as e:
+        raise KeyUnavailable(
+            f"{path} exists but this process can't read it "
+            f"({e.__class__.__name__}: {e}). The saved secrets are still in "
+            "the database: give the app's user read access to that file."
+        ) from e
+    try:
+        Fernet(key)
+    except (ValueError, TypeError) as e:
+        raise KeyUnavailable(
+            f"{path} is not a usable key ({e}). Restore it from a backup "
+            "of the same data folder; a new key cannot read secrets saved "
+            "with the old one."
+        ) from e
+    return key
+
+
 def _load_or_create_key() -> bytes:
+    """The newest key: `.app_key.next` while a rotation is under way
+    (`B2454`), `.app_key` otherwise. Everything that seals or signs uses this
+    one; `key_ring` is what opens."""
+    nxt = _next_path()
+    if nxt.exists():
+        return _read_key(nxt)
     if _KEY_PATH.exists():
-        try:
-            key = _KEY_PATH.read_bytes()
-        except OSError as e:
-            raise KeyUnavailable(
-                f"{_KEY_PATH} exists but this process can't read it "
-                f"({e.__class__.__name__}: {e}). The saved secrets are still in "
-                "the database: give the app's user read access to that file."
-            ) from e
-        try:
-            Fernet(key)
-        except (ValueError, TypeError) as e:
-            raise KeyUnavailable(
-                f"{_KEY_PATH} is not a usable key ({e}). Restore it from a backup "
-                "of the same data folder; a new key cannot read secrets saved "
-                "with the old one."
-            ) from e
-        return key
+        return _read_key(_KEY_PATH)
     _KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
     key = Fernet.generate_key()
     _KEY_PATH.write_bytes(key)
@@ -76,10 +94,33 @@ def _load_or_create_key() -> bytes:
     return key
 
 
-def _get_fernet() -> Fernet:
+def key_ring() -> list:
+    """Every key a saved secret may be sealed with, newest first: the
+    rotation's new key and `.app_key` during a rotation, `.app_key` alone
+    otherwise."""
+    newest = _load_or_create_key()
+    if _next_path().exists() and _KEY_PATH.exists():
+        current = _read_key(_KEY_PATH)
+        if current != newest:
+            return [newest, current]
+    return [newest]
+
+
+def rotation_pending() -> bool:
+    return _next_path().exists()
+
+
+def reset_cache() -> None:
+    """Forget the loaded keys, so the next call reads the files again."""
+    global _fernet
+    _fernet = None
+
+
+def _get_fernet() -> "Fernet | MultiFernet":
     global _fernet
     if _fernet is None:
-        _fernet = Fernet(_load_or_create_key())
+        ring = key_ring()
+        _fernet = Fernet(ring[0]) if len(ring) == 1 else MultiFernet([Fernet(k) for k in ring])
     return _fernet
 
 

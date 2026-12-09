@@ -16,6 +16,14 @@ from unittest.mock import MagicMock
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _no_held_names(monkeypatch):
+    """`B2450` checks a new name against a deleted person's leftovers in the
+    real database; these tests stub it. The check has its own tests."""
+    import routes.auth_routes as ar
+    monkeypatch.setattr(ar, "held_or_owned", lambda *a, **k: None)
+
+
 def _route(router, name):
     for r in router.routes:
         if getattr(getattr(r, "endpoint", None), "__name__", "") == name:

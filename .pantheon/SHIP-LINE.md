@@ -454,6 +454,10 @@ Re-measured 2026-12-06, after `code-ide` P26 (`B2440`–`B2442`, each filed and 
 
 **Direction as of 2026-12-06, after `code-ide` P26: the open count is falling.**
 
+Re-measured 2026-12-09, after the compliance rows (`B2450` to `B2456`; `B2451` and `B2452` filed from the control map's gaps and still open): **13 filed, 11 closed**, open **263 → 265**, rising. The two still open are backup and stored-secret hardening the map found, not regressions. The ship-line composition is unchanged: none of the last 40 `B` rows is on the ship line.
+
+**Direction as of 2026-12-09, after the compliance map: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
@@ -995,6 +999,7 @@ weakest one in this document: it means nobody adjudicated them individually.
 | `B2172` | tracked | security | the rule read *privileges* in "different privileges": a list of same-bodied functions this pass left unfolded. Nothing is opened or closed; the one pair that reads a privilege (`may_use`) stays two functions because each reads its own (`can_use_browser`, `can_use_workstation`) |
 | `B2412` | tracked | security | the rule read *security* in a labeled chat's sealed tags: new work in the same phase as `B2413`; before it no chat carried a label, so no tag a stranger relies on was plaintext by mistake |
 | `B2413` | tracked | security | the rule read *security* in a new label's isolation: a labeled chat kept out of search, the vector index, memory, skills, webhooks and the cross-chat tools. Before this phase no chat carried a label, so nothing a stranger already relies on was open; it is new work, claimed until the owner has tested it |
+| `B2452` | tracked | security | the rule read *security* in where `data/auth.json` and `data/sessions.json` keep second-factor secrets and session tokens. Reading either file takes access to the data folder, which already holds `data/.app_key` and the database, so nothing a stranger relies on opens that was closed before; it is hardening the compliance map (`COMPLIANCE.md` G7) asks for, filed 2026-12-09 and not built until the owner picks it |
 
 ---
 

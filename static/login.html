@@ -474,6 +474,16 @@
   }
   button[type="submit"]:hover, #submitBtn:hover { filter: brightness(1.08); }
   .version-label { font-family: var(--ck-ui); }
+  .sso-area { margin-top: 1rem; }
+  .sso-or { display: flex; align-items: center; gap: .6rem; font-size: .75rem; opacity: .6; margin-bottom: .6rem; }
+  .sso-or::before, .sso-or::after { content: ""; flex: 1; border-top: 1px solid var(--ck-edge); }
+  .sso-btn {
+    display: block; width: 100%; box-sizing: border-box; text-align: center; text-decoration: none;
+    font-family: var(--ck-ui); font-size: .9rem; color: var(--fg); padding: .65rem .9rem; margin-top: .4rem;
+    border-radius: 999px; border: 1px solid var(--ck-edge); background: var(--ck-tint);
+    transition: border-color .2s, background .2s;
+  }
+  .sso-btn:hover, .sso-btn:focus-visible { border-color: color-mix(in oklab, var(--ck-accent) 45%, transparent); }
   /* The glass card sits a step lighter than `--panel`, so the error leans a
      quarter toward `--fg` to keep 4.5:1 on the palettes whose red is darkest. */
   .error { color: color-mix(in oklab, var(--color-error) 75%, var(--fg)); }
@@ -599,6 +609,12 @@
 
     <button type="submit" id="submitBtn">Sign In</button>
   </form>
+
+  <!-- `B2456`: single sign-on, shown only when an admin has set it up. -->
+  <div class="sso-area" id="ssoArea" hidden>
+    <div class="sso-or"><span>or</span></div>
+    <div id="ssoButtons"></div>
+  </div>
 
   <div class="toggle" id="toggleArea" style="display:none">
     <span id="toggleText">Don't have an account? </span>
@@ -750,6 +766,22 @@
       return;
     }
     signupAllowed = !!data.signup_enabled;
+    // `B2456`: one button per sign-on the admin turned on. Each is a plain
+    // link to its start door, which sends the browser to the provider.
+    const ssoList = Array.isArray(data.sso) ? data.sso : [];
+    if (data.configured && ssoList.length) {
+      const holder = document.getElementById('ssoButtons');
+      holder.textContent = '';
+      for (const p of ssoList) {
+        if (p.kind !== 'oidc' && p.kind !== 'saml') continue;
+        const a = document.createElement('a');
+        a.className = 'sso-btn';
+        a.href = appUrl(`/api/auth/sso/${p.kind}/start`);
+        a.textContent = `Sign in with ${p.name}`;
+        holder.appendChild(a);
+      }
+      document.getElementById('ssoArea').hidden = !holder.children.length;
+    }
     if (!data.configured) {
       setMode('setup');
     } else {
@@ -779,6 +811,8 @@
     const username = document.getElementById('username').value.trim();
     const password = document.getElementById('password').value;
 
+    // `B2455`: the backup codes are on screen; the next press goes in.
+    if (form._codesShown) { finishLogin(); return; }
     // If in TOTP mode, handle the code submission directly
     if (form._totpMode) {
       const totpInput = document.getElementById('totp-input');
@@ -796,6 +830,10 @@
         if (!res.ok) throw new Error(data.detail || 'Invalid code');
         if (!data.ok) throw new Error('Login failed');
         form._totpMode = false;
+        if (Array.isArray(data.backup_codes) && data.backup_codes.length) {
+          showBackupCodes(data.backup_codes);
+          return;
+        }
         finishLogin();
       } catch (err) {
         errEl.textContent = err.message;
@@ -879,6 +917,58 @@
         sessionStorage.setItem('pan-prefetch-settings', JSON.stringify(sett));
       }).catch(() => {}).finally(() => { window.location.replace(appUrl('/')); });
     }
+    function totpField() {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'margin-top:12px;';
+      wrap.innerHTML = '<label for="totp-input" style="font-size:0.85em;display:block;margin-bottom:4px;">2FA Code</label><input type="text" id="totp-input" placeholder="Enter 6-digit code" aria-label="Two-factor authentication code" autocomplete="one-time-code" inputmode="numeric" maxlength="8" style="width:100%;padding:10px 12px;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:8px;font-size:14px;box-sizing:border-box;text-align:center;letter-spacing:4px;">';
+      return wrap;
+    }
+    function showTotpSetup(data) {
+      const formEl = submitBtn.parentElement;
+      const setup = document.createElement('div');
+      setup.id = 'totp-setup';
+      setup.style.cssText = 'margin-top:12px;font-size:0.85em;line-height:1.45;';
+      const intro = document.createElement('p');
+      intro.style.margin = '0 0 8px';
+      intro.textContent = 'This server asks everyone to sign in with a second factor. Scan this code with an authenticator app, then enter the six digits it shows.';
+      setup.appendChild(intro);
+      if (typeof data.qr_code === 'string' && data.qr_code.startsWith('data:image/png;base64,')) {
+        const img = document.createElement('img');
+        img.src = data.qr_code;
+        img.alt = 'Two-factor set-up code';
+        img.style.cssText = 'display:block;margin:0 auto 8px;background:#fff;padding:6px;border-radius:6px;max-width:180px;';
+        setup.appendChild(img);
+      }
+      const key = document.createElement('div');
+      key.style.cssText = 'font-family:inherit;word-break:break-all;opacity:0.8;';
+      key.textContent = 'Or type this key: ' + String(data.secret || '');
+      setup.appendChild(key);
+      formEl.insertBefore(setup, submitBtn);
+      formEl.insertBefore(totpField(), submitBtn);
+      document.getElementById('totp-input').focus();
+      submitBtn.textContent = 'Turn on and sign in';
+    }
+    function showBackupCodes(codes) {
+      const formEl = submitBtn.parentElement;
+      const old = document.getElementById('totp-setup');
+      if (old) old.remove();
+      const field = document.getElementById('totp-input');
+      if (field && field.parentElement) field.parentElement.remove();
+      const box = document.createElement('div');
+      box.style.cssText = 'margin-top:12px;font-size:0.85em;line-height:1.45;';
+      const p = document.createElement('p');
+      p.style.margin = '0 0 8px';
+      p.textContent = 'Two-factor is on. Keep these backup codes somewhere safe; each one signs you in once if you lose your phone. They are not shown again.';
+      box.appendChild(p);
+      const pre = document.createElement('pre');
+      pre.style.cssText = 'margin:0;padding:8px;border:1px solid var(--border);border-radius:8px;white-space:pre-wrap;';
+      pre.textContent = codes.join('\n');
+      box.appendChild(pre);
+      formEl.insertBefore(box, submitBtn);
+      submitBtn.textContent = 'I saved them, continue';
+      submitBtn.disabled = false;
+      form._codesShown = true;
+    }
     async function doLogin(totpCode) {
       const loginBody = { username, password, remember };
       if (totpCode) loginBody.totp_code = totpCode;
@@ -896,6 +986,14 @@
     }
     try {
       let data = await doLogin();
+      // `B2455`: two-factor is required here and this account has none yet.
+      if (data.requires_totp_setup) {
+        submitBtn.disabled = false;
+        if (document.getElementById('totp-input')) return;
+        form._totpMode = true;
+        showTotpSetup(data);
+        return;
+      }
       // 2FA required — show TOTP input
       if (data.requires_totp) {
         submitBtn.disabled = false;

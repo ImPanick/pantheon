@@ -13,7 +13,24 @@ cache from the DB, where the rows are already gone, and the token is rejected.
 import asyncio
 import types
 
+import pytest
+
 from routes.auth_routes import setup_auth_routes, DeleteUserRequest
+
+
+@pytest.fixture(autouse=True)
+def _erasure_is_not_this_test(monkeypatch):
+    """`B2450`: a delete now erases what the account owned. That is
+    `test_deleted_account_data_is_never_inherited.py`'s subject; here it is
+    stubbed so a stub manager never reaches this machine's real stores.
+
+    Patched in the globals of the `setup_auth_routes` this file imported, not
+    by module path: another test that reloads `routes.auth_routes` leaves
+    `sys.modules` naming a newer module than the one these routes close over,
+    and a by-path patch then misses them. CI's full run erased 31 of another
+    test's events for "bob" that way."""
+    monkeypatch.setitem(setup_auth_routes.__globals__, "erase_owner",
+                        lambda app_state, keys, workstation_owner=None: {"erased": {}, "left": []})
 
 
 def _handler(router):
@@ -37,6 +54,9 @@ def _auth_manager(delete_result):
         get_username_for_token=lambda token: "admin",
         is_admin=lambda user: True,
         delete_user=lambda username, requesting_user: delete_result,
+        account_id=lambda username: None,
+        hold_name=lambda *a, **k: None,
+        record_deleted_account=lambda *a, **k: None,
     )
 
 
@@ -48,6 +68,9 @@ def _auth_manager_raising():
         get_username_for_token=lambda token: "admin",
         is_admin=lambda user: True,
         delete_user=_delete_user,
+        account_id=lambda username: None,
+        hold_name=lambda *a, **k: None,
+        record_deleted_account=lambda *a, **k: None,
     )
 
 
@@ -57,7 +80,7 @@ def test_successful_delete_invalidates_cache():
     router = setup_auth_routes(manager)
     handler = _handler(router)
     result = asyncio.run(handler(DeleteUserRequest(username="bob"), _fake_request(invalidations, manager)))
-    assert result == {"ok": True}
+    assert result == {"ok": True, "erased": {}, "left": []}
     assert invalidations == [True], "successful delete must flag the token cache stale"
 
 
