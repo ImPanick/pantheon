@@ -15,6 +15,10 @@ import { topToolWindowZ, topPortalZ } from './toolWindowZOrder.js';
 import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
 import { chevronIcon, stopIcon } from './icons.js';
 import { getNotes } from './appConfig.js';   // `B1228`
+// `B2490`: a note's text is markdown, written in the documents' Visual
+// editor and shown with the renderer the chat and the documents use.
+import markdownModule from './markdown.js';
+import { attachNoteEditor, noteBase, draftFromSave } from './noteEditor.js';
 import { quietIfUnreached } from './presets.js';   // `B1256` (`B1228`: `getNotes` marks an unreached read itself)
 
 import { scrollBehavior } from './motion.js';
@@ -522,14 +526,23 @@ async function _fetchNotes() {
   }
 }
 
-async function _saveNote(note) {
+async function _saveNote(note, { base = null } = {}) {
   const method = note.id ? 'PUT' : 'POST';
   const url = note.id ? `${API_BASE}/api/notes/${note.id}` : `${API_BASE}/api/notes`;
   const res = await fetch(url, {
     method, credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(note),
+    body: JSON.stringify(base && note.id ? { ...note, base } : note),
   });
+  // `B2490`: the note changed somewhere else since the form opened. The
+  // server saved nothing and sends the newer copy.
+  if (res.status === 409) {
+    const data = await res.json().catch(() => null);
+    const err = new Error('This note changed somewhere else');
+    err.stale = true;
+    err.current = data && data.detail && data.detail.note ? data.detail.note : null;
+    throw err;
+  }
   if (!res.ok) throw new Error('Failed to save note');
   return await res.json();
 }
@@ -615,6 +628,17 @@ function _linkify(s) {
     const href = url.startsWith('www.') ? `https://${url}` : url;
     return `<a href="${_attrEsc(href)}" class="note-link" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${url}</a>` + (url !== m ? m.slice(url.length) : '');
   });
+}
+// `B2490`. A note's text as the reader sees it: markdown, drawn by the
+// renderer the chat and the documents' Preview use (links open in a new tab,
+// raw HTML is cleaned), with `:shortcodes:` left as typed.
+function _noteHtml(s) {
+  return markdownModule.mdToHtml(s || '', { shortcodes: false });
+}
+// The Visual editor in place of a note's textarea (`noteEditor.js`).
+function _attachLiveEditor(textarea) {
+  if (!textarea) return;
+  attachNoteEditor(textarea, { draw: markdownModule.drawLiveBlock });
 }
 function _uid() { return Math.random().toString(36).slice(2, 10); }
 
@@ -2142,9 +2166,10 @@ function _renderNotes() {
     } else {
       const fullText = note.content || '';
       const preview = fullText.length > 600 ? fullText.slice(0, 600) + '…' : fullText;
-      // _linkify already calls _esc internally, so URLs become clickable
-      // anchors (used by e.g. the "remind me to reply" email deep-link).
-      contentHtml = preview ? `<div class="note-content-preview">${_linkify(preview)}</div>` : '';
+      // The renderer turns bare URLs into links too (used by e.g. the
+      // "remind me to reply" email deep-link).
+      // `B2490`: drawn as markdown, like the editor shows it.
+      contentHtml = preview ? `<div class="note-content-preview note-md">${_noteHtml(preview)}</div>` : '';
     }
 
     const isBg = _isBgImage(note.color);
@@ -2490,7 +2515,12 @@ function _bindCardEvents(body) {
   });
   // Click content — edit, or toggle select in select mode
   body.querySelectorAll('.note-content-preview').forEach(el => {
-    el.addEventListener('click', (e) => { e.stopPropagation(); tapToEditOrSelect(el.closest('.note-card')); });
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      // `B2490`: a link in the note opens; it does not open the editor too.
+      if (e.target.closest('a[href]')) return;
+      tapToEditOrSelect(el.closest('.note-card'));
+    });
   });
   // Click empty area of checklist preview (not on checkbox/X) — edit
   body.querySelectorAll('.note-checklist-preview').forEach(el => {
@@ -3215,6 +3245,9 @@ function _applyDraftToNote(note, id) {
 
 function _buildForm(note = null) {
   const isEdit = note && note.id;
+  // `B2490`: the note as the list had it when the form opened (not the
+  // draft laid over it), sent with the save so a newer copy is not lost.
+  const _base = isEdit ? noteBase(_notes.find(n => n.id === note.id)) : null;
   const type = note?.note_type || 'note';
   const color = note?.color || '';
   const items = note?.items || [{ id: _uid(), text: '', done: false }];
@@ -3371,6 +3404,7 @@ function _buildForm(note = null) {
           || (_stashedTodoItems || _stashedGoalItems || []).map(i => i.text).join('\n');
         bodyEl.innerHTML = `<textarea class="note-form-content" placeholder="Take a note..." rows="4">${_esc(text)}</textarea>`;
         _wireHashtag(bodyEl.querySelector('.note-form-content'));
+        _attachLiveEditor(bodyEl.querySelector('.note-form-content'));   // `B2490`
       }
       const focusEl = newType === 'note'
         ? bodyEl.querySelector('.note-form-content')
@@ -3885,6 +3919,9 @@ function _buildForm(note = null) {
   }
   _wireHashtag(form.querySelector('.note-form-title'));
   _wireHashtag(form.querySelector('.note-form-content'));
+  // `B2490`: the note's text in the documents' Visual editor. It loads the
+  // first time; the textarea works until it has, and stays what Save reads.
+  _attachLiveEditor(form.querySelector('.note-form-content'));
   // Pressing Enter in the tag field commits the current word as its own tag
   // and parks the cursor after a trailing space, so the next word becomes a
   // separate tag rather than overwriting the previous one.
@@ -4011,7 +4048,7 @@ function _buildForm(note = null) {
     }
     _renderNotes();
     // Background save
-    _saveNote(payload).then(saved => {
+    _saveNote(payload, { base: _base }).then(saved => {
       if (!isEdit && saved && saved.id) {
         // Replace temp ID with real one from server. AND re-render — the
         // existing card's `data-note-id="tmp_xxx"` is stale after Object.assign
@@ -4022,6 +4059,16 @@ function _buildForm(note = null) {
         _renderNotes();
       }
     }).catch(err => {
+      if (err && err.stale && isEdit) {
+        // `B2490`: refused, not lost. The person's version goes back into the
+        // draft this note's form restores, and the list shows the newer copy.
+        try { localStorage.setItem(_draftKey(note.id), JSON.stringify(draftFromSave(payload))); } catch {}
+        const i = _notes.findIndex(n => n.id === note.id);
+        if (i >= 0 && err.current) _notes[i] = err.current;
+        _renderNotes();
+        uiModule.showError('This note changed somewhere else before you saved, so your save did not go through. Your text is kept: open the note to see it and save again.');
+        return;
+      }
       uiModule.showError('Save failed: ' + err.message);
       _fetchNotes().then(() => _renderNotes());
     });
@@ -5534,8 +5581,8 @@ function _openMobileFullscreenEdit(id, fromCard) {
   const ta = form.querySelector('.note-form-content');
   if (ta && (note.content || '').trim()) {
     const reader = document.createElement('div');
-    reader.className = 'note-form-content-reader';
-    reader.innerHTML = _linkify(note.content || '');
+    reader.className = 'note-form-content-reader note-md';
+    reader.innerHTML = _noteHtml(note.content || '');   // `B2490`
     // `B1576`. The text editor is hidden behind this reading view until it
     // is pressed, so a keyboard has to be able to press it: focusable, and
     // pressed on Enter/Space by `a11y.js`'s delegated activation (a focused
@@ -5544,10 +5591,13 @@ function _openMobileFullscreenEdit(id, fromCard) {
     reader.dataset.a11yActivatable = '1';
     reader.title = 'Edit';
     ta.style.display = 'none';
+    // `B2490`: the Visual editor sits beside the textarea; it waits too.
+    form.classList.add('note-form-reading');
     ta.insertAdjacentElement('beforebegin', reader);
     reader.addEventListener('click', (e) => {
       if (e.target.closest('a')) return;  // let links open normally
       reader.remove();
+      form.classList.remove('note-form-reading');
       ta.style.display = '';
       // Let the browser place the cursor naturally — forcing
       // setSelectionRange right after focus() raced with the underlying
