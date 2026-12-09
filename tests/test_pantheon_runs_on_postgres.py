@@ -15,7 +15,11 @@ the engine is made once, when `core.database` is imported.
   * the app starts on it and says it is ready, and a chat written through
     the ORM reads back;
   * one copy holds the duties lease (`B2452`, `src/leader.py`), and the app
-    takes it when it starts.
+    takes it when it starts;
+  * a bare `postgresql://` URL, the one every guide shows, reaches the
+    driver Pantheon ships (`B2453`): SQLAlchemy 2.1 reads it as psycopg 3,
+    which Pantheon does not install. The children here are handed the bare
+    URL, so they would fail the way an install did.
 
 The boot test also runs on a SQLite file everywhere, because one copy of
 Pantheon on one machine stays the default and must keep starting.
@@ -41,6 +45,28 @@ needs_postgres = pytest.mark.skipif(
     not PG, reason="PANTHEON_TEST_POSTGRES_URL names no Postgres server (the CI job `postgres` sets it)")
 
 
+def _with_driver(url: str) -> str:
+    """This test's own engines name psycopg2, the driver Pantheon ships; the
+    app is handed the bare URL, as an operator writes it."""
+    from sqlalchemy.engine import make_url
+    parsed = make_url(url)
+    if parsed.drivername == "postgresql":
+        parsed = parsed.set(drivername="postgresql+psycopg2")
+    return parsed.render_as_string(hide_password=False)
+
+
+def test_a_postgres_url_gets_the_driver_pantheon_ships():
+    from core.database import with_shipped_driver
+    assert with_shipped_driver("postgresql://u:p@h:5432/db") == "postgresql+psycopg2://u:p@h:5432/db"
+    assert with_shipped_driver("postgres://u:p@h/db") == "postgresql+psycopg2://u:p@h/db"
+    assert with_shipped_driver("postgresql+psycopg://u@h/db") == "postgresql+psycopg://u@h/db"
+    assert with_shipped_driver("postgresql+asyncpg://u@h/db") == "postgresql+asyncpg://u@h/db"
+    assert with_shipped_driver("sqlite:////data/app.db") == "sqlite:////data/app.db"
+    assert with_shipped_driver("not a url") == "not a url"
+    # The password survives, unmasked, since the engine needs it.
+    assert "s3cret" in with_shipped_driver("postgresql://u:s3cret@h/db")
+
+
 @pytest.fixture
 def postgres_url():
     """A database of its own on the server, dropped after the test."""
@@ -48,7 +74,7 @@ def postgres_url():
     from sqlalchemy.engine import make_url
 
     name = f"pantheon_t_{uuid.uuid4().hex[:12]}"
-    admin = create_engine(PG, isolation_level="AUTOCOMMIT")
+    admin = create_engine(_with_driver(PG), isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{name}"'))
     try:
@@ -163,7 +189,7 @@ def test_one_copy_holds_the_duties_lease_on_postgres(postgres_url, tmp_path):
 
 def _lease_holder(url: str):
     from sqlalchemy import create_engine, text
-    engine = create_engine(url)
+    engine = create_engine(_with_driver(url))
     try:
         with engine.connect() as conn:
             return conn.execute(text("SELECT holder FROM leader_leases WHERE name = 'duties'")).scalar()

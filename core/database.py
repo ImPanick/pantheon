@@ -75,8 +75,35 @@ def _normalize_sqlite_url(url: str) -> str:
     )
 
 
+# `B2453`: the Postgres driver Pantheon ships. SQLAlchemy 2.1 made a bare
+# `postgresql://` URL load psycopg 3, which Pantheon does not install, so the
+# URL every guide shows failed at startup with `No module named 'psycopg'`.
+SHIPPED_POSTGRES_DRIVER = "psycopg2"
+
+
+def with_shipped_driver(url: str) -> str:
+    """A Postgres URL that names no driver gets the one Pantheon ships, and
+    `postgres://` (what Heroku-style hosts and many Compose files write) is
+    read as `postgresql://`. A URL naming its own driver, or not Postgres,
+    is returned as it came."""
+    raw = url.strip()
+    if raw.lower().startswith("postgres://"):
+        raw = "postgresql://" + raw[len("postgres://"):]
+    try:
+        parsed = make_url(raw)
+    except Exception:
+        return url
+    if parsed.drivername != "postgresql":
+        return url if raw == url.strip() else raw
+    return parsed.set(drivername=f"postgresql+{SHIPPED_POSTGRES_DRIVER}").render_as_string(
+        hide_password=False
+    )
+
+
 # Get database URL from environment, default to SQLite in DATA_DIR
-DATABASE_URL = _normalize_sqlite_url(os.getenv("DATABASE_URL", _default_database_url()))
+DATABASE_URL = with_shipped_driver(
+    _normalize_sqlite_url(os.getenv("DATABASE_URL", _default_database_url()))
+)
 
 
 # Sidecar files SQLite can create next to the main DB. -journal is the default
