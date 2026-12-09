@@ -474,6 +474,16 @@
   }
   button[type="submit"]:hover, #submitBtn:hover { filter: brightness(1.08); }
   .version-label { font-family: var(--ck-ui); }
+  .sso-area { margin-top: 1rem; }
+  .sso-or { display: flex; align-items: center; gap: .6rem; font-size: .75rem; opacity: .6; margin-bottom: .6rem; }
+  .sso-or::before, .sso-or::after { content: ""; flex: 1; border-top: 1px solid var(--ck-edge); }
+  .sso-btn {
+    display: block; width: 100%; box-sizing: border-box; text-align: center; text-decoration: none;
+    font-family: var(--ck-ui); font-size: .9rem; color: var(--fg); padding: .65rem .9rem; margin-top: .4rem;
+    border-radius: 999px; border: 1px solid var(--ck-edge); background: var(--ck-tint);
+    transition: border-color .2s, background .2s;
+  }
+  .sso-btn:hover, .sso-btn:focus-visible { border-color: color-mix(in oklab, var(--ck-accent) 45%, transparent); }
   /* The glass card sits a step lighter than `--panel`, so the error leans a
      quarter toward `--fg` to keep 4.5:1 on the palettes whose red is darkest. */
   .error { color: color-mix(in oklab, var(--color-error) 75%, var(--fg)); }
@@ -599,6 +609,12 @@
 
     <button type="submit" id="submitBtn">Sign In</button>
   </form>
+
+  <!-- `B2456`: single sign-on, shown only when an admin has set it up. -->
+  <div class="sso-area" id="ssoArea" hidden>
+    <div class="sso-or"><span>or</span></div>
+    <div id="ssoButtons"></div>
+  </div>
 
   <div class="toggle" id="toggleArea" style="display:none">
     <span id="toggleText">Don't have an account? </span>
@@ -750,6 +766,22 @@
       return;
     }
     signupAllowed = !!data.signup_enabled;
+    // `B2456`: one button per sign-on the admin turned on. Each is a plain
+    // link to its start door, which sends the browser to the provider.
+    const ssoList = Array.isArray(data.sso) ? data.sso : [];
+    if (data.configured && ssoList.length) {
+      const holder = document.getElementById('ssoButtons');
+      holder.textContent = '';
+      for (const p of ssoList) {
+        if (p.kind !== 'oidc' && p.kind !== 'saml') continue;
+        const a = document.createElement('a');
+        a.className = 'sso-btn';
+        a.href = appUrl(`/api/auth/sso/${p.kind}/start`);
+        a.textContent = `Sign in with ${p.name}`;
+        holder.appendChild(a);
+      }
+      document.getElementById('ssoArea').hidden = !holder.children.length;
+    }
     if (!data.configured) {
       setMode('setup');
     } else {

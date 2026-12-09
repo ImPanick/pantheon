@@ -2,7 +2,7 @@
 """Authentication routes — login, logout, signup, status, user management."""
 
 from fastapi import APIRouter, Request, Response, HTTPException, UploadFile, File
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel
 from typing import Optional
@@ -28,6 +28,7 @@ from src.events import record_auth_event
 from src.auth_helpers import (get_current_user, only_a_person_can, request_is_a_person,
                                require_user)
 from src.account_data import erase_owner, export_owner, held_or_owned
+from src import sso
 from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.roles import RoleError, describe as describe_role
 from src.constants import DEEP_RESEARCH_DIR, MEMORY_FILE, PASSWORD_MIN_LENGTH, SKILLS_DIR
@@ -89,6 +90,26 @@ def _totp_qr(uri: str) -> str:
     buf = io.BytesIO()
     qr.save(buf, format="PNG")
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+class SSOConfigRequest(BaseModel):
+    password: str
+    config: dict
+
+
+def _sso_refusal(message: str, status: int = 400) -> HTMLResponse:
+    """`B2456`. A sign-in that came back from the identity provider and can't
+    go ahead lands here, a page of its own: the message is Pantheon's own
+    sentence, escaped, never anything the provider or the address bar said."""
+    from html import escape
+    body = (
+        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<title>Sign-in stopped</title></head>'
+        '<body style="font-family:Fira Code,monospace;max-width:34em;margin:4em auto;padding:0 1em;">'
+        f'<p>{escape(message)}</p><p><a href="/login">Back to the sign-in page</a></p></body></html>'
+    )
+    return HTMLResponse(body, status_code=status)
 
 
 class RequireTwoFactorRequest(BaseModel):
@@ -741,6 +762,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         result = auth_manager.status(token)
         result["signup_enabled"] = auth_manager.signup_enabled
         result["require_2fa"] = auth_manager.require_2fa
+        result["sso"] = sso.providers(sso.config(auth_manager))
         # Include the caller's effective privileges so the frontend can
         # hide / dim UI controls the user isn't allowed to use. Admins get
         # ADMIN_PRIVILEGES (everything on), regular users get their stored
@@ -1443,6 +1465,157 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                              "retired": [r.get("retired") for r in report.values()],
                              "finished": all(r.get("ok") for r in report.values())})
         return report
+
+    # ------------------------------------------------------------------
+    # `B2456`: single sign-on, OIDC and SAML, off until an admin turns it on
+    # ------------------------------------------------------------------
+
+    def _sso_signed_in(username: str, request: Request, cfg: dict, kind: str) -> Response:
+        token = auth_manager.create_session_trusted(username)
+        if not token:
+            return _sso_refusal("Pantheon couldn't start a session for this account.")
+        response = RedirectResponse(f"{cfg['public_url']}/", status_code=303)
+        response.set_cookie(key=SESSION_COOKIE, value=token, httponly=True, samesite="lax",
+                            secure=_secure_cookie(request), path="/", max_age=TOKEN_TTL)
+        response.delete_cookie(sso.BIND_COOKIE, path="/api/auth/sso")
+        return response
+
+    def _sso_begin(kind: str, request: Request, link: bool) -> Response:
+        cfg = sso.config(auth_manager)
+        if not sso.kind_on(cfg, kind):
+            raise HTTPException(404, "Single sign-on isn't turned on here")
+        if not _login_limiter.check(request.client.host):
+            raise HTTPException(429, "Too many requests — try again later")
+        link_uid = None
+        if link:
+            user = _get_current_user(request)
+            if not user:
+                raise HTTPException(401, "Sign in first to link your account")
+            link_uid = auth_manager.account_id(user)
+        try:
+            state, url = (sso.oidc_start if kind == "oidc" else sso.saml_start)(cfg, link_uid=link_uid)
+        except sso.SSOError as e:
+            return _sso_refusal(str(e), 502)
+        response = RedirectResponse(url, status_code=303)
+        # SAML answers with a cross-site POST, which only a SameSite=None
+        # cookie rides along on; `validate` keeps the address https for that.
+        same_site = "none" if kind == "saml" and sso.secure_base(cfg) else "lax"
+        response.set_cookie(key=sso.BIND_COOKIE, value=sso.bind_value(state), httponly=True,
+                            samesite=same_site, secure=sso.secure_base(cfg) or _secure_cookie(request),
+                            path="/api/auth/sso", max_age=sso.PENDING_TTL)
+        return response
+
+    async def _sso_complete(kind: str, request: Request, state: str, finish) -> Response:
+        cfg = sso.config(auth_manager)
+        if not sso.kind_on(cfg, kind):
+            raise HTTPException(404, "Single sign-on isn't turned on here")
+        if not _login_limiter.check(request.client.host):
+            raise HTTPException(429, "Too many requests — try again later")
+        try:
+            sso.check_binding(state, request.cookies.get(sso.BIND_COOKIE))
+            entry = sso.take_pending(state, kind)
+            subject, claims = await asyncio.to_thread(finish, cfg, entry)
+            if entry.get("link_uid"):
+                user = auth_manager.username_for_id(entry["link_uid"])
+                if not user:
+                    raise sso.SSOError("The account this was linking to is gone.")
+                sso.link(auth_manager, user, subject)
+                await _audit("sso_link", actor=user, detail={"kind": kind})
+                return RedirectResponse(f"{cfg['public_url']}/?sso=linked", status_code=303)
+            username, made = sso.resolve(auth_manager, cfg, subject, claims, kind)
+        except sso.SSOError as e:
+            await _audit("login", outcome="error", detail={"via": kind, "reason": str(e)[:120]})
+            return _sso_refusal(str(e))
+        if made:
+            _make_their_workspace(username, auth_manager)
+            await _audit("user_create", actor=username, subject=username, detail={"via": kind})
+        await _audit("login", actor=username, detail={"via": kind})
+        return _sso_signed_in(username, request, cfg, kind)
+
+    @router.get("/sso/oidc/start")
+    async def sso_oidc_start(request: Request, link: int = 0):
+        """Send the browser to the OIDC provider. Exempt: a sign-in door."""
+        return await asyncio.to_thread(_sso_begin, "oidc", request, bool(link))
+
+    @router.get("/sso/oidc/callback")
+    async def sso_oidc_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+        """The OIDC provider's answer. Exempt: a sign-in door."""
+        if error or not code:
+            return _sso_refusal("The identity provider didn't sign you in.")
+        return await _sso_complete("oidc", request, state,
+                                   lambda cfg, entry: sso.oidc_finish(cfg, entry, code))
+
+    @router.get("/sso/saml/start")
+    async def sso_saml_start(request: Request, link: int = 0):
+        """Send the browser to the SAML IdP. Exempt: a sign-in door."""
+        return await asyncio.to_thread(_sso_begin, "saml", request, bool(link))
+
+    @router.post("/sso/saml/acs")
+    async def sso_saml_acs(request: Request):
+        """The SAML IdP's answer, posted by the browser. Exempt: a sign-in door."""
+        form = await request.form()
+        state = str(form.get("RelayState") or "")
+        response_b64 = str(form.get("SAMLResponse") or "")
+        return await _sso_complete("saml", request, state,
+                                   lambda cfg, entry: sso.saml_finish(cfg, entry, response_b64))
+
+    @router.get("/sso/saml/metadata")
+    async def sso_saml_metadata(request: Request):
+        """This server's SAML metadata, for the IdP. Exempt: public by nature."""
+        cfg = sso.config(auth_manager)
+        if not sso.kind_on(cfg, "saml"):
+            raise HTTPException(404, "SAML isn't turned on here")
+        return Response(sso.saml_metadata(cfg), media_type="application/samlmetadata+xml")
+
+    @router.get("/sso")
+    async def get_sso_config(request: Request):
+        """The single sign-on set-up, client secret shown only as set. Admin only."""
+        require_admin(request)
+        return sso.public_view(sso.config(auth_manager))
+
+    @router.put("/sso")
+    async def set_sso_config(body: SSOConfigRequest, request: Request):
+        """Set up single sign-on. Admin only, a person, password asked again."""
+        require_admin(request)
+        actor = get_current_user(request)
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("change single sign-on"))
+        if not await asyncio.to_thread(auth_manager.verify_password, actor, body.password or ""):
+            await _audit("sso_config", actor=actor, outcome="error", detail={"reason": "bad_password"})
+            raise HTTPException(403, "That password isn't right")
+        try:
+            new = sso.validate(body.config, sso.config(auth_manager))
+        except sso.SSOError as e:
+            raise HTTPException(400, str(e))
+        with auth_manager._config_lock:
+            auth_manager._config["sso"] = new
+            auth_manager._save()
+        await _audit("sso_config", actor=actor,
+                     detail={"enabled": new["enabled"], "oidc": new["oidc"]["enabled"],
+                             "saml": new["saml"]["enabled"], "auto_create": new["auto_create"],
+                             "trust_idp_mfa": new["trust_idp_mfa"]})
+        return sso.public_view(new)
+
+    @router.get("/sso/links")
+    async def my_sso_links(request: Request):
+        """Which sign-ins are linked to the caller's account, and what is on offer."""
+        user = _get_current_user(request)
+        if not user:
+            raise HTTPException(401, "Not authenticated")
+        cfg = sso.config(auth_manager)
+        return {"linked": sso.linked_kinds(auth_manager, user), "providers": sso.providers(cfg)}
+
+    @router.delete("/sso/links/{kind}")
+    async def unlink_my_sso(kind: str, request: Request):
+        """Unlink one kind of sign-in from the caller's own account."""
+        user = _get_current_user(request)
+        if not user:
+            raise HTTPException(401, "Not authenticated")
+        if kind not in ("oidc", "saml"):
+            raise HTTPException(400, "Say oidc or saml")
+        n = sso.unlink(auth_manager, user, kind)
+        await _audit("sso_unlink", actor=user, detail={"kind": kind, "removed": n})
+        return {"ok": True, "removed": n}
 
     @router.get("/require-2fa")
     async def get_require_2fa(request: Request):

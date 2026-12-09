@@ -156,6 +156,13 @@ caldav==3.7.0
 # a release of that package that dropped it would have broken contact sync.
 defusedxml==0.7.1
 cryptography==51.0.1
+# `B2456`. Single sign-on, off until an admin turns it on (`src/sso.py`).
+# PyJWT checks an OIDC provider's ID token against its published keys;
+# signxml checks a SAML provider's signature, and lxml is the parser it is
+# built on, pinned here because the signature check reads the tree it makes.
+PyJWT==2.15.1
+lxml==6.2.1
+signxml==5.4.0
 bcrypt==5.1.0
 # MCP SDK. A major version of it is a migration, not a bump: Dependabot ignores
 # semver-major for `mcp` (`.github/dependabot.yml`), and

@@ -3758,6 +3758,55 @@ function initAccount() {
     render2FA();
   }
 
+  // ── `B2456`: Single sign-on links ──
+  const ssoCard = el('settings-sso-card');
+  const ssoContent = el('settings-sso-content');
+  if (ssoCard && ssoContent) {
+    async function renderSsoLinks() {
+      let data;
+      try {
+        const res = await fetch('/api/auth/sso/links', { credentials: 'same-origin' });
+        if (!res.ok) return;
+        data = await res.json();
+      } catch (_) { return; }
+      const providers = data.providers || [];
+      const linked = new Set(data.linked || []);
+      ssoCard.hidden = !providers.length && !linked.size;
+      ssoContent.textContent = '';
+      const names = { oidc: 'single sign-on', saml: 'single sign-on (SAML)' };
+      for (const p of providers) names[p.kind] = p.name;
+      for (const kind of ['oidc', 'saml']) {
+        const offered = providers.some(p => p.kind === kind);
+        if (!offered && !linked.has(kind)) continue;
+        const row = document.createElement('div');
+        row.className = 'settings-row';
+        row.style.alignItems = 'center';
+        const label = document.createElement('span');
+        label.style.cssText = 'font-size:12px;margin-right:auto;';
+        label.textContent = linked.has(kind) ? `${names[kind]}: linked` : `${names[kind]}: not linked`;
+        row.appendChild(label);
+        const btn = document.createElement('button');
+        btn.className = 'admin-btn-add';
+        if (linked.has(kind)) {
+          btn.textContent = 'Unlink';
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+              await fetch(`/api/auth/sso/links/${kind}`, { method: 'DELETE', credentials: 'same-origin' });
+            } catch (_) { /* the list below shows what stuck */ }
+            renderSsoLinks();
+          });
+        } else {
+          btn.textContent = 'Link';
+          btn.addEventListener('click', () => { window.location.href = `/api/auth/sso/${kind}/start?link=1`; });
+        }
+        row.appendChild(btn);
+        ssoContent.appendChild(row);
+      }
+    }
+    renderSsoLinks();
+  }
+
   // Logout
   const logoutBtn = el('settings-logout-btn');
   if (logoutBtn) {

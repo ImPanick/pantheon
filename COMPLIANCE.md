@@ -65,6 +65,7 @@ Each control has an ID so the framework sections and the gap list can point at i
 | C28 | Every account has a permanent id that is never reused, and sessions are bound to it. Removing a person, by an admin or by themselves, erases everything filed under them; a name with anything left is held until an admin erases the rest. Each person can download one zip of everything of theirs. Files an upgrade replaces are kept as retired copies under `data/retired/`, purged only by an admin. | `core/auth.py`, `src/account_data.py`, `src/retired_stores.py`, `routes/auth_routes.py`, `tests/test_deleted_account_data_is_never_inherited.py` | CC6.2, P4.3, P5.1, C1.2 | 164.308(a)(3)(ii)(C) | 15, 17, 20 | 5.18, 8.10 | 3.1.1 |
 | C29 | Key rotation, by an admin from Admin > Keys with their password asked again. The data key in `data/.app_key` and the webhook key are replaced, every stored secret and simple-key label key is re-sealed under the new one and checked, and the old key is kept as a retired copy, never deleted by code. A stopped rotation picks up where it left off. Session and API tokens are random and signed by no key, so "Sign everyone out" is how they are replaced. | `src/key_rotation.py`, `src/secret_storage.py`, `src/label_crypto.py`, `src/api_key_manager.py`, `routes/auth_routes.py`, `tests/test_an_admin_can_rotate_the_keys.py` | CC6.1 | 164.312(a)(2)(iv) | 32(1)(a) | 8.24 | 3.13.10 |
 | C30 | An admin can require a second factor for everyone (Admin > Users > Registration), off by default. With it on, a password alone opens no session: someone without an authenticator sets one up at the sign-in page and gets their backup codes there, nobody can turn their own off, and turning it on ends the sessions of everyone without one. The admin needs their own second factor first and their password again. | `core/auth.py` (`require_2fa`), `routes/auth_routes.py` (`login`, `set_require_2fa`), `static/login.html`, `tests/test_two_factor_can_be_required.py` | CC6.1 | 164.312(d) | 32(1)(b) | 5.17, 8.5 | 3.5.3 |
+| C31 | Single sign-on over OIDC (code flow with PKCE) or SAML 2.0, off by default and set up in Admin > Users > Single sign-on with the admin's password. A sign-in counts only when the provider's signature checks out, it answers a request this browser started, once and in time, and the identity is linked to an account by its own person; a matching name or email never signs anyone in. Making accounts from sign-on is a separate switch, off by default. While 2FA is required, or for an account that has it, sign-on is refused unless the admin says the provider checks a second factor. The client secret is sealed with the data key. | `src/sso.py`, `routes/auth_routes.py` (`/api/auth/sso/*`), `static/js/admin.js`, `static/login.html`, `tests/test_single_sign_on_is_ready_to_connect.py` | CC6.1, CC6.2 | 164.312(d) | 32(1)(b) | 5.16, 5.17, 8.5 | 3.5.1, 3.5.2, 3.5.3 |
 
 ## What's missing
 
@@ -77,7 +78,7 @@ These are what stand between "mapped" and "aligned". Each one says whether the s
 | G3 | **Closed by C28 (`B2450`).** No single export of everything a person has. `/api/export` is admin-only and leaves out chats and documents, so a person has to export chat by chat. | Software | GDPR 15, 20. CCPA right to know. SOC 2 P5.1. |
 | G4 | The main backup is a plain gzip tarball, and it carries `data/.app_key` beside the database, so whoever has the backup can open every encrypted secret and every simple-key label. Strict labels and compartments aren't affected. Filed as `B2451`. | Software, and where backups are kept is the operator's | HIPAA 164.310(d)(2)(iv), 164.312(a)(2)(iv). SOC 2 A1.2, CC6.1. ISO 8.13, 8.24. 800-171 3.8.9. |
 | G5 | Chats, memories and documents without a label are stored in plain text in the database. Disk encryption on the host covers this for most audits. | Operator (disk encryption), or software if it should encrypt everything | GDPR 32(1)(a). HIPAA 164.312(a)(2)(iv) if PHI lands in an unlabeled chat. 800-171 3.13.16. |
-| G6 | Half closed: required 2FA is wired as C30 (`B2455`), off until an admin turns it on. Single sign-on isn't wired yet. Being ready only needs the capability: an admin switch that makes a second factor required for everyone, and an OIDC or SAML connection an operator can point at their own identity provider. Turning them on is the operator's call. | Software (the switch and the connector), operator (turning them on) | 800-171 3.5.3, which CMMC Level 2 requires. SOC 2 CC6.1. HIPAA 164.312(d). |
+| G6 | **Closed by C30 (`B2455`) and C31 (`B2456`).** Required 2FA and single sign-on are both wired and both off until an admin turns them on. Being ready only needs the capability: an admin switch that makes a second factor required for everyone, and an OIDC or SAML connection an operator can point at their own identity provider. Turning them on is the operator's call. | Software (the switch and the connector), operator (turning them on) | 800-171 3.5.3, which CMMC Level 2 requires. SOC 2 CC6.1. HIPAA 164.312(d). |
 | G7 | TOTP secrets and backup codes are stored in plain text in `data/auth.json`, browser session tokens in plain text in `data/sessions.json` (API tokens are hashed), and a TOTP code can be used twice within its window. Filed as `B2452`. | Software | 800-171 3.5.10. SOC 2 CC6.1. ISO 5.17. |
 | G8 | No idle timeout or automatic logoff. A browser session lasts 7 days whether it's used or not. | Software | HIPAA 164.312(a)(2)(iii). 800-171 3.1.10, 3.1.11. SOC 2 CC6.1. |
 | G9 | Sign-in limits are per IP address. There's no lockout per account. | Software | 800-171 3.1.8. |
@@ -90,7 +91,7 @@ These are what stand between "mapped" and "aligned". Each one says whether the s
 | G16 | Releases ship no SBOM, signed images or build provenance. | Software | SOC 2 CC8.1. ISO 5.21. SLSA, NIST SSDF. |
 | G17 | Cryptography runs on the standard `cryptography` package, not a FIPS 140-3 validated module, and bcrypt and scrypt aren't FIPS-approved. | Software, a large change | 800-171 3.13.11. FedRAMP. |
 | G18 | No security alerting (repeated failed sign-ins, a strict key going missing) and no incident or breach runbook. | Operator mostly. Software can raise the alerts. | HIPAA 164.308(a)(6), 164.400 to 414. GDPR 33, 34. SOC 2 CC7.3, CC7.4. |
-| G19 | `docs/hipaa-ready.md` says multi-factor and single sign-on are "the operator's choice in their identity setup". That's the right split, but Pantheon has no admin switch for required 2FA and no SSO connector yet, so there's nothing for the operator to choose (see G6). | Docs, once G6 lands | Accuracy of the HIPAA claim. |
+| G19 | **Closed by `B2456`.** `docs/hipaa-ready.md` now names the switch for required 2FA and the single sign-on connector, both off by default, so the operator has something to choose. | Docs | Accuracy of the HIPAA claim. |
 
 ## What the operator still owns
 
@@ -101,7 +102,7 @@ Every framework above needs these no matter what the software does.
 - TLS in front of the server, disk encryption on the host, host hardening and patching. Pantheon doesn't terminate TLS itself.
 - Where backups go and who can read them. Offsite copies, restore tests on a schedule.
 - Access reviews: who has an account, who's an admin, who still needs it. SOC 2 CC6.2, ISO 5.18.
-- Deciding whether to require 2FA or sign-in through their own identity provider, once G6 gives them the switch. The frameworks ask that it's possible and that the choice is written down, not that the software forces it.
+- Deciding whether to require 2FA or sign-in through their own identity provider. Both switches are there (C30, C31) and both start off. The frameworks ask that it's possible and that the choice is written down, not that the software forces it.
 - Records of processing, DPIAs, transfer safeguards, answering data subject requests. GDPR 30, 35, 44 to 49, 12 to 22.
 - Incident response and breach notification. HIPAA 164.308(a)(6) and 164.400 to 414, GDPR 33 and 34.
 - Workforce training, vendor management, physical security.
@@ -111,11 +112,11 @@ Every framework above needs these no matter what the software does.
 
 ### SOC 2 Type 2
 
-The Security criteria (CC6, CC7, CC8) are covered by C1 to C10, C14, C15 and C19 to C25. Confidentiality (C1) is strong for labeled chats (C11 to C13, C16) and weak for everything else (G4, G5, G12). Availability (A1) rests on C26, with G4 in the way. Privacy (P series) is where the open work is: G1 to G3 and G12. The badge moves to aligned when G1 to G4, G6 to G8, G10 and G11 are closed.
+The Security criteria (CC6, CC7, CC8) are covered by C1 to C10, C14, C15, C19 to C25 and C28 to C31. Confidentiality (C1) is strong for labeled chats (C11 to C13, C16) and weak for everything else (G4, G5, G12). Availability (A1) rests on C26, with G4 in the way. Privacy (P series) is where the open work is: G12, now that C28 closed G1 to G3. The badge moves to aligned when G4, G7, G8, G10 and G11 are closed.
 
 ### HIPAA Security Rule
 
-For chats with the Health label, the technical safeguards in 164.312 are covered as [docs/hipaa-ready.md](docs/hipaa-ready.md) describes. The addressable automatic logoff (G8) and backup protection (G4) are the gaps that touch PHI directly. If PHI can land in an unlabeled chat, G5 matters too. The badge moves to aligned when G4, G7, G8 and G19 are closed.
+For chats with the Health label, the technical safeguards in 164.312 are covered as [docs/hipaa-ready.md](docs/hipaa-ready.md) describes. The addressable automatic logoff (G8) and backup protection (G4) are the gaps that touch PHI directly. If PHI can land in an unlabeled chat, G5 matters too. The badge moves to aligned when G4, G7 and G8 are closed.
 
 ### GDPR
 
@@ -127,7 +128,7 @@ The Annex A technical controls (section 8) are covered by the table above. The o
 
 ### NIST SP 800-171 and CMMC Level 2
 
-Access control, audit, identification and system protection families are mapped above. Three gaps would fail an assessment outright: 3.5.3 multi-factor for every account (G6), 3.13.11 FIPS-validated cryptography for CUI (G17), and 3.1.10 and 3.1.11 session lock and termination (G8). 3.3.8 audit protection is met for labeled chats only (G11). The badge moves to aligned when G6 to G9, G11 and G17 are closed.
+Access control, audit, identification and system protection families are mapped above. Two gaps would fail an assessment outright: 3.13.11 FIPS-validated cryptography for CUI (G17), and 3.1.10 and 3.1.11 session lock and termination (G8). 3.5.3 multi-factor for every account was the third; C30 and C31 close it once the operator turns one on. 3.3.8 audit protection is met for labeled chats only (G11). The badge moves to aligned when G7 to G9, G11 and G17 are closed.
 
 ### NIST AI RMF and ISO/IEC 42001
 

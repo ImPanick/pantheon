@@ -397,6 +397,13 @@ AUTH_EXEMPT_EXACT = {
     "/api/auth/signup": {"POST"},
     "/api/auth/login": {"POST"},
     "/api/auth/logout": {"POST"},
+    # `B2456`: single sign-on's doors. Each answers 404 until an admin turns
+    # its kind on; the ACS is the one write, the SAML IdP's answer.
+    "/api/auth/sso/oidc/start": {"GET", "HEAD"},
+    "/api/auth/sso/oidc/callback": {"GET", "HEAD"},
+    "/api/auth/sso/saml/start": {"GET", "HEAD"},
+    "/api/auth/sso/saml/acs": {"POST"},
+    "/api/auth/sso/saml/metadata": {"GET", "HEAD"},
     "/api/auth/status": {"GET", "HEAD"},
     "/api/auth/features": {"GET", "HEAD"},
     "/api/auth/settings": {"GET", "HEAD"},

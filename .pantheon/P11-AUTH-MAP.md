@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 101 · Depends 14 · total 115
+derived: direct 103 · Depends 14 · total 117
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 94 |
+| `superuser` | 96 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **94 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **96 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -167,6 +167,8 @@ derived: direct 101 · Depends 14 · total 115
 | `routes/auth_routes.py` | `sign_everyone_out` | `POST /api/auth/sessions/revoke-all` | ends every person's browser session but the caller's. `B2454` |
 | `routes/auth_routes.py` | `get_require_2fa` | `GET /api/auth/require-2fa` | whether a second factor is required, and the names of everyone who has none yet. `B2455` |
 | `routes/auth_routes.py` | `set_require_2fa` | `PUT /api/auth/require-2fa` | requires a second factor for everyone, or stops requiring it; turning it on ends every session without one. `B2455` |
+| `routes/auth_routes.py` | `get_sso_config` | `GET /api/auth/sso` | the single sign-on set-up: providers, addresses and switches, the client secret only as set or not. `B2456` |
+| `routes/auth_routes.py` | `set_sso_config` | `PUT /api/auth/sso` | turns single sign-on on or off and points it at an identity provider, which decides who can sign in. `B2456` |
 | `routes/auth_routes.py` | `set_settings` | `POST /api/auth/settings` | writes every app setting, credentials included. Not auth-exempt since `B542`; on this gate since `B543` |
 | `routes/shell_routes.py` | `shell_exec` | `POST /api/shell/exec` | runs a shell command on the serving host — "RCE-after-signup" if it were anyone's. On this gate since `B543` folded the file's own `_require_admin` into it |
 | `routes/shell_routes.py` | `shell_stream` | `POST /api/shell/stream` | the same, streamed. `B543` |
@@ -360,7 +362,7 @@ The largest file in the fifteen and the one that matters most. Until `B543` (202
 
 The four role routes (`P11-02`) were the first here on `require_admin`, and they are the reason § A's superuser tier moved from 37 to 41 and this file's count from 35 to 39.
 
-routes: 58
+routes: 67
 
 | route | handler | gate | intended |
 |---|---|---|---|
@@ -422,6 +424,15 @@ routes: 58
 | `POST /api/auth/sessions/revoke-all` | `sign_everyone_out` | `middleware + get_current_user + require_admin` | yes — `B2454`: signs every other person out. Admin and a person; it keeps the caller's own session. |
 | `GET /api/auth/require-2fa` | `get_require_2fa` | `middleware + require_admin` | yes — `B2455`: the switch and who has no second factor. Admin. |
 | `PUT /api/auth/require-2fa` | `set_require_2fa` | `middleware + get_current_user + require_admin` | yes — `B2455`: admin and a person, password asked again, and the admin's own second factor first so it can't lock them out. |
+| `GET /api/auth/sso/oidc/start` | `sso_oidc_start` | `exempt + _get_current_user` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; rate limited like the password sign-in, and with `link=1` it needs the caller's own session and links only that account. |
+| `GET /api/auth/sso/oidc/callback` | `sso_oidc_callback` | `exempt` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; the answer must carry a state this browser started (the binding cookie), used once, and an ID token signed by the provider's published key for this client and nonce. |
+| `GET /api/auth/sso/saml/start` | `sso_saml_start` | `exempt + _get_current_user` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; sends the browser to the identity provider; with `link=1` it needs the caller's own session. |
+| `POST /api/auth/sso/saml/acs` | `sso_saml_acs` | `exempt` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; only a response signed with the provider's certificate, answering a request this browser started, issued to this address and audience and still in date, signs anyone in. |
+| `GET /api/auth/sso/saml/metadata` | `sso_saml_metadata` | `exempt` | yes — `B2456`: public by nature, the addresses and entity ID an identity provider is given. 404 while SAML is off. |
+| `GET /api/auth/sso` | `get_sso_config` | `middleware + require_admin` | yes — `B2456`: the set-up, client secret shown only as set. Admin. |
+| `PUT /api/auth/sso` | `set_sso_config` | `middleware + get_current_user + require_admin` | yes — `B2456`: who can sign in, so admin, a person, and the admin's password asked again. |
+| `GET /api/auth/sso/links` | `my_sso_links` | `middleware + _get_current_user` | yes — `B2456`: which sign-ins are linked to the caller's own account; no username parameter. |
+| `DELETE /api/auth/sso/links/{kind}` | `unlink_my_sso` | `middleware + _get_current_user` | yes — `B2456`: unlinks a sign-in from the caller's own account and nobody else's. |
 
 #### `routes/chat_routes.py`
 
@@ -588,11 +599,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **94 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **96 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  94 superuser sites moved. The only way to let someone keep the instance up was to make
+  96 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

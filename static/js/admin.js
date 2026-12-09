@@ -825,6 +825,98 @@ function initRequire2fa() {
   });
 }
 
+// `B2456`: single sign-on. The form mirrors `src/sso.py` DEFAULTS; the client
+// secret is never sent back, only whether one is stored.
+const SSO_TEXT = {
+  publicUrl: ['public_url'],
+  oidcName: ['oidc', 'name'], oidcIssuer: ['oidc', 'issuer'], oidcClientId: ['oidc', 'client_id'],
+  oidcScopes: ['oidc', 'scopes'], oidcUsernameClaim: ['oidc', 'username_claim'],
+  samlName: ['saml', 'name'], samlIdpEntityId: ['saml', 'idp_entity_id'], samlIdpSsoUrl: ['saml', 'idp_sso_url'],
+  samlIdpCert: ['saml', 'idp_cert'], samlSpEntityId: ['saml', 'sp_entity_id'],
+  samlUsernameAttribute: ['saml', 'username_attribute'],
+};
+const SSO_SWITCH = {
+  enabled: ['enabled'], autoCreate: ['auto_create'], trustIdpMfa: ['trust_idp_mfa'],
+  oidcEnabled: ['oidc', 'enabled'], samlEnabled: ['saml', 'enabled'],
+};
+
+function _ssoGet(obj, path) { return path.reduce((o, k) => (o || {})[k], obj); }
+
+function _ssoUrls(urls) {
+  const box = el('adm-sso-urls');
+  if (!box) return;
+  box.textContent = '';
+  const rows = [
+    ['OIDC redirect address', urls.oidc_redirect_uri],
+    ['SAML ACS address', urls.saml_acs_url],
+    ['SAML metadata', urls.saml_metadata_url],
+    ['SAML entity ID', urls.saml_sp_entity_id],
+  ].filter(r => r[1]);
+  if (!rows.length) { box.textContent = "Fill in Pantheon's own address to see what to give your provider."; return; }
+  for (const [label, value] of rows) {
+    const line = document.createElement('div');
+    line.textContent = `${label}: ${value}`;
+    box.appendChild(line);
+  }
+}
+
+async function loadSso() {
+  if (!el('adm-ssoCard')) return;
+  try {
+    const res = await fetch('/api/auth/sso', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const cfg = await res.json();
+    for (const [id, path] of Object.entries(SSO_TEXT)) {
+      const input = el(`adm-sso-${id}`);
+      if (input) input.value = _ssoGet(cfg, path) || '';
+    }
+    for (const [id, path] of Object.entries(SSO_SWITCH)) {
+      const input = el(`adm-sso-${id}`);
+      if (input) input.checked = !!_ssoGet(cfg, path);
+    }
+    const secret = el('adm-sso-oidcClientSecret');
+    secret.value = '';
+    secret.placeholder = cfg.oidc && cfg.oidc.client_secret_set ? 'Client secret (stored; blank keeps it)' : 'Client secret';
+    _ssoUrls(cfg.urls || {});
+  } catch (_) { /* the form keeps what it showed */ }
+}
+
+function initSso() {
+  const save = el('adm-sso-save');
+  const msg = el('adm-sso-msg');
+  if (!save) return;
+  save.addEventListener('click', async () => {
+    const pw = el('adm-sso-password').value;
+    if (!pw) { msg.textContent = 'Type your password first.'; return; }
+    const config = { oidc: {}, saml: {} };
+    const put = (path, value) => {
+      if (path.length === 1) config[path[0]] = value; else config[path[0]][path[1]] = value;
+    };
+    for (const [id, path] of Object.entries(SSO_TEXT)) put(path, el(`adm-sso-${id}`).value);
+    for (const [id, path] of Object.entries(SSO_SWITCH)) put(path, el(`adm-sso-${id}`).checked);
+    config.oidc.client_secret = el('adm-sso-oidcClientSecret').value;
+    save.disabled = true;
+    try {
+      const res = await fetch('/api/auth/sso', {
+        method: 'PUT', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pw, config }),
+      });
+      if (!res.ok) {
+        msg.textContent = (await readRefusal(res, 'Not saved.')).sentence;
+        return;
+      }
+      el('adm-sso-password').value = '';
+      msg.textContent = 'Saved.';
+      await loadSso();
+    } catch (_) {
+      msg.textContent = 'Pantheon did not answer. Nothing changed.';
+    } finally {
+      save.disabled = false;
+    }
+  });
+}
+
 function initAddUser() {
   fetch('/api/auth/policy', { credentials: 'same-origin' })
     .then(r => r.ok ? r.json() : null)
@@ -3962,7 +4054,7 @@ function initAll(mayAdminister = true) {
 }
 
 const _adminInits = [
-  initSignupToggle, initAddUser, initKeys, initRequire2fa, initCalDAV, initBackup, initDangerZone,
+  initSignupToggle, initAddUser, initKeys, initRequire2fa, initSso, initCalDAV, initBackup, initDangerZone,
   () => settingsModule.initIntegrations()
 ];
 let _adminInitialized = false;
@@ -3991,6 +4083,7 @@ function refreshAll(mayAdminister = true) {
   loadLeftBehind();
   loadKeys();
   loadRequire2fa();
+  loadSso();
   loadBuiltinTools();
   loadFeatures();
 }
