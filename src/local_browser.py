@@ -569,6 +569,19 @@ def host() -> LocalBrowsers:
         return _host
 
 
+def stop_started() -> bool:
+    """`B2503`. The app's shutdown hook: stop every browser this process
+    started, their screens and proxies with them. A process that never made the
+    host has none, and none is made to find that out. `atexit` stays as the
+    second line, for a stop that never reaches the hook."""
+    with _host_lock:
+        started = _host
+    if started is None:
+        return False
+    started.stop_all()
+    return True
+
+
 class LocalBrowserClient:
     """The calls the window and the tool make of a workstation's browser,
     answered by `host()`. Async like `WorkstationClient`; the browser itself

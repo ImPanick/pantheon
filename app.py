@@ -1882,6 +1882,12 @@ async def _startup_event():
         await asyncio.to_thread(_sweep_interrupted)
     except Exception as e:
         logger.warning(f"Cut-off step sweep skipped: {e}")
+    # `B2503`. A browser a crash left running is stopped before any is opened.
+    try:
+        from src.browser_leftovers import stop_left_behind as _stop_left_behind
+        await asyncio.to_thread(_stop_left_behind)
+    except Exception as e:
+        logger.warning(f"Left-behind browser sweep skipped: {e}")
     # Strong refs to fire-and-forget startup tasks. Without this, Python may
     # GC tasks created with `asyncio.create_task(...)` before they finish.
     _startup_tasks: list[asyncio.Task] = getattr(app.state, "_startup_tasks", [])
@@ -2295,6 +2301,12 @@ async def _shutdown_event():
         await mcp_manager.disconnect_all()
     except Exception as e:
         logger.warning(f"MCP shutdown error: {e}")
+    # `B2503`. Pantheon's own browsers stop with it, not only at `atexit`.
+    try:
+        from src.local_browser import stop_started as _stop_browsers
+        await asyncio.to_thread(_stop_browsers)
+    except Exception as e:
+        logger.warning(f"Browser shutdown error: {e}")
     logger.info("Application shutdown complete")
 
 

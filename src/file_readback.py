@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """`B2501`. "Done" is said of a file only when the file reads back.
 
 A write tool answered "Wrote N bytes" from the call it made, not from the file:

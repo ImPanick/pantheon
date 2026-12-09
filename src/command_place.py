@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """`B2502`. Every command says which machine it ran on, and an admin can keep
 commands off Pantheon's own machine.
 

@@ -108,6 +108,8 @@ def settle(intent: Optional[str], tool_name: Any, *, session_id: Optional[str],
         record_event(SETTLED_KIND, name=str(tool_name or "?"), session_id=session_id,
                      owner=owner, outcome=outcome or "ok", detail={"intent": intent})
     except Exception:
+        # `record_event` never raises; this guards only its import. An unsettled
+        # intent is the safe side: the next start says the step may not have run.
         pass
 
 
@@ -224,8 +226,10 @@ def sweep_interrupted(session_manager=None, *, now=None) -> Dict[str, Any]:
             logger.info("Could not tell chat %s about a cut-off step: %s", chat_id, type(e).__name__)
     try:
         session_manager.save_sessions()
-    except Exception:
-        pass
+    except Exception as e:
+        # The notes are in memory and saved with the next save; the rows above
+        # are the record either way.
+        logger.info("Could not save the chats told about cut-off steps: %s", type(e).__name__)
     if done["closed"]:
         logger.info("Closed %d step(s) a stop cut off; told %d chat(s)", done["closed"], done["chats_told"])
     return done
