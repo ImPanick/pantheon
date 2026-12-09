@@ -406,6 +406,8 @@ def setup_board_routes() -> APIRouter:
                 if scheduler is not None:
                     await scheduler.stop_task(run)
             except Exception:
+                # The goal is already sealed by the write above; a run that has
+                # finished or vanished meanwhile has nothing left to stop.
                 pass
         return await _call(lambda db: S.card_view(db, actor, cid))
 
