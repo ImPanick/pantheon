@@ -694,6 +694,8 @@ def _export_files(zf, app_state, keys, manifest):
             zf.writestr("files/memory.json", json.dumps(mine, indent=2, ensure_ascii=False))
             manifest["counts"]["memory.json"] = len(mine)
     except (OSError, ValueError):
+        # No memory.json, or one that will not parse: the export simply has no
+        # memory section. Nothing was changed, so there is nothing to undo.
         pass
     reports = _research_files(keys)
     for p in reports:

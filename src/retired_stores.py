@@ -104,6 +104,7 @@ def list_retired(data_dir: str) -> List[Dict[str, Any]]:
                         reason = line[len("Reason: "):].strip()
                         break
         except OSError:
+            # A copy without its note still lists, with the reason shown blank.
             pass
         out.append({"name": name, "reason": reason, "files": files, "bytes": size})
     return out
