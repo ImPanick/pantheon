@@ -11,7 +11,7 @@ from typing import Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from core.database import SessionLocal, Note
+from core.database import SessionLocal, Note, NoteVersion
 from core.middleware import INTERNAL_TOOL_USER
 from src.auth_helpers import require_user
 from src.env_flags import env_flag
@@ -19,6 +19,9 @@ from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.constants import DATA_DIR
 from src.upload_handler import reserve_upload_references
 from src.note_edits import note_base_is_current  # `B2490`
+from src.note_versions import (  # `B2491`
+    drop_note_versions, keep_note_version, note_snapshot, version_to_dict,
+)
 from sqlalchemy.orm.attributes import flag_modified
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
@@ -774,6 +777,7 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
                 body.content,
                 json.dumps(body.items) if body.items is not None else None,
             )
+            before = note_snapshot(note)  # `B2491`
             # `B1802`. A field left out of the body keeps its value; an explicit
             # null clears the six optional fields the editor's remove controls
             # send as null (a reminder's x, the last tag, the image, the card's
@@ -814,6 +818,8 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
             if body.agent_stream_completed_at is not None:
                 note.agent_stream_completed_at = body.agent_stream_completed_at
 
+            # `B2491`: the words this edit replaced, kept as a version.
+            keep_note_version(db, note, before, "user")
             db.commit()
             db.refresh(note)
             return _note_to_dict(note)
@@ -833,9 +839,56 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
             # let any user touch a row whose owner field was null/empty.
             if user is not None and note.owner != user:
                 raise HTTPException(404, "Note not found")
+            drop_note_versions(db, note.id)  # `B2491`
             db.delete(note)
             db.commit()
             return {"ok": True}
+        finally:
+            db.close()
+
+    # --- VERSIONS (`B2491`) ---
+    def _owned_note(db, request: Request, note_id: str) -> Note:
+        user = _owner(request)
+        note = db.query(Note).filter(Note.id == note_id).first()
+        if not note or (user is not None and note.owner != user):
+            raise HTTPException(404, "Note not found")
+        return note
+
+    @router.get("/{note_id}/versions")
+    def list_note_versions(request: Request, note_id: str):
+        db = SessionLocal()
+        try:
+            note = _owned_note(db, request, note_id)
+            rows = (db.query(NoteVersion)
+                    .filter(NoteVersion.note_id == note.id)
+                    .order_by(NoteVersion.created_at.desc())
+                    .all())
+            return {"versions": [version_to_dict(v) for v in rows]}
+        finally:
+            db.close()
+
+    @router.post("/{note_id}/versions/{version_id}/restore")
+    def restore_note_version(request: Request, note_id: str, version_id: str):
+        db = SessionLocal()
+        try:
+            note = _owned_note(db, request, note_id)
+            v = (db.query(NoteVersion)
+                 .filter(NoteVersion.id == version_id, NoteVersion.note_id == note.id)
+                 .first())
+            if not v:
+                raise HTTPException(404, "Version not found")
+            before = note_snapshot(note)
+            note.title = v.title or ""
+            note.content = v.content
+            note.items = v.items
+            flag_modified(note, "items")
+            note.note_type = v.note_type or "note"
+            # The words put back replace the current ones, which are kept,
+            # so the restore can itself be undone.
+            keep_note_version(db, note, before, "restore")
+            db.commit()
+            db.refresh(note)
+            return _note_to_dict(note)
         finally:
             db.close()
 

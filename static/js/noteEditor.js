@@ -126,4 +126,29 @@ export function draftFromSave(payload, now = Date.now()) {
   return d;
 }
 
-export default { attachNoteEditor, noteTheme, noteBase, draftFromSave, NOTE_LIVE_CLASS, NOTE_MIRRORED_CLASS };
+/**
+ * `B2491`. Who replaced a kept version, in the History list's words. A
+ * version is the state an edit replaced, so it is named for that edit.
+ */
+export function versionWho(source) {
+  if (source === 'agent') return "Before the assistant's edit";
+  if (source === 'restore') return 'Before a version was put back';
+  return 'Before your edit';
+}
+
+/** One line of a kept version for the History list: its title, then its text or its first items. */
+export function versionPreview(v, max = 140) {
+  if (!v) return '';
+  const parts = [];
+  const title = String(v.title ?? '').trim();
+  if (title) parts.push(title);
+  const text = String(v.content ?? '').replace(/\s+/g, ' ').trim();
+  if (text) parts.push(text);
+  else if (Array.isArray(v.items) && v.items.length) {
+    parts.push(v.items.map((it) => `${it?.done ? '\u2611' : '\u2610'} ${String(it?.text ?? '').trim()}`).join('  '));
+  }
+  const line = parts.join(' \u00b7 ') || '(empty)';
+  return line.length > max ? line.slice(0, max - 1).trimEnd() + '\u2026' : line;
+}
+
+export default { attachNoteEditor, noteTheme, noteBase, draftFromSave, versionWho, versionPreview, NOTE_LIVE_CLASS, NOTE_MIRRORED_CLASS };
