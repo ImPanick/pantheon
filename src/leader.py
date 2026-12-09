@@ -43,6 +43,24 @@ RENEW_EVERY = 10.0
 REPLICA_ID = (os.getenv("PANTHEON_REPLICA_ID", "").strip()
               or f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}")
 
+
+def _own_address() -> str:
+    """`B2456`. Where the other copies reach this one. `PANTHEON_REPLICA_ADDRESS`
+    when set (the chart sets it from the pod's IP); otherwise this host's
+    address on its network and `PANTHEON_REPLICA_PORT`, 7000 as in the image."""
+    given = os.getenv("PANTHEON_REPLICA_ADDRESS", "").strip().rstrip("/")
+    if given:
+        return given if "://" in given else f"http://{given}"
+    port = os.getenv("PANTHEON_REPLICA_PORT", "").strip() or "7000"
+    try:
+        host = socket.gethostbyname(socket.gethostname())
+    except OSError:
+        host = socket.gethostname()
+    return f"http://{host}:{port}"
+
+
+REPLICA_ADDRESS = _own_address()
+
 _state = {"leader": False}
 _became_leader: Optional[asyncio.Event] = None
 _renewer: Optional[asyncio.Task] = None
@@ -71,7 +89,7 @@ def _try_hold(me: str = REPLICA_ID) -> bool:
             update(LeaderLease)
             .where(LeaderLease.name == LEASE)
             .where((LeaderLease.holder == me) | (LeaderLease.expires_at < now))
-            .values(holder=me, expires_at=now + HOLD_FOR)
+            .values(holder=me, expires_at=now + HOLD_FOR, address=REPLICA_ADDRESS)
             .execution_options(synchronize_session=False)
         ).rowcount
         if took:
@@ -80,7 +98,8 @@ def _try_hold(me: str = REPLICA_ID) -> bool:
         if db.get(LeaderLease, LEASE) is not None:
             db.rollback()
             return False
-        db.add(LeaderLease(name=LEASE, holder=me, expires_at=now + HOLD_FOR, since=now))
+        db.add(LeaderLease(name=LEASE, holder=me, expires_at=now + HOLD_FOR, since=now,
+                           address=REPLICA_ADDRESS))
         try:
             db.commit()
         except IntegrityError:          # another copy made the row first
@@ -120,6 +139,19 @@ def holder() -> Optional[dict]:
         return {"holder": row.holder, "since": row.since.isoformat() if row.since else None,
                 "expires_at": row.expires_at.isoformat(), "this_copy": REPLICA_ID,
                 "leader": row.holder == REPLICA_ID}
+
+
+def leader_address() -> Optional[str]:
+    """`B2456`. Where to reach the copy that holds the lease now; None when
+    nobody holds it, it has run out, or this is SQLite."""
+    if alone():
+        return None
+    from core.database import LeaderLease, SessionLocal, utcnow_naive
+    with SessionLocal() as db:
+        row = db.get(LeaderLease, LEASE)
+        if row is None or row.expires_at < utcnow_naive() or not row.address:
+            return None
+        return row.address
 
 
 def _stop_this_copy() -> None:   # pragma: no cover - ends the process

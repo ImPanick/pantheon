@@ -2283,6 +2283,9 @@ class LeaderLease(Base):
     expires_at = Column(DateTime, nullable=False)
     #: UTC. When the holder first took it, so a hand-over shows in the row.
     since      = Column(DateTime, nullable=False)
+    #: `B2456`. Where the other copies reach the holder (`http://10.0.3.7:7000`),
+    #: so a request only it can answer, about a task it is running, goes to it.
+    address    = Column(String, nullable=True)
 
 
 class AutoApproveAcceptance(Base):

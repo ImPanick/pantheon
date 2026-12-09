@@ -98,7 +98,28 @@ Whatever the target, run **exactly one** `pantheon` container. It's not a statel
   copy takes it within thirty. A copy that finds its lease taken while it was out of touch stops
   itself so it restarts as a follower. `PANTHEON_REPLICA_ID` names a copy in that table (the
   host name and process by default). On SQLite there is no lease: everything starts as before.
-- Approvals, live agent runs and the workstation sessions they drive are held by that process.
+- Copies on PostgreSQL share one data directory (`./data`): accounts, roles and sign-ins are read
+  from it again when another copy changed them, and every write holds a lock on the file, so an
+  account made or a sign-out done on one copy holds on the others. That directory has to be the
+  same files for every copy: one host's folder, or a `ReadWriteMany` volume.
+- A request about tasks (`/api/tasks`, `/api/workflows`, Apollo's task runs, an agent's test run)
+  that reaches a copy without the lease is passed to the copy that holds it, with the person's
+  cookie, because that copy runs them. The lease records where to reach it:
+  `PANTHEON_REPLICA_ADDRESS`, or this host's IP and `PANTHEON_REPLICA_PORT` (7000). If the holder
+  doesn't answer, the person gets a 503 asking them to retry, and a new holder takes over within
+  thirty seconds.
+- Approvals in a chat, live agent runs and the workstation sessions they drive stay in the copy that
+  started them, so a person's requests have to keep reaching the same copy: the chart and the Swarm
+  router send each signed-in person to one copy by a cookie.
+
+What isn't shared yet, so plan around it with more than one copy:
+
+- An agent's own calls to task routes run on the copy the agent runs on.
+- Rate limits count the address of the copy that passed a request on, not the person's.
+- Copies talk to each other in plain HTTP, so keep them on a private network.
+- The mail cache and scheduled sends (`data/scheduled_emails.db`) are a SQLite file in the shared
+  directory, which every copy writes under SQLite's own file locks. SQLite on network storage is
+  fragile: give `./data` a volume whose locks work (not NFS without locking).
 
 Scale up, not out: more cores and memory on the host, more VMs per family. If you need the app to
 survive a host failure today, that's a cold standby restored from a backup, not a second replica.

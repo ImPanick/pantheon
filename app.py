@@ -700,6 +700,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 app.add_middleware(AuthMiddleware)
+# `B2456`: outermost. With more than one copy, a request about tasks is
+# passed to the copy that runs them (`src/leader_forward.py`), which checks
+# who is asking itself. A no-op on SQLite.
+from src.leader_forward import ForwardToTheLeader
+app.add_middleware(ForwardToTheLeader)
 logger.info("Auth middleware enabled")
 
 # ========= STATIC FILES =========

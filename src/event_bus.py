@@ -873,7 +873,15 @@ async def _handle_event(event_name: str, owner: Optional[str] = None,
     trigger = build_trigger(TRIGGER_SOURCE_EVENT, event_name, payload, origin=origin)
     try:
         due = await asyncio.to_thread(_count_event, event_name, resolved_owner, trigger, origin)
+        from src import leader as _leader
         for task_id, name, threshold in due:
+            if not _leader.is_leader():
+                # `B2456`. Another copy runs the tasks; `_count_event` has
+                # already written `next_run` and the trigger, so its loop takes
+                # this one. Run here, it could run beside that copy's.
+                logger.info("Event %r brought task '%s' to its threshold; the copy "
+                            "running tasks takes it", event_name, name)
+                continue
             if _task_scheduler:
                 # `P8-23`. The Nth event is the one the task runs for, so
                 # that is the payload it is handed. The N-1 events that only
