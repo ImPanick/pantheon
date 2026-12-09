@@ -30,6 +30,6 @@ def test_the_hour_is_read_as_stored(monkeypatch, stored, hour):
 def test_the_loop_uses_it_and_rereads_it_while_waiting():
     app = (Path(__file__).resolve().parent.parent / "app.py").read_text(encoding="utf-8")
     body = app[app.index("async def _skill_audit_nightly_loop"):]
-    body = body[:body.index("_startup_tasks.append(asyncio.create_task(_skill_audit_nightly_loop()))")]
+    body = body[:body.index("_as_leader(_skill_audit_nightly_loop)")]   # `B2452`: started by the copy that leads
     assert 'get_setting("skill_audit_hour", 2) or 2' not in body
     assert body.count("scheduled_audit_hour()") >= 2, "read before the wait and again during it"

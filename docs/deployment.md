@@ -87,10 +87,17 @@ does not build yet (`B2362`).
 Whatever the target, run **exactly one** `pantheon` container. It's not a stateless web tier:
 
 - The database is SQLite in `./data/app.db` by default, opened in WAL mode by one process.
-  `DATABASE_URL` takes a PostgreSQL URL and the schema carries PostgreSQL DDL, but SQLite is what
-  CI and the deployment host run. Treat PostgreSQL as unproven.
-- The mail pollers (`PANTHEON_INPROCESS_POLLERS`) and the scheduled-task runner
-  (`PANTHEON_INPROCESS_TASKS`) run inside the app. Two replicas would fire every task twice.
+  `DATABASE_URL` also takes a PostgreSQL URL (`postgresql://user:password@host:5432/pantheon`),
+  and CI's `postgres` job makes, upgrades and serves the app from a PostgreSQL 19 database on
+  every change. A PostgreSQL database an older Pantheon made gets the columns added since when
+  the app starts. More than one copy needs PostgreSQL: SQLite is one file for one process.
+- The mail pollers (`PANTHEON_INPROCESS_POLLERS`), the scheduled-task runner
+  (`PANTHEON_INPROCESS_TASKS`) and the nightly sweeps run inside the app. On PostgreSQL they run
+  on one copy only, whichever holds the *duties lease* (the `leader_leases` table): it renews the
+  lease every ten seconds, a copy that stops gives it up, and if the holder disappears another
+  copy takes it within thirty. A copy that finds its lease taken while it was out of touch stops
+  itself so it restarts as a follower. `PANTHEON_REPLICA_ID` names a copy in that table (the
+  host name and process by default). On SQLite there is no lease: everything starts as before.
 - Approvals, live agent runs and the workstation sessions they drive are held by that process.
 
 Scale up, not out: more cores and memory on the host, more VMs per family. If you need the app to

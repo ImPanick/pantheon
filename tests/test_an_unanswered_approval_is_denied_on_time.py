@@ -194,6 +194,12 @@ def test_the_app_starts_the_sweeper_with_its_other_background_loops():
                     and node.args and isinstance(node.args[0], ast.Call)
                     and isinstance(node.args[0].func, ast.Name)):
                 out.add(node.args[0].func.id)
+            # `B2452`: a loop only one copy may run starts through the duties
+            # lease, `_as_leader(loop)`, which makes the task once it leads.
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == "_as_leader" and node.args
+                    and isinstance(node.args[0], ast.Name)):
+                out.add(node.args[0].id)
         return out
 
     starters = [fn for fn in ast.walk(tree)

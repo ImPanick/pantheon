@@ -757,6 +757,43 @@ jobs:
       - run: python -m pytest -q
         if: steps.docs-check.outputs.docs_only != 'true'
 
+  # `B2451`. More than one copy of the app shares one database, and that is
+  # Postgres. `DATABASE_URL` always took one and no job ran it: this starts a
+  # Postgres server beside the runner and runs the tests that make a database
+  # on it, upgrade one an older Pantheon made, and serve the app from it. Each
+  # test makes and drops its own database, so they share the server safely.
+  # The password is the throwaway one this service is started with; nothing
+  # outside the job can reach it.
+  postgres:
+    name: Postgres (the app on a shared database)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: docker.io/library/postgres:19.0-alpine
+        env:
+          POSTGRES_USER: pantheon
+          POSTGRES_PASSWORD: pantheon-ci
+          POSTGRES_DB: pantheon
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pantheon"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: mkdir -p data
+      - name: The tests that run Pantheon on Postgres
+        env:
+          PANTHEON_TEST_POSTGRES_URL: postgresql://pantheon:pantheon-ci@127.0.0.1:5432/pantheon
+        run: python -m pytest -q -rs tests/test_pantheon_runs_on_postgres.py
+
   # `B2450`. The Swarm stack and the Helm chart are deployment files nobody
   # runs on a pull request, so this runs them as far as a runner can: the
   # chart linted and rendered with its defaults and with everything on, then

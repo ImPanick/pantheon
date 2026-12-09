@@ -2234,6 +2234,30 @@ class AgentRunReport(Base):
     )
 
 
+class LeaderLease(Base):
+    """`B2452`. Which copy of Pantheon runs the work only one copy may run.
+
+    The scheduled-task runner, the email pollers and the nightly sweeps each
+    assume they are the only one: two copies of the app on one database would
+    send a scheduled mail twice and run a task twice. So with more than one
+    copy, one of them holds this lease and runs that work, renews it every few
+    seconds, and gives it up when it stops; a copy that finds the lease run out
+    takes it (`src/leader.py`). One row per lease, by name.
+
+    On SQLite there is one copy by definition and the lease is not used. A new
+    table, so `init_db`'s `create_all` is its whole migration.
+    """
+    __tablename__ = "leader_leases"
+
+    name       = Column(String, primary_key=True)
+    #: The copy holding it: its host name, process and a random tag.
+    holder     = Column(String, nullable=False)
+    #: UTC. Past this, any copy may take it.
+    expires_at = Column(DateTime, nullable=False)
+    #: UTC. When the holder first took it, so a hand-over shows in the row.
+    since      = Column(DateTime, nullable=False)
+
+
 class AutoApproveAcceptance(Base):
     """`B1703` / `D-2026-10-30-01`. One person accepting Auto-approve's risk.
 
@@ -4712,6 +4736,80 @@ def _migrate_seed_email_account():
 # Any future migrations or schema changes that temporarily violate foreign-key
 # constraints will fail. To perform such operations, foreign_keys must be
 # temporarily disabled around the migration workflow.
+def _migrate_add_missing_columns(bind=None):
+    """`B2451`. Every column and index the models name and the database lacks,
+    on a database that is not SQLite.
+
+    `create_all` makes a table that is missing and leaves one that is there as
+    it found it, so a Postgres database made by an older Pantheon never got a
+    column added since: the ``_migrate_add_*`` functions below read the SQLite
+    file by its path and return when there is none, which on Postgres is
+    always. This compares the models with what the inspector reports and adds
+    the difference with a plain ``ALTER TABLE ... ADD COLUMN``, typed by the
+    database's own dialect. A column the model requires is added with the
+    model's default where it has one, and as nullable where it has none, so a
+    table with rows in it still takes it. SQLite keeps its own migrations, which
+    this leaves alone. Idempotent: a column that is there is left as it is."""
+    bind = bind or engine
+    if bind.dialect.name == "sqlite":
+        return []
+    log = logging.getLogger(__name__)
+    added = []
+    try:
+        insp = inspect(bind)
+        present = set(insp.get_table_names())
+        with bind.begin() as conn:
+            for table in Base.metadata.sorted_tables:
+                if table.name not in present:
+                    continue
+                have = {c["name"] for c in insp.get_columns(table.name)}
+                for column in table.columns:
+                    if column.name in have:
+                        continue
+                    ddl = f"{column.type.compile(dialect=bind.dialect)}"
+                    default = _column_default_sql(column, bind)
+                    if default is not None:
+                        ddl += f" DEFAULT {default}"
+                        if not column.nullable:
+                            ddl += " NOT NULL"
+                    preparer = bind.dialect.identifier_preparer
+                    conn.execute(text(
+                        f"ALTER TABLE {preparer.quote(table.name)} "
+                        f"ADD COLUMN {preparer.quote(column.name)} {ddl}"))
+                    added.append(f"{table.name}.{column.name}")
+            for table in Base.metadata.sorted_tables:
+                if table.name not in present:
+                    continue
+                for index in table.indexes:
+                    index.create(bind=conn, checkfirst=True)
+    except Exception as exc:
+        log.warning("Adding the columns this database lacks failed: %s", exc)
+        return added
+    if added:
+        log.info("Migrated: added %d column(s): %s", len(added), ", ".join(added))
+    return added
+
+
+def _column_default_sql(column, bind):
+    """The SQL for a column's default, or None: the model's server default
+    where it states one, else its Python default when that is a plain value."""
+    server = column.server_default
+    if server is not None and getattr(server, "arg", None) is not None:
+        arg = server.arg
+        return arg if isinstance(arg, str) else str(arg.compile(dialect=bind.dialect))
+    python = column.default
+    if python is None or not getattr(python, "is_scalar", False):
+        return None
+    value = python.arg
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return "'" + value.replace("'", "''") + "'"
+    return None
+
+
 def init_db():
     """
     Initialize the database by creating all tables.
@@ -4719,6 +4817,7 @@ def init_db():
     """
     _migrate_model_endpoints()
     Base.metadata.create_all(bind=engine)
+    _migrate_add_missing_columns()               # `B2451`: Postgres, before any read
     # `B2411`. First, before anything below reads a session through the ORM,
     # whose SELECT names these columns.
     _migrate_add_label_columns()
