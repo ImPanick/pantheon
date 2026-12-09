@@ -22,8 +22,14 @@ from routes.auth_routes import setup_auth_routes, DeleteUserRequest
 def _erasure_is_not_this_test(monkeypatch):
     """`B2450`: a delete now erases what the account owned. That is
     `test_deleted_account_data_is_never_inherited.py`'s subject; here it is
-    stubbed so a stub manager never reaches this machine's real stores."""
-    monkeypatch.setattr("routes.auth_routes.erase_owner",
+    stubbed so a stub manager never reaches this machine's real stores.
+
+    Patched in the globals of the `setup_auth_routes` this file imported, not
+    by module path: another test that reloads `routes.auth_routes` leaves
+    `sys.modules` naming a newer module than the one these routes close over,
+    and a by-path patch then misses them. CI's full run erased 31 of another
+    test's events for "bob" that way."""
+    monkeypatch.setitem(setup_auth_routes.__globals__, "erase_owner",
                         lambda app_state, keys, workstation_owner=None: {"erased": {}, "left": []})
 
 
