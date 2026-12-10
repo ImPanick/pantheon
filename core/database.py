@@ -1033,6 +1033,34 @@ class DocumentFolder(TimestampMixin, Base):
     )
 
 
+class DocumentTemplate(TimestampMixin, Base):
+    """`B2485` — a document a person made once to start others from.
+
+    The owner, 2026-12-09: *"a user creates an initial template, and then that
+    template can be saved and reused in the future infinitely."* The text is
+    the document as written, with `{{Field}}` (or `{{Field|default}}`) where
+    each new copy takes its own words; `src/document_templates.py` reads the
+    fields and fills them. Its own table, not a flag on `documents`, so no
+    library list, search, tidy or agent tool that reads documents has to learn
+    to skip it. A new table only, so `init_db`'s `create_all` is the whole
+    migration. One name per owner: saving under a name that is taken replaces
+    that template, once the person says so.
+    """
+    __tablename__ = "document_templates"
+
+    id          = Column(String, primary_key=True, index=True)
+    owner       = Column(String, nullable=True, index=True)
+    name        = Column(String, nullable=False)
+    description = Column(String, nullable=True)
+    language    = Column(String, nullable=True)
+    content     = Column(Text, nullable=False, default="")
+    use_count   = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        Index("ix_document_templates_owner_name", "owner", "name", unique=True),
+    )
+
+
 class DocumentPlan(Base):
     """`B1018` — a document reorganisation waiting for its person's answer.
 

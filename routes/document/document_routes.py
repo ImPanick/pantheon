@@ -2341,5 +2341,8 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
     # `P21-01`. Folders, on this router so they share its feature gate.
     from routes.document.document_folder_routes import register_document_folder_routes
     register_document_folder_routes(router)
+    # `B2485`. Templates, on the same router and gate.
+    from routes.document.document_template_routes import register_document_template_routes
+    register_document_template_routes(router)
 
     return router

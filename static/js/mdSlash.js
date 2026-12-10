@@ -11,7 +11,8 @@ import mdRibbon from './mdRibbon.js';
  * What the menu offers. `md` runs through the toolbar's own
  * `applyMdFormat`, so a pick is the same edit as the ribbon button;
  * `assist` asks the writing assistant, at the cursor or (with `section`) on
- * the whole section; `open` opens one of the ribbon's menus.
+ * the whole section; `open` opens one of the ribbon's menus; `insert:
+ * 'field'` puts a template's `{{Field}}` at the cursor (`B2485`).
  */
 export const SLASH_COMMANDS = [
   { id: 'h1', label: 'Heading 1', hint: 'Big section heading', md: 'style:h1', keys: 'title h1 heading' },
@@ -28,6 +29,7 @@ export const SLASH_COMMANDS = [
   { id: 'footnote', label: 'Footnote', hint: 'A numbered note', md: 'footnote', keys: 'footnote note reference' },
   { id: 'link', label: 'Link', hint: 'A web address', md: 'link', keys: 'link url' },
   { id: 'hr', label: 'Divider', hint: 'A line across the page', md: 'hr', keys: 'divider rule line separator hr' },
+  { id: 'field', label: 'Template field', hint: 'A blank to fill in each copy', insert: 'field', keys: 'field template blank placeholder variable' },
   { id: 'continue', label: 'Continue writing', hint: 'The assistant writes the next paragraph', assist: 'continue', keys: 'ai continue write next more' },
   { id: 'ask', label: 'Ask AI…', hint: 'Tell the assistant what to write', open: 'assist', keys: 'ai ask write draft assistant' },
   { id: 'improve-section', label: 'Improve this section', hint: 'Rewrite the section the cursor is in', assist: 'improve', section: true, keys: 'ai improve rewrite section polish' },

@@ -13,6 +13,7 @@ import emojiPicker from './emojiPicker.js';
 import markdownModule from './markdown.js';
 import mdRibbon from './mdRibbon.js';
 import mdSlash from './mdSlash.js';   // `B2481`: the writing ribbon
+import docTemplates from './docTemplates.js';   // `B2485`: templates to reuse
 import codeRunnerModule from './codeRunner.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
@@ -7413,7 +7414,67 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       _runAssist(cmd.assist, { span: [sec.from, sec.to] });
     } else if (cmd.assist) {
       _runAssist(cmd.assist);
+    } else if (cmd.insert === 'field') {
+      _insertTemplateField(ta, from);
     }
+  }
+
+  // ── `B2485`: templates ──
+
+  /** The template each open document was opened to edit, by document id, so
+   *  Save as template offers that name back. */
+  const _templateOf = new Map();
+
+  /** Put a `{{Field}}` at `at`, with its name selected to type over. */
+  function _insertTemplateField(ta, at) {
+    _replaceRange(ta, at, at, '{{Field}}');
+    try { ta.setSelectionRange(at + 2, at + 7); } catch (_) {}
+  }
+
+  function _saveAsTemplate() {
+    const ta = document.getElementById('doc-editor-textarea');
+    const d = docs.get(activeDocId);
+    return docTemplates.saveAsTemplate({
+      apiBase: API_BASE,
+      ui: uiModule,
+      content: ta ? ta.value : (d?.content || ''),
+      language: document.getElementById('doc-language-select')?.value || d?.language || 'markdown',
+      title: d?.title || '',
+      templateName: _templateOf.get(activeDocId) || '',
+    });
+  }
+
+  /** Store `{title, content, language}` as a new document and open it. */
+  async function _openAsNewDocument({ title, content, language }, templateName = '') {
+    const sid = sessionModule?.getCurrentSessionId?.() || null;
+    try {
+      const res = await fetch(`${API_BASE}/api/document`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ session_id: sid, title: title || '', content: content || '', language: language || 'markdown', provenance: 'authored_here' }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const created = await res.json();
+      if (!created || !created.id) throw new Error('missing id');
+      if (templateName) _templateOf.set(created.id, templateName);
+      addDocToTabs(created, sid);
+      if (!isOpen) openPanel();
+      switchToDoc(created.id);
+    } catch (e) {
+      console.error('Failed to open the template as a document:', e);
+      uiModule?.showError?.('Could not create the document from that template.');
+    }
+  }
+
+  function _openTemplates() {
+    docTemplates.openTemplates({
+      apiBase: API_BASE,
+      ui: uiModule,
+      zIndex: topPortalZ(),
+      onCreate: (made) => _openAsNewDocument(made),
+      onEdit: ({ name, content, language }) => _openAsNewDocument({ title: name, content, language }, name),
+    });
   }
 
   // ── `B2484`: the bar over a selection ──
@@ -10604,7 +10665,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     options.push(
       { label: 'Export Markdown', fn: exportDocument },
       { label: 'Print as PDF', fn: exportAsPdf },
-      { label: 'Export as Word', fn: exportAsDocx },
+      { label: 'Export as Word', fn: exportAsDocx, _divider: true },
+      { label: 'Save as template\u2026', fn: _saveAsTemplate },   // `B2485`
+      { label: 'New from template\u2026', fn: _openTemplates },
     );
 
     options.forEach(opt => {
