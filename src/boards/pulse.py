@@ -28,7 +28,9 @@ rules hold the same either way round.
   (`src/boards/qa.py`). The tester's card starts like any Ready card.
 
 - **Issues** (boards linked to a repository). Each round first brings new
-  and changed issues on, at most every `issues.SYNC_EVERY` per board.
+  and changed issues on, at most every `issues.SYNC_EVERY` per board, then
+  closes the issue of each card in Done whose QA passed, with a note on the
+  fix (`issues.close_done`).
 
 It runs every `PULSE_EVERY` seconds, jittered, on the copy that holds the
 duties lease (`src/leader.py`), and at once when a card is filed or moved to
@@ -348,8 +350,11 @@ async def pulse_loop(auth_manager: Any = None) -> None:
             # Boards linked to a repository bring its new and changed issues
             # on first (`src/boards/issues.py`), every `SYNC_EVERY`, so this
             # round triages them.
-            from src.boards.issues import sync_due
+            from src.boards.issues import close_done, sync_due
             await sync_due()
+            # An issue's card in Done whose QA passed closes its issue, with
+            # a note on the fix (the owner's ruling, 2026-12-10).
+            await close_done()
         except Exception as err:
             logger.warning("board issue sync failed this round: %s", err)
         try:

@@ -41,7 +41,8 @@ HANDOFF_ASK = (
     "End your final report with a QA hand-off under the heading “QA hand-off”, in three parts: "
     "What changed, How to run it (the commands, the port or the page to open), and What to check "
     "(each thing a tester should see working). A model that can see may test it after you, from "
-    "this alone, so write it for someone who wasn't there.")
+    "this alone, so write it for someone who wasn't there. If you ran it and checked each line by "
+    "eye yourself, end with one line on its own: QA: pass, or QA: fail.")
 
 WORK_LINES = (
     "This goal is card {ref} on the board “{board}”. Work the card with the `board` tool: "

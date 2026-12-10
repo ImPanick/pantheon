@@ -57,6 +57,9 @@ HANDOFF_MAX = 6000
 CHECKS_PER_PULSE = 5
 
 _HEAD = re.compile(r"^[ \t>#*_-]*QA[ \t]+hand[- ]?off\b[^\n]*$", re.IGNORECASE | re.MULTILINE)
+#: The verdict line a tester (or a builder Pantheon found can see) ends with.
+_VERDICT = re.compile(r"^[ \t>#*_-]*QA(?:[ \t]+verdict)?[ \t*_]*[:\u2013\u2014-][ \t*_]*(pass(?:ed)?|fail(?:ed)?)\b",
+                      re.IGNORECASE | re.MULTILINE)
 
 QA_LEAD = {
     "name": "QA tester",
@@ -68,7 +71,8 @@ QA_LEAD = {
         "Check each line under What to check by eye, and write what you saw for each, pass or fail.",
         "Change no code: file anything broken as a new card with what you saw and how to see it again.",
         "Stop what you started when you're done, so the machine has its memory back.",
-        "Report pass or fail for each check.",
+        "Report pass or fail for each check, then end with one line on its own: QA: pass when "
+        "every check passed, or QA: fail.",
     ],
     "tools": ["read_file", "ls", "grep", "glob", "bash", "computer", "update_plan", "use_skill"],
 }
@@ -236,17 +240,21 @@ def open_qa_card(db, card):
 
 def due(db, board) -> List[Any]:
     """Review cards whose goal is done and whose builder hasn't been checked
-    for this goal. A QA card's own goal finishing asks for nothing more."""
+    for this goal. A QA card's own goal finishing asks for nothing more. An
+    issue's card a person moved on to Done first is checked too, since its
+    issue closes only once QA passes (`issues.close_done`)."""
     from core.database import Card
-    review = {c.id for c in S.columns_of(db, board) if c.kind == "review"}
-    if not review:
+    cols = {c.id: c.kind for c in S.columns_of(db, board) if c.kind in ("review", "done")}
+    if "review" not in cols.values():
         return []
     rows = (db.query(Card).filter(Card.board_id == board.id, Card.archived == False,  # noqa: E712
-                                  Card.column_id.in_(review), Card.goal_id.isnot(None))
+                                  Card.column_id.in_(list(cols)), Card.goal_id.isnot(None))
             .order_by(Card.rank, Card.number).all())
     out = []
     for card in rows:
         if card.source == SOURCE:
+            continue
+        if cols.get(card.column_id) == "done" and card.source != "issue":
             continue
         goal = _goal(db, card)
         if goal is None or goal.state != "done" or noted(db, card) is not None:
@@ -353,6 +361,55 @@ def hand(db, actor: S.Actor, card_id: Any) -> Dict[str, Any]:
     S.record(db, board, card, HANDED_EVENT, actor, goal=got.get("goal"), model=model,
              qa=f"{board.key}-{qa_card.number}", room=room)
     return {"card": card, "qa_card": qa_card, "model": model, "why": ""}
+
+
+# ── the verdict ──────────────────────────────────────────────────────────────
+
+def verdict_of(report: Any) -> Optional[str]:
+    """"pass" or "fail" from a report's last QA verdict line, or None."""
+    found = _VERDICT.findall(str(report or ""))
+    if not found:
+        return None
+    return "pass" if found[-1].lower().startswith("pass") else "fail"
+
+
+def _latest_qa_card(db, card):
+    from core.database import Card
+    return (db.query(Card).filter(Card.parent_id == card.id, Card.archived == False,  # noqa: E712
+                                  Card.source == SOURCE)
+            .order_by(Card.number.desc()).first())
+
+
+def result(db, card) -> Dict[str, Any]:
+    """Whether the card's work passed QA, from the latest QA card's report;
+    with none, from the builder's own report when Pantheon found it can see
+    (`check`). Never from a builder that can't see, whatever it says.
+    Answers `{"verdict": "pass"|"fail"|None, "by", "ref", "report", "why"}`."""
+    from core.database import Board
+    board = db.query(Board).filter(Board.id == card.board_id).first()
+    key = board.key if board is not None else "?"
+    sub = _latest_qa_card(db, card)
+    if sub is not None:
+        ref = f"{key}-{sub.number}"
+        goal = _goal(db, sub)
+        if goal is None or goal.state != "done":
+            return {"verdict": None, "by": None, "ref": ref, "report": "",
+                    "why": f"QA ({ref}) hasn't finished."}
+        report = _final_report(db, goal)
+        got = verdict_of(report)
+        model = _handed(db, card).get("model")
+        why = {"pass": "", "fail": f"QA ({ref}) failed."}.get(
+            got, f"QA ({ref}) finished without a pass or fail line.")
+        return {"verdict": got, "by": model, "ref": ref, "report": report, "why": why}
+    note = noted(db, card)
+    if note is not None and note.get("sees") is True:
+        goal = _goal(db, card)
+        report = _final_report(db, goal) if goal is not None and goal.state == "done" else ""
+        got = verdict_of(report)
+        why = {"pass": "", "fail": "The builder's own check failed."}.get(
+            got, "The builder can see but didn't say whether its own check passed.")
+        return {"verdict": got, "by": note.get("model"), "ref": None, "report": report, "why": why}
+    return {"verdict": None, "by": None, "ref": None, "report": "", "why": "QA hasn't run on this card."}
 
 
 def pass_board(db, board) -> Dict[str, List[str]]:
