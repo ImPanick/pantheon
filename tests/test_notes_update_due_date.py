@@ -57,6 +57,9 @@ def _install_fakes(monkeypatch, note, parse=None):
     fake_core_db.SessionLocal = lambda: FakeDB()
     fake_core_db.Note = MagicMock()  # only used as a query/filter argument
     monkeypatch.setitem(sys.modules, "core.database", fake_core_db)
+    # This fake database has no versions table; keeping a version is
+    # `B2491`'s own test (test_a_note_keeps_its_earlier_versions.py).
+    monkeypatch.setattr("src.tools.notes.keep_note_version", lambda *a, **k: None)
 
     calls = {"parsed": []}
 

@@ -17887,6 +17887,389 @@ mark.doc-find-mark.current {
 .doc-font-l .doc-line-numbers { font-size: 15px !important; }
 .doc-email-richbody.doc-font-m { font-size: 15px !important; }
 .doc-email-richbody.doc-font-l { font-size: 17px !important; }
+
+/* `B2479`: the Visual view of a markdown document (`static/js/mdLiveEditor.js`).
+   It sits over the source editor inside the same wrap, so every view that
+   hides the wrap (Preview, the PDF pane, a run) hides it too. The source
+   layers stay laid out underneath, only unseen: the textarea keeps its text
+   and selection, which the toolbar and save still read. While an edit waits
+   for review (diff mode) the source view comes back, because the review is
+   drawn there. */
+.doc-md-live {
+  display: none;
+  position: absolute;
+  inset: 0;
+  /* No z-index: it comes after the source layers in the wrap, and they are
+     hidden (so take no clicks) while it shows. */
+  background: var(--bg);
+  --doc-font-size: 14px;
+}
+.doc-md-live .cm-editor { height: 100%; }
+/* The app's ring paints on .cm-content, the focused element; this hides only CodeMirror's own dotted box around the wrapper. */
+:is(.doc-md-live, .note-md-live) .cm-editor.cm-focused { outline-color: transparent; }
+.doc-editor-wrap.doc-font-m .doc-md-live { --doc-font-size: 15px; }
+.doc-editor-wrap.doc-font-l .doc-md-live { --doc-font-size: 17px; }
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-md-live { display: block; }
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-line-numbers,
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-editor-highlight,
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-editor-textarea { visibility: hidden; }
+/* `B2480`: what the Visual view draws as itself. A block (table, formula,
+   diagram, picture) is drawn by the Preview's renderer and turns back into
+   its text when the cursor reaches it, so it reads as a quiet panel that says
+   it can be clicked, never as a second document. */
+:is(.doc-md-live, .note-md-live) .cm-md-drawn { cursor: text; }
+:is(.doc-md-live, .note-md-live) div.cm-md-drawn {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  overflow-x: auto;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+:is(.doc-md-live, .note-md-live) div.cm-md-drawn:hover {
+  border-color: var(--ctl-edge);
+  background: var(--ctl-tint);
+}
+:is(.doc-md-live, .note-md-live) .cm-md-drawn-math { text-align: center; }
+:is(.doc-md-live, .note-md-live) .cm-md-drawn-image img { max-width: 100%; height: auto; border-radius: 6px; }
+:is(.doc-md-live, .note-md-live) .cm-md-drawn-table table { margin: 0 !important; }
+:is(.doc-md-live, .note-md-live) span.cm-md-drawn-math-inline { padding: 0 1px; border-radius: 4px; }
+:is(.doc-md-live, .note-md-live) span.cm-md-drawn-math-inline:hover { background: var(--ctl-tint); }
+:is(.doc-md-live, .note-md-live) .cm-md-task {
+  margin: 0 6px 0 0;
+  vertical-align: -2px;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--ctl-accent);
+  cursor: pointer;
+}
+/* `B2481`: the writing ribbon under the toolbar of a markdown document. Its
+   groups carry a caption; the toolbar's own B/I/S, heading, list, link,
+   image and code controls step aside while it shows. */
+.doc-md-toolbar.has-ribbon .md-ribbon-moves { display: none !important; }
+.doc-md-ribbon {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  padding: 3px 8px 2px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+.md-ribbon-groups {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.md-ribbon-groups::-webkit-scrollbar { display: none; }
+.md-ribbon-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.md-ribbon-group:last-child { border-right: none; }
+.md-ribbon-row { display: flex; align-items: center; gap: 1px; }
+.md-ribbon-caption {
+  font-size: 10px;
+  line-height: 1.2;
+  color: color-mix(in oklab, var(--fg) 50%, var(--fg-muted));
+  padding-top: 1px;
+  user-select: none;
+}
+.md-ribbon-btn {
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--fg);
+  opacity: 0.85;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px 7px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.md-ribbon-btn:hover { opacity: 1; background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.md-ribbon-btn.is-active {
+  opacity: 1;
+  color: var(--chip-on-fg, var(--red));
+  background: color-mix(in srgb, var(--ctl-accent) 14%, transparent);
+}
+.md-ribbon-wide {
+  justify-content: space-between;
+  min-width: 132px;
+  gap: 6px !important;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+.md-ribbon-style-name { overflow: hidden; text-overflow: ellipsis; }
+.md-ribbon-count {
+  align-self: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.doc-overflow-item.is-current { color: var(--chip-on-fg, var(--red)); }
+.md-table-picker { padding: 8px; }
+.md-table-picker-label { font-size: 11px; color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); padding: 0 2px 6px; }
+.md-table-picker-grid { display: grid; gap: 3px; }
+.md-table-picker-cell {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: none;
+  cursor: pointer;
+}
+.md-table-picker-cell.on {
+  border-color: var(--ctl-accent);
+  background: color-mix(in srgb, var(--ctl-accent) 22%, transparent);
+}
+/* `B2482`: the writing assistant's menu and its busy state. */
+.md-assist-menu { width: 280px; max-width: calc(100vw - 16px); padding: 6px; }
+.md-assist-ask { margin: 0 0 6px; }
+.md-assist-input, .md-assist-select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.md-assist-input:focus, .md-assist-select:focus { outline: 2px solid var(--ctl-accent); outline-offset: -1px; }
+.md-assist-hint, .md-assist-label {
+  font-size: 11px;
+  color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted));
+  padding: 6px 4px 4px;
+}
+.md-assist-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 2px 4px; }
+.md-assist-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.md-assist-chip:hover:not(:disabled) { border-color: var(--ctl-accent); }
+.md-assist-menu button:disabled, .md-assist-select:disabled {
+  cursor: default;
+  color: color-mix(in oklab, var(--fg) 45%, var(--fg-muted));
+}
+.md-ribbon-btn.is-busy { color: var(--chip-on-fg, var(--red)); }
+.md-ribbon-btn.is-busy svg { animation: md-assist-pulse 1.2s ease-in-out infinite; }
+@keyframes md-assist-pulse { 50% { transform: scale(0.7) rotate(45deg); } }
+@media (prefers-reduced-motion: reduce) { .md-ribbon-btn.is-busy svg { animation: none; } }
+.md-ribbon-stop { color: var(--chip-on-fg, var(--red)); font-size: 12px; padding: 0 8px; }
+/* `B2483`: the slash menu at the caret. */
+.md-slash-menu { width: 260px; max-width: calc(100vw - 16px); max-height: 300px; overflow-y: auto; padding: 4px; }
+.md-slash-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; text-align: left; }
+.md-slash-item.is-current { background: color-mix(in srgb, var(--fg) 9%, transparent); }
+.md-slash-name { font-size: 13px; color: var(--fg); }
+.md-slash-hint { font-size: 11px; color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); }
+/* `B2484`: the bar over a selection. */
+.md-sel-bar {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  box-shadow: 0 4px 14px var(--shadow-ink-3);
+}
+.md-sel-bar-btn {
+  padding: 4px 9px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.md-sel-bar-btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+/* `B2487`: the outline menu */
+.md-outline-menu {
+  min-width: 240px;
+  max-width: 360px;
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+}
+.md-outline-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: calc(var(--md-outline-depth, 0) * 14px);
+}
+.md-outline-row .md-outline-go {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.md-outline-row.is-current .md-outline-go {
+  color: var(--accent-primary, var(--red, #4a9eff));
+  font-weight: 600;
+}
+.md-outline-move {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
+  cursor: pointer;
+}
+.md-outline-move:hover:not(:disabled) { border-color: var(--border); color: var(--fg); }
+.md-outline-move:disabled { color: color-mix(in oklab, var(--fg) 20%, var(--fg-muted)); cursor: default; }
+.md-outline-menu > .empty-state { max-width: 280px; }
+/* `B2488`: the Comments menu */
+.md-comments-menu {
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  max-height: min(65vh, 480px);
+  overflow-y: auto;
+  padding: 6px;
+}
+.md-comment-new {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 4px 8px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+.md-comment-quote {
+  font-size: 12px;
+  font-style: italic;
+  color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
+  overflow-wrap: anywhere;
+}
+.md-comment-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 56px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.md-comment-save {
+  align-self: flex-end;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 6px;
+  background: var(--accent-primary, var(--red, #4a9eff));
+  color: var(--on-accent, #fff);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-ink-1);
+}
+.md-comment-save:disabled { cursor: progress; }
+.md-comments-hint, .md-comments-empty {
+  padding: 8px 6px;
+  font-size: 12px;
+  color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
+}
+.md-comment {
+  padding: 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+.md-comment + .md-comment { margin-top: 4px; }
+.md-comment:hover { border-color: var(--border); }
+.md-comment.is-resolved .md-comment-body { color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.md-comment-go {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--accent-primary, var(--red, #4a9eff));
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.md-comment.is-detached .md-comment-go { color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); text-decoration: line-through; }
+.md-comment-body {
+  margin: 3px 0 4px;
+  font-size: 13px;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.md-comment-actions { display: flex; gap: 8px; }
+.md-comment-act, .md-comments-toggle {
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
+  cursor: pointer;
+}
+.md-comment-act:hover, .md-comments-toggle:hover { color: var(--fg); text-decoration: underline; }
+.md-comment-delete:hover { color: var(--red); }
+.md-comments-toggle { display: block; margin: 6px 6px 2px; }
+
+
+/* `B2485`: the template picker and its fill form */
+.doc-templates-box { width: min(520px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 48px)); display: flex; flex-direction: column; }
+.doc-templates-box .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.doc-templates-close { border: none; background: none; color: var(--fg-muted); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.doc-templates-close:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.doc-templates-body { overflow-y: auto; }
+.doc-templates-note { color: color-mix(in oklab, var(--fg) 40%, var(--fg-muted)); font-size: 13px; line-height: 1.5; margin: 4px 0; }
+.doc-templates-note code { font-size: 12px; }
+.doc-templates-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.doc-templates-row { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name actions" "meta actions"; align-items: center; gap: 2px 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.doc-templates-name { grid-area: name; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-templates-meta { grid-area: meta; font-size: 12px; color: color-mix(in oklab, var(--fg) 40%, var(--fg-muted)); }
+.doc-templates-actions { grid-area: actions; display: flex; gap: 4px; }
+.doc-templates-footer { justify-content: flex-end; margin-top: 12px; }
+.doc-templates-btn { padding: 5px 11px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font-size: 12px; cursor: pointer; box-shadow: 0 1px 3px var(--shadow-ink-1); }
+.doc-templates-btn:hover { background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
+.doc-templates-btn.is-primary { background: var(--accent-primary, var(--red, #4a9eff)); border-color: transparent; color: var(--on-accent, #fff); }
+.doc-templates-btn.is-primary:hover { background: var(--accent-primary, var(--red, #4a9eff)); filter: brightness(1.15); }
+.doc-templates-btn:disabled { cursor: default; filter: saturate(0.6); }
+.doc-templates-form { display: flex; flex-direction: column; gap: 4px; }
+.doc-templates-label { font-size: 12px; font-weight: 600; color: var(--fg); margin-top: 6px; }
+.doc-templates-input { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; resize: vertical; }
+@media (max-width: 600px) {
+  .doc-templates-row { grid-template-columns: 1fr; grid-template-areas: "name" "meta" "actions"; }
+  .doc-templates-btn { min-height: 36px; }
+}
+@media (max-width: 600px) {
+  .md-ribbon-caption, .md-ribbon-count { display: none; }
+  .md-ribbon-wide { min-width: 108px; }
+  .md-ribbon-btn { min-width: 36px; min-height: 36px; }
+}
 /* Markdown base text should match chat text color, not code color */
 .doc-editor-highlight .language-markdown {
   color: var(--fg) !important;
@@ -19004,6 +19387,15 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
   padding-left: 12px;
   margin: 0.6em 0;
   color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted));
+}
+/* `B2487`: in a document's Preview a footnote number goes to its note. Chat
+   markdown draws the numbers and the list (`sup.md-fnref`, `.md-footnotes`). */
+.doc-md-preview sup.md-fnref { cursor: pointer; }
+.doc-md-preview sup.md-fnref:hover,
+.doc-md-preview sup.md-fnref:focus-visible { text-decoration: underline; }
+.doc-md-preview .md-footnotes li.is-flash {
+  background: color-mix(in oklab, var(--accent-primary, var(--red, #4a9eff)) 14%, transparent);
+  border-radius: 4px;
 }
 
 /* ---- Active state for doc action icon buttons ---- */
@@ -41425,6 +41817,188 @@ body.notes-mobile-mode.notes-drag-mode .note-card-pin.active {
   font-family: inherit;
 }
 .note-form-content:focus { border-color: var(--fg); }
+
+/* `B2490`: a note's text in the documents' Visual editor
+   (`static/js/noteEditor.js`). It takes the textarea's place and look; the
+   textarea stays in the form, unseen, as what Save reads. While the phone's
+   reading view shows (`note-form-reading`), the editor waits behind it. */
+.note-form-content.note-form-content--live { display: none; }
+.note-md-live {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 8px;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: text;
+}
+.note-md-live:focus-within { border-color: var(--fg); }
+.note-md-live .cm-placeholder { color: color-mix(in oklab, var(--fg) 45%, var(--fg-muted)); }
+.note-form-reading .note-md-live { display: none; }
+.note-fullscreen-overlay .note-md-live {
+  font-size: 15px;
+  min-height: 55vh;
+}
+
+/* `B2491`: the note form's History panel, its kept versions newest first. */
+.note-history {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.note-history-head { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.note-history-loading { margin: 0; font-size: 12px; color: var(--fg-muted); }
+.note-history-list { list-style: none; margin: 0; padding: 0; }
+.note-history-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "meta btn" "preview btn";
+  gap: 2px 10px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.note-history-row:first-child { border-top: 0; }
+.note-history-meta { grid-area: meta; display: flex; gap: 8px; font-size: 12px; }
+.note-history-who { font-weight: 600; }
+.note-history-meta time { color: var(--fg-muted); }
+.note-history-preview {
+  grid-area: preview;
+  font-size: 12px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.note-history-restore { grid-area: btn; }
+
+/* `B2492`: sharing a note. The Share panel in the note form reuses the
+   History panel's box; the "Shared with you" section follows the person's
+   own notes; a shared note opens in its own dialog. */
+.note-share-add-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.note-share-name {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+.note-share select {
+  padding: 4px 6px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+.note-share-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.note-share-who { flex: 1 1 auto; font-weight: 600; overflow-wrap: anywhere; }
+.note-card-shared {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.notes-shared-section { margin-top: 12px; }
+.notes-shared-head { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.notes-shared-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.notes-shared-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  max-height: 220px;
+  overflow: hidden;
+}
+.notes-shared-card:hover { border-color: color-mix(in srgb, var(--fg) 28%, var(--border)); }
+.notes-shared-title { font-weight: 600; font-size: 13px; }
+.notes-shared-who { font-size: 11px; color: var(--fg-muted); }
+.notes-shared-items, .note-shared-items { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.notes-shared-items li.done, .note-shared-items .done { text-decoration: line-through; color: var(--fg-muted); }
+.modal.note-shared-modal {
+  background: rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+.note-shared-dialog { width: min(640px, 92vw); position: relative; }
+.note-shared-title {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 600;
+}
+.note-shared-title-read { font-weight: 600; margin-bottom: 8px; }
+.note-shared-read { max-height: 55vh; overflow-y: auto; }
+.note-shared-item { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.note-shared-text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.note-shared-msg { margin: 8px 0 0; font-size: 12px; color: var(--fg-muted); }
+.note-shared-msg:empty { display: none; }
+
+/* `B2490`: a note's text drawn as markdown, on its card and in the phone's
+   reading view, with the renderer the chat and the documents use. */
+.note-md { white-space: normal; }
+.note-md p { margin: 0 0 0.45em; }
+.note-md > :last-child { margin-bottom: 0; }
+.note-md :is(h1, h2, h3, h4, h5, h6) { margin: 0.3em 0 0.25em; line-height: 1.25; font-weight: 650; }
+.note-md h1 { font-size: 1.35em; }
+.note-md h2 { font-size: 1.2em; }
+.note-md h3 { font-size: 1.1em; }
+.note-md :is(h4, h5, h6) { font-size: 1em; }
+.note-md :is(ul, ol) { margin: 0 0 0.45em; padding-left: 1.3em; }
+.note-md blockquote {
+  margin: 0 0 0.45em;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+  color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
+}
+.note-md pre { white-space: pre-wrap; margin: 0 0 0.45em; }
+.note-md a { color: var(--link-fg); text-decoration: underline; text-underline-offset: 2px; }
+.note-md img { max-width: 100%; height: auto; }
+.note-content-preview.note-md :is(.run-code, .edit-code, .copy-code) { display: none; }
 
 .note-form-meta {
   display: flex;
