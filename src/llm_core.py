@@ -2078,7 +2078,9 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
 
         if not tool_batch:
             plain = {k: v for k, v in msg.items() if k != "tool_calls"}
-            if (plain.get("content") or "").strip():
+            # `B2471`: a list of parts (an image the model was shown) is
+            # content too; `.strip()` on it raised and lost the turn.
+            if _content_present(plain.get("content")):
                 repaired.append(plain)
             else:
                 logger.debug("Dropping unanswered assistant tool_calls before provider request")
@@ -2194,10 +2196,47 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
                 else:
                     last_copy.pop("content", None)
             merged[-1] = last_copy
+        elif _folds_into_its_calls(last, item):
+            # `B2471`: the model's words and the calls they led to, saved as
+            # two assistant turns, go back as the one turn the model wrote.
+            # Strict chat templates refuse two assistant turns in a row.
+            fixed = dict(item)
+            fixed["content"] = "\n\n".join(
+                part for part in (last.get("content") or "", item.get("content") or "") if part)
+            merged[-1] = fixed
         else:
             merged.append(item)
 
     return merged
+
+
+def _content_present(content) -> bool:
+    """`B2471`. Whether a message's content holds anything: text that is not
+    blank, or at least one part of a list (an image, a file)."""
+    if content is None:
+        return False
+    if isinstance(content, str):
+        return bool(content.strip())
+    if isinstance(content, (list, tuple)):
+        return len(content) > 0
+    return bool(content)
+
+
+def _folds_into_its_calls(last: Dict, item: Dict) -> bool:
+    """`B2471`. `last` is plain assistant text and `item` the assistant turn
+    with the calls that follow it, both as text, with nothing either side
+    must keep apart: no reasoning (`B1797` sends it per turn), and not
+    Pantheon's own boundary sentence."""
+    if last.get("role") != "assistant" or item.get("role") != "assistant":
+        return False
+    if last.get("tool_calls") or not item.get("tool_calls"):
+        return False
+    if last.get("reasoning_content") or item.get("reasoning_content"):
+        return False
+    lc, ic = last.get("content"), item.get("content")
+    if not isinstance(lc, str) or not (ic is None or isinstance(ic, str)):
+        return False
+    return bool(lc.strip()) and lc != _REFERENCE_CONTEXT_BOUNDARY
 
 
 def _normalize_anthropic_url(url: str) -> str:
