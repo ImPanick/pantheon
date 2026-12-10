@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Own images, end to end: Pantheon's own client against the VM host itself.
 
 The owner, 2026-12-10: *"Direct image upload, and the link. For admin
