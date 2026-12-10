@@ -311,3 +311,214 @@ def test_dotted_python_import_paths_are_not_autolinked(node_available):
     assert 'href="https://imblearn.com' not in html
     assert 'href="https://sklearn.me' not in html
     assert 'href="https://example.com/docs"' in html
+
+
+# ----------------------------------------------------------------------
+# Code a model fenced badly still draws inside a code box.
+#
+# The owner's chat, 2026-12-08. A local model wrote two pytest files and the
+# reply reached the renderer as
+#
+#     ```pythonimport pytest@pytest.fixturedef target_url(): ...yield target_url
+#     ```
+#
+#     ---
+#
+#     ### `sqlite_sqli_tests.py` — SQLite-specific payloads
+#
+#     ```pythonimport pytestfrom requests import post ...
+#
+# `mdToHtml`'s fence pattern wanted a newline straight after the language tag, so
+# the first opener was not one: the code read as prose and the next two fences
+# paired up around the `---` and the heading. `static/js/markdown/fences.js`
+# puts every fence on a line of its own before the renderer pairs them, never
+# changing a character of code. These cases fail on the renderer before it.
+
+_FENCES = (_REPO / "static" / "js" / "markdown" / "fences.js").as_uri()
+
+_needs_node = pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+
+
+def _fence_node(body: str, arg) -> object:
+    script = textwrap.dedent(
+        """
+        __HARNESS__
+        import * as fences from '__FENCES__';
+        globalThis.window = { location: { origin: 'http://localhost' }, katex: null };
+        globalThis.document = {
+          readyState: 'loading',
+          addEventListener() {},
+          createElement() {
+            return { _html: '', content: { querySelectorAll() { return []; } },
+                     set innerHTML(v) { this._html = v; }, get innerHTML() { return this._html; } };
+          },
+        };
+        globalThis.MutationObserver = class { observe() {} };
+        const mod = await importMarkdown();
+        const input = JSON.parse(process.argv[1]);
+        const result = (() => { __BODY__ })();
+        console.log(JSON.stringify({ result }));
+        """
+    ).replace("__HARNESS__", harness_import("importMarkdown").strip()).replace(
+        "__FENCES__", _FENCES).replace("__BODY__", body)
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", script, json.dumps(arg)],
+        cwd=_REPO, capture_output=True, text=True, timeout=30,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(f"node failed:\n{proc.stderr}\n{proc.stdout}")
+    return json.loads(proc.stdout.splitlines()[-1])["result"]
+
+
+def _fence_render(markdown: str) -> str:
+    return _fence_node("return mod.processWithThinking(mod.squashOutsideCode(input));", markdown)
+
+
+def _fence_blocks(html: str):
+    """Each code block's language and its code text, HTML-unescaped."""
+    import html as _h
+    import re
+    out = []
+    for m in re.finditer(r'<code class="language-([^"]+)" data-lang="[^"]*">([\s\S]*?)</code></pre>|<code data-lang="">([\s\S]*?)</code></pre>', html):
+        out.append((m.group(1) or "", _h.unescape(m.group(2) if m.group(1) else m.group(3))))
+    return out
+
+
+# The reply in the screenshot, shortened: single line breaks gone, the double
+# ones around the separator and the heading kept.
+_SCREENSHOT_REPLY = (
+    "I'll help you set up a **SQL injection regression test suite**.\n\n"
+    "---\n\n"
+    "### `conftest.py` — shared fixtures (configure once)\n\n"
+    "```pythonimport pytest@pytest.fixturedef target_url():    return \"http://localhost:8000\""
+    "  # <- change me    yield target_url\n```\n\n"
+    "---\n\n"
+    "### `sqlite_sqli_tests.py` — SQLite-specific payloads\n\n"
+    "```pythonimport pytestfrom requests import post# --- Boolean-based blind SQLi ---"
+)
+
+
+@_needs_node
+def test_the_screenshot_draws_two_python_boxes_and_the_heading_between_them():
+    html = _fence_render(_SCREENSHOT_REPLY)
+    blocks = _fence_blocks(html)
+    assert [lang for lang, _ in blocks] == ["python", "python"], html
+    assert blocks[0][1].startswith("import pytest@pytest.fixture"), blocks[0][1]
+    assert blocks[1][1].startswith("import pytestfrom requests import post"), blocks[1][1]
+    # The separator and the heading are prose again, outside every box.
+    assert "<h3><code>sqlite_sqli_tests.py</code> — SQLite-specific payloads</h3>" in html
+    for _, code in blocks:
+        assert "###" not in code and "---\n" not in code
+    # No fence characters leak into the prose.
+    assert "```" not in html
+
+
+@_needs_node
+def test_glued_closer_and_mid_sentence_opener():
+    html = _fence_render("Here is the file:```py\nx = 1\ny = 2```\n\nDone.")
+    assert _fence_blocks(html) == [("py", "x = 1\ny = 2")]
+    assert "<p>Here is the file:</p>" in html and "<p>Done.</p>" in html
+
+
+@_needs_node
+def test_prose_glued_after_a_closer_goes_back_to_prose():
+    html = _fence_render("```sh\nls -la\n```Next, run the tests.")
+    assert _fence_blocks(html) == [("sh", "ls -la")]
+    assert "<p>Next, run the tests.</p>" in html
+
+
+@_needs_node
+def test_a_fence_left_open_still_draws_a_box():
+    html = _fence_render("Partial:\n\n```js\nconst a = 1;\nconst b = 2;")
+    assert _fence_blocks(html) == [("js", "const a = 1;\nconst b = 2;")]
+
+
+@_needs_node
+def test_triple_backticks_inside_a_string_do_not_close_the_block():
+    code = 'fence = "```python"\nprint(fence + "```")'
+    html = _fence_render(f"```py\n{code}\n```\n\nAfter.")
+    assert _fence_blocks(html) == [("py", code)]
+    assert "<p>After.</p>" in html
+
+
+@_needs_node
+def test_four_backtick_and_tilde_fences_hold_a_markdown_example():
+    inner = "# Title\n\n```py\nprint(1)\n```"
+    for fence in ("````", "~~~"):
+        html = _fence_render(f"{fence}md\n{inner}\n{fence}\n\nAfter.")
+        assert _fence_blocks(html) == [("md", inner)], (fence, html)
+        assert "<p>After.</p>" in html
+
+
+@_needs_node
+def test_tilde_and_backtick_fences_draw_alike():
+    assert _fence_render("~~~python\nimport os\n~~~") == _fence_render("```python\nimport os\n```")
+
+
+@_needs_node
+def test_a_stray_space_before_the_first_line_is_dropped_and_real_indent_kept():
+    html = _fence_render("```python\n import pytest\nfrom requests import post\n```")
+    assert _fence_blocks(html) == [("python", "import pytest\nfrom requests import post")]
+    # Every line indented by one space is the code's own indentation.
+    html = _fence_render("```text\n a\n b\n```")
+    assert _fence_blocks(html) == [("text", " a\n b")]
+
+
+@_needs_node
+def test_an_inline_triple_backtick_span_is_left_alone():
+    html = _fence_render("Use ```x``` inline, and ``` on its own means nothing here.")
+    assert _fence_blocks(html) == []
+
+
+@_needs_node
+def test_normalizing_never_changes_code_and_is_idempotent():
+    cases = [
+        _SCREENSHOT_REPLY,
+        "Here is the file:```py\nx = 1\ny = 2```\n\nDone.",
+        "```sh\nls -la\n```Next.",
+        "~~~md\n```py\nprint(1)\n```\n~~~",
+        "no fences at all\r\nkept as is",
+    ]
+    out = _fence_node(
+        "return input.map((t) => { const a = fences.normalizeCodeFences(t);"
+        " return [a, fences.normalizeCodeFences(a)]; });",
+        cases,
+    )
+    for (once, twice), src in zip(out, cases):
+        assert once == twice, src
+    # Every character of the original survives, in order; only line breaks
+    # and closing fences are added.
+    for (once, _), src in zip(out, cases):
+        if "```" not in src and "~~~" not in src:
+            assert once == src
+            continue
+        it = iter(once)
+        assert all(ch in it for ch in src.replace("\r\n", "\n").replace(" ```", "```")), src
+
+
+@_needs_node
+def test_streaming_leaves_an_arriving_fence_open():
+    out = _fence_node("return fences.normalizeCodeFences(input, { close: false });",
+                "```pythonimport os")
+    assert out == "```python\nimport os"
+
+
+@_needs_node
+def test_an_opener_full_of_dash_equals_does_not_hang():
+    # A run of `-=!` after the tag split many ways under the old attribute
+    # regex, so each extra `!-=` doubled the time (CodeQL js/redos).
+    info = "-=" + "!-=" * 40 + ' "'
+    out = _fence_node(
+        "const t = Date.now(); const r = fences.splitFenceInfo(input);"
+        " return { ms: Date.now() - t, lang: r.lang };",
+        "python " + info)
+    assert out["lang"] == "python"
+    assert out["ms"] < 500, out
+
+
+@_needs_node
+def test_opener_attributes_and_file_names_still_read_as_attributes():
+    for info, lang in (("js {1,3}", "js"), ("py title=\"a b.py\" hl=2", "py"),
+                       ("py app.py", "py"), ("sh a=1 b='x y'", "sh")):
+        out = _fence_node("return fences.splitFenceInfo(input);", info)
+        assert out["code"] == "" and out["lang"] == lang, (info, out)

@@ -151,3 +151,61 @@ def test_total_memory_injection_is_capped_at_five_across_pinned_and_recalled():
 
     assert len(processor._last_used_memories) <= 5
     assert sum(1 for m in processor._last_used_memories if m["type"] == "pinned") == 4
+
+
+# ----------------------------------------------------------------------
+# Every model is told how Pantheon draws its reply (`MARKDOWN_RULES`).
+#
+# The owner's chat, 2026-12-08: a local model glued its language tag to the code
+# and dropped every line break, so its pytest file read as prose. Told how to
+# fence code, the same model wrote it cleanly. The rule now rides with every
+# turn, whichever model or mode serves it:
+#
+#   * chat mode: `ChatProcessor.build_context_preface` adds it as a static
+#     system message (`#2927`: system messages stay static strings);
+#   * agent mode, Apollo and code: `agent_loop._build_system_prompt` adds it
+#     to the agent's own prompt, once, even when the preface already carried it.
+
+from src.agent_loop import _build_system_prompt  # noqa: E402
+from src.chat_formatting import MARKDOWN_HEADING, MARKDOWN_RULES, has_markdown_rules  # noqa: E402
+
+
+def _bare_preface():
+    preface, _, _ = _processor([]).build_context_preface(
+        message="write me a pytest file", session=SimpleNamespace(),
+        use_rag=False, use_memory=False)
+    return preface
+
+
+def _rules_count(messages):
+    return sum(str(m.get("content", "")).count(MARKDOWN_HEADING) for m in messages)
+
+
+def test_the_rules_say_what_fixed_the_owners_reply():
+    for must in ("fenced code block", "alone on a line", "line break",
+                 "~~~", "four backticks", "```mermaid", "$$"):
+        assert must in MARKDOWN_RULES, must
+
+
+def test_chat_mode_carries_the_rules_once_as_a_static_system_message():
+    preface = _bare_preface()
+    rules = [m for m in preface if m.get("content") == MARKDOWN_RULES]
+    assert len(rules) == 1 and rules[0]["role"] == "system"
+    assert _rules_count(preface) == 1
+    assert has_markdown_rules(preface)
+
+
+def test_agent_mode_carries_the_rules_once():
+    msgs, _ = _build_system_prompt([{"role": "user", "content": "write a script"}], "m", None, None)
+    assert _rules_count(msgs) == 1
+
+
+def test_agent_mode_does_not_repeat_rules_the_preface_already_gave():
+    msgs, _ = _build_system_prompt(_bare_preface() + [{"role": "user", "content": "write a script"}],
+                                   "m", None, None)
+    assert _rules_count(msgs) == 1
+
+
+def test_the_rules_are_the_same_text_every_turn():
+    assert [m["content"] for m in _bare_preface() if m.get("content") == MARKDOWN_RULES] == \
+           [m["content"] for m in _bare_preface() if m.get("content") == MARKDOWN_RULES]

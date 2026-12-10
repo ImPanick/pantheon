@@ -7,6 +7,7 @@
 
 import uiModule from './ui.js';
 import { splitTableRow } from './markdown/tableRow.js';
+import { normalizeCodeFences, replaceFencedBlocks, dropStrayFirstLineSpace } from './markdown/fences.js';
 import { applyMermaidTheme, documentScheme } from './markdown/mermaidTheme.js';
 // `B1996`: KaTeX's loader and the renderer for deferred math, in a module that
 // a research report page imports on its own.
@@ -828,12 +829,20 @@ export function mdToHtml(src, opts) {
   // ___ALLOWED_HTML_0___) can leak into quoted HTML/JS samples, because the
   // placeholder gets captured as literal code content and never restored inside
   // the final <pre><code> block.
-  s = s.replace(/```(\w+)?\n([\s\S]*?)```/g, (_, lang, code) => {
-    const cleaned = code
+  //
+  // Fences are put on lines of their own first (`markdown/fences.js`): a model
+  // that glues code to the language tag (```pythonimport), an opener to a
+  // sentence or a closer to the last code line used to invert the pairing, so
+  // code read as prose and the text between two blocks went into a box. A
+  // fence still open at the end is closed, so a cut-off or streaming block is
+  // still a box. Pairing is by line, as the normalizer pairs them, so a ```
+  // inside a code line (a string literal) no longer closes the block.
+  s = replaceFencedBlocks(normalizeCodeFences(s), (lang, code) => {
+    const cleaned = dropStrayFirstLineSpace(code
       .replace(/\r\n/g, '\n')
       .replace(/[ \t]+$/gm, '')
       .replace(/^\s*\n+/, '')
-      .replace(/\n+\s*$/g, '');
+      .replace(/\n+\s*$/g, ''));
 
     // Mermaid diagrams: render as diagram instead of code block
     if (lang && lang.toLowerCase() === 'mermaid') {
