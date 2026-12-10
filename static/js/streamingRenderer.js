@@ -22,6 +22,7 @@
 // fallback so a bug can never produce broken output — only today's behavior.
 
 import { splitFinalized, describeOpenFence } from './streamingSegmenter.js';
+import { normalizeCodeFences } from './markdown/fences.js';
 
 // Compile-time escape hatch: set to false to force the plain full-re-render path.
 // (The per-instance try/catch `degraded` fallback below is the runtime safety net.)
@@ -147,6 +148,12 @@ export function createStreamRenderer(contentEl, { render, hljs } = {}) {
   // chat.js satisfies this: its stripToolBlocks output only strips not-yet-finalized
   // trailing tool syntax, never text that has already been frozen.
   function update(fullText) {
+    // Fences on lines of their own before segmenting, so the segmenter and the
+    // append-mode code box agree with the renderer about where a block starts
+    // and ends (`markdown/fences.js`). Left open (`close: false`): a fence still
+    // arriving streams in append mode. Each line normalizes from the lines
+    // before it alone, so text already frozen never changes under a later call.
+    fullText = normalizeCodeFences(fullText, { close: false });
     lastText = fullText;
     if (degraded) {
       fullRender(fullText);

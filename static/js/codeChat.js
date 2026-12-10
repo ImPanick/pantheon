@@ -152,6 +152,13 @@ export function createCodeChat(opts) {
   const ctxText = _el('span', 'cde-chat-ctx-t', '');
   ctxMeter.append(ctxBar, ctxText);
   route.append(agentSel, modelSel, effortSel, reviewTick, untilTick, ctxMeter);
+  // `B2510`: whether the picked model has to unload another first on a local
+  // model server (`GET /api/chat/model-room`). Pantheon unloads it itself when
+  // the first message reaches the server; this says so beforehand.
+  const roomNote = _el('p', 'cde-chat-note cde-chat-room');
+  roomNote.hidden = true;
+  roomNote.setAttribute('role', 'status');
+  route.appendChild(roomNote);
 
   const log = _el('div', 'cde-chat-log');
   log.setAttribute('role', 'log');
@@ -489,6 +496,7 @@ export function createCodeChat(opts) {
       modelSel.appendChild(o);
     }
     await _loadEffort();
+    _loadRoom();
     if (_agents.length) _paintAgent();
   }
 
@@ -516,7 +524,21 @@ export function createCodeChat(opts) {
     effortSel.hidden = false;
   }
 
-  modelSel.addEventListener('change', () => { _lsSet(MODEL_LS, modelSel.value); _loadEffort(); });
+  async function _loadRoom() {
+    const m = _route();
+    roomNote.hidden = true;
+    roomNote.textContent = '';
+    if (!m) return;
+    let got;
+    try {
+      got = await opts.api(`/api/chat/model-room?model=${encodeURIComponent(m.model)}&endpoint_id=${encodeURIComponent(m.endpoint_id)}&endpoint_url=${encodeURIComponent(m.url)}`);
+    } catch (_) { return; }   // nothing read is nothing to say
+    if (_route() !== m || !got || !got.say) return;
+    roomNote.textContent = got.say;
+    roomNote.hidden = false;
+  }
+
+  modelSel.addEventListener('change', () => { _lsSet(MODEL_LS, modelSel.value); _loadEffort(); _loadRoom(); });
   effortSel.addEventListener('change', () => { _lsSet(EFFORT_LS, effortSel.value); });
 
   /* ── the log ── */
@@ -1722,6 +1744,7 @@ export function createCodeChat(opts) {
   agentSel.addEventListener('change', () => {
     if (_project) _lsSet(AGENT_LS + _project, agentSel.value);
     const { agent, own } = _paintAgent();
+    _loadRoom();
     if (agent && agent.model && !own) opts.status(`${agent.name} asks for ${agent.model}, which is not one of your models; the chat's own model answers.`, 'warn');
   });
 

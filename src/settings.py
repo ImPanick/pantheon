@@ -303,6 +303,14 @@ DEFAULT_SETTINGS = {
     # agent that could switch off the reading of its own work would be
     # grading itself.
     "agents_judge": False,
+    # `B2510`. Smart model loading (`src/model_swap.py`, Settings → AI → Model
+    # hand-offs). On: before a local call, Pantheon unloads the models a local
+    # LM Studio or Ollama has loaded when the next one doesn't fit beside them,
+    # or when the server has just refused to load it. Off: it only says so.
+    # The memory is what that server may fill, in GB; unset, Pantheon measures
+    # this machine when the server runs on it, and otherwise can't tell.
+    "model_swap_unload": True,
+    "model_swap_memory_gb": None,
     # `P22-07`. How much of what one workflow step was handed and what it made
     # is kept on its record, in characters, each. Past it the record keeps a
     # preview and says it was cut (`src/workflow_runs.py`). Resolves with the
@@ -794,6 +802,7 @@ DEFAULT_SETTINGS = {
     "google_pse_cx": "",
     "tavily_api_key": "",
     "serper_api_key": "",
+    "you_com_api_key": "",   # `B2473`
     "research_endpoint_id": "",
     "research_model": "",
     "research_search_provider": "",
@@ -1184,7 +1193,7 @@ def role_limit_ranges() -> dict[str, tuple[int, int]]:
 # *unset — follow the setting this one defaults to*. `auth_events_retention_days`
 # follows `events_retention_days` until an operator gives the audit trail its
 # own window (`B685`), so clearing the field must store `None`, not refuse it.
-INT_SETTINGS_UNSET_BY_NULL = frozenset({"auth_events_retention_days"})
+INT_SETTINGS_UNSET_BY_NULL = frozenset({"auth_events_retention_days", "model_swap_memory_gb"})
 
 
 def _code_assist_cap_range() -> tuple[int, int]:
@@ -1319,6 +1328,9 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         # second *Pause all agents*; sixteen is past what one served model
         # answers without every run slowing the rest.
         "agents_max_concurrent": (1, 16),
+        # `B2510`. The memory a local model server may fill, in GB: one is a
+        # small model on a small card, and 4096 is past any one machine.
+        "model_swap_memory_gb": (1, 4096),
         # `B1137`. The background inbox check, in minutes: `0` is off and a
         # day is the top, for the reason the line above gives.
         "email_inbox_check_minutes": (0, 1440),
