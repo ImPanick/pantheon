@@ -1061,6 +1061,31 @@ class DocumentTemplate(TimestampMixin, Base):
     )
 
 
+class DocumentComment(TimestampMixin, Base):
+    """`B2488` — a remark pinned to words in a document.
+
+    The owner, 2026-12-09, on the documents editor: people "legitimately
+    write" there, and a writer revising a draft leaves themselves notes on
+    parts of it. A comment keeps the words it was made on (`quote`), a few
+    words before them (`prefix`) and where they were (`position`, in the
+    editor's own UTF-16 count), so it finds its words again after the text
+    around them changes; `static/js/mdComments.js` does that finding. Kept
+    beside the document, never in its text, so an export, a template or the
+    assistant never sees it. Goes with its document (`ondelete="CASCADE"`,
+    and the wipes that clear versions clear these).
+    """
+    __tablename__ = "document_comments"
+
+    id          = Column(String, primary_key=True, index=True)
+    document_id = Column(String, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner       = Column(String, nullable=True, index=True)
+    quote       = Column(Text, nullable=False, default="")
+    prefix      = Column(String, nullable=False, default="")
+    position    = Column(Integer, nullable=False, default=0)
+    body        = Column(Text, nullable=False, default="")
+    resolved    = Column(Boolean, nullable=False, default=False)
+
+
 class DocumentPlan(Base):
     """`B1018` — a document reorganisation waiting for its person's answer.
 

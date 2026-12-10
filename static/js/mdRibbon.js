@@ -31,6 +31,7 @@ const ICON = {
   footnote: svg('<path d="M4 6h9"/><path d="M8.5 6v13"/><path d="M16 4h3v6"/><path d="M16 10h6"/>'),
   hr: svg('<line x1="3" y1="12" x2="21" y2="12"/><line x1="8" y1="6" x2="16" y2="6" opacity=".4"/><line x1="8" y1="18" x2="16" y2="18" opacity=".4"/>'),
   find: svg('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'),
+  comment: svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="13" y2="13"/>'),
   outline: svg('<line x1="4" y1="6" x2="20" y2="6"/><line x1="8" y1="12" x2="20" y2="12"/><line x1="8" y1="18" x2="20" y2="18"/><circle cx="4.5" cy="12" r=".5"/><circle cx="4.5" cy="18" r=".5"/>'),
   spark: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0L14.59 8.41L23 12L14.59 15.59L12 24L9.41 15.59L1 12L9.41 8.41Z"/></svg>',
 };
@@ -76,6 +77,7 @@ export const RIBBON_GROUPS = [
   { name: 'Review', items: [
     { act: 'find', label: 'Find in this document (Ctrl+F)', face: ICON.find },
     { dd: 'outline', label: 'Outline: jump to or move a section', face: ICON.outline },   // `B2487`
+    { dd: 'comments', label: 'Comments: add one on the selection, or read them', face: ICON.comment },   // `B2488`
   ] },
 ];
 

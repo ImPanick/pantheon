@@ -16,6 +16,7 @@ import mdSlash from './mdSlash.js';   // `B2481`: the writing ribbon
 import docTemplates from './docTemplates.js';   // `B2485`: templates to reuse
 import mdDocx from './mdDocx.js';   // `B2486`: Word export that keeps the formatting
 import mdOutline from './mdOutline.js';   // `B2487`: the outline menu
+import mdComments from './mdComments.js';   // `B2488`: comments on the words
 import codeRunnerModule from './codeRunner.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
@@ -7186,15 +7187,148 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     draw();
   }
 
-  /** Put the caret on a heading and bring it into view. */
-  function _outlineJump(ta, at) {
-    if (!ta) return;
+  /**
+   * `B2488`. The Comments menu: a box to comment on the selected words, then
+   * the document's comments, open ones first in the order their words come.
+   * A comment's words go to them; Resolve keeps it out of the way without
+   * losing it. Comments live beside the document, so they never reach its
+   * text, an export or the assistant.
+   */
+  function _fillCommentsMenu(menu) {
+    menu.classList.add('md-comments-menu');
+    const ta = document.getElementById('doc-editor-textarea');
+    const note = (text, cls = 'md-comments-empty') => {
+      const d = document.createElement('div');
+      d.className = cls;
+      d.textContent = text;
+      return d;
+    };
+    const docId = activeDocId;
+    if (!ta || !docId) {
+      menu.appendChild(note('Open a saved document to comment on it.'));
+      return;
+    }
+    const api = mdComments.commentsApi(API_BASE, docId);
+    const toast = (msg) => uiModule?.showToast?.(msg);
+    const a = ta.selectionStart;
+    const b = ta.selectionEnd;
+    const list = document.createElement('div');
+    list.className = 'md-comments-list';
+    let showResolved = false;
+
+    if (b > a && ta.value.slice(a, b).trim()) {
+      const anchor = mdComments.anchorOf(ta.value, a, b);
+      const form = document.createElement('form');
+      form.className = 'md-comment-new';
+      const quote = note('“' + mdComments.snippet(anchor.quote, 90) + '”', 'md-comment-quote');
+      const field = document.createElement('textarea');
+      field.className = 'md-comment-input';
+      field.rows = 3;
+      field.maxLength = 4000;
+      field.placeholder = 'Write a comment on these words';
+      field.setAttribute('aria-label', field.placeholder);
+      const save = document.createElement('button');
+      save.type = 'submit';
+      save.className = 'md-comment-save';
+      save.textContent = 'Comment';
+      form.append(quote, field, save);
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const body = field.value.trim();
+        if (!body || save.disabled) return;
+        save.disabled = true;
+        api.create(anchor, body)
+          .then(() => { form.remove(); load(); })
+          .catch((err) => toast(err.message))
+          .finally(() => { save.disabled = false; });
+      });
+      field.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); form.requestSubmit(); }
+      });
+      menu.appendChild(form);
+      setTimeout(() => field.focus({ preventScroll: true }), 0);
+    } else {
+      menu.appendChild(note('Select words in the document to comment on them.', 'md-comments-hint'));
+    }
+    menu.appendChild(list);
+
+    const button = (label, cls, onClick) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = cls;
+      btn.textContent = label;
+      btn.addEventListener('mousedown', (ev) => ev.preventDefault());
+      btn.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(btn); });
+      return btn;
+    };
+    const draw = (comments) => {
+      list.replaceChildren();
+      const open = comments.filter((c) => !c.resolved);
+      const done = comments.filter((c) => c.resolved);
+      if (!comments.length) list.appendChild(note('No comments yet.'));
+      else if (!open.length && !showResolved) list.appendChild(note('Every comment is resolved.'));
+      for (const c of showResolved ? comments : open) {
+        const row = document.createElement('div');
+        row.className = 'md-comment' + (c.resolved ? ' is-resolved' : '');
+        const go = button('“' + mdComments.snippet(c.quote) + '”', 'md-comment-go', () => {
+          const at = mdComments.locate(ta.value, c);
+          if (!at) {
+            go.title = 'The words this comment was on have changed.';
+            row.classList.add('is-detached');
+            toast('The words this comment was on are no longer in the document.');
+            return;
+          }
+          menu.remove();
+          _selectAndShow(ta, at.from, at.to);
+          if (at.moved) {
+            const fresh = mdComments.anchorOf(ta.value, at.from, at.to);
+            api.update(c.id, fresh).catch(() => { /* a stale position still finds its words */ });
+          }
+        });
+        go.title = 'Go to these words';
+        const body = note(c.body, 'md-comment-body');
+        const acts = document.createElement('div');
+        acts.className = 'md-comment-actions';
+        acts.append(
+          button(c.resolved ? 'Reopen' : 'Resolve', 'md-comment-act', (btn) => {
+            btn.disabled = true;
+            api.update(c.id, { resolved: !c.resolved }).then(load).catch((err) => { btn.disabled = false; toast(err.message); });
+          }),
+          button('Delete', 'md-comment-act md-comment-delete', (btn) => {
+            btn.disabled = true;
+            api.remove(c.id).then(load).catch((err) => { btn.disabled = false; toast(err.message); });
+          }),
+        );
+        row.append(go, body, acts);
+        list.appendChild(row);
+      }
+      if (done.length) {
+        list.appendChild(button(showResolved ? 'Hide resolved' : `Show resolved (${done.length})`, 'md-comments-toggle', () => {
+          showResolved = !showResolved;
+          draw(comments);
+        }));
+      }
+    };
+    const load = () => api.list().then(draw).catch((err) => {
+      list.replaceChildren(note('Could not load the comments: ' + err.message));
+    });
+    load();
+  }
+
+  /** Select `from`..`to` in the editor and bring it into view. */
+  function _selectAndShow(ta, from, to) {
     ta.focus({ preventScroll: true });
-    ta.setSelectionRange(at, at);
-    const linesBefore = ta.value.slice(0, at).split('\n').length;
+    ta.setSelectionRange(from, to);
+    const linesBefore = ta.value.slice(0, from).split('\n').length;
     const lineH = parseFloat(getComputedStyle(ta).lineHeight) || 18;
     ta.scrollTop = Math.max(0, (linesBefore - 3) * lineH);
   }
+
+  /** Put the caret on a heading and bring it into view. */
+  function _outlineJump(ta, at) {
+    if (ta) _selectAndShow(ta, at, at);
+  }
+
 
   function _fillAssistMenu(menu) {
     menu.classList.add('md-assist-menu');
@@ -7609,6 +7743,15 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         more.textContent = 'Ask AI…';
         more.addEventListener('click', (ev) => { ev.stopPropagation(); _showMdDropdown(more); });
         _selBar.appendChild(more);
+        // `B2488`: a remark on the selected words, kept beside the document.
+        const note = document.createElement('button');
+        note.type = 'button';
+        note.className = 'md-sel-bar-btn md-dd-toggle';
+        note.dataset.dd = 'comments';
+        note.title = 'Comment on the selected words';
+        note.textContent = 'Comment';
+        note.addEventListener('click', (ev) => { ev.stopPropagation(); _showMdDropdown(note); });
+        _selBar.appendChild(note);
         document.body.appendChild(_selBar);
       }
       const top = _caretRect(ta, a);
@@ -7686,6 +7829,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       table: [],
       assist: [],   // `B2482`: filled by _fillAssistMenu
       outline: [],  // `B2487`: filled by _fillOutlineMenu
+      comments: [], // `B2488`: filled by _fillCommentsMenu
     };
     const items = groups[kind];
     if (!items) return;
@@ -7704,6 +7848,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (kind === 'table') _fillTablePicker(menu);
     if (kind === 'assist') _fillAssistMenu(menu);
     if (kind === 'outline') _fillOutlineMenu(menu);
+    if (kind === 'comments') _fillCommentsMenu(menu);
     const _curStyle = kind === 'style' ? _ribbonBlockKind() : '';
     items.forEach(([md, label, ico]) => {
       const it = document.createElement('button');

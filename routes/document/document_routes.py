@@ -2344,5 +2344,8 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
     # `B2485`. Templates, on the same router and gate.
     from routes.document.document_template_routes import register_document_template_routes
     register_document_template_routes(router)
+    # `B2488`: comments pinned to words in a document.
+    from routes.document.document_comment_routes import register_document_comment_routes
+    register_document_comment_routes(router)
 
     return router

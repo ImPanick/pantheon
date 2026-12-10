@@ -26,6 +26,7 @@ from core.database import (
     Document,
     DocumentFolder,
     DocumentVersion,
+    DocumentComment,
     GalleryImage,
     GalleryAlbum,
     CalendarEvent,
@@ -152,6 +153,7 @@ def setup_admin_wipe_routes(session_manager):
             if kind == "documents":
                 # DocumentVersion FKs Document — clear children first.
                 db.query(DocumentVersion).delete()
+                db.query(DocumentComment).delete()   # `B2488`
                 count = db.query(Document).count()
                 db.query(Document).delete()
                 # `P21-01`. The folders go with the documents: a wipe that left
