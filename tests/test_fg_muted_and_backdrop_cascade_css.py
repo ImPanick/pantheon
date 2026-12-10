@@ -473,11 +473,14 @@ def test_the_three_populations_hold_at_their_counts():
     # 921 -> 923, 913 -> 915 bare: notes on the editor (`B2490`), two quiet
     # `color:` rungs: the Visual editor's placeholder and a written note's
     # quoted lines. Text, secondary on purpose.
-    assert len(uses) == 923, f"expected 923 uses of --fg-muted, found {len(uses)}"
+    # 923 -> 926, 915 -> 918 bare: note history (`B2491`), three quiet `color:`
+    # rungs: the empty history line, a version's time, and a version's preview
+    # text. Text, secondary on purpose.
+    assert len(uses) == 926, f"expected 926 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 915, (
-        f"expected 915 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 918, (
+        f"expected 918 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -551,7 +554,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 894 -> 898: the same lines, all `color:` (above).
     # 898 -> 903: the same lines, all `color:` (above).
     # 903 -> 905: the same lines, all `color:` (above).
-    assert tally == {"color": 905, "border-color": 4, "background": 3, "--ctx-stroke": 3}, tally
+    # 905 -> 908: the same lines, all `color:` (above).
+    assert tally == {"color": 908, "border-color": 4, "background": 3, "--ctx-stroke": 3}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():
