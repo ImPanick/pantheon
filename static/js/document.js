@@ -6122,8 +6122,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (!wantPreview && _mdVisualWanted('markdown')) _mdLive?.focus();
     });
     document.getElementById('doc-md-preview')?.addEventListener('click', _handleMarkdownPreviewClickHint);
-    // `B2487`: a footnote number in the Preview goes to its note, and the
-    // note's number comes back; Enter does the same from the keyboard.
+    // `B2487`: a footnote number in the Preview goes to its note; Enter does
+    // the same from the keyboard. Chat markdown's renderer draws both
+    // (`markdown/extras.js:extractFootnotes`), for chat and documents alike.
     document.getElementById('doc-md-preview')?.addEventListener('click', _followFootnote, true);
     document.getElementById('doc-md-preview')?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') _followFootnote(e);
@@ -10933,7 +10934,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const lang = document.getElementById('doc-language-select')?.value || '';
     const text = (textarea && textarea.value) || '';
     if (lang === 'markdown' && markdownModule?.mdToHtml) {
-      return markdownModule.mdToHtml(text, { shortcodes: false, footnotes: true }); // export: keep :shortcodes: literal
+      return markdownModule.mdToHtml(text, { shortcodes: false }); // export: keep :shortcodes: literal
     }
     return '<pre style="white-space:pre-wrap;font-size:12px;font-family:monospace;">' +
       text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + '</pre>';
@@ -11023,7 +11024,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // Render content as HTML for PDF
     let html;
     if (lang === 'markdown' && markdownModule?.mdToHtml) {
-      html = markdownModule.mdToHtml(text, { shortcodes: false, footnotes: true }); // export: keep :shortcodes: literal
+      html = markdownModule.mdToHtml(text, { shortcodes: false }); // export: keep :shortcodes: literal
     } else {
       html = '<pre style="white-space:pre-wrap;font-size:11px;font-family:monospace;color:#000;background:#fff;">' +
         text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + '</pre>';
@@ -12235,7 +12236,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (active) {
       const md = textarea.value || '';
       if (markdownModule && markdownModule.mdToHtml) {
-        preview.innerHTML = markdownModule.mdToHtml(md, { shortcodes: false, footnotes: true }); // doc preview: keep :shortcodes: literal
+        preview.innerHTML = markdownModule.mdToHtml(md, { shortcodes: false }); // doc preview: keep :shortcodes: literal
+        // `B2487`: each footnote number is a stop on the keyboard, going to its note.
+        preview.querySelectorAll('sup.md-fnref').forEach((ref) => {
+          ref.tabIndex = 0;
+          ref.setAttribute('role', 'link');
+          ref.setAttribute('aria-label', `Footnote ${ref.textContent}`);
+        });
       } else {
         preview.innerHTML = md.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g, '<br>');
       }
@@ -12901,12 +12908,14 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     return !!(preview && preview.style.display !== 'none');
   }
 
-  /** `B2487`. Scroll from a footnote's number to its note in the Preview. */
+  /** `B2487`. Scroll from a footnote's number to its note in the Preview.
+   *  The number is the note's place in the list under the text. */
   function _followFootnote(e) {
-    const ref = e.target.closest?.('[data-footnote]');
+    const ref = e.target.closest?.('sup.md-fnref');
     if (!ref) return;
     const preview = ref.closest('.doc-md-preview');
-    const note = preview?.querySelector('[data-footnote-note="' + ref.dataset.footnote + '"]');
+    const n = parseInt(ref.textContent, 10);
+    const note = n > 0 ? preview?.querySelector(`.md-footnotes > ol > li:nth-child(${n})`) : null;
     if (!note) return;
     e.preventDefault();
     e.stopPropagation();
@@ -12914,6 +12923,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     note.classList.add('is-flash');
     setTimeout(() => note.classList.remove('is-flash'), 1200);
   }
+
 
   function _handleMarkdownPreviewClickHint() {
     if (!_isMarkdownPreviewVisible()) return;
