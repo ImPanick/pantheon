@@ -598,6 +598,7 @@ def test_saving_the_machine_powers_it_off_copies_the_disk_and_says_it_was_runnin
             self.disk.write_bytes(b"the disk")
             self.stopped = []
             self._running = True
+            self.own_image = None   # Pantheon's desktop, not an admin's image
 
         def exists(self):
             return True
@@ -611,6 +612,8 @@ def test_saving_the_machine_powers_it_off_copies_the_disk_and_says_it_was_runnin
 
     fleet = vm.Fleet.__new__(vm.Fleet)
     fleet.state = tmp_path
+    # `machine_for` asks who runs an image of their own (`B2512`); nobody here.
+    fleet.own_images = vm.OI.Library(tmp_path / "own-images")
     fleet._locks = collections.defaultdict(threading.Lock)
     fleet._registry = threading.Lock()
     machine = _M(tmp_path / "machines" / "pw-a-00000000")
