@@ -204,6 +204,23 @@ def test_the_linkers_own_token_reads_it(boards_db, forge, monkeypatch):
     assert forge["asked"][0]["token"] == "tok-ada" and seen[-1] == (ADMIN, "github.com")
 
 
+def test_a_self_hosted_gitlab_is_asked_only_once_its_token_is_saved(boards_db, forge, monkeypatch):
+    """CodeQL on PR 230: a host a person types was fetched from the server on
+    its own say. Only the forges' own hosts and a GitLab the linker saved in
+    Settings → Git are asked."""
+    db = boards_db()
+    bid = _board(db)
+    saved = []
+    monkeypatch.setattr("src.git_accounts.hosts", lambda db, owner: [{"host": h} for h in saved])
+    with pytest.raises(BoardRefused, match="Settings → Git"):
+        _sync(ADA, bid, repo="https://gitlab.internal.lan/team/app")
+    assert forge["asked"] == []
+    saved.append("gitlab.internal.lan")
+    _sync(ADA, bid, repo="https://gitlab.internal.lan/team/app")
+    assert forge["asked"][-1]["repo"]["host"] == "gitlab.internal.lan"
+    assert I.api_host({"forge": "github", "host": "github.com", "path": "a/b"}, []) == "github.com"
+
+
 def test_a_full_inbox_holds_the_rest_and_says_so(boards_db, forge):
     db = boards_db()
     bid = _board(db)

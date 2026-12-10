@@ -244,6 +244,25 @@ def _issue_from(forge: str, raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             "author": ((raw.get("author") or {}).get("username") or "")}
 
 
+#: The forges' own hosts. Any other host is a self-hosted GitLab, asked only
+#: when the linker saved a token for it in Settings → Git: a host a person
+#: types is never fetched from the server on its own say (request forgery).
+FORGE_HOSTS = {"github": "github.com", "gitlab": "gitlab.com"}
+
+
+def api_host(repo: Dict[str, str], saved: List[str]) -> str:
+    """The host to ask for `repo`'s issues: the forge's own, or a self-hosted
+    GitLab's as the linker saved it in Settings → Git. Refuses any other."""
+    own = FORGE_HOSTS[repo["forge"]]
+    if repo["host"] == own:
+        return own
+    for host in saved:
+        if host == repo["host"]:
+            return host
+    raise BoardRefused(f"{repo['host']} is a self-hosted GitLab. Save a token for it in Settings → Git "
+                       "first, so Pantheon knows it's yours to ask.", 400)
+
+
 async def fetch(repo: Dict[str, str], token: Optional[str], *,
                 since: Optional[datetime]) -> List[Dict[str, Any]]:
     """The repository's issues: the open ones on a first sync, and every one
@@ -487,13 +506,14 @@ async def sync_board(actor: S.Actor, board_id: Any, *, repo: Any = None) -> Dict
         since = (last - OVERLAP) if last else None
 
     def token_of(db):
-        from src.git_accounts import credential_for
+        from src.git_accounts import credential_for, hosts
         got = credential_for(db, by, target["host"])
-        return got[1] if got else None
-    token = await asyncio.to_thread(_in_db, token_of)
+        return (got[1] if got else None), [h["host"] for h in hosts(db, by)]
+    token, saved = await asyncio.to_thread(_in_db, token_of)
     started = utcnow_naive()
     try:
-        issues = await fetch(target, token, since=since)
+        asked = {**target, "host": api_host(target, saved)}
+        issues = await fetch(asked, token, since=since)
     except BoardRefused as refused:
         _failed[seen["id"]] = refused.sentence
         raise
