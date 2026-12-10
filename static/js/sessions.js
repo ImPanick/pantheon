@@ -2370,7 +2370,7 @@ export async function loadSessions() {
     let hashId = window.location.hash.replace('#', '');
     // `code-ide` P12: on the Code page (`#/code…`, `codePage.js`) the last
     // chat is restored behind the page, as on a reload of any other window.
-    const _onCodePage = /^\/code(\/|$)/.test(hashId);
+    const _onCodePage = /^\/(code|boards)(\/|$)/.test(hashId);   // and Boards (`boardsPage.js`)
     if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage) {
       hashId = '';
     }
@@ -2531,7 +2531,7 @@ function _writeChatUrl(id, prevSessionId, { fromHistory = false, replace = false
   // `code-ide` P12: a chat Pantheon restores behind the Code page leaves the
   // page's address alone; a chat the person picks is a new entry, and the
   // page steps aside for it (`codePage.js`, on `pantheon:session-changed`).
-  if ((replace || fromHistory) && /^#\/code(\/|$)/.test(window.location.hash)) return;
+  if ((replace || fromHistory) && /^#\/(code|boards)(\/|$)/.test(window.location.hash)) return;
   backStack.chatSwitched(id, { push: chatSwitchIsAnEntry(prevSessionId, id, { fromHistory, replace }) });
 }
 
@@ -3340,7 +3340,7 @@ export function initDragSort() {
 function _onHashChange() {
   const hashId = window.location.hash.replace('#', '');
   if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId)) return;
-  if (/^\/code(\/|$)/.test(hashId)) return;   // the Code page routes itself (`codePage.js`)
+  if (/^\/(code|boards)(\/|$)/.test(hashId)) return;   // the Code and Boards pages route themselves (`codePage.js`, `boardsPage.js`)
   if (!hashId) {
     // `B1240`. Back (or Forward) onto an entry the back stack wrote with no
     // chat in it: the welcome screen the first chat was opened from. Only

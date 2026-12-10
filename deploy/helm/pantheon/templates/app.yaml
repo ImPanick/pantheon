@@ -1,0 +1,275 @@
+{{- $fullname := include "pantheon.fullname" . -}}
+{{- /* `B2464`: more than one copy needs what they share to be shareable
+   (`docs/deployment.md`, "One replica of the app"). */ -}}
+{{- $copies := int .Values.app.replicas -}}
+{{- if gt $copies 1 -}}
+{{- $db := toString (index .Values.app.env "DATABASE_URL" | default "") -}}
+{{- if hasPrefix "sqlite" $db -}}
+{{- fail "app.replicas above 1 needs PostgreSQL: set app.env.DATABASE_URL to a postgresql:// URL, or set it to null and put DATABASE_URL in the Secret app.existingSecret names. SQLite is one file for one process." -}}
+{{- end -}}
+{{- if and (eq $db "") (not .Values.app.existingSecret) -}}
+{{- fail "app.replicas above 1 needs PostgreSQL, and app.env.DATABASE_URL is unset with no app.existingSecret to carry it." -}}
+{{- end -}}
+{{- range $name := list "data" "projects" -}}
+{{- $p := index $.Values.persistence $name -}}
+{{- if and (not $p.existingClaim) (not (has "ReadWriteMany" $p.accessModes)) -}}
+{{- fail (printf "app.replicas above 1 needs persistence.%s.accessModes to include ReadWriteMany (or an existingClaim that is): every copy mounts the same volume." $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not .Values.persistence.data.existingClaim }}
+{{ include "pantheon.pvc" (dict "ctx" . "name" (printf "%s-data" $fullname) "size" .Values.persistence.data.size "storageClass" .Values.persistence.data.storageClass "accessModes" .Values.persistence.data.accessModes) }}
+---
+{{- end }}
+{{- if not .Values.persistence.projects.existingClaim }}
+{{ include "pantheon.pvc" (dict "ctx" . "name" (printf "%s-projects" $fullname) "size" .Values.persistence.projects.size "storageClass" .Values.persistence.projects.storageClass "accessModes" .Values.persistence.projects.accessModes) }}
+---
+{{- end }}
+{{- if .Values.app.persistLogs }}
+{{ include "pantheon.pvc" (dict "ctx" . "name" (printf "%s-logs" $fullname) "size" .Values.persistence.logs.size "storageClass" .Values.persistence.logs.storageClass) }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.app.service.type }}
+  # One copy is reached directly; more go through the router, which keeps
+  # each person on one copy (`templates/router.yaml`).
+  selector:
+    {{- include "pantheon.selector" (dict "ctx" . "component" (ternary "router" "app" (gt $copies 1))) | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.app.service.port }}
+      targetPort: http
+---
+# Every copy's own address, for the router and the StatefulSet's pod names.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-copies
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "pantheon.selector" (dict "ctx" . "component" "app") | nindent 4 }}
+  ports:
+    - name: http
+      port: 7000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: app
+spec:
+  replicas: {{ .Values.app.replicas }}
+  serviceName: {{ $fullname }}-copies
+  selector:
+    matchLabels:
+      {{- include "pantheon.selector" (dict "ctx" . "component" "app") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pantheon.selector" (dict "ctx" . "component" "app") | nindent 8 }}
+      annotations:
+        checksum/env: {{ toJson .Values.app.env | sha256sum | trunc 16 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # The entrypoint starts as root, makes the PUID/PGID account, repairs
+      # ownership of /app/data and drops to it (`docker/entrypoint.sh`).
+      # fsGroup is that group, so it can read the pairing tokens.
+      securityContext:
+        fsGroup: {{ include "pantheon.pgid" . }}
+        fsGroupChangePolicy: OnRootMismatch
+      # Compose gives the app 10 s by default; a stream or a poller mid-write
+      # is better given 30.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: pantheon
+          image: {{ include "pantheon.image" (dict "ctx" . "repository" .Values.app.repository) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 7000
+          env:
+            {{- range $k, $v := .Values.app.env }}
+            - name: {{ $k }}
+              value: {{ $v | toString | quote }}
+            {{- end }}
+            # Where the other copies reach this one, recorded in the duties
+            # lease so task requests reach the copy running tasks (`B2463`).
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: PANTHEON_REPLICA_ADDRESS
+              value: "http://$(POD_IP):7000"
+            # Where the other services are: compose's literal addresses, as
+            # this release names them.
+            {{- if .Values.searxng.enabled }}
+            - name: SEARXNG_INSTANCE
+              value: "http://{{ $fullname }}-searxng:8080"
+            {{- end }}
+            {{- if .Values.chromadb.enabled }}
+            - name: CHROMADB_HOST
+              value: "{{ $fullname }}-chromadb"
+            - name: CHROMADB_PORT
+              value: "8000"
+            {{- end }}
+            {{- if .Values.workstation.enabled }}
+            - name: PANTHEON_WORKSTATION_URL
+              value: "http://{{ $fullname }}-workstation:7040"
+            - name: PANTHEON_WORKSTATION_NET_URL
+              value: "http://{{ $fullname }}-workstation:7041"
+            - name: PANTHEON_WORKSTATION_DEBIAN_URL
+              value: "http://{{ $fullname }}-workstation:7042"
+            - name: PANTHEON_WORKSTATION_FEDORA_URL
+              value: "http://{{ $fullname }}-workstation:7043"
+            - name: PANTHEON_WORKSTATION_ROCKY_URL
+              value: "http://{{ $fullname }}-workstation:7044"
+            {{- end }}
+            {{- if .Values.workstationVm.enabled }}
+            - name: PANTHEON_WORKSTATION_VM_URL
+              value: "http://{{ $fullname }}-workstation-vm:7040"
+            {{- end }}
+            - name: PANTHEON_WORKSTATION_VM_PAIRING
+              value: /workstation-vm-pairing
+            {{- if .Values.androidVm.enabled }}
+            - name: PANTHEON_ANDROID_URL
+              value: "http://{{ $fullname }}-android-vm:7993"
+            {{- end }}
+            - name: PANTHEON_ANDROID_TOKEN_FILE
+              value: /android-pairing/token
+          {{- with .Values.app.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
+          # `/api/ready`: 200 once the database answers and the data
+          # directory takes a write, 503 otherwise (`B441`). Startup allows
+          # five minutes, more than twice the slowest bind measured. No
+          # liveness probe: restarting a wedged app hides the wedge
+          # (compose's healthcheck does not restart either, `B440`).
+          startupProbe:
+            httpGet:
+              path: /api/ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/ready
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 3
+          {{- with .Values.app.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: data
+              mountPath: /app/.ssh
+              subPath: ssh
+            - name: data
+              mountPath: /app/.cache/huggingface
+              subPath: huggingface
+            - name: data
+              mountPath: /app/.local
+              subPath: local
+            - name: projects
+              mountPath: /app/data/projects
+            - name: logs
+              mountPath: /app/logs
+            - name: shm
+              mountPath: /dev/shm
+            {{- range $key, $dir := (include "pantheon.pairingDirs" . | fromYaml) }}
+            - name: pairing-{{ $key }}
+              mountPath: {{ $dir }}
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.data.existingClaim | default (printf "%s-data" $fullname) }}
+        - name: projects
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.projects.existingClaim | default (printf "%s-projects" $fullname) }}
+        - name: logs
+          {{- if .Values.app.persistLogs }}
+          persistentVolumeClaim:
+            claimName: {{ printf "%s-logs" $fullname }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.app.shmSize }}
+        {{- range $key, $dir := (include "pantheon.pairingDirs" . | fromYaml) }}
+        - name: pairing-{{ $key }}
+          secret:
+            secretName: {{ include "pantheon.pairingSecret" $ }}
+            defaultMode: 0440
+            items:
+              - key: {{ $key }}
+                path: token
+        {{- end }}
+      {{- with .Values.app.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.app.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.app.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}
+                port:
+                  name: http
+{{- end }}

@@ -572,6 +572,12 @@ jobs:
       - name: check-release
         run: python3 .pantheon/check-release.py
 
+      # `B2457`. The Swarm stack and the Helm chart copy what docker-compose.yml
+      # says (the app's environment, the pinned images, the pairing paths) and
+      # this holds the copies to it. Rendering them is the Deploy manifests job.
+      - name: check-deploy
+        run: python3 .pantheon/check-deploy.py
+
       # `B330`. A vendored library's version lived in CREDITS.md prose and
       # nowhere a machine looked, so the versions drifted and the only way
       # anyone learned how far was a hand research pass — which on 2026-09-16
@@ -750,3 +756,110 @@ jobs:
         if: steps.docs-check.outputs.docs_only != 'true'
       - run: python -m pytest -q
         if: steps.docs-check.outputs.docs_only != 'true'
+
+  # `B2458`. More than one copy of the app shares one database, and that is
+  # Postgres. `DATABASE_URL` always took one and no job ran it: this starts a
+  # Postgres server beside the runner and runs the tests that make a database
+  # on it, upgrade one an older Pantheon made, and serve the app from it. Each
+  # test makes and drops its own database, so they share the server safely.
+  # The password is the throwaway one this service is started with; nothing
+  # outside the job can reach it.
+  postgres:
+    name: Postgres (the app on a shared database)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: docker.io/library/postgres:19.0-alpine
+        env:
+          POSTGRES_USER: pantheon
+          POSTGRES_PASSWORD: pantheon-ci
+          POSTGRES_DB: pantheon
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pantheon"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: mkdir -p data
+      - name: The tests that run Pantheon on Postgres
+        env:
+          PANTHEON_TEST_POSTGRES_URL: postgresql://pantheon:pantheon-ci@127.0.0.1:5432/pantheon
+        run: python -m pytest -q -rs tests/test_pantheon_runs_on_postgres.py
+
+  # `B2457`. The Swarm stack and the Helm chart are deployment files nobody
+  # runs on a pull request, so this runs them as far as a runner can: the
+  # chart linted and rendered with its defaults and with everything on, then
+  # sent to a real API server in a throwaway kind cluster with
+  # `--dry-run=server` (the server validates every object and keeps none);
+  # the stack rendered by Swarm's own loader on a one-node swarm; the KVM-node
+  # overlay merged by compose. `.pantheon/check-deploy.py` (above) is what
+  # holds all three to docker-compose.yml. helm, kind and kubectl come with
+  # the runner image.
+  deploy-manifests:
+    name: Deploy manifests (Helm, kind, Swarm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: helm lint
+        run: helm lint --strict deploy/helm/pantheon
+      - name: helm template (defaults, and everything on)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/render"
+          helm template pantheon deploy/helm/pantheon > "$RUNNER_TEMP/render/defaults.yaml"
+          helm template pantheon deploy/helm/pantheon \
+            --set kvm.mode=privileged --set workstation.phone=true \
+            --set workstation.systems.debian.enabled=true \
+            --set workstation.systems.fedora.enabled=true \
+            --set workstation.systems.rocky.enabled=true \
+            --set workstation.systems.rocky.image=example.invalid/rocky:1 \
+            --set ingress.enabled=true --set app.persistLogs=true \
+            > "$RUNNER_TEMP/render/everything.yaml"
+          # `B2464`: more than one copy, on PostgreSQL and shared volumes,
+          # behind the router; on SQLite the chart must refuse.
+          helm template pantheon deploy/helm/pantheon \
+            --set app.replicas=3 --set app.env.DATABASE_URL=null \
+            --set app.existingSecret=pantheon-env \
+            --set 'persistence.data.accessModes={ReadWriteMany}' \
+            --set 'persistence.projects.accessModes={ReadWriteMany}' \
+            --set ingress.enabled=true \
+            > "$RUNNER_TEMP/render/copies.yaml"
+          if helm template pantheon deploy/helm/pantheon --set app.replicas=2 >/dev/null 2>&1; then
+            echo "the chart rendered two app copies on SQLite; it must refuse" >&2
+            exit 1
+          fi
+      - name: kind cluster
+        run: kind create cluster --name deploy-check --wait 120s
+      - name: kubectl apply --dry-run=server
+        run: |
+          set -euo pipefail
+          for f in "$RUNNER_TEMP"/render/*.yaml; do
+            echo "== $f"
+            kubectl apply --dry-run=server -f "$f"
+          done
+      - name: docker stack config (Swarm's own loader)
+        run: |
+          set -euo pipefail
+          docker swarm init >/dev/null
+          pairing="$RUNNER_TEMP/pairing"
+          for d in workstation workstation-net workstation-vm android-vm \
+                   workstation-debian workstation-fedora workstation-rocky; do
+            mkdir -p "$pairing/$d"
+            echo "pws_ci" > "$pairing/$d/token"
+          done
+          PANTHEON_PAIRING_DIR="$pairing" docker stack config -c deploy/swarm/pantheon-stack.yml > /dev/null
+          PANTHEON_PAIRING_DIR="$pairing" PANTHEON_REPLICAS=3 \
+            docker stack config -c deploy/swarm/pantheon-stack.yml > "$RUNNER_TEMP/stack.yaml"
+          grep -q "replicas: 3" "$RUNNER_TEMP/stack.yaml"
+      - name: docker compose config (KVM-node overlay)
+        run: docker compose -f docker-compose.yml -f docker/swarm-vm-node.yml config --quiet
