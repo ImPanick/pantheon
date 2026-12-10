@@ -460,11 +460,14 @@ def test_the_three_populations_hold_at_their_counts():
     # 908 -> 909, 900 -> 901 bare: the Boards sidebar's "new board" row
     # (`.boards-side-new`, `claude/boards-priority-colours`), a `color:` rung
     # mixed toward `--fg`. Text, secondary on purpose.
-    assert len(uses) == 909, f"expected 909 uses of --fg-muted, found {len(uses)}"
+    # 909 -> 910, 901 -> 902 bare: images of your own (`B2512`), an image's
+    # facts line in the library (`.ws-own-image-facts`), a `color:` rung
+    # mixed toward `--fg`. Text, secondary on purpose.
+    assert len(uses) == 910, f"expected 910 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 901, (
-        f"expected 901 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 902, (
+        f"expected 902 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -534,7 +537,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 885 -> 888: chat markdown's three quiet lines (above), all `color:`.
     # 888 -> 889, and `fill` 1: a chart block's note and its axis text (above).
     # 889 -> 890: the Boards sidebar's "new board" row (above).
-    assert tally == {"color": 890, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 890 -> 891: an own image's facts line (above).
+    assert tally == {"color": 891, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():
