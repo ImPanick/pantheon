@@ -292,6 +292,9 @@ def run_sync(owner: str, args: Dict[str, Any], session_id: Any = None,
         actor = actor_for(db, owner, session_id, agent_id)
         text, run = _do(db, actor, args)
         db.commit()
+        if str(args.get("action") or "").strip().lower() in ("add", "move"):
+            from src.boards.pulse import nudge
+            nudge()         # a new Inbox card is triaged, a Ready one started, now
         return {"output": text, "exit_code": 0}, run
     except ApolloRefused as refused:
         db.rollback()

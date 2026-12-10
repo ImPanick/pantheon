@@ -92,3 +92,10 @@ def test_a_row_with_a_button_in_it_is_not_a_label():
     assert "_el(one ? 'label' : 'div'" in body
     # the assignee row is words and a button, so it goes through that test
     assert "facts.appendChild(_field('Assignee', own, 'is-wide'));" in VIEW
+
+
+def test_a_long_board_name_in_the_sidebar_trims_and_its_count_stays_whole():
+    assert _has(".boards-side-name", "text-overflow:ellipsis") and _has(".boards-side-name", "min-width:0")
+    assert _has(".boards-side-count", "flex:0 0 auto") and _has(".boards-side-key", "flex:0 0 auto")
+    # the priority chip on a card keeps its words on one line beside a long ref
+    assert _has(".bd-card-top > .bd-pri", "flex:0 0 auto")

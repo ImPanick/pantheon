@@ -70,6 +70,9 @@ html.cockpit[data-ck-finish="hairline"] .ck-wave i { background: var(--ck-accent
 @media (min-width: 769px) { html.cockpit[data-ck-finish="hairline"] .icon-rail-btn[data-ck-tip]:hover::after { border-radius: 6px; } }
 html.cockpit[data-ck-finish="hairline"] .sidebar .list-item, html.cockpit[data-ck-finish="hairline"] .sidebar-inner > .list-item { border-radius: 6px !important; }
 html.cockpit[data-ck-finish="hairline"] #sidebar-new-chat-btn, html.cockpit[data-ck-finish="hairline"] #sidebar-search-btn { border-radius: 6px !important; }
+html.cockpit[data-ck-finish="hairline"] #boards-section .section-title { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .boards-side-count { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .icon-rail-btn .rail-count { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] #session-list .list-item, html.cockpit[data-ck-finish="hairline"] .sidebar .session-item { border-radius: 6px !important; }
 html.cockpit[data-ck-finish="hairline"] .sidebar-user-bar { border-radius: 8px !important; }
 html.cockpit[data-ck-finish="hairline"] .sidebar-user-bar [class*="avatar"] { background: var(--ck-accent) !important; }
@@ -228,6 +231,7 @@ html.cockpit[data-ck-finish="hairline"] .bd-drop { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-card { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-card.is-open { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-badge { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .bd-pri { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-label { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-who.is-agent { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-quick { border-radius: 6px; }

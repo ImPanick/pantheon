@@ -394,6 +394,55 @@ html.cockpit .sidebar .session-item:hover .session-menu-btn, html.cockpit .sideb
    rail already holds every tool. A phone has no rail, so its drawer keeps them. */
 @media (min-width: 769px) { html.cockpit #tools-section { display: none !important; } }
 html.cockpit #email-section { order: 3; }
+/* Boards in the drawer (`B2465`, `boardsSidebar.js`): out of the Tools and
+   above the chats, so a board is one press away from anywhere. Each row is a
+   board's key chip, its name and, when something waits on the person, a lit
+   count; the open board's row sits raised like a lifted tile. The title opens
+   Boards, so it reads as a control, not a caption. */
+html.cockpit #boards-section .section-title {
+  cursor: pointer; padding: 3px 8px; margin-left: -8px; border-radius: 9px;
+  transition: background var(--ck-t) var(--ck-ease), color var(--ck-t) var(--ck-ease);
+}
+html.cockpit #boards-section .section-title:hover { background: var(--ck-tint); color: var(--ck-text) !important; }
+html.cockpit #boards-needs-dot.sidebar-notif-dot.has-count {
+  background: var(--ck-warn); color: #111; font-family: var(--ck-font-ui); font-weight: 700;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ck-warn) 22%, transparent);
+}
+html.cockpit .boards-side-list { gap: 1px; }
+html.cockpit .sidebar .boards-side-row {
+  min-height: 32px; padding: 6px 8px 6px 8px !important; margin: 0 !important; gap: 9px;
+  color: var(--ck-text-2) !important;
+}
+html.cockpit .sidebar .boards-side-row:hover { background: var(--ck-tint) !important; color: var(--ck-text) !important; transform: translateX(1px); }
+html.cockpit .sidebar .boards-side-row:active { transform: translateY(1px); }
+html.cockpit .sidebar .boards-side-row:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: -2px; }
+html.cockpit .boards-side-key {
+  min-width: 34px; padding: 3px 6px; border-radius: 7px;
+  font: 600 10px/1.2 var(--ck-font-mono); letter-spacing: .05em;
+  color: var(--ck-text-2); background: var(--ck-glass-strong);
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi); outline: 1px solid var(--ck-edge-lo); outline-offset: -1px;
+}
+html.cockpit .boards-side-name { font-family: var(--ck-font-ui); font-size: 13px; }
+html.cockpit .boards-side-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .boards-side-key, html.cockpit .boards-side-count { flex: 0 0 auto; }
+html.cockpit .boards-side-count {
+  min-width: 20px; line-height: 18px; border-radius: 999px; font-family: var(--ck-font-ui); font-size: 11px;
+  background: var(--ck-warn); color: #111;
+  box-shadow: inset 0 1px 0 color-mix(in oklab, #fff 35%, transparent), 0 2px 6px -2px color-mix(in oklab, var(--ck-warn) 70%, transparent);
+}
+html.cockpit .sidebar .boards-side-row.waits .boards-side-key { color: var(--ck-warn-text); }
+html.cockpit .sidebar .boards-side-row[aria-current="page"] {
+  background: var(--ck-glass-strong) !important; color: var(--ck-text) !important;
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 6px 16px -10px var(--ck-shade-deep) !important;
+}
+html.cockpit .sidebar .boards-side-row[aria-current="page"] .boards-side-key { color: var(--ck-accent); background: var(--ck-accent-wash); }
+html.cockpit .boards-side-new { font-style: normal; opacity: 1; color: var(--ck-text-3) !important; }
+/* the same count on the rail's Boards icon */
+html.cockpit .icon-rail-btn .rail-count {
+  top: 3px; right: 2px; min-width: 15px; height: 15px; line-height: 15px; border-radius: 999px;
+  font-family: var(--ck-font-ui); font-size: 9px; background: var(--ck-warn); color: #111;
+  box-shadow: 0 0 0 2px var(--ck-glass-base, var(--bg));
+}
 html.cockpit #session-list .list-item,
 html.cockpit .sidebar .session-item {
   padding: 7px 6px 7px 10px !important; margin: 0 !important; border-radius: 11px !important; font-size: 13px !important; color: var(--ck-text-2) !important;
@@ -3938,6 +3987,27 @@ html.cockpit .bd-badge {
   margin-left: auto; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
   color: var(--ck-text); border: 1px solid var(--ck-accent-line); background: var(--ck-accent-wash);
 }
+/* One tap raises a card's priority a step (Shift lowers it): a raised pill that
+   wears the card's own edge colour, so the chip and the edge always agree. */
+html.cockpit .bd-pri {
+  --bd-p: var(--ck-text-3);
+  margin-left: auto; display: inline-flex; align-items: center; gap: 3px; min-height: 22px; padding: 1px 6px 1px 7px;
+  border-radius: 999px; font: inherit; font-size: 10.5px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase;
+  color: var(--ck-text-2); border: 1px solid var(--ck-edge); background: var(--ck-glass-soft); cursor: pointer;
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 1px 2px var(--ck-shade);
+  transition: transform var(--ck-t-fast) var(--ck-spring), border-color var(--ck-t-fast) var(--ck-ease), color var(--ck-t-fast) var(--ck-ease);
+}
+html.cockpit .bd-badge + .bd-pri { margin-left: 0; }
+html.cockpit .bd-card-top > .bd-pri { flex: 0 0 auto; white-space: nowrap; }
+html.cockpit .bd-pri .bd-ico { display: inline-flex; color: var(--bd-p); }
+html.cockpit .bd-pri.is-low { --bd-p: var(--ck-text-3); }
+html.cockpit .bd-pri.is-medium { --bd-p: var(--ck-accent-2); }
+html.cockpit .bd-pri.is-high { --bd-p: var(--ck-warn); color: var(--ck-warn-text); border-color: color-mix(in oklab, var(--ck-warn) 45%, transparent); }
+html.cockpit .bd-pri.is-urgent { --bd-p: var(--ck-danger); color: var(--ck-danger-text); border-color: color-mix(in oklab, var(--ck-danger) 50%, transparent); background: color-mix(in oklab, var(--ck-danger) 12%, transparent); }
+html.cockpit .bd-pri:hover { transform: translateY(-1px); border-color: var(--ck-accent-line); color: var(--ck-text); }
+html.cockpit .bd-pri:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 2px; }
+html.cockpit .bd-pri.is-still { cursor: default; box-shadow: none; }
+html.cockpit .bd-pri.is-still:hover { transform: none; }
 html.cockpit .bd-labels { display: flex; flex-wrap: wrap; gap: 4px; }
 html.cockpit .bd-label {
   padding: 1px 7px; border-radius: 999px; font-size: 11px; color: var(--ck-text-2);
@@ -3952,6 +4022,8 @@ html.cockpit .bd-lamp.is-working .bd-lamp-dot { --bd-l: var(--ck-accent); animat
 html.cockpit .bd-lamp.is-needs .bd-lamp-dot { --bd-l: var(--ck-warn); }
 html.cockpit .bd-lamp.is-needs { color: var(--ck-warn-text); font-weight: 600; }
 html.cockpit .bd-lamp.is-waiting .bd-lamp-dot { --bd-l: var(--ck-text-3); }
+html.cockpit .bd-lamp.is-stuck .bd-lamp-dot { --bd-l: var(--ck-danger); }
+html.cockpit .bd-lamp.is-stuck { color: var(--ck-danger-text); font-weight: 600; }
 html.cockpit .bd-lamp.is-done .bd-lamp-dot { --bd-l: var(--ck-ok); }
 @keyframes bd-beat { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--bd-l) 18%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--bd-l) 6%, transparent), 0 0 12px var(--bd-l); } }
 html.cockpit .bd-check { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-family: var(--ck-font-mono); font-size: 11px; color: var(--ck-text-2); }

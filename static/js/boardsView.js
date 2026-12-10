@@ -25,7 +25,7 @@
 // view's own icons.
 
 import * as BM from './boardsModel.js';
-import { STOP_GLYPH } from './icons.js';
+import { STOP_GLYPH, chevronGlyph } from './icons.js';
 
 const API_MS = 15000;
 const WATCH_MS = 20000;
@@ -40,6 +40,7 @@ const ICONS = {
   close: _SVG('<path d="M6 6l12 12M18 6 6 18"/>'),
   spark: _SVG('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5"/>'),
   stop: _SVG(STOP_GLYPH),   // the one stop square (`icons.js`)
+  up: _SVG(chevronGlyph('up')),   // the one chevron (`icons.js`)
   board: _SVG('<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>'),
 };
 
@@ -340,6 +341,8 @@ export function createBoardView(host, opts = {}) {
           result = 'news';
           since = Math.max(since, ...evs.map((e) => Number(e.seq) || 0));
           soon();
+          // The sidebar's Boards counts read again (`boardsSidebar.js`).
+          document.dispatchEvent(new CustomEvent('pantheon:boards-changed', { detail: { board: id } }));
           if (BM.touches(evs, openCardId)) {
             if (drawer.contains(document.activeElement)) drawerStale = true;
             else openCard(openCardId, { quiet: true });
@@ -458,6 +461,19 @@ export function createBoardView(host, opts = {}) {
     top.appendChild(_el('span', 'bd-ref', c.ref));
     if (c.kind && c.kind !== 'task') top.appendChild(_el('span', `bd-kind is-${c.kind}`, c.kind));
     if (c.proposal) top.appendChild(_el('span', 'bd-badge', 'Proposed'));
+    const pri = c.priority || 'none';
+    if (editor()) {
+      // One tap raises it a step, Shift lowers it; + and - do the same on a focused card.
+      const p = _el('button', `bd-pri is-${pri}`, pri === 'none' ? '' : _words(pri));
+      p.type = 'button';
+      p.title = pri === 'urgent' ? 'Urgent. Shift-click to lower it.' : `Priority: ${_words(pri)}. Click to raise it, Shift-click to lower it.`;
+      p.setAttribute('aria-label', `Priority ${_words(pri)}. Raise it.`);
+      p.appendChild(_icon('up'));
+      p.addEventListener('click', (e) => { e.stopPropagation(); bumpPriority(c, t, e.shiftKey ? -1 : 1); });
+      top.appendChild(p);
+    } else if (pri !== 'none') {
+      top.appendChild(_el('span', `bd-pri is-${pri} is-still`, _words(pri)));
+    }
     t.appendChild(top);
     t.appendChild(_el('h4', 'bd-card-t', c.title));
     if ((c.labels || []).length) {
@@ -494,7 +510,13 @@ export function createBoardView(host, opts = {}) {
     }
     if (foot.childNodes.length) t.appendChild(foot);
     t.addEventListener('click', () => openCard(c.id));
-    t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCard(c.id); } });
+    t.addEventListener('keydown', (e) => {
+      if (e.target !== t) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCard(c.id); return; }
+      if (!editor()) return;
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); bumpPriority(c, t, 1); }
+      else if (e.key === '-' || e.key === '_') { e.preventDefault(); bumpPriority(c, t, -1); }
+    });
     if (editor()) {
       t.draggable = true;
       t.addEventListener('dragstart', (e) => {
@@ -634,6 +656,25 @@ export function createBoardView(host, opts = {}) {
     const tile = root.querySelector(`.bd-card[data-card-id="${CSS.escape(id)}"]`);
     if (tile) tile.classList.add('is-open');
     if (!quiet) _route();
+  }
+
+  /** Raise or lower a card's priority from its tile: the edge lights at
+   *  once, and the board is redrawn from what the server kept. */
+  async function bumpPriority(c, tile, step) {
+    const to = BM.bump(c.priority, step);
+    if (to === (c.priority || 'none')) return;
+    tile.dataset.priority = to;
+    try {
+      await api(`/api/boards/cards/${encodeURIComponent(c.id)}`, { method: 'PATCH', body: { priority: to } });
+      if (card && card.id === c.id) card.priority = to;
+    } catch (err) {
+      tile.dataset.priority = c.priority || 'none';
+      _fail(err);
+    }
+    lastSig = '';
+    reload();
+    const again = root.querySelector(`.bd-card[data-card-id="${CSS.escape(c.id)}"]`);
+    if (again && document.activeElement === document.body) again.focus();
   }
 
   async function patch(fields) {
