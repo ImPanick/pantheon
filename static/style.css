@@ -1814,7 +1814,7 @@ body.bg-pattern-ascii {
       font: 600 10px/1.3 var(--font-mono, ui-monospace, monospace);
       letter-spacing: 0.04em;
       text-align: center;
-      color: var(--accent, var(--red));
+      color: var(--chip-on-fg, var(--red));  /* the red cleared to 4.5:1 on its tint, as `B1552` */
       background: color-mix(in srgb, var(--accent, var(--red)) 12%, transparent);
     }
     .boards-side-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -19647,8 +19647,10 @@ span[id$="-logo"] svg:not([width]) {
   font-size: 10px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  /* The admin red's tint under body text, as `.adm-tri-opt.active`: a
+     full-strength accent label fails 4.5:1 on seven palettes. */
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+  color: var(--fg);
   font-weight: 600;
 }
 .adm-role-empty { display: grid; gap: 6px; padding: 4px 2px; }
