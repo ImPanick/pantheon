@@ -37,12 +37,26 @@ export function activeLines(state) {
 
 /* ───────────── what to tuck away ───────────── */
 
+/**
+ * The document's language: CommonMark plus GitHub's tables, task lists and
+ * strikethrough (`B2489`), the three the Preview also draws. Struck words and
+ * task boxes are read from the parser's nodes, so a `~~` or `[ ]` inside code
+ * is never one; tables are coloured as tables, though `blockPlan` still finds
+ * the ones it draws by the Preview's own rule (see there). GitHub's bare-URL
+ * autolinks are left out because the Preview does not link a bare address.
+ */
+export function docMarkdown(cm) {
+  const { Table, TaskList, Strikethrough } = cm.gfm;
+  return cm.markdown({ extensions: [Table, TaskList, Strikethrough] });
+}
+
 // Inline spans, by node, and the class their text is shown with.
 const SPAN_CLASS = {
   StrongEmphasis: 'cm-md-strong',
   Emphasis: 'cm-md-em',
   InlineCode: 'cm-md-code',
   Link: 'cm-md-link',
+  Strikethrough: 'cm-md-strike',
 };
 
 /**
@@ -152,7 +166,7 @@ export function markupPlan(cm, state, { skip = [] } = {}) {
         }
         return true;
       }
-      if (name === 'EmphasisMark' || name === 'CodeMark') {
+      if (name === 'EmphasisMark' || name === 'CodeMark' || name === 'StrikethroughMark') {
         if (node.node.parent && ['FencedCode', 'CodeBlock'].includes(node.node.parent.name)) return false;
         if (!isActive(from, to)) hide.push({ from, to });
         return false;
@@ -160,34 +174,6 @@ export function markupPlan(cm, state, { skip = [] } = {}) {
       return true;
     },
   });
-
-  // `~~struck~~` is GitHub's, not CommonMark's, so the parser has no node
-  // for it: found on the text of each paragraph line, outside code.
-  const codeRanges = [];
-  tree.iterate({
-    enter(n) {
-      if (['InlineCode', 'FencedCode', 'CodeBlock'].includes(n.name)) { codeRanges.push({ from: n.from, to: n.to }); return false; }
-      return true;
-    },
-  });
-  const inCode = (a, b) => codeRanges.some((c) => a < c.to && b > c.from);
-  const strike = /~~(?=\S)([^~\n]*?\S)~~/g;
-  for (let n = 1; n <= doc.lines; n += 1) {
-    const line = doc.line(n);
-    if (!line.text.includes('~~')) continue;
-    strike.lastIndex = 0;
-    let m;
-    while ((m = strike.exec(line.text))) {
-      const from = line.from + m.index;
-      const to = from + m[0].length;
-      if (inCode(from, to) || skipped(from, to)) continue;
-      spans.push({ from, to, cls: 'cm-md-strike' });
-      if (!active.has(n)) {
-        hide.push({ from, to: from + 2 });
-        hide.push({ from: to - 2, to });
-      }
-    }
-  }
 
   const byStart = (x, y) => x.from - y.from || x.to - y.to;
   hide.sort(byStart);
@@ -291,7 +277,7 @@ export function liveExtensions(cm, { onChange = null, onSelection = null, blocks
     // Lines are split on `\n` alone and joined with it, so whatever the text
     // holds (a stray `\r` included) comes back out exactly as it went in.
     EditorState.lineSeparator.of('\n'),
-    cm.markdown(),
+    docMarkdown(cm),
     c.history(),
     drawSelection(),
     highlightActiveLine(),
@@ -409,7 +395,6 @@ export function createMdLiveEditor(cm, parent, { text = '', onChange = null, onS
 // The Preview's own rule for `$…$` (`markdown.js` `mdToHtml`), so a formula
 // the Visual view draws is a formula the Preview draws, and `$5 and $6` is not.
 const INLINE_MATH = /(?<![$\d])\$(?!\$)(?=\S)([^$\n]+?)(?<=\S)\$(?!\$|\d)/g;
-const TASK_BOX = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+)\[( |x|X)\](?=\s|$)/;
 const IMAGE_LINE = /^\s*(?:!\[[^\]\n]*\]\([^)\n]+\)\s*)+$/;
 const TABLE_DELIM = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 
@@ -432,8 +417,14 @@ export function blockPlan(cm, state) {
   const code = [];        // every code span and block: nothing in one is read
   const codeLines = [];   // fenced and indented blocks: their lines are code
   const blocks = [];
+  const tasks = [];       // `[ ]` / `[x]` the parser found at a list item's start
   tree.iterate({
     enter(n) {
+      if (n.name === 'TaskMarker') {
+        const text = doc.sliceString(n.from, n.to);
+        tasks.push({ kind: 'task', from: n.from, to: n.to, text, checked: text[1] !== ' ' });
+        return false;
+      }
       if (n.name === 'FencedCode') {
         const info = n.node.getChild('CodeInfo');
         const lang = info ? doc.sliceString(info.from, info.to).trim().toLowerCase() : '';
@@ -480,6 +471,10 @@ export function blockPlan(cm, state) {
       continue;
     }
     // A pipe table: a header, the `---` row under it, and every row after.
+    // Found on the text, by the Preview's own rule, not by the parser's
+    // Table node: GitHub splits a cell at a `|` inside backticks and the
+    // Preview does not, so the parser would leave as text a table the
+    // Preview draws (`B2489`).
     if (t.includes('|') && n < doc.lines) {
       const delim = doc.line(n + 1);
       if (delim.text.includes('-') && TABLE_DELIM.test(delim.text) && (t.trim().startsWith('|') || delim.text.includes('|'))) {
@@ -498,15 +493,10 @@ export function blockPlan(cm, state) {
     if (IMAGE_LINE.test(t)) blocks.push({ kind: 'image', from: line.from, to: line.to, text: t });
   }
 
-  const inline = [];
+  const inline = tasks.filter((t) => !taken(t.from, t.to));
   for (let n = 1; n <= doc.lines; n += 1) {
     const line = doc.line(n);
     if (taken(line.from, line.to) || lineInCode(line)) continue;
-    const box = TASK_BOX.exec(line.text);
-    if (box && !inCode(line.from + box[1].length, line.from + box[1].length + 3)) {
-      const from = line.from + box[1].length;
-      inline.push({ kind: 'task', from, to: from + 3, text: line.text.slice(box[1].length, box[1].length + 3), checked: box[2] !== ' ' });
-    }
     if (!line.text.includes('$')) continue;
     INLINE_MATH.lastIndex = 0;
     let m;

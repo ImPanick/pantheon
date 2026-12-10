@@ -43,7 +43,7 @@ const text = [
   '![cat](/api/c.png)', '- [ ] todo', '1. [x] done', 'say `- [ ] code` and `$b$`',
   'Product $a*b*c$ here.', 'tail costs 3$x$'].join('\n');
 const make = (anchor, head) => cm.state.EditorState.create({
-  doc: text, selection: { anchor, head: head ?? anchor }, extensions: [cm.markdown()] });
+  doc: text, selection: { anchor, head: head ?? anchor }, extensions: [L.docMarkdown(cm)] });
 const lineOf = (st, pos) => st.doc.lineAt(pos).number;
 
 let st = make(0);
@@ -68,7 +68,7 @@ out.boxBeside = L.blockPlan(cm, make(box.to + 1)).inline.find((i) => i.kind === 
 // Every decoration the field draws, with no two replaces over one character.
 const hook = L.liveBlocks(() => {});
 const field = L.livePreview(cm, { blocks: hook });
-const fst = cm.state.EditorState.create({ doc: text, extensions: [cm.markdown(), field] });
+const fst = cm.state.EditorState.create({ doc: text, extensions: [L.docMarkdown(cm), field] });
 const reps = [];
 fst.field(field).between(0, fst.doc.length, (from, to, d) => { if (d.spec.widget || (to > from && !d.spec.class && !d.spec.attributes)) reps.push([from, to]); });
 reps.sort((a, b) => a[0] - b[0]);
@@ -76,7 +76,7 @@ out.replaces = reps.length;
 out.overlap = reps.some((r, i) => i > 0 && r[0] < reps[i - 1][1]);
 // A formula with `*` in it, on its own: the emphasis the parser finds there
 // must not be tucked away under the formula's widget.
-const small = cm.state.EditorState.create({ doc: 'one\nProduct $a*b*c$ here.\ntail', extensions: [cm.markdown(), field] });
+const small = cm.state.EditorState.create({ doc: 'one\nProduct $a*b*c$ here.\ntail', extensions: [L.docMarkdown(cm), field] });
 const smallReps = [];
 small.field(field).between(0, small.doc.length, (from, to, d) => { if (d.spec.widget || (to > from && !d.spec.class && !d.spec.attributes)) smallReps.push([from, to]); });
 smallReps.sort((a, b) => a[0] - b[0]);
