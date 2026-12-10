@@ -29,8 +29,8 @@ Pantheon renders your reply as Markdown:
 - Open a block with ``` and a language tag (```py, ```sh, ```json...) alone on a line; code starts on the next line.
 - Keep the code's real line breaks and indentation, one statement per line.
 - Close a block with ``` alone on a line, with a blank line before the opening fence and after the closing one. Never put a fence mid-sentence.
-- Name a file in a line above its block. To show text that contains ```, fence it with ~~~ or four backticks.
-- Elsewhere: #/##/### headings, **bold**, *italic*, ~~strike~~, lists, task lists (- [ ] / - [x]), > quotes, tables with a |---| row, --- rules, ```mermaid diagrams, $math$ or $$math$$.
+- Name a file after the tag (```py app.py). Use ```diff for changes. To show text that contains ```, fence it with ~~~ or four backticks.
+- Elsewhere: headings, **bold**, *italic*, ~~strike~~, ==highlight==, nested lists, task lists (- [ ] / - [x]), > quotes, > [!NOTE] / [!TIP] / [!WARNING] callouts, footnotes ([^1] and [^1]: text), tables with a |---| row, --- rules, ```mermaid diagrams, $math$ or $$math$$.
 - A tool rule that gives a code block another meaning wins for those blocks."""
 
 

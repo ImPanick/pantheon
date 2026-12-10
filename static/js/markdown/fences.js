@@ -74,19 +74,19 @@ const PREFIX_LANGS = KNOWN_LANGS.filter((l) => l.length >= 2).sort((a, b) => b.l
 const LANG_WORD_RE = /^[A-Za-z0-9_+#.-]+/;
 // What may follow a language tag on an opener without being code: `{...}`
 // attributes, `key=value` pairs, or a single file name (`main.py`).
-// The pairs are read one at a time rather than with a repeated group, because
+// The tokens are read one at a time rather than with a repeated group, because
 // a repeated group lets `-=!-=!-=…` split many ways and backtrack for ever.
+// A token is a `key=value` pair, a line-number flag or a file name.
 const INFO_BRACES_RE = /^\{[^}]*\}$/;
-const INFO_FILE_RE = /^[\w./-]+\.\w+$/;
-const INFO_PAIR_RE = /[\w-]+=(?:"[^"]*"|'[^']*'|[^\s"']\S*)(?=\s|$)/y;
+const INFO_TOKEN_RE = /(?:[\w-]+=(?:"[^"]*"|'[^']*'|[^\s"']\S*)|showLineNumbers|linenums|line-?numbers|numberLines|no-?line-?numbers|nolinenums|[\w./-]+\.\w+)(?=\s|$)/iy;
 
 function isInfoAttrs(text) {
-  if (INFO_BRACES_RE.test(text) || INFO_FILE_RE.test(text)) return true;
+  if (INFO_BRACES_RE.test(text)) return true;
   let i = 0;
   while (i < text.length) {
-    INFO_PAIR_RE.lastIndex = i;
-    if (!INFO_PAIR_RE.exec(text)) return false;
-    i = INFO_PAIR_RE.lastIndex;
+    INFO_TOKEN_RE.lastIndex = i;
+    if (!INFO_TOKEN_RE.exec(text)) return false;
+    i = INFO_TOKEN_RE.lastIndex;
     while (i < text.length && /\s/.test(text[i])) i++;
   }
   return true;
@@ -244,14 +244,15 @@ export function normalizeCodeFences(src, opts) {
 }
 
 /**
- * Replace every fenced block in `src` with `fn(lang, code)`'s return value,
+ * Replace every fenced block in `src` with `fn(lang, code, info)`'s return value,
  * pairing fences the way `normalizeCodeFences` does: an opener is a line of
  * three or more backticks or tildes and an info string, the closer a line of at
  * least as many of the same character and nothing else. Run on normalized text; a fence left open
  * is kept as text.
  *
  * @param {string} src
- * @param {(lang: string, code: string) => string} fn
+ * @param {(lang: string, code: string, info: string) => string} fn  `info` is
+ *   the whole info string, for what follows the language (a file name).
  * @returns {string}
  */
 export function replaceFencedBlocks(src, fn) {
@@ -268,7 +269,7 @@ export function replaceFencedBlocks(src, fn) {
     while (j < lines.length && !closeRe.test(lines[j])) j++;
     if (j >= lines.length) { out.push(lines[i]); continue; }
     const lang = (LANG_WORD_RE.exec(info.trim()) || [''])[0];
-    out.push(indent + fn(lang, lines.slice(i + 1, j).join('\n')));
+    out.push(indent + fn(lang, lines.slice(i + 1, j).join('\n'), info.trim()));
     i = j;
   }
   return out.join('\n');
