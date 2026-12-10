@@ -41785,7 +41785,7 @@ body.notes-mobile-mode.notes-drag-mode .note-card-pin.active {
   overflow-y: auto;
 }
 .note-history-head { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
-.note-history-empty { margin: 0; font-size: 12px; color: var(--fg-muted); }
+.note-history-loading { margin: 0; font-size: 12px; color: var(--fg-muted); }
 .note-history-list { list-style: none; margin: 0; padding: 0; }
 .note-history-row {
   display: grid;
