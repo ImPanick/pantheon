@@ -7135,10 +7135,11 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const text = ta ? ta.value : '';
       const outline = mdOutline.outlineOf(text);
       if (!outline.length) {
-        const hint = document.createElement('div');
-        hint.className = 'md-outline-empty';
-        hint.textContent = 'No headings yet. Choose a heading from the Paragraph style menu and it will show here.';
-        menu.appendChild(hint);
+        // The outline is a list of headings, so its empty state is the shared one.
+        uiModule.renderEmptyState(menu, {
+          kind: 'empty', icon: null, title: 'No headings yet',
+          message: 'Choose a heading from the Paragraph style menu and it will show here.',
+        });
         return;
       }
       const cur = mdOutline.currentHeading(outline, ta.selectionStart);
