@@ -17,6 +17,8 @@ asked and held again by the workstation's own jail.
   POST /api/code/file     save it. With `base` (the fingerprint it was opened
                           at) a file someone else changed since is not
                           overwritten: 409, and the fingerprint it has now.
+  POST /api/code/from-chat  a code block from a chat reply, saved into the
+                          project that reply's turn ran in, never another.
   POST /api/code/entry    a new file or folder, a rename, or a delete — the
                           file tree's own actions.
   POST /api/code/search   find in files and quick open (`ROUTES["search"]`):
@@ -701,6 +703,53 @@ def setup_code_routes() -> APIRouter:
             raise _http(e)
         except CC.CleanupError as e:
             raise HTTPException(400, str(e))
+
+    @router.post("/from-chat")
+    async def code_from_chat(request: Request):
+        """A code block from a chat reply, saved into the project that chat's
+        turn ran in (`src/code_from_chat.py`) and never into another: the
+        project is read from the reply's own turn, not taken from the page.
+        A name already taken gets a number (`app-2.py`); nothing is
+        overwritten. Answers `{project, path}` for the Code window to open."""
+        import routes.session_routes as SR
+        from src import code_from_chat as CFC
+        body = await _json(request)
+        sid, mid, text = body.get("session_id"), body.get("message_id"), body.get("code")
+        if not isinstance(sid, str) or not sid or not isinstance(mid, str) or not mid:
+            raise HTTPException(400, "Name the chat and the reply the block is from.")
+        if not isinstance(text, str):
+            raise HTTPException(400, "“code” is the block's text.")
+        data = text.encode("utf-8")
+        if len(data) > EDITOR_MAX_BYTES:
+            raise HTTPException(413, f"The editor saves files up to {EDITOR_MAX_BYTES:,} bytes.")
+        require_user(request)
+        await asyncio.to_thread(SR._verify_session_owner, request, sid)
+        manager = getattr(getattr(request.app, "state", None), "session_manager", None)
+        try:
+            sess = await asyncio.to_thread(manager.get_session, sid)
+            project = CFC.reply_project(getattr(sess, "history", None) or [], mid)
+        except (KeyError, LookupError, AttributeError):
+            raise HTTPException(404, "That reply is not in this chat any more.")
+        if not project:
+            raise HTTPException(409, "This reply wasn't written in a project, so it has no "
+                                     "project of its own to go to. Pick a workspace for the "
+                                     "chat, then ask again.")
+        place = await _place(request, project)
+        await _one_project(place)
+        want = CFC.snippet_path(body.get("file"))
+        for n in range(1, 100):
+            rel = CFC.numbered(want, n)
+            full = place.path(rel)
+            await place.real(rel, full)
+            if await _current(place, full) is None:
+                break
+        else:
+            raise HTTPException(409, f"{want} and 98 numbered copies are already in the project.")
+        try:
+            await place.client.write(place.account, full, data, make_dirs=True)
+        except WorkstationError as e:
+            raise _http(e)
+        return {"project": place.root, "path": rel}
 
     @router.get("/file")
     async def code_file(request: Request, project: str = "", path: str = ""):

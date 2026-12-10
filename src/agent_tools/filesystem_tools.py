@@ -433,7 +433,14 @@ class EditFileTool:
         except OSError as e:
             return {"error": f"edit_file: {path}: {e}", "exit_code": 1}
 
-        return _edit_result(path, original, updated, status, old)
+        result = _edit_result(path, original, updated, status, old)
+        if updated is None or result.get("exit_code"):
+            return result
+        # `B2501`: said done only over a file that reads back.
+        from src import file_readback
+        readback = await asyncio.to_thread(
+            file_readback.read_back, lambda: open(path, "r", encoding="utf-8"), updated)
+        return file_readback.apply(result, "edit_file", path, readback)
 
 class ReadFileTool:
     async def execute(self, content: str, ctx: dict) -> dict:
@@ -502,7 +509,15 @@ class WriteFileTool:
             # write, not a replacement of the person's file (`src/run_files.py`).
             from src.run_files import note_made
             note_made(raw_path)
-        return _write_result(path, old_content, body, append)
+        # `B2501`: said done only over a file that reads back.
+        from src import file_readback
+        # An undeclared empty body is added, never written over (`B1783`), so
+        # what it promises is the append's: the file ends with what was sent.
+        readback = await asyncio.to_thread(
+            file_readback.read_back, lambda: open(path, "r", encoding="utf-8"), body,
+            append=append or undeclared_empty)
+        return file_readback.apply(_write_result(path, old_content, body, append),
+                                   "write_file", path, readback)
 
 class ApplyPatchTool:
     async def execute(self, content: str, ctx: dict) -> dict:

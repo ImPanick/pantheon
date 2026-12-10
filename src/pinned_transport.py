@@ -245,3 +245,19 @@ class PinnedAsyncTransport(httpx.AsyncBaseTransport):
 
     async def aclose(self) -> None:
         await self._pool.aclose()
+
+
+def pinned_stream_pool(ips: Addresses) -> httpcore.ConnectionPool:
+    """A sync `httpcore` pool on `PinnedBackend`, for a caller that streams a
+    body too large to hold — the one thing the transports above do not do,
+    since each joins the whole body before handing it back. The same pinning
+    and the same trust (`pinned_trust`), HTTP/1.1; the caller resolves and
+    approves `ips` (`outbound_fetch._resolve_public_ips`) for every hop and
+    reads the response with `pool.stream(…)`. Images of your own (the owner,
+    2026-12-10) are the first: an admin's link to a multi-gigabyte ISO."""
+    return httpcore.ConnectionPool(
+        ssl_context=pinned_trust(),
+        http1=True,
+        http2=False,
+        network_backend=PinnedBackend(ips),
+    )

@@ -142,6 +142,28 @@ third screen of the person's, streamed through the same client:
                                  browser's: the caller's own phone only, as
                                  `person`, driving exactly while they hold it.
 
+Images of your own (the owner, 2026-12-10: *"Direct image upload, and the
+link. For admin controls, admin only."*). An admin's alone, and a person's —
+never a bearer token's or the agent's (`request_is_a_person`) — for the VM
+backend's library of operating-system images (`src/workstation_own_images.py`):
+
+  GET    /api/workstation/own-images         the library, who runs each image,
+                                             the link jobs, the cap; or why
+                                             there is none (not the VM backend,
+                                             or it does not answer).
+  PUT    /api/workstation/own-images/upload  one image as the raw request body
+                                             (not a form: a multi-GB ISO is
+                                             streamed to disk, never parsed
+                                             into memory); `?name=&sha256=`.
+  POST   /api/workstation/own-images/link    `{"url", "name", "sha256"?}`:
+                                             fetched in the background
+                                             through the guarded download.
+  DELETE /api/workstation/own-images/{image} out of the library, and out of
+                                             `workstation_own_image_people`.
+
+Who runs which image is `POST /api/auth/settings` with
+`workstation_own_image_people`, pushed by `sync_config` like placement.
+
 A websocket passes no HTTP middleware, `AuthMiddleware` included, so the
 stream routes ask for themselves what the middleware would: a session cookie
 that `validate_token` accepts (a bearer token is not a person, `B70`), and an
@@ -533,6 +555,95 @@ def setup_workstation_routes() -> APIRouter:
         logger.info("workstation backend set to %s (%s) by %s", choice, backend,
                     getattr(request.state, "current_user", None) or "Pantheon")
         return out
+
+    # ── images of your own (the owner, 2026-12-10): admin only ────────────────
+    #
+    # "For admin controls, admin only. Admins provide the image to the
+    # backend." `require_admin`, not the operator gate: choosing what operating
+    # system a person's machine runs is the owner's decision, like who may use
+    # the workstation at all. Adding and removing are a person's act as well
+    # (`request_is_a_person`): the agent's bridge reaching here in its admin's
+    # name would be the agent choosing the machine it works in.
+
+    def _own_image_admin(request: Request, *, acting: bool) -> None:
+        require_admin(request)
+        if acting:
+            from src.auth_helpers import request_is_a_person
+            if not request_is_a_person(request):
+                raise HTTPException(403, "Only an admin, in Pantheon itself, adds or removes "
+                                         "images: not an API token and not an assistant.")
+
+    @router.get("/own-images")
+    async def workstation_own_images(request: Request):
+        """The VM host's images of your own, who runs each, and the link jobs."""
+        from src import workstation_own_images as oi
+        _own_image_admin(request, acting=False)
+        return await oi.library_view(_auth_manager(request))
+
+    @router.put("/own-images/upload")
+    async def workstation_own_image_upload(request: Request, name: str = "", sha256: str = ""):
+        """One image, as the raw request body with its Content-Length."""
+        from src import workstation_own_images as oi
+        _own_image_admin(request, acting=True)
+        try:
+            name = oi.checked_name(name)
+            digest = oi.checked_sha256(sha256)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        raw = (request.headers.get("content-length") or "").strip()
+        if not raw.isdigit() or int(raw) < 1:
+            raise HTTPException(411, "Send the image as the request body, with its length "
+                                     "(Content-Length).")
+        try:
+            image = await oi.receive_upload(request.stream(), length=int(raw), name=name,
+                                            sha256=digest, max_bytes=wa.own_image_max_bytes())
+        except oi.Busy as e:
+            raise HTTPException(409, str(e))
+        except WorkstationError as e:
+            if e.code == "too_large":
+                raise HTTPException(413, e.message)
+            raise _http_error(e)
+        logger.info("own image %s added by %s", image.get("id"),
+                    getattr(request.state, "current_user", None))
+        return {"ok": True, "image": image, "sentence": f"Added {image.get('name') or name}."}
+
+    @router.post("/own-images/link")
+    async def workstation_own_image_link(request: Request):
+        """`{"url", "name", "sha256"?}`: fetch an image from a link, in the
+        background; the job is in `GET /own-images` until it ends."""
+        from src import workstation_own_images as oi
+        _own_image_admin(request, acting=True)
+        body = await _body(request)
+        try:
+            name = oi.checked_name(body.get("name"))
+            digest = oi.checked_sha256(body.get("sha256"))
+            job = await oi.start_link(body.get("url"), name=name, sha256=digest,
+                                      max_bytes=wa.own_image_max_bytes())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except oi.Busy as e:
+            raise HTTPException(409, str(e))
+        logger.info("own image link job %s started by %s (%s)", job["id"],
+                    getattr(request.state, "current_user", None), job["source"])
+        return {"ok": True, "job": job, "sentence": oi.LINK_STARTED}
+
+    @router.delete("/own-images/{image}")
+    async def workstation_own_image_remove(request: Request, image: str):
+        """The image out of the library; whoever ran it is back on Pantheon's desktop."""
+        from src import workstation_own_images as oi
+        _own_image_admin(request, acting=True)
+        if not P.OWN_IMAGE_ID_RE.match(image or ""):
+            raise HTTPException(400, "That is not an image id.")
+        try:
+            answer = await oi.remove(image)
+        except WorkstationError as e:
+            raise _http_error(e)
+        logger.info("own image %s removed by %s", image,
+                    getattr(request.state, "current_user", None))
+        moved = answer["people"]
+        sentence = ("Removed." if not moved else
+                    f"Removed. Back on Pantheon's desktop: {', '.join(moved)}.")
+        return {"ok": True, **answer, "sentence": sentence}
 
     # ── `P20-05`: watch it, take it over, hand it back ────────────────────────
 

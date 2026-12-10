@@ -844,7 +844,13 @@ async def _write_file(content: str, st: _Station) -> Dict:
         # over it is a plain write (`src/run_files.py`).
         from src.run_files import IN_WORKSTATION, note_made
         note_made(raw_path, IN_WORKSTATION)
-    return fs._write_result(written["path"], old, body, append)
+    # `B2501`: the host's readback (`src/file_readback.py`), through the
+    # workstation's own reader.
+    from src import file_readback
+    readback = await asyncio.to_thread(
+        file_readback.read_back, st.text_opener(written["path"], None), body, append=keep)
+    return file_readback.apply(fs._write_result(written["path"], old, body, append),
+                               "write_file", written["path"], readback)
 
 
 async def held_a_file(raw_path: str, *, owner: Optional[str],
@@ -1022,7 +1028,14 @@ async def _edit_file(content: str, st: _Station) -> Dict:
             st.written.append(path)
         except WorkstationError as e:
             return _file_answer("edit_file", e)
-    return fs._edit_result(path, original, updated, status, old)
+    result = fs._edit_result(path, original, updated, status, old)
+    if status != "ok":
+        return result
+    # `B2501`: the host's readback, through the workstation's own reader.
+    from src import file_readback
+    readback = await asyncio.to_thread(
+        file_readback.read_back, st.text_opener(path, None), updated)
+    return file_readback.apply(result, "edit_file", path, readback)
 
 
 class _WorkstationFiles:

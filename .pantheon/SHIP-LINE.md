@@ -466,9 +466,17 @@ Re-measured 2026-12-09, after Pantheon Boards phases 1 and 2 (`B2465`, filed and
 
 **Direction as of 2026-12-09, after Pantheon Boards phases 1 and 2: the open count is rising, by the compliance map's two open rows.**
 
+Re-measured 2026-12-09, after the agent harness rows (`B2500` to `B2503`, each filed and closed in its own wave): **13 filed, 13 closed**, open **265 → 265**, flat. The ship-line composition is unchanged: none of the last 40 `B` rows (`B2430`–`B2503`) is on the ship line.
+
+**Direction as of 2026-12-09, after the agent harness: the open count is flat.**
+
 Re-measured 2026-12-10, after Pantheon Boards phases 3 to 5 merged into dev (the sidebar, repository issues, QA by eye with the issue close, and the panel alignment row `B2511`, each filed and closed in the same wave): the window slid past the compliance rows, and the ten distinct headlines now read **15 filed, 15 closed**, open **265 → 265**, done 88.6 % → 88.7 %. The two compliance rows are still open; they are simply older than the window. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2437`–`B2511`).
 
 **Direction as of 2026-12-10, after Pantheon Boards phases 3 to 5: the open count is flat.**
+
+Re-measured 2026-12-10, after the agent harness rows (`B2500` to `B2503`, each filed and closed in its own wave) landed on top of Boards phases 3 to 5: the ten distinct headlines read **9 filed, 9 closed**, open **265 → 265**, done 88.7 % → 88.7 %, flat. The ship-line composition is unchanged: none of the last 40 `B` rows (`B2441`–`B2511`) is on the ship line.
+
+**Direction as of 2026-12-10, after the agent harness: the open count is flat.**
 
 ### A second number, which is the one that moves
 

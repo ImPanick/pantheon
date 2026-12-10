@@ -230,6 +230,7 @@ html.cockpit[data-ck-finish="hairline"] .bd-lane-n { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-drop { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-card { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-card.is-open { box-shadow: none; }
+html.cockpit[data-ck-finish="hairline"] .bd-card[data-priority="urgent"].is-open { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-badge { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-pri { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-label { border-radius: 6px; }
