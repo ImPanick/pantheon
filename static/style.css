@@ -41965,6 +41965,109 @@ body.notes-mobile-mode.notes-drag-mode .note-card-pin.active {
 }
 .note-history-restore { grid-area: btn; }
 
+/* `B2492`: sharing a note. The Share panel in the note form reuses the
+   History panel's box; the "Shared with you" section follows the person's
+   own notes; a shared note opens in its own dialog. */
+.note-share-add-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.note-share-name {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+.note-share select {
+  padding: 4px 6px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+.note-share-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.note-share-who { flex: 1 1 auto; font-weight: 600; overflow-wrap: anywhere; }
+.note-card-shared {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.notes-shared-section { margin-top: 12px; }
+.notes-shared-head { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.notes-shared-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.notes-shared-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  max-height: 220px;
+  overflow: hidden;
+}
+.notes-shared-card:hover { border-color: color-mix(in srgb, var(--fg) 28%, var(--border)); }
+.notes-shared-title { font-weight: 600; font-size: 13px; }
+.notes-shared-who { font-size: 11px; color: var(--fg-muted); }
+.notes-shared-items, .note-shared-items { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.notes-shared-items li.done, .note-shared-items .done { text-decoration: line-through; color: var(--fg-muted); }
+.modal.note-shared-modal {
+  background: rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+.note-shared-dialog { width: min(640px, 92vw); position: relative; }
+.note-shared-title {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 600;
+}
+.note-shared-title-read { font-weight: 600; margin-bottom: 8px; }
+.note-shared-read { max-height: 55vh; overflow-y: auto; }
+.note-shared-item { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.note-shared-text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.note-shared-msg { margin: 8px 0 0; font-size: 12px; color: var(--fg-muted); }
+.note-shared-msg:empty { display: none; }
+
 /* `B2490`: a note's text drawn as markdown, on its card and in the phone's
    reading view, with the renderer the chat and the documents use. */
 .note-md { white-space: normal; }

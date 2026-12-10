@@ -148,8 +148,8 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 | **`emailInbox.js`** / **`emailLibrary.js`** | Email inbox reader and library modal. Sub-modules handle signatures, reply recipients, state, and signature folding. |
 | **`calendar.js`** / **`calendar/utils.js`** | Calendar views and event forms. Reminders are stored as Notes; `notes.js` owns notification dispatch so they cannot fire twice. |
 | **`tasks.js`** | Scheduled task/recurring LLM job UI. |
-| **`notes.js`** | Notes and todo panel, reminders, pinboard. |
-| **`noteEditor.js`** | A note's text in the documents' Visual editor (`B2490`): `attachNoteEditor` puts `mdLiveEditor.js` beside the note form's textarea and mirrors the two; `noteBase` and `draftFromSave` are the client half of refusing a save made from an old copy (`src/note_edits.py`); `versionWho` and `versionPreview` word the History panel's kept versions (`B2491`, `src/note_versions.py`). |
+| **`notes.js`** | Notes and todo panel, reminders, pinboard; a note's History and Share controls, and the notes shared with the person (`B2492`). |
+| **`noteEditor.js`** | A note's text in the documents' Visual editor (`B2490`): `attachNoteEditor` puts `mdLiveEditor.js` beside the note form's textarea and mirrors the two; `noteBase` and `draftFromSave` are the client half of refusing a save made from an old copy (`src/note_edits.py`); `versionWho` and `versionPreview` word the History panel's kept versions (`B2491`, `src/note_versions.py`); `sharedLine` and `sharedSavePayload` word a note shared with the person and build an editor's save of its words (`B2492`, `src/note_access.py`). |
 
 ---
 

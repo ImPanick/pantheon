@@ -112,8 +112,10 @@ def test_the_versions_are_listed_and_restored_only_for_the_notes_owner():
 def test_every_delete_of_a_note_deletes_its_versions():
     delete = _route("delete_note")
     assert delete.index("drop_note_versions(db, note.id)") < delete.index("db.delete(note)")
-    assert re.search(r"drop_note_versions\(db, note\.id\).*\n\s*db\.delete\(note\)", TOOL)
-    assert re.search(r"drop_note_versions\(db, note\.id\)\n\s*db\.delete\(note\)", CAL)
+    # (`B2492` puts the note's shares' delete between the two.)
+    then = r"[^\n]*\n(?:\s*drop_note_shares\(db, note\.id\)[^\n]*\n)?\s*db\.delete\(note\)"
+    assert re.search(r"drop_note_versions\(db, note\.id\)" + then, TOOL)
+    assert re.search(r"drop_note_versions\(db, note\.id\)" + then, CAL)
     assert "db.query(NoteVersion).delete()" in WIPE
     assert WIPE.index("db.query(NoteVersion).delete()") < WIPE.index("db.query(Note).delete()")
 

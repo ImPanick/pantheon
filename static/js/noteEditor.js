@@ -151,4 +151,30 @@ export function versionPreview(v, max = 140) {
   return line.length > max ? line.slice(0, max - 1).trimEnd() + '\u2026' : line;
 }
 
-export default { attachNoteEditor, noteTheme, noteBase, draftFromSave, versionWho, versionPreview, NOTE_LIVE_CLASS, NOTE_MIRRORED_CLASS };
+/**
+ * `B2492`. A note shared with you, said in a line: whose it is and what you
+ * may do with it. The server decides; this only says it.
+ */
+export function sharedLine(note) {
+  const s = (note && note.shared) || {};
+  const who = String(s.owner || 'Someone');
+  return s.role === 'editor' ? `Shared by ${who} \u00b7 you can edit it` : `Shared by ${who} \u00b7 you can read it`;
+}
+
+/**
+ * What saving a shared note sends: its words only (the server refuses an
+ * invitee anything else), and the copy the dialog opened as `base`, so a
+ * change made meanwhile is not written over unseen.
+ */
+export function sharedSavePayload(opened, edited) {
+  const out = { id: opened.id, title: String(edited.title ?? '').trim() };
+  if (Array.isArray(opened.items) && opened.items.length) {
+    out.items = (edited.items || []).map((it) => ({ text: String(it?.text ?? ''), done: !!it?.done }))
+      .filter((it) => it.text.trim() || it.done);
+  } else {
+    out.content = String(edited.content ?? '');
+  }
+  return { payload: out, base: noteBase(opened) };
+}
+
+export default { attachNoteEditor, noteTheme, noteBase, draftFromSave, versionWho, versionPreview, sharedLine, sharedSavePayload, NOTE_LIVE_CLASS, NOTE_MIRRORED_CLASS };

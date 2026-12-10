@@ -2267,7 +2267,9 @@ class DesignShare(TimestampMixin, Base):
     `ref` its slug in the owner's `project`) or a design system (`kind`
     "system", `ref` its id), shared by its owner with one other account as
     viewer, commenter or editor. Read in one place, `src/design_access.py`;
-    a new table only, so `init_db`'s `create_all` is the whole migration."""
+    a new table only, so `init_db`'s `create_all` is the whole migration.
+    `B2492`: a note (`kind` "note", `ref` its id, `project` empty) shared as
+    viewer or editor, read in `src/note_access.py`."""
     __tablename__ = "design_shares"
 
     id      = Column(String, primary_key=True)

@@ -22,6 +22,11 @@ from src.note_edits import note_base_is_current  # `B2490`
 from src.note_versions import (  # `B2491`
     drop_note_versions, keep_note_version, note_snapshot, version_to_dict,
 )
+from src.design_access import AccessRefused
+from src.note_access import (  # `B2492`
+    check_fields, drop_note_shares, need as need_note, note_access, note_shares, notes_shared_with,
+    share_counts, share_note, shared_note_dict, unshare_note,
+)
 from sqlalchemy.orm.attributes import flag_modified
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
@@ -46,6 +51,11 @@ class NoteCreate(BaseModel):
     image_url: Optional[str] = None
     repeat: Optional[str] = "none"
     sort_order: Optional[int] = None
+
+
+class NoteShare(BaseModel):
+    invitee: str = ""
+    role: str = "viewer"
 
 
 class NoteUpdate(BaseModel):
@@ -653,6 +663,20 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         if missing_id:
             raise HTTPException(409, f"Referenced upload is no longer available: {missing_id}")
 
+    def _access(db, user: Optional[str], note_id: str):
+        """`B2492`: the caller's own note or one shared with them, or the
+        refusal in words (404 for a note that is neither)."""
+        try:
+            return note_access(db, user, note_id)
+        except AccessRefused as e:
+            raise HTTPException(e.status, e.sentence)
+
+    def _need(access, at_least: str):
+        try:
+            return need_note(access, at_least)
+        except AccessRefused as e:
+            raise HTTPException(e.status, e.sentence)
+
     def _is_admin_or_single_user(request: Request, user: str | None) -> bool:
         if user == INTERNAL_TOOL_USER:
             return True
@@ -694,7 +718,24 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
                 notes = q.order_by(Note.updated_at.desc()).all()
             else:
                 notes = q.order_by(Note.pinned.desc(), Note.sort_order.asc(), Note.updated_at.desc()).all()
-            return {"notes": [_note_to_dict(n) for n in notes]}
+            counts = share_counts(db, user)  # `B2492`
+            out = []
+            for n in notes:
+                d = _note_to_dict(n)
+                if counts.get(n.id):
+                    d["shared_count"] = counts[n.id]
+                out.append(d)
+            return {"notes": out}
+        finally:
+            db.close()
+
+    # --- SHARED WITH ME (`B2492`) ---
+    @router.get("/shared")
+    def list_shared_notes(request: Request):
+        user = _owner(request)
+        db = SessionLocal()
+        try:
+            return {"notes": notes_shared_with(db, user)}
         finally:
             db.close()
 
@@ -741,14 +782,13 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         user = _owner(request)
         db = SessionLocal()
         try:
-            note = db.query(Note).filter(Note.id == note_id).first()
-            if not note:
-                raise HTTPException(404, "Note not found")
             # SECURITY: strict ownership — previously `note.owner and note.owner != user`
-            # let any user touch a row whose owner field was null/empty.
-            if user is not None and note.owner != user:
-                raise HTTPException(404, "Note not found")
-            return _note_to_dict(note)
+            # let any user touch a row whose owner field was null/empty. `B2492`:
+            # or a note shared with the caller, shown as its invitee sees it.
+            access = _access(db, user, note_id)
+            if not access.mine:
+                return shared_note_dict(access.note, access.role, access.share_id)
+            return _note_to_dict(access.note)
         finally:
             db.close()
 
@@ -758,20 +798,26 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         user = _owner(request)
         db = SessionLocal()
         try:
-            note = db.query(Note).filter(Note.id == note_id).first()
-            if not note:
-                raise HTTPException(404, "Note not found")
             # SECURITY: strict ownership — previously `note.owner and note.owner != user`
-            # let any user touch a row whose owner field was null/empty.
-            if user is not None and note.owner != user:
-                raise HTTPException(404, "Note not found")
+            # let any user touch a row whose owner field was null/empty. `B2492`:
+            # an editor it is shared with changes its words, nothing else.
+            access = _access(db, user, note_id)
+            note = access.note
+            try:
+                check_fields(access, body.model_fields_set)
+            except AccessRefused as e:
+                raise HTTPException(e.status, e.sentence)
+
+            def _as_seen():
+                return _note_to_dict(note) if access.mine else shared_note_dict(note, access.role, access.share_id)
+
             # `B2490`: the note changed since the editor opened it. Save
             # nothing and send the newer copy; the editor keeps its draft.
             if not note_base_is_current(note.title, note.content, note.items, body.base):
-                raise HTTPException(409, {"error": "note_changed", "note": _note_to_dict(note)})
+                raise HTTPException(409, {"error": "note_changed", "note": _as_seen()})
 
             _reserve_note_uploads(
-                user,
+                note.owner if not access.mine else user,
                 body.image_url,
                 body.color,
                 body.content,
@@ -822,7 +868,7 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
             keep_note_version(db, note, before, "user")
             db.commit()
             db.refresh(note)
-            return _note_to_dict(note)
+            return _as_seen()
         finally:
             db.close()
 
@@ -832,14 +878,11 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         user = _owner(request)
         db = SessionLocal()
         try:
-            note = db.query(Note).filter(Note.id == note_id).first()
-            if not note:
-                raise HTTPException(404, "Note not found")
             # SECURITY: strict ownership — previously `note.owner and note.owner != user`
             # let any user touch a row whose owner field was null/empty.
-            if user is not None and note.owner != user:
-                raise HTTPException(404, "Note not found")
+            note = _need(_access(db, user, note_id), "owner").note
             drop_note_versions(db, note.id)  # `B2491`
+            drop_note_shares(db, note.id)  # `B2492`
             db.delete(note)
             db.commit()
             return {"ok": True}
@@ -889,6 +932,45 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
             db.commit()
             db.refresh(note)
             return _note_to_dict(note)
+        finally:
+            db.close()
+
+    # --- SHARING (`B2492`): the owner's, by an account's name ---
+    @router.get("/{note_id}/shares")
+    def list_note_shares(request: Request, note_id: str):
+        db = SessionLocal()
+        try:
+            access = _need(_access(db, _owner(request), note_id), "owner")
+            return {"shares": note_shares(db, access)}
+        finally:
+            db.close()
+
+    @router.post("/{note_id}/shares")
+    def add_note_share(request: Request, note_id: str, body: NoteShare):
+        user = _owner(request)
+        db = SessionLocal()
+        try:
+            access = _access(db, user, note_id)
+            try:
+                out = share_note(db, user, access, body.invitee, body.role)
+            except AccessRefused as e:
+                raise HTTPException(e.status, e.sentence)
+            db.commit()
+            return out
+        finally:
+            db.close()
+
+    @router.delete("/{note_id}/shares/{share_id}")
+    def remove_note_share(request: Request, note_id: str, share_id: str):
+        db = SessionLocal()
+        try:
+            access = _access(db, _owner(request), note_id)
+            try:
+                unshare_note(db, access, share_id)
+            except AccessRefused as e:
+                raise HTTPException(e.status, e.sentence)
+            db.commit()
+            return {"ok": True}
         finally:
             db.close()
 

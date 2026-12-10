@@ -14,6 +14,7 @@ from src.tools._common import _parse_tool_args
 from src.tool_utils import get_upload_handler
 from src.upload_handler import reserve_upload_references
 from src.note_versions import drop_note_versions, keep_note_version, note_snapshot  # `B2491`
+from src.note_access import drop_note_shares  # `B2492`
 
 logger = logging.getLogger(__name__)
 
@@ -327,6 +328,7 @@ async def do_manage_notes(content: str, owner: Optional[str] = None) -> Dict:
                 return {"error": "Note not found", "exit_code": 1}
             title = note.title
             drop_note_versions(db, note.id)  # `B2491`
+            drop_note_shares(db, note.id)  # `B2492`
             db.delete(note)
             db.commit()
             return {"response": f"Deleted note: \"{title or '(untitled)'}\"", "exit_code": 0}
