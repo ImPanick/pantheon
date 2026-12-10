@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 1843 | 81 | 0 | **1598** |
-| **Total** | | **2338** | **98** | **3** | **2073** |
+| Backlog | Bugs and hardening found in flight | 1844 | 81 | 0 | **1599** |
+| **Total** | | **2339** | **98** | **3** | **2074** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### A model's own temperature and top-p (2026-12-09)
+
+**2339 tracked, 2074 done.** `odysseus-ideas` (`B2476`). From upstream's per-model settings idea, written fresh and admin-only, as the owner set out: *"platform should use a unified API... API managed by the Admins."* Settings > Models gives each added model its own temperature and top-p; a preset the person chose still wins, and background jobs keep the values they ask for. Branch `claude/odysseus-model-settings`, on top of `claude/odysseus-security`.
 
 ### Two holes found while reading upstream's October harness (2026-12-09)
 
@@ -24634,3 +24638,4 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2473** **You.com is a search provider.** The owner, 2026-12-09: *"implement those"*. `services/search/providers.you_com_search` posts to You.com's search API through `_paced_request` with the key in `X-API-Key`, maps SafeSearch and the time filter, and reads web and news results into the usual title, address and snippet, without duplicates. The key is `you_com_api_key` in Settings > Search (a secret, redacted like the others) or `YDC_API_KEY` in the environment; with neither it sends nothing and returns no results. Nothing is on by default. `Verify:` `tests/test_you_com_is_a_search_provider.py`. — agent:`odysseus-ideas`
 - [x] **B2474** **A run driven by an API token never reaches the LAN.** Found 2026-12-09 reading upstream's web-fetch authority fix for ideas (the owner: *"Implement a plan to do all others as well"*). `B70` caps a token's run at the non-admin tool list, but the LAN grant inside `web_fetch` (`outbound_fetch.lan_reach_for`, `B1459`) asked only whether the owner may use the workstation, and a token's owner is the admin who minted it, so a token's chat could read a router page at `http://192.168.1.1/`. `tool_execution.execute_tool_block` now marks a token's tool calls (`outbound_fetch.mark_token_run`, reset when the call ends) and `lan_reach_for` opens no grant inside one. `agent_browser` and `network` were already not offered to a token (`local_browser.unavailable_reason`). `Verify:` `tests/test_a_tokens_fetch_stays_on_the_public_internet.py`. — agent:`odysseus-ideas`
 - [x] **B2475** **The network agent's credential goes to the agent and nowhere else.** Found 2026-12-09 reading upstream's host-bridge fix. `netagent_client.call` and `exec_on_host` sent the bearer token on `paced_http`'s own client, which reads proxy settings from the environment and follows redirects, so with `HTTP_PROXY` set and the agent on a plain-http address the proxy received the token in the clear. Both now go out on `_agent_client`, which reads no proxy settings and follows no redirect, as `workstation_client` already does; still paced. `Verify:` `tests/test_the_host_agent_token_never_meets_a_proxy.py`. — agent:`odysseus-ideas`
+- [x] **B2476** **An admin can give a model its own temperature and top-p.** The owner, 2026-12-09: *"Implement a plan to do all others as well"*, with the API *"managed by the Admins"*. Every call took the preset's temperature or a door's default of 1.0, whatever the model was. Settings > Models > Added Models now has a line under each model's checkbox ("Model defaults", or what is set) with two boxes behind it, saved through the endpoint's models PATCH under a new `settings` key into `model_endpoints.model_settings` (added by the start-up label-columns migration). `src/model_settings.py` validates (a value out of range, not finite, a top-p of 0 or an unknown field is a 400 that names it, and nothing in that body is written) and is read by `llm_call`, `llm_call_async` and `stream_llm`. Order: a temperature the person chose (`P2-13`), then one a caller asked for that is not the default, then the admin's, then a family profile, then 1.0; top-p goes in before the local MiniMax profile, whose own is a default under it. The cost, stated in the module: a caller that asks for exactly 1.0 on purpose gets the admin's value; nothing in the tree does. Two endpoints on one address that both set the same model apply neither, and the PATCH says so. The response cache keys on the settings, so a change is not served an old answer. No per-user layer. `Verify:` `tests/test_a_models_own_generation_settings_reach_the_call.py`, `tests/test_a_bad_model_setting_is_refused_by_name.py`, `tests/test_the_admin_sets_a_models_generation_row_js.py`. — agent:`odysseus-ideas`

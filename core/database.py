@@ -1300,6 +1300,9 @@ class ModelEndpoint(TimestampMixin, Base):
     # a cloud endpoint through only when this is set; the cloud notice shows
     # it. Pantheon records the admin's word and never checks it.
     baa_on_file = Column(Boolean, nullable=False, default=False, server_default=false())
+    # `B2476`: an admin's generation settings per model, JSON keyed by model id
+    # (`src/model_settings.py`). NULL = none; the model's own defaults apply.
+    model_settings = Column(Text, nullable=True)
 
 
 class ProviderAuthSession(TimestampMixin, Base):
@@ -5172,7 +5175,8 @@ def _migrate_add_label_columns(bind=None):
         "chat_messages": (("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),),
         "chat_tags": (("sealed_display", "TEXT"),),
         "chat_tag_events": (("sealed_detail", "TEXT"),),
-        "model_endpoints": (("baa_on_file", "BOOLEAN NOT NULL DEFAULT FALSE"),),   # `B2417`
+        "model_endpoints": (("baa_on_file", "BOOLEAN NOT NULL DEFAULT FALSE"),   # `B2417`
+                            ("model_settings", "TEXT")),                 # `B2476`
         "sensitivity_labels": (("recovery_confirmed_at", "TIMESTAMP"),     # `B2424`
                                ("key_locked_at", "TIMESTAMP")),            # `B2425`
         # `B2429`. Apollo goals made under labels.
