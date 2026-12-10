@@ -238,6 +238,7 @@ html.cockpit[data-ck-finish="hairline"] .bd-quick { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-input { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-drawer { -webkit-backdrop-filter: none; backdrop-filter: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-drawer::backdrop, html.cockpit[data-ck-finish="hairline"] .bd-dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.cockpit[data-ck-finish="hairline"] .bd-dr-issue { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-goal { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-goal-out { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-ask { border-radius: 6px; }
