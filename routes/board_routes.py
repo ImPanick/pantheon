@@ -19,6 +19,7 @@ the same as one that does not exist.
                                               …/claim, …/release
   POST   /api/boards/cards/{card}/delegate    hand it to an Apollo goal (and start it)
   POST   /api/boards/cards/{card}/propose     a proposed lead and plan, for one press
+  POST   /api/boards/cards/{card}/qa          hand QA to a model that can see
   POST   /api/boards/cards/{card}/answer      answer its goal's question
   POST   /api/boards/cards/{card}/stop        stop its goal's runs
 """
@@ -111,8 +112,28 @@ class AnswerIn(BaseModel):
     answer: str
 
 
+class PlanIn(BaseModel):
+    """A plan from the Code page's Plan mode (`src/boards/plans.py`)."""
+    project: str
+    session: str
+    text: str = ""
+    title: Optional[str] = None
+
+
 def _refused(err: ApolloRefused) -> JSONResponse:
     return JSONResponse(err.body(), status_code=err.status)
+
+
+def needs_you(db, board) -> int:
+    """Cards that wait on a person: a goal's question, a stalled goal, or a
+    proposal waiting for the press that starts it (`boardsModel.waitsOnMe`)."""
+    from core.database import Card
+    done = [c.id for c in S.columns_of(db, board) if c.kind == "done"]
+    q = db.query(Card).filter(Card.board_id == board.id, Card.archived == False)  # noqa: E712
+    asks = q.filter(Card.flag.in_(("needs_you", "stuck"))).count()
+    proposed = q.filter(Card.proposal.isnot(None), Card.goal_id.is_(None),
+                        Card.column_id.notin_(done)).count()
+    return asks + proposed
 
 
 def setup_board_routes() -> APIRouter:
@@ -155,6 +176,14 @@ def setup_board_routes() -> APIRouter:
                                          "title": dup.title}
         return out
 
+    def _nudged(out: Any) -> Any:
+        """After a committed write that may give Apollo work (a new card, a
+        move, a board put on Auto), pulse now rather than at the next round."""
+        if isinstance(out, dict):
+            from src.boards.pulse import nudge
+            nudge()
+        return out
+
     async def _start(runs) -> int:
         from src.apollo.tool import start_run
         started = 0
@@ -174,7 +203,7 @@ def setup_board_routes() -> APIRouter:
             for b in S.boards_for(db, actor.person, include_archived=archived):
                 cols = S.columns_of(db, b)
                 d = S.board_dict(b, actor, cols, _counts(db, b))
-                d["needs_you"] = _needs_you(db, b)
+                d["needs_you"] = needs_you(db, b)
                 out.append(d)
             return {"boards": out}
         return await _call(read)
@@ -186,11 +215,6 @@ def setup_board_routes() -> APIRouter:
                 .filter(Card.board_id == board.id, Card.archived == False)  # noqa: E712
                 .group_by(Card.column_id).all())
         return {cid: n for cid, n in rows}
-
-    def _needs_you(db, board) -> int:
-        from core.database import Card
-        return (db.query(Card).filter(Card.board_id == board.id, Card.archived == False,  # noqa: E712
-                                      Card.flag == "needs_you").count())
 
     @router.post("")
     async def create_board(request: Request, body: BoardIn):
@@ -224,7 +248,8 @@ def setup_board_routes() -> APIRouter:
         def write(db):
             S.update_board(db, actor, board_id, fields)
             return S.view(db, actor, board_id)
-        return await _call(write)
+        out = await _call(write)
+        return _nudged(out) if "autopilot" in fields else out
 
     def _known_people(request: Request, members: Any) -> None:
         """A board is shared only with people who have an account here."""
@@ -280,7 +305,7 @@ def setup_board_routes() -> APIRouter:
                               parent=body.parent, acceptance=body.acceptance, due=body.due,
                               assignee=body.assignee, source=body.source, source_ref=body.source_ref)
             return _card_out(db, actor, card)
-        return await _call(write)
+        return _nudged(await _call(write))
 
     @router.patch("/cards/{card_id}")
     async def patch_card(request: Request, card_id: str):
@@ -299,7 +324,7 @@ def setup_board_routes() -> APIRouter:
         def write(db):
             card = S.move_card(db, actor, card_id, body.column, before=body.before, after=body.after)
             return S.card_view(db, actor, card.id)
-        return await _call(write)
+        return _nudged(await _call(write))
 
     @router.post("/cards/{card_id}/comments")
     async def add_comment(request: Request, card_id: str, body: CommentIn):
@@ -368,6 +393,26 @@ def setup_board_routes() -> APIRouter:
             return S.card_view(db, actor, card.id)
         return await _call(write)
 
+    @router.post("/cards/{card_id}/qa")
+    async def hand_qa(request: Request, card_id: str):
+        """Hand QA to a model that can see (`src/boards/qa.py`)."""
+        actor = _actor(request)
+        holder: Dict[str, Any] = {}
+
+        def write(db):
+            from src.boards import qa as Q
+            got = Q.hand(db, actor, card_id)
+            holder["why"], holder["filed"] = got["why"], got["qa_card"] is not None
+            return S.card_view(db, actor, got["card"].id)
+        out = await _call(write)
+        if isinstance(out, dict):
+            if holder.get("why"):
+                out["why"] = holder["why"]
+            if holder.get("filed"):
+                from src.boards.pulse import nudge
+                nudge()             # an Auto board starts the tester in this round
+        return out
+
     @router.post("/cards/{card_id}/answer")
     async def answer_card(request: Request, card_id: str, body: AnswerIn):
         actor = _actor(request)
@@ -410,6 +455,59 @@ def setup_board_routes() -> APIRouter:
                 # finished or vanished meanwhile has nothing left to stop.
                 pass
         return await _call(lambda db: S.card_view(db, actor, cid))
+
+    # ── a plan from the Code page ───────────────────────────────────────────
+
+    @router.post("/plans")
+    async def file_plan(request: Request, body: PlanIn):
+        """File (or refile) a Code chat's finished plan on its project's board."""
+        actor = _actor(request)
+        from src.boards import plans as PL
+        return await _call(lambda db: PL.file_plan(db, actor, project=body.project, session=body.session,
+                                                   text=body.text, title=body.title))
+
+    @router.post("/plans/go")
+    async def start_plan(request: Request, body: PlanIn):
+        """The person concurred with the plan: its cards go to In progress, held
+        by the chat's agent, which ticks them as it builds."""
+        actor = _actor(request)
+        from src.boards import plans as PL
+        return await _call(lambda db: PL.start_plan(db, actor, project=body.project, session=body.session))
+
+    # ── the repository's issues ─────────────────────────────────────────────
+
+    @router.get("/{board_id}/issues")
+    async def board_issues(request: Request, board_id: str):
+        """Whether the board is linked to its repository's issues, to which,
+        and when it last synced."""
+        actor = _actor(request)
+        from src.boards import issues as I
+        return await _call(lambda db: I.status(db, actor, board_id))
+
+    @router.post("/{board_id}/issues")
+    async def sync_issues(request: Request, board_id: str):
+        """Link the board (its project folder's remote, or `repo`) and bring its
+        open issues on as Inbox cards; on a linked board, sync now."""
+        actor = _actor(request)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        repo = body.get("repo") if isinstance(body, dict) else None
+        from src.boards import issues as I
+        try:
+            got = await I.sync_board(actor, board_id, repo=repo)
+        except ApolloRefused as err:
+            return _refused(err)
+        status = await _call(lambda db: I.status(db, actor, board_id))
+        return {**(status if isinstance(status, dict) else {}), **got}
+
+    @router.delete("/{board_id}/issues")
+    async def unlink_issues(request: Request, board_id: str):
+        """Stop syncing; the cards stay."""
+        actor = _actor(request)
+        from src.boards import issues as I
+        return await _call(lambda db: I.unlink(db, actor, board_id))
 
     # ── the feed ────────────────────────────────────────────────────────────
 

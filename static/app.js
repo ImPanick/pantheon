@@ -1240,17 +1240,24 @@ function initializeEventListeners() {
   window.addEventListener('hashchange', () => { if (_onBoardsRoute() || _boardsPaged()) _routeBoards(); });
   document.addEventListener('pantheon:session-changed', () => { if (_boardsPaged() && !_onBoardsRoute()) _routeBoards(); });
   if (_onBoardsRoute()) _routeBoards();
+  // One way in for the section's title, its rows and `#rail-boards`: `board`
+  // is a row's board (`{id, key}`), or none for the board last open.
+  const _openBoards = async (board = null) => {
+    if (document.documentElement.classList.contains('apollo-view') && !_boardsPaged()) {
+      try {
+        const deck = await import('./js/apolloDeck.js');
+        if (deck.isDeckMounted()) { deck.openBoard(board ? board.id : deck.openBoardId()); return; }
+      } catch (_) { /* the page opens instead */ }
+    }
+    _boardsPage().then((p) => p.go({ board: board ? board.key : '' })).catch(() => _routeBoards());
+  };
   const toolBoardsBtn = el('tool-boards-btn');
-  if (toolBoardsBtn) {
-    toolBoardsBtn.addEventListener('click', async () => {
-      if (document.documentElement.classList.contains('apollo-view') && !_boardsPaged()) {
-        try {
-          const deck = await import('./js/apolloDeck.js');
-          if (deck.isDeckMounted()) { deck.openBoard(deck.openBoardId()); return; }
-        } catch (_) { /* the page opens instead */ }
-      }
-      _boardsPage().then((p) => p.go()).catch(() => _routeBoards());
-    });
+  if (toolBoardsBtn) toolBoardsBtn.addEventListener('click', () => _openBoards());
+  // The sidebar's Boards section: each board with what waits on him, and the
+  // same count on `#rail-boards` ("Add both").
+  if (el('boards-section')) {
+    import('./js/boardsSidebar.js').then((m) => m.mountBoardsSidebar({ open: _openBoards }))
+      .catch((err) => console.error('The sidebar Boards list did not load:', err));
   }
 
   // `P24-12`. The Agents hall's door, the first of the sidebar's Tools, which

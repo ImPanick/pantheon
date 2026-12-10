@@ -112,6 +112,38 @@ def test_a_card_shows_its_goal_its_checklist_and_who_holds_it():
 
 
 @needs_node
+def test_a_stuck_card_and_a_waiting_proposal_wait_on_the_person():
+    # Phase two (`B2465`): Apollo flags a stalled goal Stuck and proposes a lead
+    # for a new card; both count in Needs you and under the `!` filter.
+    goal_card = json.dumps({**VIEW["cards"][2], "flag": "stuck"})
+    assert _run(f"B.lamp({goal_card})") == {"cls": "is-stuck", "words": "Stuck: no progress lately"}
+    assert _run("B.waitsOnMe({flag: 'stuck'})") is True
+    assert _run("B.waitsOnMe({proposal: {lead_agent: 'ops'}, column: 'inbox'})") is True
+    assert _run("B.waitsOnMe({proposal: {lead_agent: 'ops'}, column: 'done'})") is False
+    assert _run("B.waitsOnMe({proposal: {}, goal: {state: 'working'}})") is False
+    assert _run("B.waitsOnMe({flag: 'working'})") is False
+
+
+@needs_node
+def test_one_tap_raises_a_priority_a_step_and_stops_at_the_ends():
+    assert _run("B.bump('none', 1)") == "low"
+    assert _run("B.bump('high', 1)") == "urgent"
+    assert _run("B.bump('urgent', 1)") == "urgent"
+    assert _run("B.bump('low', -1)") == "none"
+    assert _run("B.bump('none', -1)") == "none"
+    assert _run("B.bump('nonsense', 1)") == "low", "an unknown priority reads as none"
+
+
+def test_the_priority_chip_is_pressed_or_keyed_and_only_by_an_editor():
+    view = (JS / "boardsView.js").read_text()
+    assert "bumpPriority(c, t, e.shiftKey ? -1 : 1)" in view, "a tap raises, Shift lowers"
+    assert "'+'" in view and "'-'" in view, "a focused card takes + and -"
+    assert "is-still" in view, "a viewer sees the priority and can't press it"
+    css = (ROOT / "static" / "cockpit.css").read_text()
+    assert "html.cockpit .bd-pri {" in css and ".bd-lamp.is-stuck" in css
+
+
+@needs_node
 def test_a_viewer_presses_nothing_and_an_editor_starts_answers_or_stops():
     assert _run("B.actions({column: 'ready'}, 'viewer')") == []
     assert _run("B.actions({column: 'ready'}, 'editor')") == ["delegate"]
@@ -173,7 +205,7 @@ def test_the_page_hides_the_chat_and_the_chats_router_leaves_its_address_alone()
     assert sessions.count("(code|boards)") == 3
     assert "(code|boards)" in (JS / "init.js").read_text()
     app = (ROOT / "static" / "app.js").read_text()
-    assert "import('./js/boardsPage.js')" in app and "deck.openBoard(deck.openBoardId())" in app
+    assert "import('./js/boardsPage.js')" in app and "deck.openBoard(board ? board.id : deck.openBoardId())" in app
 
 
 def test_the_sidebar_the_rail_and_the_tools_table_carry_boards_behind_apollos_switch():
@@ -183,14 +215,15 @@ def test_the_sidebar_the_rail_and_the_tools_table_carry_boards_behind_apollos_sw
     app = (ROOT / "static" / "app.js").read_text()
     assert "'rail-boards':    'tool-boards-btn'" in app
     vis = (JS / "ui_visibility.js").read_text()
-    assert "'tool-boards':         '#tool-boards-btn, #rail-boards'" in vis
+    assert "'tool-boards':         '#boards-section, #rail-boards'" in vis
+    assert "label: 'Boards', doors: ['boards-section', 'rail-boards']" in vis
     entry = vis.split("boards: _tool({")[1].split("}),")[0]
     assert "feature: 'assistant'" in entry and "privilege: 'can_use_assistant'" in entry
     assert "['rail-boards', 'board', 'Boards']" in (JS / "cockpit.js").read_text()
 
 
 @needs_node
-@pytest.mark.parametrize("name", ["boardsModel.js", "boardsView.js", "boardsPage.js", "apolloDeck.js"])
+@pytest.mark.parametrize("name", ["boardsModel.js", "boardsView.js", "boardsPage.js", "boardsSidebar.js", "apolloDeck.js"])
 def test_each_module_parses(name):
     out = subprocess.run(["node", "--input-type=module", "--check"], input=(JS / name).read_text(),
                          cwd=ROOT, capture_output=True, text=True, timeout=60)
