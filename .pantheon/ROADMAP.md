@@ -239,6 +239,7 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
 ### Admins get a Limits card (2026-12-10)
 
 **2363 tracked, 2098 done.** `limits-panel` (`B2514`). `P12-07` re-opened on `D-2026-10-17-02` §5's own condition — a second account exists. Settings → System → Limits shows every key in `LIMIT_RANGES` (upload sizes in MB, the upload pace with files per request beside it, the sign-in throttles, the character budgets of a message) with the number in force, the layer that decided it, the floor and ceiling, and "Use default", from `GET /api/auth/settings/limit-sources`. Branch `claude/admin-limits-panel`, draft PR into dev.
