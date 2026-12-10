@@ -813,8 +813,11 @@ def test_with_the_workstation_off_every_tool_runs_here_as_before(ws, settings, p
                 te._active_workspace.reset(token)
             if tool in ("write_file", "edit_file", "apply_patch"):
                 # A second run of a write is a different write; compare the
-                # shape and that it landed here.
-                assert set(got) == {"output", "exit_code", "diff"} and got["exit_code"] == 0
+                # shape and that it landed here. `B2501`: a write or an edit
+                # also says that the file was read back.
+                read_back = {"readback", "readback_path"} if tool != "apply_patch" else set()
+                assert set(got) == {"output", "exit_code", "diff"} | read_back \
+                    and got["exit_code"] == 0
             else:
                 assert got == direct, (tool, got, direct)
             assert "ran_in" not in got
