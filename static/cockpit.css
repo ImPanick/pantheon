@@ -4095,8 +4095,16 @@ html.cockpit .bd-iss-facts { display: grid; grid-template-columns: max-content 1
 html.cockpit .bd-iss-facts dt { color: var(--ck-text-3); }
 html.cockpit .bd-iss-facts dd { margin: 0; color: var(--ck-text); }
 html.cockpit .bd-iss-problem { margin: 0; font-size: 12.5px; color: var(--ck-warn-text); }
+html.cockpit .bd-qa { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+html.cockpit .bd-qa-limits { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ck-text-2); }
+html.cockpit .bd-qa-limits.is-blind { color: var(--ck-warn-text); }
+html.cockpit .bd-qa-room { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ck-text-2); min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-qa-doc { width: 100%; font-size: 12.5px; color: var(--ck-text-2); }
+html.cockpit .bd-qa-doc summary { cursor: pointer; color: var(--ck-text); }
+html.cockpit .bd-qa-doc .bd-pre-t { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--ck-edge); border-radius: 8px; max-height: 280px; overflow: auto; }
 html.cockpit .bd-dr-issue { flex: 0 0 auto; white-space: nowrap; }
 html.cockpit .bd-iss-facts dd, html.cockpit .bd-iss-problem, html.cockpit .bd-iss-lead { min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-qa-limits, html.cockpit .bd-qa-doc summary { min-width: 0; overflow-wrap: anywhere; }
 html.cockpit .bd-input.bd-dr-title {
   min-height: 0; padding: 2px 0; border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; box-shadow: none;
   font-family: var(--ck-font-display); font-size: 30px; line-height: 1.12; resize: none; field-sizing: content;

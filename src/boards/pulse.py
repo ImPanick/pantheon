@@ -22,8 +22,15 @@ rules hold the same either way round.
   room, is flagged Stuck, which shows on the card and in
   Apollo's Needs you. Progress takes the flag back off.
 
+- **QA** (every board). A card its goal put in Review has the model that
+  built it checked for sight and its hand-off kept on the card; on Suggest
+  and Auto boards a builder that can't see hands QA to a model that can
+  (`src/boards/qa.py`). The tester's card starts like any Ready card.
+
 - **Issues** (boards linked to a repository). Each round first brings new
-  and changed issues on, at most every `issues.SYNC_EVERY` per board.
+  and changed issues on, at most every `issues.SYNC_EVERY` per board, then
+  closes the issue of each card in Done whose QA passed, with a note on the
+  fix (`issues.close_done`).
 
 It runs every `PULSE_EVERY` seconds, jittered, on the copy that holds the
 duties lease (`src/leader.py`), and at once when a card is filed or moved to
@@ -268,7 +275,7 @@ def pass_board(db, board, *, auth_manager: Any = None, pick=None,
                now: Optional[datetime] = None) -> Dict[str, Any]:
     """Triage, start and check one board. Called with the board's own session."""
     out: Dict[str, Any] = {"triaged": [], "runs": [], "started": [], "held": "",
-                           "stuck": [], "moving": []}
+                           "stuck": [], "moving": [], "checked": [], "handed": []}
     if board.autopilot in ("suggest", "auto"):
         for card in untriaged(db, board)[:TRIAGE_PER_PULSE]:
             out["triaged"].append(triage(db, board, card, pick=pick))
@@ -276,6 +283,8 @@ def pass_board(db, board, *, auth_manager: Any = None, pick=None,
         got = start_ready(db, board, auth_manager=auth_manager)
         out.update(runs=got["runs"], started=got["started"], held=got["held"])
     out.update(stalls(db, board, now=now))
+    from src.boards import qa as Q
+    out.update(Q.pass_board(db, board))
     return out
 
 
@@ -341,8 +350,11 @@ async def pulse_loop(auth_manager: Any = None) -> None:
             # Boards linked to a repository bring its new and changed issues
             # on first (`src/boards/issues.py`), every `SYNC_EVERY`, so this
             # round triages them.
-            from src.boards.issues import sync_due
+            from src.boards.issues import close_done, sync_due
             await sync_due()
+            # An issue's card in Done whose QA passed closes its issue, with
+            # a note on the fix (the owner's ruling, 2026-12-10).
+            await close_done()
         except Exception as err:
             logger.warning("board issue sync failed this round: %s", err)
         try:
