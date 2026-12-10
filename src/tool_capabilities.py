@@ -908,7 +908,11 @@ _PRIVATE_ACTION_WRITES: Mapping[str, frozenset[str]] = MappingProxyType(
                              "settle_note", "remember", "confirm", "forget",
                              "nudge_voice"}),
         "board": frozenset({"new_board", "add", "update", "move", "comment", "claim", "release",
-                            "plan", "note", "tick", "link", "propose", "delegate"}),      # `B2465`
+                            "plan", "note", "tick", "link", "propose", "delegate",
+                            # Reads the project repository's issues from its
+                            # forge and files them as cards: a write to the
+                            # board whose text is the issues' authors'.
+                            "issues"}),      # `B2465`
         "subtask": frozenset({"start"}),      # `B2329`
         "manage_notes": frozenset({"add", "update", "delete", "toggle_item"}),
         "ledger_table": frozenset({"add", "update", "delete", "import"}),      # `P24-30`

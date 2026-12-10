@@ -2193,6 +2193,12 @@ async def _startup_event():
 
     _as_leader(_null_owner_sweep_loop)
 
+    # `B2465`. Pantheon Boards' pulse: Apollo triages new Inbox cards, starts
+    # Ready cards on boards set to Auto, and flags a stalled card Stuck. One
+    # copy runs it (the duties lease); a new or moved card nudges it at once.
+    from src.boards.pulse import pulse_loop as _board_pulse_loop
+    _as_leader(lambda: _board_pulse_loop(auth_manager))
+
     # `B560`. An unanswered approval is denied at its deadline, not whenever
     # the store is next touched: on an idle box nothing else would reach
     # `_purge_expired_locked`. Jittered, a few seconds apart.

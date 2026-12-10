@@ -35,6 +35,15 @@ FOLLOW = {
 #: back in Review or Done while its goal ran on stays where they put it.
 PULLED_TO_WORK = ("inbox", "backlog", "ready")
 
+#: The builder's last report ends with the hand-off a tester works from
+#: (`src/boards/qa.py`): a model that can see may check the work after it.
+HANDOFF_ASK = (
+    "End your final report with a QA hand-off under the heading “QA hand-off”, in three parts: "
+    "What changed, How to run it (the commands, the port or the page to open), and What to check "
+    "(each thing a tester should see working). A model that can see may test it after you, from "
+    "this alone, so write it for someone who wasn't there. If you ran it and checked each line by "
+    "eye yourself, end with one line on its own: QA: pass, or QA: fail.")
+
 WORK_LINES = (
     "This goal is card {ref} on the board “{board}”. Work the card with the `board` tool: "
     "write your plan with update_plan, keep notes on the card (action note, card {ref}), tick "
@@ -59,6 +68,8 @@ def brief_for(card, board) -> str:
     if board.guidance:
         parts.append("The board's standing guidance:\n" + board.guidance.strip())
     parts.append(WORK_LINES.format(ref=ref, board=board.name))
+    if card.source != "qa":         # a tester reports what it saw, not a hand-off of its own
+        parts.append(HANDOFF_ASK)
     text = "\n\n".join(parts)
     from src.apollo.tasks import BRIEF_MAX
     return text[:BRIEF_MAX]
@@ -107,6 +118,8 @@ def delegate(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: 
     if not lead_agent and not lead and proposal:
         lead_agent = proposal.get("lead_agent") or None
         lead = proposal.get("lead") or None
+    if not model and proposal.get("model"):
+        model, endpoint_url = proposal["model"], endpoint_url or proposal.get("endpoint_url")
     task = T.create(db, actor.person, title=f"{board.key}-{card.number} {card.title}"[:T.TITLE_MAX],
                     brief=brief_for(card, board), kind=card.kind, lead_agent=lead_agent or None,
                     lead=lead if isinstance(lead, dict) else None, budget_tokens=board.budget_tokens,
@@ -147,9 +160,11 @@ def _pull_to_work(db, board, card) -> None:
 
 
 def propose(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: Any = None,
-            plan: Any = None, why: Any = None):
+            plan: Any = None, why: Any = None, model: Any = None, endpoint_url: Any = None):
     """Apollo's proposal on a Suggest board: who should lead the card and how,
-    waiting for one press. A person may write one too."""
+    waiting for one press. A person may write one too. `model` (with its
+    `endpoint_url`) is the model the goal runs on when it starts: a QA card's
+    tester is proposed on a model that can see (`src/boards/qa.py`)."""
     card, board = S.card_for(db, actor, card_id, need="editor")
     if actor.is_agent and not actor.is_apollo:
         raise BoardRefused("Apollo proposes who works a card.", 403)
@@ -164,6 +179,8 @@ def propose(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: A
             "lead": lead if isinstance(lead, dict) else None,
             "plan": S._text(plan, S.TEXT_MAX, "A plan"),
             "why": S._line(why, 400, "Why"),
+            "model": S._line(model, 300, "A model") if model else None,
+            "endpoint_url": S._line(endpoint_url, 500, "An endpoint") if model and endpoint_url else None,
             "by": actor.name}
     card.proposal = json.dumps(body)
     S.record(db, board, card, "proposed", actor, lead=body["lead_agent"] or (body["lead"] or {}).get("name"))
