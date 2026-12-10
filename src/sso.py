@@ -86,7 +86,8 @@ def config(auth_manager) -> Dict[str, Any]:
 
 
 def is_local_host(host: str) -> bool:
-    return host in ("localhost", "127.0.0.1", "::1")
+    from src.local_hosts import LOOPBACK_NAMES   # `B2177`: the one list of local names
+    return host in LOOPBACK_NAMES
 
 
 def _check_url(value: str, what: str, *, required: bool) -> str:

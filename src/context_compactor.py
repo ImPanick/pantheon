@@ -129,8 +129,13 @@ def _sanitize_tool_messages(msgs: List[Dict]) -> List[Dict]:
                 # tool_calls so it's a plain assistant turn (preserves any
                 # text content the model produced alongside the calls).
                 m = {k: v for k, v in m.items() if k != "tool_calls"}
-                if not (m.get("content") or "").strip():
-                    continue  # nothing left worth keeping
+                # `B2471`: a list of parts is content; `.strip()` on it raised.
+                content = m.get("content")
+                if isinstance(content, str):
+                    if not content.strip():
+                        continue  # nothing left worth keeping
+                elif not content:
+                    continue
         out.append(m)
     return out
 

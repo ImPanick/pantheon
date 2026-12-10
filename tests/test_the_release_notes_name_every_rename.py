@@ -168,11 +168,16 @@ def _tracked_texts() -> tuple:
 @functools.lru_cache(maxsize=None)
 def _first_file_naming() -> dict:
     """`PANTHEON_*` name → the first tracked file, in path order and outside
-    the docs, that names it. One pass over the tree rather than one per name."""
+    the docs, that names it. One pass over the tree rather than one per name.
+
+    `B2457`: outside `deploy/` too. The Swarm stack and the Helm chart carry
+    Compose's environment, held to it by `.pantheon/check-deploy.py`, so an
+    operator meets a variable in the Compose file they copy, and `deploy/`
+    sorting first would move every variable the stack names."""
     first: dict = {}
     word = re.compile(r"(?<![A-Z0-9_])PANTHEON_[A-Z0-9_]+")
     for rel, text in sorted(_tracked_texts()):
-        if rel.startswith("docs/") or rel.endswith(".md"):
+        if rel.startswith(("docs/", "deploy/")) or rel.endswith(".md"):
             continue
         for name in set(word.findall(text)):
             first.setdefault(name, rel)

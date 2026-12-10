@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""`B2470`. A shell or script the agent ran on this machine got every secret the server had.
+
+`_direct_fallback` built the agent's host environment as `{**os.environ, ...}`,
+a background job got `{**os.environ, $PANTHEON_PROJECTS}`, and `bash` or
+`python` called with no environment inherited the server's own. One `env`
+printed the admin password, the OAuth client secrets, the provider keys and
+the GitHub and workstation tokens, which a Docker install passes as variables.
+
+Now every one of them gets `src.agent_env.agent_subprocess_env`: what a shell
+needs to run, nothing whose name reads like a credential, and a proxy only
+when its address holds no user name or password. Odysseus closed the same gap
+in `2a3d0c67`; the allowlist here is Pantheon's own, with the Windows names Git
+Bash needs and the certificate and proxy names an operator's network needs.
+"""
+import asyncio
+import os
+import sys
+
+import pytest
+
+from src.agent_env import agent_subprocess_env
+
+SECRETS = {
+    "PANTHEON_ADMIN_PASSWORD": "hunter2",
+    "OPENAI_API_KEY": "sk-test",
+    "GOOGLE_OAUTH_CLIENT_SECRET": "g-secret",
+    "PANTHEON_GITHUB_TOKEN": "ghp_test",
+    "DATABASE_URL": "postgresql://u:p@db/pantheon",
+    "PATH_TOKEN": "named-like-a-path",
+}
+
+
+def test_only_what_a_shell_needs_is_passed():
+    env = agent_subprocess_env(source={"PATH": "/usr/bin", "LANG": "C.UTF-8",
+                                       "TZ": "UTC", **SECRETS,
+                                       "SOME_APP_SETTING": "x"})
+    assert env == {"PATH": "/usr/bin", "LANG": "C.UTF-8", "TZ": "UTC"}
+
+
+def test_a_name_on_the_list_that_reads_like_a_credential_is_not_passed():
+    # Windows keeps names in upper case and compares them without case.
+    env = agent_subprocess_env(source={"Path": "C:\\Windows", "SystemRoot": "C:\\Windows",
+                                       "PROGRAMFILES": "C:\\Program Files"})
+    assert env == {"Path": "C:\\Windows", "SystemRoot": "C:\\Windows",
+                   "PROGRAMFILES": "C:\\Program Files"}
+
+
+@pytest.mark.parametrize("value, passed", [
+    ("http://proxy.lan:3128", True),
+    ("proxy.lan:3128", True),
+    ("http://user:pass@proxy.lan:3128", False),
+    ("http://token@proxy.lan:3128", False),
+    ("http://proxy.lan:3128,http://u:p@other:1", False),
+])
+def test_a_proxy_is_passed_only_without_credentials(value, passed):
+    env = agent_subprocess_env(source={"HTTPS_PROXY": value, "no_proxy": "localhost"})
+    assert ("HTTPS_PROXY" in env) is passed
+    assert env["no_proxy"] == "localhost"
+
+
+def test_what_the_caller_adds_is_kept():
+    env = agent_subprocess_env({"PANTHEON_PROJECTS": "/projects/me", "HOME": "/w"},
+                               source={"PATH": "/bin", **SECRETS})
+    assert env == {"PATH": "/bin", "PANTHEON_PROJECTS": "/projects/me", "HOME": "/w"}
+
+
+@pytest.fixture
+def server_secrets(monkeypatch):
+    for name, value in SECRETS.items():
+        monkeypatch.setenv(name, value)
+    return SECRETS
+
+
+def test_python_with_no_environment_given_cannot_print_a_secret(server_secrets, tmp_path,
+                                                                 monkeypatch):
+    from src.agent_tools import subprocess_tools
+    monkeypatch.setattr("src.tool_execution.agent_cwd", lambda: str(tmp_path))
+    result = asyncio.run(subprocess_tools.PythonTool().execute(
+        "import os; print(sorted(os.environ))", {"session_id": None}))
+    assert result["exit_code"] == 0, result
+    out = str(result)
+    for name in server_secrets:
+        assert name not in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash env listing")
+def test_the_host_fallback_shell_cannot_print_a_secret(server_secrets, tmp_path, monkeypatch):
+    from src import tool_execution
+    seen = {}
+
+    async def handler(content, ctx):
+        seen.update(ctx["subproc_env"])
+        return {"output": "", "exit_code": 0}
+
+    monkeypatch.setattr(tool_execution, "agent_cwd", lambda: str(tmp_path))
+    monkeypatch.setattr(tool_execution, "_AGENT_WORKDIR", str(tmp_path), raising=False)
+    from src.agent_tools import TOOL_HANDLERS
+    monkeypatch.setitem(TOOL_HANDLERS, "bash", handler)
+    asyncio.run(tool_execution._direct_fallback("bash", "env", owner=None))
+    assert seen, "the fallback never reached the bash tool"
+    for name in server_secrets:
+        assert name not in seen
+    assert seen.get("PATH") == os.environ.get("PATH")
