@@ -6552,6 +6552,8 @@ li.task-item.task-done .task-check {
       font: 500 10px/1 'Inter', system-ui, sans-serif;
       transition: opacity .15s, background .15s, border-color .15s;
     }
+    /* Open in Code shows only under a reply whose turn ran in a project. */
+    .code-block-actions .code-tool[hidden] { display: none; }
     /* A chart block whose JSON is not a chart says why, beside its name. */
     .code-block-note {
       color: color-mix(in oklab, var(--fg) 78%, var(--fg-muted));

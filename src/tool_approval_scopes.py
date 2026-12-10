@@ -51,6 +51,9 @@ _SERVER_OWNED_METADATA_KEYS = (
     "tool_events",
     CHAT_SESSION_APPROVAL_CONTEXT_MARKER,
     PERSON_MESSAGE_SEAL_FIELD,
+    # The workstation project a turn ran in (`src/code_from_chat.PROJECT_KEY`):
+    # where a code block from its reply is saved, so only the chat route sets it.
+    "workstation_project",
 )
 
 
