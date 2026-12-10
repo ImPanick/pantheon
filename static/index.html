@@ -1287,6 +1287,8 @@
     <!-- `P24-12`. Agents, first: A before As, as the launchers are alphabetical. -->
     <button class="icon-rail-btn" id="rail-agents" title="Agents"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/><circle cx="12" cy="3" r="1"/><path d="M9 13h.01M15 13h.01M9.5 16.5h5"/></svg></button>
     <button class="icon-rail-btn" id="rail-assistant" title="Apollo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 1 4 4v1a4 4 0 0 1-8 0V7a4 4 0 0 1 4-4z"/><path d="M5 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/><circle cx="12" cy="7.5" r="0.5" fill="currentColor"/></svg></button>
+    <!-- Pantheon Boards (`B2465`): Kanban, inside Apollo first and as its own page (`#/boards`). -->
+    <button class="icon-rail-btn" id="rail-boards" title="Boards"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg></button>
     <button class="icon-rail-btn" id="rail-calendar" title="Calendar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></button>
     <button class="icon-rail-btn" id="rail-code" title="Code"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/></svg></button>
     <button class="icon-rail-btn" id="rail-compare" title="Compare"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 8h4"/><path d="M10 16h4"/></svg></button>
@@ -1453,6 +1455,13 @@
             <path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/>
           </svg>
           <span class="grow">Brain</span>
+        </button>
+        <!-- Pantheon Boards (`B2465`). Its own page at `#/boards` (`boardsPage.js`);
+             Apollo's deck opens the same board view in its centre. `#rail-boards`
+             presses it (`app.js:_railToolMap`). -->
+        <button type="button" class="list-item" id="tool-boards-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;opacity:0.5;"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>
+          <span class="grow">Boards</span>
         </button>
         <button type="button" class="list-item" id="tool-calendar-btn">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -2896,6 +2905,7 @@
                   <option value="google_pse" data-search-logo="google_pse">Google PSE</option>
                   <option value="tavily" data-search-logo="tavily">Tavily</option>
                   <option value="serper" data-search-logo="serper">Serper.dev</option>
+                  <option value="you_com" data-search-logo="you_com">You.com</option>
                   <option value="disabled" data-search-logo="disabled">Disabled</option>
                 </select>
                 <button type="button" class="admin-btn-sm" id="set-searchTestBtn" title="Run a test query against the configured provider" style="margin-left:2px;flex-shrink:0;position:relative;top:2px;display:inline-flex;align-items:center;gap:4px;">
@@ -2926,7 +2936,7 @@
                 </select>
               </div>
               <div class="admin-toggle-sub" style="margin:-4px 0 4px;font-size:11px;opacity:0.6;line-height:1.4;">
-                Applies to SearXNG, Brave, DuckDuckGo, Google PSE and Serper; Tavily and custom backends keep their own. Strict also cuts spam.
+                Applies to SearXNG, Brave, DuckDuckGo, Google PSE, Serper and You.com; Tavily and custom backends keep their own. Strict also cuts spam.
               </div>
               <div id="set-searchUrlRow" class="settings-row">
                 <label class="settings-label">URL</label>
@@ -2970,6 +2980,7 @@
                   <option value="brave" data-search-logo="brave">Brave</option>
                   <option value="google" data-search-logo="google_pse">Google</option>
                   <option value="serper" data-search-logo="serper">Serper</option>
+                  <option value="you_com" data-search-logo="you_com">You.com</option>
                 </select>
               </div>
               <!-- `P3-20`. `saveResearchSearch` (static/js/settings.js:1696)
@@ -3578,7 +3589,7 @@
             <div class="admin-toggle-row" style="margin-top:10px;">
               <div>
                 <div class="admin-toggle-label" id="adm-require2faLabel">Everyone signs in with a second factor</div>
-                <div class="admin-toggle-sub" id="adm-require2faSub">On: nobody gets in on a password alone. Anyone without an authenticator sets one up at their next sign-in, and their open sessions end now. Turn on two-factor for your own account first. API tokens are not affected. Off on a new install.</div>
+                <div class="admin-toggle-sub" id="adm-require2faSub">On: nobody gets in on a password alone. Anyone without an authenticator sets one up at their next sign-in, and is signed out now. Turn on two-factor for your own account first. API tokens are not affected. Off on a new install.</div>
               </div>
               <label class="admin-switch"><input type="checkbox" id="adm-require2faToggle" aria-labelledby="adm-require2faLabel" aria-describedby="adm-require2faSub"><span class="admin-slider"></span></label>
             </div>
@@ -3671,7 +3682,7 @@
           </div>
           <div class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>Keys</h2>
-            <div class="admin-toggle-sub" style="margin:0 0 10px 2px;"><em>Rotate keys</em> seals every saved secret again under new keys: provider and model keys, mail and git passwords, vault keys, label keys and webhook secrets. The old keys move to <em>Left behind</em>, so backups taken before today still open with them. People's "approve for this chat" answers are asked again. <em>Sign everyone out</em> ends every session but yours; session and API tokens are signed by no key, so this is how they are rotated.</div>
+            <div class="admin-toggle-sub" style="margin:0 0 10px 2px;"><em>Rotate keys</em> seals every saved secret again under new keys: provider and model keys, mail and git passwords, vault keys, label keys and webhook secrets. The old keys move to <em>Left behind</em>, so backups taken before today still open with them. People's "approve for this chat" answers are asked again. <em>Sign everyone out</em> signs out every browser but yours; sign-ins and API tokens are signed by no key, so this is how they are rotated.</div>
             <div class="admin-add-form">
               <input id="adm-keysPassword" type="password" placeholder="Your password" autocomplete="current-password" aria-label="Your password, to rotate keys">
               <button type="button" class="admin-btn-add" id="adm-keysRotate">Rotate keys</button>

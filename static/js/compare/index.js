@@ -45,6 +45,7 @@ import { bindMenuDismiss } from '../escMenuStack.js';
 import { topPortalZ } from '../toolWindowZOrder.js';
 import { syncNotice } from '../runStatus.js';   // `B492`
 import { searchOutcomeNode } from './searchOutcome.js';   // `B492`
+import { markPaneSettings } from './paneSettings.js';   // `B2478`
 
 var escapeHtml = uiModule.esc;
 
@@ -512,6 +513,7 @@ async function _buildCompareUI() {
       '</div>';
     grid.appendChild(pane);
   }
+  markPaneSettings(grid);   // `B2478`
   grid.addEventListener('click', (e) => {
     const voteBtn = e.target.closest('.pane-vote-btn');
     if (voteBtn) {

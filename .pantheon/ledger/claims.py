@@ -407,14 +407,14 @@ CLAIMS: Tuple[Claim, ...] = (
     Claim(
         id="checkers",
         area="Verification apparatus",
-        headline="Thirty checkers in CI, each one built from a defect that actually shipped.",
+        headline="Thirty-one checkers in CI, each one built from a defect that actually shipped.",
         stock="No repository-level checkers.",
         pantheon=(
-            "`.pantheon/release-gate.py` runs all thirty, reading the list from "
+            "`.pantheon/release-gate.py` runs all thirty-one, reading the list from "
             "`ci.yml` rather than keeping a second copy of it."
         ),
         before="0",
-        after="30",
+        after="31",
         provenance="counted",
         repro="python3 .pantheon/release-gate.py --fast",
         evidence=(".pantheon/release-gate.py", ".github/workflows/ci.yml"),
@@ -443,12 +443,12 @@ CLAIMS: Tuple[Claim, ...] = (
     Claim(
         id="tests",
         area="Verification apparatus",
-        headline="Test files 792 -> 2464, and a suite of 20,309 passing with nothing red.",
+        headline="Test files 792 -> 2483, and a suite of 20,309 passing with nothing red.",
         stock="792 test files.",
-        pantheon=("2464 test files, and 20,309 tests passing, 0 failing, 113 skipped, "
+        pantheon=("2483 test files, and 20,309 tests passing, 0 failing, 113 skipped, "
                   "0 xfailed when the suite was last run whole — 2026-10-18, at `c66fe54`."),
         before="792 test files",
-        after="2464 test files · 20,309",
+        after="2483 test files · 20,309",
         provenance="diffed",
         repro=f"git ls-tree -r --name-only {FORK_POINT} | grep -c '^tests/test_.*\\.py$' && python3 -m pytest -q",
         evidence=("tests",),

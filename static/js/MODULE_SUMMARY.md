@@ -38,7 +38,7 @@ These are imported first and used across most features.
 |---|---|---|
 | **`ui.js`** | `showToast`, `showError`, `el`, `copyToClipboard`, `scrollHistory`, `setAutoScroll`, `autoResize`, `debounce`, `esc` | Shared UI helpers, toast notifications, scroll behavior, element accessor, text escaping. |
 | **`storage.js`** | `default` storage wrapper | LocalStorage helpers and toggle state persistence. |
-| **`markdown.js`** | `mdToHtml`, `processWithThinking`, `squashOutsideCode`, `normalizeThinkingMarkup`, `extractThinkingBlocks`, `hasUnclosedThinkTag`, `startsWithReasoningPrefix` | Markdown→HTML, thinking/reasoning block parsing, code-block normalization; footnotes for a written document behind the `footnotes` option (`B2487`). |
+| **`markdown.js`** | `mdToHtml`, `processWithThinking`, `squashOutsideCode`, `normalizeThinkingMarkup`, `extractThinkingBlocks`, `hasUnclosedThinkTag`, `startsWithReasoningPrefix` | Markdown→HTML, thinking/reasoning block parsing, code-block normalization; footnotes for chat and documents alike through `markdown/extras.js:extractFootnotes`. |
 | **`spinner.js`** | `create`, `createWhirlpool` | Loading/spinner factories for streaming and tool cards. |
 | **`keyboard-shortcuts.js`** | `initKeyboardShortcuts` | Global keyboard shortcut wiring. |
 | **`sidebar-layout.js`** | `initSidebarLayout`, `syncRailSide` | Wide sidebar ↔ icon-rail layout behavior. |
@@ -80,6 +80,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 | **`models.js`** | Model discovery / scanning, local model port probing, provider management, model selection UI state. |
 | **`modelPicker.js`** | Composer model-picker dropdown and endpoint selection. |
 | **`modelSort.js`** | Sorting helpers for model lists. |
+| **`modelSettings.js`** | An admin's temperature, top-p and context window for one model: the summary line and the form read into the models PATCH (`B2476`, `B2477`). |
 | **`model/matchKey.js`** | Model-to-key matching helper. |
 | **`providers.js`** | Provider metadata and account-management helpers. |
 | **`providerDeviceFlow.js`** | OAuth device-flow support for providers. |
@@ -166,7 +167,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 
 | Module | Responsibility |
 |---|---|
-| **`compare/index.js`** (with `compare/state.js`, `compare/stream.js`, `compare/panes.js`, `compare/selector.js`, `compare/scoreboard.js`, `compare/probe.js`, `compare/vote.js`, `compare/icons.js`) | Model compare mode: parallel streams, panes, scoring, vote UI. |
+| **`compare/index.js`** (with `compare/state.js`, `compare/stream.js`, `compare/panes.js`, `compare/selector.js`, `compare/scoreboard.js`, `compare/probe.js`, `compare/vote.js`, `compare/icons.js`, `compare/paneSettings.js`) | Model compare mode: parallel streams, panes, scoring, vote UI. |
 | **`censor.js`** | Text/image censor overlay toggles. |
 | **`a11y.js`** | Accessibility helpers. |
 | **`platform.js`** | Platform detection (macOS/Windows/Linux) and keyboard-modifier helpers. |
