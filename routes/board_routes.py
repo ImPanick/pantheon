@@ -19,6 +19,7 @@ the same as one that does not exist.
                                               …/claim, …/release
   POST   /api/boards/cards/{card}/delegate    hand it to an Apollo goal (and start it)
   POST   /api/boards/cards/{card}/propose     a proposed lead and plan, for one press
+  POST   /api/boards/cards/{card}/qa          hand QA to a model that can see
   POST   /api/boards/cards/{card}/answer      answer its goal's question
   POST   /api/boards/cards/{card}/stop        stop its goal's runs
 """
@@ -391,6 +392,26 @@ def setup_board_routes() -> APIRouter:
                              plan=body.plan, why=body.why)
             return S.card_view(db, actor, card.id)
         return await _call(write)
+
+    @router.post("/cards/{card_id}/qa")
+    async def hand_qa(request: Request, card_id: str):
+        """Hand QA to a model that can see (`src/boards/qa.py`)."""
+        actor = _actor(request)
+        holder: Dict[str, Any] = {}
+
+        def write(db):
+            from src.boards import qa as Q
+            got = Q.hand(db, actor, card_id)
+            holder["why"], holder["filed"] = got["why"], got["qa_card"] is not None
+            return S.card_view(db, actor, got["card"].id)
+        out = await _call(write)
+        if isinstance(out, dict):
+            if holder.get("why"):
+                out["why"] = holder["why"]
+            if holder.get("filed"):
+                from src.boards.pulse import nudge
+                nudge()             # an Auto board starts the tester in this round
+        return out
 
     @router.post("/cards/{card_id}/answer")
     async def answer_card(request: Request, card_id: str, body: AnswerIn):

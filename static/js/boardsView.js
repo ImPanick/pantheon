@@ -796,6 +796,8 @@ export function createBoardView(host, opts = {}) {
       drawer.appendChild(_sec('The work so far', work));
     }
 
+    if (c.qa) drawer.appendChild(_sec('QA', drawQA(c, can)));
+
     if ((c.links || []).length || (c.sub_cards || []).length || can) {
       const rel = _el('div', 'bd-rel');
       for (const l of c.links || []) rel.appendChild(_relRow(_words(l.kind), l));
@@ -808,6 +810,29 @@ export function createBoardView(host, opts = {}) {
     const activity = _el('ol', 'bd-activity');
     drawer.appendChild(_sec('Activity', activity));
     readActivity(c.id, activity);
+  }
+
+  // QA by eye (src/boards/qa.py): what Pantheon found about the model that
+  // built the card, the builder's hand-off, and the tester's card.
+  function drawQA(c, can) {
+    const q = c.qa;
+    const box = _el('div', 'bd-qa');
+    box.appendChild(_el('p', `bd-qa-limits ${q.sees === true ? 'is-sees' : 'is-blind'}`, q.words || ''));
+    if (q.qa_card) box.appendChild(_relRow('Tested in', { card_id: q.qa_card.id, ref: q.qa_card.ref, title: q.qa_card.title }));
+    if (q.handoff) {
+      const d = _el('details', 'bd-qa-doc');
+      d.appendChild(_el('summary', '', 'The builder\'s hand-off'));
+      d.appendChild(_el('p', 'bd-pre-t', q.handoff));
+      box.appendChild(d);
+    }
+    if (can && q.can_hand) {
+      const hand = _btn('is-primary is-small', 'Hand QA to a model that can see', async () => {
+        const got = await act(`/api/boards/cards/${encodeURIComponent(c.id)}/qa`, {}, hand, 'Handing on…');
+        if (got) toast(got.why || 'Filed a QA card for a model that can see.');
+      }, { icon: 'spark' });
+      box.appendChild(hand);
+    }
+    return box;
   }
 
   function _sec(title, content) {
@@ -870,6 +895,7 @@ export function createBoardView(host, opts = {}) {
       box.appendChild(head);
       if (p) {
         if (p.lead_agent || (p.lead && p.lead.name)) box.appendChild(_el('p', 'bd-goal-p', `Lead: ${p.lead_agent || p.lead.name}`));
+        if (p.model) box.appendChild(_el('p', 'bd-goal-p', `On: ${String(p.model).split('/').pop()}`));
         if (p.why) box.appendChild(_el('p', 'bd-goal-p', p.why));
         if (p.plan) box.appendChild(_el('p', 'bd-goal-plan', p.plan));
       } else {
