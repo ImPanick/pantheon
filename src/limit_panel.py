@@ -34,8 +34,11 @@ FastAPI, and `src/agent_tools/admin_tools.py` imports this module for its labels
 """
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any, Iterable, Optional
+
+logger = logging.getLogger(__name__)
 
 # The four headings, in the order the card draws them.
 LIMIT_GROUPS: dict[str, str] = {
@@ -222,6 +225,15 @@ def _limiters_by_key(limiters: Iterable[Any]) -> dict[str, tuple[Any, str]]:
     return found
 
 
+def _error_sentence(exc: Exception, env_name: Optional[str]) -> str:
+    """What the card says when a row did not resolve, without the exception's text."""
+    if isinstance(exc, LookupError):
+        return "This server did not hand this limit to the report."
+    if env_name and os.environ.get(env_name) is not None:
+        return f"{env_name} must be a whole number above 0"
+    return "The stored value must be a whole number above 0"
+
+
 def limit_panel_report(*, auth_limiters: Iterable[Any] = ()) -> dict:
     """`{"groups": [...], "rows": [...]}` — one row per `LIMIT_RANGES` key.
 
@@ -318,7 +330,10 @@ def limit_panel_report(*, auth_limiters: Iterable[Any] = ()) -> dict:
             else:  # pragma: no cover - `_ORDER` and `LIMIT_RANGES` are tested equal
                 raise LookupError(f"{key} has no resolver on this card.")
         except (ValueError, LookupError) as exc:
-            row["error"] = str(exc) or type(exc).__name__
+            # Code scanning alert 588: the row carries a sentence this module
+            # writes, never the exception's own text, which goes to the log.
+            logger.info("limit panel: %s did not resolve: %s", key, exc)
+            row["error"] = _error_sentence(exc, env_name)
             row["effective"] = None
             if key in _KEEPS_DEFAULT_ON_BAD_ENV and row["stored"] is None:
                 row.update(effective=row["default"], source="default")
