@@ -4187,11 +4187,18 @@ function _wireNoteHistory(form, noteId) {
     const d = iso ? new Date(iso) : null;
     return d && !isNaN(d) ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
   };
+  const head = '<div class="note-history-head">Earlier versions</div>';
+  // An empty or failed history is a list's state, so it takes the shared shape.
+  const state = (spec) => {
+    panel.innerHTML = head;
+    const box = document.createElement('div');
+    panel.appendChild(box);
+    uiModule.renderEmptyState(box, { icon: null, ...spec });
+  };
   const draw = (versions) => {
     if (!panel) return;
     if (!versions.length) {
-      panel.innerHTML = `<div class="note-history-head">Earlier versions</div>
-        <p class="note-history-empty">None yet. A version is kept when an edit changes this note's words.</p>`;
+      state({ kind: 'empty', title: 'None yet', message: "A version is kept when an edit changes this note's words." });
       return;
     }
     panel.innerHTML = `<div class="note-history-head">Earlier versions</div>
@@ -4233,22 +4240,26 @@ function _wireNoteHistory(form, noteId) {
     panel.className = 'note-history';
     panel.setAttribute('role', 'region');
     panel.setAttribute('aria-label', 'Earlier versions of this note');
-    panel.innerHTML = '<p class="note-history-empty">Loading earlier versions\u2026</p>';
     form.appendChild(panel);
     btn.setAttribute('aria-expanded', 'true');
     panel.addEventListener('click', (e) => {
       const b = e.target.closest('.note-history-restore');
       if (b) restore(b.dataset.vid, b.dataset.label);
     });
+    await load();
+  });
+  async function load() {
+    if (!panel) return;
+    panel.innerHTML = '<p class="note-history-loading">Loading earlier versions\u2026</p>';
     try {
       const res = await fetch(`${API_BASE}/api/notes/${noteId}/versions`, { credentials: 'same-origin' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
       draw(Array.isArray(data.versions) ? data.versions : []);
-    } catch {
-      if (panel) panel.innerHTML = '<p class="note-history-empty">Could not load earlier versions.</p>';
+    } catch (err) {
+      if (panel) state({ kind: 'error', title: 'Could not load earlier versions', reason: err?.message, onRetry: load });
     }
-  });
+  }
 }
 
 // `B2492`. The Share control: who the note is shared with (each one's role
