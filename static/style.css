@@ -18085,6 +18085,26 @@ mark.doc-find-mark.current {
 .md-slash-item.is-current { background: color-mix(in srgb, var(--fg) 9%, transparent); }
 .md-slash-name { font-size: 13px; color: var(--fg); }
 .md-slash-hint { font-size: 11px; color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); }
+/* `B2484`: the bar over a selection. */
+.md-sel-bar {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  box-shadow: 0 4px 14px var(--shadow-ink-3);
+}
+.md-sel-bar-btn {
+  padding: 4px 9px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.md-sel-bar-btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 @media (max-width: 600px) {
   .md-ribbon-caption, .md-ribbon-count { display: none; }
   .md-ribbon-wide { min-width: 108px; }

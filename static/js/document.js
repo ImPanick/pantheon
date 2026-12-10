@@ -7020,6 +7020,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const was = ribbon.style.display !== 'none';
     ribbon.style.display = on ? '' : 'none';
     if (toolbar) toolbar.classList.toggle('has-ribbon', !!on);
+    if (!on) { _hideSelBar(); _closeSlash(); }   // `B2484`: nothing floats over Preview
     if (on) _syncRibbonState();
     if (was !== !!on && toolbar && toolbar._syncOverflow) requestAnimationFrame(toolbar._syncOverflow);
   }
@@ -7207,6 +7208,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const start = span ? span[0] : ta.selectionStart;
     const end = span ? span[1] : ta.selectionEnd;
     const controller = new AbortController();
+    _hideSelBar();
     _assistBusy = { controller, docId };
     _setAssistBusy(true);
     try {
@@ -7414,6 +7416,65 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     }
   }
 
+  // ── `B2484`: the bar over a selection ──
+
+  let _selBar = null;
+  let _selBarRaf = 0;
+
+  function _hideSelBar() {
+    if (_selBar) { _selBar.remove(); _selBar = null; }
+  }
+
+  /**
+   * Once a selection settles (the mouse is up, or Shift and an arrow key are
+   * let go), float the assistant's commonest asks just above it. Not on a
+   * touch screen, where the system's own selection menu sits in that spot.
+   */
+  function _selBarCheck() {
+    cancelAnimationFrame(_selBarRaf);
+    _selBarRaf = requestAnimationFrame(() => {
+      const ta = document.getElementById('doc-editor-textarea');
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+      if (!ta || coarse || !_ribbonShown() || _diffModeActive || _slash || _assistBusy
+          || document.getElementById('doc-md-dd-menu')) return _hideSelBar();
+      const { selectionStart: a, selectionEnd: b } = ta;
+      if (b <= a || !ta.value.slice(a, b).trim()) return _hideSelBar();
+      if (!_selBar) {
+        _selBar = document.createElement('div');
+        _selBar.id = 'doc-sel-bar';
+        _selBar.className = 'md-sel-bar';
+        _selBar.setAttribute('role', 'toolbar');
+        _selBar.setAttribute('aria-label', 'Writing assistant');
+        _selBar.style.position = 'fixed';
+        _selBar.style.zIndex = String(topPortalZ());
+        _selBar.addEventListener('mousedown', (ev) => ev.preventDefault());
+        for (const it of mdRibbon.SELECTION_BAR) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'md-sel-bar-btn';
+          btn.textContent = it.label;
+          btn.addEventListener('click', () => { _hideSelBar(); _runAssist(it.action); });
+          _selBar.appendChild(btn);
+        }
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'md-sel-bar-btn md-dd-toggle';
+        more.dataset.dd = 'assist';
+        more.title = 'More from the writing assistant (Ctrl+J)';
+        more.textContent = 'Ask AI…';
+        more.addEventListener('click', (ev) => { ev.stopPropagation(); _showMdDropdown(more); });
+        _selBar.appendChild(more);
+        document.body.appendChild(_selBar);
+      }
+      const top = _caretRect(ta, a);
+      const h = _selBar.offsetHeight;
+      const above = top.top - h - 6 >= 4;
+      const y = above ? top.top - h - 6 : _caretRect(ta, b).bottom + 6;
+      _selBar.style.top = y + 'px';
+      _selBar.style.left = Math.max(4, Math.min(top.left, window.innerWidth - _selBar.offsetWidth - 4)) + 'px';
+    });
+  }
+
   function initMdRibbon() {
     const ribbon = document.getElementById('doc-md-ribbon');
     if (!ribbon || ribbon._wired) return;
@@ -7438,7 +7499,20 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       // `B2483`: the slash menu follows the text in both editors (the Visual
       // view's typing reaches the textarea as input), and closes on a click.
       for (const ev of ['input', 'keyup', 'mouseup']) ta.addEventListener(ev, _slashCheck);
+      // `B2484`: the selection bar shows once a selection settles and goes
+      // the moment the writer types, clicks elsewhere or scrolls.
+      for (const ev of ['keyup', 'mouseup']) ta.addEventListener(ev, _selBarCheck);
+      ta.addEventListener('input', _hideSelBar);
+      ta.addEventListener('scroll', _hideSelBar);
     }
+    const live = document.getElementById('doc-md-live');
+    if (live) {
+      for (const ev of ['keyup', 'mouseup']) live.addEventListener(ev, _selBarCheck);
+      live.addEventListener('scroll', _hideSelBar, true);
+    }
+    document.addEventListener('mousedown', (e) => {
+      if (_selBar && !_selBar.contains(e.target)) _hideSelBar();
+    }, true);
   }
 
   /** Wire up the markdown formatting toolbar */

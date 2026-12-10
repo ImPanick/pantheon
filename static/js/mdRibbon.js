@@ -93,6 +93,13 @@ export const ASSIST_ACTIONS = [
   { action: 'outline', label: 'Turn into an outline', needs: true },
   { action: 'continue', label: 'Continue writing', needs: false },
 ];
+// `B2484`: the bar that floats over a selection: the three asks a writer
+// reaches for most, then the whole menu.
+export const SELECTION_BAR = [
+  { action: 'improve', label: 'Improve' },
+  { action: 'fix', label: 'Fix' },
+  { action: 'shorter', label: 'Shorter' },
+];
 export const ASSIST_TONES = ['professional', 'friendly', 'confident', 'casual', 'formal', 'persuasive', 'empathetic'];
 export const ASSIST_LANGUAGES = ['English', 'Spanish', 'French', 'German', 'Portuguese', 'Italian', 'Dutch', 'Polish', 'Russian', 'Ukrainian', 'Arabic', 'Hindi', 'Japanese', 'Korean', 'Chinese (Simplified)', 'Chinese (Traditional)'];
 
@@ -364,6 +371,7 @@ export function countWords(text) {
 }
 
 export default {
+  SELECTION_BAR,
   RIBBON_GROUPS, STYLES, ASSIST_ACTIONS, ASSIST_TONES, ASSIST_LANGUAGES, ribbonHtml, lineSpan, inFence, blockStyleAt, styleName,
   setBlockStyle, shiftIndent, clearInline, inlineMarksAt, insertBlock,
   tableMarkdown, insertTable, insertMath, insertDiagram, nextFootnote,
