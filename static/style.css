@@ -17887,6 +17887,62 @@ mark.doc-find-mark.current {
 .doc-font-l .doc-line-numbers { font-size: 15px !important; }
 .doc-email-richbody.doc-font-m { font-size: 15px !important; }
 .doc-email-richbody.doc-font-l { font-size: 17px !important; }
+
+/* `B2479`: the Visual view of a markdown document (`static/js/mdLiveEditor.js`).
+   It sits over the source editor inside the same wrap, so every view that
+   hides the wrap (Preview, the PDF pane, a run) hides it too. The source
+   layers stay laid out underneath, only unseen: the textarea keeps its text
+   and selection, which the toolbar and save still read. While an edit waits
+   for review (diff mode) the source view comes back, because the review is
+   drawn there. */
+.doc-md-live {
+  display: none;
+  position: absolute;
+  inset: 0;
+  /* No z-index: it comes after the source layers in the wrap, and they are
+     hidden (so take no clicks) while it shows. */
+  background: var(--bg);
+  --doc-font-size: 14px;
+}
+.doc-md-live .cm-editor { height: 100%; }
+/* The app's ring paints on .cm-content, the focused element; this hides only CodeMirror's own dotted box around the wrapper. */
+.doc-md-live .cm-editor.cm-focused { outline-color: transparent; }
+.doc-editor-wrap.doc-font-m .doc-md-live { --doc-font-size: 15px; }
+.doc-editor-wrap.doc-font-l .doc-md-live { --doc-font-size: 17px; }
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-md-live { display: block; }
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-line-numbers,
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-editor-highlight,
+.doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-editor-textarea { visibility: hidden; }
+/* `B2480`: what the Visual view draws as itself. A block (table, formula,
+   diagram, picture) is drawn by the Preview's renderer and turns back into
+   its text when the cursor reaches it, so it reads as a quiet panel that says
+   it can be clicked, never as a second document. */
+.doc-md-live .cm-md-drawn { cursor: text; }
+.doc-md-live div.cm-md-drawn {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  overflow-x: auto;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.doc-md-live div.cm-md-drawn:hover {
+  border-color: var(--ctl-edge);
+  background: var(--ctl-tint);
+}
+.doc-md-live .cm-md-drawn-math { text-align: center; }
+.doc-md-live .cm-md-drawn-image img { max-width: 100%; height: auto; border-radius: 6px; }
+.doc-md-live .cm-md-drawn-table table { margin: 0 !important; }
+.doc-md-live span.cm-md-drawn-math-inline { padding: 0 1px; border-radius: 4px; }
+.doc-md-live span.cm-md-drawn-math-inline:hover { background: var(--ctl-tint); }
+.doc-md-live .cm-md-task {
+  margin: 0 6px 0 0;
+  vertical-align: -2px;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--ctl-accent);
+  cursor: pointer;
+}
 /* Markdown base text should match chat text color, not code color */
 .doc-editor-highlight .language-markdown {
   color: var(--fg) !important;

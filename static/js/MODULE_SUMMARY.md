@@ -119,6 +119,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 |---|---|
 | **`document.js`** | Tabbed document editor, AI edit suggestions, Markdown/HTML/CSV editing, document streaming (`streamDocOpen`/`streamDocDelta`), and panel state. |
 | **`documentLibrary.js`** | Document library modal. |
+| **`mdLiveEditor.js`** | The Visual view of a markdown document (`B2479`, `B2480`): the stored text in CodeMirror 6 with markup hidden off the cursor's line, tables, formulas, Mermaid, pictures and task boxes drawn until the cursor reaches them, and `mirrorTextarea`, which keeps the document window's textarea the one source everything else reads. |
 | **`editor/`** | Gallery image editor canvas modules: layers, brush, inpaint, crop, filters, state, history panel, top-bar wiring, canvas coordinate helpers, and AI model runners for inpainting/background-removal. |
 
 ---
