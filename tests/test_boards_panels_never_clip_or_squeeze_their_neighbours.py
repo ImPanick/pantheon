@@ -99,3 +99,10 @@ def test_a_long_board_name_in_the_sidebar_trims_and_its_count_stays_whole():
     assert _has(".boards-side-count", "flex:0 0 auto") and _has(".boards-side-key", "flex:0 0 auto")
     # the priority chip on a card keeps its words on one line beside a long ref
     assert _has(".bd-card-top > .bd-pri", "flex:0 0 auto")
+
+
+def test_a_long_repository_address_wraps_in_the_issues_panel():
+    assert _has(".bd-iss-facts dd", "overflow-wrap:anywhere") and _has(".bd-iss-facts dd", "min-width:0")
+    assert _has(".bd-iss-problem", "overflow-wrap:anywhere")
+    # the issue chip beside the board's name keeps "Issue #123" on one line
+    assert _has(".bd-dr-issue", "flex:0 0 auto") and _has(".bd-dr-issue", "white-space:nowrap")

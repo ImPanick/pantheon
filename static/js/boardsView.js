@@ -41,6 +41,7 @@ const ICONS = {
   spark: _SVG('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5"/>'),
   stop: _SVG(STOP_GLYPH),   // the one stop square (`icons.js`)
   up: _SVG(chevronGlyph('up')),   // the one chevron (`icons.js`)
+  issue: _SVG('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="1.8"/>'),
   board: _SVG('<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>'),
 };
 
@@ -195,12 +196,14 @@ export function createBoardView(host, opts = {}) {
   const tools = _el('div', 'bd-tools');
   const newCard = _btn('is-primary', 'New card', () => quickAdd(null), { icon: 'plus' });
   const settings = _btn('is-icon', '', () => openSettings(), { icon: 'gear', label: 'Board settings' });
+  const issuesBtn = _btn('is-icon', '', () => openIssues(), { icon: 'issue', label: 'Repository issues' });
   const newBoard = _btn('is-icon', '', () => openNewBoard(), { icon: 'plus', label: 'New board' });
   const seatBtn = seat === 'page'
     ? _btn('is-ghost', 'Apollo', () => opts.onSeat && opts.onSeat(), { icon: 'back', label: 'Back to Apollo' })
     : _btn('is-icon', '', () => opts.onSeat && opts.onSeat(), { icon: 'expand', label: 'Open as a page' });
   tools.appendChild(newCard);
   tools.appendChild(newBoard);
+  tools.appendChild(issuesBtn);
   tools.appendChild(settings);
   tools.appendChild(seatBtn);
 
@@ -395,6 +398,7 @@ export function createBoardView(host, opts = {}) {
     key.textContent = view.key;
     newCard.hidden = !editor();
     settings.hidden = !BM.may(role(), 'admin');
+    issuesBtn.hidden = !editor();
     const adm = BM.may(role(), 'admin');
     for (const b of pilotBtns) {
       const on = b.dataset.v === (view.autopilot || 'off');
@@ -718,13 +722,25 @@ export function createBoardView(host, opts = {}) {
     const crumbs = _el('div', 'bd-dr-crumbs');
     crumbs.appendChild(_el('span', 'bd-ref', c.ref));
     if (c.board) crumbs.appendChild(_el('span', 'bd-dr-board', c.board.name));
+    const fromIssue = c.source === 'issue' && /^https:\/\//.test(c.source_ref || '');
+    if (fromIssue) {
+      // The issue it came from: the forge owns its title and description.
+      const a = _el('a', 'bd-dr-issue');
+      a.href = c.source_ref;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.appendChild(_icon('issue'));
+      a.appendChild(_el('span', '', 'Issue #' + (String(c.source_ref).match(/(\d+)\/?$/) || ['', ''])[1]));
+      a.title = 'Open the issue this card came from';
+      crumbs.appendChild(a);
+    }
     top.appendChild(crumbs);
     top.appendChild(_btn('is-icon', '', () => drawer.close(), { icon: 'close', label: 'Close' }));
     drawer.appendChild(top);
 
     const title = _input('textarea', c.title, { rows: 1, maxlength: 160, 'aria-label': 'Title' });
     title.classList.add('bd-dr-title');
-    title.readOnly = !can;
+    title.readOnly = !can || fromIssue;
     title.addEventListener('change', () => { const v = title.value.trim(); if (v && v !== c.title) patch({ title: v }); });
     title.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); title.blur(); } });
     drawer.appendChild(title);
@@ -767,9 +783,11 @@ export function createBoardView(host, opts = {}) {
     drawer.appendChild(drawGoal(c, can));
 
     const body = _input('textarea', c.body || '', { rows: 5, maxlength: 20000, placeholder: can ? 'Describe the work' : '' });
-    body.readOnly = !can;
+    body.readOnly = !can || fromIssue;
     body.addEventListener('change', () => { if (body.value !== (c.body || '')) patch({ body: body.value }); });
-    drawer.appendChild(_sec('Description', body));
+    const described = _sec('Description', body);
+    if (fromIssue) described.appendChild(_el('p', 'bd-hint', 'From the issue, in its author\'s words. Edit the issue to change it; the rest of the card is the board\'s.'));
+    drawer.appendChild(described);
 
     drawer.appendChild(drawChecklist(c, can));
 
@@ -1183,6 +1201,66 @@ export function createBoardView(host, opts = {}) {
       await reload();
       return true;
     });
+  }
+
+  // ── the repository's issues ──────────────────────────────────────────────
+
+  async function openIssues() {
+    if (!view) return;
+    const v = view;
+    const adm = BM.may(role(), 'admin');
+    let st;
+    try {
+      st = await api(`/api/boards/${encodeURIComponent(v.id)}/issues`);
+    } catch (err) { _fail(err); return; }
+    let repoIn = null;
+    _dialog('Repository issues', (b) => {
+      b.appendChild(_el('p', 'bd-iss-lead', st.linked
+        ? `Open issues from ${st.repo_words} on ${st.forge_name} come onto this board as Inbox cards. Their edits and closes follow every 15 minutes.`
+        : 'Bring a GitHub or GitLab repository\'s open issues onto this board as Inbox cards. They stay in step every 15 minutes, and nothing is written back.'));
+      if (st.linked) {
+        const facts = _el('dl', 'bd-iss-facts');
+        const fact = (k, val) => { facts.appendChild(_el('dt', '', k)); facts.appendChild(_el('dd', '', val)); };
+        fact('Last sync', st.last_sync ? new Date(st.last_sync + (String(st.last_sync).endsWith('Z') ? '' : 'Z')).toLocaleString() : 'Not yet');
+        fact('Open issue cards', String(st.cards || 0));
+        fact('Read with', `${st.linked_by}'s token, if one is set`);
+        b.appendChild(facts);
+        if (st.problem) b.appendChild(_el('p', 'bd-iss-problem', st.problem));
+      }
+      if (adm) {
+        repoIn = _input('text', st.linked ? st.repo : '', {
+          maxlength: 200,
+          placeholder: st.project_path ? 'Empty: the project folder\'s own remote' : 'owner/repo, or its address',
+          'aria-label': 'Repository',
+        });
+        const f = _field('Repository', repoIn);
+        f.appendChild(_el('span', 'bd-hint', 'A private repository reads with your token in Settings → Git.'));
+        b.appendChild(f);
+        if (st.linked) {
+          const stop = _btn('is-ghost is-small', 'Stop syncing', async () => {
+            stop.disabled = true;
+            try {
+              const got = await api(`/api/boards/${encodeURIComponent(v.id)}/issues`, { method: 'DELETE' });
+              toast(got.said || 'Stopped syncing.');
+              dialog.close();
+            } catch (err) { _fail(err); } finally { stop.disabled = false; }
+          });
+          b.appendChild(stop);
+        }
+      } else if (!st.linked) {
+        b.appendChild(_el('p', 'bd-hint', 'The board\'s owner or an admin links its repository.'));
+      }
+      b.appendChild(_el('p', 'bd-hint', 'An imported card\'s title and description follow its issue. Its column, priority, labels and everything else are the board\'s.'));
+    }, async () => {
+      const body = {};
+      const want = repoIn ? repoIn.value.trim() : '';
+      if (want && !(st.linked && want === st.repo)) body.repo = want;
+      const got = await api(`/api/boards/${encodeURIComponent(v.id)}/issues`, { method: 'POST', body, timeout: 90000 });
+      toast(got.said || 'Synced.');
+      lastSig = '';
+      await reload();
+      return true;
+    }, st.linked ? 'Sync now' : 'Link and sync');
   }
 
   // ── the view's handle ────────────────────────────────────────────────────
