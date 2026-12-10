@@ -391,6 +391,24 @@ export const PLAN_GO_PROMPT = "I've reviewed the plan and concur. Execute the pl
   + 'it is clean. Ask me first only before a step that is destructive or that shifts the design; '
   + 'otherwise keep going.';
 
+/** `B2465`: the line under a plan filed on the project's board. */
+export function planBoardLine(got) {
+  const cards = (got && got.cards) || [];
+  if (!cards.length) return '';
+  const refs = cards.map((c) => c.ref).join(', ');
+  return cards.length === 1 ? `On the board as ${refs}.` : `On the board as ${cards.length} cards: ${refs}.`;
+}
+
+/** `B2465`: the go-ahead, naming the plan's cards when they're on a board, so
+ *  the build ticks each step on its card as it goes. */
+export function planGoPrompt(refs) {
+  const list = (refs || []).filter(Boolean);
+  if (!list.length) return PLAN_GO_PROMPT;
+  return `${PLAN_GO_PROMPT} The plan is on the board as ${list.join(', ')}: as you finish each step, `
+    + 'tick it on its card with the `board` tool (action tick), and move a card to review when all '
+    + 'its steps are done.';
+}
+
 /** Whether a message is one that `UNTIL_DONE_PROMPT` or `UNTIL_PLAN_PROMPT` sent. */
 export function isContinuation(text) {
   const t = String(text || '').trim();
@@ -494,7 +512,7 @@ export default {
   REF_MAX_LINES, REF_MAX, parseRefs, escapePath, selectionRef, refAt, snippet, withReferences, bangCommand,
   intentOf, commandAt, commandsFor, modelFor, toolLine, turnsOf, cutBefore, markFor, applyDecisions, checkpointLabel,
   teamOptions, changedBy, nextStepOf, untilDone, UNTIL_DONE_MARK, UNTIL_DONE_PROMPT, isContinuation,
-  UNTIL_PLAN_MARK, UNTIL_PLAN_PROMPT, PLAN_GO_PROMPT, planReady,
+  UNTIL_PLAN_MARK, UNTIL_PLAN_PROMPT, PLAN_GO_PROMPT, planReady, planBoardLine, planGoPrompt,
   UNTIL_DONE_MAX_RUNS, UNTIL_DONE_IDLE, shouldContinue, AUTO_COMPACT_AT, contextOf, needsCompact, contextLine,
   compactedLine,
 };

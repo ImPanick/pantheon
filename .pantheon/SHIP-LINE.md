@@ -466,6 +466,10 @@ Re-measured 2026-12-09, after Pantheon Boards phases 1 and 2 (`B2465`, filed and
 
 **Direction as of 2026-12-09, after Pantheon Boards phases 1 and 2: the open count is rising, by the compliance map's two open rows.**
 
+Re-measured 2026-12-10, after Pantheon Boards phases 3 to 5 merged into dev (the sidebar, repository issues, QA by eye with the issue close, and the panel alignment row `B2511`, each filed and closed in the same wave): the window slid past the compliance rows, and the ten distinct headlines now read **15 filed, 15 closed**, open **265 → 265**, done 88.6 % → 88.7 %. The two compliance rows are still open; they are simply older than the window. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2437`–`B2511`).
+
+**Direction as of 2026-12-10, after Pantheon Boards phases 3 to 5: the open count is flat.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
