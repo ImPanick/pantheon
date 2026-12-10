@@ -354,7 +354,10 @@ export const SETTINGS_PANELS = Object.freeze([
     keywords: ['system', 'admin', 'server',
                'metrics', 'prometheus', 'scrape',
                'download', 'huggingface', 'model download', 'offline',
-               'searxng', 'engines', 'widen'],
+               'searxng', 'engines', 'widen',
+               // `B2514`: the Limits card.
+               'limits', 'upload size', 'file size', 'throttle', 'rate limit',
+               'sign-in attempts', 'context budget'],
   }),
 ]);
 

@@ -572,6 +572,11 @@ DEFAULT_SETTINGS = {
     # the point. Off for a shared box that should stay on the public internet;
     # loopback and cloud-metadata are refused either way.
     "agent_lan_reach": True,
+    # `B2502`. Commands only in a workstation: OFF by default, so an install
+    # with no workstation runs its agent's shell where it always has. On, a
+    # `bash`, `python`, `shell_with_login` or `git` call that would run on
+    # this machine is refused, for admins too (`src/command_place.py`).
+    "agent_commands_only_in_workstation": False,
     # `P17-11`. **Your** list, beside the agent's. The agent's nuclear denylist
     # is compiled into it, on the host, and nothing here can widen it — that is
     # the boundary. These two narrow what Pantheon will even ASK for, and are

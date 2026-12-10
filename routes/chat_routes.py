@@ -2499,6 +2499,10 @@ def setup_chat_routes(
                 ),
                 persist_user_message=not tool_approval_continuation,
                 invoked_skill=invoked_skill,   # `B1374`
+                # The workstation project this turn runs in, kept on the
+                # person's message so a code block in the reply opens there
+                # and in no other project (`src/code_from_chat.py`).
+                project=(workspace if workspace and _works_in_workstation(request) else None),
                 # `B1736`. A fresh message may be reacted to; a continuation after
                 # an approval card answers a message the model already saw.
                 offer_reactions=not tool_approval_continuation,
@@ -3052,7 +3056,11 @@ def setup_chat_routes(
             _user_row_id = ((getattr(_user_row, "metadata", None) or {}).get("_db_id")
                             if _user_row is not None else None)
             if _user_row_id:
-                yield f"data: {json.dumps({'type': 'user_message_saved', 'id': _user_row_id})}\n\n"
+                _saved_ev = {'type': 'user_message_saved', 'id': _user_row_id}
+                _turn_project = (getattr(_user_row, "metadata", None) or {}).get("workstation_project")
+                if _turn_project:
+                    _saved_ev['project'] = _turn_project
+                yield f"data: {json.dumps(_saved_ev)}\n\n"
 
             # The client sent a workspace the server refused to bind (deleted
             # folder, file path, sensitive dir, filesystem root). Tell it up

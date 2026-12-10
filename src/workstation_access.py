@@ -509,6 +509,8 @@ def settings_view() -> Dict[str, Any]:
         "route_tools": route_tools_wanted(),
         # `P16-20`. Reaching the local network, and raw-packet tools.
         "lan_reach": _bool("agent_lan_reach", True),
+        # `B2502`. Commands only in a workstation, never on this machine.
+        "commands_only": _bool("agent_commands_only_in_workstation", False),
         "backends": list(P.BACKEND_CHOICES),
         "network_modes": list(P.NETWORK_MODES),
         # `B956`. Shown beside `sudo` when the workstation is the container.

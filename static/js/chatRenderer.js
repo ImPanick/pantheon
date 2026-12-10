@@ -4746,6 +4746,7 @@ export function addMessage(role, content, modelName, metadata) {
                 round: shownStep({ round: stepOf(ev.round), step_offset: ev.step_offset }),   // `B1199`
                 // `P20-03`: persisted with the event, so a reload says where it ran.
                 ranIn: ev.ran_in, ranAs: ev.ran_as,
+                ranOn: ev.ran_on,   // `B2502`
                 // `B1878`: persisted with the event, so its workflow's door survives.
                 workflowId: ev.workflow_id,
                 command: ev.command, fullCommand: ev.full_command,
@@ -4839,6 +4840,7 @@ export function addMessage(role, content, modelName, metadata) {
         box.querySelectorAll('pre code:not(.hljs)').forEach(b => window.hljs.highlightElement(b));
       }
       if (markdownModule.renderMermaid) markdownModule.renderMermaid(box);
+      if (markdownModule.revealOpenInIde) markdownModule.revealOpenInIde(box);
       if (pendingAskUser) {
         // Session history is rendered oldest-to-newest.  A later user message
         // removes this card; if there is none, the pending choice survives a
@@ -4971,6 +4973,9 @@ export function addMessage(role, content, modelName, metadata) {
 	    // re-send and the cut on the server match against.
 	    if (_replyQuotes.length) wrap.dataset.raw = textRaw;
 	    if (metadata?._db_id) wrap.dataset.dbId = metadata._db_id;
+    // The workstation project this person's turn ran in, so its reply's code
+    // blocks can open there (`revealOpenInIde`, `src/code_from_chat.py`).
+    if (role === 'user' && metadata?.workstation_project) wrap.dataset.project = metadata.workstation_project;
     // `B1214`: the compaction marker says what it is, so it is found by that.
     if (isCompacted && role !== 'user') wrap.dataset.compacted = 'true';
     // Prepend sources box if saved in metadata
@@ -5184,6 +5189,7 @@ export function addMessage(role, content, modelName, metadata) {
     if (role === 'assistant' && markdownModule.renderMermaid) {
       markdownModule.renderMermaid(wrap);
     }
+    if (role === 'assistant' && markdownModule.revealOpenInIde) markdownModule.revealOpenInIde(wrap);
     return wrap;
   } catch (error) {
     console.error('Error in addMessage:', error);

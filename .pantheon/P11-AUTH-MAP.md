@@ -240,7 +240,7 @@ through `from … import require_operator as X`, excluding `core/middleware.py` 
 same question asked to decide what a route *shows*, never whether it answers — is not a
 site: the endpoint list and its models (the retired `power-user` tier) ask it.
 
-derived-operator: direct 65 · Depends 7 · total 72
+derived-operator: direct 66 · Depends 7 · total 73
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -252,6 +252,7 @@ derived-operator: direct 65 · Depends 7 · total 72
 | `routes/auth_routes.py` | `set_features` | `POST /api/auth/features` | the instance's UI feature toggles. Not auth-exempt since `B542`; on this gate since `B543` |
 | `routes/auth_routes.py` | `settings_flag_sources` | `GET /api/auth/settings/flag-sources` | which layer — setting, environment, default — answers each tri-state flag. `B543` |
 | `routes/auth_routes.py` | `settings_ranges` | `GET /api/auth/settings/ranges` | the range each whole-number setting is held to, for the Settings fields that write them. `B1539` |
+| `routes/auth_routes.py` | `settings_limit_sources` | `GET /api/auth/settings/limit-sources` | every instance-wide limit with its effective value and the layer — setting, environment, default — that decided it, for the Limits card. `B2514` |
 | `routes/codex_routes.py` | `_require_cookbook_scope` | `—` | not a route: the helper nine Codex cookbook routes call. It demands the scope from a bearer token and admin from a cookie session, and its docstring is the clearest statement in the tree of why cookbook is gated — host topology, task logs, tmux commands, model-serving controls |
 | `routes/cookbook_routes.py` | `cookbook_tasks_status` | `GET /api/cookbook/tasks/status` | progress of in-flight downloads and serves |
 | `routes/cookbook_routes.py` | `get_cookbook_state` | `GET /api/cookbook/state` | the serve-state file: which models are up, on which hosts |
@@ -363,7 +364,7 @@ The largest file in the fifteen and the one that matters most. Until `B543` (202
 
 The four role routes (`P11-02`) were the first here on `require_admin`, and they are the reason § A's superuser tier moved from 37 to 41 and this file's count from 35 to 39.
 
-routes: 67
+routes: 68
 
 | route | handler | gate | intended |
 |---|---|---|---|
@@ -402,6 +403,7 @@ routes: 67
 | `POST /api/auth/networks/devices/name` | `name_network_device` | `middleware + require_operator` | yes — the operator's (`B683`: an admin, or a person an admin let run the instance), and since `B543` a shared gate says so: the hand-rolled `_get_current_user` + `is_admin` it used is gone from this file. |
 | `GET /api/auth/settings/flag-sources` | `settings_flag_sources` | `middleware + require_operator` | yes — the operator's (`B683`: an admin, or a person an admin let run the instance), and since `B543` a shared gate says so: the hand-rolled `_get_current_user` + `is_admin` it used is gone from this file. |
 | `GET /api/auth/settings/ranges` | `settings_ranges` | `middleware + require_operator` | yes — `B1539`: the bounds of settings only an admin writes; read by the admin's Settings fields. |
+| `GET /api/auth/settings/limit-sources` | `settings_limit_sources` | `middleware + require_operator` | yes — `B2514`: what each limit is now and which layer decided it, which reports the deploy environment as `/settings/flag-sources` does; writing the limits stays `require_admin` (`POST /api/auth/settings`). |
 | `POST /api/auth/settings` | `set_settings` | `middleware + require_admin` | yes — `B542`: exempt for GET only now, so the write that sets every app setting, credentials included, needs a session, and `require_admin` (`B543`) behind it. |
 | `GET /api/auth/integrations` | `list_integrations_route` | `middleware + require_user` | yes — `B1573`: anyone signed in, because a connection is its owner's (`P27-02`) and a member owns them too; the route answers and changes only the caller's own (another's is 404) and the shared (read-only, 403 naming whose), refuses `shared: true` from anyone the server does not call for, and a member's own is called from their workstation, never by the server (`integrations.calls_from_server`). |
 | `GET /api/auth/integrations/presets` | `list_presets` | `exempt` | yes — preset templates with `api_key` stripped in the comprehension; nothing instance-specific. |

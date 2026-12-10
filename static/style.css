@@ -6552,6 +6552,8 @@ li.task-item.task-done .task-check {
       font: 500 10px/1 'Inter', system-ui, sans-serif;
       transition: opacity .15s, background .15s, border-color .15s;
     }
+    /* Open in Code shows only under a reply whose turn ran in a project. */
+    .code-block-actions .code-tool[hidden] { display: none; }
     /* A chart block whose JSON is not a chart says why, beside its name. */
     .code-block-note {
       color: color-mix(in oklab, var(--fg) 78%, var(--fg-muted));
@@ -53578,3 +53580,9 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-clean-l { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; cursor: pointer; }
 .cde-clean-p { font-family: var(--font-mono, monospace); color: var(--ctl-text); word-break: break-all; }
 .cde-clean-n { flex: 1 1 100%; padding-left: 22px; color: var(--ctl-text-2); font-size: 12px; }
+/* `B2502`. A command that ran on Pantheon's own machine: the same label as the
+   workstation's, a shade quieter, since it is where commands ran before. */
+.agent-thread-where.agent-thread-where-server {
+  font-weight: 500;
+  background: transparent;
+}

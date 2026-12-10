@@ -29,6 +29,7 @@ from src.settings_requests import (
 )
 from src.tool_utils import get_mcp_manager, _parse_tool_args
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
+from src.limit_panel import limit_label  # `B2514`: the Limits card's words, for the refusal
 
 logger = logging.getLogger(__name__)
 
@@ -773,6 +774,9 @@ _SELF_RESTRAINT_KEYS = frozenset({
     "agents_max_concurrent",
     # `P24-09`. Nor switch off the second reading of whether it delivered.
     "agents_judge",
+    # `B2502`. Switched off, commands run on the machine that holds the
+    # keys again: a wall the agent would be moving from inside.
+    "agent_commands_only_in_workstation",
 })
 #
 # `trust_rung` is NOT here, and the first version of this set had it.
@@ -848,6 +852,8 @@ _SELF_RESTRAINT_WHY = {
         "decides whether my shell runs in the workstation or beside your keys",
     "workstation_route_tools":
         "decides whether my shell and file tools run in the workstation",
+    "agent_commands_only_in_workstation":
+        "keeps my commands off the machine Pantheon runs on",
     "workstation_url":
         "is where the workstation is, and whoever answers there gets my commands",
     "workstation_backend":
@@ -877,6 +883,9 @@ _SELF_RESTRAINT_WHY = {
 # control in the Settings page (`P12-07`, which would have added them, was
 # deferred: `D-2026-10-17-02` §5). A signpost to a panel with no such control is
 # worse than either a plain refusal or a working control (`Law 15`).
+# `B2514`: `P12-07` re-opened once a second account existed, and the six auth
+# throttles have controls on the Limits card; the approval deadlines and the
+# workstation's backend still have none.
 #
 # `(Settings section, the control's label, its element id)` where the page has
 # a control — the test holds the id and the label to `static/index.html` and
@@ -899,6 +908,8 @@ _SELF_RESTRAINT_WHERE = {
     "workstation_route_tools": (
         "Workstation", "Agent shell, Python and file tools run in the workstation",
         "ws-route-tools"),
+    "agent_commands_only_in_workstation": (
+        "Workstation", "Agent commands only in a workstation", "ws-commands-only"),
     "workstation_backend": None,
     "workstation_vm_placement": ("Workstation", "New people's machine", "ws-vm-placement"),
     "workstation_vm_placement_people": (
@@ -907,12 +918,17 @@ _SELF_RESTRAINT_WHERE = {
     "workstation_own_image_max_gib": ("Workstation", "Largest image", "ws-own-image-max"),
     "approval_timeout_seconds": None,
     "workflow_approval_timeout_seconds": None,
-    "auth_login_rate_limit": None,
-    "auth_login_rate_window_seconds": None,
-    "auth_signup_rate_limit": None,
-    "auth_signup_rate_window_seconds": None,
-    "auth_setup_rate_limit": None,
-    "auth_setup_rate_window_seconds": None,
+    # `B2514`. The Limits card in Settings → System has a control for each of
+    # the six throttles now (`P12-07`, re-opened). The words are
+    # `limit_panel`'s, which the card's markup carries beside each control.
+    **{key: ("System", limit_label(key), f"set-limit-{key}") for key in (
+        "auth_login_rate_limit",
+        "auth_login_rate_window_seconds",
+        "auth_signup_rate_limit",
+        "auth_signup_rate_window_seconds",
+        "auth_setup_rate_limit",
+        "auth_setup_rate_window_seconds",
+    )},
 }
 
 

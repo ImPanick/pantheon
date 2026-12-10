@@ -4795,6 +4795,15 @@
                 <label class="admin-switch"><input type="checkbox" id="ws-route-tools" aria-describedby="ws-route-tools-why"><span class="admin-slider"></span></label>
               </div>
 
+              <!-- `B2502`. Commands only in a workstation. -->
+              <div class="admin-toggle-row ws-toggle">
+                <div>
+                  <label class="admin-toggle-label" for="ws-commands-only">Agent commands only in a workstation</label>
+                  <div class="admin-toggle-sub" id="ws-commands-only-why">On: an agent's shell, Python, git and signed-in commands are never run on the machine Pantheon runs on, for admins too; for anyone without a workstation they are refused. Off: they run here when there is no workstation.</div>
+                </div>
+                <label class="admin-switch"><input type="checkbox" id="ws-commands-only" aria-describedby="ws-commands-only-why"><span class="admin-slider"></span></label>
+              </div>
+
               <!-- `P16-20` (`D-2026-10-25-02`). Reaching the local network. -->
               <div class="admin-toggle-row ws-toggle">
                 <div>
@@ -4887,6 +4896,76 @@
               </div>
               <div id="set-authEventsRetentionMsg" style="font-size:11px;color:color-mix(in oklab, var(--fg) 45%, var(--fg-muted));"></div>
             </div>
+          </div>
+
+          <!-- `B2514` (`P12-07`, re-opened: `D-2026-10-17-02` §5 deferred it
+               "until a second account exists", and one does). Every limit in
+               `LIMIT_RANGES` had a write path (`POST /api/auth/settings`) and
+               no control. `initInstanceLimits` draws a row per key from
+               `GET /api/auth/settings/limit-sources`: the number in force, the
+               layer that decided it, the floor and ceiling, and "Use default",
+               which stores null. The sign-in throttles are written here rather
+               than drawn, because the agent's refusal to change them
+               (`_SELF_RESTRAINT_WHERE`) sends a person to these controls by id. -->
+          <div class="admin-card admin-only">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M12 20a8 8 0 1 0-8-8"/><path d="M12 12l4-4"/><path d="M4 12h2"/><path d="M12 4v2"/><path d="M18 12h2"/></svg>Limits</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px">
+              How big an upload may be, how fast people may upload and sign in, and how much text goes into a message. A number here wins over the deploy&rsquo;s environment variable; &ldquo;Use default&rdquo; hands it back. Sizes are in MB (1 MB = 1,048,576 bytes).
+            </div>
+            <div class="settings-col" id="settings-limits-rows">
+              <div data-limit-group="sign_in">
+                <div class="admin-rag-section-label">Sign-in throttles</div>
+                <div class="limit-row" data-limit-row="auth_login_rate_limit" style="margin:0 0 10px">
+                  <div class="settings-row">
+                    <label class="settings-label" for="set-limit-auth_login_rate_limit">Sign-in attempts per address</label>
+                    <input type="number" id="set-limit-auth_login_rate_limit" class="settings-input" min="1" step="1" inputmode="numeric" style="max-width:120px;">
+                    <button type="button" class="admin-btn-sm" data-limit-clear hidden>Use default</button>
+                  </div>
+                  <div class="admin-toggle-sub" data-limit-line style="margin:2px 0 0;font-size:11px;opacity:0.85;line-height:1.4"></div>
+                </div>
+                <div class="limit-row" data-limit-row="auth_login_rate_window_seconds" style="margin:0 0 10px">
+                  <div class="settings-row">
+                    <label class="settings-label" for="set-limit-auth_login_rate_window_seconds">Sign-in window, in seconds</label>
+                    <input type="number" id="set-limit-auth_login_rate_window_seconds" class="settings-input" min="1" step="1" inputmode="numeric" style="max-width:120px;">
+                    <button type="button" class="admin-btn-sm" data-limit-clear hidden>Use default</button>
+                  </div>
+                  <div class="admin-toggle-sub" data-limit-line style="margin:2px 0 0;font-size:11px;opacity:0.85;line-height:1.4"></div>
+                </div>
+                <div class="limit-row" data-limit-row="auth_signup_rate_limit" style="margin:0 0 10px">
+                  <div class="settings-row">
+                    <label class="settings-label" for="set-limit-auth_signup_rate_limit">Account sign-ups per address</label>
+                    <input type="number" id="set-limit-auth_signup_rate_limit" class="settings-input" min="1" step="1" inputmode="numeric" style="max-width:120px;">
+                    <button type="button" class="admin-btn-sm" data-limit-clear hidden>Use default</button>
+                  </div>
+                  <div class="admin-toggle-sub" data-limit-line style="margin:2px 0 0;font-size:11px;opacity:0.85;line-height:1.4"></div>
+                </div>
+                <div class="limit-row" data-limit-row="auth_signup_rate_window_seconds" style="margin:0 0 10px">
+                  <div class="settings-row">
+                    <label class="settings-label" for="set-limit-auth_signup_rate_window_seconds">Sign-up window, in seconds</label>
+                    <input type="number" id="set-limit-auth_signup_rate_window_seconds" class="settings-input" min="1" step="1" inputmode="numeric" style="max-width:120px;">
+                    <button type="button" class="admin-btn-sm" data-limit-clear hidden>Use default</button>
+                  </div>
+                  <div class="admin-toggle-sub" data-limit-line style="margin:2px 0 0;font-size:11px;opacity:0.85;line-height:1.4"></div>
+                </div>
+                <div class="limit-row" data-limit-row="auth_setup_rate_limit" style="margin:0 0 10px">
+                  <div class="settings-row">
+                    <label class="settings-label" for="set-limit-auth_setup_rate_limit">First-run setup attempts per address</label>
+                    <input type="number" id="set-limit-auth_setup_rate_limit" class="settings-input" min="1" step="1" inputmode="numeric" style="max-width:120px;">
+                    <button type="button" class="admin-btn-sm" data-limit-clear hidden>Use default</button>
+                  </div>
+                  <div class="admin-toggle-sub" data-limit-line style="margin:2px 0 0;font-size:11px;opacity:0.85;line-height:1.4"></div>
+                </div>
+                <div class="limit-row" data-limit-row="auth_setup_rate_window_seconds" style="margin:0 0 10px">
+                  <div class="settings-row">
+                    <label class="settings-label" for="set-limit-auth_setup_rate_window_seconds">Setup window, in seconds</label>
+                    <input type="number" id="set-limit-auth_setup_rate_window_seconds" class="settings-input" min="1" step="1" inputmode="numeric" style="max-width:120px;">
+                    <button type="button" class="admin-btn-sm" data-limit-clear hidden>Use default</button>
+                  </div>
+                  <div class="admin-toggle-sub" data-limit-line style="margin:2px 0 0;font-size:11px;opacity:0.85;line-height:1.4"></div>
+                </div>
+              </div>
+            </div>
+            <div class="admin-toggle-sub" id="set-limitsMsg" role="status" aria-live="polite" style="margin-top:8px;font-size:11px;opacity:0.75;min-height:14px"></div>
           </div>
 
           <!-- P2-20. The RAG index panel. `loadRag` and `initRag` were written,
