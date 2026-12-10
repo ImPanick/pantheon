@@ -19231,24 +19231,12 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
   margin: 0.6em 0;
   color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted));
 }
-/* `B2487`: footnotes in the Preview and in exports */
-.doc-md-preview sup.footnote-ref a {
-  color: var(--accent-primary, var(--red, #4a9eff));
-  text-decoration: none;
-  cursor: pointer;
-  padding: 0 1px;
-}
-.doc-md-preview sup.footnote-ref a:hover { text-decoration: underline; }
-.footnotes {
-  margin-top: 1.6em;
-  padding-top: 0.6em;
-  border-top: 1px solid var(--border);
-  font-size: 0.9em;
-  color: color-mix(in oklab, var(--fg) 85%, var(--fg-muted));
-}
-.footnotes ol { margin-left: 20px; }
-.footnotes li p { margin: 0.2em 0; }
-.footnotes li.is-flash {
+/* `B2487`: in a document's Preview a footnote number goes to its note. Chat
+   markdown draws the numbers and the list (`sup.md-fnref`, `.md-footnotes`). */
+.doc-md-preview sup.md-fnref { cursor: pointer; }
+.doc-md-preview sup.md-fnref:hover,
+.doc-md-preview sup.md-fnref:focus-visible { text-decoration: underline; }
+.doc-md-preview .md-footnotes li.is-flash {
   background: color-mix(in oklab, var(--accent-primary, var(--red, #4a9eff)) 14%, transparent);
   border-radius: 4px;
 }

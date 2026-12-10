@@ -468,15 +468,15 @@ def test_the_three_populations_hold_at_their_counts():
     # 914 -> 917, 906 -> 909 bare: the template picker (`B2485`), three quiet
     # `color:` rungs: its close button, a template's note and its meta line.
     # Text, secondary on purpose.
-    # 917 -> 921, 909 -> 913 bare: the outline (`B2487`), four quiet `color:`
-    # rungs: a heading entry's level, a move button that cannot move, the empty
-    # outline's line and the footnotes under the page. Text, secondary on
-    # purpose.
-    assert len(uses) == 921, f"expected 921 uses of --fg-muted, found {len(uses)}"
+    # 917 -> 920, 909 -> 912 bare: the outline (`B2487`), three quiet
+    # `color:` rungs: a heading entry's level, a move button that cannot move
+    # and the empty outline's line. Text, secondary on purpose. (Its footnotes
+    # are chat markdown's, counted above.)
+    assert len(uses) == 920, f"expected 920 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 913, (
-        f"expected 913 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 912, (
+        f"expected 912 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -549,8 +549,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 892 -> 894: the same lines, all `color:` (above).
     # 894 -> 895: the same lines, all `color:` (above).
     # 895 -> 898: the same lines, all `color:` (above).
-    # 898 -> 902: the same lines, all `color:` (above).
-    assert tally == {"color": 902, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 898 -> 901: the same lines, all `color:` (above).
+    assert tally == {"color": 901, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():
