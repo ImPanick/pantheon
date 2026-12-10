@@ -43,7 +43,8 @@ def test_the_ranges_are_handed_to_an_admin_and_to_nobody_else(app):
     from src.events import RETENTION_DAYS_RANGE
     for key in KEYS:
         assert body["ranges"][key] == list(RETENTION_DAYS_RANGE)
-    assert body["unset_by_null"] == ["auth_events_retention_days"]
+    # `B2510`: the model server's memory is the other number a blank leaves unset (measured).
+    assert body["unset_by_null"] == ["auth_events_retention_days", "model_swap_memory_gb"]
     assert as_user(app, PLAIN).get("/api/auth/settings/ranges").status_code == 403
 
 

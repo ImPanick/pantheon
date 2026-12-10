@@ -4887,6 +4887,42 @@ def setup_chat_routes(
 
         return await asyncio.to_thread(_support)
 
+    @router.get("/api/chat/model-room")
+    async def model_room(
+        request: Request,
+        model: str = "",
+        endpoint_id: str = "",
+        endpoint_url: str = "",
+    ) -> Dict[str, Any]:
+        """`B2510`. Whether the selected model has to unload another from its
+        local model server first (`src/model_swap.plan`), for the Code IDE's
+        picker to say so. Only a registered endpoint the person may use is
+        asked (owner-filtered, as a send resolves it); a URL nobody registered
+        is not fetched. The answer names models and the server's kind (LM
+        Studio, Ollama), never its address."""
+        owner = effective_user(request)
+        selected_id = str(endpoint_id or "").strip()
+        selected_url = str(endpoint_url or "").strip()
+        picked = str(model or "").strip()
+
+        def _plan():
+            from src import model_swap
+            none = {"action": model_swap.ACTION_NONE, "say": ""}
+            if not picked or not (selected_id or selected_url):
+                return none
+            try:
+                resolved = _selected_registered_endpoint(selected_id, selected_url, owner=owner)
+            except Exception:
+                logger.warning("model room: selected endpoint lookup failed", exc_info=True)
+                resolved = None
+            if not resolved:
+                return none
+            p = model_swap.plan(resolved[0], picked)
+            return {k: p.get(k) for k in ("action", "why", "by", "server", "unload",
+                                          "need_gb", "room_gb", "basis", "say")}
+
+        return await asyncio.to_thread(_plan)
+
 
     # ------------------------------------------------------------------ #
     # P7-10 — how far an agent run may go, asked before it starts.

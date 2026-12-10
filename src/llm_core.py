@@ -194,6 +194,7 @@ async def _local_model_slot(target_url: str, model: str, workload: Optional[str]
             "model": model,
             "started": time.time(),
         })
+        await _make_room(target_url, model)
         yield
     finally:
         # `B2024`. A call that got the lock came off the count then; only one
@@ -574,13 +575,50 @@ _UNLOADABLE_SIGNS = ("failed to load model", "model does not exist",
                      "engine protocol startup was aborted")
 
 
-def _note_unloadable(url: str, model: str, status: int, text: str) -> None:
+def _note_unloadable(url: str, model: str, status: int, text: str) -> bool:
+    """Whether the server just said it could not load `model`."""
     low = str(text or "").lower()
     if status >= 400 and model and any(sign in low for sign in _UNLOADABLE_SIGNS):
         with _host_health_lock:
             _unloadable[(_host_key(url), str(model))] = time.time() + _UNLOADABLE_TTL
         logger.warning("[llm] %s could not load %s; skipping it for %ds",
                        _host_key(url), model, int(_UNLOADABLE_TTL))
+        return True
+    return False
+
+
+def _clear_unloadable(url: str, model: str) -> None:
+    with _host_health_lock:
+        _unloadable.pop((_host_key(url), str(model or "")), None)
+
+
+def _skip_unloadable(url: str, model: str) -> Optional[str]:
+    """`_unloadable_reason`, unless the server can make room: then the call
+    goes on, and `_make_room` in the local slot unloads the others first
+    (`B2510`)."""
+    reason = _unloadable_reason(url, model)
+    if reason is None:
+        return None
+    try:
+        from src import model_swap
+        if model_swap.may_make_room(url, model):
+            return None
+    except Exception:
+        logger.debug("[model-swap] could not ask whether %s has room", url, exc_info=True)
+    return reason
+
+
+async def _make_room(target_url: str, model: str) -> None:
+    """`B2510`. Inside the local slot, before the call: unload what has to go
+    for `model` to load (`src/model_swap.make_room`). Never stops the call."""
+    try:
+        from src import model_swap
+        refused = _unloadable_reason(target_url, model) is not None
+        done = await asyncio.to_thread(model_swap.make_room, target_url, model, refused=refused)
+        if refused and done and done.get("unloaded"):
+            _clear_unloadable(target_url, model)
+    except Exception:
+        logger.debug("[model-swap] making room for %s failed", model, exc_info=True)
 
 
 def _unloadable_reason(url: str, model: str) -> Optional[str]:
@@ -2935,6 +2973,8 @@ async def llm_call_async(
         raise HTTPException(503, f"Upstream {_host_key(target_url)} marked unreachable (cooldown active)")
     _skip = _unloadable_reason(target_url, model)
     if _skip:
+        _skip = await asyncio.to_thread(_skip_unloadable, target_url, model)
+    if _skip:
         raise HTTPException(503, _skip)
 
     call_timeout = _call_timeout(timeout)
@@ -2979,7 +3019,13 @@ async def llm_call_async(
                         explicit_params=explicit_params, max_tokens_floor=max_tokens_floor,
                         thinking=thinking,
                     )
-                _note_unloadable(target_url, model, r.status_code, r.text)
+                if (_note_unloadable(target_url, model, r.status_code, r.text)
+                        and attempt < max_retries
+                        and await asyncio.to_thread(_skip_unloadable, target_url, model) is None):
+                    # `B2510`: the server couldn't load it beside what it has
+                    # loaded, and can unload on request. The next attempt's
+                    # slot unloads the others first.
+                    continue
                 friendly = _format_upstream_error(r.status_code, r.text, target_url, model=model)
                 logger.warning(
                     f"LLM async call to {target_url} failed in {duration:.2f}s "
