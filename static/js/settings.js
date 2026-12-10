@@ -135,6 +135,12 @@ function onSettingsPanelActivated(tab) {
   // AI endpoints are intentionally refreshed only when entering the AI panel,
   // or the Voice panel (`B1718`), whose speech cards list endpoints too.
   if (tab === 'ai' || tab === 'voice') refreshAiModelEndpoints();
+  // `B2510`. Same shape as the Agents tab: two settings read on activation.
+  if (tab === 'ai') {
+    import('./modelSwapSettings.js')
+      .then((mod) => mod.open())
+      .catch((e) => console.error('Model hand-offs failed to load', e));
+  }
   // `B1718`: what the voice is doing now (a voice loading, one that cannot).
   if (tab === 'voice') _voicePanelOpened.forEach((fn) => { try { fn(); } catch (_) { /* its own line says */ } });
 
