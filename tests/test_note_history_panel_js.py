@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.esc_stub import esc_source
 from tests.helpers.js_source import js_function
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,7 +89,7 @@ const API_BASE = '';
 let _notes = [{ id: 'n1', title: 'Trip', content: 'old' }];
 const uiModule = { styledConfirm: async (q, o) => { log.asked.push([q, o.confirmText]); return true; },
   showToast: (m) => log.toasts.push(m), showError: (m) => log.toasts.push('error: ' + m) };
-const _esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/*ESC*/
 const _attrEscRaw = (s) => _esc(s).replace(/'/g, '&#39;');
 const _clearDraft = (id) => log.cleared.push(id);
 const _renderNotes = () => { log.rendered++; };
@@ -111,14 +112,16 @@ console.log(JSON.stringify({ html, expanded, log, note: _notes[0], label: panel.
 
 def _drive_panel(in_overlay: bool) -> dict:
     src = "function _wireNoteHistory(form, noteId) " + js_function(NOTES_JS, "function _wireNoteHistory(form, noteId)")
-    return _node(PANEL_SCRIPT % (json.dumps(src), "true" if in_overlay else "false"))
+    script = PANEL_SCRIPT % (json.dumps(src), "true" if in_overlay else "false")
+    return _node(script.replace("/*ESC*/", esc_source("_esc")))   # `B874`: the shipped escaper
 
 
 def test_the_panel_lists_the_versions_newest_first_and_the_assistants_edit_reads_undo():
     out = _drive_panel(False)
     html = out["html"]
     assert out["expanded"] == "true" and out["label"] == "Earlier versions of this note"
-    assert html.index("Before the assistant's edit") < html.index("Before your edit")
+    # The shipped escaper writes the apostrophe as `&#39;` in the markup.
+    assert html.index("Before the assistant&#39;s edit") < html.index("Before your edit")
     assert 'data-vid="v2" data-label="Undo">Undo</button>' in html
     assert 'data-vid="v1" data-label="Restore">Restore</button>' in html
     assert "<b>" not in html and "pack &lt;b&gt;light&lt;/b&gt;" in html, "a version's words are escaped"

@@ -100,7 +100,7 @@ def keep_note_version(db, note: Any, before: Mapping[str, Any], source: str,
     old = (db.query(NoteVersion.id)
            .filter(NoteVersion.note_id == note.id)
            .order_by(NoteVersion.created_at.desc())
-           .offset(KEEP_PER_NOTE - 1)
+           .offset(KEEP_PER_NOTE)   # the new row is already counted
            .all())
     if old:
         db.query(NoteVersion).filter(NoteVersion.id.in_([r[0] for r in old])).delete(
