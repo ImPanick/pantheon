@@ -121,6 +121,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 | **`documentLibrary.js`** | Document library modal. |
 | **`mdLiveEditor.js`** | The Visual view of a markdown document (`B2479`, `B2480`): the stored text in CodeMirror 6 with markup hidden off the cursor's line, tables, formulas, Mermaid, pictures and task boxes drawn until the cursor reaches them, and `mirrorTextarea`, which keeps the document window's textarea the one source everything else reads. |
 | **`mdRibbon.js`** | The writing ribbon over a markdown document (`B2481`): its groups and buttons, and the plain-text edits behind them (paragraph styles, indent by marker width, clear formatting, tables, formulas, diagrams, footnotes, word count), worked out from the text so Visual and Source make the same edit. |
+| **`mdSlash.js`** | The slash menu in a written document (`B2483`): the commands it offers, when a typed `/` opens it (start of a line or after a space, never in a code fence or a path), how a query narrows it, and the section a section command works on (heading to the next heading at its level, subsections included), all worked out from the text. |
 | **`editor/`** | Gallery image editor canvas modules: layers, brush, inpaint, crop, filters, state, history panel, top-bar wiring, canvas coordinate helpers, and AI model runners for inpainting/background-removal. |
 
 ---
