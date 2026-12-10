@@ -139,7 +139,7 @@ def test_a_goal_names_none_of_apollos_tools_so_the_words_alone_leave_them_out():
 def test_pinned_apollos_tools_reach_a_goal_turn_on_a_local_model():
     suite = _plan(frame.TOOLS)
     assert frame.TOOLS <= set(suite.offered), suite.offered
-    assert frame.TOOLS == {"apollo", "fleet", "ui_control"}
+    assert frame.TOOLS == {"apollo", "fleet", "ui_control", "board"}
 
 
 def test_the_chat_route_pins_them_in_an_apollo_chat_only():

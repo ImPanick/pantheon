@@ -1,0 +1,450 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Pantheon Boards' routes (`B2465`): the Kanban inside Apollo, and on its own.
+
+Boards are part of Apollo, so Apollo's switches are theirs: the Assistant's
+switch for everyone and the person's own (`can_use_assistant`). Every route
+is the signed-in person's: a board they neither own nor share answers 404,
+the same as one that does not exist.
+
+  GET    /api/boards                          the person's boards, owned then shared
+  POST   /api/boards                          a new board with the six standard columns
+  GET    /api/boards/{id}                     the board, its columns and cards (`?done=0`)
+  PATCH  /api/boards/{id}                     its settings, members, archive
+  POST   /api/boards/{id}/columns             a column; PATCH/DELETE …/columns/{column}
+  POST   /api/boards/{id}/cards               a card
+  GET    /api/boards/{id}/events              its feed after `since`
+  GET    /api/boards/{id}/watch               the same, waiting up to `wait_ms` for news
+  GET    /api/boards/cards/{card}             a card with comments, links and its goal
+  PATCH  /api/boards/cards/{card}             edit; POST …/move, …/comments, …/links,
+                                              …/claim, …/release
+  POST   /api/boards/cards/{card}/delegate    hand it to an Apollo goal (and start it)
+  POST   /api/boards/cards/{card}/propose     a proposed lead and plan, for one press
+  POST   /api/boards/cards/{card}/answer      answer its goal's question
+  POST   /api/boards/cards/{card}/stop        stop its goal's runs
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from core.database import SessionLocal  # noqa: F401  (rebound by tests through this module)
+from src.auth_helpers import get_current_user
+from src.boards import goals as G
+from src.boards import service as S
+from src.boards.errors import BoardRefused
+from src.apollo.errors import ApolloRefused
+from src.owner_identity import REQUEST_SENTINEL_OWNERS
+
+WATCH_MAX_MS = 25000
+WATCH_STEP_S = 0.4
+
+
+class BoardIn(BaseModel):
+    name: str
+    key: Optional[str] = None
+    project_path: Optional[str] = None
+    guidance: Optional[str] = None
+    autopilot: Optional[str] = None
+    budget_tokens: Optional[int] = None
+
+
+class ColumnIn(BaseModel):
+    name: str
+    kind: Optional[str] = None
+    wip_limit: Optional[int] = None
+    after: Optional[str] = None
+
+
+class CardIn(BaseModel):
+    title: str
+    body: Optional[str] = None
+    kind: Optional[str] = None
+    priority: Optional[str] = None
+    labels: Optional[List[str]] = None
+    column: Optional[str] = None
+    parent: Optional[str] = None
+    acceptance: Optional[Any] = None
+    due: Optional[str] = None
+    assignee: Optional[str] = None
+    source: Optional[str] = None
+    source_ref: Optional[str] = None
+
+
+class MoveIn(BaseModel):
+    column: str
+    before: Optional[str] = None
+    after: Optional[str] = None
+
+
+class CommentIn(BaseModel):
+    body: str
+    reply_to: Optional[str] = None
+
+
+class LinkIn(BaseModel):
+    other: str
+    kind: Optional[str] = "relates"
+
+
+class DelegateIn(BaseModel):
+    lead_agent: Optional[str] = None
+    lead: Optional[Dict[str, Any]] = None
+    start: bool = True
+    model: Optional[str] = None
+    endpoint_url: Optional[str] = None
+
+
+class ProposeIn(BaseModel):
+    lead_agent: Optional[str] = None
+    lead: Optional[Dict[str, Any]] = None
+    plan: Optional[str] = None
+    why: Optional[str] = None
+
+
+class AnswerIn(BaseModel):
+    answer: str
+
+
+def _refused(err: ApolloRefused) -> JSONResponse:
+    return JSONResponse(err.body(), status_code=err.status)
+
+
+def setup_board_routes() -> APIRouter:
+    from fastapi import Depends as _Depends
+    from src.tool_privileges import everyone_switch as _everyone_switch, tool_privilege as _tool_privilege
+    router = APIRouter(prefix="/api/boards", tags=["boards"],
+                       dependencies=[_Depends(_everyone_switch("can_use_assistant")),
+                                     _Depends(_tool_privilege("can_use_assistant"))])
+
+    def _actor(request: Request) -> S.Actor:
+        owner = get_current_user(request)
+        if not owner or owner in REQUEST_SENTINEL_OWNERS:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        return S.Actor(person=owner)
+
+    def _in_db(fn):
+        import routes.board_routes as here
+        db = here.SessionLocal()
+        try:
+            out = fn(db)
+            db.commit()
+            return out
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    async def _call(fn) -> Any:
+        try:
+            return await asyncio.to_thread(_in_db, fn)
+        except ApolloRefused as err:
+            return _refused(err)
+
+    def _card_out(db, actor, card) -> Dict[str, Any]:
+        out = S.card_view(db, actor, card.id)
+        dup = getattr(card, "_possible_duplicate", None)
+        if dup is not None:
+            out["possible_duplicate"] = {"id": dup.id, "ref": f"{out['board']['key']}-{dup.number}",
+                                         "title": dup.title}
+        return out
+
+    async def _start(runs) -> int:
+        from src.apollo.tool import start_run
+        started = 0
+        for run in runs or ():
+            if run and await start_run(run):
+                started += 1
+        return started
+
+    # ── boards ──────────────────────────────────────────────────────────────
+
+    @router.get("")
+    async def list_boards(request: Request, archived: bool = False):
+        actor = _actor(request)
+
+        def read(db):
+            out = []
+            for b in S.boards_for(db, actor.person, include_archived=archived):
+                cols = S.columns_of(db, b)
+                d = S.board_dict(b, actor, cols, _counts(db, b))
+                d["needs_you"] = _needs_you(db, b)
+                out.append(d)
+            return {"boards": out}
+        return await _call(read)
+
+    def _counts(db, board) -> Dict[str, int]:
+        from core.database import Card
+        from sqlalchemy import func
+        rows = (db.query(Card.column_id, func.count(Card.id))
+                .filter(Card.board_id == board.id, Card.archived == False)  # noqa: E712
+                .group_by(Card.column_id).all())
+        return {cid: n for cid, n in rows}
+
+    def _needs_you(db, board) -> int:
+        from core.database import Card
+        return (db.query(Card).filter(Card.board_id == board.id, Card.archived == False,  # noqa: E712
+                                      Card.flag == "needs_you").count())
+
+    @router.post("")
+    async def create_board(request: Request, body: BoardIn):
+        actor = _actor(request)
+
+        def write(db):
+            b = S.create_board(db, actor, name=body.name, key=body.key, project_path=body.project_path,
+                               guidance=body.guidance, autopilot=body.autopilot,
+                               budget_tokens=body.budget_tokens)
+            return S.view(db, actor, b.id)
+        return await _call(write)
+
+    @router.get("/cards/{card_id}")
+    async def get_card(request: Request, card_id: str):
+        actor = _actor(request)
+        return await _call(lambda db: S.card_view(db, actor, card_id))
+
+    @router.get("/{board_id}")
+    async def get_board(request: Request, board_id: str, done: bool = True, archived: bool = False):
+        actor = _actor(request)
+        return await _call(lambda db: S.view(db, actor, board_id, include_done=done,
+                                             include_archived=archived))
+
+    @router.patch("/{board_id}")
+    async def patch_board(request: Request, board_id: str):
+        actor = _actor(request)
+        fields = await _json(request)
+        if "members" in fields:
+            _known_people(request, fields["members"])
+
+        def write(db):
+            S.update_board(db, actor, board_id, fields)
+            return S.view(db, actor, board_id)
+        return await _call(write)
+
+    def _known_people(request: Request, members: Any) -> None:
+        """A board is shared only with people who have an account here."""
+        auth = getattr(request.app.state, "auth_manager", None)
+        users = getattr(auth, "users", None) if auth is not None else None
+        if not isinstance(members, list) or users is None:
+            return
+        for m in members:
+            name = (m or {}).get("name") if isinstance(m, dict) else None
+            if name and name not in users:
+                raise HTTPException(status_code=400, detail=f"There's no account named “{name}” here.")
+
+    # ── columns ─────────────────────────────────────────────────────────────
+
+    @router.post("/{board_id}/columns")
+    async def add_column(request: Request, board_id: str, body: ColumnIn):
+        actor = _actor(request)
+
+        def write(db):
+            S.add_column(db, actor, board_id, name=body.name, kind=body.kind,
+                         wip_limit=body.wip_limit, after=body.after)
+            return S.view(db, actor, board_id)
+        return await _call(write)
+
+    @router.patch("/{board_id}/columns/{column_id}")
+    async def patch_column(request: Request, board_id: str, column_id: str):
+        actor = _actor(request)
+        fields = await _json(request)
+
+        def write(db):
+            S.update_column(db, actor, board_id, column_id, fields)
+            return S.view(db, actor, board_id)
+        return await _call(write)
+
+    @router.delete("/{board_id}/columns/{column_id}")
+    async def delete_column(request: Request, board_id: str, column_id: str):
+        actor = _actor(request)
+
+        def write(db):
+            S.remove_column(db, actor, board_id, column_id)
+            return S.view(db, actor, board_id)
+        return await _call(write)
+
+    # ── cards ───────────────────────────────────────────────────────────────
+
+    @router.post("/{board_id}/cards")
+    async def add_card(request: Request, board_id: str, body: CardIn):
+        actor = _actor(request)
+
+        def write(db):
+            card = S.add_card(db, actor, board_id, title=body.title, body=body.body, kind=body.kind,
+                              priority=body.priority, labels=body.labels, column=body.column,
+                              parent=body.parent, acceptance=body.acceptance, due=body.due,
+                              assignee=body.assignee, source=body.source, source_ref=body.source_ref)
+            return _card_out(db, actor, card)
+        return await _call(write)
+
+    @router.patch("/cards/{card_id}")
+    async def patch_card(request: Request, card_id: str):
+        actor = _actor(request)
+        fields = await _json(request)
+
+        def write(db):
+            card = S.update_card(db, actor, card_id, fields)
+            return S.card_view(db, actor, card.id)
+        return await _call(write)
+
+    @router.post("/cards/{card_id}/move")
+    async def move_card(request: Request, card_id: str, body: MoveIn):
+        actor = _actor(request)
+
+        def write(db):
+            card = S.move_card(db, actor, card_id, body.column, before=body.before, after=body.after)
+            return S.card_view(db, actor, card.id)
+        return await _call(write)
+
+    @router.post("/cards/{card_id}/comments")
+    async def add_comment(request: Request, card_id: str, body: CommentIn):
+        actor = _actor(request)
+
+        def write(db):
+            S.comment(db, actor, card_id, body.body, reply_to=body.reply_to)
+            return S.card_view(db, actor, card_id)
+        return await _call(write)
+
+    @router.post("/cards/{card_id}/links")
+    async def add_link(request: Request, card_id: str, body: LinkIn):
+        actor = _actor(request)
+
+        def write(db):
+            S.link(db, actor, card_id, body.other, body.kind)
+            return S.card_view(db, actor, card_id)
+        return await _call(write)
+
+    @router.post("/cards/{card_id}/claim")
+    async def claim_card(request: Request, card_id: str):
+        actor = _actor(request)
+        return await _call(lambda db: S.card_view(db, actor, S.claim(db, actor, card_id).id))
+
+    @router.post("/cards/{card_id}/release")
+    async def release_card(request: Request, card_id: str):
+        actor = _actor(request)
+        return await _call(lambda db: S.card_view(db, actor, S.release(db, actor, card_id).id))
+
+    # ── Apollo ──────────────────────────────────────────────────────────────
+
+    @router.post("/cards/{card_id}/delegate")
+    async def delegate_card(request: Request, card_id: str, body: Optional[DelegateIn] = None):
+        actor = _actor(request)
+        body = body or DelegateIn()
+        holder: Dict[str, Any] = {}
+
+        def write(db):
+            got = G.delegate(db, actor, card_id, lead_agent=body.lead_agent, lead=body.lead,
+                             start=body.start, model=body.model, endpoint_url=body.endpoint_url,
+                             auth_manager=getattr(request.app.state, "auth_manager", None))
+            holder["run"], holder["why"] = got["run"], got["why"]
+            holder["goal"] = got["goal"].id
+            return got["card"].id
+        cid = await _call(write)
+        if not isinstance(cid, str):
+            return cid
+        started = await _start([holder.get("run")]) if holder.get("run") else 0
+        if holder.get("run") and not started:
+            from src.apollo import runs
+            await asyncio.to_thread(_in_db, lambda db: runs.did_not_start(db, actor.person, holder["goal"]))
+        out = await _call(lambda db: S.card_view(db, actor, cid))
+        if isinstance(out, dict):
+            out["started"] = bool(started)
+            if holder.get("why"):
+                out["why"] = holder["why"]
+        return out
+
+    @router.post("/cards/{card_id}/propose")
+    async def propose_card(request: Request, card_id: str, body: ProposeIn):
+        actor = _actor(request)
+
+        def write(db):
+            card = G.propose(db, actor, card_id, lead_agent=body.lead_agent, lead=body.lead,
+                             plan=body.plan, why=body.why)
+            return S.card_view(db, actor, card.id)
+        return await _call(write)
+
+    @router.post("/cards/{card_id}/answer")
+    async def answer_card(request: Request, card_id: str, body: AnswerIn):
+        actor = _actor(request)
+        holder: Dict[str, Any] = {}
+
+        def write(db):
+            got = G.answer(db, actor, card_id, body.answer,
+                           auth_manager=getattr(request.app.state, "auth_manager", None))
+            holder["runs"] = got["runs"]
+            return got["card"].id
+        cid = await _call(write)
+        if not isinstance(cid, str):
+            return cid
+        started = await _start(holder.get("runs"))
+        out = await _call(lambda db: S.card_view(db, actor, cid))
+        if isinstance(out, dict):
+            out["started"] = bool(started)
+        return out
+
+    @router.post("/cards/{card_id}/stop")
+    async def stop_card(request: Request, card_id: str):
+        actor = _actor(request)
+        holder: Dict[str, Any] = {}
+
+        def write(db):
+            got = G.stop(db, actor, card_id)
+            holder["runs"] = got["runs"]
+            return got["card"].id
+        cid = await _call(write)
+        if not isinstance(cid, str):
+            return cid
+        from src.event_bus import get_task_scheduler
+        scheduler = get_task_scheduler()
+        for run in holder.get("runs") or ():
+            try:
+                if scheduler is not None:
+                    await scheduler.stop_task(run)
+            except Exception:
+                # The goal is already sealed by the write above; a run that has
+                # finished or vanished meanwhile has nothing left to stop.
+                pass
+        return await _call(lambda db: S.card_view(db, actor, cid))
+
+    # ── the feed ────────────────────────────────────────────────────────────
+
+    @router.get("/{board_id}/events")
+    async def board_events(request: Request, board_id: str, since: int = 0, card: Optional[str] = None):
+        actor = _actor(request)
+        return await _call(lambda db: S.events_since(db, actor, board_id, since, card_id=card))
+
+    @router.get("/{board_id}/watch")
+    async def board_watch(request: Request, board_id: str, since: int = 0, wait_ms: int = 20000):
+        """What happened on the board after `since`, as soon as anything has:
+        an open board, Apollo's deck and the Code window see an agent's move
+        within a second without asking card by card."""
+        actor = _actor(request)
+        until = time.monotonic() + max(0, min(int(wait_ms or 0), WATCH_MAX_MS)) / 1000.0
+        while True:
+            got = await _call(lambda db: S.events_since(db, actor, board_id, since))
+            if not isinstance(got, dict) or got.get("events") or time.monotonic() >= until:
+                return got
+            if await request.is_disconnected():
+                return got
+            # A short look-again inside one request, not a schedule: it
+            # stops at the first news, and jitter keeps many open boards
+            # from asking the database in step.
+            from src.jitter import sleep_jittered
+            await sleep_jittered(WATCH_STEP_S)
+
+    return router
+
+
+async def _json(request: Request) -> Dict[str, Any]:
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Send the changes as a JSON object.")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Send the changes as a JSON object.")
+    return body
