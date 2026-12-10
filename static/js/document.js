@@ -11,6 +11,12 @@ import uiModule from './ui.js';
 import sessionModule from './sessions.js';
 import emojiPicker from './emojiPicker.js';
 import markdownModule from './markdown.js';
+import mdRibbon from './mdRibbon.js';
+import mdSlash from './mdSlash.js';   // `B2481`: the writing ribbon
+import docTemplates from './docTemplates.js';   // `B2485`: templates to reuse
+import mdDocx from './mdDocx.js';   // `B2486`: Word export that keeps the formatting
+import mdOutline from './mdOutline.js';   // `B2487`: the outline menu
+import mdComments from './mdComments.js';   // `B2488`: comments on the words
 import codeRunnerModule from './codeRunner.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
@@ -2267,6 +2273,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (!actionBtn) return;
 
     const lang = (document.getElementById('doc-language-select')?.value || '').toLowerCase();
+    _syncMdVisual(lang);   // `B2479`
     const canPreview = ['markdown', 'csv'].includes(lang) || _isRenderLang(lang);
     const canRun = ['javascript', 'js', 'python', 'py', 'bash', 'sh', 'shell', 'zsh'].includes(lang);
 
@@ -2351,7 +2358,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (lang === 'markdown') {
       show = false;
       if (mdToggle) {
-        mdToggle.querySelector('[data-mdview="edit"]')?.classList.toggle('active', !_mdActive);
+        const _visual = _mdVisualWanted(lang);
+        mdToggle.querySelector('[data-mdview="visual"]')?.classList.toggle('active', !_mdActive && _visual);
+        mdToggle.querySelector('[data-mdview="edit"]')?.classList.toggle('active', !_mdActive && !_visual);
         mdToggle.querySelector('[data-mdview="preview"]')?.classList.toggle('active', _mdActive);
         mdToggle.classList.toggle('is-preview-active', !!_mdActive);
       }
@@ -2394,6 +2403,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       mdToolbar.classList.toggle('md-preview-active', lang === 'markdown' && !!_mdActive);
       mdToolbar.classList.toggle('md-write-active', lang === 'markdown' && !_mdActive);
     }
+    _syncMdRibbon(lang === 'markdown' && !_mdActive && !isForm);   // `B2481`
     if (_mdPreview) _mdPreview.classList.toggle('md-preview-active', lang === 'markdown' && !!_mdActive);
     if (mdToolbar && mdToolbar._syncOverflow) requestAnimationFrame(mdToolbar._syncOverflow);
 
@@ -5306,8 +5316,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       <input type="file" id="doc-md-image-input" accept="image/*" multiple style="display:none" />
       <div class="doc-md-toolbar" id="doc-md-toolbar" style="display:none">
         <div class="md-toolbar-items" id="md-toolbar-items">
-          <span class="md-view-toggle" id="doc-md-view-toggle" style="display:none" role="group" aria-label="Edit or preview">
-            <button type="button" class="md-view-opt" data-mdview="edit" title="Edit source (Ctrl+Alt+M to toggle)"><span class="md-view-label">Write</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
+          <span class="md-view-toggle" id="doc-md-view-toggle" style="display:none" role="group" aria-label="Visual, source or preview">
+            <button type="button" class="md-view-opt" data-mdview="visual" title="Visual: edit the text with its markup tucked away (Ctrl+Alt+M toggles Preview)"><span class="md-view-label">Visual</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg></button>
+            <button type="button" class="md-view-opt" data-mdview="edit" title="Source: edit the markdown as written (Ctrl+Alt+M toggles Preview)"><span class="md-view-label">Source</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
             <button type="button" class="md-view-opt" data-mdview="preview" title="Preview (Ctrl+Alt+M to toggle)"><span class="md-view-label">Preview</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
           </span>
           <span class="md-view-toggle" id="doc-render-view-toggle" style="display:none" role="group" aria-label="Code or run">
@@ -5317,17 +5328,19 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
           <button id="doc-email-ai-reply-btn" class="doc-action-icon-btn md-toolbar-email-only" type="button" title="Draft a reply with AI (fast + optional context)" style="display:none;align-items:center;gap:4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="color:var(--accent, var(--red));flex-shrink:0;position:relative;top:-1px;"><path d="M12 0L14.59 8.41L23 12L14.59 15.59L12 24L9.41 15.59L1 12L9.41 8.41Z"/></svg><span style="font-size:11px;">Reply</span></button>
           <button id="doc-fontsize-btn" class="doc-action-icon-btn" title="Font size" style="position:relative;width:28px;height:26px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.7;"><path d="M4 7V4h16v3"/><path d="M12 4v16"/><path d="M8 20h8"/></svg><span class="doc-fontsize-levels"><i data-sz="s">S</i><i data-sz="m">M</i><i data-sz="l">L</i></span></button>
           <button id="doc-diff-toggle-btn" class="doc-action-icon-btn" title="Compare changes" style="opacity:0.7;display:none;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 12H2l5-5 5 5H9"/><path d="M19 12h3l-5 5-5-5h3"/></svg></button>
-          <span class="md-toolbar-sep md-toolbar-edit-only"></span>
-          <button type="button" class="md-toolbar-edit-only" data-md="bold" title="Bold (Ctrl+B)"><b>B</b></button>
-          <button type="button" class="md-toolbar-edit-only" data-md="italic" title="Italic (Ctrl+I)"><i>I</i></button>
-          <button type="button" class="md-toolbar-edit-only" data-md="strike" title="Strikethrough"><s>S</s></button>
-          <span class="md-toolbar-sep md-toolbar-edit-only"></span>
-          <button type="button" class="md-dd-toggle md-toolbar-edit-only" data-dd="heading" title="Heading"><b>H</b>${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
-          <button type="button" class="md-dd-toggle md-toolbar-edit-only" data-dd="list" title="List"><span style="font-variant-numeric:tabular-nums;">1.</span>${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
-          <span class="md-toolbar-sep md-toolbar-edit-only"></span>
-          <button type="button" class="md-toolbar-edit-only" data-md="link" title="Link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
-          <button type="button" id="md-toolbar-attach-btn" class="md-toolbar-attach-btn md-toolbar-edit-only" title="Insert image"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 17.93 8.8l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
-          <button type="button" class="md-dd-toggle md-toolbar-email-hide md-toolbar-edit-only" data-dd="code" title="Code">\`${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
+          <!-- \`B2481\`: on a written document the ribbon below carries these, so
+               the ones marked md-ribbon-moves step aside while it shows. -->
+          <span class="md-toolbar-sep md-toolbar-edit-only md-ribbon-moves"></span>
+          <button type="button" class="md-toolbar-edit-only md-ribbon-moves" data-md="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+          <button type="button" class="md-toolbar-edit-only md-ribbon-moves" data-md="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+          <button type="button" class="md-toolbar-edit-only md-ribbon-moves" data-md="strike" title="Strikethrough"><s>S</s></button>
+          <span class="md-toolbar-sep md-toolbar-edit-only md-ribbon-moves"></span>
+          <button type="button" class="md-dd-toggle md-toolbar-edit-only md-ribbon-moves" data-dd="heading" title="Heading"><b>H</b>${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
+          <button type="button" class="md-dd-toggle md-toolbar-edit-only md-ribbon-moves" data-dd="list" title="List"><span style="font-variant-numeric:tabular-nums;">1.</span>${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
+          <span class="md-toolbar-sep md-toolbar-edit-only md-ribbon-moves"></span>
+          <button type="button" class="md-toolbar-edit-only md-ribbon-moves" data-md="link" title="Link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
+          <button type="button" id="md-toolbar-attach-btn" class="md-toolbar-attach-btn md-toolbar-edit-only md-ribbon-moves" title="Insert image"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 17.93 8.8l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+          <button type="button" class="md-dd-toggle md-toolbar-email-hide md-toolbar-edit-only md-ribbon-moves" data-dd="code" title="Code">\`${chevronIcon({ size: 8, strokeWidth: 3.5 })}</button>
           <span class="md-toolbar-sep md-toolbar-edit-only"></span>
           <span id="md-toolbar-emoji-slot" class="md-toolbar-edit-only"></span>
           <span class="md-toolbar-sep md-toolbar-pdf-only" style="display:none"></span>
@@ -5347,6 +5360,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         <button type="button" class="md-scroll-arrow md-scroll-left" id="md-scroll-left" title="Scroll left" style="display:none">${chevronIcon({ direction: 'left', size: 16 })}</button>
         <button type="button" class="md-scroll-arrow md-scroll-right" id="md-scroll-right" title="Scroll right" style="display:none">${chevronIcon({ direction: 'right', size: 16 })}</button>
       </div>
+      <!-- \`B2481\`: the writing ribbon, shown on a markdown document while it
+           is being written (Visual or Source). Built from mdRibbon.js. -->
+      <div class="doc-md-ribbon" id="doc-md-ribbon" role="toolbar" aria-label="Writing tools" style="display:none">
+        <div class="md-ribbon-groups">${mdRibbon.ribbonHtml(chevronIcon({ size: 8, strokeWidth: 3.5 }))}</div>
+        <button type="button" class="md-ribbon-btn md-ribbon-stop" id="doc-md-ribbon-stop" data-ribbon="stop" title="Stop the assistant" style="display:none">Writing… Stop</button>
+        <span class="md-ribbon-count" id="doc-md-ribbon-count"></span>
+      </div>
       <div id="doc-find-bar" class="doc-find-bar" style="display:none">
         <input id="doc-find-input" class="doc-find-input" type="text" placeholder="Find..." />
         <span id="doc-find-count" class="doc-find-count"></span>
@@ -5358,6 +5378,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         <div id="doc-line-numbers" class="doc-line-numbers">1</div>
         <pre id="doc-editor-highlight" class="doc-editor-highlight"><code id="doc-editor-code"></code></pre>
         <textarea id="doc-editor-textarea" class="doc-editor-textarea" placeholder="Document content..." spellcheck="false"></textarea>
+        <!-- B2479: the Visual view of a markdown document, over the source editor. -->
+        <div id="doc-md-live" class="doc-md-live" data-no-swipe-dismiss></div>
       </div>
       <!-- WYSIWYG email body. In email mode this replaces the source editor:
            B/I/S act on the live text (execCommand), and on send its HTML becomes
@@ -6090,12 +6112,23 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const opt = e.target.closest('.md-view-opt');
       if (!opt) return;
       const wantPreview = opt.dataset.mdview === 'preview';
+      // `B2479`: Visual and Source are the two ways to edit; Preview leaves
+      // whichever was in use to come back to.
+      if (!wantPreview) _chooseMdVisual(opt.dataset.mdview === 'visual');
       const mdPrev = document.getElementById('doc-md-preview');
       const isPreview = mdPrev && mdPrev.style.display !== 'none';
       if (wantPreview !== isPreview) toggleMarkdownPreview();
       _syncHeaderActions();
+      if (!wantPreview && _mdVisualWanted('markdown')) _mdLive?.focus();
     });
     document.getElementById('doc-md-preview')?.addEventListener('click', _handleMarkdownPreviewClickHint);
+    // `B2487`: a footnote number in the Preview goes to its note; Enter does
+    // the same from the keyboard. Chat markdown's renderer draws both
+    // (`markdown/extras.js:extractFootnotes`), for chat and documents alike.
+    document.getElementById('doc-md-preview')?.addEventListener('click', _followFootnote, true);
+    document.getElementById('doc-md-preview')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') _followFootnote(e);
+    });
 
     // Unified Code / Run-or-View two-icon switch — language-aware: CSV flips
     // between code and the table view, Python/JS/etc. between code and run
@@ -6234,6 +6267,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
     // Markdown formatting toolbar
     initMdToolbar();
+    initMdRibbon();   // `B2481`
 
     // Wire highlighting sync
     const ta = document.getElementById('doc-editor-textarea');
@@ -6338,6 +6372,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
           if (e.key === 'b') { e.preventDefault(); applyMdFormat('bold'); }
           else if (e.key === 'i') { e.preventDefault(); applyMdFormat('italic'); }
           else if (e.key === 'k') { e.preventDefault(); applyMdFormat('link'); }
+          else if (e.key === 'j' && _openAssistMenu()) { e.preventDefault(); }   // `B2482`
         }
       });
 
@@ -6680,6 +6715,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const before = val.substring(0, start);
     const after = val.substring(end);
 
+    // `B2481`: the ribbon's own actions, each one plain-text edit.
+    const ribbonEdit = _ribbonEdit(action, val, start, end, sel);
+    if (ribbonEdit !== undefined) {
+      if (ribbonEdit) _applyTextEdit(ta, ribbonEdit);
+      return;
+    }
+
     // Inline wrap toggles: bold, italic, strike, code
     const wrapMarks = { bold: '**', italic: '*', strike: '~~', code: '`' };
     if (wrapMarks[action]) {
@@ -6771,6 +6813,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
   /** Replace a range in the textarea using execCommand to preserve undo stack */
   function _replaceRange(ta, from, to, text) {
+    // `B2480`: in the Visual view the edit is the editor's own, so it is one
+    // step its undo takes back, and the textarea hears it as typing.
+    if (_mdLive && _mdLiveIsOn()) {
+      _mdLive.replaceRange(from, to, text);
+      _mdLive.focus();
+      return;
+    }
     ta.focus();
     ta.selectionStart = from;
     ta.selectionEnd = to;
@@ -6922,6 +6971,838 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     }
   }
 
+
+  // ── `B2481`: the writing ribbon ──
+
+  /**
+   * The edit a ribbon action makes, worked out by `mdRibbon.js` from the text
+   * and the selection. `undefined` means the action is not the ribbon's;
+   * `null` means there is nothing to change.
+   */
+  function _ribbonEdit(action, val, start, end, sel) {
+    if (action.startsWith('style:')) return mdRibbon.setBlockStyle(val, start, end, action.slice(6));
+    if (action.startsWith('table:')) {
+      const m = /^table:(\d+)x(\d+)$/.exec(action);
+      return m ? mdRibbon.insertTable(val, end, Number(m[1]), Number(m[2])) : null;
+    }
+    switch (action) {
+      case 'indent': return mdRibbon.shiftIndent(val, start, end, 1);
+      case 'outdent': return mdRibbon.shiftIndent(val, start, end, -1);
+      case 'clear': {
+        if (!sel) return null;
+        const insert = mdRibbon.clearInline(sel);
+        return insert === sel ? null : { from: start, to: end, insert, selFrom: start, selTo: start + insert.length };
+      }
+      case 'math': {
+        // A selected formula goes inside the new block, in place of itself.
+        const ed = mdRibbon.insertMath(val.slice(0, start) + val.slice(end), start, sel);
+        return { ...ed, to: end };
+      }
+      case 'diagram': return mdRibbon.insertDiagram(val, end);
+      case 'footnote': return mdRibbon.insertFootnote(val, end);
+      default: return undefined;
+    }
+  }
+
+  /** Apply a ribbon edit through the toolbar's one undoable path. */
+  function _applyTextEdit(ta, ed) {
+    _replaceRange(ta, ed.from, ed.to, ed.insert);
+    ta.selectionStart = ed.selFrom;
+    ta.selectionEnd = ed.selTo;
+    _syncRibbonState();
+  }
+
+  function _ribbonShown() {
+    const r = document.getElementById('doc-md-ribbon');
+    return !!(r && r.style.display !== 'none');
+  }
+
+  /** The paragraph kind at the cursor, as the Style menu names it. */
+  function _ribbonBlockKind() {
+    const ta = document.getElementById('doc-editor-textarea');
+    return ta ? mdRibbon.blockStyleAt(ta.value, ta.selectionStart) : 'p';
+  }
+
+  /** Show the ribbon on a markdown document being written, and hide it otherwise. */
+  function _syncMdRibbon(on) {
+    const ribbon = document.getElementById('doc-md-ribbon');
+    const toolbar = document.getElementById('doc-md-toolbar');
+    if (!ribbon) return;
+    const was = ribbon.style.display !== 'none';
+    ribbon.style.display = on ? '' : 'none';
+    if (toolbar) toolbar.classList.toggle('has-ribbon', !!on);
+    if (!on) { _hideSelBar(); _closeSlash(); }   // `B2484`: nothing floats over Preview
+    if (on) _syncRibbonState();
+    if (was !== !!on && toolbar && toolbar._syncOverflow) requestAnimationFrame(toolbar._syncOverflow);
+  }
+
+  // Light the buttons that match the text at the cursor, name its paragraph
+  // style, and count the words: once a frame at most.
+  let _ribbonFrame = 0;
+  function _syncRibbonState() {
+    if (_ribbonFrame) return;
+    _ribbonFrame = requestAnimationFrame(() => {
+      _ribbonFrame = 0;
+      if (!_ribbonShown()) return;
+      const ribbon = document.getElementById('doc-md-ribbon');
+      const ta = document.getElementById('doc-editor-textarea');
+      if (!ribbon || !ta) return;
+      const text = ta.value;
+      const a = ta.selectionStart;
+      const b = ta.selectionEnd;
+      const kind = mdRibbon.blockStyleAt(text, a);
+      const marks = mdRibbon.inlineMarksAt(text, a);
+      const name = ribbon.querySelector('.md-ribbon-style-name');
+      if (name) name.textContent = mdRibbon.styleName(kind);
+      for (const btn of ribbon.querySelectorAll('[data-md]')) {
+        const md = btn.dataset.md;
+        const on = marks.has(md) || (md === kind && ['ul', 'ol', 'check', 'quote'].includes(md));
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+      const count = document.getElementById('doc-md-ribbon-count');
+      if (count) {
+        const all = mdRibbon.countWords(text);
+        const words = (n) => `${n.toLocaleString()} ${n === 1 ? 'word' : 'words'}`;
+        if (b > a) {
+          const part = mdRibbon.countWords(text.slice(a, b));
+          count.textContent = `${part.words.toLocaleString()} of ${words(all.words)}`;
+        } else {
+          count.textContent = all.words ? `${words(all.words)} \u00b7 ${all.minutes} min read` : '';
+        }
+        count.title = `${all.chars.toLocaleString()} characters`;
+      }
+    });
+  }
+
+  /** The Table button's size grid: hover to size it, click to insert. */
+  function _fillTablePicker(menu) {
+    const ROWS = 6;
+    const COLS = 6;
+    menu.classList.add('md-table-picker');
+    const label = document.createElement('div');
+    label.className = 'md-table-picker-label';
+    label.textContent = 'Table size';
+    const grid = document.createElement('div');
+    grid.className = 'md-table-picker-grid';
+    grid.style.gridTemplateColumns = `repeat(${COLS}, 18px)`;
+    const mark = (r, c) => {
+      for (const cell of grid.children) {
+        cell.classList.toggle('on', Number(cell.dataset.r) <= r && Number(cell.dataset.c) <= c);
+      }
+      label.textContent = r ? `${c} \u00d7 ${r} table` : 'Table size';
+    };
+    for (let r = 1; r <= ROWS; r++) {
+      for (let c = 1; c <= COLS; c++) {
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'md-table-picker-cell';
+        cell.dataset.r = String(r);
+        cell.dataset.c = String(c);
+        // Rows counted with the header, as the grid shows them.
+        cell.setAttribute('aria-label', `${c} columns by ${r} rows`);
+        cell.addEventListener('mouseenter', () => mark(r, c));
+        cell.addEventListener('focus', () => mark(r, c));
+        cell.addEventListener('mousedown', (ev) => ev.preventDefault());
+        cell.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          menu.remove();
+          applyMdFormat(`table:${Math.max(1, r - 1)}x${c}`);
+        });
+        grid.appendChild(cell);
+      }
+    }
+    grid.addEventListener('mouseleave', () => mark(0, 0));
+    menu.append(label, grid);
+  }
+
+
+  // ── `B2482`: the writing assistant ──
+
+  let _assistBusy = null;   // { controller, docId } while a request runs
+
+  /** The assistant's menu: a field for any instruction, then the usual asks. */
+  /**
+   * `B2487`. The outline: every heading, indented by level, the one the caret
+   * is in marked. A row jumps there; its arrows move the whole section (its
+   * subsections with it) past the neighbour at the same level, as one undoable
+   * edit, and the menu stays open so a section can be moved more than once.
+   */
+  function _fillOutlineMenu(menu) {
+    menu.classList.add('md-outline-menu');
+    const ta = document.getElementById('doc-editor-textarea');
+    const draw = () => {
+      menu.replaceChildren();
+      const text = ta ? ta.value : '';
+      const outline = mdOutline.outlineOf(text);
+      if (!outline.length) {
+        // The outline is a list of headings, so its empty state is the shared one.
+        uiModule.renderEmptyState(menu, {
+          kind: 'empty', icon: null, title: 'No headings yet',
+          message: 'Choose a heading from the Paragraph style menu and it will show here.',
+        });
+        return;
+      }
+      const cur = mdOutline.currentHeading(outline, ta.selectionStart);
+      const top = Math.min(...outline.map((h) => h.level));
+      outline.forEach((h, i) => {
+        const row = document.createElement('div');
+        row.className = 'md-outline-row';
+        row.style.setProperty('--md-outline-depth', String(h.level - top));
+        if (i === cur) row.classList.add('is-current');
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'doc-overflow-item md-outline-go';
+        go.textContent = h.text;
+        go.title = 'Go to ' + h.text;
+        go.addEventListener('mousedown', (ev) => ev.preventDefault());
+        go.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          menu.remove();
+          _outlineJump(ta, h.from);
+        });
+        row.appendChild(go);
+        [['up', -1, 'Move this section up', '\u2191'], ['down', 1, 'Move this section down', '\u2193']].forEach(([name, dir, label, face]) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'md-outline-move md-outline-' + name;
+          b.textContent = face;
+          b.title = label;
+          b.setAttribute('aria-label', label + ': ' + h.text);
+          const move = mdOutline.moveSection(text, outline, i, dir);
+          b.disabled = !move;
+          b.addEventListener('mousedown', (ev) => ev.preventDefault());
+          b.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (!move) return;
+            _replaceRange(ta, move.from, move.to, move.insert);
+            ta.setSelectionRange(move.selFrom, move.selFrom);
+            requestAnimationFrame(draw);
+          });
+          row.appendChild(b);
+        });
+        menu.appendChild(row);
+      });
+    };
+    draw();
+  }
+
+  /**
+   * `B2488`. The Comments menu: a box to comment on the selected words, then
+   * the document's comments, open ones first in the order their words come.
+   * A comment's words go to them; Resolve keeps it out of the way without
+   * losing it. Comments live beside the document, so they never reach its
+   * text, an export or the assistant.
+   */
+  function _fillCommentsMenu(menu) {
+    menu.classList.add('md-comments-menu');
+    const ta = document.getElementById('doc-editor-textarea');
+    const note = (text, cls = 'md-comments-empty') => {
+      const d = document.createElement('div');
+      d.className = cls;
+      d.textContent = text;
+      return d;
+    };
+    const docId = activeDocId;
+    if (!ta || !docId) {
+      menu.appendChild(note('Open a saved document to comment on it.'));
+      return;
+    }
+    const api = mdComments.commentsApi(API_BASE, docId);
+    const toast = (msg) => uiModule?.showToast?.(msg);
+    const a = ta.selectionStart;
+    const b = ta.selectionEnd;
+    const list = document.createElement('div');
+    list.className = 'md-comments-list';
+    let showResolved = false;
+
+    if (b > a && ta.value.slice(a, b).trim()) {
+      const anchor = mdComments.anchorOf(ta.value, a, b);
+      const form = document.createElement('form');
+      form.className = 'md-comment-new';
+      const quote = note('“' + mdComments.snippet(anchor.quote, 90) + '”', 'md-comment-quote');
+      const field = document.createElement('textarea');
+      field.className = 'md-comment-input';
+      field.rows = 3;
+      field.maxLength = 4000;
+      field.placeholder = 'Write a comment on these words';
+      field.setAttribute('aria-label', field.placeholder);
+      const save = document.createElement('button');
+      save.type = 'submit';
+      save.className = 'md-comment-save';
+      save.textContent = 'Comment';
+      form.append(quote, field, save);
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const body = field.value.trim();
+        if (!body || save.disabled) return;
+        save.disabled = true;
+        api.create(anchor, body)
+          .then(() => { form.remove(); load(); })
+          .catch((err) => toast(err.message))
+          .finally(() => { save.disabled = false; });
+      });
+      field.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); form.requestSubmit(); }
+      });
+      menu.appendChild(form);
+      setTimeout(() => field.focus({ preventScroll: true }), 0);
+    } else {
+      menu.appendChild(note('Select words in the document to comment on them.', 'md-comments-hint'));
+    }
+    menu.appendChild(list);
+
+    const button = (label, cls, onClick) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = cls;
+      btn.textContent = label;
+      btn.addEventListener('mousedown', (ev) => ev.preventDefault());
+      btn.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(btn); });
+      return btn;
+    };
+    const draw = (comments) => {
+      list.replaceChildren();
+      const open = comments.filter((c) => !c.resolved);
+      const done = comments.filter((c) => c.resolved);
+      if (!comments.length) list.appendChild(note('No comments yet.'));
+      else if (!open.length && !showResolved) list.appendChild(note('Every comment is resolved.'));
+      for (const c of showResolved ? comments : open) {
+        const row = document.createElement('div');
+        row.className = 'md-comment' + (c.resolved ? ' is-resolved' : '');
+        const go = button('“' + mdComments.snippet(c.quote) + '”', 'md-comment-go', () => {
+          const at = mdComments.locate(ta.value, c);
+          if (!at) {
+            go.title = 'The words this comment was on have changed.';
+            row.classList.add('is-detached');
+            toast('The words this comment was on are no longer in the document.');
+            return;
+          }
+          menu.remove();
+          _selectAndShow(ta, at.from, at.to);
+          if (at.moved) {
+            const fresh = mdComments.anchorOf(ta.value, at.from, at.to);
+            api.update(c.id, fresh).catch(() => { /* a stale position still finds its words */ });
+          }
+        });
+        go.title = 'Go to these words';
+        const body = note(c.body, 'md-comment-body');
+        const acts = document.createElement('div');
+        acts.className = 'md-comment-actions';
+        acts.append(
+          button(c.resolved ? 'Reopen' : 'Resolve', 'md-comment-act', (btn) => {
+            btn.disabled = true;
+            api.update(c.id, { resolved: !c.resolved }).then(load).catch((err) => { btn.disabled = false; toast(err.message); });
+          }),
+          button('Delete', 'md-comment-act md-comment-delete', (btn) => {
+            btn.disabled = true;
+            api.remove(c.id).then(load).catch((err) => { btn.disabled = false; toast(err.message); });
+          }),
+        );
+        row.append(go, body, acts);
+        list.appendChild(row);
+      }
+      if (done.length) {
+        list.appendChild(button(showResolved ? 'Hide resolved' : `Show resolved (${done.length})`, 'md-comments-toggle', () => {
+          showResolved = !showResolved;
+          draw(comments);
+        }));
+      }
+    };
+    const load = () => api.list().then(draw).catch((err) => {
+      list.replaceChildren(note('Could not load the comments: ' + err.message));
+    });
+    load();
+  }
+
+  /** Select `from`..`to` in the editor and bring it into view. */
+  function _selectAndShow(ta, from, to) {
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(from, to);
+    const linesBefore = ta.value.slice(0, from).split('\n').length;
+    const lineH = parseFloat(getComputedStyle(ta).lineHeight) || 18;
+    ta.scrollTop = Math.max(0, (linesBefore - 3) * lineH);
+  }
+
+  /** Put the caret on a heading and bring it into view. */
+  function _outlineJump(ta, at) {
+    if (ta) _selectAndShow(ta, at, at);
+  }
+
+
+  function _fillAssistMenu(menu) {
+    menu.classList.add('md-assist-menu');
+    const ta = document.getElementById('doc-editor-textarea');
+    const hasSel = !!(ta && ta.selectionEnd > ta.selectionStart);
+    const run = (action, opts = {}) => { menu.remove(); _runAssist(action, opts); };
+
+    const form = document.createElement('form');
+    form.className = 'md-assist-ask';
+    const field = document.createElement('input');
+    field.type = 'text';
+    field.className = 'md-assist-input';
+    field.placeholder = hasSel ? 'Tell the assistant what to do with the selection' : 'Tell the assistant what to write here';
+    field.setAttribute('aria-label', field.placeholder);
+    field.maxLength = 1000;
+    form.appendChild(field);
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const instruction = field.value.trim();
+      if (instruction) run('custom', { instruction });
+    });
+    menu.appendChild(form);
+    setTimeout(() => field.focus({ preventScroll: true }), 0);
+
+    const item = (label, onPick, disabled = false) => {
+      const it = document.createElement('button');
+      it.type = 'button';
+      it.className = 'doc-overflow-item';
+      it.textContent = label;
+      it.disabled = disabled;
+      it.addEventListener('mousedown', (ev) => ev.preventDefault());
+      it.addEventListener('click', (ev) => { ev.stopPropagation(); if (!it.disabled) onPick(); });
+      return it;
+    };
+    if (!hasSel) {
+      const hint = document.createElement('div');
+      hint.className = 'md-assist-hint';
+      hint.textContent = 'Select text to rewrite it, or continue from the cursor.';
+      menu.appendChild(hint);
+    }
+    for (const a of mdRibbon.ASSIST_ACTIONS) {
+      menu.appendChild(item(a.label, () => run(a.action), a.needs && !hasSel));
+    }
+    const label = (t) => { const d = document.createElement('div'); d.className = 'md-assist-label'; d.textContent = t; return d; };
+    menu.appendChild(label('Change tone'));
+    const tones = document.createElement('div');
+    tones.className = 'md-assist-chips';
+    for (const tone of mdRibbon.ASSIST_TONES) {
+      const chip = item(tone[0].toUpperCase() + tone.slice(1), () => run('tone', { tone }), !hasSel);
+      chip.className = 'md-assist-chip';
+      tones.appendChild(chip);
+    }
+    menu.appendChild(tones);
+    menu.appendChild(label('Translate to'));
+    const tr = document.createElement('select');
+    tr.className = 'md-assist-select';
+    tr.disabled = !hasSel;
+    tr.setAttribute('aria-label', 'Translate the selection to');
+    tr.innerHTML = '<option value="">Choose a language</option>';
+    for (const lang of mdRibbon.ASSIST_LANGUAGES) {
+      const o = document.createElement('option');
+      o.value = lang;
+      o.textContent = lang;
+      tr.appendChild(o);
+    }
+    tr.addEventListener('change', () => { if (tr.value) run('translate', { language: tr.value }); });
+    menu.appendChild(tr);
+  }
+
+  /** Show the assistant's state on the ribbon: busy, with a way to stop. */
+  function _setAssistBusy(busy) {
+    const btn = document.querySelector('#doc-md-ribbon [data-dd="assist"]');
+    if (btn) {
+      btn.classList.toggle('is-busy', !!busy);
+      btn.setAttribute('aria-busy', busy ? 'true' : 'false');
+    }
+    const stop = document.getElementById('doc-md-ribbon-stop');
+    if (stop) stop.style.display = busy ? '' : 'none';
+  }
+
+  /**
+   * Ask the assistant, then show its answer in the diff review: nothing in
+   * the document changes until the writer accepts it there.
+   */
+  async function _runAssist(action, opts = {}) {
+    const ta = document.getElementById('doc-editor-textarea');
+    const docId = activeDocId;
+    if (!ta || !docId || _assistBusy) return;
+    if (_diffModeActive) {
+      uiModule?.showToast?.('Finish reviewing the changes on screen first.');
+      return;
+    }
+    const text = ta.value;
+    // `B2483`: a section command names its own span; otherwise the selection.
+    const { span, ...ask } = opts;
+    const start = span ? span[0] : ta.selectionStart;
+    const end = span ? span[1] : ta.selectionEnd;
+    const controller = new AbortController();
+    _hideSelBar();
+    _assistBusy = { controller, docId };
+    _setAssistBusy(true);
+    try {
+      const r = await fetch(`${API_BASE}/api/document/${encodeURIComponent(docId)}/assist`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, text, start, end, ...ask }),
+        signal: controller.signal,
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        uiModule?.showToast?.(j.detail || `The assistant could not do that (${r.status}).`);
+        return;
+      }
+      // The writer may have moved on while the model wrote: the answer is
+      // for the text that was sent, and only that text.
+      if (activeDocId !== docId || ta.value !== text) {
+        uiModule?.showToast?.('The document changed while the assistant was writing, so nothing was changed. Try again.');
+        return;
+      }
+      if (typeof j.proposed !== 'string' || j.proposed === text) {
+        uiModule?.showToast?.('The assistant suggested no change.');
+        return;
+      }
+      enterDiffMode(text, j.proposed);
+    } catch (e) {
+      if (e && e.name === 'AbortError') uiModule?.showToast?.('Stopped.');
+      else uiModule?.showToast?.('The assistant could not be reached. Check your connection and try again.');
+    } finally {
+      _assistBusy = null;
+      _setAssistBusy(false);
+    }
+  }
+
+  function _stopAssist() {
+    if (_assistBusy) _assistBusy.controller.abort();
+  }
+
+  /** Open the assistant's menu from the keyboard (Ctrl+J). */
+  function _openAssistMenu() {
+    if (!_ribbonShown()) return false;
+    const btn = document.querySelector('#doc-md-ribbon [data-dd="assist"]');
+    if (!btn) return false;
+    _showMdDropdown(btn);
+    return true;
+  }
+
+
+  // ── `B2483`: the slash menu ──
+
+  let _slash = null;        // { from, to, items, index, el } while the menu shows
+  let _slashPrevLen = -1;   // the text's length at the last look, to tell typing from a paste
+  let _slashRaf = 0;
+
+  /** Where the caret at `pos` is on screen, in either editor. */
+  function _caretRect(ta, pos) {
+    if (_mdLive && _mdLiveIsOn()) {
+      const c = _mdLive.view.coordsAtPos(pos);
+      if (c) return { left: c.left, top: c.top, bottom: c.bottom };
+    }
+    // Source: measure in a copy of the textarea that wraps the same way.
+    const cs = getComputedStyle(ta);
+    const m = document.createElement('div');
+    for (const k of ['boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+      'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'fontFamily',
+      'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'tabSize', 'textIndent',
+      'wordSpacing', 'textTransform']) m.style[k] = cs[k];
+    Object.assign(m.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre-wrap',
+      overflowWrap: 'break-word', top: '0', left: '-9999px' });
+    m.textContent = ta.value.slice(0, pos);
+    const mark = document.createElement('span');
+    mark.textContent = '​';
+    m.appendChild(mark);
+    document.body.appendChild(m);
+    const r = ta.getBoundingClientRect();
+    const top = r.top + mark.offsetTop - ta.scrollTop;
+    const left = r.left + mark.offsetLeft - ta.scrollLeft;
+    const h = mark.offsetHeight || parseFloat(cs.lineHeight) || 18;
+    m.remove();
+    return { left, top, bottom: top + h };
+  }
+
+  function _closeSlash() {
+    if (!_slash) return;
+    _slash.el.remove();
+    _slash = null;
+    document.removeEventListener('keydown', _slashKeys, true);
+    document.removeEventListener('mousedown', _slashOutside, true);
+  }
+
+  function _slashOutside(e) {
+    if (_slash && !_slash.el.contains(e.target)) _closeSlash();
+  }
+
+  /** Look at the text before the cursor: open, narrow or close the menu. */
+  function _slashCheck() {
+    cancelAnimationFrame(_slashRaf);
+    _slashRaf = requestAnimationFrame(() => {
+      const ta = document.getElementById('doc-editor-textarea');
+      if (!ta) return _closeSlash();
+      const len = ta.value.length;
+      const grewByOne = len === _slashPrevLen + 1;
+      _slashPrevLen = len;
+      if (!_ribbonShown() || _diffModeActive || ta.selectionStart !== ta.selectionEnd) return _closeSlash();
+      const q = mdSlash.slashQuery(ta.value, ta.selectionStart);
+      // The menu opens on a slash just typed, never on one pasted in or
+      // reached with the arrow keys; once open, it follows the typing.
+      if (!q || (!_slash && (q.query !== '' || !grewByOne))) return _closeSlash();
+      const items = mdSlash.filterSlash(q.query);
+      if (!items.length) return _closeSlash();
+      _showSlash(ta, q, items);
+    });
+  }
+
+  function _showSlash(ta, q, items) {
+    let el = _slash?.el;
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'doc-slash-menu';
+      el.className = 'doc-overflow-menu open md-slash-menu';
+      el.setAttribute('role', 'listbox');
+      el.setAttribute('aria-label', 'Insert');
+      el.style.position = 'fixed';
+      el.style.zIndex = String(topPortalZ());
+      el.addEventListener('mousedown', (ev) => ev.preventDefault());
+      document.body.appendChild(el);
+      document.addEventListener('keydown', _slashKeys, true);
+      document.addEventListener('mousedown', _slashOutside, true);
+    }
+    const prevId = _slash?.items[_slash.index]?.id;
+    let index = Math.max(0, items.findIndex((c) => c.id === prevId));
+    _slash = { from: q.from, to: q.to, items, index, el };
+    el.textContent = '';
+    items.forEach((c, i) => {
+      const it = document.createElement('button');
+      it.type = 'button';
+      it.className = 'doc-overflow-item md-slash-item' + (i === index ? ' is-current' : '');
+      it.setAttribute('role', 'option');
+      it.setAttribute('aria-selected', i === index ? 'true' : 'false');
+      const name = document.createElement('span');
+      name.className = 'md-slash-name';
+      name.textContent = c.label;
+      const hint = document.createElement('span');
+      hint.className = 'md-slash-hint';
+      hint.textContent = c.hint;
+      it.append(name, hint);
+      it.addEventListener('click', (ev) => { ev.stopPropagation(); _slashPick(c); });
+      el.appendChild(it);
+    });
+    const at = _caretRect(ta, q.from);
+    const h = el.offsetHeight;
+    const below = at.bottom + 4 + h <= window.innerHeight;
+    el.style.top = Math.max(4, below ? at.bottom + 4 : at.top - 4 - h) + 'px';
+    el.style.left = Math.max(4, Math.min(at.left, window.innerWidth - el.offsetWidth - 4)) + 'px';
+    el.children[index]?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function _slashKeys(e) {
+    if (!_slash) return;
+    const n = _slash.items.length;
+    let move = 0;
+    if (e.key === 'ArrowDown') move = 1;
+    else if (e.key === 'ArrowUp') move = -1;
+    else if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      _slashPick(_slash.items[_slash.index]);
+      return;
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      _closeSlash();
+      return;
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+    _slash.index = (_slash.index + move + n) % n;
+    _slash.el.querySelectorAll('.md-slash-item').forEach((it, i) => {
+      it.classList.toggle('is-current', i === _slash.index);
+      it.setAttribute('aria-selected', i === _slash.index ? 'true' : 'false');
+    });
+    _slash.el.children[_slash.index]?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Take the typed `/word` out, then do what was picked, where it was typed. */
+  function _slashPick(cmd) {
+    const ta = document.getElementById('doc-editor-textarea');
+    if (!_slash || !ta || !cmd) return _closeSlash();
+    const { from, to } = _slash;
+    _closeSlash();
+    _replaceRange(ta, from, to, '');
+    ta.selectionStart = ta.selectionEnd = from;
+    _slashPrevLen = ta.value.length;
+    if (cmd.md) {
+      applyMdFormat(cmd.md);
+    } else if (cmd.open === 'assist') {
+      _openAssistMenu();
+    } else if (cmd.assist && cmd.section) {
+      const sec = mdSlash.sectionAt(ta.value, from);
+      if (sec.to <= sec.from) { uiModule?.showToast?.('This section has nothing in it yet.'); return; }
+      _runAssist(cmd.assist, { span: [sec.from, sec.to] });
+    } else if (cmd.assist) {
+      _runAssist(cmd.assist);
+    } else if (cmd.insert === 'field') {
+      _insertTemplateField(ta, from);
+    }
+  }
+
+  // ── `B2485`: templates ──
+
+  /** The template each open document was opened to edit, by document id, so
+   *  Save as template offers that name back. */
+  const _templateOf = new Map();
+
+  /** Put a `{{Field}}` at `at`, with its name selected to type over. */
+  function _insertTemplateField(ta, at) {
+    _replaceRange(ta, at, at, '{{Field}}');
+    try { ta.setSelectionRange(at + 2, at + 7); } catch (_) {}
+  }
+
+  function _saveAsTemplate() {
+    const ta = document.getElementById('doc-editor-textarea');
+    const d = docs.get(activeDocId);
+    return docTemplates.saveAsTemplate({
+      apiBase: API_BASE,
+      ui: uiModule,
+      content: ta ? ta.value : (d?.content || ''),
+      language: document.getElementById('doc-language-select')?.value || d?.language || 'markdown',
+      title: d?.title || '',
+      templateName: _templateOf.get(activeDocId) || '',
+    });
+  }
+
+  /** Store `{title, content, language}` as a new document and open it. */
+  async function _openAsNewDocument({ title, content, language }, templateName = '') {
+    const sid = sessionModule?.getCurrentSessionId?.() || null;
+    try {
+      const res = await fetch(`${API_BASE}/api/document`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ session_id: sid, title: title || '', content: content || '', language: language || 'markdown', provenance: 'authored_here' }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const created = await res.json();
+      if (!created || !created.id) throw new Error('missing id');
+      if (templateName) _templateOf.set(created.id, templateName);
+      addDocToTabs(created, sid);
+      if (!isOpen) openPanel();
+      switchToDoc(created.id);
+    } catch (e) {
+      console.error('Failed to open the template as a document:', e);
+      uiModule?.showError?.('Could not create the document from that template.');
+    }
+  }
+
+  function _openTemplates() {
+    docTemplates.openTemplates({
+      apiBase: API_BASE,
+      ui: uiModule,
+      zIndex: topPortalZ(),
+      onCreate: (made) => _openAsNewDocument(made),
+      onEdit: ({ name, content, language }) => _openAsNewDocument({ title: name, content, language }, name),
+    });
+  }
+
+  // ── `B2484`: the bar over a selection ──
+
+  let _selBar = null;
+  let _selBarRaf = 0;
+
+  function _hideSelBar() {
+    if (_selBar) { _selBar.remove(); _selBar = null; }
+  }
+
+  /**
+   * Once a selection settles (the mouse is up, or Shift and an arrow key are
+   * let go), float the assistant's commonest asks just above it. Not on a
+   * touch screen, where the system's own selection menu sits in that spot.
+   */
+  function _selBarCheck() {
+    cancelAnimationFrame(_selBarRaf);
+    _selBarRaf = requestAnimationFrame(() => {
+      const ta = document.getElementById('doc-editor-textarea');
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+      if (!ta || coarse || !_ribbonShown() || _diffModeActive || _slash || _assistBusy
+          || document.getElementById('doc-md-dd-menu')) return _hideSelBar();
+      const { selectionStart: a, selectionEnd: b } = ta;
+      if (b <= a || !ta.value.slice(a, b).trim()) return _hideSelBar();
+      if (!_selBar) {
+        _selBar = document.createElement('div');
+        _selBar.id = 'doc-sel-bar';
+        _selBar.className = 'md-sel-bar';
+        _selBar.setAttribute('role', 'toolbar');
+        _selBar.setAttribute('aria-label', 'Writing assistant');
+        _selBar.style.position = 'fixed';
+        _selBar.style.zIndex = String(topPortalZ());
+        _selBar.addEventListener('mousedown', (ev) => ev.preventDefault());
+        for (const it of mdRibbon.SELECTION_BAR) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'md-sel-bar-btn';
+          btn.textContent = it.label;
+          btn.addEventListener('click', () => { _hideSelBar(); _runAssist(it.action); });
+          _selBar.appendChild(btn);
+        }
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'md-sel-bar-btn md-dd-toggle';
+        more.dataset.dd = 'assist';
+        more.title = 'More from the writing assistant (Ctrl+J)';
+        more.textContent = 'Ask AI…';
+        more.addEventListener('click', (ev) => { ev.stopPropagation(); _showMdDropdown(more); });
+        _selBar.appendChild(more);
+        // `B2488`: a remark on the selected words, kept beside the document.
+        const note = document.createElement('button');
+        note.type = 'button';
+        note.className = 'md-sel-bar-btn md-dd-toggle';
+        note.dataset.dd = 'comments';
+        note.title = 'Comment on the selected words';
+        note.textContent = 'Comment';
+        note.addEventListener('click', (ev) => { ev.stopPropagation(); _showMdDropdown(note); });
+        _selBar.appendChild(note);
+        document.body.appendChild(_selBar);
+      }
+      const top = _caretRect(ta, a);
+      const h = _selBar.offsetHeight;
+      const above = top.top - h - 6 >= 4;
+      const y = above ? top.top - h - 6 : _caretRect(ta, b).bottom + 6;
+      _selBar.style.top = y + 'px';
+      _selBar.style.left = Math.max(4, Math.min(top.left, window.innerWidth - _selBar.offsetWidth - 4)) + 'px';
+    });
+  }
+
+  function initMdRibbon() {
+    const ribbon = document.getElementById('doc-md-ribbon');
+    if (!ribbon || ribbon._wired) return;
+    ribbon._wired = true;
+    // Keep the editor's focus and selection when a ribbon button is pressed.
+    ribbon.addEventListener('mousedown', (e) => {
+      if (e.target.closest('button')) e.preventDefault();
+    });
+    ribbon.addEventListener('click', (e) => {
+      const dd = e.target.closest('.md-dd-toggle');
+      if (dd) { e.preventDefault(); _showMdDropdown(dd); return; }
+      const md = e.target.closest('[data-md]');
+      if (md) { e.preventDefault(); applyMdFormat(md.dataset.md); return; }
+      const act = e.target.closest('[data-ribbon]')?.dataset.ribbon;
+      if (act === 'image') document.getElementById('md-toolbar-attach-btn')?.click();
+      else if (act === 'find') document.getElementById('doc-find-btn')?.click();
+      else if (act === 'stop') _stopAssist();
+    });
+    const ta = document.getElementById('doc-editor-textarea');
+    if (ta) {
+      for (const ev of ['input', 'keyup', 'mouseup', 'select', 'focus']) ta.addEventListener(ev, _syncRibbonState);
+      // `B2483`: the slash menu follows the text in both editors (the Visual
+      // view's typing reaches the textarea as input), and closes on a click.
+      for (const ev of ['input', 'keyup', 'mouseup']) ta.addEventListener(ev, _slashCheck);
+      // `B2484`: the selection bar shows once a selection settles and goes
+      // the moment the writer types, clicks elsewhere or scrolls.
+      for (const ev of ['keyup', 'mouseup']) ta.addEventListener(ev, _selBarCheck);
+      ta.addEventListener('input', _hideSelBar);
+      ta.addEventListener('scroll', _hideSelBar);
+    }
+    const live = document.getElementById('doc-md-live');
+    if (live) {
+      for (const ev of ['keyup', 'mouseup']) live.addEventListener(ev, _selBarCheck);
+      live.addEventListener('scroll', _hideSelBar, true);
+    }
+    document.addEventListener('mousedown', (e) => {
+      if (_selBar && !_selBar.contains(e.target)) _hideSelBar();
+    }, true);
+  }
+
   /** Wire up the markdown formatting toolbar */
   // Grouped formatting dropdown (headings / code / lists). Menu is appended to
   // <body> so the draggable panel's transform can't clip its fixed position.
@@ -6943,6 +7824,12 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       heading: [['h1', 'Heading 1', 'H1'], ['h2', 'Heading 2', 'H2'], ['h3', 'Heading 3', 'H3']],
       code: [['code', 'Inline code', '`'], ['codeblock', 'Code block', '```']],
       list: [['ul', 'Bullet list', '•'], ['ol', 'Numbered list', '1.']],
+      // `B2481`: the ribbon's paragraph styles, and its table-size grid.
+      style: mdRibbon.STYLES.map(([md, label, ico]) => [md, label, ico]),
+      table: [],
+      assist: [],   // `B2482`: filled by _fillAssistMenu
+      outline: [],  // `B2487`: filled by _fillOutlineMenu
+      comments: [], // `B2488`: filled by _fillCommentsMenu
     };
     const items = groups[kind];
     if (!items) return;
@@ -6958,6 +7845,11 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // `P3-18`: below the dock-chip floor (10030), so a long-pressed dock chip
     // covered this menu; and below a tool window raised past it.
     menu.style.zIndex = String(topPortalZ());
+    if (kind === 'table') _fillTablePicker(menu);
+    if (kind === 'assist') _fillAssistMenu(menu);
+    if (kind === 'outline') _fillOutlineMenu(menu);
+    if (kind === 'comments') _fillCommentsMenu(menu);
+    const _curStyle = kind === 'style' ? _ribbonBlockKind() : '';
     items.forEach(([md, label, ico]) => {
       const it = document.createElement('button');
       it.className = 'doc-overflow-item';
@@ -6967,6 +7859,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const lbl = document.createElement('span');
       lbl.textContent = label;
       it.append(icoSpan, lbl);
+      if (_curStyle && md === 'style:' + _curStyle) it.classList.add('is-current');
       // Don't let the menu item steal focus from the editor (preserve selection).
       it.addEventListener('mousedown', (ev) => ev.preventDefault());
       it.addEventListener('click', (ev) => { ev.stopPropagation(); menu.remove(); applyMdFormat(md); });
@@ -6986,6 +7879,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         if (Date.now() - _mdDdOpenedAt < 400) return;
         if (menu.contains(ev.target) || toggleBtn.contains(ev.target)) return;
       }
+      // `B2482`: typing in the assistant's field raises a phone's keyboard,
+      // which resizes the page; that is not a reason to close the menu.
+      if (ev && (ev.type === 'resize' || ev.type === 'scroll') && menu.contains(document.activeElement)) return;
       menu.remove();
       document.removeEventListener('click', close, true);
       document.removeEventListener('keydown', close, true);
@@ -10000,7 +10896,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     options.push(
       { label: 'Export Markdown', fn: exportDocument },
       { label: 'Print as PDF', fn: exportAsPdf },
-      { label: 'Export as Word', fn: exportAsDocx },
+      { label: 'Export as Word', fn: exportAsDocx, _divider: true },
+      { label: 'Save as template\u2026', fn: _saveAsTemplate },   // `B2485`
+      { label: 'New from template\u2026', fn: _openTemplates },
     );
 
     options.forEach(opt => {
@@ -11095,6 +11993,36 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     return false;
   }
 
+  /**
+   * `B2486`: a picture's bytes for the Word file. Only one this page already
+   * shows from its own server, or one written into the document itself (a
+   * `data:` address): an export never reaches out to another site. Word
+   * takes PNG, JPEG, GIF and BMP; anything else is drawn to a PNG first.
+   */
+  async function _docxImage(src) {
+    let url;
+    try { url = new URL(src, location.href); } catch (_) { return null; }
+    if (url.protocol !== 'data:' && url.origin !== location.origin) return null;
+    const res = await fetch(url.href, { credentials: 'same-origin' });
+    if (!res.ok) return null;
+    let blob = await res.blob();
+    const bmp = await createImageBitmap(blob);
+    const { width, height } = bmp;
+    const types = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/bmp': 'bmp' };
+    let type = types[blob.type];
+    if (!type) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d').drawImage(bmp, 0, 0);
+      blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) return null;
+      type = 'png';
+    }
+    bmp.close?.();
+    return { data: new Uint8Array(await blob.arrayBuffer()), type, width, height };
+  }
+
   async function exportAsDocx() {
     if (!activeDocId) return;
     const textarea = document.getElementById('doc-editor-textarea');
@@ -11114,33 +12042,26 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const text = (textarea.value || '')
       .replace(/[\u000B\u000C]/g, '\n')
       .replace(/[\u0000-\u0008\u000E-\u001F\uFFFE\uFFFF]/g, '');
-    const { Document, Packer, Paragraph, TextRun, HeadingLevel } = window.docx;
-    // Parse text into paragraphs, handle markdown headings
-    const paragraphs = text.split('\n').map(line => {
-      const h1 = line.match(/^# (.+)/);
-      const h2 = line.match(/^## (.+)/);
-      const h3 = line.match(/^### (.+)/);
-      if (h1) return new Paragraph({ text: h1[1], heading: HeadingLevel.HEADING_1 });
-      if (h2) return new Paragraph({ text: h2[1], heading: HeadingLevel.HEADING_2 });
-      if (h3) return new Paragraph({ text: h3[1], heading: HeadingLevel.HEADING_3 });
-      // Handle bold/italic
-      const runs = [];
-      const parts = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/);
-      for (const part of parts) {
-        if (part.startsWith('**') && part.endsWith('**')) {
-          runs.push(new TextRun({ text: part.slice(2, -2), bold: true }));
-        } else if (part.startsWith('*') && part.endsWith('*')) {
-          runs.push(new TextRun({ text: part.slice(1, -1), italics: true }));
-        } else {
-          runs.push(new TextRun(part));
-        }
-      }
-      return new Paragraph({ children: runs });
-    });
-
-    const doc = new Document({
-      sections: [{ children: paragraphs }],
-    });
+    // `B2486`: the whole of what the writer wrote, as the preview shows it:
+    // every heading level, lists and checklists, quotes, code, tables,
+    // links, footnotes, formulas and pictures (`mdDocx.js`). A document in a
+    // programming language is code, in a code font, not prose.
+    const { Packer } = window.docx;
+    const lang = document.getElementById('doc-language-select')?.value || '';
+    const prose = !lang || ['markdown', 'md', 'text', 'plaintext', 'txt'].includes(lang);
+    let doc;
+    try {
+      doc = await mdDocx.buildDocument(window.docx, text, {
+        title: docs.get(activeDocId)?.title || '',
+        locale: navigator.language || '',
+        code: prose ? '' : lang,
+        loadImage: _docxImage,
+      });
+    } catch (e) {
+      console.error('Word export failed:', e);
+      if (uiModule) uiModule.showError('Export as Word failed: ' + (e.message || e));
+      return;
+    }
     const blob = await Packer.toBlob(doc);
     const baseName = _getExportBaseName();
     const a = document.createElement('a');
@@ -11219,6 +12140,93 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (mdToolbar?._syncOverflow) requestAnimationFrame(mdToolbar._syncOverflow);
   }
 
+  /* ───────────── `B2479`: the Visual view of a markdown document ─────────────
+   * `static/js/mdLiveEditor.js` edits the text itself with its markup tucked
+   * away, so a save of what was not touched is the text as it was. It is
+   * loaded the first time someone picks Visual. The textarea stays what
+   * everything else reads and writes; `mirrorTextarea` keeps the two the same.
+   * The choice is kept per document, and the last one made is where a
+   * document nobody has chosen for starts. */
+  const MD_VIEW_PREF = 'pantheon-doc-md-view';
+  let _mdLive = null;
+  let _mdLiveMirror = null;
+  let _mdLiveLoading = null;
+  let _mdLiveDocId = undefined;
+
+  function _mdVisualWanted(lang) {
+    if (lang !== 'markdown') return false;
+    const doc = activeDocId && docs.get(activeDocId);
+    if (doc && doc.language === 'email') return false;
+    if (doc && typeof doc._mdVisual === 'boolean') return doc._mdVisual;
+    try { return localStorage.getItem(MD_VIEW_PREF) === 'visual'; } catch (_) { return false; }
+  }
+
+  function _chooseMdVisual(on) {
+    const doc = activeDocId && docs.get(activeDocId);
+    if (doc) doc._mdVisual = !!on;
+    try { localStorage.setItem(MD_VIEW_PREF, on ? 'visual' : 'source'); } catch (_) {}
+  }
+
+  function _mdLiveIsOn() {
+    return !!document.getElementById('doc-editor-wrap')?.classList.contains('md-visual-active');
+  }
+
+  async function _ensureMdLive() {
+    if (_mdLive) return _mdLive;
+    if (!_mdLiveLoading) {
+      _mdLiveLoading = (async () => {
+        const mod = await import('./mdLiveEditor.js');
+        const cm = await mod.loadCM();
+        const host = document.getElementById('doc-md-live');
+        const ta = document.getElementById('doc-editor-textarea');
+        if (!host || !ta) throw new Error('document editor is not on the page');
+        let mirror = null;
+        // `B2480`: the toolbar's shortcuts, the same three Source answers.
+        const fmt = (action) => () => { applyMdFormat(action); return true; };
+        const live = mod.createMdLiveEditor(cm, host, {
+          text: ta.value,
+          onChange: (text) => mirror && mirror.fromEditor(text),
+          onSelection: (anchor, head) => { if (mirror) mirror.selectionFromEditor(anchor, head); _syncRibbonState(); _slashCheck(); },
+          blocks: mod.liveBlocks(markdownModule.drawLiveBlock),   // `B2480`
+          keys: [
+            { key: 'Mod-b', run: fmt('bold') },
+            { key: 'Mod-i', run: fmt('italic') },
+            { key: 'Mod-k', run: fmt('link') },
+            { key: 'Mod-j', run: () => _openAssistMenu() },   // `B2482`
+          ],
+        });
+        mirror = mod.mirrorTextarea(ta, live, { isOn: _mdLiveIsOn });
+        _mdLive = live;
+        _mdLiveMirror = mirror;
+        return live;
+      })().catch((e) => { _mdLiveLoading = null; throw e; });
+    }
+    return _mdLiveLoading;
+  }
+
+  function _syncMdVisual(lang) {
+    const wrap = document.getElementById('doc-editor-wrap');
+    const ta = document.getElementById('doc-editor-textarea');
+    if (!wrap || !ta) return;
+    const want = _mdVisualWanted(lang);
+    if (!want) { wrap.classList.remove('md-visual-active'); return; }
+    if (!_mdLive) {
+      _ensureMdLive().then(() => _syncHeaderActions()).catch((e) => {
+        console.warn('Visual markdown editor did not load:', e);
+        _chooseMdVisual(false);
+        _syncHeaderActions();
+      });
+      return;
+    }
+    // Another document, or text written while the view was closed: start
+    // from the textarea, with an undo history of its own.
+    if (_mdLiveDocId !== activeDocId || _mdLive.getText() !== ta.value) {
+      _mdLive.load(ta.value);
+      _mdLiveDocId = activeDocId;
+    }
+    wrap.classList.add('md-visual-active');
+  }
+
   /** Toggle markdown preview */
   function _setMarkdownPreviewActive(active, { remember = true } = {}) {
     const preview = document.getElementById('doc-md-preview');
@@ -11230,6 +12238,12 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const md = textarea.value || '';
       if (markdownModule && markdownModule.mdToHtml) {
         preview.innerHTML = markdownModule.mdToHtml(md, { shortcodes: false }); // doc preview: keep :shortcodes: literal
+        // `B2487`: each footnote number is a stop on the keyboard, going to its note.
+        preview.querySelectorAll('sup.md-fnref').forEach((ref) => {
+          ref.tabIndex = 0;
+          ref.setAttribute('role', 'link');
+          ref.setAttribute('aria-label', `Footnote ${ref.textContent}`);
+        });
       } else {
         preview.innerHTML = md.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g, '<br>');
       }
@@ -11894,6 +12908,23 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const preview = document.getElementById('doc-md-preview');
     return !!(preview && preview.style.display !== 'none');
   }
+
+  /** `B2487`. Scroll from a footnote's number to its note in the Preview.
+   *  The number is the note's place in the list under the text. */
+  function _followFootnote(e) {
+    const ref = e.target.closest?.('sup.md-fnref');
+    if (!ref) return;
+    const preview = ref.closest('.doc-md-preview');
+    const n = parseInt(ref.textContent, 10);
+    const note = n > 0 ? preview?.querySelector(`.md-footnotes > ol > li:nth-child(${n})`) : null;
+    if (!note) return;
+    e.preventDefault();
+    e.stopPropagation();
+    note.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
+    note.classList.add('is-flash');
+    setTimeout(() => note.classList.remove('is-flash'), 1200);
+  }
+
 
   function _handleMarkdownPreviewClickHint() {
     if (!_isMarkdownPreviewVisible()) return;

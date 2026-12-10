@@ -13,6 +13,8 @@ from typing import Dict, Optional
 from src.tools._common import _parse_tool_args
 from src.tool_utils import get_upload_handler
 from src.upload_handler import reserve_upload_references
+from src.note_versions import drop_note_versions, keep_note_version, note_snapshot  # `B2491`
+from src.note_access import drop_note_shares  # `B2492`
 
 logger = logging.getLogger(__name__)
 
@@ -284,6 +286,9 @@ async def do_manage_notes(content: str, owner: Optional[str] = None) -> Dict:
                     "error": f"Referenced upload is no longer available: {missing_id}",
                     "exit_code": 1,
                 }
+            # `B2491`: the words this edit replaces are kept as a version, so
+            # the person can undo the assistant's change from the note.
+            before = note_snapshot(note)
             for field in ("title", "content", "note_type", "color", "label"):
                 if field in args and args[field] is not None:
                     setattr(note, field, args[field])
@@ -310,6 +315,7 @@ async def do_manage_notes(content: str, owner: Optional[str] = None) -> Dict:
                 note.pinned = args["pinned"]
             if "archived" in args:
                 note.archived = args["archived"]
+            keep_note_version(db, note, before, "agent")
             db.commit()
             return {"response": f"Note updated: \"{note.title or '(untitled)'}\"", "exit_code": 0}
 
@@ -321,6 +327,8 @@ async def do_manage_notes(content: str, owner: Optional[str] = None) -> Dict:
             if not _note_visible_to_owner(note, owner):
                 return {"error": "Note not found", "exit_code": 1}
             title = note.title
+            drop_note_versions(db, note.id)  # `B2491`
+            drop_note_shares(db, note.id)  # `B2492`
             db.delete(note)
             db.commit()
             return {"response": f"Deleted note: \"{title or '(untitled)'}\"", "exit_code": 0}
@@ -341,12 +349,14 @@ async def do_manage_notes(content: str, owner: Optional[str] = None) -> Dict:
                 return {"error": "Note not found", "exit_code": 1}
             if not note.items:
                 return {"error": "Note has no checklist items", "exit_code": 1}
+            before = note_snapshot(note)  # `B2491`
             items = json.loads(note.items)
             if index < 0 or index >= len(items):
                 return {"error": f"Item index {index} out of range (0-{len(items)-1})", "exit_code": 1}
             items[index]["done"] = not items[index].get("done", False)
             note.items = json.dumps(items)
             flag_modified(note, "items")
+            keep_note_version(db, note, before, "agent")
             db.commit()
             mark = "done" if items[index]["done"] else "undone"
             return {"response": f"Item '{items[index].get('text', '')}' marked {mark}", "exit_code": 0}
