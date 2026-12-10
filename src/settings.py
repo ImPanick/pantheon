@@ -794,6 +794,7 @@ DEFAULT_SETTINGS = {
     "google_pse_cx": "",
     "tavily_api_key": "",
     "serper_api_key": "",
+    "you_com_api_key": "",   # `B2473`
     "research_endpoint_id": "",
     "research_model": "",
     "research_search_provider": "",

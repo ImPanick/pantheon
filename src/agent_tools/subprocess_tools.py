@@ -10,6 +10,7 @@ import time
 import collections
 from typing import Any, Optional, Callable, Awaitable, List, Tuple, Dict
 from core.platform_compat import IS_WINDOWS, find_bash, kill_process_tree
+from src.agent_env import agent_subprocess_env  # `B2470`
 from src.constants import MAX_OUTPUT_CHARS
 
 DEFAULT_BASH_TIMEOUT = 60 * 60     # 1 hour
@@ -469,7 +470,11 @@ class BashTool:
         from src.tool_execution import agent_cwd
         content = _bash_command(content)
         progress_cb = ctx.get("progress_cb")
+        # `B2470`: a call with no environment of its own gets the trimmed one,
+        # not the server's (`None` would have inherited every secret).
         _subproc_env = ctx.get("subproc_env")
+        if _subproc_env is None:
+            _subproc_env = agent_subprocess_env()
         # `B962`. The chat this call belongs to keeps its shell's folder; a call
         # outside a chat starts where every call started before.
         key = chat_key("host", ctx.get("owner"), ctx.get("session_id"))
@@ -511,7 +516,11 @@ class PythonTool:
     async def execute(self, content: str, ctx: dict) -> dict:
         from src.tool_execution import agent_cwd
         progress_cb = ctx.get("progress_cb")
+        # `B2470`: a call with no environment of its own gets the trimmed one,
+        # not the server's (`None` would have inherited every secret).
         _subproc_env = ctx.get("subproc_env")
+        if _subproc_env is None:
+            _subproc_env = agent_subprocess_env()
         # `B962`. Python starts in the folder the chat's shell is in, and does
         # not move it: an `os.chdir` inside a script is the script's business.
         key = chat_key("host", ctx.get("owner"), ctx.get("session_id"))

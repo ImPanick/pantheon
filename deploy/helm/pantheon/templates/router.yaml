@@ -1,0 +1,87 @@
+{{- /* `B2464`: with more than one copy of the app, the router keeps each
+   person on one copy (`files/router.conf.template`). With one copy nothing
+   here is made and the app's Service reaches it directly. */ -}}
+{{- if gt (int .Values.app.replicas) 1 }}
+{{- $fullname := include "pantheon.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-router
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+data:
+  default.conf.template: |
+    {{- .Files.Get "files/router.conf.template" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-router
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: router
+spec:
+  replicas: {{ .Values.router.replicas }}
+  selector:
+    matchLabels:
+      {{- include "pantheon.selector" (dict "ctx" . "component" "router") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pantheon.selector" (dict "ctx" . "component" "router") | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Files.Get "files/router.conf.template" | sha256sum | trunc 16 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: router
+          image: {{ .Values.router.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 7000
+            - name: health
+              containerPort: 7001
+          env:
+            # One line per pod, by its stable name under the headless Service:
+            # a pod not ready drops out of DNS and so out of the list.
+            - name: PANTHEON_COPIES
+              value: "{{ range $i := until (int .Values.app.replicas) }}server {{ $fullname }}-{{ $i }}.{{ $fullname }}-copies.{{ $.Release.Namespace }}.svc.{{ $.Values.router.clusterDomain }}:7000 resolve; {{ end }}"
+            - name: PANTHEON_HASH
+              value: consistent
+            - name: NGINX_ENTRYPOINT_LOCAL_RESOLVERS
+              value: "1"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 20
+          {{- with .Values.router.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: template
+              mountPath: /etc/nginx/templates
+              readOnly: true
+      volumes:
+        - name: template
+          configMap:
+            name: {{ $fullname }}-router
+      {{- with .Values.router.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.router.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

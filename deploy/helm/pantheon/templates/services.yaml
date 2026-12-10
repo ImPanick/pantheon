@@ -1,0 +1,240 @@
+{{- /* Chroma, SearXNG and ntfy: the plain services, as compose runs them. */ -}}
+{{- $fullname := include "pantheon.fullname" . -}}
+{{- if .Values.chromadb.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-chromadb
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "pantheon.selector" (dict "ctx" . "component" "chromadb") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-chromadb
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: chromadb
+spec:
+  replicas: 1
+  serviceName: {{ $fullname }}-chromadb
+  selector:
+    matchLabels:
+      {{- include "pantheon.selector" (dict "ctx" . "component" "chromadb") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pantheon.selector" (dict "ctx" . "component" "chromadb") | nindent 8 }}
+    spec:
+      containers:
+        - name: chromadb
+          image: {{ .Values.chromadb.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: 8000
+          env:
+            - name: ANONYMIZED_TELEMETRY
+              value: "FALSE"
+          {{- with .Values.chromadb.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # `/data` is where this image keeps its index (`B1626`).
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.chromadb.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.chromadb.size }}
+---
+{{- end }}
+{{- if .Values.searxng.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-searxng
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+data:
+  # Byte for byte `config/searxng/settings.yml` and
+  # `scripts/migrate_searxng_settings.py` (`.pantheon/check-deploy.py`).
+  settings.yml.template: |-
+    {{- .Files.Get "files/searxng-settings.yml" | nindent 4 }}
+  migrate-searxng-settings.py: |-
+    {{- .Files.Get "files/migrate-searxng-settings.py" | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-searxng
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "pantheon.selector" (dict "ctx" . "component" "searxng") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-searxng
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: searxng
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "pantheon.selector" (dict "ctx" . "component" "searxng") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pantheon.selector" (dict "ctx" . "component" "searxng") | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s%s" (.Files.Get "files/searxng-settings.yml") (.Files.Get "files/migrate-searxng-settings.py") | sha256sum | trunc 16 }}
+    spec:
+      containers:
+        - name: searxng
+          image: {{ .Values.searxng.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Compose's wrapper. /etc/searxng is an emptyDir here, so the
+          # settings are made from the template on every start, with the
+          # release's own secret rather than a fresh one.
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              if [ ! -s /etc/searxng/settings.yml ] || grep -q 'pantheon-local-searxng-json-2026-05-30\|odysseus-local-searxng-json-2026-05-30\|__SEARXNG_SECRET__' /etc/searxng/settings.yml; then
+                secret="${SEARXNG_SECRET:-}"
+                if [ -z "$secret" ]; then
+                  secret="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+                fi
+                sed "s|__SEARXNG_SECRET__|$secret|g" /tmp/searxng-settings.yml.template > /etc/searxng/settings.yml
+              fi
+              /usr/local/searxng/.venv/bin/python /tmp/migrate-searxng-settings.py /etc/searxng/settings.yml || true
+              exec /usr/local/searxng/entrypoint.sh
+          env:
+            - name: SEARXNG_BASE_URL
+              value: http://localhost:8080/
+            - name: SEARXNG_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pantheon.pairingSecret" . }}
+                  key: searxng-secret
+          ports:
+            - containerPort: 8080
+          securityContext:
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, SETGID, SETUID, DAC_OVERRIDE]
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 6
+            failureThreshold: 20
+          {{- with .Values.searxng.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: etc
+              mountPath: /etc/searxng
+            - name: config
+              mountPath: /tmp/searxng-settings.yml.template
+              subPath: settings.yml.template
+              readOnly: true
+            - name: config
+              mountPath: /tmp/migrate-searxng-settings.py
+              subPath: migrate-searxng-settings.py
+              readOnly: true
+      volumes:
+        - name: etc
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ $fullname }}-searxng
+---
+{{- end }}
+{{- if .Values.ntfy.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-ntfy
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "pantheon.selector" (dict "ctx" . "component" "ntfy") | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-ntfy
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ntfy
+spec:
+  replicas: 1
+  serviceName: {{ $fullname }}-ntfy
+  selector:
+    matchLabels:
+      {{- include "pantheon.selector" (dict "ctx" . "component" "ntfy") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pantheon.selector" (dict "ctx" . "component" "ntfy") | nindent 8 }}
+    spec:
+      containers:
+        - name: ntfy
+          image: {{ .Values.ntfy.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          env:
+            - name: NTFY_BASE_URL
+              value: {{ .Values.ntfy.baseUrl | quote }}
+          ports:
+            - containerPort: 80
+          {{- with .Values.ntfy.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: cache
+              mountPath: /var/cache/ntfy
+  volumeClaimTemplates:
+    - metadata:
+        name: cache
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.ntfy.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.ntfy.size }}
+{{- end }}
