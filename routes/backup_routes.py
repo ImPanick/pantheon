@@ -22,6 +22,7 @@ from src.settings import (
 )
 from src.upload_limits import (
     format_byte_limit,
+    DEFAULT_BACKUP_IMPORT_MAX_BYTES,
     read_byte_limit_env,
     resolve_byte_cap,
 )
@@ -38,8 +39,10 @@ logger = logging.getLogger(__name__)
 # (MEMORY_IMPORT_MAX_BYTES, 10 MB) since it also carries presets, skills,
 # settings and preferences, and it is well under the ~100 MB point where the
 # whole-payload-in-memory read would have to become streaming-to-disk.
+# `B2511`: the 25 MB is `DEFAULT_BACKUP_IMPORT_MAX_BYTES` in
+# `src/upload_limits.py`, where the Limits card reads it too.
 BACKUP_IMPORT_MAX_BYTES = read_byte_limit_env(
-    "PANTHEON_BACKUP_IMPORT_MAX_BYTES", 25 * 1024 * 1024
+    "PANTHEON_BACKUP_IMPORT_MAX_BYTES", DEFAULT_BACKUP_IMPORT_MAX_BYTES
 )
 
 

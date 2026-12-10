@@ -164,6 +164,18 @@ ICS_MAX_BYTES = read_byte_limit_env(*BYTE_LIMITS["ics_max_bytes"])
 # value stops the process at boot, not at somebody's upload.
 FONT_UPLOAD_MAX_BYTES = read_byte_limit_env(*BYTE_LIMITS["font_upload_max_bytes"])
 
+# `B2511`. The built-in defaults of the two byte caps that live with the
+# modules enforcing them, lifted out of those modules so the Limits card
+# (`src/limit_panel.py`) reports the same number without importing them —
+# `routes/backup_routes.py` pulls in the memory store and
+# `services/tts/tts_service.py` the speech engines, and a settings screen should
+# load neither. Both modules read these names; the numbers are unchanged
+# (`Law 7`: one number, two readers, no copy). The environment variables stay
+# spelled out where they are read, because `.pantheon/check-env-declared.py`
+# sees a byte cap by its literal name.
+DEFAULT_BACKUP_IMPORT_MAX_BYTES = 25 * 1024 * 1024
+DEFAULT_TTS_CACHE_MAX_BYTES = 500 * 1024 * 1024
+
 
 async def read_upload_limited(upload: UploadFile, limit: int, label: str = "Upload") -> bytes:
     """Read an UploadFile with a hard byte cap."""
@@ -238,6 +250,49 @@ MIN_MAX_FILES_PER_REQUEST = 1
 # starlette's own form parser stops at 1000 files; above that this number is
 # describing a request the server will never finish parsing.
 MAX_MAX_FILES_PER_REQUEST = 1000
+
+
+# ── Uploads per window (`P12-05b`, `B2511`) ────────────────────────────────
+#
+# `UploadHandler.__init__` held these as two bare `60`s. They are the bottom
+# layer of `effective_upload_rate_limit` / `effective_upload_rate_window`, and
+# the Limits card has to report the same bottom layer without building an
+# `UploadHandler` (which imports the document pipeline), so the numbers live
+# here and the handler reads them (`Law 7`). SETTINGS-ONLY: no
+# `PANTHEON_UPLOAD_RATE_LIMIT` exists, for the reason `effective_upload_rate_limit`
+# gives. The bounds are `LIMIT_RANGES`', which is what the settings route
+# clamps a save to, so the stored number and the effective one agree.
+DEFAULT_UPLOAD_RATE_LIMIT = 60
+DEFAULT_UPLOAD_RATE_WINDOW_SECONDS = 60
+UPLOAD_RATE_LIMIT_SETTING = "upload_rate_limit"
+UPLOAD_RATE_WINDOW_SETTING = "upload_rate_window_seconds"
+
+
+def resolve_upload_rate_detail(key: str, owner=None, *,
+                               fallback: int | None = None) -> tuple[int, str, bool]:
+    """`(value, source, clamped)` for `upload_rate_limit` or
+    `upload_rate_window_seconds`, resolved now.
+
+    The one implementation behind `UploadHandler.effective_upload_rate_limit`,
+    `UploadHandler.effective_upload_rate_window` and the Limits card, so what the
+    card says is what the gate enforces. `fallback` is the handler's own
+    attribute, honoured so a handler configured in code keeps its number —
+    `resolve_upload_burst_limit`'s shape. `source` is `settings.resolve_limit`'s
+    vocabulary.
+    """
+    from src.settings import LIMIT_RANGES, resolve_limit_detail
+
+    defaults = {
+        UPLOAD_RATE_LIMIT_SETTING: DEFAULT_UPLOAD_RATE_LIMIT,
+        UPLOAD_RATE_WINDOW_SETTING: DEFAULT_UPLOAD_RATE_WINDOW_SECONDS,
+    }
+    if key not in defaults:
+        raise KeyError(f"{key} is not an upload rate setting")
+    low, high = LIMIT_RANGES[key]
+    return resolve_limit_detail(
+        key, defaults[key] if fallback is None else fallback, owner=owner,
+        minimum=low, maximum=high,
+    )
 
 
 def resolve_max_files_per_request(owner=None, *, fallback: int | None = None):

@@ -19,6 +19,10 @@ from src.upload_limits import (
     DEFAULT_MAX_FILES_PER_REQUEST,
     DEFAULT_UPLOAD_BURST_LIMIT,
     DEFAULT_UPLOAD_BURST_WINDOW_SECONDS,
+    DEFAULT_UPLOAD_RATE_LIMIT,
+    DEFAULT_UPLOAD_RATE_WINDOW_SECONDS,
+    UPLOAD_RATE_LIMIT_SETTING,
+    UPLOAD_RATE_WINDOW_SETTING,
     format_byte_limit,
     get_chat_upload_max_bytes,
 )
@@ -410,8 +414,10 @@ class UploadHandler:
         # attach is rejected mid-batch (issue #1346: "5 work, 6 fail"). Burst abuse
         # is separately bounded by max_concurrent_uploads. Headroom for a few full
         # batches per minute.
-        self.upload_rate_limit = 60  # max 60 file-uploads per minute per IP
-        self.upload_rate_window = 60  # 60 seconds
+        # `B2511`: the two `60`s live in `src/upload_limits.py` now, where the
+        # Limits card reads the same bottom layer this handler starts from.
+        self.upload_rate_limit = DEFAULT_UPLOAD_RATE_LIMIT  # 60 file-uploads per window per IP
+        self.upload_rate_window = DEFAULT_UPLOAD_RATE_WINDOW_SECONDS  # 60 seconds
         
         # Track upload rates
         self.upload_rate_log: Dict[str, list] = {}
@@ -480,19 +486,17 @@ class UploadHandler:
         keeps the throttles, and making the number policy is a different act
         from removing the limiter.
         """
-        from src.settings import resolve_limit
-        return resolve_limit(
-            "upload_rate_limit", self.upload_rate_limit, owner=owner,
-            minimum=1, maximum=100_000,
-        )[0]
+        # `B2511`: through the one resolver the Limits card also asks, with
+        # `LIMIT_RANGES`' bounds — (1, 100,000), the numbers this call spelled.
+        from src.upload_limits import resolve_upload_rate_detail
+        return resolve_upload_rate_detail(
+            UPLOAD_RATE_LIMIT_SETTING, owner, fallback=self.upload_rate_limit)[0]
 
     def effective_upload_rate_window(self, owner: str | None = None) -> int:
         """The window those uploads are counted over, in seconds."""
-        from src.settings import resolve_limit
-        return resolve_limit(
-            "upload_rate_window_seconds", self.upload_rate_window, owner=owner,
-            minimum=1, maximum=86_400,
-        )[0]
+        from src.upload_limits import resolve_upload_rate_detail
+        return resolve_upload_rate_detail(
+            UPLOAD_RATE_WINDOW_SETTING, owner, fallback=self.upload_rate_window)[0]
 
     @property
     def max_concurrent_uploads(self) -> int:
