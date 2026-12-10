@@ -732,7 +732,7 @@ def build_uploaded_file_manifest(att_ids: list, upload_handler, owner: Optional[
 
 
 def add_user_message(sess, chat_handler, preprocessed: PreprocessedMessage, incognito: bool = False,
-                     *, from_person: bool = False):
+                     *, from_person: bool = False, project: str | None = None):
     """Add user message to session history and update session name.
     Incognito messages must not mutate persistent session history, even in
     memory, because a later normal turn can persist the same session object.
@@ -745,7 +745,11 @@ def add_user_message(sess, chat_handler, preprocessed: PreprocessedMessage, inco
 
     `B1507`. Returns the message it added (``None`` for incognito): its
     ``metadata['_db_id']`` is the row the browser's bubble must name to edit or
-    delete it, and the stream announces it (``user_message_saved``)."""
+    delete it, and the stream announces it (``user_message_saved``).
+
+    `project`: the workstation folder this turn runs in, as the route vetted
+    it, kept on the message (`code_from_chat.PROJECT_KEY`) so a code block in
+    the reply opens in that project and no other."""
     if incognito:
         return None
     user_meta = {"attachments": preprocessed.attachment_meta} if preprocessed.attachment_meta else None
@@ -764,6 +768,9 @@ def add_user_message(sess, chat_handler, preprocessed: PreprocessedMessage, inco
         )
         if seal:
             user_meta = {**(user_meta or {}), PERSON_MESSAGE_SEAL_FIELD: seal}
+    if project:
+        from src.code_from_chat import PROJECT_KEY
+        user_meta = {**(user_meta or {}), PROJECT_KEY: project}
     message = ChatMessage("user", preprocessed.user_content, metadata=user_meta)
     sess.add_message(message)
     chat_handler.update_session_name_if_needed(sess, preprocessed.text_for_context)
@@ -1213,6 +1220,7 @@ async def build_chat_context(
     persist_user_message: bool = True,
     invoked_skill: str | None = None,
     offer_reactions: bool = False,
+    project: str | None = None,
 ) -> ChatContext:
     """Build the full context (preface + messages) for an LLM call.
 
@@ -1258,7 +1266,10 @@ async def build_chat_context(
         # waited — and a send is the write a person makes first.
         user_message = await asyncio.to_thread(
             add_user_message, sess, chat_handler, preprocessed, incognito=False,
-            from_person=request_is_a_person(request))
+            from_person=request_is_a_person(request),
+            # Named only when there is one, so a stand-in for this call that
+            # predates it is still called the way it was.
+            **({"project": project} if project else {}))
 
     # Fire events
     if persist_user_message and _policy.keeps_history and _policy.webhooks:
