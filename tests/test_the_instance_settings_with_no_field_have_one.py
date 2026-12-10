@@ -61,8 +61,10 @@ def test_the_image_choices_are_the_modes_the_proxy_reads():
 
 def test_the_card_is_admin_only_and_set_up_with_the_other_admin_cards():
     html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-    i = html.index('id="set-instanceSettingsCard"')
-    assert 'class="admin-card admin-only"' in html[i - 60:i]
+    i = html.index('id="set-instanceSettings"')
+    card = html.rindex('<div class="admin-card', 0, i)
+    assert html[card:].startswith('<div class="admin-card admin-only">')
+    assert "More instance settings" in html[card:i]
     settings = (ROOT / "static" / "js" / "settings.js").read_text(encoding="utf-8")
     assert "initInstanceSettings();" in settings
 
