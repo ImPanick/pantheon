@@ -22,8 +22,10 @@ import math
 import re
 from pathlib import Path
 
+from tests.helpers.source_text import blank_text  # B290: not a hand-written regex
+
 ROOT = Path(__file__).resolve().parents[1]
-CSS = re.sub(r"/\*.*?\*/", "", (ROOT / "static" / "cockpit.css").read_text(encoding="utf-8"), flags=re.S)
+CSS = blank_text((ROOT / "static" / "cockpit.css").read_text(encoding="utf-8"), mode="css")
 
 _spec = importlib.util.spec_from_file_location("check_contrast", ROOT / ".pantheon" / "check-contrast.py")
 cc = importlib.util.module_from_spec(_spec)

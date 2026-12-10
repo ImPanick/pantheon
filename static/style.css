@@ -1811,7 +1811,7 @@ body.bg-pattern-ascii {
       font: 600 10px/1.3 var(--font-mono, ui-monospace, monospace);
       letter-spacing: 0.04em;
       text-align: center;
-      color: var(--accent, var(--red));
+      color: var(--chip-on-fg, var(--red));  /* the red cleared to 4.5:1 on its tint, as `B1552` */
       background: color-mix(in srgb, var(--accent, var(--red)) 12%, transparent);
     }
     .boards-side-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
