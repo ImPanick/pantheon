@@ -4,7 +4,8 @@
 # licensed Apache-2.0. It is NOT Tongyi's original: it has been changed.
 # Changed by Odysseus, and further by Pantheon: the bound on concurrent
 # searches (`P15-06`) and the SPDX line above (`P0-18`).
-# Pantheon also searches the question when the model plans none (`B2029`).
+# Pantheon also searches the question when the model plans none (`B2029`),
+# and keeps an evidence ledger the report is written from (`DR-1`).
 #
 # Upstream licence text (Tongyi DeepResearch): licenses/DeepResearch-Apache-2.0.txt
 # Attribution: CREDITS.md
@@ -23,12 +24,17 @@ import logging
 import re
 import time
 from datetime import datetime
-from typing import Callable, Dict, List, Optional, Set
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from src.research_utils import strip_thinking, is_low_quality
 
 from src.goal_based_extractor import EXTRACTOR_SYSTEM
 from src.prompt_security import untrusted_context_message
+from src.research_evidence import (
+    EvidenceLedger, bind_citations, canonical_url, domain_of, guard_links,
+    locate_quote, references_section, select_passages,
+)
+from src import research_writer
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +184,62 @@ Requirements:
 - Write in an engaging, informative style — not dry or robotic
 """
 
+# `DR-1`. The extractor asks for atomic claims, each with the sentence of the
+# page it rests on and the sub-question it answers; the old three fields stay
+# so a reply in the old shape is still read.
+CLAIM_EXTRACTOR = EXTRACTOR_SYSTEM.replace(
+    'Respond in JSON with exactly these fields: "rational", "evidence", "summary".',
+    'Respond in JSON with the fields "rational", "evidence", "summary" and "claims".',
+) + """
+Also list the page's facts that bear on the goal as "claims": one fact each, with "quote" copied word for word from the page (one or two sentences) and "sq", the number of the sub-question it answers (0 if none fits).
+{sub_questions}
+Example claim: {{"claim": "X grew 12% in 2025", "quote": "Sales of X rose 12 percent in 2025.", "sq": 1}}
+Return the JSON object with "rational", "evidence", "summary" and "claims" (at most 12 claims, an empty list if the page has nothing for the goal).
+"""
+
+COVERAGE_QUERY_PROMPT = """\
+You are a research assistant planning web searches.
+
+**Original question:** {question}
+
+**Sub-questions and how well the evidence covers them:**
+{coverage}
+
+**Newest findings:**
+{recent}
+
+**Already searched:** {searched}
+
+**Round:** {round_num}
+
+Generate {num_queries} focused search queries. {round_instruction} \
+Aim at the sub-questions with the least evidence first. Do not repeat a search already made.
+
+Return ONLY a JSON array of query strings, nothing else.
+Example: ["query one", "query two", "query three"]
+"""
+
+COVERAGE_STOP_PROMPT = """\
+You are deciding whether research can stop.
+
+**Original question:** {question}
+
+**Sub-questions and evidence found:**
+{coverage}
+
+**Rounds completed:** {round_num} of {max_rounds}
+
+Is there enough evidence to answer the question well, with each important sub-question \
+supported by more than one source? Reply with ONLY "YES" or "NO" followed by a brief reason.
+"""
+
+# A sub-question counts as covered with this many claims from this many sites.
+COVERED_CLAIMS = 3
+COVERED_DOMAINS = 2
+# The report is written from the ledger once it holds this many claims; below
+# that the old summarising writer runs (a model that gives no claims).
+LEDGER_REPORT_MIN = 3
+
 CATEGORY_PROMPTS = {
     "product": """IMPORTANT FORMAT OVERRIDE — this is a PRODUCT research report:
 - Structure as a RANKED LIST of products/options (best first)
@@ -243,6 +305,7 @@ class DeepResearcher:
         progress_callback: Optional[Callable] = None,
         search_provider: Optional[str] = None,
         category: Optional[str] = None,
+        verify_report: bool = True,
     ):
         self.llm_endpoint = llm_endpoint
         self.llm_model = llm_model
@@ -290,6 +353,14 @@ class DeepResearcher:
         # the card blamed the question or the search engine (measured).
         self.stopped: str = ""
         self._search_disabled = False
+        # `DR-1`. The run's evidence: one entry per claim, with the quote and
+        # page it rests on. The report is written from it and saved with it.
+        self.sub_questions: List[str] = []
+        self.ledger = EvidenceLedger()
+        self.verify_report = bool(verify_report)
+        self.verification: Dict[str, int] = {"checked": 0, "held": 0}
+        self.links_cut: int = 0
+        self._seen_pages: Set[str] = set()
 
     def cancel(self):
         """Request cooperative cancellation of the research loop."""
@@ -304,6 +375,7 @@ class DeepResearcher:
         prior_report: str = "",
         prior_findings: Optional[List[Dict]] = None,
         prior_urls: Optional[Set[str]] = None,
+        prior_evidence: Optional[List[Dict]] = None,
     ) -> str:
         """Run iterative research and return a final report.
 
@@ -312,21 +384,19 @@ class DeepResearcher:
             prior_report: Previous report to continue from (for follow-up research).
             prior_findings: Previous findings to build on.
             prior_urls: URLs already visited (won't be re-fetched).
+            prior_evidence: The previous run's evidence ledger (`DR-1`); the
+                follow-up keeps its claims and their numbers.
         """
         self._start_time = time.time()
         findings: List[Dict] = list(prior_findings) if prior_findings else []
         report = prior_report or ""
+        if prior_evidence:
+            self.ledger = EvidenceLedger(prior_evidence)
 
         # PLAN: Analyze the question and create a research strategy
-        if not prior_report:
-            self._emit(phase="planning")
-            self.research_plan = await self._create_plan(question)
-            logger.info(f"Research plan: {self.research_plan[:200]}")
-        else:
-            # Continuation — plan around the follow-up
-            self._emit(phase="planning")
-            self.research_plan = await self._create_plan(question)
-            logger.info(f"Continuation plan: {self.research_plan[:200]}")
+        self._emit(phase="planning")
+        self.research_plan = await self._create_plan(question)
+        logger.info(f"{'Continuation' if prior_report else 'Research'} plan: {self.research_plan[:200]}")
         if not self.category and not prior_report:
             self.category = await self._classify_category(question)
             if self.category:
@@ -334,6 +404,7 @@ class DeepResearcher:
 
         if prior_urls:
             self.urls_fetched.update(prior_urls)
+            self._seen_pages.update(canonical_url(u) for u in prior_urls if u)
         self.findings = findings  # expose for handler
         consecutive_empty_rounds = 0
 
@@ -362,15 +433,18 @@ class DeepResearcher:
                        total_sources=len(self.urls_fetched))
 
             # SEARCH + EXTRACT
+            claims_before = len(self.ledger)
             round_findings = await self._search_and_extract(queries, question)
             if round_findings:
                 findings.extend(round_findings)
                 consecutive_empty_rounds = 0
-                logger.info(f"Round {round_num}: extracted {len(round_findings)} findings")
+                logger.info(f"Round {round_num}: extracted {len(round_findings)} findings, "
+                            f"{len(self.ledger) - claims_before} new claims")
                 self._emit(phase="reading", round=round_num,
                            new_sources=len(round_findings),
                            total_sources=len(self.urls_fetched),
-                           total_findings=len(findings))
+                           total_findings=len(findings),
+                           evidence=len(self.ledger))
             else:
                 consecutive_empty_rounds += 1
                 logger.info(f"Round {round_num}: no new findings ({consecutive_empty_rounds} consecutive empty)")
@@ -388,15 +462,26 @@ class DeepResearcher:
                         )
                     break
 
-            # SYNTHESIZE
-            if findings:
+            # SYNTHESIZE. With claims in the ledger the notes are the ledger
+            # itself, grouped by sub-question: no model call, nothing dropped,
+            # and a run cut short by the clock still has them (`DR-1`). A model
+            # that gives no claims keeps the old summarising path.
+            if len(self.ledger):
+                report = self.ledger.as_notes(self.sub_questions)
+            elif round_findings:
                 self._emit(phase="analyzing", round=round_num,
                            total_sources=len(self.urls_fetched),
                            total_findings=len(findings))
-                report = await self._synthesize(question, findings, report)
+                report = await self._synthesize(question, round_findings, report)
+            self.evolving_report = report
 
             # DECIDE
-            if round_num >= self.min_rounds:
+            if round_num >= self.min_rounds and round_num < self.max_rounds:
+                if self._covered():
+                    logger.info(f"Every sub-question is covered after round {round_num}")
+                    break
+                if self._time_exceeded() or self._cancelled:
+                    break
                 should_stop = await self._should_stop(question, report, round_num)
                 if should_stop:
                     logger.info(f"LLM decided to stop after round {round_num}")
@@ -404,7 +489,12 @@ class DeepResearcher:
 
         # FINAL REPORT
         self._emit(phase="writing", total_sources=len(self.urls_fetched),
-                   total_findings=len(findings))
+                   total_findings=len(findings), evidence=len(self.ledger))
+        if len(self.ledger) >= LEDGER_REPORT_MIN:
+            final = await self._write_from_ledger(question)
+            if final:
+                self._log_done(findings)
+                return final
         if not report:
             # Synthesis can fail (e.g. the LLM timed out) even though the search
             # rounds did gather findings. Don't throw that work away — return the
@@ -422,13 +512,112 @@ class DeepResearcher:
 
         self.evolving_report = report  # preserve pre-synthesis report
         final = await self._final_report(question, report)
+        self._log_done(findings)
+        return final
+
+    def _log_done(self, findings: List[Dict]) -> None:
         elapsed = time.time() - self._start_time
         logger.info(
             f"Research complete: {self.round_count} rounds, "
-            f"{len(findings)} findings, {len(self.urls_fetched)} URLs, "
-            f"{elapsed:.1f}s"
+            f"{len(findings)} findings, {len(self.ledger)} claims, "
+            f"{len(self.urls_fetched)} URLs, {elapsed:.1f}s"
         )
-        return final
+
+    def _covered(self) -> bool:
+        """`DR-1`. Every sub-question has COVERED_CLAIMS claims from
+        COVERED_DOMAINS sites. Without sub-questions the model decides."""
+        sqs = getattr(self, "sub_questions", None) or []
+        ledger = getattr(self, "ledger", None)
+        if not sqs or ledger is None or not len(ledger):
+            return False
+        return all(c["claims"] >= COVERED_CLAIMS and c["domains"] >= COVERED_DOMAINS
+                   for c in ledger.coverage(len(sqs)))
+
+    def _coverage_table(self) -> str:
+        sqs = getattr(self, "sub_questions", None) or []
+        cov = self.ledger.coverage(len(sqs))
+        rows = [f"{i + 1}. {q} — {c['claims']} claims from {c['domains']} sites"
+                for i, (q, c) in enumerate(zip(sqs, cov))]
+        other = sum(1 for e in self.ledger.entries
+                    if not (isinstance(e.get("sq"), int) and 0 <= e["sq"] < len(sqs)))
+        if other:
+            rows.append(f"(other) — {other} claims not tied to a sub-question")
+        return "\n".join(rows)
+
+    # ------------------------------------------------------------------
+    # WRITE FROM THE LEDGER (`DR-1`)
+    # ------------------------------------------------------------------
+    async def _write_from_ledger(self, question: str) -> str:
+        """Outline, then one section at a time from its claims and quotes,
+        each section checked against the quotes it cites, then the summary
+        and conclusion. Citations become numbered links to pages read in this
+        run, with a References list. "" if nothing could be written."""
+        ledger = self.ledger
+        fmt = CATEGORY_PROMPTS.get(self.category or "", "")
+
+        async def llm(messages, temperature=0.3, max_tokens=2048, timeout=180):
+            return await self._llm(messages, temperature=temperature,
+                                   max_tokens=max_tokens, timeout=timeout)
+
+        self._emit(phase="writing", message="Outlining the report", evidence=len(ledger))
+        sections, disagreements = await research_writer.build_outline(
+            llm, question, self.sub_questions, ledger, format_hint=fmt,
+            timeout=getattr(self, "planning_timeout", 120))
+        if not sections:
+            return ""
+        headings = [sec["heading"] for sec in sections]
+        written: List[Tuple[str, str]] = []
+        per_section = max(1024, min(self.max_report_tokens, 4096))
+        for n, sec in enumerate(sections, 1):
+            if self._cancelled:
+                break
+            self._emit(phase="writing", message=f"Writing section {n} of {len(sections)}: {sec['heading']}")
+            text = await research_writer.write_section(
+                llm, question, sec, headings, ledger, format_hint=fmt,
+                max_tokens=per_section, timeout=180)
+            if self.verify_report and not self._time_exceeded_by(1.5):
+                self._emit(phase="verifying", message=f"Checking section {n} against its sources")
+                text, checked, held = await research_writer.verify_section(llm, text, ledger, timeout=180)
+                self.verification["checked"] += checked
+                self.verification["held"] += held
+            if text.strip():
+                written.append((sec["heading"], text))
+        if not written:
+            return ""
+
+        frame = await research_writer.write_frame(llm, question, written, timeout=180)
+        numbering: Dict[str, int] = {}
+        parts = [f"# {frame.get('title') or question}"]
+        if frame.get("summary"):
+            parts.append("## Executive Summary\n\n" + bind_citations(frame["summary"], ledger, numbering))
+        for heading, text in written:
+            parts.append(f"## {heading}\n\n" + bind_citations(text, ledger, numbering))
+        if disagreements:
+            lines = []
+            for d in disagreements:
+                lines.append(f"- {d['topic']} " + "".join(f"[{i}]" for i in d["evidence"]))
+            parts.append("## Where Sources Disagree\n\n"
+                         + bind_citations("\n".join(lines).replace("][", ", "),
+                                          ledger, numbering))
+        if frame.get("conclusion"):
+            parts.append("## Conclusion\n\n" + bind_citations(frame["conclusion"], ledger, numbering))
+        refs = references_section(ledger, numbering)
+        if refs:
+            parts.append(refs)
+        report = "\n\n".join(parts)
+        allowed = {e["url"] for e in ledger.entries} | set(self.urls_fetched)
+        report, cut = guard_links(report, allowed)
+        self.links_cut += len(cut)
+        # What a cut link or a dropped id leaves behind: "a line ." -> "a line."
+        report = re.sub(r"[ \t]+([.,;:])", r"\1", report)
+        return report
+
+    def _time_exceeded_by(self, factor: float) -> bool:
+        """True once the run is ``factor`` times past its time budget — the
+        report still gets written past the budget, verification does not."""
+        if not getattr(self, "_start_time", 0):
+            return False
+        return (time.time() - self._start_time) > self.max_time * factor
 
     # ------------------------------------------------------------------
     # LLM helper
@@ -466,6 +655,12 @@ class DeepResearcher:
             )
             # Try to parse as JSON for structured plan
             parsed = self._parse_json_object(response)
+            if isinstance(parsed, dict):
+                sqs = parsed.get("sub_questions")
+                if isinstance(sqs, list):
+                    # `DR-1`. Kept as a list too: the coverage the stop
+                    # decision and the next round's searches go by.
+                    self.sub_questions = [str(q).strip() for q in sqs if str(q).strip()][:8]
             if parsed:
                 parts = []
                 if parsed.get("sub_questions"):
@@ -533,14 +728,30 @@ class DeepResearcher:
                 "that the report doesn't yet cover well."
             )
 
-        prompt = current_date_context() + QUERY_GEN_PROMPT.format(
-            question=question,
-            research_plan=self.research_plan or "(No plan — search broadly.)",
-            report=report or "(No findings yet.)",
-            round_num=round_num,
-            num_queries=num_queries,
-            round_instruction=round_instruction,
-        )
+        ledger = getattr(self, "ledger", None)
+        if ledger is not None and len(ledger) and getattr(self, "sub_questions", None):
+            # `DR-1`. Later rounds search where the evidence is thin, from a
+            # coverage table and the newest claims, not from a report that
+            # grows each round and crowds the model's context.
+            recent = ledger.compact(ledger.entries[-12:])
+            prompt = current_date_context() + COVERAGE_QUERY_PROMPT.format(
+                question=question,
+                coverage=self._coverage_table(),
+                recent=recent or "(none yet)",
+                searched="; ".join(sorted(self.queries_used))[:1500] or "(nothing yet)",
+                round_num=round_num,
+                num_queries=num_queries,
+                round_instruction=round_instruction,
+            )
+        else:
+            prompt = current_date_context() + QUERY_GEN_PROMPT.format(
+                question=question,
+                research_plan=self.research_plan or "(No plan — search broadly.)",
+                report=report or "(No findings yet.)",
+                round_num=round_num,
+                num_queries=num_queries,
+                round_instruction=round_instruction,
+            )
 
         try:
             response = await self._llm(
@@ -605,11 +816,18 @@ class DeepResearcher:
                 continue
             if not result:
                 continue
+            seen_pages = getattr(self, "_seen_pages", None)
+            if seen_pages is None:
+                seen_pages = self._seen_pages = {canonical_url(u) for u in self.urls_fetched}
             for r in result:
                 url = r.get("url", "")
-                if url and url not in self.urls_fetched:
+                # `DR-1`. The same page under another address (tracking
+                # parameters, AMP, www., a trailing slash) is read once.
+                page_key = canonical_url(url) if url else ""
+                if url and url not in self.urls_fetched and page_key not in seen_pages:
                     urls_to_fetch.append(r)
                     self.urls_fetched.add(url)
+                    seen_pages.add(page_key)
                     self.analyzed_urls.append({
                         "url": url,
                         "title": r.get("title", "") or url,
@@ -707,24 +925,23 @@ class DeepResearcher:
         if not page.get("success") or not page.get("content"):
             return None
 
-        content = page["content"]
-        # Truncate to avoid blowing up context, preferring paragraph boundary
-        if len(content) > self.max_content_chars:
-            truncated = content[:self.max_content_chars]
-            last_para = truncated.rfind('\n\n')
-            if last_para > self.max_content_chars * 0.8:
-                content = truncated[:last_para]
-            else:
-                content = truncated
+        full_content = page["content"]
+        # `DR-1`. Past the budget, keep the passages that bear on the question
+        # (with the page's opening), not the first max_content_chars: the
+        # answer on page 9 of a paper used to be cut off.
+        content = select_passages(full_content, question, self.max_content_chars)
 
+        sqs = getattr(self, "sub_questions", None) or []
+        sq_text = ("Sub-questions:\n" + "\n".join(f"{i + 1}. {q}" for i, q in enumerate(sqs))
+                   if sqs else "There are no sub-questions; use sq 0.")
         try:
             response = await self._llm(
                 [
-                    {"role": "user", "content": EXTRACTOR_SYSTEM.format(goal=question)},
+                    {"role": "user", "content": CLAIM_EXTRACTOR.format(goal=question, sub_questions=sq_text)},
                     untrusted_context_message("webpage", content),
                 ],
                 temperature=0.2,
-                max_tokens=2048,
+                max_tokens=3072,
                 timeout=self.extraction_timeout,
             )
             parsed = self._parse_json_object(response)
@@ -732,10 +949,12 @@ class DeepResearcher:
                 parsed["url"] = url
                 parsed["title"] = title or page.get("title", "")
                 parsed["og_image"] = page.get("og_image", "")
+                added = self._ledger_claims(parsed, full_content, len(sqs))
                 # Skip findings where the LLM says the page is useless
-                if is_low_quality(parsed.get("summary", "")):
+                if is_low_quality(parsed.get("summary", "")) and not added:
                     logger.info(f"Skipping low-quality extraction from {url}")
                     return None
+                parsed["claims"] = added
                 return parsed
             # If JSON parsing fails, treat entire response as evidence
             return {
@@ -750,6 +969,37 @@ class DeepResearcher:
             logger.warning(f"LLM extraction failed for {url}: {e}")
             return None
 
+    def _ledger_claims(self, parsed: Dict, page_text: str, n_sqs: int) -> List[str]:
+        """`DR-1`. Put the extractor's claims in the ledger. A claim is kept
+        only with a quote found on the page (word for word, or the page's own
+        closest sentence), so every claim the report cites points at text the
+        page holds. Returns the ids added."""
+        ledger = getattr(self, "ledger", None)
+        claims = parsed.get("claims")
+        if ledger is None or not isinstance(claims, list):
+            return []
+        added: List[str] = []
+        for c in claims[:12]:
+            if not isinstance(c, dict):
+                continue
+            claim = str(c.get("claim") or "").strip()
+            quote = locate_quote(str(c.get("quote") or ""), page_text)
+            if not claim or not quote:
+                continue
+            sq = c.get("sq")
+            try:
+                sq = int(sq) - 1 if sq not in (None, "") else None
+            except (TypeError, ValueError):
+                sq = None
+            if sq is not None and not 0 <= sq < n_sqs:
+                sq = None
+            entry = ledger.add(claim=claim[:400], quote=quote[:800], url=parsed["url"],
+                               title=parsed.get("title") or "", sq=sq,
+                               round_num=getattr(self, "round_count", 0))
+            if entry:
+                added.append(entry["id"])
+        return added
+
     # ------------------------------------------------------------------
     # SYNTHESIZE
     # ------------------------------------------------------------------
@@ -758,9 +1008,17 @@ class DeepResearcher:
         """LLM synthesizes all findings into an updated report."""
         # Format findings for the prompt
         window = findings[-self.synthesis_window:]
-        if len(findings) > self.synthesis_window:
-            logger.info(f"Synthesis using last {self.synthesis_window} of {len(findings)} findings")
         findings_text = self._format_findings(window)
+        if len(findings) > self.synthesis_window:
+            # `DR-1`. Older findings past the window used to be dropped; they
+            # now go in as one line each, so every page read is seen.
+            older = findings[:-self.synthesis_window]
+            logger.info(f"Synthesis: {len(window)} findings in full, {len(older)} in brief")
+            brief = "\n".join(
+                f"- [{f.get('title') or f.get('url', '')}]({f.get('url', '')}): "
+                f"{str(f.get('summary') or f.get('evidence') or '')[:240]}"
+                for f in older)
+            findings_text = f"Earlier findings in brief:\n{brief}\n\n{findings_text}"
 
         prompt = SYNTHESIZE_PROMPT.format(
             question=question,
@@ -790,12 +1048,19 @@ class DeepResearcher:
     async def _should_stop(self, question: str, report: str,
                            round_num: int) -> bool:
         """Let the LLM decide whether the report is comprehensive enough."""
-        prompt = STOP_PROMPT.format(
-            question=question,
-            report=report,
-            round_num=round_num,
-            max_rounds=self.max_rounds,
-        )
+        ledger = getattr(self, "ledger", None)
+        if ledger is not None and len(ledger) and getattr(self, "sub_questions", None):
+            prompt = COVERAGE_STOP_PROMPT.format(
+                question=question, coverage=self._coverage_table(),
+                round_num=round_num, max_rounds=self.max_rounds,
+            )
+        else:
+            prompt = STOP_PROMPT.format(
+                question=question,
+                report=report,
+                round_num=round_num,
+                max_rounds=self.max_rounds,
+            )
 
         try:
             response = await self._llm(
@@ -860,9 +1125,9 @@ class DeepResearcher:
                     timeout=180,
                 )
                 if len(expanded.split()) > len(result.split()):
-                    return expanded
+                    result = expanded
 
-            return result
+            return self._guard(result)
         except Exception as e:
             logger.error(f"Final report generation failed: {e}")
             return report  # return the evolving report as-is
@@ -870,6 +1135,18 @@ class DeepResearcher:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+    def _guard(self, text: str) -> str:
+        """`DR-1`. Unlink any source the run never read."""
+        allowed = set(getattr(self, "urls_fetched", None) or ())
+        ledger = getattr(self, "ledger", None)
+        if ledger is not None:
+            allowed |= {e["url"] for e in ledger.entries}
+        out, cut = guard_links(text, allowed)
+        if cut:
+            logger.info("Unlinked %d source(s) the run never read", len(cut))
+            self.links_cut = getattr(self, "links_cut", 0) + len(cut)
+        return out
+
     def _emit(self, **kwargs):
         """Send a progress event via the callback, if one is registered."""
         if self._progress:
@@ -1011,4 +1288,10 @@ class DeepResearcher:
             stats["Search"] = ", ".join(self.providers_used)
         if self.category:
             stats["Category"] = self.category.capitalize()
+        ledger = getattr(self, "ledger", None)
+        if ledger is not None and len(ledger):
+            stats["Evidence"] = len(ledger)
+        ver = getattr(self, "verification", None) or {}
+        if ver.get("checked"):
+            stats["Supported"] = f"{round(100 * ver['held'] / ver['checked'])}%"
         return stats

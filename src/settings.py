@@ -827,6 +827,10 @@ DEFAULT_SETTINGS = {
     # unbounded model/API bill. Other values are bounded to [60, 86400].
     # Tune via Settings or by editing data/settings.json.
     "research_run_timeout_seconds": 1800,
+    # `DR-1`. Check each cited sentence of a Deep Research report against the
+    # quotes it cites, rewriting or cutting what they do not support. One
+    # extra model call per section; off for a very slow model.
+    "research_verify_report": True,
     "agent_max_tool_calls": 0,
     "agent_max_rounds": 20,  # per-message agent step cap (clamped 1..200)
     # `P3-21` / `D-2026-09-08-02`. The local-inference `max_tokens` ceiling:

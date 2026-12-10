@@ -7442,6 +7442,7 @@ class TaskScheduler:
             max_report_tokens=max_tokens,
             extraction_timeout=extraction_timeout,
             extraction_concurrency=extraction_concurrency,
+            verify_report=bool(get_setting("research_verify_report", True)),  # `DR-1`
         )
 
         started_ts = time.time()
@@ -7497,6 +7498,9 @@ class TaskScheduler:
                 "raw_report": strip_thinking(report or ""),
                 "sources": ResearchHandler._extract_sources(findings),
                 "raw_findings": ResearchHandler._extract_raw_findings(findings),
+                # `DR-1`. Saved as the Research panel saves it.
+                "evidence": ResearchHandler.evidence_of(researcher),
+                "sub_questions": list(getattr(researcher, "sub_questions", None) or []),
                 "stats": stats,
                 "category": "scheduled",
                 "started_at": started_ts,

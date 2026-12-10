@@ -335,8 +335,10 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
             raise HTTPException(404, "No research result available")
         sources = research_handler.get_sources(session_id) or []
         raw_findings = research_handler.get_raw_findings(session_id) or []
+        evidence = research_handler.get_evidence(session_id)   # `DR-1`
         research_handler.clear_result(session_id)
-        return {"result": result, "sources": sources, "raw_findings": raw_findings}
+        return {"result": result, "sources": sources, "raw_findings": raw_findings,
+                "evidence": evidence}
 
     def _assert_owns_research(session_id: str, user: str) -> None:
         """404-not-403 ownership gate for a research session's on-disk JSON.
@@ -663,12 +665,14 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                     "raw_findings": d.get("raw_findings", []),
                     "category": d.get("category") or "",
                     "stopped": d.get("stopped") or "",      # `BRAIN-M-6`
+                    "evidence": d.get("evidence") or [],    # `DR-1`
                 }
             raise HTTPException(404, "No research result available")
         sources = research_handler.get_sources(session_id) or []
         raw_findings = research_handler.get_raw_findings(session_id) or []
         return {"result": result, "sources": sources, "raw_findings": raw_findings, "category": "",
-                "stopped": research_handler.get_stopped(session_id)}   # `BRAIN-M-6`
+                "stopped": research_handler.get_stopped(session_id),   # `BRAIN-M-6`
+                "evidence": research_handler.get_evidence(session_id)}  # `DR-1`
 
     @router.post("/api/research/spinoff/{session_id}")
     async def research_spinoff(session_id: str, request: Request):

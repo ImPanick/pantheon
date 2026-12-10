@@ -239,6 +239,7 @@ class ResearchHandler:
         extraction_timeout: int = None,
         extraction_concurrency: int = None,
         owner: str = "",
+        prior_evidence: list = None,
     ) -> dict:
         """Start research as a background task. Returns task info dict.
 
@@ -322,6 +323,7 @@ class ResearchHandler:
                         category=category,
                         extraction_timeout=extraction_timeout,
                         extraction_concurrency=extraction_concurrency,
+                        prior_evidence=prior_evidence,
                     ),
                     timeout=hard_timeout,
                 )
@@ -520,6 +522,30 @@ class ResearchHandler:
         return None
 
     @staticmethod
+    def evidence_of(researcher) -> list:
+        """`DR-1`. The researcher's evidence ledger as plain dicts ([] when none)."""
+        ledger = getattr(researcher, "ledger", None)
+        entries = getattr(ledger, "entries", None)
+        return [dict(e) for e in entries] if isinstance(entries, list) else []
+
+    def get_evidence(self, session_id: str) -> list:
+        """`DR-1`. A run's evidence ledger: live while it runs, else from disk."""
+        entry = self._active_tasks.get(session_id)
+        if entry and entry.get("researcher") is not None:
+            ev = self.evidence_of(entry["researcher"])
+            if ev:
+                return ev
+        path = _research_json_path(session_id)
+        if path is None or not path.exists():
+            return []
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        ev = data.get("evidence") if isinstance(data, dict) else None
+        return [e for e in ev if isinstance(e, dict)] if isinstance(ev, list) else []
+
+    @staticmethod
     def _extract_sources(findings: list) -> list:
         """Extract deduplicated [{url, title}] from findings, filtering low-quality ones."""
         seen = set()
@@ -622,6 +648,10 @@ class ResearchHandler:
                 "raw_report": entry.get("raw_report", ""),
                 "sources": sources,
                 "raw_findings": raw_findings,
+                # `DR-1`. The evidence ledger the report was written from, so a
+                # follow-up run keeps its claims and the Library can show them.
+                "evidence": self.evidence_of(researcher),
+                "sub_questions": list(getattr(researcher, "sub_questions", None) or []),
                 "stats": entry.get("stats"),
                 "category": entry.get("category"),
                 # `BRAIN-M-6` (P23-02): why a run with nothing in it stopped.
@@ -762,6 +792,7 @@ class ResearchHandler:
         category: str = None,
         extraction_timeout: int = None,
         extraction_concurrency: int = None,
+        prior_evidence: list = None,
     ) -> str:
         """
         Run iterative deep research using the LLM-in-the-loop DeepResearcher.
@@ -775,6 +806,7 @@ class ResearchHandler:
             prior_report: Previous report to continue from.
             prior_findings: Previous findings to build on.
             prior_urls: URLs already visited (won't re-fetch).
+            prior_evidence: The previous run's evidence ledger (`DR-1`).
 
         Returns:
             Formatted research report with expandable section and summary
@@ -817,7 +849,11 @@ class ResearchHandler:
                 llm_model=llm_model,
                 llm_headers=llm_headers,
                 max_rounds=max_rounds,
-                min_rounds=max(2, max_rounds - 2),
+                # `DR-1`. Was max(2, max_rounds - 2): Auto and chat pass 20,
+                # so the stop decision was first asked in round 18 and every
+                # run ended on the clock instead. Two rounds, then the
+                # evidence coverage and the model decide.
+                min_rounds=min(2, max(1, max_rounds)),
                 max_time=max_time,
                 max_report_tokens=_max_report_tokens,
                 extraction_timeout=_extraction_timeout,
@@ -827,6 +863,7 @@ class ResearchHandler:
                 progress_callback=progress_callback,
                 search_provider=search_provider,
                 category=category,
+                verify_report=bool(get_setting("research_verify_report", True)),
             )
             if _task_entry is not None:
                 _task_entry["researcher"] = researcher
@@ -837,6 +874,7 @@ class ResearchHandler:
                 prior_report=prior_report,
                 prior_findings=prior_findings,
                 prior_urls=prior_urls,
+                prior_evidence=prior_evidence,
             )
             elapsed = time.time() - start_time
 
@@ -874,6 +912,12 @@ class ResearchHandler:
             f"**Queries:** {stats.get('Queries', stats.get('Searches', '?'))}",
             f"**URLs Analyzed:** {stats.get('URLs', '?')}",
         ]
+        # `DR-1`. How many claims the report rests on, and how many of its
+        # cited sentences held when checked against their quotes.
+        if stats.get("Evidence"):
+            summary_lines.append(f"**Evidence:** {stats['Evidence']} claims")
+        if stats.get("Supported"):
+            summary_lines.append(f"**Supported:** {stats['Supported']}")
         summary_text = " | ".join(summary_lines)
 
         formatted = f"""---

@@ -70,6 +70,17 @@ async def do_manage_research(content: str, owner: Optional[str] = None) -> Dict:
         summary = d.get("result") or d.get("raw_report") or d.get("summary") or d.get("report") or "(no report body)"
         srcs = d.get("sources", []) or []
         out = f"# {d.get('query', '(untitled)')}\n\n{summary}"
+        # `DR-1`. How much evidence the report rests on and how much of it
+        # held when checked, so an agent can weigh the report.
+        st = d.get("stats") if isinstance(d.get("stats"), dict) else {}
+        ev = d.get("evidence") if isinstance(d.get("evidence"), list) else []
+        facts = []
+        if ev:
+            facts.append(f"{len(ev)} evidence claims")
+        if st.get("Supported"):
+            facts.append(f"{st['Supported']} of cited sentences supported by their sources")
+        if facts:
+            out += "\n\nEvidence: " + "; ".join(facts) + "."
         if srcs:
             out += "\n\nSources:\n" + "\n".join(
                 f"- {s.get('title') or s.get('url', '')}: {s.get('url', '')}" for s in srcs[:30]
