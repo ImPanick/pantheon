@@ -472,21 +472,23 @@ def test_the_three_populations_hold_at_their_counts():
     # `color:` rungs: a heading entry's level, a move button that cannot move
     # and the empty outline's line. Text, secondary on purpose. (Its footnotes
     # are chat markdown's, counted above.)
-    # 920 -> 925, 912 -> 917 bare: comments (`B2488`), five quiet `color:`
+    # 920 -> 919, 912 -> 911 bare: the outline's empty hint (B2487) now uses the
+    # shared empty state, so its own --fg-muted colour went with it.
+    # 919 -> 924, 911 -> 916 bare: comments (`B2488`), five quiet `color:`
     # rungs: the quoted passage, the panel's hint and empty lines, a resolved
     # comment's words, the go-to button of a comment whose passage is gone, and
     # the small action buttons. Text, secondary on purpose.
-    # 925 -> 927, 917 -> 919 bare: notes on the editor (`B2490`), two quiet
+    # 924 -> 926, 916 -> 918 bare: notes on the editor (`B2490`), two quiet
     # `color:` rungs: the Visual editor's placeholder and a written note's
     # quoted lines. Text, secondary on purpose.
-    # 927 -> 930, 919 -> 922 bare: note history (`B2491`), three quiet `color:`
+    # 926 -> 929, 918 -> 921 bare: note history (`B2491`), three quiet `color:`
     # rungs: the empty history line, a version's time, and a version's preview
     # text. Text, secondary on purpose.
-    assert len(uses) == 930, f"expected 930 uses of --fg-muted, found {len(uses)}"
+    assert len(uses) == 929, f"expected 929 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 922, (
-        f"expected 922 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 921, (
+        f"expected 921 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -560,10 +562,11 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 894 -> 895: the same lines, all `color:` (above).
     # 895 -> 898: the same lines, all `color:` (above).
     # 898 -> 901: the same lines, all `color:` (above).
-    # 901 -> 906: the same lines, all `color:` (above).
-    # 906 -> 908: the same lines, all `color:` (above).
-    # 908 -> 911: the same lines, all `color:` (above).
-    assert tally == {"color": 911, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 901 -> 900: the same lines, all `color:` (above).
+    # 900 -> 905: the same lines, all `color:` (above).
+    # 905 -> 907: the same lines, all `color:` (above).
+    # 907 -> 910: the same lines, all `color:` (above).
+    assert tally == {"color": 910, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():

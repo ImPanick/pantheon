@@ -113,7 +113,7 @@ def _rules() -> list[tuple[str, str]]:
 def test_no_rule_clips_trace_content_into_a_scroller_of_its_own():
     """The defect itself, stated as the property rather than as two selectors:
     nothing in the trace may pair a 300px cap with its own vertical scrollbar.
-    The five survivors elsewhere in the sheet are named, so this cannot pass by
+    The six survivors elsewhere in the sheet are named, so this cannot pass by
     the scan quietly narrowing."""
     offenders = []
     for selector, block in _rules():
@@ -121,10 +121,14 @@ def test_no_rule_clips_trace_content_into_a_scroller_of_its_own():
         overflow_y = _decl(block, "overflow-y") or _decl(block, "overflow")
         if height and height.replace(" ", "") == "300px" and overflow_y == "auto":
             offenders.append(selector.split()[-1])
+    # `.md-slash-menu` (`B2483`, 2026-12-09) is the document editor's `/`
+    # command menu: a dropdown under the cursor, like the two above it, and not
+    # trace content.
     assert offenders == [
         ".pane-model-dropdown",
         ".add-pane-dropdown",
         ".prompt-templates-list",
+        ".md-slash-menu",
         ".research-library-list",
         ".settings-nav-search-results",
     ], offenders
