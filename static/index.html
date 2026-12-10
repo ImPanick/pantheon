@@ -4727,6 +4727,15 @@
                 <label class="admin-switch"><input type="checkbox" id="ws-route-tools" aria-describedby="ws-route-tools-why"><span class="admin-slider"></span></label>
               </div>
 
+              <!-- `B2502`. Commands only in a workstation. -->
+              <div class="admin-toggle-row ws-toggle">
+                <div>
+                  <label class="admin-toggle-label" for="ws-commands-only">Agent commands only in a workstation</label>
+                  <div class="admin-toggle-sub" id="ws-commands-only-why">On: an agent's shell, Python, git and signed-in commands are never run on the machine Pantheon runs on, for admins too; for anyone without a workstation they are refused. Off: they run here when there is no workstation.</div>
+                </div>
+                <label class="admin-switch"><input type="checkbox" id="ws-commands-only" aria-describedby="ws-commands-only-why"><span class="admin-slider"></span></label>
+              </div>
+
               <!-- `P16-20` (`D-2026-10-25-02`). Reaching the local network. -->
               <div class="admin-toggle-row ws-toggle">
                 <div>
