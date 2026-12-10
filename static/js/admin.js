@@ -1502,6 +1502,8 @@ function _modelGenerationRowHtml(m) {
         <input type="number" step="0.05" min="0" max="2" placeholder="default" value="${esc(val('temperature'))}" data-ep-gen-field="temperature" style="${_GEN_INPUT_STYLE}"></label>
       <label style="display:inline-flex;gap:4px;align-items:center;">Top-p
         <input type="number" step="0.05" min="0" max="1" placeholder="default" value="${esc(val('top_p'))}" data-ep-gen-field="top_p" style="${_GEN_INPUT_STYLE}"></label>
+      <label style="display:inline-flex;gap:4px;align-items:center;" title="The window the server holds for this model. Pantheon trusts it over what the server reports, and sends it to Ollama as num_ctx.">Context
+        <input type="number" step="1024" min="512" max="10000000" placeholder="as reported" value="${esc(val('context_window'))}" data-ep-gen-field="context_window" style="${_GEN_INPUT_STYLE}width:88px;"></label>
       <button type="button" class="admin-btn-sm" data-ep-gen-save>Save</button>
       <button type="button" class="admin-btn-sm" data-ep-gen-clear>Clear</button>
     </span>
