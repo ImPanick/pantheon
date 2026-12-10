@@ -462,9 +462,10 @@ def test_the_three_populations_hold_at_their_counts():
     # 909 -> 912, 901 -> 904 bare: the template picker (`B2485`), three quiet
     # `color:` rungs: its close button, a template's note and its meta line.
     # Text, secondary on purpose.
-    # 912 -> 916, 904 -> 908 bare: the outline (`B2487`), four quiet `color:`
-    # rungs: its heading levels, a move button while it cannot move, and the
-    # panel's counts. Text, secondary on purpose.
+    # 912 -> 916, 904 -> 908 bare: the outline (`B2487`), four quiet
+    # `color:` rungs: a heading entry's level, a move button that cannot
+    # move, the empty outline's line and the footnotes under the page. Text,
+    # secondary on purpose.
     assert len(uses) == 916, f"expected 916 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
