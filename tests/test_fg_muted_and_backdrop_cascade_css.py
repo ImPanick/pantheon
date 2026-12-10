@@ -472,15 +472,17 @@ def test_the_three_populations_hold_at_their_counts():
     # `color:` rungs: a heading entry's level, a move button that cannot move
     # and the empty outline's line. Text, secondary on purpose. (Its footnotes
     # are chat markdown's, counted above.)
-    # 920 -> 925, 912 -> 917 bare: comments (`B2488`), five quiet `color:`
+    # 920 -> 919, 912 -> 911 bare: the outline's empty hint (B2487) now uses the
+    # shared empty state, so its own --fg-muted colour went with it.
+    # 919 -> 924, 911 -> 916 bare: comments (`B2488`), five quiet `color:`
     # rungs: the quoted passage, the panel's hint and empty lines, a resolved
     # comment's words, the go-to button of a comment whose passage is gone, and
     # the small action buttons. Text, secondary on purpose.
-    assert len(uses) == 925, f"expected 925 uses of --fg-muted, found {len(uses)}"
+    assert len(uses) == 924, f"expected 924 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 917, (
-        f"expected 917 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 916, (
+        f"expected 916 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -554,8 +556,9 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 894 -> 895: the same lines, all `color:` (above).
     # 895 -> 898: the same lines, all `color:` (above).
     # 898 -> 901: the same lines, all `color:` (above).
-    # 901 -> 906: the same lines, all `color:` (above).
-    assert tally == {"color": 906, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 901 -> 900: the same lines, all `color:` (above).
+    # 900 -> 905: the same lines, all `color:` (above).
+    assert tally == {"color": 905, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():
