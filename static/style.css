@@ -53565,3 +53565,9 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-clean-l { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; cursor: pointer; }
 .cde-clean-p { font-family: var(--font-mono, monospace); color: var(--ctl-text); word-break: break-all; }
 .cde-clean-n { flex: 1 1 100%; padding-left: 22px; color: var(--ctl-text-2); font-size: 12px; }
+/* `B2502`. A command that ran on Pantheon's own machine: the same label as the
+   workstation's, a shade quieter, since it is where commands ran before. */
+.agent-thread-where.agent-thread-where-server {
+  font-weight: 500;
+  background: transparent;
+}
