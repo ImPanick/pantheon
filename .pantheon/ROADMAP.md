@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 1841 | 81 | 0 | **1596** |
-| **Total** | | **2336** | **98** | **3** | **2071** |
+| Backlog | Bugs and hardening found in flight | 1843 | 81 | 0 | **1598** |
+| **Total** | | **2338** | **98** | **3** | **2073** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Two holes found while reading upstream's October harness (2026-12-09)
+
+**2338 tracked, 2073 done.** `odysseus-ideas` (`B2474`, `B2475`). While reading upstream's harness work for ideas, two of its security fixes pointed at holes Pantheon still had: an admin's API token reached the LAN through `web_fetch`, and the network agent's credential went out through any proxy the environment named. Both closed. Branch `claude/odysseus-security`, on top of `claude/odysseus-quick-wins`.
 
 ### Four small ideas from Odysseus, rebuilt here (2026-12-09)
 
@@ -24628,3 +24632,5 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2471** **A trimmed tool history keeps its pictures, drops empty calls once, and joins words to the call they lead into.** The owner, 2026-12-09: *"implement those"*. `_sanitize_llm_messages` read an assistant turn's `content` as text, so a turn whose content is a list (an image result) counted as empty and was dropped with its call; `context_compactor._sanitize_tool_messages` crashed on the same list. Both now count a non-empty list as content. A plain assistant sentence followed by an assistant tool call (what a trim leaves behind) is folded into that call's turn, so providers that refuse two assistant turns in a row accept it, unless either carries reasoning or the first is the reference-context boundary. Running the repair twice gives what running it once gives. `Verify:` `tests/test_a_trimmed_tool_history_still_reaches_the_model.py`. — agent:`odysseus-ideas`
 - [x] **B2472** **A Podman container is a container.** The owner, 2026-12-09: *"implement those"*. Four places decided "am I in a container" by `/.dockerenv` alone (`routes/model_routes.py`, `app.py` runtime info, `src/local_browser.py`, `src/diagnostic_bundle.py`), so under Podman the host gateway was never tried and diagnostics said no container. `src/host_docker_access.running_in_container()` also reads `/run/.containerenv`, the `container` variable Podman and systemd set, and a `libpod` cgroup, and all four now ask it. `Verify:` `tests/test_a_podman_container_is_a_container.py`. — agent:`odysseus-ideas`
 - [x] **B2473** **You.com is a search provider.** The owner, 2026-12-09: *"implement those"*. `services/search/providers.you_com_search` posts to You.com's search API through `_paced_request` with the key in `X-API-Key`, maps SafeSearch and the time filter, and reads web and news results into the usual title, address and snippet, without duplicates. The key is `you_com_api_key` in Settings > Search (a secret, redacted like the others) or `YDC_API_KEY` in the environment; with neither it sends nothing and returns no results. Nothing is on by default. `Verify:` `tests/test_you_com_is_a_search_provider.py`. — agent:`odysseus-ideas`
+- [x] **B2474** **A run driven by an API token never reaches the LAN.** Found 2026-12-09 reading upstream's web-fetch authority fix for ideas (the owner: *"Implement a plan to do all others as well"*). `B70` caps a token's run at the non-admin tool list, but the LAN grant inside `web_fetch` (`outbound_fetch.lan_reach_for`, `B1459`) asked only whether the owner may use the workstation, and a token's owner is the admin who minted it, so a token's chat could read a router page at `http://192.168.1.1/`. `tool_execution.execute_tool_block` now marks a token's tool calls (`outbound_fetch.mark_token_run`, reset when the call ends) and `lan_reach_for` opens no grant inside one. `agent_browser` and `network` were already not offered to a token (`local_browser.unavailable_reason`). `Verify:` `tests/test_a_tokens_fetch_stays_on_the_public_internet.py`. — agent:`odysseus-ideas`
+- [x] **B2475** **The network agent's credential goes to the agent and nowhere else.** Found 2026-12-09 reading upstream's host-bridge fix. `netagent_client.call` and `exec_on_host` sent the bearer token on `paced_http`'s own client, which reads proxy settings from the environment and follows redirects, so with `HTTP_PROXY` set and the agent on a plain-http address the proxy received the token in the clear. Both now go out on `_agent_client`, which reads no proxy settings and follows no redirect, as `workstation_client` already does; still paced. `Verify:` `tests/test_the_host_agent_token_never_meets_a_proxy.py`. — agent:`odysseus-ideas`
