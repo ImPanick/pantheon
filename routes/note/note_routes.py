@@ -18,6 +18,7 @@ from src.env_flags import env_flag
 from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.constants import DATA_DIR
 from src.upload_handler import reserve_upload_references
+from src.note_edits import note_base_is_current  # `B2490`
 from sqlalchemy.orm.attributes import flag_modified
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
@@ -63,6 +64,10 @@ class NoteUpdate(BaseModel):
     agent_status: Optional[str] = None
     agent_session_title: Optional[str] = None
     agent_stream_completed_at: Optional[str] = None
+    # `B2490`. What the note editor saw when it opened (title, content, items
+    # as text and tick). A save whose base the note no longer matches is
+    # refused with 409; see `src/note_edits.py`.
+    base: Optional[dict] = None
 
 
 # ---------------------------------------------------------------------------
@@ -757,6 +762,10 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
             # let any user touch a row whose owner field was null/empty.
             if user is not None and note.owner != user:
                 raise HTTPException(404, "Note not found")
+            # `B2490`: the note changed since the editor opened it. Save
+            # nothing and send the newer copy; the editor keeps its draft.
+            if not note_base_is_current(note.title, note.content, note.items, body.base):
+                raise HTTPException(409, {"error": "note_changed", "note": _note_to_dict(note)})
 
             _reserve_note_uploads(
                 user,

@@ -119,7 +119,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 |---|---|
 | **`document.js`** | Tabbed document editor, AI edit suggestions, Markdown/HTML/CSV editing, document streaming (`streamDocOpen`/`streamDocDelta`), and panel state. |
 | **`documentLibrary.js`** | Document library modal. |
-| **`mdLiveEditor.js`** | The Visual view of a markdown document (`B2479`, `B2480`): the stored text in CodeMirror 6 with markup hidden off the cursor's line, tables, formulas, Mermaid, pictures and task boxes drawn until the cursor reaches them, and `mirrorTextarea`, which keeps the document window's textarea the one source everything else reads. Its parser is CommonMark plus GitHub's tables, task lists and strikethrough (`docMarkdown`, `B2489`). |
+| **`mdLiveEditor.js`** | The Visual view of a markdown document (`B2479`, `B2480`): the stored text in CodeMirror 6 with markup hidden off the cursor's line, tables, formulas, Mermaid, pictures and task boxes drawn until the cursor reaches them, and `mirrorTextarea`, which keeps the document window's textarea the one source everything else reads. Its parser is CommonMark plus GitHub's tables, task lists and strikethrough (`docMarkdown`, `B2489`). Notes use it too (`noteEditor.js`, `B2490`). |
 | **`mdRibbon.js`** | The writing ribbon over a markdown document (`B2481`): its groups and buttons, and the plain-text edits behind them (paragraph styles, indent by marker width, clear formatting, tables, formulas, diagrams, footnotes, word count), worked out from the text so Visual and Source make the same edit. |
 | **`mdSlash.js`** | The slash menu in a written document (`B2483`): the commands it offers, when a typed `/` opens it (start of a line or after a space, never in a code fence or a path), how a query narrows it, and the section a section command works on (heading to the next heading at its level, subsections included), all worked out from the text. |
 | **`docTemplates.js`** | Document templates in the editor (`B2485`): Save as template (asks for a name, and before replacing one that is taken) and the New from template picker, whose Use asks for each field and hands back the filled document, Edit hands back the template's text, and Delete removes it. The rules for fields live on the server in `src/document_templates.py`. |
@@ -149,6 +149,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 | **`calendar.js`** / **`calendar/utils.js`** | Calendar views and event forms. Reminders are stored as Notes; `notes.js` owns notification dispatch so they cannot fire twice. |
 | **`tasks.js`** | Scheduled task/recurring LLM job UI. |
 | **`notes.js`** | Notes and todo panel, reminders, pinboard. |
+| **`noteEditor.js`** | A note's text in the documents' Visual editor (`B2490`): `attachNoteEditor` puts `mdLiveEditor.js` beside the note form's textarea and mirrors the two; `noteBase` and `draftFromSave` are the client half of refusing a save made from an old copy (`src/note_edits.py`). |
 
 ---
 

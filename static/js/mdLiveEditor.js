@@ -269,7 +269,7 @@ export function liveTheme(cm) {
 }
 
 /** Everything the Visual editor is made of, for a document of markdown. */
-export function liveExtensions(cm, { onChange = null, onSelection = null, blocks = null, keys = [] } = {}) {
+export function liveExtensions(cm, { onChange = null, onSelection = null, blocks = null, keys = [], extensions = [] } = {}) {
   const { EditorView, keymap, drawSelection, highlightActiveLine } = cm.view;
   const { EditorState } = cm.state;
   const c = cm.commands;
@@ -288,6 +288,9 @@ export function liveExtensions(cm, { onChange = null, onSelection = null, blocks
     pantheonTheme(cm),
     liveTheme(cm),
     livePreview(cm, { blocks }),
+    // `B2490`: what one place needs and the others don't (a note's
+    // placeholder and its smaller size), last, so it can lean on the rest.
+    ...extensions,
   ];
   if (onChange || onSelection) {
     out.push(EditorView.updateListener.of((u) => {
@@ -331,13 +334,14 @@ export function minimalChange(a, b) {
 
 /**
  * The Visual editor, in `parent`. `text` is where it starts; `onChange(text)`
- * hears every edit the person makes (never one `setText` made). Returns
+ * hears every edit the person makes (never one `setText` made); `extensions`
+ * are added after the editor's own. Returns
  * `{view, getText, setText, load, select, focus, destroy}`.
  */
-export function createMdLiveEditor(cm, parent, { text = '', onChange = null, onSelection = null, blocks = null, keys = [] } = {}) {
+export function createMdLiveEditor(cm, parent, { text = '', onChange = null, onSelection = null, blocks = null, keys = [], extensions: extra = [] } = {}) {
   const { EditorView } = cm.view;
   const { EditorState } = cm.state;
-  const extensions = liveExtensions(cm, { onChange, onSelection, blocks, keys });
+  const extensions = liveExtensions(cm, { onChange, onSelection, blocks, keys, extensions: extra });
   const make = (doc) => EditorState.create({ doc, extensions });
   const view = new EditorView({ state: make(String(text ?? '')), parent });
   const tag = EXTERNAL_TAG(cm);

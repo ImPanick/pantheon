@@ -17906,7 +17906,7 @@ mark.doc-find-mark.current {
 }
 .doc-md-live .cm-editor { height: 100%; }
 /* The app's ring paints on .cm-content, the focused element; this hides only CodeMirror's own dotted box around the wrapper. */
-.doc-md-live .cm-editor.cm-focused { outline-color: transparent; }
+:is(.doc-md-live, .note-md-live) .cm-editor.cm-focused { outline-color: transparent; }
 .doc-editor-wrap.doc-font-m .doc-md-live { --doc-font-size: 15px; }
 .doc-editor-wrap.doc-font-l .doc-md-live { --doc-font-size: 17px; }
 .doc-editor-wrap.md-visual-active:not(.diff-mode) > .doc-md-live { display: block; }
@@ -17917,8 +17917,8 @@ mark.doc-find-mark.current {
    diagram, picture) is drawn by the Preview's renderer and turns back into
    its text when the cursor reaches it, so it reads as a quiet panel that says
    it can be clicked, never as a second document. */
-.doc-md-live .cm-md-drawn { cursor: text; }
-.doc-md-live div.cm-md-drawn {
+:is(.doc-md-live, .note-md-live) .cm-md-drawn { cursor: text; }
+:is(.doc-md-live, .note-md-live) div.cm-md-drawn {
   margin: 6px 0;
   padding: 6px 8px;
   border-radius: 8px;
@@ -17926,16 +17926,16 @@ mark.doc-find-mark.current {
   overflow-x: auto;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
-.doc-md-live div.cm-md-drawn:hover {
+:is(.doc-md-live, .note-md-live) div.cm-md-drawn:hover {
   border-color: var(--ctl-edge);
   background: var(--ctl-tint);
 }
-.doc-md-live .cm-md-drawn-math { text-align: center; }
-.doc-md-live .cm-md-drawn-image img { max-width: 100%; height: auto; border-radius: 6px; }
-.doc-md-live .cm-md-drawn-table table { margin: 0 !important; }
-.doc-md-live span.cm-md-drawn-math-inline { padding: 0 1px; border-radius: 4px; }
-.doc-md-live span.cm-md-drawn-math-inline:hover { background: var(--ctl-tint); }
-.doc-md-live .cm-md-task {
+:is(.doc-md-live, .note-md-live) .cm-md-drawn-math { text-align: center; }
+:is(.doc-md-live, .note-md-live) .cm-md-drawn-image img { max-width: 100%; height: auto; border-radius: 6px; }
+:is(.doc-md-live, .note-md-live) .cm-md-drawn-table table { margin: 0 !important; }
+:is(.doc-md-live, .note-md-live) span.cm-md-drawn-math-inline { padding: 0 1px; border-radius: 4px; }
+:is(.doc-md-live, .note-md-live) span.cm-md-drawn-math-inline:hover { background: var(--ctl-tint); }
+:is(.doc-md-live, .note-md-live) .cm-md-task {
   margin: 0 6px 0 0;
   vertical-align: -2px;
   width: 15px;
@@ -41907,6 +41907,49 @@ body.notes-mobile-mode.notes-drag-mode .note-card-pin.active {
   font-family: inherit;
 }
 .note-form-content:focus { border-color: var(--fg); }
+
+/* `B2490`: a note's text in the documents' Visual editor
+   (`static/js/noteEditor.js`). It takes the textarea's place and look; the
+   textarea stays in the form, unseen, as what Save reads. While the phone's
+   reading view shows (`note-form-reading`), the editor waits behind it. */
+.note-form-content.note-form-content--live { display: none; }
+.note-md-live {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 8px;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: text;
+}
+.note-md-live:focus-within { border-color: var(--fg); }
+.note-md-live .cm-placeholder { color: color-mix(in oklab, var(--fg) 45%, var(--fg-muted)); }
+.note-form-reading .note-md-live { display: none; }
+.note-fullscreen-overlay .note-md-live {
+  font-size: 15px;
+  min-height: 55vh;
+}
+
+/* `B2490`: a note's text drawn as markdown, on its card and in the phone's
+   reading view, with the renderer the chat and the documents use. */
+.note-md { white-space: normal; }
+.note-md p { margin: 0 0 0.45em; }
+.note-md > :last-child { margin-bottom: 0; }
+.note-md :is(h1, h2, h3, h4, h5, h6) { margin: 0.3em 0 0.25em; line-height: 1.25; font-weight: 650; }
+.note-md h1 { font-size: 1.35em; }
+.note-md h2 { font-size: 1.2em; }
+.note-md h3 { font-size: 1.1em; }
+.note-md :is(h4, h5, h6) { font-size: 1em; }
+.note-md :is(ul, ol) { margin: 0 0 0.45em; padding-left: 1.3em; }
+.note-md blockquote {
+  margin: 0 0 0.45em;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+  color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
+}
+.note-md pre { white-space: pre-wrap; margin: 0 0 0.45em; }
+.note-md a { color: var(--link-fg); text-decoration: underline; text-underline-offset: 2px; }
+.note-md img { max-width: 100%; height: auto; }
+.note-content-preview.note-md :is(.run-code, .edit-code, .copy-code) { display: none; }
 
 .note-form-meta {
   display: flex;

@@ -12187,7 +12187,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
           text: ta.value,
           onChange: (text) => mirror && mirror.fromEditor(text),
           onSelection: (anchor, head) => { if (mirror) mirror.selectionFromEditor(anchor, head); _syncRibbonState(); _slashCheck(); },
-          blocks: mod.liveBlocks(_drawMdBlock),
+          blocks: mod.liveBlocks(markdownModule.drawLiveBlock),   // `B2480`
           keys: [
             { key: 'Mod-b', run: fmt('bold') },
             { key: 'Mod-i', run: fmt('italic') },
@@ -12202,22 +12202,6 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       })().catch((e) => { _mdLiveLoading = null; throw e; });
     }
     return _mdLiveLoading;
-  }
-
-  /**
-   * `B2480`. How the Visual view draws a table, a diagram, a formula or a
-   * picture: with the Preview's own renderer, so the two never disagree. A
-   * formula on its own is typeset straight from KaTeX; a block goes through
-   * `mdToHtml`, then the math and Mermaid passes the Preview runs.
-   */
-  function _drawMdBlock(kind, text, el) {
-    if (kind === 'math-inline') {
-      return markdownModule.ensureKatex().then((katex) => {
-        el.innerHTML = katex.renderToString(text, { displayMode: false, throwOnError: false });
-      });
-    }
-    el.innerHTML = markdownModule.mdToHtml(text);
-    return Promise.all([markdownModule.renderMath(el), markdownModule.renderMermaid(el)]);
   }
 
   function _syncMdVisual(lang) {

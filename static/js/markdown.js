@@ -1358,6 +1358,23 @@ function _keepDiagramWidth(nodes) {
   });
 }
 
+/**
+ * `B2480`, shared by `B2490`. How the Visual editor (`mdLiveEditor.js`) draws
+ * a table, a diagram, a formula or a picture, for documents and notes alike:
+ * with the Preview's own renderer, so the two never disagree. A formula on
+ * its own is typeset straight from KaTeX; a block goes through `mdToHtml`,
+ * then the math and Mermaid passes the Preview runs.
+ */
+export function drawLiveBlock(kind, text, el) {
+  if (kind === 'math-inline') {
+    return ensureKatex().then((katex) => {
+      el.innerHTML = katex.renderToString(text, { displayMode: false, throwOnError: false });
+    });
+  }
+  el.innerHTML = mdToHtml(text);
+  return Promise.all([renderMath(el), renderMermaid(el)]);
+}
+
 const markdownModule = {
   escapeHtml,
   mdToHtml,
@@ -1375,6 +1392,7 @@ const markdownModule = {
   renderMath,
   ensureMermaid,
   ensureKatex,
+  drawLiveBlock,
   // `B1675`: where KaTeX's sheet is, for the export that has to keep it.
   KATEX_CSS,
 };
