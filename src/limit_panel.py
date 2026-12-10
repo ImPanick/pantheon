@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The Limits card's report: every instance-wide limit, its effective value, and
-the layer that decided it. `B2511`, re-opening `P12-07`.
+the layer that decided it. `B2514`, re-opening `P12-07`.
 
 `P12-07` was closed as a deliberate defer by `D-2026-10-17-02` §5 — "re-open
 the phase, not the row, when a second account exists". Multi-user is real now,

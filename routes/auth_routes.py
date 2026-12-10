@@ -1848,7 +1848,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
     async def settings_limit_sources(request: Request):
         """Whoever runs the instance (`require_operator`, `B683`): every instance-wide limit, now.
 
-        `B2511`, re-opening `P12-07` (`D-2026-10-17-02` §5's own condition: a
+        `B2514`, re-opening `P12-07` (`D-2026-10-17-02` §5's own condition: a
         second account exists). One row per `LIMIT_RANGES` key — the stored
         value, the effective value, the layer that decided it (`setting`, `env`
         with the variable's name, or `default`), the floor and ceiling — so the

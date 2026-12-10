@@ -414,7 +414,7 @@ class UploadHandler:
         # attach is rejected mid-batch (issue #1346: "5 work, 6 fail"). Burst abuse
         # is separately bounded by max_concurrent_uploads. Headroom for a few full
         # batches per minute.
-        # `B2511`: the two `60`s live in `src/upload_limits.py` now, where the
+        # `B2514`: the two `60`s live in `src/upload_limits.py` now, where the
         # Limits card reads the same bottom layer this handler starts from.
         self.upload_rate_limit = DEFAULT_UPLOAD_RATE_LIMIT  # 60 file-uploads per window per IP
         self.upload_rate_window = DEFAULT_UPLOAD_RATE_WINDOW_SECONDS  # 60 seconds
@@ -486,7 +486,7 @@ class UploadHandler:
         keeps the throttles, and making the number policy is a different act
         from removing the limiter.
         """
-        # `B2511`: through the one resolver the Limits card also asks, with
+        # `B2514`: through the one resolver the Limits card also asks, with
         # `LIMIT_RANGES`' bounds — (1, 100,000), the numbers this call spelled.
         from src.upload_limits import resolve_upload_rate_detail
         return resolve_upload_rate_detail(

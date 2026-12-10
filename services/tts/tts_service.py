@@ -200,7 +200,7 @@ class TTSService:
         # rewrites it.
         self._failure: Optional[str] = None
         
-        # `B2511`: the 500 MB is `DEFAULT_TTS_CACHE_MAX_BYTES` in
+        # `B2514`: the 500 MB is `DEFAULT_TTS_CACHE_MAX_BYTES` in
         # `src/upload_limits.py`, where the Limits card reads it too.
         from src.upload_limits import DEFAULT_TTS_CACHE_MAX_BYTES
         try:

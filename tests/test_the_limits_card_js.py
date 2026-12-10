@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2511` — the Limits card, driven under node.
+"""`B2514` — the Limits card, driven under node.
 
 `static/js/settings/limits.js` is mounted on **the card's own markup**, cut out
 of `static/index.html` and parsed (`installHtmlParsing`), and fed **the real

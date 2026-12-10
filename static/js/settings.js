@@ -27,7 +27,7 @@ import { createMcpPresetPicker } from './settings/mcpPresets.js';
 // `P22-22`: build a server in your workstation, and *Try* a tool.
 import { mountBuildsSent, mountMcpBuild, mountMcpBuildDoor, mountToolTry, sentNotice } from './settings/mcpBuild.js';
 import { bindSettingsSearch } from './settings/search.js';
-import { mountInstanceLimits } from './settings/limits.js';   // `B2511`
+import { mountInstanceLimits } from './settings/limits.js';   // `B2514`
 import { bindSettingsSidebar } from './settings/sidebar.js';
 import { initPushSettings, turnOffHere as turnPushOffHere } from './settings/push.js';
 import {
@@ -2948,7 +2948,7 @@ async function initEnvBackedFlags() {
   await render();
 }
 
-/* ── Limits (`B2511`, re-opening `P12-07`) ──
+/* ── Limits (`B2514`, re-opening `P12-07`) ──
    Every key in `LIMIT_RANGES` — upload sizes, the upload pace, the sign-in
    throttles, the character budgets of a message — could be written through
    `POST /api/auth/settings` and from nowhere in this page. The card draws one
@@ -4027,7 +4027,7 @@ function initAll() {
     initInboxCheckInterval();   // `B1152` (f-mail)
     initRetentionWindows();   // `B1539`
     initEnvBackedFlags();   // B95
-    initInstanceLimits();   // `B2511`
+    initInstanceLimits();   // `B2514`
     initAgentBudget();   // H18
     initTaskModel();     // H18
     initReasoningCache();   // `B2241`: the models and numbers, an admin's

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // static/js/settings/limits.js — the Limits card in Settings → System.
 //
-// `B2511`, re-opening `P12-07` (`D-2026-10-17-02` §5 deferred it "until a
+// `B2514`, re-opening `P12-07` (`D-2026-10-17-02` §5 deferred it "until a
 // second account exists"; one does). Every key in `src.settings.LIMIT_RANGES`
 // — the upload byte caps, the upload pace, the sign-in throttles, the
 // character budgets of a message — had a write path (`POST /api/auth/settings`,

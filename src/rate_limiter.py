@@ -52,7 +52,7 @@ class RateLimiter:
         making the number policy is a different act from removing the limiter,
         and a resolver that could return 0 would erase the difference.
         """
-        # `B2511`: through `effective_detail`, so the number the Limits card
+        # `B2514`: through `effective_detail`, so the number the Limits card
         # shows and the number `check()` enforces are one computation.
         detail = self.effective_detail(owner)
         return detail["max_requests"]["value"], detail["window_seconds"]["value"]
@@ -65,7 +65,7 @@ class RateLimiter:
     WINDOW_SECONDS_BOUNDS = (1, 86_400)
 
     def effective_detail(self, owner: str | None = None) -> dict:
-        """`effective`, with the layer that decided each half (`B2511`).
+        """`effective`, with the layer that decided each half (`B2514`).
 
         `{"max_requests": {...}, "window_seconds": {...}}`, each
         `{"value", "source", "clamped", "key", "default"}`. `source` is

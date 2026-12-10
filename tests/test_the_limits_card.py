@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2511` — the Limits card's report (`P12-07`, re-opened).
+"""`B2514` — the Limits card's report (`P12-07`, re-opened).
 
 `src/limit_panel.py` is what `GET /api/auth/settings/limit-sources` returns: one
 row per `LIMIT_RANGES` key with the stored value, the effective value, the layer

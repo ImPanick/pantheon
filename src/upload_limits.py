@@ -164,7 +164,7 @@ ICS_MAX_BYTES = read_byte_limit_env(*BYTE_LIMITS["ics_max_bytes"])
 # value stops the process at boot, not at somebody's upload.
 FONT_UPLOAD_MAX_BYTES = read_byte_limit_env(*BYTE_LIMITS["font_upload_max_bytes"])
 
-# `B2511`. The built-in defaults of the two byte caps that live with the
+# `B2514`. The built-in defaults of the two byte caps that live with the
 # modules enforcing them, lifted out of those modules so the Limits card
 # (`src/limit_panel.py`) reports the same number without importing them —
 # `routes/backup_routes.py` pulls in the memory store and
@@ -252,7 +252,7 @@ MIN_MAX_FILES_PER_REQUEST = 1
 MAX_MAX_FILES_PER_REQUEST = 1000
 
 
-# ── Uploads per window (`P12-05b`, `B2511`) ────────────────────────────────
+# ── Uploads per window (`P12-05b`, `B2514`) ────────────────────────────────
 #
 # `UploadHandler.__init__` held these as two bare `60`s. They are the bottom
 # layer of `effective_upload_rate_limit` / `effective_upload_rate_window`, and

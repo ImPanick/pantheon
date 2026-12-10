@@ -55,7 +55,7 @@ def test_the_tts_cache_limit_keeps_its_number_in_one_place():
     """`Law 13`. The fix is `${VAR:-}` and not `${VAR:-524288000}` on purpose:
     the number belongs to the code that uses it, and writing it into three
     compose files would be three more places to change it."""
-    # `B2511` moved the number's home to `src/upload_limits.py`, beside the other
+    # `B2514` moved the number's home to `src/upload_limits.py`, beside the other
     # byte caps' defaults, so the Limits card can read it without importing the
     # speech engines. The service reads the name, and carries no copy of its own.
     home = (_REPO / "src" / "upload_limits.py").read_text(encoding="utf-8")
