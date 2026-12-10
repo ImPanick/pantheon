@@ -7,6 +7,14 @@
 // filter applied, a card's state in words and in a lamp, where a dropped card
 // lands, what a person may do on a board, and the waits of the live feed.
 // `boardsView.js` owns the DOM; `boardsPage.js` the address.
+//
+// The owner, 2026-12-10, on the board's task list: "heavy inspiration from
+// your own taskboard here... to include the "ALL | Suggested | Scheduled" for
+// the Apollo taskboard. I want to also have the progress circle indicative of
+// the current progress of the tasker.. etc." So a board shows All its cards,
+// the Suggested ones (put forward by Apollo or an agent, not started by
+// anyone) or the Scheduled ones (with a due date, soonest first), as columns
+// or as a list, and every card wears a ring filled by its finished steps.
 
 /** The six columns a board starts with, in order. */
 export const COLUMN_KINDS = ['inbox', 'backlog', 'ready', 'in_progress', 'review', 'done'];
@@ -18,6 +26,13 @@ export const AUTOPILOT = [
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'];
 export const KINDS = ['task', 'bug', 'feature', 'chore', 'idea', 'research', 'seo', 'crm', 'ops', 'docs'];
 export const ROLES = ['viewer', 'editor', 'admin'];
+/** What a board shows: every card, the suggested ones, or the scheduled ones. */
+export const SHOWS = [
+  ['all', 'All', 'Every card on the board.'],
+  ['suggested', 'Suggested', 'Cards Apollo or an agent put forward that nobody has started.'],
+  ['scheduled', 'Scheduled', 'Cards with a due date, soonest first.'],
+];
+export const LAYOUTS = ['columns', 'list'];
 
 // ── the page's address ──────────────────────────────────────────────────────
 
@@ -75,11 +90,58 @@ export function matches(card, filter, me = '') {
   });
 }
 
+/** The kind of the column a card stands in (`inbox` … `done`). */
+export function columnOf(card, view) {
+  if (card && card.column) return card.column;
+  const col = ((view && view.columns) || []).find((c) => c.id === (card && card.column_id));
+  return (col && col.kind) || '';
+}
+
+/** Whether a card started: a goal holds it (open or done) or it has moved
+ *  past Ready. */
+function _started(card, kind) {
+  return !!(card.goal && card.goal.state) || ['in_progress', 'review', 'done'].includes(kind);
+}
+
+/** Suggested: Apollo or an agent put it forward and nobody has started it —
+ *  a lead proposed for the person's press, or a card an agent, an issue, a
+ *  plan or QA filed that still waits in Inbox, Backlog or Ready. */
+export function suggested(card, view) {
+  if (!card || card.archived) return false;
+  const kind = columnOf(card, view);
+  if (_started(card, kind)) return false;
+  if (card.proposal) return true;
+  return !!card.source && card.source !== 'person' && ['inbox', 'backlog', 'ready'].includes(kind);
+}
+
+/** Scheduled: it has a due date and is not done. */
+export function scheduled(card, view) {
+  return !!(card && !card.archived && card.due) && columnOf(card, view) !== 'done';
+}
+
+/** Whether `card` belongs in what the board shows (`all`, `suggested`, `scheduled`). */
+export function shows(card, show, view) {
+  if (show === 'suggested') return suggested(card, view);
+  if (show === 'scheduled') return scheduled(card, view);
+  return true;
+}
+
+/** How many live cards each of All, Suggested and Scheduled holds. */
+export function showCounts(view) {
+  const live = ((view && view.cards) || []).filter((c) => !c.archived);
+  return {
+    all: live.length,
+    suggested: live.filter((c) => suggested(c, view)).length,
+    scheduled: live.filter((c) => scheduled(c, view)).length,
+  };
+}
+
 /** `[{column, cards, over}]` in the board's column order, each column's cards
- *  by rank, filtered; `over` is true when a WIP limit is passed. */
-export function lanes(view, filter = '', me = '') {
+ *  by rank, filtered and cut to what the board shows; `over` is true when a
+ *  WIP limit is passed. */
+export function lanes(view, filter = '', me = '', show = 'all') {
   const cols = (view && view.columns) || [];
-  const cards = ((view && view.cards) || []).filter((c) => !c.archived && matches(c, filter, me));
+  const cards = ((view && view.cards) || []).filter((c) => !c.archived && matches(c, filter, me) && shows(c, show, view));
   const by = new Map(cols.map((c) => [c.id, []]));
   for (const c of cards) if (by.has(c.column_id)) by.get(c.column_id).push(c);
   return cols.map((col) => {
@@ -143,6 +205,107 @@ export function checklist(card) {
   return { done, total: all.length, share: done / all.length, text: `${done}/${all.length}` };
 }
 
+// ── a card's progress, in a ring ────────────────────────────────────────────
+
+/** A card's steps: its goal's plan while a goal holds it and kept one, else
+ *  its own checklist. */
+export function stepsOf(card) {
+  const g = card && card.goal;
+  if (g && (g.steps || []).length) return g.steps;
+  return (card && card.acceptance) || [];
+}
+
+/** The ring on a card: how far along it is and what it waits on.
+ *  `share` is finished steps over all of them (Review and Done read full; a
+ *  card working with no steps reads null, drawn as a short arc); `tone` is
+ *  `done`, `review`, `needs`, `stuck`, `working`, `waiting` or `idle`; `words`
+ *  its state in words; `next` the next step, the goal's question first. */
+export function progress(card, view) {
+  const kind = columnOf(card, view);
+  const steps = stepsOf(card);
+  const done = steps.filter((s) => s.done).length;
+  const total = steps.length;
+  let share = total ? done / total : 0;
+  const g = (card && card.goal) || null;
+  const state = (g && g.state) || '';
+  let tone = 'idle';
+  let words = 'Idle';
+  if (kind === 'done' || state === 'done') { tone = 'done'; words = 'Done'; share = 1; }
+  else if (kind === 'review') { tone = 'review'; words = 'Ready for review'; share = 1; }
+  else if (card && card.flag === 'stuck') { tone = 'stuck'; words = 'Stuck'; }
+  else if (state === 'needs_you' || (card && card.flag === 'needs_you')) { tone = 'needs'; words = 'Needs input'; }
+  else if (waitsOnMe(card)) { tone = 'needs'; words = 'Proposed'; }
+  else if (state === 'working' || (card && card.flag === 'working')) {
+    tone = 'working'; words = 'Working';
+    if (!total) share = null;
+  } else if (state === 'waiting' || (card && card.flag === 'waiting')) { tone = 'waiting'; words = 'Waiting'; }
+  const open = steps.find((s) => !s.done);
+  let next = '';
+  if (g && state === 'needs_you' && g.question) next = g.question;
+  else if (g && g.next_step && tone !== 'done') next = g.next_step;
+  else if (open && tone !== 'done') next = open.text;
+  else if (card && card.proposal && card.proposal.why) next = card.proposal.why;
+  return { share, tone, words, next, done, total, dotted: tone === 'idle' && !done };
+}
+
+/** The steps a drawer shows: the finished ones before the first open step
+ *  fold into one "N earlier steps" line when there are two or more of them. */
+export function foldSteps(steps) {
+  const all = steps || [];
+  const first = all.findIndex((s) => !s.done);
+  const lead = first < 0 ? all.length : first;
+  if (lead < 2) return { earlier: 0, shown: all.map((s, i) => ({ ...s, current: i === first })) };
+  return { earlier: lead, shown: all.slice(lead).map((s, i) => ({ ...s, current: i === 0 && first >= 0 })) };
+}
+
+/** How long ago, short: "now", "5m", "6h", "3d", "2w". */
+export function ago(iso, now = Date.now()) {
+  const t = Date.parse(iso || '');
+  if (!Number.isFinite(t)) return '';
+  const s = Math.max(0, (now - t) / 1000);
+  if (s < 60) return 'now';
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 86400 * 14) return `${Math.floor(s / 86400)}d`;
+  return `${Math.floor(s / (86400 * 7))}w`;
+}
+
+const _MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A due date in words against today: "Overdue 2d", "Today", "Tomorrow",
+ *  "Dec 14"; `late` when it has passed. Dates are calendar days, read in UTC
+ *  as the drawer's date field writes them. */
+export function dueWords(iso, now = Date.now()) {
+  const t = Date.parse(String(iso || '').slice(0, 10));
+  if (!Number.isFinite(t)) return null;
+  const d = new Date(now);
+  const today = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const days = Math.round((t - today) / 86400000);
+  const at = new Date(t);
+  if (days < 0) return { text: `Overdue ${-days}d`, late: true, days };
+  if (days === 0) return { text: 'Today', late: false, days };
+  if (days === 1) return { text: 'Tomorrow', late: false, days };
+  return { text: `${_MONTHS[at.getUTCMonth()]} ${at.getUTCDate()}`, late: false, days };
+}
+
+/** The list of what the board shows, one row a card: Scheduled soonest due
+ *  first; All and Suggested with what waits on the person first, then the
+ *  most recently touched. */
+export function rows(view, filter = '', me = '', show = 'all') {
+  const cards = ((view && view.cards) || [])
+    .filter((c) => !c.archived && matches(c, filter, me) && shows(c, show, view));
+  const out = cards.map((c) => ({ card: c, column: columnOf(c, view), progress: progress(c, view) }));
+  const touched = (r) => Date.parse(r.card.updated_at || r.card.created_at || '') || 0;
+  if (show === 'scheduled') {
+    out.sort((a, b) => (Date.parse(a.card.due) - Date.parse(b.card.due)) || (a.card.number - b.card.number));
+  } else {
+    out.sort((a, b) => (Number(waitsOnMe(b.card)) - Number(waitsOnMe(a.card)))
+      || (Number(a.column === 'done') - Number(b.column === 'done'))
+      || (touched(b) - touched(a)) || (a.card.number - b.card.number));
+  }
+  return out;
+}
+
 /** Who holds the card, in words: a person assignee, an agent, or a goal. */
 export function holder(card) {
   if (!card) return '';
@@ -194,6 +357,6 @@ export function boardLine(b) {
 }
 
 export default {
-  COLUMN_KINDS, AUTOPILOT, PRIORITIES, KINDS, ROLES, ROUTE_PREFIX, isBoardsRoute, parseRoute, routeFor,
-  may, matches, lanes, dropPlace, lamp, waitsOnMe, bump, checklist, holder, initials, actions, nextWait, touches, boardLine,
+  COLUMN_KINDS, AUTOPILOT, PRIORITIES, KINDS, ROLES, SHOWS, LAYOUTS, ROUTE_PREFIX, isBoardsRoute, parseRoute, routeFor,
+  may, matches, columnOf, suggested, scheduled, shows, showCounts, lanes, stepsOf, progress, foldSteps, ago, dueWords, rows, dropPlace, lamp, waitsOnMe, bump, checklist, holder, initials, actions, nextWait, touches, boardLine,
 };

@@ -43,7 +43,56 @@ const ICONS = {
   up: _SVG(chevronGlyph('up')),   // the one chevron (`icons.js`)
   issue: _SVG('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="1.8"/>'),
   board: _SVG('<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>'),
+  columns: _SVG('<rect x="3.5" y="4.5" width="5" height="15" rx="1.5"/><rect x="10.5" y="4.5" width="5" height="15" rx="1.5"/><path d="M17.5 4.5h3v15h-3"/>'),
+  list: _SVG('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/>'),
 };
+
+const RING_R = 8;
+const RING_C = 2 * Math.PI * RING_R;
+
+/** A progress ring: `p` from `BM.progress` (or a step's `{tone, share}`).
+ *  Full and green once in Review or Done, a partial arc in the card's state
+ *  colour while it moves, a short turning arc when it works with no steps
+ *  yet, and a dotted grey ring while it waits to start. Built node by node:
+ *  only the view's own icons are ever markup. */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function _svg(tag, attrs) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  return n;
+}
+
+function _ring(p, cls = '') {
+  const tone = p.tone || 'idle';
+  const r = _el('span', `bd-ring is-${tone}${p.dotted ? ' is-dotted' : ''}${p.share == null ? ' is-busy' : ''} ${cls}`.trim());
+  r.setAttribute('aria-hidden', 'true');
+  const share = p.share == null ? 0.28 : Math.max(0, Math.min(1, Number(p.share) || 0));
+  const svg = _svg('svg', { viewBox: '0 0 20 20', width: 18, height: 18 });
+  svg.appendChild(_svg('circle', { class: 'bd-ring-track', cx: 10, cy: 10, r: RING_R }));
+  if (share > 0) {
+    svg.appendChild(_svg('circle', {
+      class: 'bd-ring-fill', cx: 10, cy: 10, r: RING_R,
+      'stroke-dasharray': `${(share * RING_C).toFixed(2)} ${RING_C.toFixed(2)}`, transform: 'rotate(-90 10 10)',
+    }));
+  }
+  if (share >= 1 && tone === 'done') svg.appendChild(_svg('path', { class: 'bd-ring-tick', d: 'M6.6 10.3l2.3 2.3 4.6-4.9' }));
+  r.appendChild(svg);
+  return r;
+}
+
+function _stored(name, fallback, allowed) {
+  try {
+    const v = localStorage.getItem(`pantheon.boards.${name}`);
+    return allowed.includes(v) ? v : fallback;
+  } catch (_e) {
+    return fallback;   // storage blocked: the default stands for this visit
+  }
+}
+
+function _store(name, value) {
+  try { localStorage.setItem(`pantheon.boards.${name}`, value); } catch (_e) { /* storage blocked: kept for this visit only */ }
+}
 
 function _el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -153,6 +202,8 @@ export function createBoardView(host, opts = {}) {
   let boards = [];
   let view = null;
   let filter = '';
+  let show = _stored('show', 'all', BM.SHOWS.map((x) => x[0]));
+  let layout = _stored('layout', 'columns', BM.LAYOUTS);
   let openCardId = opts.card || '';
   let watchStop = null;
   let fails = 0;
@@ -212,12 +263,44 @@ export function createBoardView(host, opts = {}) {
   head.appendChild(find);
   head.appendChild(tools);
 
+  // All, Suggested or Scheduled, and columns or a list (the owner,
+  // 2026-12-10, after Claude Duet's own task list).
+  const bar = _el('div', 'bd-bar');
+  const showSeg = _el('div', 'bd-seg bd-shows');
+  showSeg.setAttribute('role', 'radiogroup');
+  showSeg.setAttribute('aria-label', 'Show');
+  const showBtns = BM.SHOWS.map(([v, words, why]) => {
+    const b = _btn('bd-seg-b', words, () => setShow(v), { label: `Show ${words}. ${why}` });
+    b.setAttribute('role', 'radio');
+    b.dataset.v = v;
+    b.appendChild(_el('span', 'bd-seg-n'));
+    showSeg.appendChild(b);
+    return b;
+  });
+  const layoutSeg = _el('div', 'bd-seg bd-layouts');
+  layoutSeg.setAttribute('role', 'radiogroup');
+  layoutSeg.setAttribute('aria-label', 'Layout');
+  const layoutBtns = [['columns', 'Columns'], ['list', 'List']].map(([v, words]) => {
+    const b = _btn('bd-seg-b is-icon', '', () => setLayout(v), { icon: v, label: `Show as ${words.toLowerCase()}` });
+    b.setAttribute('role', 'radio');
+    b.dataset.v = v;
+    layoutSeg.appendChild(b);
+    return b;
+  });
+  bar.appendChild(showSeg);
+  bar.appendChild(layoutSeg);
+
   const lanesEl = _el('div', 'bd-lanes');
+  const listEl = _el('div', 'bd-list');
+  listEl.setAttribute('role', 'list');
+  listEl.hidden = true;
   const empty = _el('div', 'bd-empty');
   const status = _el('p', 'bd-status');
   status.setAttribute('role', 'status');
   root.appendChild(head);
+  root.appendChild(bar);
   root.appendChild(lanesEl);
+  root.appendChild(listEl);
   root.appendChild(empty);
   root.appendChild(status);
 
@@ -370,6 +453,9 @@ export function createBoardView(host, opts = {}) {
     view = null;
     lanesEl.replaceChildren();
     lanesEl.hidden = true;
+    listEl.replaceChildren();
+    listEl.hidden = true;
+    bar.hidden = true;
     pilot.hidden = true;
     find.hidden = true;
     newCard.hidden = true;
@@ -389,7 +475,9 @@ export function createBoardView(host, opts = {}) {
   function drawHead() {
     if (!view) return;
     empty.hidden = true;
-    lanesEl.hidden = false;
+    lanesEl.hidden = layout === 'list';
+    listEl.hidden = layout !== 'list';
+    bar.hidden = false;
     pilot.hidden = false;
     find.hidden = false;
     pick.hidden = boards.length < 2;
@@ -409,17 +497,112 @@ export function createBoardView(host, opts = {}) {
     pilot.dataset.v = view.autopilot || 'off';
   }
 
+  function setShow(v) {
+    if (show === v) return;
+    show = v;
+    _store('show', v);
+    drawLanes(true);
+  }
+
+  function setLayout(v) {
+    if (layout === v) return;
+    layout = v;
+    _store('layout', v);
+    drawLanes(true);
+  }
+
+  function drawBar() {
+    const n = BM.showCounts(view);
+    for (const b of showBtns) {
+      const on = b.dataset.v === show;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+      b.querySelector('.bd-seg-n').textContent = String(n[b.dataset.v] ?? 0);
+    }
+    for (const b of layoutBtns) {
+      const on = b.dataset.v === layout;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+    root.dataset.show = show;
+    root.dataset.layout = layout;
+  }
+
   function drawLanes(force = false) {
     if (!view) return;
     const me = view.owner && view.role === 'owner' ? view.owner : '';
-    const ls = BM.lanes(view, filter, me);
-    const sig = JSON.stringify([filter, view.role, ls.map((l) => [l.column, l.count, l.cards])]);
+    drawBar();
+    lanesEl.hidden = layout === 'list';
+    listEl.hidden = layout !== 'list';
+    if (layout === 'list') {
+      const rs = BM.rows(view, filter, me, show);
+      const sig = JSON.stringify(['list', show, filter, view.role, rs.map((r) => [r.card, r.column])]);
+      if (!force && sig === lastSig) return;
+      lastSig = sig;
+      const scroll = listEl.scrollTop;
+      listEl.replaceChildren();
+      for (const r of rs) listEl.appendChild(drawRow(r));
+      if (!rs.length) listEl.appendChild(_el('p', 'bd-list-none', _noneWords()));
+      listEl.scrollTop = scroll;
+      return;
+    }
+    const ls = BM.lanes(view, filter, me, show);
+    const sig = JSON.stringify(['columns', show, filter, view.role, ls.map((l) => [l.column, l.count, l.cards])]);
     if (!force && sig === lastSig) return;
     lastSig = sig;
     const scroll = lanesEl.scrollLeft;
     lanesEl.replaceChildren();
     for (const l of ls) lanesEl.appendChild(drawLane(l));
     lanesEl.scrollLeft = scroll;
+  }
+
+  function _noneWords() {
+    if (filter) return 'Nothing matches.';
+    if (show === 'suggested') return 'Nothing suggested. Cards Apollo or an agent put forward show here until someone starts them.';
+    if (show === 'scheduled') return "Nothing scheduled. Give a card a due date in its Due field and it shows here, soonest first.";
+    return 'No cards yet.';
+  }
+
+  /** One row of the list: the ring, the title, how long since it moved (or
+   *  when it is due, on Scheduled), and its state in words with the next step. */
+  function drawRow(r) {
+    const c = r.card;
+    const p = r.progress;
+    const row = _el('article', `bd-row${c.id === openCardId ? ' is-open' : ''}`);
+    row.dataset.cardId = c.id;
+    row.dataset.priority = c.priority || 'none';
+    row.tabIndex = 0;
+    row.setAttribute('role', 'listitem');
+    const stepsWords = p.total ? `, ${p.done} of ${p.total} steps done` : '';
+    row.setAttribute('aria-label', `${c.ref}: ${c.title}. ${p.words}${stepsWords}`);
+    const ring = _ring(p, 'bd-row-ring');
+    ring.title = `${p.words}${stepsWords}`;
+    row.appendChild(ring);
+    const main = _el('div', 'bd-row-main');
+    const top = _el('div', 'bd-row-top');
+    top.appendChild(_el('span', 'bd-row-t', c.title));
+    const due = show === 'scheduled' ? BM.dueWords(c.due) : null;
+    const when = due
+      ? _el('span', `bd-row-when is-due${due.late ? ' is-late' : ''}`, due.text)
+      : _el('span', 'bd-row-when', BM.ago(c.updated_at || c.created_at));
+    if (!due && c.updated_at) when.title = new Date(c.updated_at).toLocaleString();
+    top.appendChild(when);
+    main.appendChild(top);
+    const sub = _el('div', 'bd-row-sub');
+    sub.appendChild(_el('span', `bd-row-state is-${p.tone}`, p.words));
+    if (p.next) {
+      sub.appendChild(_el('span', 'bd-row-dot', '·'));
+      sub.appendChild(_el('span', 'bd-row-next', p.next));
+    }
+    main.appendChild(sub);
+    row.appendChild(main);
+    row.appendChild(_el('span', 'bd-ref bd-row-ref', c.ref));
+    row.addEventListener('click', () => openCard(c.id));
+    row.addEventListener('keydown', (e) => {
+      if (e.target !== row) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCard(c.id); }
+    });
+    return row;
   }
 
   function drawLane(l) {
@@ -448,7 +631,7 @@ export function createBoardView(host, opts = {}) {
     const list = _el('div', 'bd-cards');
     list.dataset.columnId = col.id;
     for (const c of l.cards) list.appendChild(drawCardTile(c));
-    if (!l.cards.length) list.appendChild(_el('p', 'bd-lane-none', filter ? 'Nothing matches.' : (col.kind === 'inbox' ? 'New work lands here.' : 'Empty')));
+    if (!l.cards.length) list.appendChild(_el('p', 'bd-lane-none', filter || show !== 'all' ? 'Nothing matches.' : (col.kind === 'inbox' ? 'New work lands here.' : 'Empty')));
     if (editor()) wireDrop(list, col, l.cards);
     lane.appendChild(list);
     return lane;
@@ -462,6 +645,10 @@ export function createBoardView(host, opts = {}) {
     t.setAttribute('role', 'button');
     t.setAttribute('aria-label', `${c.ref}: ${c.title}`);
     const top = _el('div', 'bd-card-top');
+    const pg = BM.progress(c, view);
+    const ring = _ring(pg, 'bd-card-ring');
+    ring.title = `${pg.words}${pg.total ? `, ${pg.done} of ${pg.total} steps done` : ''}`;
+    top.appendChild(ring);
     top.appendChild(_el('span', 'bd-ref', c.ref));
     if (c.kind && c.kind !== 'task') top.appendChild(_el('span', `bd-kind is-${c.kind}`, c.kind));
     if (c.proposal) top.appendChild(_el('span', 'bd-badge', 'Proposed'));
@@ -969,11 +1156,29 @@ export function createBoardView(host, opts = {}) {
       }
       if (g.outcome) box.appendChild(_el('p', 'bd-goal-out', g.outcome));
       if ((g.steps || []).length) {
+        // Each step wears its own ring, and the finished run before the first
+        // open step folds into one line that opens it again.
+        const fold = BM.foldSteps(g.steps);
+        const tone = BM.progress(c, view).tone;
         const ol = _el('ol', 'bd-steps');
-        for (const s of g.steps) {
-          const li = _el('li', s.done ? 'is-done' : '', s.text);
-          ol.appendChild(li);
+        const stepLi = (s) => {
+          const li = _el('li', `bd-step${s.done ? ' is-done' : ''}${s.current ? ' is-current' : ''}`);
+          li.appendChild(_ring(s.done ? { tone: 'review', share: 1 }
+            : (s.current ? { tone: tone === 'idle' ? 'working' : tone, share: null } : { tone: 'idle', share: 0, dotted: true }), 'bd-step-ring'));
+          li.appendChild(_el('span', 'bd-step-t', s.text));
+          return li;
+        };
+        if (fold.earlier) {
+          const more = _el('li', 'bd-step bd-step-more');
+          const open = _btn('is-ghost is-small bd-step-more-b', `${fold.earlier} earlier step${fold.earlier === 1 ? '' : 's'}`, () => {
+            const done = g.steps.slice(0, fold.earlier).map((s) => stepLi({ ...s, current: false }));
+            more.replaceWith(...done);
+          }, { label: `Show ${fold.earlier} earlier steps` });
+          open.setAttribute('aria-expanded', 'false');
+          more.appendChild(open);
+          ol.appendChild(more);
         }
+        for (const s of fold.shown) ol.appendChild(stepLi(s));
         box.appendChild(ol);
       }
     }
