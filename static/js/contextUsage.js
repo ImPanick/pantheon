@@ -189,6 +189,20 @@ export function budgetNote(data) {
   return '';
 }
 
+/** `B2478`. What the admin set for this chat's model, and what wins over it.
+ *  `''` when nothing is set, so a chat on an ordinary model shows nothing new.
+ *  `describe` is `modelSettings.describeModelSettings`, handed in by
+ *  `chat.js` as everything else is (this module imports nothing). */
+export function modelSettingsNote(data, describe) {
+  const s = data && data.model_settings && typeof data.model_settings === 'object'
+    ? data.model_settings : null;
+  const text = s && typeof describe === 'function' ? describe(s) : '';
+  if (!text) return '';
+  const tail = typeof s.temperature === 'number'
+    ? ' A preset you pick uses its own temperature.' : '';
+  return `Set by an admin for this model: ${text}.${tail}`;
+}
+
 /**
  * The wheel as SVG markup: a faint track, then one arc per measured category
  * in its own colour, in order, each as long as its share of the window. With
@@ -365,7 +379,7 @@ function _pendingSection(doc, pending, meterHost) {
  * nothing sent yet); `pending` is `fileHandler.getPendingInfo()`; `meterHost`
  * is `#context-meter`, which the panel adopts for as long as it is open.
  */
-export function buildUsagePanel(doc, data, { pending = [], meterHost = null } = {}) {
+export function buildUsagePanel(doc, data, { pending = [], meterHost = null, describeSettings = null } = {}) {
   const panel = _el(doc, 'div', 'ctx-usage');
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-label', 'Context window');
@@ -381,6 +395,8 @@ export function buildUsagePanel(doc, data, { pending = [], meterHost = null } = 
     panel.appendChild(_el(doc, 'div', 'ctx-usage-sub',
       `~${formatTokens(used)} / ${formatTokens(total)} tokens`));
     if (note) panel.appendChild(_el(doc, 'div', 'ctx-usage-note ctx-usage-budget', note));
+    const setNote = modelSettingsNote(data, describeSettings);   // `B2478`
+    if (setNote) panel.appendChild(_el(doc, 'div', 'ctx-usage-note ctx-usage-model', setNote));
 
     const bar = _el(doc, 'div', 'ctx-usage-bar');
     bar.setAttribute('role', 'img');

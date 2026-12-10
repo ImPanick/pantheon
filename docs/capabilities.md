@@ -268,8 +268,8 @@ Infrastructure work that's designed or under way, so you can plan around it:
 | Own desktop VM or an account on a shared one, chosen per person by an admin | Shipped |
 | A pool of several workstation hosts that desktops are spread across | Planned, nothing built |
 | Direct hypervisor backend: each person's desktop and phone created as sibling VMs on Proxmox, vSphere or KubeVirt | Planned, nothing built |
-| A Docker Swarm stack file | Planned |
-| A Helm chart for Kubernetes and k3s, with the KVM options in [the deployment guide](deployment.md#kubernetes-and-k3s) | Planned |
+| A Docker Swarm stack file (`deploy/swarm/`), with the workstations and VMs on a KVM node through `docker/swarm-vm-node.yml` | Shipped |
+| A Helm chart for Kubernetes and k3s (`deploy/helm/pantheon`), with the KVM options in [the deployment guide](deployment.md#kubernetes-and-k3s) | Shipped |
 
 Everything else that's open, with how each item will be verified, is in
 [`.pantheon/ROADMAP.md`](../.pantheon/ROADMAP.md).

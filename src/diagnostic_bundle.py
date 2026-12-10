@@ -161,7 +161,7 @@ def collect_environment() -> Dict[str, Any]:
         "python": sys.version.split()[0],
         "platform": platform.platform(terse=True),
         "machine": platform.machine(),
-        "in_docker": os.path.exists("/.dockerenv"),
+        "in_docker": _in_container(),  # `B2472`: Podman too
     }
 
 
@@ -355,3 +355,8 @@ def render_markdown(bundle: Dict[str, Any]) -> str:
               "Nothing was sent anywhere — read it, edit anything you would "
               "rather not share, then copy it._"]
     return "\n".join(lines)
+
+
+def _in_container() -> bool:
+    from src.host_docker_access import running_in_container
+    return running_in_container()

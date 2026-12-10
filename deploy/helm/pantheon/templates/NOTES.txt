@@ -1,0 +1,20 @@
+Pantheon {{ .Chart.AppVersion }} is installing as {{ include "pantheon.fullname" . }}.
+
+Open it:
+{{- if .Values.ingress.enabled }}
+  http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}/
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "pantheon.fullname" . }} 7000:{{ .Values.app.service.port }}
+  then http://localhost:7000/
+{{- end }}
+
+With no account yet, the sign-in page asks you to make the admin. To have it
+made ahead of time, put PANTHEON_ADMIN_PASSWORD in the Secret app.existingSecret names.
+
+Set app.env.ALLOWED_ORIGINS to the address people open.
+{{- if and (or .Values.workstationVm.enabled .Values.androidVm.enabled) (eq .Values.kvm.mode "devicePlugin") }}
+
+The VM services ask for {{ .Values.kvm.resourceName }}. If they stay Pending, the
+cluster has no KVM device plugin: install one, or set kvm.mode=privileged or none
+(docs/deployment.md, "Kubernetes and k3s").
+{{- end }}

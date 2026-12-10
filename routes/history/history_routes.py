@@ -1300,6 +1300,11 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
             breakdown = session_context_breakdown(
                 messages, _last_request_breakdown(session.history))
             window_used = max(used, int(breakdown.get("total_tokens") or 0))
+            # `B2478`: what an admin set for this model (`B2476`, `B2477`),
+            # for the panel's line. `settings_for` never raises.
+            from src.model_settings import settings_for as _model_settings_for
+            model_settings = await asyncio.to_thread(
+                _model_settings_for, session.endpoint_url or "", session.model or "")
             breakdown["used_tokens"] = window_used
             breakdown["context_percent"] = (
                 max(0.0, min(100.0, round((window_used / window) * 100, 1)))
@@ -1324,6 +1329,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                 "should_compact": pct >= 70,
                 "auto_compact_threshold": 85,
                 "breakdown": breakdown,
+                "model_settings": model_settings,
             }
         except Exception as e:
             logger.error(f"Context usage error {session_id}: {e}")

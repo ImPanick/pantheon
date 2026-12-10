@@ -136,6 +136,7 @@ def _preamble() -> str:
         "import * as contextUsage from './contextUsage.js';\n"
         "import { bindMenuDismiss, dismissOrRemove, dismissTopMenu, _openMenuCount }"
         " from './escMenuStack.js';\n"
+        "import { describeModelSettings } from './modelSettings.js';\n"
         "const fileHandlerModule = { getPendingInfo: () => [] };\n"
         "const spinnerModule = { createWhirlpool: () => ({ element: new Node('span') }) };\n"
         "async function compactCurrentChatContext() { return true; }\n"
@@ -148,6 +149,7 @@ def _preamble() -> str:
 def sandbox(tmp_path_factory):
     d = _make_sandbox(tmp_path_factory.mktemp("ctxpanelkeys"), JS / "contextUsage.js", _SHIM, {})
     shutil.copy(JS / "escMenuStack.js", d / "escMenuStack.js")
+    shutil.copy(JS / "modelSettings.js", d / "modelSettings.js")   # `B2478`
     return d
 
 
