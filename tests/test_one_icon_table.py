@@ -672,6 +672,11 @@ _REMOVED = (_B397_REMOVED, _B902_REMOVED)
 # table and stays on the sizes and stroke widths `B394` ratchets.
 _ADDED = {
     "static/js/cookbook.js#1": {"size": 11, "style": "transition:transform 0.15s"},
+    # `B2481`: the writing ribbon's dropdown caret (paragraph style, table
+    # size), drawn once and handed to `mdRibbon.ribbonHtml`. It is the
+    # seventh chevron in `document.js`, after the toolbar's scroll arrows, so
+    # the module's sites from the seventh on move down one place.
+    "static/js/document.js#7": {"size": 8, "strokeWidth": 3.5},
 }
 
 

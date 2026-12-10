@@ -54,6 +54,9 @@ def _install_fakes(monkeypatch, note):
     fake_core_db.SessionLocal = lambda: db
     fake_core_db.Note = MagicMock()
     monkeypatch.setitem(sys.modules, "core.database", fake_core_db)
+    # This fake database has no versions table; keeping a version is
+    # `B2491`'s own test (test_a_note_keeps_its_earlier_versions.py).
+    monkeypatch.setattr("src.tools.notes.keep_note_version", lambda *a, **k: None)
     return db
 
 
