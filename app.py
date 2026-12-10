@@ -1833,14 +1833,9 @@ async def readiness_check(request: Request) -> JSONResponse:
 
 @app.get("/api/runtime")
 async def runtime_info() -> Dict[str, object]:
-    in_docker = os.path.exists("/.dockerenv")
-    if not in_docker:
-        try:
-            with open("/proc/1/cgroup", "r", encoding="utf-8", errors="ignore") as fh:
-                cg = fh.read()
-            in_docker = any(marker in cg for marker in ("docker", "containerd", "kubepods"))
-        except Exception:
-            in_docker = False
+    # `B2472`: the one container test, which knows Podman.
+    from src.host_docker_access import running_in_container
+    in_docker = running_in_container()
     ollama_url = (
         os.getenv("OLLAMA_BASE_URL")
         or os.getenv("OLLAMA_URL")

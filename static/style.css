@@ -3655,7 +3655,10 @@ body.bg-pattern-ascii {
       box-sizing: border-box;
       position: relative;
     }
-    li.task-item.task-done .task-check {
+        /* A reply's task boxes tick in place (`chat.js`); plan steps do not. */
+    li.task-item .task-check[role="checkbox"] { cursor: pointer; }
+    li.task-item .task-check[role="checkbox"]:hover { border-color: color-mix(in srgb, var(--fg) 75%, transparent); }
+li.task-item.task-done .task-check {
       background: var(--accent);
       border-color: var(--accent);
     }
@@ -6460,6 +6463,42 @@ body.bg-pattern-ascii {
       min-width: 0;
     }
     .code-block-lang svg { flex-shrink: 0; opacity: 0.85; }
+    /* The file a fence names (```py app.py), beside the language. */
+    .code-block-file {
+      color: color-mix(in oklab, var(--fg) 78%, var(--fg-muted));
+      font-family: 'Fira Code', 'Courier New', monospace;
+      font-size: 10.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    /* Line numbers on a long block: their own column, outside the <code>,
+       so copy, edit, run and the highlighter see the code alone. Lines do
+       not wrap here, or a wrapped line would push every number below it off
+       its line; the block scrolls sideways instead. */
+    pre.has-gutter {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      white-space: pre;
+    }
+    pre.has-gutter > .code-block-header { grid-column: 1 / -1; }
+    pre.has-gutter > .code-gutter {
+      padding: 8px 8px 8px 4px;
+      text-align: right;
+      font-size: 0.95em;
+      line-height: 1.5;
+      color: color-mix(in oklab, var(--fg) 45%, var(--fg-muted));
+      border-right: 1px solid var(--border);
+      user-select: none;
+      white-space: pre;
+    }
+    pre.has-gutter > code {
+      padding: 8px 8px 8px 10px;
+      white-space: pre;
+      overflow-x: auto;
+      min-width: 0;
+    }
     .code-block-actions {
       display: flex;
       align-items: center;
@@ -6473,7 +6512,8 @@ body.bg-pattern-ascii {
        floating over the first line of code. */
     .code-block-actions .copy-code,
     .code-block-actions .edit-code,
-    .code-block-actions .run-code {
+    .code-block-actions .run-code,
+    .code-block-actions .code-tool {
       position: static;
       width: auto;
       min-width: 22px;
@@ -6485,11 +6525,72 @@ body.bg-pattern-ascii {
     }
     .code-block-actions .copy-code:hover,
     .code-block-actions .edit-code:hover,
-    .code-block-actions .run-code:hover {
+    .code-block-actions .run-code:hover,
+    .code-block-actions .code-tool:hover {
       opacity: 1;
       background: var(--bg);
       border-color: var(--border);
     }
+    /* A tool that is on (wrap, a diagram's source) stays lit, its edge a
+       control's edge. */
+    .code-block-actions .code-tool.active {
+      opacity: 1;
+      background: var(--bg);
+      border-color: var(--border-control, var(--border));
+    }
+    /* Wrap, download and a diagram's own tools: the same quiet header
+       button as copy/edit/run, which get the rest of this from `pre .x`. */
+    .code-block-actions .code-tool {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      color: var(--fg);
+      border: 1px solid transparent;
+      border-radius: 6px;
+      cursor: pointer;
+      font: 500 10px/1 'Inter', system-ui, sans-serif;
+      transition: opacity .15s, background .15s, border-color .15s;
+    }
+    /* A chart block whose JSON is not a chart says why, beside its name. */
+    .code-block-note {
+      color: color-mix(in oklab, var(--fg) 78%, var(--fg-muted));
+      font-style: italic;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    /* Wrap long lines on request. Line numbers stand aside while wrapped,
+       because a wrapped line would push every number below it off its line. */
+    pre.is-wrapped > code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    pre.has-gutter.is-wrapped > .code-gutter { display: none; }
+    pre.has-gutter.is-wrapped > code { grid-column: 1 / -1; }
+    /* A block over 40 lines opens on its first lines, fading out over a
+       button that shows the rest. Code and numbers clip at the same height,
+       so they stay on the same lines. */
+    pre.is-folded > code,
+    pre.is-folded > .code-gutter {
+      max-height: 27em;
+      overflow: hidden;
+      -webkit-mask-image: linear-gradient(to bottom, #000 75%, transparent);
+      mask-image: linear-gradient(to bottom, #000 75%, transparent);
+    }
+    .code-unfold {
+      grid-column: 1 / -1;
+      display: block;
+      width: calc(100% + 8px);
+      margin: 4px -4px -6px;
+      padding: 6px;
+      border: 0;
+      border-top: 1px solid var(--border);
+      background: color-mix(in srgb, var(--fg) 5%, transparent);
+      color: var(--fg);
+      font: 600 11px/1.2 'Inter', system-ui, sans-serif;
+      cursor: pointer;
+      border-radius: 0 0 6px 6px;
+    }
+    .code-unfold:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
     .code-block-actions button:focus-visible {
       opacity: 1;
       outline: 2px solid var(--fg);
@@ -11020,6 +11121,134 @@ button.hamburger {
 }
 .msg blockquote p { margin: 0.3em 0; }
 
+/* The owner, 2026-12-08: "beautiful markdown". What `markdown/extras.js`
+   draws. Every colour is a theme token, so all palettes follow; the kind's
+   colour is on the rule and the icon, never on text somebody reads. */
+.md-callout {
+  --callout: var(--hl-function, #5b8def);
+  border-left: 3px solid var(--callout);
+  background: color-mix(in srgb, var(--callout) 8%, transparent);
+  border-radius: 0 8px 8px 0;
+  padding: 6px 12px 8px;
+  margin: 0.6em 0;
+  color: var(--fg);
+}
+.md-callout-tip { --callout: var(--success, var(--hl-string, #3fb950)); }
+.md-callout-important { --callout: var(--hl-keyword, #a371f7); }
+.md-callout-warning { --callout: var(--warning, var(--hl-number, #d29922)); }
+.md-callout-caution { --callout: var(--danger, #f85149); }
+.md-callout .md-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  margin: 0.1em 0 0.3em;
+}
+.md-callout-icon { display: inline-flex; color: var(--callout); }
+.md-callout-icon svg { flex-shrink: 0; }
+/* `> [!NOTE]-` folds a callout behind its title, `+` folds it open. */
+details.md-callout-fold > summary {
+  cursor: pointer;
+  list-style: none;
+  margin: 0.1em 0;
+}
+details.md-callout-fold > summary::-webkit-details-marker { display: none; }
+details.md-callout-fold > summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border: solid var(--callout);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform .15s;
+}
+details.md-callout-fold[open] > summary::after { transform: rotate(45deg); }
+details.md-callout-fold[open] > summary { margin-bottom: 0.3em; }
+
+/* Keys, sub- and superscripts and a mark a model writes as HTML. */
+.msg kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--fg) 6%, var(--bg));
+  color: var(--fg);
+  font: 600 0.82em/1.4 'Fira Code', 'Courier New', monospace;
+  vertical-align: 0.05em;
+}
+.msg mark {
+  background: color-mix(in srgb, var(--warning, #d29922) 30%, transparent);
+  color: var(--fg);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.msg ins { text-decoration: underline; text-decoration-color: var(--success, #3fb950); }
+
+/* ```chart blocks (`markdown/charts.js`). Series take the syntax palette, so
+   each theme's chart is its own; text is the theme's text. */
+.md-chart {
+  margin: 12px 0;
+  padding: 12px 14px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 95%, var(--fg));
+}
+.md-chart svg { display: block; width: 100%; height: auto; max-height: 360px; overflow: visible; }
+.md-chart-title { font-weight: 600; margin: 0 0 6px; color: var(--fg); }
+.md-chart-grid { stroke: var(--border); stroke-width: 1; }
+.md-chart-zero { stroke: color-mix(in srgb, var(--fg) 40%, transparent); }
+.md-chart-tick,
+.md-chart-axis { fill: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); font: 11px 'Inter', system-ui, sans-serif; }
+.md-chart-axis { font-weight: 600; }
+.md-chart-total { fill: var(--fg); font: 600 20px 'Inter', system-ui, sans-serif; }
+.md-chart-hole { fill: color-mix(in srgb, var(--bg) 95%, var(--fg)); }
+.md-chart-mark { fill: currentColor; transition: filter .12s; }
+.md-chart-mark:hover { filter: brightness(1.18); }
+.md-chart-pie .md-chart-mark,
+.md-chart-donut .md-chart-mark { stroke: color-mix(in srgb, var(--bg) 95%, var(--fg)); stroke-width: 2; }
+.md-chart-line { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.md-chart-area { fill: currentColor; fill-opacity: 0.18; stroke: none; }
+.md-chart-dot { stroke: color-mix(in srgb, var(--bg) 95%, var(--fg)); stroke-width: 1.5; }
+.md-chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12px; color: var(--fg); }
+.md-chart-key { display: inline-flex; align-items: center; gap: 6px; }
+.md-chart-key i { width: 10px; height: 10px; border-radius: 3px; background: currentColor; }
+.md-chart-key i, .md-chart-mark, .md-chart-line, .md-chart-area { flex-shrink: 0; }
+.md-chart-s0 { color: var(--hl-function, #5b8def); }
+.md-chart-s1 { color: var(--hl-string, #3fb950); }
+.md-chart-s2 { color: var(--hl-keyword, #a371f7); }
+.md-chart-s3 { color: var(--hl-number, #d29922); }
+.md-chart-s4 { color: var(--danger, #f85149); }
+.md-chart-s5 { color: var(--hl-builtin, #39c5cf); }
+.md-chart-s6 { color: var(--hl-variable, #ff7b72); }
+.md-chart-s7 { color: var(--warning, #e3b341); }
+
+sup.md-fnref {
+  font-size: 0.72em;
+  font-weight: 600;
+  color: var(--hl-function, #5b8def);
+  cursor: help;
+  padding: 0 1px;
+}
+.md-footnotes {
+  margin-top: 0.8em;
+  padding-top: 0.5em;
+  border-top: 1px solid var(--border);
+  font-size: 0.88em;
+  color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted));
+}
+.md-footnotes ol { margin: 0 0 0 1.4em; padding: 0; }
+
+mark {
+  background: color-mix(in srgb, var(--hl-string, #e5c07b) 32%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.msg ul ul, .msg ul ol, .msg ol ul, .msg ol ol { margin: 0.1em 0 0.1em 1.1em; }
+
 /* Horizontal rules */
 .msg hr {
   border: none;
@@ -11817,6 +12046,7 @@ button.hamburger {
 
 /* Mermaid diagram containers */
 .mermaid-container {
+  position: relative;
   margin: 12px 0;
   padding: 16px;
   background: color-mix(in srgb, var(--bg) 95%, var(--fg));
@@ -11826,6 +12056,14 @@ button.hamburger {
   text-align: center;
 }
 .mermaid-container svg { max-width: 100%; height: auto; }
+/* A diagram's tools: its source, copied or shown, and the SVG saved. */
+.mermaid-container > .mermaid-tools { justify-content: flex-end; margin: -10px -10px 4px; }
+.mermaid-container > .mermaid-tools .code-tool { padding: 0 7px; }
+.mermaid-container > pre.mermaid-source {
+  text-align: left;
+  margin: 0;
+  white-space: pre-wrap;
+}
 
 /* KaTeX math overrides */
 .katex-display { margin: 0.8em 0; overflow-x: auto; overflow-y: hidden; }
@@ -13426,6 +13664,17 @@ details a:hover {
 .hljs-string,
 .hljs-regexp,
 .hljs-addition { color: var(--hl-string); }
+
+/* ```diff: whole added and removed lines get a tint, as in a review. */
+code.language-diff .hljs-addition,
+code.language-diff .hljs-deletion {
+  display: inline-block;
+  min-width: 100%;
+}
+code.language-diff .hljs-addition { background: color-mix(in srgb, var(--success, #3fb950) 16%, transparent); }
+code.language-diff .hljs-deletion {
+  background: color-mix(in srgb, var(--danger, #f85149) 16%, transparent);
+}
 
 /* Comments & docs — muted. font-style intentionally omitted: italics shift
    glyph widths in the highlight overlay relative to the transparent textarea
@@ -51006,6 +51255,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 /* `.settings-select` grows to fill its row; a number of runs is two digits. */
 #agents-maxInput { flex: 0 0 72px; width: 72px; }
 #agents-settingsResult.agents-settings-error { color: var(--red); }
+#swap-settingsResult.agents-settings-error { color: var(--red); }
 @media (prefers-reduced-motion: no-preference) {
   .agents-card { transition: border-color 0.12s ease, background 0.12s ease; }
 }
@@ -53014,6 +53264,8 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-seg-b.is-on { background: var(--ctl-accent); color: var(--ctl-on-accent); font-weight: 600; }
 .cde-chat-log { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
 .cde-chat-empty, .cde-chat-note { margin: 0; font-size: 12.5px; color: var(--ctl-text-2); }
+/* `B2510`: the model picker's note on a model that unloads another first. */
+.cde-chat-room { flex-basis: 100%; }
 .cde-chat-steered { color: var(--ctl-text-3); font-style: italic; }
 .cde-msg { border-radius: 10px; padding: 8px 10px; font-size: 13px; line-height: 1.45; color: var(--ctl-text); min-width: 0; overflow-wrap: anywhere; }
 .cde-msg-user { background: var(--ctl-tint-2); align-self: flex-end; max-width: 92%; }

@@ -104,6 +104,21 @@ def apollos_model(db, owner: str, task) -> Tuple[Optional[str], Optional[str]]:
 PICK_ANOTHER = "Pick another model for this goal."
 
 
+def swap_line(endpoint_url: Optional[str], model: Optional[str]) -> str:
+    """`B2510`. Whether the goal's model has to unload another from the local
+    model server first, in one sentence (`src/model_swap.say`), or "". The
+    unload itself happens when the run's first call reaches the server
+    (`llm_core._local_model_slot`); this is the goal saying so as it starts."""
+    if not endpoint_url or not model:
+        return ""
+    try:
+        from src import model_swap
+        return model_swap.plan(endpoint_url, model)["say"]
+    except Exception:
+        logger.debug("Could not read the model server for %s", model, exc_info=True)
+        return ""
+
+
 def pick_model(db, owner: str, task, endpoint_url: Any, model: Any) -> None:
     """Keep the model the person picked on the goal (its root), checked now:
     a model no endpoint lists is refused with the sentence that says so.
@@ -449,7 +464,11 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
             first.session_id = task.session_id
     carrying = task.state == "working" and str(task.next_step or "").startswith(CARRYING_ON)
     # A lead sent back to its own plan (`keep_going`) keeps the step it carries on from.
-    T.set_state(task, "working", next_step=task.next_step if carrying else f"{manifest.name} is on it.")
+    on_it = f"{manifest.name} is on it."
+    swap = swap_line(chat_url, chat_model)
+    if swap and len(on_it) + 1 + len(swap) <= T.LINE_MAX:
+        on_it = f"{on_it} {swap}"
+    T.set_state(task, "working", next_step=task.next_step if carrying else on_it)
     from src.apollo import progress as P
     P.note(db, task, None)        # a run is being started: nothing is stalled
     db.flush()

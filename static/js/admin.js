@@ -6,6 +6,7 @@ import uiModule from './ui.js';
 import settingsModule from './settings.js?v=20261009census';
 import { providerLogo, providerLogoFromUrl } from './providers.js';
 import { sortModelObjects } from './modelSort.js';
+import { readModelSettingsForm, summarizeModelSettings } from './modelSettings.js';   // `B2476`
 import { PROVIDER_DEVICE_FLOWS, formatDeviceFlowError, runProviderDeviceFlow } from './providerDeviceFlow.js';
 import { getSettings, getTools, invalidateSettings, invalidateTools, invalidateAuthFeatures } from './appConfig.js';
 import { chevronIcon } from './icons.js';
@@ -373,7 +374,7 @@ function initKeys() {
       const res = await fetch('/api/auth/sessions/revoke-all', { method: 'POST', credentials: 'same-origin' });
       if (!res.ok) { msg.textContent = (await readRefusal(res, 'Nobody was signed out.')).sentence; return; }
       const r = await res.json();
-      msg.textContent = r.revoked === 1 ? 'One other session ended.' : `${r.revoked} other sessions ended.`;
+      msg.textContent = r.revoked === 1 ? 'One other sign-in ended.' : `${r.revoked} other sign-ins ended.`;
     } catch (_) {
       msg.textContent = 'Pantheon did not answer.';
     } finally {
@@ -1433,11 +1434,14 @@ async function loadEndpoints() {
                 <a href="#" data-ep-select-none="${epId}">None</a>
               </span>
             </div>${warningHtml}${showSearch ? `<input type="search" class="mcp-tools-search" placeholder="Search ${sortedModels.length} models..." data-ep-search="${epId}">` : ''}<div class="mcp-tools-list">` + sortedModels.map(m =>
-              `<label title="${esc(m.id)}" data-ep-model-row data-search="${esc((m.display + ' ' + m.id).toLowerCase())}" class="adm-model-row">
+              `<div data-ep-model-row data-search="${esc((m.display + ' ' + m.id).toLowerCase())}">
+              <label title="${esc(m.id)}" class="adm-model-row">
                 <input type="checkbox" class="adm-cb-hidden" data-ep-model-id="${esc(m.id)}" ${(usesPinnedPicker ? m.is_pinned : !m.is_hidden) ? 'checked' : ''}>
                 <span class="adm-check-dot" aria-hidden="true"></span>
                 <span>${esc(m.display)}</span>${m.is_listed === false ? '<span class="adm-model-unlisted">not listed</span>' : ''}
-              </label>`
+              </label>
+              ${_modelGenerationRowHtml(m)}
+              </div>`
             ).join('') + '</div>';
             const filterRows = (q) => {
               const needle = q.trim().toLowerCase();
@@ -1464,6 +1468,7 @@ async function loadEndpoints() {
             panel.querySelectorAll('input[type=checkbox]').forEach(cb => {
               cb.addEventListener('change', () => _saveEpModelState(epId, panel));
             });
+            _bindModelGenerationRows(epId, panel);
           };
           try {
             const res = await fetch(`/api/model-endpoints/${epId}/models`, { credentials: 'same-origin' });
@@ -1480,6 +1485,75 @@ async function loadEndpoints() {
     // `B730`: the shared error shape, the reason, and a way to ask again.
     _soleState((host) => _refusedState(host, 0, `The server did not answer: ${e.message}`, loadEndpoints));
   }
+}
+
+// `B2476`. Each model's own temperature and top-p, under its checkbox: a line
+// that says what is set, and a small form behind it. Saved through the same
+// models PATCH as the checkboxes, under its own `settings` key.
+const _GEN_INPUT_STYLE = 'width:64px;padding:3px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-size:11px;';
+
+function _modelGenerationRowHtml(m) {
+  const s = (m && m.settings) || {};
+  const val = (k) => (typeof s[k] === 'number' ? String(s[k]) : '');
+  return `<div class="adm-model-gen" data-ep-model-gen="${esc(m.id)}" style="padding:0 0 4px 26px;font-size:11px;">
+    <a href="#" data-ep-gen-open style="opacity:0.7;">${esc(summarizeModelSettings(s))}</a>
+    <span class="hidden" data-ep-gen-form style="display:inline-flex;gap:6px;align-items:center;margin-left:6px;">
+      <label style="display:inline-flex;gap:4px;align-items:center;">Temperature
+        <input type="number" step="0.05" min="0" max="2" placeholder="default" value="${esc(val('temperature'))}" data-ep-gen-field="temperature" style="${_GEN_INPUT_STYLE}"></label>
+      <label style="display:inline-flex;gap:4px;align-items:center;">Top-p
+        <input type="number" step="0.05" min="0" max="1" placeholder="default" value="${esc(val('top_p'))}" data-ep-gen-field="top_p" style="${_GEN_INPUT_STYLE}"></label>
+      <label style="display:inline-flex;gap:4px;align-items:center;" title="The window the server holds for this model. Pantheon trusts it over what the server reports, and sends it to Ollama as num_ctx.">Context
+        <input type="number" step="1024" min="512" max="10000000" placeholder="as reported" value="${esc(val('context_window'))}" data-ep-gen-field="context_window" style="${_GEN_INPUT_STYLE}width:88px;"></label>
+      <button type="button" class="admin-btn-sm" data-ep-gen-save>Save</button>
+      <button type="button" class="admin-btn-sm" data-ep-gen-clear>Clear</button>
+    </span>
+  </div>`;
+}
+
+async function _saveModelGeneration(epId, modelId, entry) {
+  const res = await fetch(`/api/model-endpoints/${epId}/models`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ settings: { [modelId]: entry } }),
+  });
+  let body = {};
+  try { body = await res.json(); } catch (_) { body = {}; }
+  if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+  return body;
+}
+
+function _bindModelGenerationRows(epId, panel) {
+  panel.querySelectorAll('[data-ep-model-gen]').forEach(row => {
+    const modelId = row.dataset.epModelGen;
+    const link = row.querySelector('[data-ep-gen-open]');
+    const form = row.querySelector('[data-ep-gen-form]');
+    link?.addEventListener('click', (e) => {
+      e.preventDefault();
+      form?.classList.toggle('hidden');
+    });
+    const finish = (body) => {
+      const saved = (body && body.settings && body.settings[modelId]) || {};
+      if (link) link.textContent = summarizeModelSettings(saved);
+      form?.classList.add('hidden');
+      if (body && Array.isArray(body.ambiguous) && body.ambiguous.includes(modelId) && uiModule?.showToast) {
+        uiModule.showToast('Another endpoint on this address also sets this model, so neither setting is used.', 7000);
+      }
+    };
+    row.querySelector('[data-ep-gen-save]')?.addEventListener('click', async () => {
+      const values = {};
+      row.querySelectorAll('[data-ep-gen-field]').forEach(input => { values[input.dataset.epGenField] = input.value; });
+      const { entry, error } = readModelSettingsForm(values);
+      if (error) { uiModule?.showToast?.(error, 5000); return; }
+      try { finish(await _saveModelGeneration(epId, modelId, entry)); }
+      catch (e) { uiModule?.showToast?.(`Could not save: ${e.message}`, 6000); }
+    });
+    row.querySelector('[data-ep-gen-clear]')?.addEventListener('click', async () => {
+      row.querySelectorAll('[data-ep-gen-field]').forEach(input => { input.value = ''; });
+      try { finish(await _saveModelGeneration(epId, modelId, null)); }
+      catch (e) { uiModule?.showToast?.(`Could not save: ${e.message}`, 6000); }
+    });
+  });
 }
 
 async function _saveEpModelState(epId, panel) {

@@ -1088,8 +1088,10 @@ async def _direct_fallback(
     owner: Optional[str] = None,
     agent_id: Optional[str] = None,
 ) -> Optional[Dict]:
+    # `B2470`: what a shell needs from this machine, never the server's secrets.
+    from src.agent_env import agent_subprocess_env
     _subproc_env = {
-        **os.environ,
+        **agent_subprocess_env(),
         "TERM": "xterm-256color",
         "COLUMNS": "120",
         "LINES": "40",
@@ -1525,6 +1527,12 @@ async def execute_tool_block(
     person_token = _tool_person.set(normalize_owner(owner))
     # `B1646`. Whether it is a hire's run, for what `$PANTHEON_PROJECTS` names.
     hired_token = _hired_call.set(bool(getattr(tool_policy, "hired", False)))
+    # `B2474`. Whether a bearer token drives this call, for the decisions a tool
+    # makes inside itself (the LAN grant), which the tool list cannot reach.
+    from src.outbound_fetch import mark_token_run, unmark_token_run
+    token_run_token = mark_token_run(
+        isinstance(security_context, ToolRunSecurityContext)
+        and bool(security_context.delegated_credential))
     _t0 = time.monotonic()
     _tool_name = getattr(block, "tool_type", None)
     _tool_outcome = "ok"
@@ -1593,6 +1601,7 @@ async def execute_tool_block(
         _active_workspace.reset(token)
         _tool_person.reset(person_token)
         _hired_call.reset(hired_token)
+        unmark_token_run(token_run_token)
         # P14-02. Guarded and last: instrumentation never changes whether a tool
         # call succeeded, and never delays its result.
         try:
@@ -1779,6 +1788,7 @@ async def _execute_tool_block_impl(
         _is_bg, _bg_cmd = _split_bg_marker(content)
         if _is_bg and _bg_cmd:
             from src import bg_jobs
+            from src.agent_env import agent_subprocess_env  # `B2470`
             from src.agent_tools.subprocess_tools import add_note, chat_key, host_start_folder
             # `B962`: where the chat's shell is, as its foreground calls start.
             # The job is detached, so where it ends moves nothing.
@@ -1787,7 +1797,7 @@ async def _execute_tool_block_impl(
             # `B1640`: and with the person's projects folder, as the
             # foreground shell has it.
             rec = bg_jobs.launch(_bg_cmd, session_id=session_id, cwd=_bg_cwd,
-                                 env={**os.environ, **projects_env(owner)})
+                                 env=agent_subprocess_env(projects_env(owner)))
             short = _bg_cmd.strip().split(chr(10))[0][:80]
             desc = f"bash (background): {short}"
             result = {

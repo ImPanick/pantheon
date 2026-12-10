@@ -160,6 +160,18 @@ def _target_param(target: str) -> Tuple[Optional[str], Optional[str]]:
     return "?" + urlencode({"target": target}), None
 
 
+def _agent_client(timeout: float):
+    """`B2475`. The client every request to the network agent goes out on.
+
+    The request carries the agent's bearer credential, so it goes straight to
+    the operator's agent and nowhere else: environment proxy settings are not
+    read (a `HTTP_PROXY` would otherwise receive the header in the clear over
+    an http agent address), and a redirect is not followed. The same choice
+    `workstation_client` already makes for the workstation's credential."""
+    import httpx
+    return httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False)
+
+
 async def call(route: str, target: str = "") -> Dict[str, Any]:
     """Ask the agent one of the questions it answers. Never raises.
 
@@ -192,12 +204,13 @@ async def call(route: str, target: str = "") -> Dict[str, Any]:
     token = _setting("netagent_token")
     try:
         from src import paced_http
-        response = await paced_http.get(
-            url,
-            headers={"Authorization": f"Bearer {token}"},
-            timeout=_TIMEOUT,
-            authenticated=True,
-        )
+        async with _agent_client(_TIMEOUT) as client:
+            response = await paced_http.get(
+                url,
+                headers={"Authorization": f"Bearer {token}"},
+                authenticated=True,
+                client=client,
+            )
     except Exception as e:  # noqa: BLE001
         # The message must not carry the token, and `url` never does — the
         # credential is a header precisely so this line is safe to write.
@@ -256,15 +269,16 @@ async def exec_on_host(command: str, *, elevated: bool = False,
 
     try:
         from src import paced_http
-        response = await paced_http.post(
-            f"{base}/exec",
-            json=payload,
-            headers={"Authorization": f"Bearer {token}"},
-            # A host command may legitimately take minutes; the agent caps it
-            # itself, and this only has to outlast that cap.
-            timeout=float(timeout or 120) + 30.0,
-            authenticated=True,
-        )
+        # A host command may legitimately take minutes; the agent caps it
+        # itself, and this only has to outlast that cap.
+        async with _agent_client(float(timeout or 120) + 30.0) as client:
+            response = await paced_http.post(
+                f"{base}/exec",
+                json=payload,
+                headers={"Authorization": f"Bearer {token}"},
+                authenticated=True,
+                client=client,
+            )
     except Exception as e:  # noqa: BLE001
         logger.info("host agent unreachable at %s: %s", base, type(e).__name__)
         return {"error": f"the network agent did not answer ({type(e).__name__})",

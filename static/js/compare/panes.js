@@ -14,6 +14,7 @@ import uiModule from '../ui.js';
 import spinnerModule from '../spinner.js';
 import { bindMenuDismiss } from '../escMenuStack.js';
 import { searchOutcomeNode } from './searchOutcome.js';   // `B492`
+import { markPaneSettings } from './paneSettings.js';   // `B2478`
 
 var escapeHtml = uiModule.esc;
 
@@ -430,6 +431,7 @@ async function _createAndAppendPane(m) {
   // Append to grid
   const grid = document.querySelector('.compare-grid');
   grid.appendChild(pane);
+  markPaneSettings(grid);   // `B2478`
 
   // Update grid columns
   const n = state._selectedModels.length;
@@ -522,6 +524,7 @@ function _removePane(paneIdx) {
       '</div>';
     grid.appendChild(pane);
   }
+  markPaneSettings(grid);   // `B2478`
 
   // Update grid columns
   grid.dataset.cols = String(Math.min(n, 4));
@@ -607,6 +610,7 @@ function _showModelSwapDropdown(paneIdx, titleBtn) {
           : m.name;
         titleEl.innerHTML = escapeHtml(displayName) + ' <span class="pane-title-caret">&#x25BE;</span>';
       }
+      markPaneSettings(document.querySelector('.compare-grid'));   // `B2478`
 
       // Clear pane history for fresh start
       const hist = document.getElementById('cmp-history-' + paneIdx);

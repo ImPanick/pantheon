@@ -64,10 +64,12 @@ def _clean_cache():
 # ── the vocabulary ─────────────────────────────────────────────────────────
 
 
-def test_there_are_exactly_three_bases_and_they_are_ordered_by_what_they_prove():
-    assert mc.CONTEXT_BASES == (mc.BASIS_REPORTED, mc.BASIS_KNOWN_TABLE,
-                                mc.BASIS_FALLBACK)
-    assert len(set(mc.CONTEXT_BASES)) == 3
+def test_there_are_exactly_four_bases_and_they_are_ordered_by_what_they_prove():
+    # `B2477` added `admin_set`: an admin's statement about their own server,
+    # less than the server's own report and more than a name match.
+    assert mc.CONTEXT_BASES == (mc.BASIS_REPORTED, mc.BASIS_ADMIN_SET,
+                                mc.BASIS_KNOWN_TABLE, mc.BASIS_FALLBACK)
+    assert len(set(mc.CONTEXT_BASES)) == 4
 
 
 # ── the measurement that filed the row ─────────────────────────────────────

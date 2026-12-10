@@ -2050,6 +2050,10 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 # `P24-10`. Read as `is True` (`src/agents/runtime.agents_paused`),
                 # so a string would store and pause nothing.
                 raise HTTPException(400, f"{key} must be true or false")
+            if key == "model_swap_unload" and not isinstance(val, bool):
+                # `B2510`. Read as `is not False` (`model_swap.unloading_on`),
+                # so a string would store and switch nothing off.
+                raise HTTPException(400, f"{key} must be true or false")
             if key == "networks_per_person" and not isinstance(val, bool):
                 # `B1475`. Read as `is True` (`person_networks.enabled`), so a
                 # string would store and turn nothing on.

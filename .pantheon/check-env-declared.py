@@ -180,6 +180,8 @@ NOT_OURS = {
     "HUGGINGFACE_HUB_CACHE": "Hugging Face Hub's own cache location (its older name)",
     "HF_HOME": "Hugging Face Hub's own home directory",
     "npm_config_cache": "npm's own cache location",
+    # `B2472`: set inside a container by Podman and systemd, read to tell one is running.
+    "container": "Podman's and systemd's own container marker",
 }
 
 _ENV_NAME = re.compile(r"^\s*#?\s*([A-Z][A-Z0-9_]*)\s*=")

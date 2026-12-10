@@ -25,4 +25,14 @@ export const CORPUS = [
     'mixed document',
     '# Report\n\nIntro paragraph with a `symbol`.\n\n```python\nx = 1\n```\n\n- bullet one\n- bullet two\n\n> a quote\n\nFinal words.',
   ],
+  // 2026-12-08: a model glued the tag to the code and dropped line breaks.
+  ['glued fence opener', 'Tests:\n\n```pythonimport pytest@pytest.fixturedef url():    return 1\n```\n\n---\n\n### `b.py`\n\n```pythonimport os'],
+  ['glued closer then prose', 'File:```py\nx = 1```Next step.'],
+  ['tilde fence', '~~~sh\nls -la\n~~~\n\nafter tildes'],
+  // 2026-12-08: what `markdown/extras.js` draws.
+  ['nested list', '- top\n  - inner\n    1. deep\n- next\n\n3. three\n4) four\n\nend'],
+  ['callout', '> [!WARNING] Careful\n> Back up first.\n>\n> Then run it.\n\nafter'],
+  ['footnotes', 'A claim[^1] and another[^n].\n\n[^1]: The source.\n[^n]: A note.'],
+  ['aligned table and mark', '| L | R |\n|:--|--:|\n| a | ==b== |\n\nafter'],
+  ['named code block', '```py app.py\nx = 1\n```\n\nafter'],
 ];
