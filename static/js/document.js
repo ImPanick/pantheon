@@ -14,6 +14,7 @@ import markdownModule from './markdown.js';
 import mdRibbon from './mdRibbon.js';
 import mdSlash from './mdSlash.js';   // `B2481`: the writing ribbon
 import docTemplates from './docTemplates.js';   // `B2485`: templates to reuse
+import mdDocx from './mdDocx.js';   // `B2486`: Word export that keeps the formatting
 import codeRunnerModule from './codeRunner.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
@@ -11762,6 +11763,36 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     return false;
   }
 
+  /**
+   * `B2486`: a picture's bytes for the Word file. Only one this page already
+   * shows from its own server, or one written into the document itself (a
+   * `data:` address): an export never reaches out to another site. Word
+   * takes PNG, JPEG, GIF and BMP; anything else is drawn to a PNG first.
+   */
+  async function _docxImage(src) {
+    let url;
+    try { url = new URL(src, location.href); } catch (_) { return null; }
+    if (url.protocol !== 'data:' && url.origin !== location.origin) return null;
+    const res = await fetch(url.href, { credentials: 'same-origin' });
+    if (!res.ok) return null;
+    let blob = await res.blob();
+    const bmp = await createImageBitmap(blob);
+    const { width, height } = bmp;
+    const types = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/bmp': 'bmp' };
+    let type = types[blob.type];
+    if (!type) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d').drawImage(bmp, 0, 0);
+      blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) return null;
+      type = 'png';
+    }
+    bmp.close?.();
+    return { data: new Uint8Array(await blob.arrayBuffer()), type, width, height };
+  }
+
   async function exportAsDocx() {
     if (!activeDocId) return;
     const textarea = document.getElementById('doc-editor-textarea');
@@ -11781,33 +11812,26 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const text = (textarea.value || '')
       .replace(/[\u000B\u000C]/g, '\n')
       .replace(/[\u0000-\u0008\u000E-\u001F\uFFFE\uFFFF]/g, '');
-    const { Document, Packer, Paragraph, TextRun, HeadingLevel } = window.docx;
-    // Parse text into paragraphs, handle markdown headings
-    const paragraphs = text.split('\n').map(line => {
-      const h1 = line.match(/^# (.+)/);
-      const h2 = line.match(/^## (.+)/);
-      const h3 = line.match(/^### (.+)/);
-      if (h1) return new Paragraph({ text: h1[1], heading: HeadingLevel.HEADING_1 });
-      if (h2) return new Paragraph({ text: h2[1], heading: HeadingLevel.HEADING_2 });
-      if (h3) return new Paragraph({ text: h3[1], heading: HeadingLevel.HEADING_3 });
-      // Handle bold/italic
-      const runs = [];
-      const parts = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/);
-      for (const part of parts) {
-        if (part.startsWith('**') && part.endsWith('**')) {
-          runs.push(new TextRun({ text: part.slice(2, -2), bold: true }));
-        } else if (part.startsWith('*') && part.endsWith('*')) {
-          runs.push(new TextRun({ text: part.slice(1, -1), italics: true }));
-        } else {
-          runs.push(new TextRun(part));
-        }
-      }
-      return new Paragraph({ children: runs });
-    });
-
-    const doc = new Document({
-      sections: [{ children: paragraphs }],
-    });
+    // `B2486`: the whole of what the writer wrote, as the preview shows it:
+    // every heading level, lists and checklists, quotes, code, tables,
+    // links, footnotes, formulas and pictures (`mdDocx.js`). A document in a
+    // programming language is code, in a code font, not prose.
+    const { Packer } = window.docx;
+    const lang = document.getElementById('doc-language-select')?.value || '';
+    const prose = !lang || ['markdown', 'md', 'text', 'plaintext', 'txt'].includes(lang);
+    let doc;
+    try {
+      doc = await mdDocx.buildDocument(window.docx, text, {
+        title: docs.get(activeDocId)?.title || '',
+        locale: navigator.language || '',
+        code: prose ? '' : lang,
+        loadImage: _docxImage,
+      });
+    } catch (e) {
+      console.error('Word export failed:', e);
+      if (uiModule) uiModule.showError('Export as Word failed: ' + (e.message || e));
+      return;
+    }
     const blob = await Packer.toBlob(doc);
     const baseName = _getExportBaseName();
     const a = document.createElement('a');
