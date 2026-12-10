@@ -451,36 +451,42 @@ def test_the_three_populations_hold_at_their_counts():
     # 902 -> 903, 894 -> 895 bare: `code-ide` P8's `.allow-rule-row-project`
     # (`B2328`), the "only in this project" line under a saved rule, on the
     # same `color-mix` rung as the rule's other quiet lines. Text.
-    # 903 -> 906, 895 -> 898 bare: the writing ribbon (`B2481`), three quiet
-    # `color:` rungs mixed toward `--fg`: a group's caption, the word count
-    # and the table picker's size label. All text, secondary on purpose.
-    # 906 -> 908, 898 -> 900 bare: the writing assistant (`B2482`), two quiet
+    # 903 -> 906, 895 -> 898 bare: chat markdown's three quiet lines — a code
+    # block's file name, its line-number gutter and the footnote list — each a
+    # `color:` rung mixed toward `--fg`. All text, secondary on purpose.
+    # 906 -> 908, 898 -> 900 bare: chat markdown's chart axis text (a `fill:`
+    # rung, SVG text) and a chart block's "not drawn" note (a `color:` rung).
+    # Both text, secondary on purpose.
+    # 908 -> 911, 900 -> 903 bare: the writing ribbon (`B2481`), three quiet
+    # `color:` rungs mixed toward `--fg`: a group's caption, the word count and
+    # the table picker's size label. All text, secondary on purpose.
+    # 911 -> 913, 903 -> 905 bare: the writing assistant (`B2482`), two quiet
     # `color:` rungs: its menu's hint and field labels, and a disabled control's
     # text. Text, secondary on purpose.
-    # 908 -> 909, 900 -> 901 bare: the slash menu (`B2483`), one quiet `color:`
+    # 913 -> 914, 905 -> 906 bare: the slash menu (`B2483`), one quiet `color:`
     # rung: an entry's hint line. Text, secondary on purpose.
-    # 909 -> 912, 901 -> 904 bare: the template picker (`B2485`), three quiet
+    # 914 -> 917, 906 -> 909 bare: the template picker (`B2485`), three quiet
     # `color:` rungs: its close button, a template's note and its meta line.
     # Text, secondary on purpose.
-    # 912 -> 916, 904 -> 908 bare: the outline (`B2487`), four quiet
-    # `color:` rungs: a heading entry's level, a move button that cannot
-    # move, the empty outline's line and the footnotes under the page. Text,
-    # secondary on purpose.
-    # 916 -> 921, 908 -> 913 bare: comments (`B2488`), five quiet `color:`
+    # 917 -> 921, 909 -> 913 bare: the outline (`B2487`), four quiet `color:`
+    # rungs: a heading entry's level, a move button that cannot move, the empty
+    # outline's line and the footnotes under the page. Text, secondary on
+    # purpose.
+    # 921 -> 926, 913 -> 918 bare: comments (`B2488`), five quiet `color:`
     # rungs: the quoted passage, the panel's hint and empty lines, a resolved
-    # comment's words, the go-to button of a comment whose passage is gone,
-    # and the small action buttons. Text, secondary on purpose.
-    # 921 -> 923, 913 -> 915 bare: notes on the editor (`B2490`), two quiet
+    # comment's words, the go-to button of a comment whose passage is gone, and
+    # the small action buttons. Text, secondary on purpose.
+    # 926 -> 928, 918 -> 920 bare: notes on the editor (`B2490`), two quiet
     # `color:` rungs: the Visual editor's placeholder and a written note's
     # quoted lines. Text, secondary on purpose.
-    # 923 -> 926, 915 -> 918 bare: note history (`B2491`), three quiet `color:`
+    # 928 -> 931, 920 -> 923 bare: note history (`B2491`), three quiet `color:`
     # rungs: the empty history line, a version's time, and a version's preview
     # text. Text, secondary on purpose.
-    assert len(uses) == 926, f"expected 926 uses of --fg-muted, found {len(uses)}"
+    assert len(uses) == 931, f"expected 931 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 918, (
-        f"expected 918 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 923, (
+        f"expected 923 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -547,15 +553,17 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 877 -> 880: a chat's tags, the three `color:` rungs (above).
     # 880 -> 884: sensitivity labels, the four `color:` rungs (above).
     # 884 -> 885: `code-ide` P8's `.allow-rule-row-project` (above).
-    # 885 -> 888: the writing ribbon's three quiet lines (above).
-    # 888 -> 890: the same lines, all `color:` (above).
-    # 890 -> 891: the same lines, all `color:` (above).
-    # 891 -> 894: the same lines, all `color:` (above).
-    # 894 -> 898: the same lines, all `color:` (above).
-    # 898 -> 903: the same lines, all `color:` (above).
-    # 903 -> 905: the same lines, all `color:` (above).
-    # 905 -> 908: the same lines, all `color:` (above).
-    assert tally == {"color": 908, "border-color": 4, "background": 3, "--ctx-stroke": 3}, tally
+    # 885 -> 888: chat markdown's three quiet lines (above), all `color:`.
+    # 888 -> 889, and `fill` 1: a chart block's note and its axis text (above).
+    # 889 -> 892: the same lines, all `color:` (above).
+    # 892 -> 894: the same lines, all `color:` (above).
+    # 894 -> 895: the same lines, all `color:` (above).
+    # 895 -> 898: the same lines, all `color:` (above).
+    # 898 -> 902: the same lines, all `color:` (above).
+    # 902 -> 907: the same lines, all `color:` (above).
+    # 907 -> 909: the same lines, all `color:` (above).
+    # 909 -> 912: the same lines, all `color:` (above).
+    assert tally == {"color": 912, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():

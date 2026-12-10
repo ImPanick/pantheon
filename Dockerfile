@@ -321,4 +321,8 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 EXPOSE 7000
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+# uvicorn reads FORWARDED_ALLOW_IPS itself: the addresses whose X-Forwarded-For
+# and X-Forwarded-Proto it believes (default 127.0.0.1). Compose, the Swarm stack
+# and the Helm chart set it so the router in front of more than one copy is
+# believed (`B2464`, docs/deployment.md).
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "7000"]
