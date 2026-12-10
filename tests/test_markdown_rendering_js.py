@@ -379,7 +379,7 @@ def _fence_blocks(html: str):
     import html as _h
     import re
     out = []
-    for m in re.finditer(r'<code class="language-([^"]+)" data-lang="[^"]*">([\s\S]*?)</code></pre>|<code data-lang="">([\s\S]*?)</code></pre>', html):
+    for m in re.finditer(r'<code class="language-([^"]+)" data-lang="[^"]*">([\s\S]*?)</code>(?:<button[^>]*>[^<]*</button>)?</pre>|<code data-lang="">([\s\S]*?)</code>(?:<button[^>]*>[^<]*</button>)?</pre>', html):
         out.append((m.group(1) or "", _h.unescape(m.group(2) if m.group(1) else m.group(3))))
     return out
 
@@ -527,8 +527,10 @@ def test_nested_lists_nest_and_numbers_count_on():
 @_needs_node
 def test_a_task_list_keeps_plan_modes_markup():
     html = _fence_render("- [ ] todo\n- [x] done")
-    assert ('<ul><li class="task-item"><span class="task-check" aria-hidden="true"></span>'
-            '<span class="task-text">todo</span></li><li class="task-item task-done">') in html
+    box = '<span class="task-check" role="checkbox" tabindex="0" aria-checked="{}" aria-label="Done"></span>'
+    assert ('<ul><li class="task-item">' + box.format("false")
+            + '<span class="task-text">todo</span></li><li class="task-item task-done">'
+            + box.format("true")) in html
 
 
 @_needs_node
@@ -612,3 +614,158 @@ def test_opener_attributes_and_file_names_still_read_as_attributes():
                        ("py app.py showLineNumbers hl=2", "py")):
         out = _fence_node("return fences.splitFenceInfo(input);", info)
         assert out["code"] == "" and out["lang"] == lang, (info, out)
+
+
+# ── 2026-12-09: "Maybe some things like graphs as well." ─────────────────────
+# Charts, code block tools, folded callouts, ticks and a few inline tags.
+
+_CHARTS = (_REPO / "static" / "js" / "markdown" / "charts.js").as_uri()
+
+
+def _chart(spec) -> str:
+    return _fence_render("```chart\n" + json.dumps(spec) + "\n```")
+
+
+@_needs_node
+def test_a_chart_block_draws_a_chart_not_code():
+    html = _chart({"type": "bar", "title": "Signups <b>", "labels": ["Mon", "Tue", "Wed"],
+                   "series": [{"name": "2025", "data": [3, 5, 4]}, {"name": "2026", "data": [6, 8, 7]}]})
+    assert html.startswith('<figure class="md-chart md-chart-bar"><figcaption class="md-chart-title">Signups &lt;b&gt;</figcaption>')
+    assert "<pre" not in html and "<p>" not in html
+    assert html.count('<rect class="md-chart-mark') == 6
+    assert '<title>2026 · Tue: 8</title>' in html
+    assert '<span class="md-chart-key"><i class="md-chart-s0"></i>2025</span>' in html
+    assert '<span class="md-chart-key"><i class="md-chart-s1"></i>2026</span>' in html
+
+
+@_needs_node
+def test_every_chart_type_draws():
+    for spec, mark in (
+        ({"type": "line", "labels": ["a", "b", "c"], "series": [{"name": "x", "data": [1, 3, 2]}]}, 'class="md-chart-line md-chart-s0"'),
+        ({"type": "area", "labels": ["a", "b"], "series": [{"data": [1, 2]}]}, 'class="md-chart-area md-chart-s0"'),
+        ({"type": "bar", "stacked": True, "labels": ["a"], "series": [{"data": [1]}, {"data": [2]}]}, '<title>a: 2</title>'),
+        ({"type": "bar", "horizontal": True, "labels": ["a", "b"], "values": [4, 9]}, '<title>b: 9</title>'),
+        ({"type": "pie", "labels": ["Yes", "No"], "values": [3, 1]}, '<title>Yes: 3 (75%)</title>'),
+        ({"type": "donut", "labels": ["A"], "values": [5], "unit": "$"}, '>$5</text>'),
+        ({"type": "scatter", "series": [{"name": "s", "data": [[1, 2], [3, 4]]}]}, '<title>s: (3, 4)</title>'),
+    ):
+        html = _chart(spec)
+        assert html.startswith(f'<figure class="md-chart md-chart-{spec["type"]}">'), spec
+        assert mark in html, (spec, html[:600])
+
+
+@_needs_node
+def test_a_chart_that_is_not_one_stays_code_and_says_why():
+    # Half a spec, as while it streams: plain code, no complaint.
+    half = _fence_render('```chart\n{"type": "bar", "labels": ["a"\n```')
+    assert "md-chart" not in half and "code-block-note" not in half
+    assert _fence_blocks(half) == [("chart", '{"type": "bar", "labels": ["a"')]
+    wrong = _fence_render('```chart\n{"type": "radar", "values": [1]}\n```')
+    assert '<span class="code-block-note">Chart not drawn: &quot;radar&quot; is not a chart type' in wrong
+    bad = _fence_render('```chart\n{"values": [1, "x"]}\n```')
+    assert "Chart not drawn: chart values must be numbers" in bad
+
+
+def _chart_node(body: str, arg) -> object:
+    script = ("import * as c from '" + _CHARTS + "';\n"
+              "const input = JSON.parse(process.argv[1]);\n"
+              "console.log(JSON.stringify({ result: (() => { " + body + " })() }));")
+    proc = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(arg)],
+                          cwd=_REPO, capture_output=True, text=True, timeout=30)
+    if proc.returncode != 0:
+        raise AssertionError(f"node failed:\n{proc.stderr}\n{proc.stdout}")
+    return json.loads(proc.stdout.splitlines()[-1])["result"]
+
+
+@_needs_node
+def test_chart_text_is_escaped_and_numbers_read_well():
+    html, ticks, k, m = _chart_node(
+        "const r = c.parseChartSpec(JSON.stringify(input));"
+        " return [c.chartHtml(r.spec), c.niceTicks(0, 97), c.compactNumber(12500), c.compactNumber(2500000)];",
+        {"type": "bar", "labels": ["<img src=x onerror=alert(1)>"], "values": [1200], "xLabel": "\"x\""})
+    assert "<img" not in html and "&lt;img" in html and "&quot;x&quot;" in html
+    assert ticks == [0, 20, 40, 60, 80, 100] and k == "12.5k" and m == "2.5M"
+    assert "1,200" in html
+
+
+@_needs_node
+def test_a_chart_spec_has_limits():
+    errors = _chart_node(
+        "return input.map((spec) => c.parseChartSpec(JSON.stringify(spec)).error || '');",
+        [{"series": [{"data": [1]}] * 9},
+         {"values": list(range(201))},
+         {"type": "pie", "values": [1, -1]},
+         {"type": "scatter", "series": [{"data": [1, 2]}]},
+         [1, 2],
+         {"type": "line", "labels": ["a"], "values": [1]}])
+    assert errors[0] == "a chart takes at most 8 series"
+    assert errors[1] == "a series takes at most 200 points"
+    assert errors[2] == "pie values cannot be negative"
+    assert errors[3] == "scatter points must be [x, y] numbers"
+    assert errors[4] == "the chart must be a JSON object"
+    assert errors[5] == ""
+
+
+@_needs_node
+def test_code_blocks_carry_wrap_and_download():
+    html = _fence_render("```py app.py\nx = 1\n```")
+    assert 'class="code-tool wrap-code"' in html and 'aria-pressed="false"' in html
+    assert 'class="code-tool save-code" data-file="app.py"' in html
+    assert 'data-file="snippet.py"' in _fence_render("```python\nx = 1\n```")
+    assert 'data-file="snippet.txt"' in _fence_render("```\nplain\n```")
+    assert 'data-file="Dockerfile"' in _fence_render("```dockerfile\nFROM x\n```")
+    assert _fence_blocks(html) == [("py", "x = 1")]
+
+
+@_needs_node
+def test_a_very_long_block_opens_folded_and_a_short_one_does_not():
+    code = "\n".join(f"x{i} = {i}" for i in range(55))
+    html = _fence_render(f"```py\n{code}\n```")
+    assert '<pre class="has-gutter is-folded">' in html
+    assert html.endswith('</code><button type="button" class="code-unfold" aria-expanded="false" data-lines="55">Show all 55 lines</button></pre>')
+    assert _fence_blocks(html) == [("py", code)]
+    short = _fence_render("```py\n" + "\n".join(f"y{i}" for i in range(40)) + "\n```")
+    assert "is-folded" not in short and "code-unfold" not in short
+
+
+@_needs_node
+def test_a_diagram_carries_its_tools_and_source():
+    html = _fence_render("```mermaid\ngraph TD\n  A --> B\n```")
+    assert '<div class="mermaid-container"><div class="mermaid-tools code-block-actions">' in html
+    assert 'class="code-tool mermaid-show-source"' in html and 'class="code-tool mermaid-save"' in html
+    assert 'class="code-tool copy-code" data-code="graph TD\n  A --&gt; B"' in html
+    assert '<pre class="mermaid-source" hidden><code class="nohighlight" data-lang="mermaid">graph TD\n  A --&gt; B</code></pre></div>' in html
+    assert html.count('<pre class="mermaid" id=') == 1
+
+
+@_needs_node
+def test_a_callout_folds_shut_or_open():
+    shut = _strip_svg(_fence_render("> [!TIP]- Shortcut\n> Use **ls**."))
+    assert shut == ('<details class="md-callout md-callout-tip md-callout-fold"><summary class="md-callout-title">'
+                    '<span class="md-callout-icon"><svg/></span>Shortcut</summary><p>Use <strong>ls</strong>.</p></details>')
+    opened = _strip_svg(_fence_render("> [!NOTE]+\n> Body"))
+    assert opened.startswith('<details class="md-callout md-callout-note md-callout-fold" open><summary class="md-callout-title">')
+    assert "</span>Note</summary><p>Body</p></details>" in opened
+    assert "<p><details" not in opened
+
+
+@_needs_node
+def test_keys_sub_and_superscripts_and_cell_breaks_draw():
+    html = _fence_render("Press <kbd>Ctrl</kbd>+<kbd>C</kbd>. H<sub>2</sub>O, x<sup>2</sup>, <mark>this</mark>.")
+    assert "<kbd>Ctrl</kbd>+<kbd>C</kbd>" in html and "H<sub>2</sub>O" in html
+    assert "x<sup>2</sup>" in html and "<mark>this</mark>" in html
+    table = _fence_render("| a | b |\n|---|---|\n| one<br>two | x |")
+    assert "one<br>two" in table
+    # Anything else stays text: attributes, other tags, and tags inside code.
+    evil = _fence_render('<kbd onclick="x()">k</kbd> <kbd><script>x</script></kbd> `<kbd>k</kbd>`')
+    assert "<kbd " not in evil and "<script" not in evil and "<kbd><" not in evil
+    assert "<code>&lt;kbd&gt;k&lt;/kbd&gt;</code>" in evil
+
+
+def test_chat_handles_every_new_tool():
+    src = (_REPO / "static" / "js" / "chat.js").read_text()
+    for cls in (".wrap-code", ".save-code", ".code-unfold", ".mermaid-show-source", ".mermaid-save",
+                '.task-check[role="checkbox"]'):
+        assert cls in src, cls
+    # Plan steps keep their own ticks.
+    assert "li.classList.contains('plan-step')" in src

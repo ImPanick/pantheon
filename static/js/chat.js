@@ -7784,6 +7784,74 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       }
     });
 
+    // Code block and diagram tools from `markdown.js`, and task items a
+    // reader ticks in place. All of them act on the page only: a tick or a
+    // wrap is gone when the reply draws again, and nothing is sent.
+    const _saveFile = (name, text, type) => {
+      const url = URL.createObjectURL(new Blob([text], { type }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    const _toggleTask = (box) => {
+      const li = box.closest('li.task-item');
+      if (!li || li.classList.contains('plan-step')) return;
+      const done = li.classList.toggle('task-done');
+      box.setAttribute('aria-checked', String(done));
+    };
+    document.addEventListener('click', (e) => {
+      const box = e.target.closest('.task-check[role="checkbox"]');
+      if (box) { _toggleTask(box); return; }
+      const btn = e.target.closest('.wrap-code, .save-code, .code-unfold, .mermaid-show-source, .mermaid-save');
+      if (!btn) return;
+      e.stopPropagation();
+      if (btn.classList.contains('wrap-code')) {
+        const pre = btn.closest('pre');
+        if (!pre) return;
+        const on = pre.classList.toggle('is-wrapped');
+        btn.setAttribute('aria-pressed', String(on));
+        btn.classList.toggle('active', on);
+      } else if (btn.classList.contains('save-code')) {
+        const code = btn.closest('pre')?.querySelector('code');
+        if (code) _saveFile(btn.dataset.file || 'snippet.txt', code.textContent, 'text/plain;charset=utf-8');
+      } else if (btn.classList.contains('code-unfold')) {
+        const pre = btn.closest('pre');
+        if (!pre) return;
+        const folded = pre.classList.toggle('is-folded');
+        btn.setAttribute('aria-expanded', String(!folded));
+        btn.textContent = folded ? `Show all ${btn.dataset.lines} lines` : 'Show less';
+        if (folded) pre.scrollIntoView({ block: 'nearest' });
+      } else if (btn.classList.contains('mermaid-show-source')) {
+        const box = btn.closest('.mermaid-container');
+        const src = box?.querySelector('pre.mermaid-source');
+        const drawn = box?.querySelector('pre.mermaid');
+        if (!src || !drawn) return;
+        const showing = src.hidden;
+        src.hidden = !showing;
+        drawn.hidden = showing;
+        btn.setAttribute('aria-pressed', String(showing));
+        btn.classList.toggle('active', showing);
+        btn.textContent = showing ? 'Diagram' : 'Source';
+      } else if (btn.classList.contains('mermaid-save')) {
+        const svg = btn.closest('.mermaid-container')?.querySelector('pre.mermaid svg');
+        if (!svg) return;
+        const clone = svg.cloneNode(true);
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        _saveFile('diagram.svg', new XMLSerializer().serializeToString(clone), 'image/svg+xml');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      const box = e.target.closest?.('.task-check[role="checkbox"]');
+      if (!box) return;
+      e.preventDefault();
+      _toggleTask(box);
+    });
+
     // `P5-06`. Two workarounds used to live here, and both existed for one
     // reason: copy/edit/run were absolutely positioned over the first line of
     // the code block.

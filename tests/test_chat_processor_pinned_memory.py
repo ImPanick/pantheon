@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 from types import SimpleNamespace
+from pathlib import Path
 
 from src.chat_processor import ChatProcessor
 
@@ -185,6 +186,19 @@ def test_the_rules_say_what_fixed_the_owners_reply():
     for must in ("fenced code block", "alone on a line", "line break",
                  "~~~", "four backticks", "```mermaid", "$$"):
         assert must in MARKDOWN_RULES, must
+
+
+def test_the_rules_teach_charts_folds_and_keys_as_the_renderer_draws_them():
+    import re
+    for must in ("```chart", '"series"', '"labels"', "[!NOTE]-", "<kbd>", "<sub>", "<sup>",
+                 "timeline", "mindmap"):
+        assert must in MARKDOWN_RULES, must
+    # Every chart type the rules name is one `markdown/charts.js` draws.
+    js = (Path(__file__).resolve().parents[1] / "static/js/markdown/charts.js").read_text()
+    drawn = set(re.findall(r"'(\w+)'", re.search(r"CHART_TYPES = new Set\(\[([^\]]+)\]", js).group(1)))
+    line = next(l for l in MARKDOWN_RULES.splitlines() if l.startswith("- Charts:"))
+    named = {t for t in ("bar", "line", "area", "pie", "donut", "scatter", "radar", "histogram") if t in line}
+    assert named == drawn, (named, drawn)
 
 
 def test_chat_mode_carries_the_rules_once_as_a_static_system_message():

@@ -7,7 +7,8 @@
 //
 //   * nested lists, `+` bullets, `1)` numbers, and a numbered list that starts
 //     where it says (`buildLists`) — an indented item used to print as text;
-//   * GitHub callouts, `> [!NOTE]` and its four siblings (`applyCallouts`);
+//   * GitHub callouts, `> [!NOTE]` and its four siblings, folded with
+//     `> [!NOTE]-` (`applyCallouts`);
 //   * footnotes, `[^1]` and `[^1]: text` (`extractFootnotes`);
 //   * table columns aligned by their `:---:` row (`tableAlignments`);
 //   * `==highlighted==` text (`markHighlights`);
@@ -41,7 +42,8 @@ function _itemHtml(text) {
   const task = /^\[([ xX])\][ \t]+(.*)$/.exec(text);
   if (task) {
     const done = task[1].toLowerCase() === 'x';
-    return `<li class="task-item${done ? ' task-done' : ''}"><span class="task-check" aria-hidden="true"></span><span class="task-text">${task[2]}</span>`;
+    // A box a reader can tick in place (`chat.js`), by click or Space.
+    return `<li class="task-item${done ? ' task-done' : ''}"><span class="task-check" role="checkbox" tabindex="0" aria-checked="${done}" aria-label="Done"></span><span class="task-text">${task[2]}</span>`;
   }
   return `<li>${text}`;
 }
@@ -128,16 +130,24 @@ const CALLOUTS = {
 /**
  * `> [!WARNING]` as the first line of a quote makes it a callout, as on
  * GitHub. Text after the marker on that line replaces the title. Runs on the
- * `<blockquote><p>…</p>…</blockquote>` the quote pass draws.
+ * `<blockquote><p>…</p>…</blockquote>` the quote pass draws, one quote a line.
+ *
+ * `> [!NOTE]-` folds the callout shut behind its title, and `> [!NOTE]+`
+ * folds it but opens it, as in Obsidian: a `<details>` that keeps its look.
  */
 export function applyCallouts(html) {
   return String(html).replace(
-    /<blockquote><p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*([^<]*)<\/p>/gi,
-    (_m, kind, title) => {
+    /^<blockquote><p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]([+-]?)[ \t]*([^<]*)<\/p>(.*)<\/blockquote>$/gim,
+    (_m, kind, fold, title, rest) => {
       const k = kind.toLowerCase();
       const c = CALLOUTS[k];
-      const icon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${c.icon}</svg>`;
-      return `<blockquote class="md-callout md-callout-${k}"><p class="md-callout-title"><span class="md-callout-icon">${icon}</span>${title.trim() || c.title}</p>`;
+      const icon = `<span class="md-callout-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${c.icon}</svg></span>`;
+      const name = title.trim() || c.title;
+      if (fold) {
+        return `<details class="md-callout md-callout-${k} md-callout-fold"${fold === '+' ? ' open' : ''}>`
+          + `<summary class="md-callout-title">${icon}${name}</summary>${rest}</details>`;
+      }
+      return `<blockquote class="md-callout md-callout-${k}"><p class="md-callout-title">${icon}${name}</p>${rest}</blockquote>`;
     },
   );
 }

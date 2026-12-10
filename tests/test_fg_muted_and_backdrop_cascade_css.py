@@ -454,11 +454,14 @@ def test_the_three_populations_hold_at_their_counts():
     # 903 -> 906, 895 -> 898 bare: chat markdown's three quiet lines — a code
     # block's file name, its line-number gutter and the footnote list — each a
     # `color:` rung mixed toward `--fg`. All text, secondary on purpose.
-    assert len(uses) == 906, f"expected 903 uses of --fg-muted, found {len(uses)}"
+    # 906 -> 908, 898 -> 900 bare: chat markdown's chart axis text (a `fill:`
+    # rung, SVG text) and a chart block's "not drawn" note (a `color:` rung).
+    # Both text, secondary on purpose.
+    assert len(uses) == 908, f"expected 908 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 898, (
-        f"expected 898 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 900, (
+        f"expected 900 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -526,7 +529,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 880 -> 884: sensitivity labels, the four `color:` rungs (above).
     # 884 -> 885: `code-ide` P8's `.allow-rule-row-project` (above).
     # 885 -> 888: chat markdown's three quiet lines (above), all `color:`.
-    assert tally == {"color": 888, "border-color": 4, "background": 3, "--ctx-stroke": 3}, tally
+    # 888 -> 889, and `fill` 1: a chart block's note and its axis text (above).
+    assert tally == {"color": 889, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():

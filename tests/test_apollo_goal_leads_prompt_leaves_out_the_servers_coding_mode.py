@@ -51,7 +51,9 @@ async def test_a_lead_on_the_workstation_is_not_told_to_work_in_the_servers_fold
     # How a reply is drawn (`src/chat_formatting.py`, 2026-12-08, the owner's
     # ask for every model): about 220 more, 4,846 measured; with callouts,
     # footnotes and file names in it (the same day), about 30 more.
-    assert estimate_tokens(sent) < 4_950, estimate_tokens(sent)
+    # Charts, diagram kinds, folded callouts and <kbd> (2026-12-09, the
+    # owner's "graphs as well"): about 100 more, 4,984 measured.
+    assert estimate_tokens(sent) < 5_050, estimate_tokens(sent)
 
 
 @pytest.mark.asyncio

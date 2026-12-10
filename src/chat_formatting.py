@@ -30,7 +30,9 @@ Pantheon renders your reply as Markdown:
 - Keep the code's real line breaks and indentation, one statement per line.
 - Close a block with ``` alone on a line, with a blank line before the opening fence and after the closing one. Never put a fence mid-sentence.
 - Name a file after the tag (```py app.py). Use ```diff for changes. To show text that contains ```, fence it with ~~~ or four backticks.
-- Elsewhere: headings, **bold**, *italic*, ~~strike~~, ==highlight==, nested lists, task lists (- [ ] / - [x]), > quotes, > [!NOTE] / [!TIP] / [!WARNING] callouts, footnotes ([^1] and [^1]: text), tables with a |---| row, --- rules, ```mermaid diagrams, $math$ or $$math$$.
+- Elsewhere: headings, **bold**, *italic*, ~~strike~~, ==highlight==, nested lists, task lists (- [ ] / - [x]), > quotes, > [!NOTE] / [!TIP] / [!WARNING] callouts (> [!NOTE]- folds one shut), footnotes ([^1] and [^1]: text), tables with a |---| row, --- rules, <kbd>Ctrl</kbd>, H<sub>2</sub>O, x<sup>2</sup>, $math$ or $$math$$.
+- Diagrams: ```mermaid (flowchart, sequenceDiagram, gantt, timeline, mindmap...).
+- Charts: ```chart with JSON {{"type":"bar","title":"...","labels":[...],"series":[{{"name":"...","data":[...]}}]}}; also line, area, pie or donut ("values" for "series"), scatter ([x,y] data); "stacked":true.
 - A tool rule that gives a code block another meaning wins for those blocks."""
 
 
