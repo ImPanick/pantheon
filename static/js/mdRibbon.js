@@ -9,6 +9,8 @@
 // Visual view is one step its undo takes back, and the stored markdown is
 // exactly what the writer would have typed.
 
+import { esc } from './util/escapeHtml.js';   // the shared escaper, all five characters (`B866`)
+
 const svg = (body, size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 const ICON = {
@@ -81,7 +83,6 @@ export const STYLES = [
   ['style:quote', 'Quote', '“'],
 ];
 
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 /** The ribbon's markup. Every control is a plain button with a name. */
 export function ribbonHtml(chevron = '') {
