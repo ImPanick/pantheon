@@ -453,6 +453,41 @@ def setup_board_routes() -> APIRouter:
         from src.boards import plans as PL
         return await _call(lambda db: PL.start_plan(db, actor, project=body.project, session=body.session))
 
+    # ── the repository's issues ─────────────────────────────────────────────
+
+    @router.get("/{board_id}/issues")
+    async def board_issues(request: Request, board_id: str):
+        """Whether the board is linked to its repository's issues, to which,
+        and when it last synced."""
+        actor = _actor(request)
+        from src.boards import issues as I
+        return await _call(lambda db: I.status(db, actor, board_id))
+
+    @router.post("/{board_id}/issues")
+    async def sync_issues(request: Request, board_id: str):
+        """Link the board (its project folder's remote, or `repo`) and bring its
+        open issues on as Inbox cards; on a linked board, sync now."""
+        actor = _actor(request)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        repo = body.get("repo") if isinstance(body, dict) else None
+        from src.boards import issues as I
+        try:
+            got = await I.sync_board(actor, board_id, repo=repo)
+        except ApolloRefused as err:
+            return _refused(err)
+        status = await _call(lambda db: I.status(db, actor, board_id))
+        return {**(status if isinstance(status, dict) else {}), **got}
+
+    @router.delete("/{board_id}/issues")
+    async def unlink_issues(request: Request, board_id: str):
+        """Stop syncing; the cards stay."""
+        actor = _actor(request)
+        from src.boards import issues as I
+        return await _call(lambda db: I.unlink(db, actor, board_id))
+
     # ── the feed ────────────────────────────────────────────────────────────
 
     @router.get("/{board_id}/events")

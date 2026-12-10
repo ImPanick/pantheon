@@ -22,6 +22,9 @@ rules hold the same either way round.
   room, is flagged Stuck, which shows on the card and in
   Apollo's Needs you. Progress takes the flag back off.
 
+- **Issues** (boards linked to a repository). Each round first brings new
+  and changed issues on, at most every `issues.SYNC_EVERY` per board.
+
 It runs every `PULSE_EVERY` seconds, jittered, on the copy that holds the
 duties lease (`src/leader.py`), and at once when a card is filed or moved to
 Ready (`nudge`).
@@ -334,6 +337,14 @@ async def pulse_loop(auth_manager: Any = None) -> None:
     # for it rather than hand it a run it can't take yet.
     await asyncio.sleep(jittered(PULSE_EVERY / 6))
     while True:
+        try:
+            # Boards linked to a repository bring its new and changed issues
+            # on first (`src/boards/issues.py`), every `SYNC_EVERY`, so this
+            # round triages them.
+            from src.boards.issues import sync_due
+            await sync_due()
+        except Exception as err:
+            logger.warning("board issue sync failed this round: %s", err)
         try:
             runs = await asyncio.to_thread(pulse_once, auth_manager=auth_manager)
             await _launch(runs)

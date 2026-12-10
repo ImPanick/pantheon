@@ -44,7 +44,7 @@ ROLES = ("viewer", "editor", "admin")
 AUTOPILOT = ("off", "suggest", "auto")
 LINK_KINDS = ("blocks", "duplicates", "relates")
 FLAGS = ("working", "needs_you", "waiting", "stuck")
-SOURCES = ("person", "agent", "apollo", "chat", "ci", "error_report", "ide")
+SOURCES = ("person", "agent", "apollo", "chat", "ci", "error_report", "ide", "issue")
 
 NAME_MAX = 80
 KEY_MAX = 6

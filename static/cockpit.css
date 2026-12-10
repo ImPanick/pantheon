@@ -4087,6 +4087,16 @@ html.cockpit .bd-drawer[data-priority="urgent"]::before { background: var(--ck-d
 html.cockpit .bd-dr-head { display: flex; align-items: center; gap: 10px; }
 html.cockpit .bd-dr-crumbs { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
 html.cockpit .bd-dr-board { font-size: 12px; color: var(--ck-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .bd-dr-issue { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ck-text-2); text-decoration: none; padding: 1px 7px; border: 1px solid var(--ck-edge); border-radius: 999px; white-space: nowrap; }
+html.cockpit .bd-dr-issue:hover { color: var(--ck-text); border-color: var(--ck-accent); }
+html.cockpit .bd-dr-issue .bd-ico svg { width: 12px; height: 12px; }
+html.cockpit .bd-iss-lead { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ck-text-2); }
+html.cockpit .bd-iss-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 12.5px; }
+html.cockpit .bd-iss-facts dt { color: var(--ck-text-3); }
+html.cockpit .bd-iss-facts dd { margin: 0; color: var(--ck-text); }
+html.cockpit .bd-iss-problem { margin: 0; font-size: 12.5px; color: var(--ck-warn-text); }
+html.cockpit .bd-dr-issue { flex: 0 0 auto; white-space: nowrap; }
+html.cockpit .bd-iss-facts dd, html.cockpit .bd-iss-problem, html.cockpit .bd-iss-lead { min-width: 0; overflow-wrap: anywhere; }
 html.cockpit .bd-input.bd-dr-title {
   min-height: 0; padding: 2px 0; border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; box-shadow: none;
   font-family: var(--ck-font-display); font-size: 30px; line-height: 1.12; resize: none; field-sizing: content;
