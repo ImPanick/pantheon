@@ -457,3 +457,118 @@ def _get_public_url(
     raise httpx.RequestError(
         "Too many redirects", request=httpx.Request("GET", current)
     )
+
+
+# ── a download to a file, for a body too large to hold ────────────────────────
+#
+# Images of your own (the owner, 2026-12-10): an admin gives the workstation's
+# VM host an operating-system image by a link Pantheon fetches. The link is
+# typed by an admin, but where it leads is a stranger's server and every
+# redirect is that server's choice, so it goes through the same guard as the
+# agent's `web_fetch` — `_resolve_public_ips` on every hop (public addresses
+# only: no loopback, private, link-local or metadata target, and no LAN grant,
+# whatever the LAN setting says), and the connect pinned to the addresses that
+# check approved (`pinned_stream_pool`), which closes the DNS-rebinding window.
+# What differs is the body: gigabytes, written to a file as it arrives, never
+# held, and stopped the moment it passes `max_bytes`.
+
+class DownloadRefused(Exception):
+    """The download stopped, with a sentence for a person."""
+
+
+def download_public_url(
+    url: str,
+    dest_path: str,
+    *,
+    max_bytes: int,
+    timeout: float = 60.0,
+    max_redirects: int = 5,
+    on_progress: Callable[[int, Optional[int]], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
+    resolve_public_ips: Callable[[str], list[ipaddress._BaseAddress]] | None = None,
+    pool_factory: Callable | None = None,
+) -> dict:
+    """GET `url` into `dest_path`, following at most `max_redirects`
+    redirects, each one checked again. `{"bytes", "sha256", "url", "total"}`
+    on success; `DownloadRefused` with a sentence otherwise. `on_progress(n,
+    total)` hears every piece (`total` is the declared length, or None).
+    Paced through the outbound limiter like every call that leaves.
+
+    The file is the caller's to remove on failure: a partial one may be left."""
+    import hashlib
+
+    from src.pinned_transport import _mapped, pinned_stream_pool
+    from src.rate_limiter import host_of, outbound
+
+    resolve_public_ips = resolve_public_ips or _resolve_public_ips
+    pool_factory = pool_factory or pinned_stream_pool
+    limits = {"connect": min(timeout, 15.0), "read": timeout, "write": timeout,
+              "pool": min(timeout, 15.0)}
+    current = url
+    for _ in range(max_redirects + 1):
+        try:
+            ips = resolve_public_ips(current)
+        except httpx.RequestError as e:
+            raise DownloadRefused(
+                f"Pantheon fetches images only from public addresses, and {current} is not "
+                f"one ({e}).") from e
+        host = urlparse(current).hostname or ""
+        outbound.acquire(host_of(current))
+        headers = [(b"Accept-Encoding", b"identity"), (b"Accept", b"*/*"),
+                   (b"User-Agent", b"Pantheon")]
+        try:
+            with pool_factory(ips) as pool, pool.stream(
+                    "GET", current, headers=headers, extensions={"timeout": limits}) as response:
+                status = response.status
+                found = {k.decode("latin-1").lower(): v.decode("latin-1")
+                         for k, v in response.headers}
+                outbound.observe(host_of(current), status, found)
+                if status in (301, 302, 303, 307, 308):
+                    location = found.get("location")
+                    if not location:
+                        raise DownloadRefused(f"{host} sent a redirect that goes nowhere.")
+                    current = urljoin(current, location)
+                    continue
+                if status != 200:
+                    raise DownloadRefused(f"{host} answered {status}, not the image.")
+                encoding = (found.get("content-encoding") or "").strip().lower()
+                if encoding and encoding != "identity":
+                    raise DownloadRefused(
+                        f"{host} sent the image compressed ({encoding}), so its size cannot "
+                        "be held to the limit while it arrives.")
+                raw = found.get("content-length") or ""
+                total = int(raw) if raw.isdigit() else None
+                if total is not None and total > max_bytes:
+                    raise DownloadRefused(
+                        f"The image is {_gib(total)}, over the {_gib(max_bytes)} limit.")
+                digest = hashlib.sha256()
+                got = 0
+                with open(dest_path, "wb") as out:
+                    for chunk in response.iter_stream():
+                        got += len(chunk)
+                        if got > max_bytes:
+                            raise DownloadRefused(
+                                f"The image passed the {_gib(max_bytes)} limit, so the "
+                                "download was stopped.")
+                        digest.update(chunk)
+                        out.write(chunk)
+                        if on_progress is not None:
+                            on_progress(got, total)
+                        if cancelled is not None and cancelled():
+                            raise DownloadRefused("The download was stopped.")
+                if total is not None and got != total:
+                    raise DownloadRefused(
+                        f"{host} ended the download at {got:,} of {total:,} bytes.")
+                return {"bytes": got, "sha256": digest.hexdigest(), "url": current,
+                        "total": total}
+        except DownloadRefused:
+            raise
+        except Exception as e:  # noqa: BLE001 — a transport failure, said once
+            outbound.note_failure(host_of(current))
+            kind = type(_mapped(e) or e).__name__
+            raise DownloadRefused(f"The download from {host} failed ({kind}).") from e
+    raise DownloadRefused(f"{url} redirected more than {max_redirects} times.")
+
+
+def _gib(n: int) -> str:
+    return f"{n / 1024 ** 3:.1f} GiB"
