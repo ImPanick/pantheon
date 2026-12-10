@@ -52021,6 +52021,19 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .ws-machine-state { color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); margin-right: auto; }
 .ws-machine-logs { max-height: 16rem; overflow: auto; font-size: 11px; white-space: pre-wrap; }
 
+/* Images of your own (the owner, 2026-12-10), in Settings → Workstation, for an admin. */
+.ws-own-images { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ws-own-images[hidden], .ws-own-images-body[hidden] { display: none; }
+.ws-own-images-title { font-size: 12px; margin: 0 0 2px; }
+.ws-own-images-body { display: flex; flex-direction: column; gap: 10px; }
+.ws-own-images-list { display: flex; flex-direction: column; gap: 6px; }
+.ws-own-image { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ws-own-image-name { font-weight: 600; min-width: 8rem; overflow-wrap: anywhere; }
+.ws-own-image-facts { color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); margin-right: auto; overflow-wrap: anywhere; }
+.ws-own-images-add { display: flex; flex-direction: column; gap: 6px; }
+.ws-own-images-progress { flex: 1 1 160px; min-width: 0; accent-color: var(--accent, var(--red)); }
+.ws-own-images-progress[hidden] { display: none; }
+
 /* USB plug and socket describe the actual shared-folder connection state. */
 .phw-usb-cable { display: flex; align-items: center; justify-content: center; height: 38px; color: var(--fg-muted); }
 .phw-usb-host, .phw-usb-socket { font-size: 26px; line-height: 1; }

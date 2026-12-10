@@ -758,6 +758,12 @@ _SELF_RESTRAINT_KEYS = frozenset({
     # use changes who their work sits beside, which only an admin decides.
     "workstation_vm_placement",
     "workstation_vm_placement_people",
+    # Images of your own (the owner, 2026-12-10: "For admin controls, admin
+    # only."): which operating system a person's machine boots is the
+    # machine the agent itself would be working in, and the cap is how much
+    # of the host's disk one image may take.
+    "workstation_own_image_people",
+    "workstation_own_image_max_gib",
     # `B980`: which certificate is trusted decides who receives the
     # token and every command over `https://`.
     "workstation_tls_pin",
@@ -857,6 +863,11 @@ _SELF_RESTRAINT_WHY = {
         "decides whether new people get a workstation machine of their own or share one",
     "workstation_vm_placement_people":
         "decides who has a workstation machine of their own and who shares one",
+    "workstation_own_image_people":
+        "decides which operating system each person's workstation machine runs, "
+        "which only an admin chooses",
+    "workstation_own_image_max_gib":
+        "is how large an image an admin may give the workstation, out of the host's disk",
 }
 
 # `B553`. Where a person can change each of those — the place the refusal
@@ -892,6 +903,8 @@ _SELF_RESTRAINT_WHERE = {
     "workstation_vm_placement": ("Workstation", "New people's machine", "ws-vm-placement"),
     "workstation_vm_placement_people": (
         "Workstation", "Each person's machine", "ws-vm-placement-people"),
+    "workstation_own_image_people": ("Workstation", "Who runs one", "ws-own-image-people"),
+    "workstation_own_image_max_gib": ("Workstation", "Largest image", "ws-own-image-max"),
     "approval_timeout_seconds": None,
     "workflow_approval_timeout_seconds": None,
     "auth_login_rate_limit": None,

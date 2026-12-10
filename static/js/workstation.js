@@ -577,6 +577,291 @@ function renderPlacement(settings, daemon) {
   });
 }
 
+// ── images of your own ───────────────────────────────────────────────────────
+//
+// The owner (2026-12-10): *"Direct image upload, and the link. For admin
+// controls, admin only. Admins provide the image to the backend."* An admin
+// gives the VM workstation an operating-system image — by uploading the file
+// or by a link Pantheon fetches — and chooses who runs one. Everything here is
+// drawn from `GET /api/workstation/own-images` (`src/workstation_own_images.py`):
+// the section's body only when that answer says the workstation takes images,
+// otherwise the one sentence it gives. The upload is the file itself as the
+// request body (an XHR, for its progress), never a form the server would parse.
+
+const OWN_IMAGE_ABOUT = 'Each image boots on a throwaway disk: nothing a person does in it is '
+  + 'kept after it powers off. Pantheon sees its screen and uses its keyboard and mouse, '
+  + 'nothing else.';
+const OWN_IMAGE_DESKTOP = 'Pantheon’s desktop';
+const OWN_IMAGE_CAPS = [4, 8, 16, 32, 64, 128];
+const OWN_IMAGE_JOB_WORDS = {
+  fetching: 'Fetching',
+  sending: 'Giving it to the workstation',
+  done: 'Added',
+  failed: 'Not added',
+};
+const OWN_IMAGE_POLL_MS = 3000;
+let _ownImages = null;
+let _ownImageTimer = null;
+
+function gb(bytes) {
+  return typeof bytes === 'number' ? `${(bytes / 1e9).toFixed(1)} GB` : '';
+}
+
+/** `{ workstation_own_image_people }` from each person's select. */
+export function ownImagePeopleBody(rows) {
+  const people = {};
+  rows.forEach((row) => { if (row.value) people[row.name] = row.value; });
+  return { workstation_own_image_people: people };
+}
+
+/** One line for a link job: what it is doing, how far, or how it ended. */
+export function ownImageJobLine(job) {
+  if (!job) return '';
+  const words = OWN_IMAGE_JOB_WORDS[job.state] || job.state;
+  if (job.state === 'failed' || job.state === 'done') {
+    return `${job.name}: ${job.sentence || words}`;
+  }
+  const done = job.state === 'sending' ? job.sent : job.bytes;
+  const of = typeof job.total === 'number' && job.total > 0 ? ` of ${gb(job.total)}` : '';
+  return `${job.name}: ${words.toLowerCase()} from ${job.source} — ${gb(done || 0)}${of}.`;
+}
+
+function renderOwnImageList(view) {
+  const list = $('ws-own-images-list');
+  if (!list) return;
+  const rows = (view.images || []).map((image) => {
+    const row = document.createElement('div');
+    row.className = 'ws-own-image';
+    row.dataset.image = image.id;
+    const name = document.createElement('span');
+    name.className = 'ws-own-image-name';
+    name.textContent = image.name;
+    const facts = document.createElement('span');
+    facts.className = 'ws-own-image-facts';
+    const who = (image.people || []).length ? `runs for ${image.people.join(', ')}` : 'nobody runs it yet';
+    facts.textContent = `${String(image.format || '').toUpperCase()}, ${gb(image.bytes)} — ${who}`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'memory-toolbar-btn';
+    remove.textContent = 'Remove';
+    remove.dataset.removeImage = image.id;
+    remove.addEventListener('click', () => { removeOwnImage(image); });
+    row.appendChild(name);
+    row.appendChild(facts);
+    row.appendChild(remove);
+    return row;
+  });
+  if (!rows.length) {
+    const none = document.createElement('div');
+    none.className = 'admin-toggle-sub';
+    none.textContent = 'No images yet. Upload one or add one from a link below.';
+    rows.push(none);
+  }
+  (view.jobs || []).filter((job) => job.state !== 'done').forEach((job) => {
+    const line = document.createElement('div');
+    line.className = 'admin-toggle-sub';
+    line.dataset.job = job.id;
+    line.textContent = ownImageJobLine(job);
+    rows.push(line);
+  });
+  list.replaceChildren(...rows);
+}
+
+function renderOwnImagePeople(view) {
+  const list = $('ws-own-image-people');
+  if (!list) return;
+  const chosen = view.people || {};
+  const images = view.images || [];
+  const picks = [];
+  const lines = (view.everyone || []).map((person, i) => {
+    const line = document.createElement('div');
+    line.className = 'ws-placement-person';
+    const name = document.createElement('label');
+    name.textContent = person;
+    const pick = document.createElement('select');
+    pick.className = 'settings-select';
+    pick.dataset.person = person;
+    pick.id = `ws-own-image-person-${i}`;
+    name.htmlFor = pick.id;
+    [['', OWN_IMAGE_DESKTOP], ...images.map((image) => [image.id, image.name])].forEach(([value, words]) => {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = words;
+      pick.appendChild(opt);
+    });
+    pick.value = images.some((image) => image.id === chosen[person]) ? chosen[person] : '';
+    picks.push(pick);
+    // The whole map goes, so one person's choice never drops another's.
+    // Read again either way: saved, each image says who runs it now; refused,
+    // the selects go back to what is stored.
+    pick.addEventListener('change', async () => {
+      await save(ownImagePeopleBody(picks.map((n) => ({ name: n.dataset.person, value: n.value }))));
+      await loadOwnImages();
+    });
+    line.appendChild(name);
+    line.appendChild(pick);
+    return line;
+  });
+  list.replaceChildren(...lines);
+}
+
+function renderOwnImageCap(view) {
+  const select = $('ws-own-image-max');
+  if (!select) return;
+  const current = typeof view.max_gib === 'number' ? view.max_gib : 16;
+  const sizes = OWN_IMAGE_CAPS.includes(current) ? OWN_IMAGE_CAPS
+    : [...OWN_IMAGE_CAPS, current].sort((a, b) => a - b);
+  select.textContent = '';
+  sizes.forEach((n) => {
+    const opt = document.createElement('option');
+    opt.value = String(n);
+    opt.textContent = `${n} GiB`;
+    select.appendChild(opt);
+  });
+  select.value = String(current);
+  const effect = $('ws-own-image-max-effect');
+  if (effect) {
+    const free = typeof view.free_bytes === 'number' ? ` The workstation has ${gb(view.free_bytes)} free.` : '';
+    effect.textContent = `An image larger than this is refused before any of it is kept.${free}`;
+  }
+}
+
+/** The section, from one `GET /api/workstation/own-images` answer (or `null`). */
+export function renderOwnImages(view) {
+  _ownImages = view;
+  const box = $('ws-own-images');
+  if (!box) return;
+  show(box, !!view);
+  if (!view) return;
+  const why = $('ws-own-images-why');
+  if (why) why.textContent = view.available ? (view.assign_error || OWN_IMAGE_ABOUT) : (view.why || '');
+  if (why) why.classList.toggle('ws-warn', !!(view.available && view.assign_error));
+  show($('ws-own-images-body'), !!view.available);
+  if (!view.available) return;
+  renderOwnImageList(view);
+  renderOwnImagePeople(view);
+  renderOwnImageCap(view);
+  const running = (view.jobs || []).find((job) => job.state === 'fetching' || job.state === 'sending');
+  const last = (view.jobs || [])[0];
+  if (running) say('ws-own-image-link-result', ownImageJobLine(running), true);
+  else if (last && last.state === 'failed') say('ws-own-image-link-result', ownImageJobLine(last), false);
+  _pollOwnImages(!!running);
+}
+
+function _pollOwnImages(running) {
+  if (_ownImageTimer) { clearTimeout(_ownImageTimer); _ownImageTimer = null; }
+  if (!running) return;
+  const onScreen = () => { const box = $('ws-own-images'); return !!(box && box.offsetParent) && !document.hidden; };
+  if (!onScreen()) return;
+  _ownImageTimer = setTimeout(() => {
+    _ownImageTimer = null;
+    if (onScreen()) loadOwnImages();
+  }, OWN_IMAGE_POLL_MS);
+}
+
+async function loadOwnImages() {
+  try {
+    const res = await fetch('/api/workstation/own-images', { credentials: 'same-origin' });
+    if (!res.ok) { renderOwnImages(null); return null; }
+    const view = await res.json();
+    renderOwnImages(view);
+    return view;
+  } catch (_) {
+    renderOwnImages(null);
+    return null;
+  }
+}
+
+async function removeOwnImage(image) {
+  const who = (image.people || []).length
+    ? ` ${image.people.join(', ')} ${image.people.length === 1 ? 'goes' : 'go'} back to Pantheon’s desktop, `
+      + 'and a machine running it is powered off first.'
+    : '';
+  const message = `${image.name} is taken off the workstation.${who} To use it again, add it again.`;
+  let ok = false;
+  try {
+    ok = uiModule && uiModule.styledConfirm
+      ? await uiModule.styledConfirm(message, { title: 'Remove this image?', confirmText: 'Remove', danger: true })
+      : window.confirm(`Remove this image?\n\n${message}`);
+  } catch (_) { ok = false; }
+  if (!ok) return;
+  const res = await fetch(`/api/workstation/own-images/${encodeURIComponent(image.id)}`,
+    { method: 'DELETE', credentials: 'same-origin' });
+  if (res.ok) {
+    const body = await res.json().catch(() => ({}));
+    invalidateSettings();
+    say('ws-own-images-result', body.sentence || 'Removed.', true);
+  } else {
+    say('ws-own-images-result', await readError(res), false);
+  }
+  await loadOwnImages();
+}
+
+function _ownImageFields(nameId, shaId) {
+  return { name: ($(nameId)?.value || '').trim(), sha256: ($(shaId)?.value || '').trim() };
+}
+
+function uploadOwnImage() {
+  const input = $('ws-own-image-file');
+  const file = input && input.files && input.files[0];
+  const { name, sha256 } = _ownImageFields('ws-own-image-name', 'ws-own-image-sha');
+  if (!file) { say('ws-own-image-upload-result', 'Choose the image file first.', false); return; }
+  const label = name || String(file.name || '').replace(/\.(iso|img|raw|qcow2)$/i, '');
+  const query = new URLSearchParams({ name: label });
+  if (sha256) query.set('sha256', sha256);
+  const bar = $('ws-own-image-progress');
+  const button = $('ws-own-image-upload');
+  if (button) button.disabled = true;
+  if (bar) { bar.value = 0; bar.hidden = false; }
+  say('ws-own-image-upload-result', `Uploading ${label}…`, true);
+  const xhr = new XMLHttpRequest();
+  xhr.open('PUT', `/api/workstation/own-images/upload?${query.toString()}`);
+  xhr.withCredentials = true;
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable || !bar) return;
+    bar.value = Math.floor((e.loaded / e.total) * 100);
+    // Every byte is with Pantheon; it now checks the image and gives it to
+    // the workstation, which takes a while for a large one.
+    if (e.loaded === e.total) say('ws-own-image-upload-result', `Checking ${label} and giving it to the workstation…`, true);
+  };
+  const done = (ok, text) => {
+    if (button) button.disabled = false;
+    if (bar) bar.hidden = true;
+    say('ws-own-image-upload-result', text, ok);
+    if (ok) { if (input) input.value = ''; ['ws-own-image-name', 'ws-own-image-sha'].forEach((id) => { if ($(id)) $(id).value = ''; }); }
+    loadOwnImages();
+  };
+  xhr.onload = () => {
+    let body = {};
+    try { body = JSON.parse(xhr.responseText || '{}'); } catch (_) { body = {}; }
+    if (xhr.status >= 200 && xhr.status < 300) done(true, body.sentence || `Added ${label}.`);
+    else done(false, body.detail ? String(body.detail) : `Failed (${xhr.status})`);
+  };
+  xhr.onerror = () => done(false, 'The upload stopped before Pantheon had all of it. Try again.');
+  xhr.send(file);
+}
+
+async function fetchOwnImage() {
+  const url = ($('ws-own-image-url')?.value || '').trim();
+  const { name, sha256 } = _ownImageFields('ws-own-image-link-name', 'ws-own-image-link-sha');
+  const body = { url, name };
+  if (sha256) body.sha256 = sha256;
+  const res = await fetch('/api/workstation/own-images/link', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    say('ws-own-image-link-result', await readError(res), false);
+    return;
+  }
+  const answer = await res.json().catch(() => ({}));
+  say('ws-own-image-link-result', answer.sentence || 'Fetching the image.', true);
+  ['ws-own-image-url', 'ws-own-image-link-name', 'ws-own-image-link-sha'].forEach((id) => { if ($(id)) $(id).value = ''; });
+  await loadOwnImages();
+}
+
 /** `{ cpus, cpus_choice, cpus_default, cpus_max, running_cpus, sentence }`, or `null`. */
 export async function readCpus() {
   try {
@@ -1189,6 +1474,13 @@ function wire() {
   onChange('ws-vm-cpus', 'workstation_vm_cpus_max',
     (n) => (n.value === '' ? null : Number(n.value)));
   onChange('ws-vm-placement', 'workstation_vm_placement', (n) => n.value);
+  // Images of your own: the cap saves like any setting; the rest are actions.
+  $('ws-own-image-max')?.addEventListener('change', async () => {
+    await save({ workstation_own_image_max_gib: Number($('ws-own-image-max').value) });
+    await loadOwnImages();
+  });
+  $('ws-own-image-upload')?.addEventListener('click', () => { uploadOwnImage(); });
+  $('ws-own-image-fetch')?.addEventListener('click', () => { fetchOwnImage(); });
   $('ws-cpus')?.addEventListener('change', () => { chooseCpus($('ws-cpus').value); });
   $('ws-sudo-reset')?.addEventListener('click', () => { save({ workstation_sudo: null }); });
   $('ws-save-address')?.addEventListener('click', () => { saveAddress(); });
@@ -1207,7 +1499,7 @@ export async function open() {
   const status = await load();
   // An admin's only: the answer carries `settings` for an admin alone, and
   // nobody else is sent to an admin route to be refused.
-  if (status && status.settings) loadMachines();
+  if (status && status.settings) { loadMachines(); loadOwnImages(); }
   return status;
 }
 
@@ -1217,4 +1509,5 @@ export const _test = {
   renderRecreate, renderSudo, machineKind, renderMachines,
   renderComputerUse, renderStartingPoint,   // `B1725`, `B1733`
   renderSystem,   // `B1747`
+  renderOwnImages, ownImageJobLine, ownImagePeopleBody, loadOwnImages,   // own images
 };
