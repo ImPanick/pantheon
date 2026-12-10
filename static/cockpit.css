@@ -93,6 +93,11 @@ html.cockpit {
   --ck-danger: color-mix(in oklab, #d24f45 82%, var(--fg));
   --ck-warn-text: color-mix(in oklab, var(--ck-warn) 60%, #fff);
   --ck-danger-text: var(--ck-danger);
+  /* Medium priority's gold. It was --ck-accent-2, which is red on a red accent
+     and so read as urgent; gold is its own hue, between the accent and
+     --ck-warn's orange, on every palette. */
+  --ck-gold: color-mix(in oklab, #e6c229 82%, var(--fg));
+  --ck-gold-text: color-mix(in oklab, var(--ck-gold) 85%, #fff);
   --ck-shade: color-mix(in srgb, #000 40%, transparent);
   --ck-shade-deep: color-mix(in srgb, #000 55%, transparent);
   --ck-lamp-off: color-mix(in oklab, var(--fg) 38%, var(--bg));
@@ -144,6 +149,10 @@ html.cockpit[data-ck-tone="light"] {
   --ck-ring-lo: color-mix(in oklab, #000 12%, transparent);
   --ck-warn-text: color-mix(in oklab, var(--ck-warn) 55%, #000);
   --ck-danger-text: color-mix(in oklab, var(--ck-danger) 60%, var(--ck-text));
+  /* gold on light glass is a step deeper, so the edge still shows (3.5:1 or
+     more) and its label clears 7:1 on every light palette */
+  --ck-gold: color-mix(in oklab, color-mix(in oklab, #e6c229 82%, var(--fg)) 80%, #000);
+  --ck-gold-text: color-mix(in oklab, var(--ck-gold) 70%, #000);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html.cockpit { --ck-glass: color-mix(in oklab, var(--ck-glass-base) 92%, var(--bg)); --ck-glass-strong: var(--ck-glass-base); }
@@ -3967,12 +3976,21 @@ html.cockpit .bd-card::before {
   background: var(--bd-edge); box-shadow: 0 0 10px var(--bd-edge);
 }
 html.cockpit .bd-card[data-priority="low"] { --bd-edge: var(--ck-text-3); }
-html.cockpit .bd-card[data-priority="medium"] { --bd-edge: var(--ck-accent-2); }
+html.cockpit .bd-card[data-priority="medium"] { --bd-edge: var(--ck-gold); }
 html.cockpit .bd-card[data-priority="high"] { --bd-edge: var(--ck-warn); }
 html.cockpit .bd-card[data-priority="urgent"] { --bd-edge: var(--ck-danger); }
 html.cockpit .bd-card:hover { transform: translateY(-2px); border-color: var(--ck-accent-line); box-shadow: inset 0 1px 0 var(--ck-edge-hi), var(--ck-lift-1); }
 html.cockpit .bd-card:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 2px; }
 html.cockpit .bd-card.is-open { border-color: var(--ck-accent-line); box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 0 0 1px var(--ck-accent-line), 0 8px 26px -12px var(--ck-accent-glow); }
+/* An urgent card glows faintly all the way round its border, and keeps the
+   glow when it is hovered or open. */
+html.cockpit .bd-card[data-priority="urgent"] {
+  --bd-urgent-glow: 0 0 0 1px color-mix(in oklab, var(--ck-danger) 22%, transparent), 0 0 14px -3px color-mix(in oklab, var(--ck-danger) 38%, transparent);
+  border-color: color-mix(in oklab, var(--ck-danger) 42%, var(--ck-edge));
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 1px 2px var(--ck-shade), var(--bd-urgent-glow);
+}
+html.cockpit .bd-card[data-priority="urgent"]:hover { border-color: color-mix(in oklab, var(--ck-danger) 55%, var(--ck-edge)); box-shadow: inset 0 1px 0 var(--ck-edge-hi), var(--ck-lift-1), var(--bd-urgent-glow); }
+html.cockpit .bd-card[data-priority="urgent"].is-open { box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 0 0 1px var(--ck-accent-line), 0 8px 26px -12px var(--ck-accent-glow), var(--bd-urgent-glow); }
 html.cockpit .bd-card.is-dragging { opacity: .45; transform: rotate(1.2deg) scale(.98); }
 html.cockpit .bd-card.is-proposed { border-style: dashed; border-color: var(--ck-accent-line); }
 html.cockpit .bd-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -4001,7 +4019,7 @@ html.cockpit .bd-badge + .bd-pri { margin-left: 0; }
 html.cockpit .bd-card-top > .bd-pri { flex: 0 0 auto; white-space: nowrap; }
 html.cockpit .bd-pri .bd-ico { display: inline-flex; color: var(--bd-p); }
 html.cockpit .bd-pri.is-low { --bd-p: var(--ck-text-3); }
-html.cockpit .bd-pri.is-medium { --bd-p: var(--ck-accent-2); }
+html.cockpit .bd-pri.is-medium { --bd-p: var(--ck-gold); color: var(--ck-gold-text); border-color: color-mix(in oklab, var(--ck-gold) 45%, transparent); }
 html.cockpit .bd-pri.is-high { --bd-p: var(--ck-warn); color: var(--ck-warn-text); border-color: color-mix(in oklab, var(--ck-warn) 45%, transparent); }
 html.cockpit .bd-pri.is-urgent { --bd-p: var(--ck-danger); color: var(--ck-danger-text); border-color: color-mix(in oklab, var(--ck-danger) 50%, transparent); background: color-mix(in oklab, var(--ck-danger) 12%, transparent); }
 html.cockpit .bd-pri:hover { transform: translateY(-1px); border-color: var(--ck-accent-line); color: var(--ck-text); }
@@ -4082,6 +4100,7 @@ html.cockpit .bd-drawer::before {
   content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; border-radius: 0 3px 3px 0; pointer-events: none;
   background: transparent;
 }
+html.cockpit .bd-drawer[data-priority="medium"]::before { background: var(--ck-gold); box-shadow: 0 0 12px var(--ck-gold); }
 html.cockpit .bd-drawer[data-priority="high"]::before { background: var(--ck-warn); box-shadow: 0 0 12px var(--ck-warn); }
 html.cockpit .bd-drawer[data-priority="urgent"]::before { background: var(--ck-danger); box-shadow: 0 0 12px var(--ck-danger); }
 html.cockpit .bd-dr-head { display: flex; align-items: center; gap: 10px; }

@@ -257,6 +257,10 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     "/api/upload",          # large files
     "/api/image",           # diffusion proxies (inpaint/harmonize/upscale/etc.) — own 120s httpx timeout
     "/api/memory/audit",    # retains own 120s LLM inactivity timeout
+    # Images of your own (the owner, 2026-12-10): an admin's upload of an
+    # operating-system image, gigabytes streamed to disk and on to the VM host;
+    # bounded by the client's own transfer timeout (`own_image_add`).
+    "/api/workstation/own-images/upload",
 )
 # `B1496`. Paths with an id in the middle, which a prefix cannot name.
 #
@@ -1901,6 +1905,19 @@ async def _startup_event():
             _db.close()
     except Exception as e:
         logger.debug(f"Incognito purge skipped: {e}")
+    # `B2500`. A step the last stop cut off is closed, and its chat told, before
+    # any turn can open a new one.
+    try:
+        from src.step_ledger import sweep_interrupted as _sweep_interrupted
+        await asyncio.to_thread(_sweep_interrupted)
+    except Exception as e:
+        logger.warning(f"Cut-off step sweep skipped: {e}")
+    # `B2503`. A browser a crash left running is stopped before any is opened.
+    try:
+        from src.browser_leftovers import stop_left_behind as _stop_left_behind
+        await asyncio.to_thread(_stop_left_behind)
+    except Exception as e:
+        logger.warning(f"Left-behind browser sweep skipped: {e}")
     # Strong refs to fire-and-forget startup tasks. Without this, Python may
     # GC tasks created with `asyncio.create_task(...)` before they finish.
     _startup_tasks: list[asyncio.Task] = getattr(app.state, "_startup_tasks", [])
@@ -2351,6 +2368,12 @@ async def _shutdown_event():
         await mcp_manager.disconnect_all()
     except Exception as e:
         logger.warning(f"MCP shutdown error: {e}")
+    # `B2503`. Pantheon's own browsers stop with it, not only at `atexit`.
+    try:
+        from src.local_browser import stop_started as _stop_browsers
+        await asyncio.to_thread(_stop_browsers)
+    except Exception as e:
+        logger.warning(f"Browser shutdown error: {e}")
     logger.info("Application shutdown complete")
 
 

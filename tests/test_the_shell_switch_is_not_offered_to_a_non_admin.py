@@ -218,6 +218,13 @@ def _users_case(users_payload: dict) -> str:
         " styledConfirm: async () => false };",
         "function chevronIcon() { return '<svg></svg>'; }",
         "function el(id) { return document.getElementById(id); }",
+        # `P11-11`: the Users list asks the Roles card for its catalogue and
+        # puts a Role picker above the switches. This case is about the
+        # switches, so the roles half answers with nothing.
+        "async function fetchRoles() { return null; }",
+        "function noteUsers() {}",
+        "function rolePickerHtml() { return ''; }",
+        "function bindRolePanel() {}",
         js_binding(src, "PRIV_LABELS") + ";",
         js_binding(src, "NON_ADMIN_RETIRED_PRIVS") + ";",
         # `B1195`: a switch whose Tools entry is not a door says what it takes.

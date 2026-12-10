@@ -5259,6 +5259,13 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                 if (_isBg) continue;
                 const _ownBubble = _userMsgEl || _resendBubble;
                 if (_ownBubble && _ownBubble.isConnected !== false && json.id) _ownBubble.dataset.dbId = json.id;
+                // The workstation project this turn runs in: its reply's code
+                // blocks open there (`revealOpenInIde`). A resent bubble takes
+                // this turn's, not the one it had.
+                if (_ownBubble && _ownBubble.isConnected !== false) {
+                  if (json.project) _ownBubble.dataset.project = json.project;
+                  else delete _ownBubble.dataset.project;
+                }
 
               } else if (json.type === 'tool_start') {
                 _closeOpenThinkingMarkup(_isBg);
@@ -5834,6 +5841,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
           });
         }
         if (markdownModule.renderMermaid) markdownModule.renderMermaid(roundHolder);
+        // Every bubble of the turn, its earlier rounds included.
+        if (markdownModule.revealOpenInIde) markdownModule.revealOpenInIde(document.getElementById('chat-history') || roundHolder);
 
         uiModule.scrollHistory();
         // Render RAG sources if present
@@ -7805,9 +7814,56 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       const done = li.classList.toggle('task-done');
       box.setAttribute('aria-checked', String(done));
     };
+    // The reply a block is in, by its row id: its own, or another bubble of
+    // the same turn (a turn's rounds share one project on the server).
+    const _replyRowId = (msg) => {
+      if (msg && msg.dataset && msg.dataset.dbId) return msg.dataset.dbId;
+      for (const dir of ['previousElementSibling', 'nextElementSibling']) {
+        let n = msg ? msg[dir] : null;
+        while (n && !(n.classList && n.classList.contains('msg-user'))) {
+          if (n.classList && n.classList.contains('msg-ai') && n.dataset.dbId) return n.dataset.dbId;
+          n = n[dir];
+        }
+      }
+      return '';
+    };
+    // Open in Code: the block saved into the project this reply's turn ran in
+    // (the server reads it from the reply, `POST /api/code/from-chat`), then
+    // that file opened in the Code window.
+    const _openInIde = async (btn) => {
+      const code = btn.closest('pre')?.querySelector('code');
+      const sid = sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId();
+      const mid = _replyRowId(btn.closest('.msg'));
+      if (!code || !sid) return;
+      if (!mid) { uiModule.showToast('This reply is still being saved. Try again in a moment.'); return; }
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/code/from-chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ session_id: sid, message_id: mid, code: code.textContent, file: btn.dataset.file || '' }),
+        });
+        if (!res.ok) {
+          const refusal = await readRefusal(res, 'Could not open this block in Code. Try again.');
+          uiModule.showError(refusal.sentence);
+          return;
+        }
+        const got = await res.json();
+        const { routeFor } = await import('./codePage.js');
+        const folder = String(got.project || '').split('/').filter(Boolean).pop() || got.project;
+        uiModule.showToast(`Saved to ${folder}/${got.path}`);
+        window.location.hash = routeFor(got.project, got.path);
+      } catch (_err) {
+        uiModule.showError('Could not reach Pantheon to open this block in Code. Try again.');
+      } finally {
+        btn.disabled = false;
+      }
+    };
     document.addEventListener('click', (e) => {
       const box = e.target.closest('.task-check[role="checkbox"]');
       if (box) { _toggleTask(box); return; }
+      const ide = e.target.closest('.open-ide');
+      if (ide) { e.stopPropagation(); _openInIde(ide); return; }
       const btn = e.target.closest('.wrap-code, .save-code, .code-unfold, .mermaid-show-source, .mermaid-save');
       if (!btn) return;
       e.stopPropagation();

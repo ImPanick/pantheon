@@ -19,6 +19,8 @@ import { topPortalZ } from './toolWindowZOrder.js';
 import { hidesLine, viewerMayAdminister, viewerMayRunInstance } from './ui_visibility.js';
 
 import { scrollBehavior } from './motion.js';
+// `P11-11`: the Roles card, and the Role picker in each person's privileges.
+import { configureRoles, fetchRoles, loadRoles, noteUsers, rolePickerHtml, bindRolePanel, initRoles } from './adminRoles.js';
 let initialized = false;
 let modalEl = null;
 // When the user adds an endpoint, store its id so the next render of
@@ -125,6 +127,13 @@ const PRIV_TAKES = {
 const NON_ADMIN_RETIRED_PRIVS = {
   can_use_bash: "Pantheon's own shell is for admins only — turn on Workstation below to give this person a shell in the workstation.",
 };
+
+// `P11-11`. The Roles card reads the same labels and lines, and redraws the
+// users (their role badges and pickers) after a role changes.
+configureRoles({
+  labels: PRIV_LABELS, takes: PRIV_TAKES, retired: NON_ADMIN_RETIRED_PRIVS,
+  onChange: () => loadUsers(),
+});
 
 /**
  * One privilege switch (or the daily limit) for one person.
@@ -394,6 +403,9 @@ async function loadUsers() {
       return;
     }
     const data = await res.json();
+    // `P11-11`: the roles the pickers offer, and the holder counts.
+    await fetchRoles();
+    noteUsers(data.users || []);
     if (!data.users || data.users.length === 0) {
       uiModule.renderEmptyState(list, {
         kind: 'empty', className: 'admin-empty', title: 'No accounts yet',
@@ -423,6 +435,7 @@ async function loadUsers() {
           <div>
             <span class="admin-user-name">${esc(u.username)}</span>
             ${u.is_admin ? '<span class="admin-badge" style="margin-left:6px;">ADMIN</span>' : ''}
+            ${!u.is_admin && u.role ? `<span class="adm-role-badge" title="Holds the role ${esc(u.role)}">${esc(u.role)}</span>` : ''}
             ${u.id ? `<span class="admin-user-id" title="This account's permanent id. It never changes and is never given to another account." style="display:block;font-size:10px;opacity:0.45;font-family:var(--font-mono,monospace);">${esc(u.id)}</span>` : ''}
           </div>
         </div>
@@ -459,9 +472,12 @@ async function loadUsers() {
           }
           const checked = u.privileges && u.privileges[key] ? 'checked' : '';
           const hides = [_hidesLine({ privilege: key }), PRIV_TAKES[key]].filter(Boolean).join(' ');
+          // `P11-11`. Set on this person while they hold a role: the way back
+          // to what the role says.
+          const own = u.role && Array.isArray(u.own_privileges) && u.own_privileges.includes(key);
           html += `<div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0;">
             <span style="font-size:12px;">${label}${hides ? `<span class="admin-toggle-sub" style="display:block;font-size:10px;opacity:0.55;">${esc(hides)}</span>` : ''}</span>
-            <label class="admin-switch" style="transform:scale(0.85);"><input type="checkbox" data-priv="${key}" data-user="${esc(u.username)}" ${checked} aria-label="${esc(label)}"><span class="admin-slider"></span></label>
+            <span style="display:inline-flex;align-items:center;gap:6px;">${own ? `<button type="button" class="admin-btn-sm adm-use-role" data-adm-use-role="${key}" data-user="${esc(u.username)}" title="Set on ${esc(u.username)}. Press to follow the role ${esc(u.role)} instead.">Use role</button>` : ''}<label class="admin-switch" style="transform:scale(0.85);"><input type="checkbox" data-priv="${key}" data-user="${esc(u.username)}" ${checked} aria-label="${esc(label)}"><span class="admin-slider"></span></label></span>
           </div>`;
         }
         // Rate limit
@@ -494,7 +510,8 @@ async function loadUsers() {
             <span style="opacity:0.4;font-size:11px;">Loading models...</span>
           </div>
         </div>`;
-        privPanel.innerHTML = html;
+        privPanel.innerHTML = rolePickerHtml(u) + html;   // `P11-11`: the Role picker first
+        bindRolePanel(privPanel);
         row.appendChild(privPanel);
 
         // Toggle panel visibility + rotate chevron + load models
@@ -4131,6 +4148,7 @@ function initAll(mayAdminister = true) {
 
 const _adminInits = [
   initSignupToggle, initAddUser, initKeys, initRequire2fa, initSso, initCalDAV, initBackup, initDangerZone,
+  initRoles,   // `P11-11`
   () => settingsModule.initIntegrations()
 ];
 let _adminInitialized = false;
@@ -4154,6 +4172,7 @@ function refreshAll(mayAdminister = true) {
     _adminInitialized = true;
     _runInits(_adminInits);
   }
+  loadRoles();   // `P11-11`; `loadUsers` waits on the same answer
   loadUsers();
   loadAutoApprove();
   loadLeftBehind();

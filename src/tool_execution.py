@@ -1537,6 +1537,10 @@ async def execute_tool_block(
     _tool_name = getattr(block, "tool_type", None)
     _tool_outcome = "ok"
     _tool_detail = None
+    # `B2500`. A step that changes something says so before it runs, so a stop
+    # that cuts it off can be told apart from one that never started.
+    from src import step_ledger
+    _intent = step_ledger.begin(_tool_name, session_id=session_id, owner=owner)
     try:
         output = await _execute_tool_block_impl(
             block,
@@ -1602,6 +1606,11 @@ async def execute_tool_block(
         _tool_person.reset(person_token)
         _hired_call.reset(hired_token)
         unmark_token_run(token_run_token)
+        # A Stop cancels the task: the step ended here, cut short, which the
+        # ledger says rather than "ok".
+        step_ledger.settle(_intent, _tool_name, session_id=session_id, owner=owner,
+                           outcome=("cancelled" if isinstance(sys.exc_info()[1], asyncio.CancelledError)
+                                    else _tool_outcome))
         # P14-02. Guarded and last: instrumentation never changes whether a tool
         # call succeeded, and never delays its result.
         try:
@@ -1741,6 +1750,17 @@ async def _execute_tool_block_impl(
             "error": WORKSTATION_ONLY_SENTENCE, "exit_code": 1,
             "blocked": True, "policy": "computer_use",
         }
+
+    # `B2502`. The admin's "commands only in a workstation": a command that
+    # would run on this machine is not run, for an admin too. `git` and
+    # `shell_with_login` run where the shell runs, which `_works_in_workstation`
+    # says for them as `routes` does for the nine.
+    from src import command_place
+    if command_place.refused_here(
+            tool, in_workstation or (tool in ("git", "shell_with_login")
+                                     and _works_in_workstation(owner))):
+        logger.warning("Command tool %s not run: an admin keeps commands in the workstation", tool)
+        return command_place.refusal(tool)
 
     # A non-admin is refused `bash` and the file tools because here they reach
     # the process that holds every secret. In the workstation they reach the

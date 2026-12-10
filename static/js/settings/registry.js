@@ -330,7 +330,9 @@ export const SETTINGS_PANELS = Object.freeze([
     // `settings.js` activates it and lazy-imports its module.
     keywords: ['workstation', 'ubuntu', 'linux', 'computer use', 'computer',
                'desktop', 'sandbox', 'vm', 'virtual machine', 'container',
-               'sudo', 'shell', 'terminal', 'screen', 'reset'],
+               'sudo', 'shell', 'terminal', 'screen', 'reset',
+               // Images of your own (the owner, 2026-12-10): an admin's.
+               'image', 'iso', 'own image', 'qcow2'],
   }),
   definePanel({
     id: 'system',
@@ -352,7 +354,10 @@ export const SETTINGS_PANELS = Object.freeze([
     keywords: ['system', 'admin', 'server',
                'metrics', 'prometheus', 'scrape',
                'download', 'huggingface', 'model download', 'offline',
-               'searxng', 'engines', 'widen'],
+               'searxng', 'engines', 'widen',
+               // `B2514`: the Limits card.
+               'limits', 'upload size', 'file size', 'throttle', 'rate limit',
+               'sign-in attempts', 'context budget'],
   }),
 ]);
 
