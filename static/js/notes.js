@@ -18,6 +18,7 @@ import { getNotes } from './appConfig.js';   // `B1228`
 // `B2490`: a note's text is markdown, written in the documents' Visual
 // editor and shown with the renderer the chat and the documents use.
 import markdownModule from './markdown.js';
+import { tickBox, tickLineOf, lineForBox } from './markdown/taskTicks.js';   // `B2493`
 import { attachNoteEditor, noteBase, draftFromSave, versionWho, versionPreview, sharedLine, sharedSavePayload } from './noteEditor.js';
 import { quietIfUnreached } from './presets.js';   // `B1256` (`B1228`: `getNotes` marks an unreached read itself)
 
@@ -652,6 +653,53 @@ function _linkify(s) {
 // raw HTML is cleaned), with `:shortcodes:` left as typed.
 function _noteHtml(s) {
   return markdownModule.mdToHtml(s || '', { shortcodes: false });
+}
+// `B2493`. A note drawn for someone who can only read it: its task boxes show
+// ticked or not, but are not boxes to press (`chat.js` ticks any drawn box in
+// place, which here would change the page and not the note).
+function _noteHtmlReadOnly(s) {
+  return _noteHtml(s).replace(
+    /<span class="task-check" role="checkbox" tabindex="0" aria-checked="(true|false)" aria-label="Done"><\/span>/g,
+    (_m, done) => `<span class="task-check" role="img" aria-label="${done === 'true' ? 'Done' : 'Not done'}"></span>`);
+}
+// The start of a written note that its card draws.
+function _notePreviewText(note) {
+  const fullText = note.content || '';
+  return fullText.length > 600 ? fullText.slice(0, 600) + '…' : fullText;
+}
+// `B2493`. The owner, 2026-12-09: "Tick boxes in written notes". A box in a
+// written note is a `- [ ]` line of its text; ticking it from the card changes
+// that one character and saves the note, sent with the text it was ticked
+// from so a newer copy elsewhere is not written over (`B2490`).
+async function _tickCardBox(card, box) {
+  const note = card && _notes.find(n => n.id === card.dataset.noteId);
+  const preview = box.closest('.note-content-preview');
+  if (!note || !preview || String(note.id).startsWith('tmp_')) return;
+  const n = [...preview.querySelectorAll('.task-check[role="checkbox"]')].indexOf(box);
+  const shown = _notePreviewText(note);
+  const before = note.content || '';
+  const line = lineForBox(shown, n, _noteHtml);
+  const ticked = line < 0 ? null : tickLineOf(before, shown, line);
+  if (!ticked) {
+    uiModule.showError('This box could not be matched to a line of the note, so it was not ticked. Open the note to change it.');
+    return;
+  }
+  note.content = ticked.text;
+  preview.innerHTML = _noteHtml(_notePreviewText(note));
+  try {
+    const saved = await _saveNote({ id: note.id, content: ticked.text }, { base: { content: before } });
+    if (saved && typeof saved === 'object') Object.assign(note, saved);
+  } catch (err) {
+    const i = _notes.findIndex(x => x.id === note.id);
+    if (err && err.stale) {
+      if (i >= 0 && err.current) _notes[i] = err.current;
+      uiModule.showError('This note changed somewhere else, so the tick was not saved. It shows the newer copy now.');
+    } else {
+      if (i >= 0) _notes[i].content = before;
+      uiModule.showError('The tick could not be saved. Try again in a moment.');
+    }
+    _renderNotes();
+  }
 }
 // The Visual editor in place of a note's textarea (`noteEditor.js`).
 function _attachLiveEditor(textarea) {
@@ -2182,8 +2230,7 @@ function _renderNotes() {
       }
       contentHtml += '</div>';
     } else {
-      const fullText = note.content || '';
-      const preview = fullText.length > 600 ? fullText.slice(0, 600) + '…' : fullText;
+      const preview = _notePreviewText(note);
       // The renderer turns bare URLs into links too (used by e.g. the
       // "remind me to reply" email deep-link).
       // `B2490`: drawn as markdown, like the editor shows it.
@@ -2543,7 +2590,18 @@ function _bindCardEvents(body) {
       e.stopPropagation();
       // `B2490`: a link in the note opens; it does not open the editor too.
       if (e.target.closest('a[href]')) return;
+      // `B2493`: a task box ticks, out of select mode.
+      const box = !_selectMode && e.target.closest('.task-check[role="checkbox"]');
+      if (box) { _tickCardBox(el.closest('.note-card'), box); return; }
       tapToEditOrSelect(el.closest('.note-card'));
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      const box = !_selectMode && e.target.closest?.('.task-check[role="checkbox"]');
+      if (!box) return;
+      e.preventDefault();
+      e.stopPropagation();
+      _tickCardBox(el.closest('.note-card'), box);
     });
   });
   // Click empty area of checklist preview (not on checkbox/X) — edit
@@ -3019,7 +3077,7 @@ function _bindCardEvents(body) {
   if (!_isNotesMobileMode()) {
     body.querySelectorAll('.note-card').forEach(card => {
       card.addEventListener('dragstart', (e) => {
-        if (e.target.closest('.note-checkbox, .note-card-x, .note-card-select, .note-card-pin, .note-card-action, .note-card-color-dot, .note-card-title, .note-card-edit, .note-card-edit-corner, .note-card-done, .note-card-corner-menu, .note-agent-tag, .note-card-label-chip')) {
+        if (e.target.closest('.note-checkbox, .task-check, .note-card-x, .note-card-select, .note-card-pin, .note-card-action, .note-card-color-dot, .note-card-title, .note-card-edit, .note-card-edit-corner, .note-card-done, .note-card-corner-menu, .note-agent-tag, .note-card-label-chip')) {
           e.preventDefault();
           return;
         }
@@ -3091,7 +3149,7 @@ function _bindCardEvents(body) {
     let startX = 0, startY = 0;
     const LONG_PRESS_MS = 350;
     const MOVE_THRESHOLD_PX = 8;
-    const _selectorSkip = '.note-checkbox, .note-card-x, .note-card-select, .note-card-pin, .note-card-action, .note-card-color-dot, .note-card-title, .note-card-edit, .note-card-edit-corner, .note-card-done, .note-card-corner-menu, .note-agent-tag, .note-card-label-chip, input, textarea, button, a';
+    const _selectorSkip = '.note-checkbox, .task-check, .note-card-x, .note-card-select, .note-card-pin, .note-card-action, .note-card-color-dot, .note-card-title, .note-card-edit, .note-card-edit-corner, .note-card-done, .note-card-corner-menu, .note-agent-tag, .note-card-label-chip, input, textarea, button, a';
 
     // Anchor for the finger-follow transform. Recomputed after every swap so
     // the card stays under the finger across reorderings.
@@ -4407,7 +4465,7 @@ function _renderSharedInto(body) {
     <div class="notes-shared-list">${list.map(n => {
       const preview = Array.isArray(n.items) && n.items.length
         ? `<ul class="notes-shared-items">${n.items.slice(0, 6).map(it => `<li class="${it.done ? 'done' : ''}">${_esc(it.text)}</li>`).join('')}</ul>`
-        : `<div class="note-content-preview note-md">${_noteHtml(String(n.content || '').slice(0, 400))}</div>`;
+        : `<div class="note-content-preview note-md">${_noteHtmlReadOnly(String(n.content || '').slice(0, 400))}</div>`;
       return `<button type="button" class="notes-shared-card" data-shared-id="${_attrEscRaw(n.id)}">
         <span class="notes-shared-title">${_esc(n.title || 'Untitled note')}</span>
         <span class="notes-shared-who">${_esc(sharedLine(n))}</span>
@@ -4449,7 +4507,7 @@ function _openSharedNote(note) {
       ${isList ? _sharedItemsHtml(note.items, canEdit)
         : (canEdit
           ? `<textarea class="note-form-content note-shared-text" rows="8" placeholder="Take a note...">${_esc(note.content || '')}</textarea>`
-          : `<div class="note-md note-shared-read">${_noteHtml(note.content || '')}</div>`)}
+          : `<div class="note-md note-shared-read">${_noteHtmlReadOnly(note.content || '')}</div>`)}
       <p class="note-shared-msg" role="status"></p>
     </div>
     <div class="modal-footer">
@@ -5969,8 +6027,31 @@ function _openMobileFullscreenEdit(id, fromCard) {
     // `B2490`: the Visual editor sits beside the textarea; it waits too.
     form.classList.add('note-form-reading');
     ta.insertAdjacentElement('beforebegin', reader);
+    // `B2493`: a task box in the reading view ticks in the note's text, like
+    // a keystroke would: the form saves it with the rest when it closes.
+    const tickInReader = (box) => {
+      const n = [...reader.querySelectorAll('.task-check[role="checkbox"]')].indexOf(box);
+      const ticked = tickBox(ta.value, n, _noteHtml);
+      if (!ticked) {
+        uiModule.showError('This box could not be matched to a line of the note, so it was not ticked. Edit the note to change it.');
+        return;
+      }
+      ta.value = ticked.text;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      reader.innerHTML = _noteHtml(ticked.text);
+    };
+    reader.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      const box = e.target.closest?.('.task-check[role="checkbox"]');
+      if (!box) return;
+      e.preventDefault();
+      e.stopPropagation();
+      tickInReader(box);
+    }, true);
     reader.addEventListener('click', (e) => {
       if (e.target.closest('a')) return;  // let links open normally
+      const box = e.target.closest('.task-check[role="checkbox"]');
+      if (box) { e.stopPropagation(); tickInReader(box); return; }
       reader.remove();
       form.classList.remove('note-form-reading');
       ta.style.display = '';
