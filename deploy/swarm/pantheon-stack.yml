@@ -1,0 +1,376 @@
+# Pantheon on Docker Swarm (`B2457`, tier 1 of the Swarm and Kubernetes work).
+#
+# What runs here: the app, Chroma, SearXNG and ntfy, as Swarm services on one
+# overlay network. What does not: the workstations and the VM services. Swarm
+# gives a service no devices, no shared network namespace and no `shm_size`,
+# and those three are how the workstation family works, so they run on a KVM
+# node with plain Docker Compose joined to this stack's network:
+# `docker/swarm-vm-node.yml`. `docs/deployment.md`, "Docker Swarm", is the
+# walk-through; `deploy/swarm/setup.sh` prepares a node.
+#
+#   sudo deploy/swarm/setup.sh data       # on the node that keeps the data
+#   docker stack deploy -c deploy/swarm/pantheon-stack.yml pantheon
+#
+# One copy of the app by default, on the node labelled `pantheon.app=true`
+# (`setup.sh data` labels the data node so): its data is a directory there, and
+# on SQLite everything lives in that one process (`docs/deployment.md`, "One
+# replica of the app"). With DATABASE_URL on PostgreSQL, PANTHEON_REPLICAS runs
+# more copies, on that node or on others that mount the same data directory
+# (`setup.sh app`). The router in front sends each signed-in person to one copy
+# and is the address people open. Chroma, SearXNG, ntfy and the router are
+# pinned to the data node (`pantheon.data=true`): their volumes and the
+# published port are that node's.
+#
+# `.pantheon/check-deploy.py` holds this file to `docker-compose.yml`: the
+# app's environment is the same list, entry for entry, and every image is the
+# release's `${PANTHEON_VERSION:-<APP_VERSION>}`.
+version: "3.9"
+
+services:
+  pantheon:
+    image: ghcr.io/impanick/pantheon:${PANTHEON_VERSION:-0.2.0}
+    # No published port: people reach the app through `router`, below.
+    volumes:
+      # Swarm takes absolute paths only, and each must exist on the data node
+      # before the task starts; `deploy/swarm/setup.sh data` makes them.
+      - type: bind
+        source: ${APP_DATA_DIR:-/srv/pantheon/data}
+        target: /app/data
+      - type: bind
+        source: ${APP_LOGS_DIR:-/srv/pantheon/logs}
+        target: /app/logs
+      - type: bind
+        source: ${APP_DATA_DIR:-/srv/pantheon/data}/ssh
+        target: /app/.ssh
+      - type: bind
+        source: ${APP_DATA_DIR:-/srv/pantheon/data}/huggingface
+        target: /app/.cache/huggingface
+      - type: bind
+        source: ${APP_DATA_DIR:-/srv/pantheon/data}/local
+        target: /app/.local
+      # Swarm has no `shm_size`; the same 1 GB as a tmpfs (Firefox's tabs).
+      - type: tmpfs
+        target: /dev/shm
+        tmpfs:
+          size: 1073741824
+    # The pairing tokens arrive as secrets at the paths compose mounts its
+    # pairing volumes on, so the app reads them exactly as it does there. The
+    # KVM node's daemons read the same tokens from `PANTHEON_PAIRING_DIR`.
+    secrets:
+      - source: workstation_token
+        target: /workstation-pairing/token
+        uid: "0"
+        gid: "${PGID:-1000}"
+        mode: 0440
+      - source: workstation_net_token
+        target: /workstation-net-pairing/token
+        uid: "0"
+        gid: "${PGID:-1000}"
+        mode: 0440
+      - source: workstation_vm_token
+        target: /workstation-vm-pairing/token
+        uid: "0"
+        gid: "${PGID:-1000}"
+        mode: 0440
+      - source: android_vm_token
+        target: /android-pairing/token
+        uid: "0"
+        gid: "${PGID:-1000}"
+        mode: 0440
+      - source: workstation_debian_token
+        target: /workstation-debian-pairing/token
+        uid: "0"
+        gid: "${PGID:-1000}"
+        mode: 0440
+      - source: workstation_fedora_token
+        target: /workstation-fedora-pairing/token
+        uid: "0"
+        gid: "${PGID:-1000}"
+        mode: 0440
+      - source: workstation_rocky_token
+        target: /workstation-rocky-pairing/token
+        uid: "0"
+        gid: "${PGID:-1000}"
+        mode: 0440
+    # The same list as `docker-compose.yml`'s, entry for entry
+    # (`.pantheon/check-deploy.py`). The workstation addresses resolve because
+    # the KVM node's services join this stack's network under those names.
+    # Compose's `host.docker.internal` has no Swarm equivalent: point LLM_HOSTS
+    # at a model server's real address.
+    environment:
+      - LLM_HOST=${LLM_HOST:-localhost}
+      - LLM_HOSTS=${LLM_HOSTS:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
+      - HF_TOKEN=${HF_TOKEN:-}
+      - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}
+      - SEARXNG_INSTANCE=http://searxng:8080
+      - CHROMADB_HOST=chromadb
+      - CHROMADB_PORT=8000
+      - DATABASE_URL=${DATABASE_URL:-sqlite:///./data/app.db}
+      - AUTH_ENABLED=${AUTH_ENABLED:-true}
+      - LOCALHOST_BYPASS=${LOCALHOST_BYPASS:-false}
+      - COMPANION_BASE_URL=${COMPANION_BASE_URL:-}
+      - PANTHEON_ADMIN_USER=${PANTHEON_ADMIN_USER:-admin}
+      - PANTHEON_ADMIN_PASSWORD=${PANTHEON_ADMIN_PASSWORD:-}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1}
+      - SECURE_COOKIES=${SECURE_COOKIES:-}
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      - EMBEDDING_URL=${EMBEDDING_URL:-}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-}
+      - EMBEDDING_API_KEY=${EMBEDDING_API_KEY:-}
+      - FASTEMBED_MODEL=${FASTEMBED_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      - FASTEMBED_CACHE_PATH=${FASTEMBED_CACHE_PATH:-}
+      - CLEANUP_INTERVAL_HOURS=${CLEANUP_INTERVAL_HOURS:-24}
+      - PANTHEON_INPROCESS_POLLERS=${PANTHEON_INPROCESS_POLLERS:-1}
+      - PANTHEON_INPROCESS_TASKS=${PANTHEON_INPROCESS_TASKS:-1}
+      - PANTHEON_TASK_CONCURRENCY_CAP=${PANTHEON_TASK_CONCURRENCY_CAP:-1}
+      - PANTHEON_GITHUB_TOKEN=${PANTHEON_GITHUB_TOKEN:-}
+      - PANTHEON_ALLOW_MODEL_DOWNLOAD=${PANTHEON_ALLOW_MODEL_DOWNLOAD:-0}
+      - PANTHEON_ISSUE_TRACKER_URL=${PANTHEON_ISSUE_TRACKER_URL:-}
+      - SEARXNG_WIDEN_ENGINES=${SEARXNG_WIDEN_ENGINES:-0}
+      - PANTHEON_METRICS_ENABLED=${PANTHEON_METRICS_ENABLED:-0}
+      - PANTHEON_SCRIPT_HOST=${PANTHEON_SCRIPT_HOST:-localhost}
+      - PANTHEON_CHAT_UPLOAD_MAX_BYTES=${PANTHEON_CHAT_UPLOAD_MAX_BYTES:-10485760}
+      - PANTHEON_GALLERY_UPLOAD_MAX_BYTES=${PANTHEON_GALLERY_UPLOAD_MAX_BYTES:-104857600}
+      - PANTHEON_GALLERY_TRANSFORM_UPLOAD_MAX_BYTES=${PANTHEON_GALLERY_TRANSFORM_UPLOAD_MAX_BYTES:-26214400}
+      - PANTHEON_MEMORY_IMPORT_MAX_BYTES=${PANTHEON_MEMORY_IMPORT_MAX_BYTES:-10485760}
+      - PANTHEON_PERSONAL_UPLOAD_MAX_BYTES=${PANTHEON_PERSONAL_UPLOAD_MAX_BYTES:-26214400}
+      - PANTHEON_EMAIL_COMPOSE_UPLOAD_MAX_BYTES=${PANTHEON_EMAIL_COMPOSE_UPLOAD_MAX_BYTES:-26214400}
+      - PANTHEON_STT_MAX_AUDIO_BYTES=${PANTHEON_STT_MAX_AUDIO_BYTES:-26214400}
+      - PANTHEON_ICS_MAX_BYTES=${PANTHEON_ICS_MAX_BYTES:-10485760}
+      - PANTHEON_FONT_UPLOAD_MAX_BYTES=${PANTHEON_FONT_UPLOAD_MAX_BYTES:-}
+      - PANTHEON_BACKUP_IMPORT_MAX_BYTES=${PANTHEON_BACKUP_IMPORT_MAX_BYTES:-26214400}
+      - PANTHEON_TTS_CACHE_MAX_BYTES=${PANTHEON_TTS_CACHE_MAX_BYTES:-}
+      - DATA_BRAVE_API_KEY=${DATA_BRAVE_API_KEY:-}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      - GOOGLE_PSE_CX=${GOOGLE_PSE_CX:-}
+      - GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-}
+      - GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      - MICROSOFT_OAUTH_CLIENT_ID=${MICROSOFT_OAUTH_CLIENT_ID:-}
+      - MICROSOFT_OAUTH_CLIENT_SECRET=${MICROSOFT_OAUTH_CLIENT_SECRET:-}
+      - MICROSOFT_OAUTH_TENANT=${MICROSOFT_OAUTH_TENANT:-}
+      - GOOGLE_OAUTH_REDIRECT_URI=${GOOGLE_OAUTH_REDIRECT_URI:-}
+      - OAUTH_REDIRECT_BASE_URL=${OAUTH_REDIRECT_BASE_URL:-}
+      - TAVILY_API_KEY=${TAVILY_API_KEY:-}
+      - SERPER_API_KEY=${SERPER_API_KEY:-}
+      - PANTHEON_SOURCE_URL=${PANTHEON_SOURCE_URL:-}
+      - PANTHEON_OTLP_ENDPOINT=${PANTHEON_OTLP_ENDPOINT:-}
+      - SEARXNG_GENERAL_ENGINES=${SEARXNG_GENERAL_ENGINES:-bing,mojeek,presearch}
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - PANTHEON_WORKSTATION_URL=http://workstation:7040
+      - PANTHEON_WORKSTATION_NET_URL=http://workstation:7041
+      - PANTHEON_WORKSTATION_VM_URL=http://workstation-vm:7040
+      - PANTHEON_WORKSTATION_VM_PAIRING=/workstation-vm-pairing
+      - PANTHEON_ANDROID_URL=${PANTHEON_ANDROID_URL:-http://android-vm:7993}
+      - PANTHEON_ANDROID_TOKEN_FILE=/android-pairing/token
+      - PANTHEON_ANDROID_TLS_PIN=${PANTHEON_ANDROID_TLS_PIN:-}
+      - PANTHEON_WORKSTATION_DEBIAN_URL=http://workstation:7042
+      - PANTHEON_WORKSTATION_FEDORA_URL=http://workstation:7043
+      - PANTHEON_WORKSTATION_ROCKY_URL=http://workstation:7044
+    networks:
+      - pantheon
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import json,sys,urllib.request as u; sys.exit(0 if json.load(u.urlopen('http://127.0.0.1:7000/api/ready', timeout=5)).get('ready') is True else 1)\""]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    stop_grace_period: 30s
+    deploy:
+      # More than one needs DATABASE_URL on PostgreSQL; on SQLite keep one.
+      replicas: ${PANTHEON_REPLICAS:-1}
+      placement:
+        constraints:
+          - node.labels.pantheon.app == true
+      # The old task stops before the new one starts, so one copy on SQLite is
+      # never two. With more, Swarm replaces them one at a time and the rest
+      # keep answering.
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  # `B2464`: the address people open. Sends each signed-in person to the same
+  # copy of the app by the `pantheon_route` cookie, so what they have open (a
+  # chat waiting on an approval, the workstation desktop) stays reachable. The
+  # Helm chart runs the same file (`deploy/helm/pantheon/files/router.conf.template`).
+  router:
+    image: docker.io/library/nginx:1.30.8-alpine
+    ports:
+      # Host mode on the data node: Swarm cannot bind one address the way
+      # compose's 127.0.0.1 does, so this listens on every address that node
+      # has. Firewall it, or put a TLS proxy in front and set ALLOWED_ORIGINS
+      # and SECURE_COOKIES for the address people use.
+      - target: 7000
+        published: ${APP_PORT:-7000}
+        protocol: tcp
+        mode: host
+    configs:
+      - source: router_template
+        target: /etc/nginx/templates/default.conf.template
+        mode: 0444
+    environment:
+      # Every copy, by the name Swarm gives all of a service's tasks. One name
+      # for many addresses hashes plainly (the file says why).
+      - "PANTHEON_COPIES=server tasks.pantheon:7000 resolve;"
+      - PANTHEON_HASH=
+      - NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+    networks:
+      - pantheon
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7001/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    deploy:
+      # One router: two would each see the copies in their own order.
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.pantheon.data == true
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  chromadb:
+    image: docker.io/chromadb/chroma:1.5.9
+    volumes:
+      - chromadb-data:/data
+    environment:
+      - ANONYMIZED_TELEMETRY=FALSE
+    networks:
+      - pantheon
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.pantheon.data == true
+      restart_policy:
+        condition: any
+
+  searxng:
+    image: docker.io/searxng/searxng:2026.5.31-7159b8aed
+    # The same wrapper as `docker-compose.yml`'s: the settings file is made
+    # from the template with a secret of its own, then migrated.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        if [ ! -s /etc/searxng/settings.yml ] || grep -q 'pantheon-local-searxng-json-2026-05-30\|odysseus-local-searxng-json-2026-05-30\|__SEARXNG_SECRET__' /etc/searxng/settings.yml; then
+          secret="$${SEARXNG_SECRET:-}"
+          if [ -z "$$secret" ]; then
+            secret="$$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          fi
+          sed "s|__SEARXNG_SECRET__|$$secret|g" /tmp/searxng-settings.yml.template > /etc/searxng/settings.yml
+        fi
+        /usr/local/searxng/.venv/bin/python /tmp/migrate-searxng-settings.py /etc/searxng/settings.yml || true
+        exec /usr/local/searxng/entrypoint.sh
+    volumes:
+      - searxng-data:/etc/searxng
+    configs:
+      - source: searxng_template
+        target: /tmp/searxng-settings.yml.template
+        mode: 0444
+      - source: searxng_migrate
+        target: /tmp/migrate-searxng-settings.py
+        mode: 0555
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:${SEARXNG_HOST_PORT:-8080}/
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-}
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+    networks:
+      - pantheon
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/', timeout=5).read(1)\""]
+      interval: 5s
+      timeout: 6s
+      retries: 20
+      start_period: 10s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.pantheon.data == true
+      restart_policy:
+        condition: any
+
+  ntfy:
+    image: docker.io/binwiederhier/ntfy:v2.38.2
+    command: serve
+    volumes:
+      - ntfy-cache:/var/cache/ntfy
+    environment:
+      - NTFY_BASE_URL=${NTFY_BASE_URL:-http://localhost:8091}
+    networks:
+      - pantheon
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.pantheon.data == true
+      restart_policy:
+        condition: any
+
+networks:
+  # Attachable, so the KVM node's compose services can join it, and named
+  # outright so `docker/swarm-vm-node.yml` finds it whatever the stack is called.
+  pantheon:
+    name: pantheon
+    driver: overlay
+    attachable: true
+
+volumes:
+  chromadb-data:
+  searxng-data:
+  ntfy-cache:
+
+# A config cannot change once made, so the SearXNG pair carries the version in
+# its name and a new release makes new ones.
+configs:
+  searxng_template:
+    name: pantheon_searxng_template_${PANTHEON_VERSION:-0.2.0}
+    file: ../../config/searxng/settings.yml
+  searxng_migrate:
+    name: pantheon_searxng_migrate_${PANTHEON_VERSION:-0.2.0}
+    file: ../../scripts/migrate_searxng_settings.py
+  router_template:
+    name: pantheon_router_template_${PANTHEON_VERSION:-0.2.0}
+    file: ../helm/pantheon/files/router.conf.template
+
+# Made at deploy time from the files `deploy/swarm/setup.sh` writes; the KVM
+# node's daemons read the same files (`docker/swarm-vm-node.yml`).
+secrets:
+  workstation_token:
+    name: pantheon_workstation_token
+    file: ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation/token
+  workstation_net_token:
+    name: pantheon_workstation_net_token
+    file: ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-net/token
+  workstation_vm_token:
+    name: pantheon_workstation_vm_token
+    file: ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-vm/token
+  android_vm_token:
+    name: pantheon_android_vm_token
+    file: ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/android-vm/token
+  workstation_debian_token:
+    name: pantheon_workstation_debian_token
+    file: ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-debian/token
+  workstation_fedora_token:
+    name: pantheon_workstation_fedora_token
+    file: ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-fedora/token
+  workstation_rocky_token:
+    name: pantheon_workstation_rocky_token
+    file: ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-rocky/token
