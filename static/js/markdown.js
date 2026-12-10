@@ -7,7 +7,10 @@
 
 import uiModule from './ui.js';
 import { splitTableRow } from './markdown/tableRow.js';
+import { buildLists, applyCallouts, extractFootnotes, tableAlignments, markHighlights, codeFileName, wantsLineNumbers, lineGutter } from './markdown/extras.js';
+import { normalizeCodeFences, replaceFencedBlocks, dropStrayFirstLineSpace } from './markdown/fences.js';
 import { applyMermaidTheme, documentScheme } from './markdown/mermaidTheme.js';
+import { parseChartSpec, chartHtml } from './markdown/charts.js';
 // `B1996`: KaTeX's loader and the renderer for deferred math, in a module that
 // a research report page imports on its own.
 import { _loadScript, ensureKatex, renderMath, KATEX_CSS, MATH_PENDING_CLASS } from './markdown/math.js';
@@ -25,6 +28,37 @@ var escapeHtml = uiModule.esc;
 // memo so the next diagram/formula retries instead of being poisoned forever.
 // KaTeX's half, `ensureKatex` and its sources, is in `markdown/math.js`.
 const MERMAID_SRC = '/static/lib/mermaid.min.js';
+
+// Code block tools (`P5-06`'s header row): wrap, download, and a fold on a
+// very long block. The handlers are `chat.js`'s, by class, like copy/edit/run.
+const FOLD_LINES = 40;
+const CODE_WRAP_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M3 12h15a3 3 0 0 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><path d="M3 18h7"/></svg>';
+const CODE_SAVE_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+const SNIPPET_EXT = {
+  python: 'py', py: 'py', javascript: 'js', js: 'js', typescript: 'ts', ts: 'ts', jsx: 'jsx', tsx: 'tsx',
+  bash: 'sh', sh: 'sh', shell: 'sh', zsh: 'sh', powershell: 'ps1', ps1: 'ps1', pwsh: 'ps1',
+  html: 'html', css: 'css', scss: 'scss', json: 'json', yaml: 'yml', yml: 'yml', toml: 'toml',
+  xml: 'xml', sql: 'sql', go: 'go', rust: 'rs', rs: 'rs', java: 'java', kotlin: 'kt', c: 'c',
+  cpp: 'cpp', 'c++': 'cpp', csharp: 'cs', cs: 'cs', ruby: 'rb', rb: 'rb', php: 'php', swift: 'swift',
+  markdown: 'md', md: 'md', diff: 'diff', dockerfile: 'Dockerfile', makefile: 'Makefile', lua: 'lua',
+  r: 'r', dart: 'dart', ini: 'ini', env: 'env', mermaid: 'mmd', chart: 'json',
+};
+
+/** The file a block downloads as when its fence names none. */
+export function snippetName(lang) {
+  const ext = SNIPPET_EXT[String(lang || '').toLowerCase()] || 'txt';
+  return /^[A-Z]/.test(ext) ? ext : `snippet.${ext}`;
+}
+
+/** A diagram's own tools: its source, copied or shown, and the drawing saved as SVG. */
+function mermaidTools(raw) {
+  return '<div class="mermaid-tools code-block-actions">'
+    + '<button type="button" class="code-tool mermaid-show-source" aria-pressed="false" title="Show the diagram\'s source">Source</button>'
+    + `<button type="button" class="code-tool copy-code" data-code="${escapeHtml(raw)}" title="Copy the diagram's source" aria-label="Copy the diagram's source">`
+    + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>'
+    + `<button type="button" class="code-tool mermaid-save" title="Download as SVG" aria-label="Download as SVG">${CODE_SAVE_ICON}</button>`
+    + '</div>';
+}
 
 // KaTeX has no entity syntax: it reads a bare "&" as an alignment marker and
 // errors out on anything that is not a valid column break, so "a &lt; b" comes
@@ -828,20 +862,45 @@ export function mdToHtml(src, opts) {
   // ___ALLOWED_HTML_0___) can leak into quoted HTML/JS samples, because the
   // placeholder gets captured as literal code content and never restored inside
   // the final <pre><code> block.
-  s = s.replace(/```(\w+)?\n([\s\S]*?)```/g, (_, lang, code) => {
-    const cleaned = code
+  //
+  // Fences are put on lines of their own first (`markdown/fences.js`): a model
+  // that glues code to the language tag (```pythonimport), an opener to a
+  // sentence or a closer to the last code line used to invert the pairing, so
+  // code read as prose and the text between two blocks went into a box. A
+  // fence still open at the end is closed, so a cut-off or streaming block is
+  // still a box. Pairing is by line, as the normalizer pairs them, so a ```
+  // inside a code line (a string literal) no longer closes the block.
+  s = replaceFencedBlocks(normalizeCodeFences(s), (lang, code, info) => {
+    const cleaned = dropStrayFirstLineSpace(code
       .replace(/\r\n/g, '\n')
       .replace(/[ \t]+$/gm, '')
       .replace(/^\s*\n+/, '')
-      .replace(/\n+\s*$/g, '');
+      .replace(/\n+\s*$/g, ''));
 
     // Mermaid diagrams: render as diagram instead of code block
     if (lang && lang.toLowerCase() === 'mermaid') {
       const mermaidId = 'mermaid-' + Date.now() + '-' + mermaidBlocks.length;
       const raw = cleaned.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
       const placeholder = `___MERMAID_BLOCK_${mermaidBlocks.length}___`;
-      mermaidBlocks.push(`<div class="mermaid-container"><pre class="mermaid" id="${mermaidId}">${escapeHtml(raw)}</pre></div>`);
+      mermaidBlocks.push(`<div class="mermaid-container">${mermaidTools(raw)}<pre class="mermaid" id="${mermaidId}">${escapeHtml(raw)}</pre>`
+        + `<pre class="mermaid-source" hidden><code class="nohighlight" data-lang="mermaid">${escapeHtml(raw)}</code></pre></div>`);
       return placeholder;
+    }
+
+    // A ```chart block holding a JSON spec draws as a chart
+    // (`markdown/charts.js`). JSON that does not parse yet is a block still
+    // arriving, or one written wrong: either way it shows as the code it is.
+    // JSON that parses but is not a chart says why, in the block's header.
+    let chartNote = '';
+    if (lang && lang.toLowerCase() === 'chart') {
+      const source = cleaned.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+      const parsed = parseChartSpec(source);
+      if (parsed.spec) {
+        const placeholder = `___CODE_BLOCK_${codeBlocks.length}___`;
+        codeBlocks.push(chartHtml(parsed.spec));
+        return placeholder;
+      }
+      if (!/valid JSON/.test(parsed.error)) chartNote = parsed.error;
     }
 
     const escaped = cleaned.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -880,9 +939,25 @@ export function mdToHtml(src, opts) {
     const headerLang = lang
       ? `<span class="code-block-lang">${langIcon(lang, 13)}<span>${escapeHtml(lang)}</span></span>`
       : '<span class="code-block-lang"></span>';
-    const header = `<div class="code-block-header">${headerLang}`
-      + `<span class="code-block-actions">${runBtn}${editBtn}${copyBtn}</span></div>`;
-    codeBlocks.push(`<pre>${header}<code${langClass} data-lang="${lang || ''}">${escapeHtml(escaped)}</code></pre>`);
+    // The file the fence names (```py app.py, title="app.py"), beside the
+    // language, and line numbers on a long block (`markdown/extras.js`).
+    const fileName = codeFileName(info);
+    const headerFile = fileName ? `<span class="code-block-file" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</span>` : '';
+    const headerNote = chartNote ? `<span class="code-block-note">Chart not drawn: ${escapeHtml(chartNote)}</span>` : '';
+    // Wrap long lines, and save the block as a file named for it.
+    const wrapBtn = `<button type="button" class="code-tool wrap-code" title="Wrap long lines" aria-label="Wrap long lines" aria-pressed="false">${CODE_WRAP_ICON}</button>`;
+    const saveBtn = `<button type="button" class="code-tool save-code" data-file="${escapeHtml(fileName || snippetName(lang))}" title="Download" aria-label="Download">${CODE_SAVE_ICON}</button>`;
+    const header = `<div class="code-block-header">${headerLang}${headerFile}${headerNote}`
+      + `<span class="code-block-actions">${runBtn}${editBtn}${wrapBtn}${saveBtn}${copyBtn}</span></div>`;
+    const lineCount = cleaned ? cleaned.split('\n').length : 0;
+    const gutter = wantsLineNumbers(info, lineCount) ? lineGutter(lineCount) : '';
+    // A very long block opens folded to its first lines, with a button for the rest.
+    const folded = lineCount > FOLD_LINES;
+    const classes = [gutter ? 'has-gutter' : '', folded ? 'is-folded' : ''].filter(Boolean).join(' ');
+    const unfold = folded
+      ? `<button type="button" class="code-unfold" aria-expanded="false" data-lines="${lineCount}">Show all ${lineCount} lines</button>`
+      : '';
+    codeBlocks.push(`<pre${classes ? ` class="${classes}"` : ''}>${header}${gutter}<code${langClass} data-lang="${lang || ''}">${escapeHtml(escaped)}</code>${unfold}</pre>`);
 
     return placeholder;
   });
@@ -1031,6 +1106,10 @@ export function mdToHtml(src, opts) {
 
   if (sawPendingMath) _scheduleMathFlush();
 
+  // Footnotes, `[^1]` and `[^1]: …` (`markdown/extras.js`): the notes leave the
+  // body for a list at its end. After math, so a note's formula is a placeholder.
+  s = extractFootnotes(s);
+
   // Handle pipe tables
   s = s.replace(/(?:^|\n)([^\n]*\|[^\n]*\|[^\n]*)(?:\n([^\n]*\|[^\n]*\|[^\n]*))*/g, (table) => {
     if (table.includes('___CODE_BLOCK_') || table.includes('___ALLOWED_HTML_')) return table;
@@ -1046,6 +1125,8 @@ export function mdToHtml(src, opts) {
     // The longest cell in each column decides: `md-col-mid` and
     // `md-col-wide` set a floor in style.css; short columns stay tight.
     const rowCells = rows.map((row, idx) => (idx === 1 && /^[\s|:\-]+$/.test(row)) ? null : splitTableRow(row));
+    // `|:---|:---:|---:|` sets each column's alignment.
+    const aligns = /^[\s|:\-]+$/.test(rows[1] || '') ? tableAlignments(splitTableRow(rows[1])) : [];
     const colLen = [];
     rowCells.forEach(cells => (cells || []).forEach((cell, c) => {
       const n = cell.replace(/<[^>]*>|___[A-Z_]+_\d+___|[*_`~]/g, '').trim().length;
@@ -1065,7 +1146,7 @@ export function mdToHtml(src, opts) {
 
       cells.forEach((cell, c) => {
         const tag = idx === 0 ? 'th' : 'td';
-        html += `<${tag}${colClass(c)} style="padding: 8px; text-align: left; border-bottom: 1px solid var(--border);">${cell.trim()}</${tag}>`;
+        html += `<${tag}${colClass(c)} style="padding: 8px; text-align: ${aligns[c] || 'left'}; border-bottom: 1px solid var(--border);">${cell.trim()}</${tag}>`;
       });
 
       html += '</tr>';
@@ -1081,6 +1162,13 @@ export function mdToHtml(src, opts) {
   // Bold, italic, strikethrough
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
   s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  s = markHighlights(s);
+  // A few HTML tags a model writes for meaning, not layout: keys, sub- and
+  // superscripts, a mark, and a line break in a table cell. Only these, only
+  // bare, only around plain text, so no attribute and no other tag gets in.
+  s = s.replace(/&lt;(kbd|sub|sup|mark|ins)&gt;((?:(?!&lt;)[^\n]){1,80}?)&lt;\/\1&gt;/gi,
+    (_m, tag, text) => `<${tag.toLowerCase()}>${text}</${tag.toLowerCase()}>`);
+  s = s.replace(/&lt;br\s*\/?&gt;/gi, '<br>');
 
   // Headers
   s = s.replace(/^###### (.*)$/gm, '<h6>$1</h6>')
@@ -1090,32 +1178,22 @@ export function mdToHtml(src, opts) {
        .replace(/^## (.*)$/gm, '<h2>$1</h2>')
        .replace(/^# (.*)$/gm, '<h1>$1</h1>');
 
-  // Ordered lists (1. 2. 3. etc.)
-  s = s.replace(/^(\d+)\. (.*)$/gm, '<oli>$2</oli>');
-  s = s.replace(/(?:^|\n)(<oli>[\s\S]*?)(?=\n(?!<oli>)|$)/g, m => `<ol>${m.trim().replace(/<\/?oli>/g, (t) => t === '<oli>' ? '<li>' : '</li>')}</ol>`);
-
-  // GitHub-style task lists (- [ ] / - [x]) → checkbox items. Must run before
-  // the generic unordered-list rule so the "- " prefix isn't consumed first.
-  // Emits <uli> (with a class) so the unordered-list wrapper below treats it
-  // as a list item. Used by plan mode: plan + progress render as a checklist.
-  s = s.replace(/^(?:- |\* )\[([ xX])\] (.*)$/gm, (_m, mark, text) => {
-    const done = mark.toLowerCase() === 'x';
-    return `<uli class="task-item${done ? ' task-done' : ''}"><span class="task-check" aria-hidden="true"></span><span class="task-text">${text}</span></uli>`;
-  });
-
-  // Unordered lists. <uli> may carry attributes (task-item class), so the
-  // wrapper preserves them when converting <uli ...> → <li ...>.
-  s = s.replace(/^(?:- |\* )(.*)$/gm, '<uli>$1</uli>');
-  s = s.replace(/(^|\n)((?:<uli\b[^>]*>[^\n]*<\/uli>(?:\n|$))+)/g, (_, prefix, block) =>
-    `${prefix}<ul>${block.trim().replace(/<uli\b([^>]*)>/g, '<li$1>').replace(/<\/uli>/g, '</li>')}</ul>`);
+  // Lists: bullets (-, *, +), numbers (1. or 1)), task items (- [ ] / - [x]),
+  // nested by indentation, one line of HTML per list (`markdown/extras.js`).
+  // Plan mode's checklist is the task items' `li.task-item` markup, unchanged.
+  s = buildLists(s);
 
   // Blockquotes
-  s = s.replace(/^&gt; (.*)$/gm, '<bq>$1</bq>');
+  // A bare `>` line keeps the quote going (callouts are written with them).
+  s = s.replace(/^&gt;(?: (.*))?$/gm, (_m, text) => `<bq>${text || ''}</bq>`);
   s = s.replace(/(?:^|\n)(<bq>[\s\S]*?)(?=\n(?!<bq>)|$)/g, m =>
-    `<blockquote>${m.trim().replace(/<\/?bq>/g, (t) => t === '<bq>' ? '<p>' : '</p>')}</blockquote>`);
+    `<blockquote>${m.trim().replace(/\n/g, '').replace(/<\/?bq>/g, (t) => t === '<bq>' ? '<p>' : '</p>')}</blockquote>`);
+  // A quote is one line, so the paragraph pass below does not wrap its second
+  // and later lines in a second <p>. `> [!NOTE]` and its siblings are callouts.
+  s = applyCallouts(s);
 
   // Paragraphs - but NOT for code block placeholders or allowed HTML
-  s = s.replace(/^(?!<h\d|<ul>|<ol>|<li|<oli>|<\/li>|<pre>|<blockquote>|<bq>|<hr>|___CODE_BLOCK_|___ALLOWED_HTML_|___MATH_BLOCK_|___MERMAID_BLOCK_)([^\n]+)$/gm, '<p>$1</p>');
+  s = s.replace(/^(?!<h\d|<ul[\s>]|<ol[\s>]|<li|<oli>|<\/li>|<pre>|<blockquote[\s>]|<details[\s>]|<bq>|<hr>|<section |<table[\s>]|___CODE_BLOCK_|___ALLOWED_HTML_|___MATH_BLOCK_|___MERMAID_BLOCK_)([^\n]+)$/gm, '<p>$1</p>');
 
   // Line breaks within paragraphs
   s = s.replace(/<p>([\s\S]*?)<\/p>/g, (match, content) => {

@@ -64,6 +64,7 @@ import reasoningEffortModule from './reasoningEffort.js';   // reasoning effort 
 import reactionsModule from './reactions.js';   // `B1736` emoji reactions
 reactionsModule.useSessionId(() => sessionModule.getCurrentSessionId());
 import * as contextUsage from './contextUsage.js';
+import { describeModelSettings } from './modelSettings.js';   // `B2478`
 // `P10-06`. The context panel closes through the one popup registry, like
 // every other popup appended to <body> (see `_openContextPanel`).
 import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
@@ -347,6 +348,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     const popup = contextUsage.buildUsagePanel(document, d, {
       pending,
       meterHost: document.getElementById('context-meter'),
+      describeSettings: describeModelSettings,   // `B2478`
     });
     // 2026-12-06. The allowance under "Attaching to this message" is read
     // again for this chat as the panel opens. It was read once at start-up,
@@ -7756,6 +7758,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         if (copyBtn) copyBtn.setAttribute('data-code', newCode);
         const runBtn = pre.querySelector('.run-code');
         if (runBtn) runBtn.setAttribute('data-code', newCode);
+        // A long block's line numbers follow the edited code.
+        const gutter = pre.querySelector('.code-gutter');
+        if (gutter) gutter.textContent = newCode.replace(/\n+$/, '').split('\n').map((_, i) => i + 1).join('\n');
         // Swap icon back to pencil
         btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
         btn.title = 'Edit';
@@ -7779,6 +7784,74 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         btn.title = 'Done editing';
         btn.classList.add('active');
       }
+    });
+
+    // Code block and diagram tools from `markdown.js`, and task items a
+    // reader ticks in place. All of them act on the page only: a tick or a
+    // wrap is gone when the reply draws again, and nothing is sent.
+    const _saveFile = (name, text, type) => {
+      const url = URL.createObjectURL(new Blob([text], { type }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    const _toggleTask = (box) => {
+      const li = box.closest('li.task-item');
+      if (!li || li.classList.contains('plan-step')) return;
+      const done = li.classList.toggle('task-done');
+      box.setAttribute('aria-checked', String(done));
+    };
+    document.addEventListener('click', (e) => {
+      const box = e.target.closest('.task-check[role="checkbox"]');
+      if (box) { _toggleTask(box); return; }
+      const btn = e.target.closest('.wrap-code, .save-code, .code-unfold, .mermaid-show-source, .mermaid-save');
+      if (!btn) return;
+      e.stopPropagation();
+      if (btn.classList.contains('wrap-code')) {
+        const pre = btn.closest('pre');
+        if (!pre) return;
+        const on = pre.classList.toggle('is-wrapped');
+        btn.setAttribute('aria-pressed', String(on));
+        btn.classList.toggle('active', on);
+      } else if (btn.classList.contains('save-code')) {
+        const code = btn.closest('pre')?.querySelector('code');
+        if (code) _saveFile(btn.dataset.file || 'snippet.txt', code.textContent, 'text/plain;charset=utf-8');
+      } else if (btn.classList.contains('code-unfold')) {
+        const pre = btn.closest('pre');
+        if (!pre) return;
+        const folded = pre.classList.toggle('is-folded');
+        btn.setAttribute('aria-expanded', String(!folded));
+        btn.textContent = folded ? `Show all ${btn.dataset.lines} lines` : 'Show less';
+        if (folded) pre.scrollIntoView({ block: 'nearest' });
+      } else if (btn.classList.contains('mermaid-show-source')) {
+        const box = btn.closest('.mermaid-container');
+        const src = box?.querySelector('pre.mermaid-source');
+        const drawn = box?.querySelector('pre.mermaid');
+        if (!src || !drawn) return;
+        const showing = src.hidden;
+        src.hidden = !showing;
+        drawn.hidden = showing;
+        btn.setAttribute('aria-pressed', String(showing));
+        btn.classList.toggle('active', showing);
+        btn.textContent = showing ? 'Diagram' : 'Source';
+      } else if (btn.classList.contains('mermaid-save')) {
+        const svg = btn.closest('.mermaid-container')?.querySelector('pre.mermaid svg');
+        if (!svg) return;
+        const clone = svg.cloneNode(true);
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        _saveFile('diagram.svg', new XMLSerializer().serializeToString(clone), 'image/svg+xml');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      const box = e.target.closest?.('.task-check[role="checkbox"]');
+      if (!box) return;
+      e.preventDefault();
+      _toggleTask(box);
     });
 
     // `P5-06`. Two workarounds used to live here, and both existed for one

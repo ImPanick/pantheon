@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Search provider implementations: SearXNG, Brave, DuckDuckGo, Google PSE, Tavily, Serper."""
+"""Search provider implementations: SearXNG, Brave, DuckDuckGo, Google PSE, Tavily, Serper, You.com."""
 
 import json
 import logging
@@ -25,6 +25,7 @@ PROVIDER_INFO = {
     "google_pse": ("Google PSE",      True,  False),
     "tavily":   ("Tavily",            True,  False),
     "serper":   ("Serper",            True,  False),
+    "you_com":  ("You.com",           True,  False),   # `B2473`
     "disabled": ("Disabled",          False, False),
 }
 
@@ -86,6 +87,7 @@ def _get_provider_key(provider: str) -> str:
         "google_pse": "google_pse_key",
         "tavily": "tavily_api_key",
         "serper": "serper_api_key",
+        "you_com": "you_com_api_key",
     }
     field = key_map.get(provider, "")
     if field:
@@ -101,6 +103,7 @@ def _get_provider_key(provider: str) -> str:
         "google_pse": "GOOGLE_API_KEY",
         "tavily": "TAVILY_API_KEY",
         "serper": "SERPER_API_KEY",
+        "you_com": "YDC_API_KEY",
     }
     env_name = env_map.get(provider, "")
     return (os.environ.get(env_name) or "").strip() if env_name else ""
@@ -149,6 +152,8 @@ def _safesearch_for(provider: str) -> Optional[str]:
         return None if level == "off" else "active"
     if provider == "serper":
         return None if level == "off" else "active"
+    if provider == "you_com":
+        return level   # `B2473`: You.com takes off / moderate / strict as they are
     return None
 
 
@@ -789,4 +794,87 @@ def serper_search(query: str, count: Optional[int] = None, time_filter: Optional
         })
 
     logger.info(f"Serper returned {len(results)} results")
+    return results
+
+
+# ── You.com ──
+#
+# `B2473`. You.com's Web Search API (`POST https://ydc-index.io/v1/search`,
+# `X-API-Key`, documented at you.com/docs/api-reference/search/v1-search).
+# A key is required: no install reaches You.com until a person picks it and
+# gives one (`Law 16`). Results are `results.web` (and `results.news`), each
+# with `title`, `url`, `description`, `snippets` and `page_age`.
+
+_YOU_COM_URL = "https://ydc-index.io/v1/search"
+
+
+def _you_com_snippet(item: dict) -> str:
+    parts = item.get("snippets")
+    if isinstance(parts, list):
+        joined = " ".join(p.strip() for p in parts[:2] if isinstance(p, str) and p.strip())
+        if joined:
+            return joined
+    description = item.get("description")
+    return description.strip() if isinstance(description, str) else ""
+
+
+def you_com_results(data, count: int) -> List[dict]:
+    """The `count` results of a You.com answer, web first, then news, each
+    with a URL; anything else in the answer is ignored."""
+    block = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(block, dict):
+        return []
+    items = []
+    for kind in ("web", "news"):
+        part = block.get(kind)
+        if isinstance(part, list):
+            items.extend(i for i in part if isinstance(i, dict))
+    results: List[dict] = []
+    seen = set()
+    for item in items:
+        url = item.get("url")
+        if not isinstance(url, str) or not url.strip() or url in seen:
+            continue
+        seen.add(url)
+        results.append({
+            "title": str(item.get("title") or ""),
+            "url": url.strip(),
+            "snippet": _you_com_snippet(item),
+            "age": str(item.get("page_age") or ""),
+        })
+        if len(results) >= count:
+            break
+    return results
+
+
+def you_com_search(query: str, count: Optional[int] = None, time_filter: Optional[str] = None) -> List[dict]:
+    """Search with You.com's Web Search API. Needs `you_com_api_key` or `YDC_API_KEY`."""
+    count = count if count is not None else _get_result_count()
+    api_key = _get_provider_key("you_com")
+    if not api_key:
+        logger.warning("You.com: no API key configured")
+        return []
+    payload = {"query": query, "count": max(1, min(int(count), 100)),
+               "safesearch": _safesearch_for("you_com")}
+    if time_filter in ("day", "week", "month", "year"):
+        payload["freshness"] = time_filter
+    try:
+        response = _paced_request(
+            "POST", _YOU_COM_URL, "You.com",
+            json=payload,
+            headers={"X-API-Key": api_key, "Content-Type": "application/json",
+                     "Accept": "application/json"},
+            timeout=REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+    except httpx.RequestError as e:
+        error_logger.error(f"You.com search failed: {e}")
+        return []
+    try:
+        data = response.json()
+    except json.JSONDecodeError as e:
+        error_logger.error(f"You.com returned invalid JSON: {e}")
+        return []
+    results = you_com_results(data, count)
+    logger.info(f"You.com returned {len(results)} results")
     return results

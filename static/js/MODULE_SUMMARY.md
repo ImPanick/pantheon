@@ -80,6 +80,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 | **`models.js`** | Model discovery / scanning, local model port probing, provider management, model selection UI state. |
 | **`modelPicker.js`** | Composer model-picker dropdown and endpoint selection. |
 | **`modelSort.js`** | Sorting helpers for model lists. |
+| **`modelSettings.js`** | An admin's temperature, top-p and context window for one model: the summary line and the form read into the models PATCH (`B2476`, `B2477`). |
 | **`model/matchKey.js`** | Model-to-key matching helper. |
 | **`providers.js`** | Provider metadata and account-management helpers. |
 | **`providerDeviceFlow.js`** | OAuth device-flow support for providers. |
@@ -158,7 +159,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 
 | Module | Responsibility |
 |---|---|
-| **`compare/index.js`** (with `compare/state.js`, `compare/stream.js`, `compare/panes.js`, `compare/selector.js`, `compare/scoreboard.js`, `compare/probe.js`, `compare/vote.js`, `compare/icons.js`) | Model compare mode: parallel streams, panes, scoring, vote UI. |
+| **`compare/index.js`** (with `compare/state.js`, `compare/stream.js`, `compare/panes.js`, `compare/selector.js`, `compare/scoreboard.js`, `compare/probe.js`, `compare/vote.js`, `compare/icons.js`, `compare/paneSettings.js`) | Model compare mode: parallel streams, panes, scoring, vote UI. |
 | **`censor.js`** | Text/image censor overlay toggles. |
 | **`a11y.js`** | Accessibility helpers. |
 | **`platform.js`** | Platform detection (macOS/Windows/Linux) and keyboard-modifier helpers. |

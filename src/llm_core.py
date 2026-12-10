@@ -28,6 +28,7 @@ from src import reasoning_effort as _reasoning_effort
 from src import openai_responses as _openai_responses
 from src import prompt_cache as _prompt_cache
 from src import route_locality as _route_locality   # `B2401`
+from src import model_settings as _model_settings   # `B2476`
 from src.local_hosts import LOCAL_SERVER_NAMES
 
 # Longest server-requested wait we will sit through inside a retry loop. Beyond
@@ -193,6 +194,7 @@ async def _local_model_slot(target_url: str, model: str, workload: Optional[str]
             "model": model,
             "started": time.time(),
         })
+        await _make_room(target_url, model)
         yield
     finally:
         # `B2024`. A call that got the lock came off the count then; only one
@@ -263,7 +265,7 @@ def _cache_header_identity(headers) -> str:
 
 def _get_cache_key(url: str, model: str, messages: List[Dict],
                    temperature: float, max_tokens: int, headers=None,
-                   explicit_params=frozenset()) -> str:
+                   explicit_params=frozenset(), sampling=None) -> str:
     """Generate a cache key partitioned by endpoint and credential identity."""
     hashable_messages = []
     for msg in messages:
@@ -288,6 +290,10 @@ def _get_cache_key(url: str, model: str, messages: List[Dict],
     # key it computed before.
     if explicit_params:
         key['explicit'] = sorted(explicit_params)
+    # `B2476`. A model's own settings change the answer, so two settings may
+    # not share one. Added only when the model has some, as `explicit` above.
+    if sampling:
+        key['sampling'] = sorted(sampling.items())
     content = json.dumps(key, sort_keys=True)
     return hashlib.sha256(content.encode()).hexdigest()
 
@@ -569,13 +575,50 @@ _UNLOADABLE_SIGNS = ("failed to load model", "model does not exist",
                      "engine protocol startup was aborted")
 
 
-def _note_unloadable(url: str, model: str, status: int, text: str) -> None:
+def _note_unloadable(url: str, model: str, status: int, text: str) -> bool:
+    """Whether the server just said it could not load `model`."""
     low = str(text or "").lower()
     if status >= 400 and model and any(sign in low for sign in _UNLOADABLE_SIGNS):
         with _host_health_lock:
             _unloadable[(_host_key(url), str(model))] = time.time() + _UNLOADABLE_TTL
         logger.warning("[llm] %s could not load %s; skipping it for %ds",
                        _host_key(url), model, int(_UNLOADABLE_TTL))
+        return True
+    return False
+
+
+def _clear_unloadable(url: str, model: str) -> None:
+    with _host_health_lock:
+        _unloadable.pop((_host_key(url), str(model or "")), None)
+
+
+def _skip_unloadable(url: str, model: str) -> Optional[str]:
+    """`_unloadable_reason`, unless the server can make room: then the call
+    goes on, and `_make_room` in the local slot unloads the others first
+    (`B2510`)."""
+    reason = _unloadable_reason(url, model)
+    if reason is None:
+        return None
+    try:
+        from src import model_swap
+        if model_swap.may_make_room(url, model):
+            return None
+    except Exception:
+        logger.debug("[model-swap] could not ask whether %s has room", url, exc_info=True)
+    return reason
+
+
+async def _make_room(target_url: str, model: str) -> None:
+    """`B2510`. Inside the local slot, before the call: unload what has to go
+    for `model` to load (`src/model_swap.make_room`). Never stops the call."""
+    try:
+        from src import model_swap
+        refused = _unloadable_reason(target_url, model) is not None
+        done = await asyncio.to_thread(model_swap.make_room, target_url, model, refused=refused)
+        if refused and done and done.get("unloaded"):
+            _clear_unloadable(target_url, model)
+    except Exception:
+        logger.debug("[model-swap] making room for %s failed", model, exc_info=True)
 
 
 def _unloadable_reason(url: str, model: str) -> Optional[str]:
@@ -1146,6 +1189,8 @@ def _apply_local_profiles(payload: Dict, url: str, target_url: str, model: str,
     table, so an async door hands this whole call to a worker thread rather
     than reading the table on the event loop."""
     _apply_local_cache_affinity(payload, url, session_id)
+    # `B2476`: the model's own top-p, before the profile, whose is a default.
+    _model_settings.apply_to_payload(payload, url, model)
     _apply_local_generation_stability(payload, target_url, model, explicit_params)
 
 
@@ -2078,7 +2123,9 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
 
         if not tool_batch:
             plain = {k: v for k, v in msg.items() if k != "tool_calls"}
-            if (plain.get("content") or "").strip():
+            # `B2471`: a list of parts (an image the model was shown) is
+            # content too; `.strip()` on it raised and lost the turn.
+            if _content_present(plain.get("content")):
                 repaired.append(plain)
             else:
                 logger.debug("Dropping unanswered assistant tool_calls before provider request")
@@ -2194,10 +2241,47 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
                 else:
                     last_copy.pop("content", None)
             merged[-1] = last_copy
+        elif _folds_into_its_calls(last, item):
+            # `B2471`: the model's words and the calls they led to, saved as
+            # two assistant turns, go back as the one turn the model wrote.
+            # Strict chat templates refuse two assistant turns in a row.
+            fixed = dict(item)
+            fixed["content"] = "\n\n".join(
+                part for part in (last.get("content") or "", item.get("content") or "") if part)
+            merged[-1] = fixed
         else:
             merged.append(item)
 
     return merged
+
+
+def _content_present(content) -> bool:
+    """`B2471`. Whether a message's content holds anything: text that is not
+    blank, or at least one part of a list (an image, a file)."""
+    if content is None:
+        return False
+    if isinstance(content, str):
+        return bool(content.strip())
+    if isinstance(content, (list, tuple)):
+        return len(content) > 0
+    return bool(content)
+
+
+def _folds_into_its_calls(last: Dict, item: Dict) -> bool:
+    """`B2471`. `last` is plain assistant text and `item` the assistant turn
+    with the calls that follow it, both as text, with nothing either side
+    must keep apart: no reasoning (`B1797` sends it per turn), and not
+    Pantheon's own boundary sentence."""
+    if last.get("role") != "assistant" or item.get("role") != "assistant":
+        return False
+    if last.get("tool_calls") or not item.get("tool_calls"):
+        return False
+    if last.get("reasoning_content") or item.get("reasoning_content"):
+        return False
+    lc, ic = last.get("content"), item.get("content")
+    if not isinstance(lc, str) or not (ic is None or isinstance(ic, str)):
+        return False
+    return bool(lc.strip()) and lc != _REFERENCE_CONTEXT_BOUNDARY
 
 
 def _normalize_anthropic_url(url: str) -> str:
@@ -2367,6 +2451,9 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
     chose nothing on anyone's behalf, which is all of them today.
     """
     _route_locality.check_route(url)   # `B2401`: before anything is sent
+    # `B2476`: the model's own settings, under anything someone chose.
+    temperature, explicit_params, _model_sampling = _model_settings.resolve(
+        url, model, temperature, explicit_params)
     h = _provider_headers(_detect_provider(url))
     # Tolerate headers that arrive as a JSON string (some sessions stored them
     # double-encoded) — otherwise h.update() throws "dictionary update sequence
@@ -2408,7 +2495,7 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
 
     cache_key = _get_cache_key(
         url, model, messages_copy, temperature, max_tokens, headers=headers,
-        explicit_params=explicit_params,
+        explicit_params=explicit_params, sampling=_model_sampling,
     )
     cached_response = _get_cached_response(cache_key)
     if cached_response:
@@ -2425,6 +2512,7 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
             model, messages_copy, temperature, max_tokens,
             stream=False, num_ctx=get_context_length(url, model),
         )
+        _model_settings.apply_to_payload(payload, url, model, ollama_native=True)   # `B2476`
     elif provider == "openai" and _openai_responses.uses_responses_api(url, model):
         # `B1750`: an OpenAI model served only by /v1/responses.
         target_url = _openai_responses.responses_url(_normalize_openai_chat_url(url))
@@ -2444,6 +2532,7 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
         if max_tokens and max_tokens > 0:
             tok_key = "max_completion_tokens" if _uses_max_completion_tokens(model) else "max_tokens"
             payload[tok_key] = max_tokens
+        _model_settings.apply_to_payload(payload, url, model)   # `B2476`, before the profile
         _apply_local_generation_stability(payload, target_url, model, explicit_params)
         if provider == "mistral" and _supports_thinking(model):
             payload["reasoning_effort"] = _MISTRAL_REASONING_EFFORT
@@ -2704,6 +2793,10 @@ async def llm_call_async(
     more asking for that, even below the preset.
     """
     await _route_locality.check_route_async(url)   # `B2401`: before anything is sent
+    # `B2476`: the model's own settings, under anything someone chose. Before
+    # the receipt and the cache key, which record what is sent.
+    temperature, explicit_params, _model_sampling = await asyncio.to_thread(
+        _model_settings.resolve, url, model, temperature, explicit_params)
     if workload is None:
         workload = _DEFAULT_WORKLOAD.get()   # `B2136`
     # `P4-25` — the non-streaming path. `/api/chat` reaches the model through
@@ -2746,7 +2839,7 @@ async def llm_call_async(
 
     cache_key = _get_cache_key(
         url, model, messages_copy, temperature, max_tokens, headers=headers,
-        explicit_params=explicit_params,
+        explicit_params=explicit_params, sampling=_model_sampling,
     )
     cached_response = _get_cached_response(cache_key)
     if cached_response:
@@ -2838,6 +2931,8 @@ async def llm_call_async(
             model, messages_copy, temperature, max_tokens,
             stream=False, num_ctx=num_ctx,
         )
+        await asyncio.to_thread(_model_settings.apply_to_payload, payload, url, model,
+                                ollama_native=True)   # `B2476`
     else:
         target_url = _normalize_openai_chat_url(url)
         h = _provider_headers(provider, headers)
@@ -2877,6 +2972,8 @@ async def llm_call_async(
     if _is_host_dead(target_url):
         raise HTTPException(503, f"Upstream {_host_key(target_url)} marked unreachable (cooldown active)")
     _skip = _unloadable_reason(target_url, model)
+    if _skip:
+        _skip = await asyncio.to_thread(_skip_unloadable, target_url, model)
     if _skip:
         raise HTTPException(503, _skip)
 
@@ -2922,7 +3019,13 @@ async def llm_call_async(
                         explicit_params=explicit_params, max_tokens_floor=max_tokens_floor,
                         thinking=thinking,
                     )
-                _note_unloadable(target_url, model, r.status_code, r.text)
+                if (_note_unloadable(target_url, model, r.status_code, r.text)
+                        and attempt < max_retries
+                        and await asyncio.to_thread(_skip_unloadable, target_url, model) is None):
+                    # `B2510`: the server couldn't load it beside what it has
+                    # loaded, and can unload on request. The next attempt's
+                    # slot unloads the others first.
+                    continue
                 friendly = _format_upstream_error(r.status_code, r.text, target_url, model=model)
                 logger.warning(
                     f"LLM async call to {target_url} failed in {duration:.2f}s "
@@ -3481,6 +3584,9 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
     most what fits it, never below this number on that estimate
     (`fitted_max_tokens`, `B1089`)."""
     await _route_locality.check_route_async(url)   # `B2401`: before anything is sent
+    # `B2476`: the model's own settings, under anything someone chose.
+    temperature, explicit_params, _model_sampling = await asyncio.to_thread(
+        _model_settings.resolve, url, model, temperature, explicit_params)
     target_url = _stream_target_url(url)
     # `B1106`. The length the payload will carry, the local profile's included,
     # so the fit below and the resend inside judge the number that is sent.
@@ -3568,6 +3674,8 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
             model, messages_copy, temperature, max_tokens,
             stream=True, tools=tools, num_ctx=num_ctx,
         )
+        await asyncio.to_thread(_model_settings.apply_to_payload, payload, url, model,
+                                ollama_native=True)   # `B2476`
         await asyncio.to_thread(_reasoning_effort.apply_to_payload, payload, url, model, reasoning_level)
     elif provider == "chatgpt-subscription":
         target_url = _normalize_chatgpt_subscription_url(url)

@@ -19,18 +19,35 @@ HOST_DOCKER_ACCESS_HINT = (
 )
 
 
+DOCKERENV_PATH = "/.dockerenv"
+#: `B2472`. Podman (and other OCI runtimes) make no `/.dockerenv`; they mark a
+#: container with this file and set `container=podman` in its environment.
+CONTAINERENV_PATH = "/run/.containerenv"
+CGROUP_PATH = "/proc/1/cgroup"
+
+
 def running_in_container(
-    dockerenv_path: str = "/.dockerenv",
-    cgroup_path: str = "/proc/1/cgroup",
+    dockerenv_path: str = DOCKERENV_PATH,
+    cgroup_path: str = CGROUP_PATH,
+    *,
+    containerenv_path: str = CONTAINERENV_PATH,
+    environ: Mapping[str, str] | None = None,
 ) -> bool:
-    if os.path.exists(dockerenv_path):
+    """Whether Pantheon runs inside a container: Docker's marker file,
+    Podman's (`B2472`: a Podman container has no `/.dockerenv`, and on a
+    cgroup v2 host `/proc/1/cgroup` is only `0::/`), or a v1 cgroup naming a
+    runtime. The one test every reader asks (`Law 14`)."""
+    env = os.environ if environ is None else environ
+    if os.path.exists(dockerenv_path) or os.path.exists(containerenv_path):
+        return True
+    if (env.get("container") or "").strip().lower() in ("podman", "oci", "docker"):
         return True
     try:
         with open(cgroup_path, "r", encoding="utf-8") as handle:
             contents = handle.read()
     except OSError:
         return False
-    return any(token in contents for token in ("docker", "containerd", "kubepods"))
+    return any(token in contents for token in ("docker", "containerd", "kubepods", "libpod"))
 
 
 def host_docker_access_enabled(

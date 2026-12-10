@@ -96,12 +96,38 @@ def may_reach_lan(owner: Optional[str]) -> bool:
         return False   # an unanswerable question is a no
 
 
+# `B2474`. A run driven by a bearer API token. `B70` caps such a run at the
+# non-admin tool list, but the LAN grant above asks only whether the OWNER may
+# use the workstation, and the owner of a token is the admin who minted it, so
+# an admin's token reached the LAN through `web_fetch`. The dispatcher marks a
+# token's tool calls (`tool_execution.execute_tool_block`) and no grant opens
+# inside one: a token gets no more than a non-admin, the LAN included.
+_TOKEN_RUN: "contextvars.ContextVar[bool]" = contextvars.ContextVar(
+    "pantheon_token_run", default=False)
+
+
+def mark_token_run(delegated: bool) -> "contextvars.Token":
+    """Mark the tool call running now as a token's (or not). Returns the token
+    to hand to `unmark_token_run` when the call ends."""
+    return _TOKEN_RUN.set(bool(delegated))
+
+
+def unmark_token_run(token: "contextvars.Token") -> None:
+    _TOKEN_RUN.reset(token)
+
+
+def in_token_run() -> bool:
+    """Whether the tool call running now was driven by a bearer API token."""
+    return bool(_TOKEN_RUN.get())
+
+
 @contextlib.contextmanager
 def lan_reach_for(owner: Optional[str]):
     """Fetches inside this block may reach the LAN when the install allows it
-    and `owner` may use the workstation. Yields whether they may. Set it in the
-    thread that fetches — a context variable does not cross `run_in_executor`."""
-    allow = _lan_reach_on() and may_reach_lan(owner)
+    and `owner` may use the workstation, and the call is not a token's
+    (`B2474`). Yields whether they may. Set it in the thread that fetches — a
+    context variable does not cross `run_in_executor`."""
+    allow = (not in_token_run()) and _lan_reach_on() and may_reach_lan(owner)
     token = _LAN_GRANT.set(bool(allow))
     try:
         yield bool(allow)

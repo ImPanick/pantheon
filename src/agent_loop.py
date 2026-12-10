@@ -4812,6 +4812,10 @@ def _build_system_prompt(
     global _cached_base_prompt, _cached_base_prompt_key
     if suppress_local_context:
         active_document = None
+    # The agent's own prompt says how a reply is drawn (`_build_base_prompt`),
+    # so the chat preface's copy of the same rules is not sent twice.
+    from src.chat_formatting import without_markdown_rules
+    messages = without_markdown_rules(messages)
 
     # With RAG tools, cache key includes the selected tools
     _rt_key = frozenset(relevant_tools) if relevant_tools else None
@@ -6239,6 +6243,12 @@ def _build_base_prompt(
     # A test double that keeps working when a function learns something new is
     # a test double describing the contract; one that breaks is describing the
     # shape, and the shape was never the point.
+    # How Pantheon draws a reply (`src/chat_formatting.py`), for every model on
+    # every agent turn: Apollo, its goal leads, code and agent chat alike. A
+    # fixed string at the end of the cached base, so the prefix stays static.
+    from src.chat_formatting import MARKDOWN_RULES
+    agent_prompt = agent_prompt + "\n\n" + MARKDOWN_RULES
+
     if context_report is not None:
         context_report["skill_index"] = list(skill_index_used)
     return agent_prompt, skill_index_block

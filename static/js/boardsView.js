@@ -70,7 +70,11 @@ function _btn(cls, text, onClick, { icon, label, type = 'button' } = {}) {
 }
 
 function _field(labelText, control, cls = '') {
-  const f = _el('label', `bd-field ${cls}`.trim());
+  // A <label> passes every click inside it to its first control, so a row of
+  // words and a button (the assignee and its Let go) is a <div>: a click on
+  // the name must not press Let go.
+  const one = control.matches && control.matches('input, select, textarea');
+  const f = _el(one ? 'label' : 'div', `bd-field ${cls}`.trim());
   f.appendChild(_el('span', 'bd-field-l', labelText));
   f.appendChild(control);
   return f;

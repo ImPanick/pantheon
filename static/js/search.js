@@ -27,7 +27,7 @@ async function _fetchProvider() {
 
 const _labels = {
   searxng: 'SearXNG', brave: 'Brave', duckduckgo: 'DuckDuckGo',
-  google_pse: 'Google', tavily: 'Tavily', serper: 'Serper',
+  google_pse: 'Google', tavily: 'Tavily', serper: 'Serper', you_com: 'You.com',
   disabled: 'search (disabled)',
 };
 
