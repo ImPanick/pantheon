@@ -19145,7 +19145,8 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
   border-top: none !important;
 }
 /* Privilege toggle rows */
-.admin-priv-panel [data-priv] {
+.admin-priv-panel [data-priv],
+.ws-own-images-progress { /* images of your own, `B2512`: the upload bar */
   accent-color: var(--accent, var(--red));
 }
 /* Section headers */
@@ -52188,7 +52189,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .ws-own-image-name { font-weight: 600; min-width: 8rem; overflow-wrap: anywhere; }
 .ws-own-image-facts { color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); margin-right: auto; overflow-wrap: anywhere; }
 .ws-own-images-add { display: flex; flex-direction: column; gap: 6px; }
-.ws-own-images-progress { flex: 1 1 160px; min-width: 0; accent-color: var(--accent, var(--red)); }
+.ws-own-images-progress { flex: 1 1 160px; min-width: 0; }
 .ws-own-images-progress[hidden] { display: none; }
 
 /* USB plug and socket describe the actual shared-folder connection state. */

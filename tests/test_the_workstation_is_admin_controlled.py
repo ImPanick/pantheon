@@ -189,6 +189,9 @@ def test_the_keys_ship_off_and_the_destination_ships_empty():
         # (the owner, 2026-11-17: own VM or the shared one, the admin's call).
         "workstation_vm_placement": "own",
         "workstation_vm_placement_people": {},
+        # Images of your own (the owner, 2026-12-10, `B2512`): nobody runs
+        # one until an admin names them.
+        "workstation_own_image_people": {},
         "workstation_route_tools": True,
     }
     assert DEFAULT_SETTINGS["workstation_backend"] in P.BACKEND_CHOICES
