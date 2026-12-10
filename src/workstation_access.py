@@ -74,6 +74,11 @@ SETTING_KEYS = (
     # person who has no workstation yet, and the admin's word for each person.
     "workstation_vm_placement",
     "workstation_vm_placement_people",
+    # Images of your own (the owner, 2026-12-10): who runs one, by username.
+    # The images themselves are the VM host's (`routes/workstation_routes.py`,
+    # `/api/workstation/own-images`); the cap on one is
+    # `workstation_own_image_max_gib`, an ordinary whole-number setting.
+    "workstation_own_image_people",
     "workstation_route_tools",
 )
 _BOOL_KEYS = ("workstation_enabled", "workstation_sudo", "workstation_route_tools")
@@ -335,7 +340,8 @@ _DEFAULTS = {"workstation_sudo": None, "workstation_route_tools": True,
              "workstation_network": "full", "workstation_backend": "auto",
              "workstation_vm_memory_mib": None, "workstation_vm_cpus_max": None,
              "workstation_vm_placement": P.DEFAULT_PLACEMENT,
-             "workstation_vm_placement_people": {}}
+             "workstation_vm_placement_people": {},
+             "workstation_own_image_people": {}, "workstation_own_image_max_gib": 16}
 
 
 def _bool(key: str, default: bool = False) -> bool:
@@ -419,6 +425,33 @@ def vm_placement_wanted() -> Dict[str, Any]:
                        for name, where in sorted(vm_placement_people().items())}}
 
 
+def own_image_people() -> Dict[str, str]:
+    """The admin's word for who runs an image of their own, by Pantheon
+    username: `{username: image id}`. Anyone not named runs Pantheon's own
+    desktop."""
+    value = _setting("workstation_own_image_people")
+    if not isinstance(value, dict):
+        return {}
+    return {k: v for k, v in value.items()
+            if isinstance(k, str) and isinstance(v, str) and P.OWN_IMAGE_ID_RE.match(v)}
+
+
+def own_image_wanted() -> Dict[str, Any]:
+    """`config`'s `own_images`: each named person by the workstation account
+    they work as (`account_of`)."""
+    return {"people": {account_of(name): image
+                       for name, image in sorted(own_image_people().items())}}
+
+
+def own_image_max_bytes() -> int:
+    """Pantheon's cap on one image, in bytes: the admin's GiB, held to the VM
+    host's own ceiling (`P.OWN_IMAGE_MAX_BYTES`) whatever is stored."""
+    value = _setting("workstation_own_image_max_gib")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        value = _DEFAULTS["workstation_own_image_max_gib"]
+    return min(value * 1024 ** 3, P.OWN_IMAGE_MAX_BYTES)
+
+
 def backend_setting() -> str:
     """The backend in use (`auto` resolved — `wc.effective_backend`)."""
     return wc.effective_backend()
@@ -469,6 +502,10 @@ def settings_view() -> Dict[str, Any]:
         "vm_placement": vm_placement_default(),
         "vm_placement_people": vm_placement_people(),
         "vm_placements": list(P.PLACEMENTS),
+        # Images of your own: who runs one, by username, and Pantheon's cap on
+        # one image in GiB. The images are listed by their own route.
+        "own_image_people": own_image_people(),
+        "own_image_max_gib": own_image_max_bytes() // 1024 ** 3,
         "route_tools": route_tools_wanted(),
         # `P16-20`. Reaching the local network, and raw-packet tools.
         "lan_reach": _bool("agent_lan_reach", True),
@@ -499,6 +536,8 @@ def validate_setting(key: str, value: Any) -> Any:
         return _cpus_count(value)
     if key == "workstation_vm_placement_people":
         return _placement_people(value)
+    if key == "workstation_own_image_people":
+        return _own_image_people(value)
     if key in _BOOL_KEYS:
         if not isinstance(value, bool):
             raise ValueError(f"{key} is true or false.")
@@ -617,6 +656,56 @@ def _placement_people(value: Any) -> Dict[str, str]:
     return dict(sorted(out.items()))
 
 
+def _known_usernames() -> Optional[Dict[str, str]]:
+    """Every account's username, keyed by its lowercase spelling — or None
+    when the user store cannot be read, which refuses nothing (the setting is
+    the admin's, and a store that cannot be read is not a reason to lose it)."""
+    try:
+        from src.auth_manager_access import shared_auth_manager
+        users = getattr(shared_auth_manager(), "users", None)
+    except Exception as e:  # noqa: BLE001 — unreadable: checked by shape alone
+        logger.warning("could not list the people for own images: %s", e)
+        return None
+    if not isinstance(users, dict) or not users:
+        return None
+    return {name.lower(): name for name, rec in users.items()
+            if isinstance(name, str) and isinstance(rec, dict)}
+
+
+def _own_image_people(value: Any) -> Dict[str, str]:
+    """`{username: image id}`, or `ValueError` saying what is wrong. A person
+    given null (or an empty word) is taken off the list: they run Pantheon's
+    own desktop. Whether the VM host holds each image is the host's to say,
+    when the map is pushed (`sync_config`): an image added or removed since
+    this page was drawn is not a typing mistake."""
+    from src.owner_identity import normalize_owner
+    key = "workstation_own_image_people"
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{key} maps each username to an image id, such as img-0123456789ab.")
+    known = _known_usernames()
+    out: Dict[str, str] = {}
+    for name, image in value.items():
+        person = normalize_owner(name) if isinstance(name, str) else None
+        if not person:
+            raise ValueError(f"{key}: “{name}” is not a username.")
+        if image is None or (isinstance(image, str) and not image.strip()):
+            continue
+        if known is not None:
+            if person.lower() not in known:
+                raise ValueError(f"{key}: there is no account called {person}.")
+            person = known[person.lower()]
+        image = image.strip().lower() if isinstance(image, str) else image
+        if not isinstance(image, str) or not P.OWN_IMAGE_ID_RE.match(image):
+            raise ValueError(f"{key}: {person}'s image is an id such as img-0123456789ab, "
+                             "as the list of images shows it.")
+        out[person] = image
+    if len(out) > P.MAX_PLACEMENT_PEOPLE:
+        raise ValueError(f"{key} names at most {P.MAX_PLACEMENT_PEOPLE} people.")
+    return dict(sorted(out.items()))
+
+
 # ── the daemon, made ready ────────────────────────────────────────────────────
 
 async def sync_config(client: WorkstationClient) -> Dict[str, Any]:
@@ -678,6 +767,10 @@ async def sync_config(client: WorkstationClient) -> Dict[str, Any]:
         if held.get("default") != placement["default"] \
                 or (held.get("people") or {}) != placement["people"]:
             daemon.update(await client.config(placement=placement))
+    # …and who runs an image of their own (the owner, 2026-12-10). Only the
+    # VM host reports `own_images`; any other would refuse the key.
+    if isinstance(daemon.get("own_images"), dict):
+        await _sync_own_images(client, daemon)
     # A VM host that makes its machine image on first use (the default stack,
     # `PANTHEON_WORKSTATION_VM_IMAGE=on_first_use`) starts on `config`: being
     # here means the switch is on (or an admin pressed *Check now*), so it is
@@ -693,6 +786,55 @@ async def sync_config(client: WorkstationClient) -> Dict[str, Any]:
             held = await gate.set_mode(mode)
         daemon["network_gate"] = held
     return daemon
+
+
+# Images of your own: the last map the VM host refused, with its sentence and
+# when. `sync_config` runs before every tool call, and a map naming an image the
+# host does not hold (removed on the host, or a stale page) is refused every
+# time it is sent; so the same map is not sent again for `OWN_IMAGES_RETRY_S`,
+# and the refusal is reported (`daemon["own_images_error"]`, the log) instead
+# of failing the call — placement, sudo and the network mode are pushed above
+# it and do not wait on it. A different map is sent at once, and adding or
+# removing an image clears this (`forget_own_images_refusal`).
+OWN_IMAGES_RETRY_S = 300.0
+_own_images_refused: Dict[str, Any] = {}
+
+
+def forget_own_images_refusal() -> None:
+    """The library changed: the next sync sends the map again."""
+    _own_images_refused.clear()
+
+
+def own_images_refusal() -> Optional[str]:
+    """The sentence for the map the VM host last refused, while it stands."""
+    return _own_images_refused.get("sentence") or None
+
+
+async def _sync_own_images(client: WorkstationClient, daemon: Dict[str, Any]) -> None:
+    wanted = own_image_wanted()
+    held = daemon["own_images"]
+    if (held.get("people") or {}) == wanted["people"]:
+        _own_images_refused.clear()
+        return
+    refused = _own_images_refused
+    if refused.get("people") == wanted["people"] \
+            and time.monotonic() - refused.get("at", 0.0) < OWN_IMAGES_RETRY_S:
+        daemon["own_images_error"] = refused.get("sentence")
+        return
+    try:
+        daemon.update(await client.config(own_images=wanted))
+    except WorkstationError as e:
+        if e.code != "bad_request":
+            raise
+        sentence = (f"The workstation did not take who runs which image: {e.message} "
+                    "Choose again under Images of your own.")
+        logger.warning("workstation refused the own-image assignments: %s", e.message)
+        _own_images_refused.clear()
+        _own_images_refused.update(people=dict(wanted["people"]), sentence=sentence,
+                                   at=time.monotonic())
+        daemon["own_images_error"] = sentence
+        return
+    _own_images_refused.clear()
 
 
 # `B978`. The workstation runs in its network gate's namespace (`P20-06`), and
@@ -1011,7 +1153,10 @@ def _daemon_view(daemon: Dict[str, Any]) -> Dict[str, Any]:
             "host_memory_mib", "memory_returns_to_host", "phone_room_mib",
             "cpus_max", "cpus_max_choice", "cpus_default", "host_cpus",
             # Own VM or the shared one, and who is where.
-            "placement")
+            "placement",
+            # Images of your own: who runs which (VM host only), and the
+            # sentence when the host refused the admin's map.
+            "own_images", "own_images_error")
     return {k: daemon.get(k) for k in keep if k in daemon}
 
 
@@ -1111,6 +1256,7 @@ __all__ = [
     "routes_tools", "settings_view", "status_for", "sudo_wanted", "sync_config",
     "validate_setting", "workstation_for", "workstation_owner",
     "vm_placement_default", "vm_placement_people", "vm_placement_wanted",
+    "own_image_people", "own_image_wanted", "own_image_max_bytes", "forget_own_images_refusal", "own_images_refusal",
     # `P20-06`
     "NETWORK_ENFORCED", "NETWORK_ENFORCED_SUDO_OFF", "NETWORK_LIFTABLE", "NETWORK_NEEDS_RECREATE",
     "NETWORK_NOT_ENFORCED", "NETWORK_PENDING", "NETWORK_STATES", "NETWORK_UNKNOWN",

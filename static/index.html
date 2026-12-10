@@ -4705,6 +4705,74 @@
                 <div id="ws-vm-placement-people" class="ws-placement-people" role="group" aria-labelledby="ws-vm-placement-people-label"></div>
               </div>
 
+              <!-- Images of your own (the owner, 2026-12-10): "Direct image
+                   upload, and the link. For admin controls, admin only." An
+                   admin gives the VM host an operating-system image and
+                   chooses who runs one (`workstation.js` renderOwnImages, from
+                   `GET /api/workstation/own-images`). Shown only when the
+                   workstation that answered is the VM one. -->
+              <div class="ws-own-images" id="ws-own-images" hidden>
+                <h3 class="ws-own-images-title">Images of your own</h3>
+                <div id="ws-own-images-why" class="admin-toggle-sub ws-effect"></div>
+                <div class="ws-own-images-body" id="ws-own-images-body" hidden>
+                  <div id="ws-own-images-list" class="ws-own-images-list"></div>
+                  <div id="ws-own-images-result" class="networks-probe-result" role="status" aria-live="polite" hidden></div>
+
+                  <div class="settings-row ws-field" id="ws-own-image-people-row">
+                    <span class="settings-label" id="ws-own-image-people-label">Who runs one</span>
+                    <div id="ws-own-image-people" class="ws-placement-people" role="group" aria-labelledby="ws-own-image-people-label"></div>
+                  </div>
+
+                  <div class="ws-own-images-add" role="group" aria-labelledby="ws-own-image-upload-label">
+                    <div class="admin-toggle-label" id="ws-own-image-upload-label">Upload an image</div>
+                    <div class="settings-row ws-field">
+                      <label class="settings-label" for="ws-own-image-file">File</label>
+                      <input type="file" id="ws-own-image-file" class="settings-select" accept=".iso,.img,.raw,.qcow2" aria-describedby="ws-own-image-file-why">
+                    </div>
+                    <div id="ws-own-image-file-why" class="admin-toggle-sub ws-effect">An ISO, a raw disk image (.img, .raw) or a qcow2.</div>
+                    <div class="settings-row ws-field">
+                      <label class="settings-label" for="ws-own-image-name">Name</label>
+                      <input type="text" id="ws-own-image-name" class="settings-select" maxlength="80" placeholder="Such as Kali 2026.4" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="settings-row ws-field">
+                      <label class="settings-label" for="ws-own-image-sha">SHA-256</label>
+                      <input type="text" id="ws-own-image-sha" class="settings-select" maxlength="64" placeholder="Optional &mdash; checked before the image is kept" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="settings-row ws-actions">
+                      <button type="button" id="ws-own-image-upload" class="memory-toolbar-btn">Upload</button>
+                      <progress id="ws-own-image-progress" class="ws-own-images-progress" max="100" value="0" hidden></progress>
+                    </div>
+                    <div id="ws-own-image-upload-result" class="networks-probe-result" role="status" aria-live="polite" hidden></div>
+                  </div>
+
+                  <div class="ws-own-images-add" role="group" aria-labelledby="ws-own-image-link-label">
+                    <div class="admin-toggle-label" id="ws-own-image-link-label">Add from a link</div>
+                    <div class="settings-row ws-field">
+                      <label class="settings-label" for="ws-own-image-url">Link</label>
+                      <input type="text" id="ws-own-image-url" class="settings-select" placeholder="https://&hellip;/the-image.iso" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="settings-row ws-field">
+                      <label class="settings-label" for="ws-own-image-link-name">Name</label>
+                      <input type="text" id="ws-own-image-link-name" class="settings-select" maxlength="80" placeholder="Such as Fedora Workstation 43" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="settings-row ws-field">
+                      <label class="settings-label" for="ws-own-image-link-sha">SHA-256</label>
+                      <input type="text" id="ws-own-image-link-sha" class="settings-select" maxlength="64" placeholder="Optional &mdash; checked before the image is kept" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="settings-row ws-actions">
+                      <button type="button" id="ws-own-image-fetch" class="memory-toolbar-btn">Fetch</button>
+                    </div>
+                    <div id="ws-own-image-link-result" class="networks-probe-result" role="status" aria-live="polite" hidden></div>
+                  </div>
+
+                  <div class="settings-row ws-field">
+                    <label class="settings-label" for="ws-own-image-max">Largest image</label>
+                    <select id="ws-own-image-max" class="settings-select" aria-describedby="ws-own-image-max-effect"></select>
+                  </div>
+                  <div id="ws-own-image-max-effect" class="admin-toggle-sub ws-effect"></div>
+                </div>
+              </div>
+
               <div class="admin-toggle-row ws-toggle">
                 <div>
                   <label class="admin-toggle-label" for="ws-route-tools">Agent shell, Python and file tools run in the workstation</label>

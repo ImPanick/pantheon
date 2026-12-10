@@ -257,6 +257,10 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     "/api/upload",          # large files
     "/api/image",           # diffusion proxies (inpaint/harmonize/upscale/etc.) — own 120s httpx timeout
     "/api/memory/audit",    # retains own 120s LLM inactivity timeout
+    # Images of your own (the owner, 2026-12-10): an admin's upload of an
+    # operating-system image, gigabytes streamed to disk and on to the VM host;
+    # bounded by the client's own transfer timeout (`own_image_add`).
+    "/api/workstation/own-images/upload",
 )
 # `B1496`. Paths with an id in the middle, which a prefix cannot name.
 #
