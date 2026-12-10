@@ -436,7 +436,7 @@ class _FakeHost:
             {"id": DEBIAN, "name": "Debian 12", "format": "iso", "bytes": 10, "sha256": "a" * 64,
              "added": 1, "extra": "dropped"},
             {"id": "not-an-id", "name": "x"}], "max_bytes": P.OWN_IMAGE_MAX_BYTES,
-            "free_bytes": 7}
+            "free_bytes": 1 << 40}
 
     async def own_images(self):
         return self.library
@@ -536,7 +536,7 @@ def test_the_library_says_who_runs_each_image(host):
                                "sha256": "a" * 64, "added": 1, "people": ["bob"]}]
     assert view["everyone"] == ["ada", "bob", "cy"]
     assert view["people"] == {"bob": DEBIAN, "cy": ALPINE}
-    assert view["max_gib"] == 16 and view["free_bytes"] == 7
+    assert view["max_gib"] == 16 and view["free_bytes"] == 1 << 40
 
 
 def test_a_workstation_with_no_library_is_said_so(host, monkeypatch):

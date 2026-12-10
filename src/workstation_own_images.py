@@ -168,9 +168,26 @@ def _lock() -> asyncio.Lock:
 
 async def send_to_host(path: Path, *, size: int, name: str, sha256: str,
                        on_sent=None) -> Dict[str, Any]:
-    """One image on to the host, one at a time; the image the host kept."""
+    """One image on to the host, one at a time; the image the host kept.
+
+    The host's own room is asked first: a host refuses an image that is too
+    big before it reads the body, and a client still sending can see that
+    refusal only as a reset connection — a sentence nobody can act on. So the
+    two numbers the host reports (`ROUTES["own_images"]`) are held here, and
+    the admin is told which one the image is over."""
     async with _lock():
-        answer = await host_client().own_image_add(path, size=size, name=name, sha256=sha256,
+        client = host_client()
+        room = await client.own_images()
+        host_max = room.get("max_bytes")
+        if isinstance(host_max, int) and not isinstance(host_max, bool) and size > host_max:
+            raise WorkstationError("too_large", f"The image is {gib(size)}, over the "
+                                                f"{gib(host_max)} the workstation host takes.")
+        free = room.get("free_bytes")
+        if isinstance(free, int) and not isinstance(free, bool) and size > free:
+            raise WorkstationError("too_large", f"The image is {gib(size)} and the workstation "
+                                                f"host has {gib(free)} free. Remove an image "
+                                                "or free some space on the host first.")
+        answer = await client.own_image_add(path, size=size, name=name, sha256=sha256,
                                                    on_sent=on_sent)
     wa.forget_own_images_refusal()
     return answer["image"]
