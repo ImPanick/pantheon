@@ -466,11 +466,14 @@ def test_the_three_populations_hold_at_their_counts():
     # 910 -> 913, 902 -> 905 bare: the Roles card (`B2513`), three `color:`
     # sites — its count, its section headings and its switch's resting
     # labels. Text, secondary on purpose.
-    assert len(uses) == 913, f"expected 913 uses of --fg-muted, found {len(uses)}"
+    # 913 -> 914, 905 -> 906 bare: More instance settings (`B2515`), the
+    # line under each one that says what it saved or why it could not, a
+    # `color:` rung mixed toward `--fg`. Text, secondary on purpose.
+    assert len(uses) == 914, f"expected 914 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 905, (
-        f"expected 905 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 906, (
+        f"expected 906 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -542,7 +545,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 889 -> 890: the Boards sidebar's "new board" row (above).
     # 890 -> 891: an own image's facts line (above).
     # 891 -> 894: the Roles card's three (above).
-    assert tally == {"color": 894, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 894 -> 895: More instance settings' message line (above).
+    assert tally == {"color": 895, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():
