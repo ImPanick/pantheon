@@ -4106,6 +4106,46 @@ html.cockpit .bd-own { display: flex; align-items: center; gap: 10px; min-height
 html.cockpit .bd-own-t { flex: 1 1 auto; font-size: 13px; color: var(--ck-text-2); }
 html.cockpit .bd-link-f { display: grid; grid-template-columns: 120px 1fr auto; gap: 6px; margin-top: 4px; }
 
+/* alignment: a column that scrolls never squeezes what is in it, and long
+   words wrap or trim inside their own box instead of pushing on the next one */
+html.cockpit .bd-drawer[open] > *, html.cockpit .bd-dlg > *, html.cockpit .bd-dlg-b > *,
+html.cockpit .bd-view > :not(.bd-lanes), html.cockpit .bd-goal > *, html.cockpit .bd-dr-sec > * { flex-shrink: 0; }
+html.cockpit .bd-dlg > .bd-dlg-b { flex-shrink: 1; min-height: 0; }
+html.cockpit .bd-btn { max-width: 100%; min-width: 0; }
+html.cockpit .bd-btn-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html.cockpit .bd-btn > .bd-ico { flex: 0 0 auto; }
+html.cockpit .bd-tools { flex-wrap: wrap; justify-content: flex-end; }
+html.cockpit .bd-lane-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .bd-lane-h > :not(.bd-lane-t) { flex: 0 0 auto; }
+html.cockpit .bd-card-top > *, html.cockpit .bd-card-foot > * { min-width: 0; }
+html.cockpit .bd-card-top > .bd-kind, html.cockpit .bd-card-top > .bd-ref, html.cockpit .bd-card-top > .bd-badge { flex: 0 0 auto; }
+html.cockpit .bd-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .bd-goal-lead { min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-goal-t, html.cockpit .bd-dlg-t, html.cockpit .bd-empty-t { min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-goal-p, html.cockpit .bd-goal-plan, html.cockpit .bd-goal-out, html.cockpit .bd-ask-q, html.cockpit .bd-pre-t,
+html.cockpit .bd-acc-t, html.cockpit .bd-steps, html.cockpit .bd-status, html.cockpit .bd-hint { overflow-wrap: anywhere; }
+html.cockpit .bd-acc-t { flex: 1 1 auto; min-width: 0; }
+html.cockpit .bd-ask-f > .bd-input, html.cockpit .bd-comment-f > .bd-input, html.cockpit .bd-acc-add > .bd-input { flex: 1 1 auto; min-width: 0; }
+html.cockpit .bd-ask-f > .bd-btn, html.cockpit .bd-comment-f > .bd-btn, html.cockpit .bd-acc-add > .bd-btn { flex: 0 0 auto; }
+html.cockpit .bd-kv { flex-wrap: wrap; }
+html.cockpit .bd-kv-v { min-width: 0; }
+html.cockpit .bd-own { flex-wrap: wrap; }
+html.cockpit .bd-own-t { min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-btn.bd-rel-row { width: 100%; }
+html.cockpit .bd-rel-k, html.cockpit .bd-rel-row > .bd-ref { flex: 0 0 auto; }
+html.cockpit .bd-link-f > *, html.cockpit .bd-set-row > *, html.cockpit .bd-dr-facts > * { min-width: 0; }
+html.cockpit .bd-comment-h { min-width: 0; }
+html.cockpit .bd-comment-a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .bd-comment-at, html.cockpit .bd-act-at { flex: 0 0 auto; }
+html.cockpit .bd-act { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  html.cockpit .bd-link-f { grid-template-columns: 1fr auto; }
+  html.cockpit .bd-link-f > select { grid-column: 1 / -1; }
+  html.cockpit .bd-set-cols > .bd-set-row:not(.bd-set-add) { grid-template-columns: 1fr 1fr; }
+  html.cockpit .bd-set-cols > .bd-set-row:not(.bd-set-add) > :first-child { grid-column: 1 / -1; }
+  html.cockpit .bd-ask-f, html.cockpit .bd-comment-f { flex-wrap: wrap; justify-content: flex-end; }
+}
+
 /* Apollo's control pane: the Boards section */
 html.cockpit .apo-ctl-boards .apo-ctl-t { display: flex; align-items: center; gap: 6px; }
 html.cockpit .apo-board-nav .apo-board-key {
