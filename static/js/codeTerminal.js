@@ -275,6 +275,8 @@ export function createTerminalPanel(opts) {
       fontSize: Math.max(10, Math.min(24, Number(opts.fontSize && opts.fontSize()) || 13)),
       scrollback: 10000,
       theme,
+      // `B2522`: the screen-reader setting keeps a text copy of what is shown.
+      screenReaderMode: !!(opts.screenReader && opts.screenReader()),
     });
     const fitAddon = new lib.FitAddon();
     const searchAddon = new lib.SearchAddon();
@@ -363,6 +365,8 @@ export function createTerminalPanel(opts) {
       const why = gone ? 'This process is no longer in your workstation.'
         : `The process ended${code === null || code === undefined ? '' : ` with code ${code}`}.`;
       s.term.write(`\r\n\x1b[2m[${why}${s.readOnly ? '' : ' Close the tab, or open a new terminal.'}]\x1b[0m\r\n`);
+      // Said aloud too: the line above is drawn on a canvas.
+      opts.status(`${s.title || 'Terminal'}: ${why}`);
     }
     _renderTabs();
   }
@@ -547,8 +551,16 @@ export function createTerminalPanel(opts) {
 
   function hide() {
     if (node.hidden) return;
+    // Focus inside a panel that goes away would be lost: it goes back to the editor.
+    const had = node.contains(document.activeElement);
     node.hidden = true;
     _changed();
+    if (had && opts.leave) opts.leave();
+  }
+
+  /** `B2522`: the screen-reader setting, applied to terminals already open. */
+  function setScreenReader(on) {
+    for (const s of sessions.values()) if (s.term) s.term.options.screenReaderMode = !!on;
   }
 
   /** Show or hide; with no terminal yet, showing opens one. */
@@ -647,6 +659,7 @@ export function createTerminalPanel(opts) {
     show,
     hide,
     restyle,
+    setScreenReader,
     destroy,
     isShown: () => !node.hidden,
     count: () => [...sessions.values()].filter((s) => !s.hiddenTab).length,

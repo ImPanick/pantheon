@@ -89,6 +89,7 @@ function _el(tag, className, text) {
 export function childStrip({ api, session, busy, handOver, onDone }) {
   const node = _el('div', 'cde-chat-kids');
   node.hidden = true;
+  node.setAttribute('role', 'region');   // `B2522`: a name needs a role to be read
   node.setAttribute('aria-label', 'Sub-tasks');
   let timer = 0;
   let gen = 0;

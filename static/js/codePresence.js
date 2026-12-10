@@ -53,6 +53,7 @@ export function writerOf(got, path) {
 export function createPresence(opts) {
   const node = document.createElement('div');
   node.className = 'cde-presence';
+  node.setAttribute('role', 'region');   // `B2522`: a name needs a role to be read
   node.setAttribute('aria-label', 'Who is working in this project');
   node.hidden = true;
   const chips = document.createElement('ul');

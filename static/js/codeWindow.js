@@ -171,6 +171,8 @@ const _pendingGuard = PD.loadGuard();
 let _follow = null;      // alongside or watching the agent (`codeFollow.js`, P15)
 let _completeInfo = null;   // the admin's default completion model and today's allowance (P16)
 let _completeSaid = '';     // the last completion refusal said, so it is said once
+let _problemsSaid = null;   // `B2522`: the problem count last said aloud
+let _treeGroupN = 0;        // `B2522`: ids for the tree's open folders' lists
 const _inlineAsks = new Map();   // path -> the last thing Ctrl+K was asked there
 
 function _el(tag, cls, text) {
@@ -327,9 +329,27 @@ function _build() {
     [runTab, 'run'], [testsTab, 'tests']]) {
     b.type = 'button';
     b.setAttribute('role', 'tab');
+    // `B2522`: the open tab is said from the start, and is the strip's one tab stop.
+    b.setAttribute('aria-selected', String(which === 'files'));
+    b.tabIndex = which === 'files' ? 0 : -1;
     b.addEventListener('click', () => _sidePane(which));
     sideTabs.appendChild(b);
   }
+  // Arrow keys move along the strip and open the tab, as a tab list does.
+  sideTabs.addEventListener('keydown', (e) => {
+    const tabs = [...sideTabs.querySelectorAll('[role="tab"]')];
+    const at = tabs.indexOf(document.activeElement);
+    if (at === -1) return;
+    let to = null;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') to = (at + 1) % tabs.length;
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') to = (at - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') to = 0;
+    else if (e.key === 'End') to = tabs.length - 1;
+    if (to === null) return;
+    e.preventDefault();
+    tabs[to].click();
+    tabs[to].focus();
+  });
   const files = _el('div', 'cde-files');
   const filesBar = _el('div', 'cde-files-bar');
   // The header hides when the window docks, so the project and the
@@ -368,8 +388,11 @@ function _build() {
   search.hidden = true;
   const problems = _el('div', 'cde-problems');
   problems.hidden = true;
-  problems.setAttribute('role', 'region');
-  problems.setAttribute('aria-label', 'Problems');
+  // `B2522`: each pane is the panel of its tab.
+  for (const [pane, name] of [[files, 'Files'], [search, 'Find in files'], [problems, 'Problems']]) {
+    pane.setAttribute('role', 'tabpanel');
+    pane.setAttribute('aria-label', name);
+  }
   side.appendChild(sideTabs);
   side.appendChild(files);
   side.appendChild(search);
@@ -454,6 +477,7 @@ function _sidePane(which) {
   for (const [name, tab] of Object.entries(_win.sideTabs)) {
     tab.classList.toggle('is-on', which === name);
     tab.setAttribute('aria-selected', String(which === name));
+    tab.tabIndex = which === name ? 0 : -1;
   }
   if (_scm) { if (which === 'scm') _scm.show(); else _scm.hide(); }
   if (_debug) {
@@ -476,6 +500,24 @@ function _makeGroup() {
   const el = _el('section', 'cde-group');
   const tabs = _el('div', 'cde-tabs');
   tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', 'Open files');
+  // `B2522`: Left and Right move along the open files; Home and End to the ends.
+  tabs.addEventListener('keydown', (e) => {
+    const list = [...tabs.querySelectorAll('[role="tab"]')];
+    const at = list.indexOf(document.activeElement);
+    if (at === -1) return;
+    let to = null;
+    if (e.key === 'ArrowRight') to = (at + 1) % list.length;
+    else if (e.key === 'ArrowLeft') to = (at - 1 + list.length) % list.length;
+    else if (e.key === 'Home') to = 0;
+    else if (e.key === 'End') to = list.length - 1;
+    else if (e.key === 'Delete') { e.preventDefault(); list[at].parentElement.querySelector('.cde-tab-x')?.click(); return; }
+    if (to === null) return;
+    e.preventDefault();
+    list[to].click();
+    // The strip was redrawn by the click: focus the tab now in that place.
+    tabs.querySelectorAll('[role="tab"]')[to]?.focus();
+  });
   const host = _el('div', 'cde-host');
   const other = _el('div', 'cde-other');
   other.hidden = true;
@@ -546,14 +588,25 @@ function _paintSave(btn, doc) {
 }
 
 function _renderTabs(g) {
+  // `B2522`: the strip is redrawn on every presence poll; whatever had focus
+  // in it keeps it.
+  const had = g.tabs.contains(document.activeElement) ? document.activeElement.dataset.focus || '' : '';
+  _drawTabs(g);
+  if (had) {
+    const again = [...g.tabs.querySelectorAll('[data-focus]')].find((b) => b.dataset.focus === had);
+    if (again) again.focus();
+  }
+}
+
+function _drawTabs(g) {
   g.tabs.textContent = '';
   const gi = _groups.indexOf(g);
   for (const path of g.paths) {
     const doc = _docs.get(path);
     if (!doc) continue;
     const tab = _el('div', 'cde-tab');
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', String(path === g.active));
+    // `B2522`: the name is the tab (it is what takes focus); the box around it is not.
+    tab.setAttribute('role', 'presentation');
     tab.classList.toggle('is-on', path === g.active);
     tab.classList.toggle('is-dirty', _dirty(doc));
     tab.classList.toggle('is-gone', !!doc.gone);
@@ -564,6 +617,13 @@ function _renderTabs(g) {
     if (writer) tab.title = `${path}: ${writer} is changing it`;
     const name = _el('button', 'cde-tab-name', _docLabel(doc));
     name.type = 'button';
+    name.setAttribute('role', 'tab');
+    name.setAttribute('aria-selected', String(path === g.active));
+    name.tabIndex = path === g.active ? 0 : -1;
+    name.dataset.focus = `tab:${path}`;
+    // What the dot, the strike-through and the badge show, in words.
+    const state = [_dirty(doc) ? 'unsaved' : '', doc.gone ? 'deleted' : '', writer ? `${writer} is changing it` : ''].filter(Boolean);
+    name.setAttribute('aria-label', [_docLabel(doc), ...state].join(', '));
     name.addEventListener('click', () => _show(gi, path));
     name.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); _closeTab(gi, path); } });
     const x = _el('button', 'cde-tab-x');
@@ -571,6 +631,7 @@ function _renderTabs(g) {
     x.setAttribute('aria-label', `Close ${_docLabel(doc)}`);
     x.title = _dirty(doc) ? 'Unsaved changes. Close' : 'Close';
     x.appendChild(_svg('x', 12));
+    x.dataset.focus = `x:${path}`;
     x.addEventListener('click', (e) => { e.stopPropagation(); _closeTab(gi, path); });
     tab.appendChild(name);
     if (writer) {
@@ -601,6 +662,7 @@ function _renderTabs(g) {
   const act = _docs.get(g.active);
   if (act && act.kind === 'text') {
     const sv = _ibtn('save', 'Save (Ctrl+S)', () => { const d = _docs.get(g.active); if (d) _save(d); }, 'cde-tab-act cde-tab-save');
+    sv.dataset.focus = 'save';
     _paintSave(sv, act);
     g.tabs.appendChild(sv);
   }
@@ -608,7 +670,11 @@ function _renderTabs(g) {
     const pv = _ibtn('preview', 'Preview Markdown', () => _preview(g.active), 'cde-tab-act');
     g.tabs.appendChild(pv);
   }
-  if (!_phone()) g.tabs.appendChild(_ibtn('split', _groups.length > 1 ? 'Join the editors' : 'Split the editor', () => _split(), 'cde-tab-act'));
+  if (!_phone()) {
+    const sp = _ibtn('split', _groups.length > 1 ? 'Join the editors' : 'Split the editor', () => _split(), 'cde-tab-act');
+    sp.dataset.focus = 'split';
+    g.tabs.appendChild(sp);
+  }
   if (!g.paths.length) _emptyHost(g);
 }
 
@@ -791,6 +857,10 @@ function _edFor(doc, gi) {
         delay: () => _settings.complete_delay,
         ask: (ctx, signal) => _completeAsk(doc, ctx, signal),
         announce: (text) => _announce(`Suggestion: ${text.split('\n')[0].slice(0, 80)}. Tab puts it in.`),
+        // `code-ide` P31: next-edit jumps. The editor's own guess needs no model.
+        nextEnabled: () => !!(_project && _settings.tab_complete),
+        askNext: (ctx, signal) => _nextAsk(doc, ctx, signal),
+        announceJump: (line, text) => _announce(`Next edit on line ${line}: ${text.split('\n')[0].slice(0, 60)}. Tab goes there.`),
       }),
       // `code-ide` P7: the breakpoint gutter and the paused line.
       ...E.debugExtensions(_cm, {
@@ -981,6 +1051,13 @@ async function _closeTab(gi, path) {
   _syncBar();
   _syncTitle();
   _saveTabs();
+  // `B2522`: closing from the strip leaves focus on the next tab, or the
+  // editor, never nowhere.
+  if (!document.activeElement || document.activeElement === document.body) {
+    const tab = g.tabs.querySelector('[role="tab"][aria-selected="true"]');
+    if (tab) tab.focus();
+    else if (g.view) g.view.focus();
+  }
 }
 
 function _dropDoc(path) {
@@ -1163,18 +1240,24 @@ function _pendingExt(doc) {
     controls: (type, action) => {
       const b = _el('button', `cde-hunk-btn cde-hunk-${type === 'accept' ? 'accept' : 'deny'}`, type === 'accept' ? 'Accept' : 'Deny…');
       b.type = 'button';
+      // `B2522`: the mouse acts on press (so the editor keeps its selection);
+      // Enter and Space on a focused button act too, through its click
+      // (a click from the keyboard has no pointer, `detail` 0).
+      const onKey = (run) => b.addEventListener('click', (e) => { if (e.detail === 0) { e.preventDefault(); run(e); } });
       if (type === 'accept') {
         b.title = 'Keep this change (Ctrl+Alt+Y)';
         b.addEventListener('mousedown', (e) => { e.preventDefault(); action(e); });
+        onKey(action);
       } else {
         b.title = 'Say what’s wrong with it. Nothing is removed unless you choose to (Ctrl+Alt+N)';
-        b.addEventListener('mousedown', (e) => {
-          e.preventDefault();
+        const deny = () => {
           const view = _cm.view.EditorView.findFromDOM(b);
           if (!view) return;
           const host = b.closest('.cm-deletedChunk') || b;
           _denyAt(doc, view, view.posAtDOM(host), b.getBoundingClientRect());
-        });
+        };
+        b.addEventListener('mousedown', (e) => { e.preventDefault(); deny(); });
+        onKey(deny);
       }
       return b;
     },
@@ -1778,13 +1861,16 @@ function _renderTree() {
       const e = page[i];
       const path = dir ? `${dir}/${e.name}` : e.name;
       const li = _el('li', 'cde-tree-item');
-      li.setAttribute('role', 'treeitem');
-      li.setAttribute('aria-level', String(depth + 1));
-      li.setAttribute('aria-setsize', String(node.entries.length));
-      li.setAttribute('aria-posinset', String(i + 1));
-      li.setAttribute('aria-selected', String(path === _sel));
+      // `B2522`: the row that takes focus is the tree item, so a screen
+      // reader hears its level, place, and whether it is open or picked.
+      li.setAttribute('role', 'none');
       const row = _el('button', 'cde-row');
       row.type = 'button';
+      row.setAttribute('role', 'treeitem');
+      row.setAttribute('aria-level', String(depth + 1));
+      row.setAttribute('aria-setsize', String(node.entries.length));
+      row.setAttribute('aria-posinset', String(i + 1));
+      row.setAttribute('aria-selected', String(path === _sel));
       row.dataset.path = path;
       row.dataset.type = e.type;
       row.style.paddingLeft = `${6 + depth * 14}px`;
@@ -1793,7 +1879,7 @@ function _renderTree() {
       if (e.hidden) row.classList.add('is-hidden');
       const open = e.type === 'dir' && _tree.get(path)?.open;
       if (e.type === 'dir') {
-        li.setAttribute('aria-expanded', String(!!open));
+        row.setAttribute('aria-expanded', String(!!open));
         const chev = _svg('chev', 12);
         chev.classList.add('cde-chev');
         if (open) chev.classList.add('is-open');
@@ -1806,6 +1892,7 @@ function _renderTree() {
         if (d && _dirty(d)) row.classList.add('is-dirty');
       }
       row.appendChild(_el('span', 'cde-row-name', e.name));
+      if (row.classList.contains('is-dirty')) row.appendChild(_el('span', 'a11y-visually-hidden', ', unsaved'));
       row.title = path;
       row.addEventListener('click', () => _activate(path, e.type));
       li.appendChild(row);
@@ -1813,6 +1900,10 @@ function _renderTree() {
       if (open) {
         const sub = _el('ul', 'cde-tree-sub');
         sub.setAttribute('role', 'group');
+        // The open folder's row owns its list of children.
+        _treeGroupN += 1;
+        sub.id = `cde-tg-${_treeGroupN}`;
+        row.setAttribute('aria-owns', sub.id);
         li.appendChild(sub);
         add(path, depth + 1, sub);
       }
@@ -1880,6 +1971,17 @@ function _treeKey(e) {
   else if (e.key === 'Home') { e.preventDefault(); go(0); }
   else if (e.key === 'End') { e.preventDefault(); go(rows.length - 1); }
   else if (e.key === 'ArrowRight' && type === 'dir' && !_tree.get(path)?.open) { e.preventDefault(); _activate(path, 'dir'); }
+  // `B2522`: on an open folder, Right goes to its first child, as in a tree.
+  else if (e.key === 'ArrowRight' && type === 'dir') { e.preventDefault(); if (rows[at + 1] && _dir(rows[at + 1].dataset.path) === path) go(at + 1); }
+  // Type-ahead: a letter goes to the next row whose name starts with it.
+  else if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const ch = e.key.toLowerCase();
+    const name = (r) => (r.dataset.path.split('/').pop() || '').toLowerCase();
+    for (let n = 1; n <= rows.length; n += 1) {
+      const i = (at + n) % rows.length;
+      if (name(rows[i]).startsWith(ch)) { e.preventDefault(); go(i); break; }
+    }
+  }
   else if (e.key === 'ArrowLeft') {
     e.preventDefault();
     if (type === 'dir' && _tree.get(path)?.open) _activate(path, 'dir');
@@ -2180,8 +2282,9 @@ function _renderSearch() {
     _searchState.replace = rep.value;
     _findInFiles();
   });
+  // `B2522`: not a live region: only the count is said (in `_renderResults`),
+  // not every hit.
   const results = _el('div', 'cde-results');
-  results.setAttribute('aria-live', 'polite');
   box.appendChild(form);
   box.appendChild(results);
   _renderResults();
@@ -2224,6 +2327,7 @@ function _renderResults() {
   let head = n ? `${n.toLocaleString()} ${n === 1 ? 'result' : 'results'} in ${by.size} ${by.size === 1 ? 'file' : 'files'}` : 'No results.';
   if (r.truncated) head += ' (the first ones; narrow the search for the rest)';
   box.appendChild(_el('p', 'cde-results-h', head));
+  _announce(head);
   if (r.engine === 'walk') box.appendChild(_el('p', 'cde-results-note', 'Searched without the project’s ignore rules: ripgrep and git were not found in the workstation.'));
   const re = E.searchPattern(_searchState.query, { regex: _searchState.regex, caseMode: _searchState.sensitive ? 'sensitive' : 'smart' });
   for (const [path, list] of by) {
@@ -2247,6 +2351,7 @@ function _renderResults() {
       t.appendChild(_el('mark', '', text.slice(at, at + Math.max(len, 1))));
       t.appendChild(document.createTextNode(text.slice(at + Math.max(len, 1))));
       b.appendChild(t);
+      b.setAttribute('aria-label', `${path}, line ${m.line}: ${text.trim().slice(0, 120)}`);
       b.addEventListener('click', async () => {
         const doc = await _open(path);
         if (!doc || doc.kind !== 'text') return;
@@ -2814,6 +2919,12 @@ function _renderProblems() {
   const tab = _win.sideTabs.problems;
   tab.lastChild.textContent = count.errors + count.warnings ? String(count.errors + count.warnings) : '';
   tab.classList.toggle('has-errors', count.errors > 0);
+  // `B2522`: the count is said when it changes, and the tab's name carries it
+  // (the red is not the only sign of an error).
+  const said = `${count.errors} ${count.errors === 1 ? 'error' : 'errors'}, ${count.warnings} ${count.warnings === 1 ? 'warning' : 'warnings'}`;
+  tab.setAttribute('aria-label', `Problems: ${said}`);
+  if (_problemsSaid !== null && _problemsSaid !== said) _announce(`Problems: ${said}`);
+  _problemsSaid = said;
   const box = _win.problems;
   if (box.hidden) return;
   box.textContent = '';
@@ -2888,6 +2999,7 @@ function _commands() {
     ['Pause before a completion…', '', () => _pickSetting('complete_delay')],
     ['Toggle format on save', '', flip('format_on_save')],
     ['Toggle line numbers', '', flip('line_numbers')],
+    ['Toggle screen reader support', '', flip('screen_reader')],
     ['Toggle folding arrows', '', flip('fold_gutter')],
     ['Toggle the current line’s highlight', '', flip('highlight_active_line')],
     ['Toggle bracket matching', '', flip('bracket_matching')],
@@ -2920,6 +3032,9 @@ function _commands() {
     ['Clear the marks Apollo made', '', () => clearMarks(null)],
     ['Toggle terminal', 'Ctrl+`', () => _term && _term.toggle()],
     ['New terminal', 'Ctrl+Shift+`', () => _term && _term.newTerminal()],
+    ['Focus the next region', 'F6', () => _nextRegion(1)],
+    ['Clean up build and test output', '', () => _cleanUp()],
+    ['Focus the previous region', 'Shift+F6', () => _nextRegion(-1)],
     ['Toggle agent', 'Ctrl+Alt+I', () => _chat && _chat.toggle()],
     ['Ask the agent about the selection', 'Ctrl+Alt+L', () => _chat && _chat.askAboutSelection()],
     ['New agent chat beside this one', '', () => _chat && _chat.newLane()],
@@ -3012,9 +3127,13 @@ async function _palette(prefix, source = null, placeholder = '') {
   input.setAttribute('aria-controls', 'cde-palette-list');
   input.value = prefix;
   input.placeholder = placeholder || 'Type a file name, > for commands, : for a line, @ for a symbol here, # in the project';
+  // `B2522`: the box itself is named (a placeholder is not a name), and its list too.
+  input.setAttribute('aria-label', placeholder || 'Command palette: a file name, > for commands, : for a line, @ for a symbol');
+  input.setAttribute('aria-autocomplete', 'list');
   const list = _el('ul', 'cde-palette-list');
   list.id = 'cde-palette-list';
   list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'Matches');
   box.appendChild(input);
   box.appendChild(list);
   layer.appendChild(box);
@@ -3080,6 +3199,8 @@ async function _palette(prefix, source = null, placeholder = '') {
     else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1); paint(); }
     else if (e.key === 'Enter') { e.preventDefault(); choose(); }
     else if (e.key === 'Escape') { e.preventDefault(); _closeLayer(); }
+    // `B2522`: Tab does not wander behind the palette; it closes it, as Escape does.
+    else if (e.key === 'Tab') { e.preventDefault(); _closeLayer(); }
   });
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
@@ -3145,6 +3266,17 @@ function _openLayer(layer) {
  * `{name, label, value, placeholder}` text inputs; `node` is any element to
  * show (the compare view).
  */
+/** `B2522`: Tab and Shift+Tab go round a dialog's own controls, never behind it. */
+function _trapTab(box, e) {
+  if (e.key !== 'Tab') return;
+  const f = [...box.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]')]
+    .filter((x) => !x.disabled && !x.hidden && x.getClientRects().length > 0);
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+  else if (!e.shiftKey && (i === f.length - 1 || i === -1)) { e.preventDefault(); f[0].focus(); }
+}
+
 function _dialog({ title, text, fields = [], node = null, buttons, wide = false }) {
   if (!_win) return Promise.resolve(null);
   _closeLayer();
@@ -3158,7 +3290,13 @@ function _dialog({ title, text, fields = [], node = null, buttons, wide = false 
   h.id = 'cde-dialog-t';
   box.setAttribute('aria-labelledby', h.id);
   box.appendChild(h);
-  if (text) box.appendChild(_el('p', 'cde-dialog-s', text));
+  if (text) {
+    // `B2522`: the sentence is read with the title, not skipped for the first button.
+    const p = _el('p', 'cde-dialog-s', text);
+    p.id = 'cde-dialog-s';
+    box.setAttribute('aria-describedby', p.id);
+    box.appendChild(p);
+  }
   const inputs = {};
   const form = _el('form', 'cde-dialog-f');
   for (const f of fields) {
@@ -3200,13 +3338,7 @@ function _dialog({ title, text, fields = [], node = null, buttons, wide = false 
     form.addEventListener('submit', (e) => { e.preventDefault(); done(first ? first.dataset.id : buttons[0].id); });
     box.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closeLayer(); }
-      if (e.key === 'Tab') {
-        const f = [...box.querySelectorAll('button, input, [tabindex="0"]')].filter((x) => !x.disabled);
-        if (!f.length) return;
-        const i = f.indexOf(document.activeElement);
-        if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
-        else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
-      }
+      _trapTab(box, e);
     });
     const focusFirst = Object.values(inputs)[0] || first || acts.querySelector('button');
     focusFirst?.focus();
@@ -3306,6 +3438,8 @@ const SETTING_FORM = [
   ['tab_complete', 'Tab completions (grey text at the cursor; Tab puts it in)'],
   ['complete_model', 'Completion model', 'models'],
   ['complete_delay', 'Pause before a completion (ms)', [150, 3000]],
+  // `B2522`: for NVDA, VoiceOver and the rest.
+  ['screen_reader', 'Screen reader support (terminals keep a text copy it can read)'],
 ];
 
 async function _openSettings() {
@@ -3378,7 +3512,10 @@ async function _openSettings() {
     await _saveSettings(next);
     await _loadCompleteInfo();
   });
-  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closeLayer(); } });
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closeLayer(); }
+    _trapTab(box, e);   // `B2522`: Tab stays in the settings while they are open
+  });
   box.appendChild(form);
   layer.appendChild(box);
   form.querySelector('select, input')?.focus();
@@ -3493,7 +3630,7 @@ function _applySettings(value) {
     g.view.dispatch({ effects: E.settingsEffects(_cm, g.reuse.slots, _settings, g.view.state.doc) });
     if (doc.ed[_groups.indexOf(g)]) doc.ed[_groups.indexOf(g)].settingsGen = _settingsGen;
   }
-  if (_term) _term.restyle();
+  if (_term) { _term.restyle(); _term.setScreenReader(!!_settings.screen_reader); }
   for (const g of _groups) if (!g.paths.length && g.other) _emptyHost(g);   // the welcome page's recents and keys
   // `B2441`: only a change of the saved mode moves the window's. Any other
   // save (the recent projects, word wrap) left Watch, which the Apollo page
@@ -3552,6 +3689,20 @@ async function _completeAsk(doc, ctx, signal) {
     if (e && e.status === 409) { if (_completeInfo) _completeInfo.default = ''; }
     else if (why !== _completeSaid) { _completeSaid = why; _status(`Tab completions: ${why}`, 'warn'); }
     return '';
+  }
+}
+
+/** `B2521`: the model's next edit, asked only with a model picked; a failure shows nothing. */
+async function _nextAsk(doc, ctx, signal) {
+  if (!_completeOn()) return null;
+  try {
+    const got = await _api('/api/code/next_edit', { method: 'POST', signal, body: {
+      project: _project, path: doc.path, pick: _settings.complete_model,
+      first: ctx.first, cursor: ctx.cursor, lines: ctx.lines, edits: ctx.edits,
+    } });
+    return got && got.jump ? got.jump : null;
+  } catch (_e) {
+    return null;   // the completion's own message already says what is wrong
   }
 }
 
@@ -3796,6 +3947,45 @@ function _syncTitle() {
   }
 }
 
+/** `B2522`: the regions F6 moves between, in order, each as [name, element]; only shown ones. */
+function _regions() {
+  if (!_win) return [];
+  const out = [];
+  const shown = (el) => el && !el.hidden && el.getClientRects().length > 0;
+  if (!_win.main.classList.contains('cde-side-off')) {
+    const pane = [..._win.side.children].find((c) => c.getAttribute('role') !== 'tablist' && shown(c)) || _win.side;
+    if (shown(pane)) out.push(['Side bar', pane]);
+  }
+  for (const g of _groups) if (g.view && shown(g.view.dom)) out.push(['Editor', g.view.dom]);
+  if (_term && shown(_term.node)) out.push(['Terminal', _term.node]);
+  if (_chat && shown(_chat.node)) out.push(['Agent', _chat.node]);
+  const bar = _win.status && _win.status.closest('.cde-bar');
+  if (shown(bar)) out.push(['Status bar', bar]);
+  return out;
+}
+
+/** Focus the first sensible thing in a region: the editor's text, the
+ *  terminal's input, the tree's current row, the agent's box, a button. */
+function _focusIn(el) {
+  const pick = el.querySelector('.cm-content')
+    || el.querySelector('.xterm-helper-textarea')
+    || el.querySelector('[role="treeitem"][tabindex="0"], .cde-row[tabindex="0"]')
+    || el.querySelector('textarea:not([disabled]), input:not([disabled]):not([type="hidden"])')
+    || el.querySelector('button:not([disabled]), [tabindex="0"], a[href], select');
+  if (pick) { pick.focus(); return true; }
+  return false;
+}
+
+function _nextRegion(step) {
+  const list = _regions();
+  if (!list.length) return;
+  const at = list.findIndex(([, el]) => el.contains(document.activeElement));
+  for (let i = 1; i <= list.length; i += 1) {
+    const [name, el] = list[(((at === -1 ? (step > 0 ? -1 : 0) : at) + step * i) % list.length + list.length) % list.length];
+    if (_focusIn(el)) { _announce(name); return; }
+  }
+}
+
 function _keys(e) {
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
@@ -3807,6 +3997,16 @@ function _keys(e) {
     e.preventDefault();
     e.stopPropagation();
     if (_term) { if (e.shiftKey) _term.newTerminal(); else _term.toggle(); }
+    return;
+  }
+  // `B2522`: F6 and Shift+F6 move between the window's regions (files, editor,
+  // terminal, agent, status bar), as in other editors; while something is
+  // being debugged F6 pauses it instead. It works from inside the terminal
+  // too, so the shell is never a trap for the keyboard.
+  if (e.key === 'F6' && !mod && !e.altKey && !(_debug && _debug.running())) {
+    e.preventDefault();
+    e.stopPropagation();
+    _nextRegion(e.shiftKey ? -1 : 1);
     return;
   }
   // Inside a terminal every other key is the shell's (Ctrl+P, B, G and the
@@ -3923,6 +4123,8 @@ export async function openCode(opts = {}) {
     say: _say,
     status: _status,
     fontSize: () => _settings.font_size,
+    screenReader: () => !!_settings.screen_reader,
+    leave: () => { const g = _groups[_focus]; if (g && g.view) g.view.focus(); },
     onChange: _syncTermBtn,
   });
   _win.center.appendChild(_term.node);
@@ -3949,7 +4151,7 @@ export async function openCode(opts = {}) {
   _scm = createScmPane({
     api: _api,
     project: () => _project,
-    btn: _btn, ibtn: _ibtn, status: _status,
+    btn: _btn, ibtn: _ibtn, status: _status, announce: _announce,
     confirm: async ({ title, text, yes }) => {
       const got = await _dialog({ title, text, buttons: [{ id: 'yes', label: yes, danger: true }, { id: 'no', label: 'Cancel', primary: true }] });
       return !!got && got.button === 'yes';

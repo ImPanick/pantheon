@@ -19,6 +19,12 @@ person's own pick, or the admin's default (`code_complete_default`, a shared
 endpoint). An OpenAI-style endpoint is asked on `/completions` with a
 `suffix`; one that refuses that, and every other kind, is asked through chat.
 
+**Next-edit jumps** (`next_edit`, `code-ide` P31, `B2521`): when the editor's
+own guess (a rename carried on) finds nothing, the same model is asked for the
+one next place the person's last edits call for, sent only numbered lines
+around the cursor and those edits. Its answer counts only if the text it
+names is on the line it names.
+
 **Paid models are budgeted** (`spend_check`, `charge`). A local model has no
 cap. An endpoint that is API-billed (`src/apollo/budget.billed`, the one
 locality answer) counts every call against the person's daily allowance,
@@ -35,7 +41,7 @@ import logging
 import os
 import re
 import threading
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -396,6 +402,112 @@ async def complete(owner: str, *, endpoint_id: Any = "", model: Any = "", path: 
     _forget_refusals()
     charged = await asyncio.to_thread(charge, owner, url, tokens_for(sent, str(raw or "")))
     return {"text": trim_ghost(str(raw or ""), suffix), "model": mid, "charged": charged}
+
+
+# ── next-edit jumps (P31, `B2521`) ─────────────────────────────────────
+
+NEXT_MAX_TOKENS = 160
+NEXT_LINES_MAX = 81          # the window the editor sends, around the cursor
+NEXT_LINE_CHARS = 400        # one line of it, at most
+NEXT_EDITS_MAX = 6
+
+
+def _next_window(lines: Any, first: Any, cursor: Any) -> Tuple[List[str], int, int]:
+    if not isinstance(lines, list) or not lines or len(lines) > NEXT_LINES_MAX:
+        raise AssistError(400, f"“lines” is a list of 1 to {NEXT_LINES_MAX} lines.")
+    if not all(isinstance(x, str) for x in lines):
+        raise AssistError(400, "“lines” is a list of lines of text.")
+    try:
+        first, cursor = int(first), int(cursor)
+    except (TypeError, ValueError):
+        raise AssistError(400, "“first” and “cursor” are line numbers.")
+    if first < 1 or not first <= cursor < first + len(lines):
+        raise AssistError(400, "“cursor” is a line inside the lines sent.")
+    return [x[:NEXT_LINE_CHARS] for x in lines], first, cursor
+
+
+def _next_edits(edits: Any) -> List[Dict[str, Any]]:
+    if edits is None:
+        return []
+    if not isinstance(edits, list) or len(edits) > NEXT_EDITS_MAX:
+        raise AssistError(400, f"“edits” is a list of at most {NEXT_EDITS_MAX}.")
+    out = []
+    for e in edits:
+        if not isinstance(e, dict):
+            raise AssistError(400, "Each edit is {was, now, line}.")
+        out.append({"was": _str(e.get("was"), 200, "was"), "now": _str(e.get("now"), 200, "now"),
+                    "line": int(e.get("line") or 0) if str(e.get("line") or "0").isdigit() else 0})
+    return out
+
+
+def next_messages(*, path: str, lines: List[str], first: int, cursor: int,
+                  edits: List[Dict[str, Any]]) -> list:
+    """What the model is sent for one next edit."""
+    system = ("You predict the next edit a person will make in a code editor, from the "
+              "edits they just made. You are given the file's path, their last edits "
+              "(each word as it was and as it is now, with its line), and numbered lines "
+              "around the cursor. If one more place in these lines plainly needs a matching "
+              "change, reply with one JSON object and nothing else: "
+              '{"line": <its line number>, "find": "<the exact text on that line to change>", '
+              '"replace": "<what it becomes>"}. Keep "find" short: the word or the few '
+              "characters that change. If nothing plainly needs changing, reply with {}.")
+    numbered = [f"{first + i:>5}| {text}" for i, text in enumerate(lines)]
+    done = [f"- line {e['line']}: “{e['was']}” became “{e['now']}”" for e in edits] or ["- (none)"]
+    user = "\n".join([f"File: {path}", "Last edits, oldest first:", *done,
+                       f"The cursor is on line {cursor}.", "Lines:", *numbered])
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def parse_next(raw: str, lines: List[str], first: int) -> Optional[Dict[str, Any]]:
+    """The model's answer, only if it holds: a line inside the window, text
+    that is on that line, and a change that changes something."""
+    text = clean_answer(raw).strip()
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        return None
+    try:
+        got = json.loads(m.group(0))
+    except ValueError:
+        return None
+    if not isinstance(got, dict):
+        return None
+    line, find, rep = got.get("line"), got.get("find"), got.get("replace")
+    if not isinstance(line, int) or isinstance(line, bool) or not isinstance(find, str) \
+            or not isinstance(rep, str) or not find or find == rep or len(rep) > GHOST_MAX:
+        return None
+    if not first <= line < first + len(lines) or find not in lines[line - first]:
+        return None
+    return {"line": line, "find": find, "replace": rep}
+
+
+async def next_edit(owner: str, *, endpoint_id: Any = "", model: Any = "", path: str,
+                    lines: Any, first: Any, cursor: Any, edits: Any = None) -> Dict[str, Any]:
+    """The next place the person's last edits call for: `{jump, model,
+    charged}`, `jump` null when the model sees none or answers with text
+    that is not there. The same model and allowance as Tab completions."""
+    lines, first, cursor = _next_window(lines, first, cursor)
+    edits = _next_edits(edits)
+    ep_id = str(endpoint_id or "").strip()
+    mid = str(model or "").strip()
+    if not ep_id or not mid:
+        ep_id, mid = default_pick()
+    if not ep_id or not mid:
+        raise AssistError(409, "Next-edit jumps from a model are off: pick a model for Tab "
+                               "completions in the editor's settings.")
+    url, mid, headers = await asyncio.to_thread(resolve, owner, ep_id, mid)
+    await asyncio.to_thread(spend_check, owner, url)
+    messages = next_messages(path=path, lines=lines, first=first, cursor=cursor, edits=edits)
+    try:
+        raw = await _call(url, mid, headers, messages, max_tokens=NEXT_MAX_TOKENS,
+                          timeout=COMPLETE_TIMEOUT)
+    except AssistError:
+        raise
+    except Exception as e:  # the model's own failure, said plainly
+        logger.info("next edit failed: %s", type(e).__name__)
+        raise AssistError(502, f"{mid} didn't answer: {str(e)[:200]}")
+    sent = "".join(m["content"] for m in messages)
+    charged = await asyncio.to_thread(charge, owner, url, tokens_for(sent, str(raw or "")))
+    return {"jump": parse_next(str(raw or ""), lines, first), "model": mid, "charged": charged}
 
 
 def _forget_refusals() -> None:

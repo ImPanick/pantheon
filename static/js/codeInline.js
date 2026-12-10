@@ -68,6 +68,17 @@ export function applySpec(cm, range, text) {
   };
 }
 
+/** `B2522`: Tab and Shift+Tab go round the box's own controls. */
+function _trapTab(box, e) {
+  if (e.key !== 'Tab') return;
+  const f = [...box.querySelectorAll('button, input, textarea, select, [tabindex="0"]')]
+    .filter((x) => !x.disabled && x.getClientRects().length > 0);
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+  else if (!e.shiftKey && (i === f.length - 1 || i === -1)) { e.preventDefault(); f[0].focus(); }
+}
+
 /**
  * The Ctrl+K box. `at` is `{left, top}` in the page, drawn in `host`;
  * `model` names the model; `lines` says which lines; `on.send(ask)` returns a
@@ -111,12 +122,18 @@ export function openAskBox({ at, model, lines, host, on }) {
   const r = host ? host.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
   box.style.left = `${Math.max(8, Math.min(r.width - w - 8, at.left - r.left))}px`;
   box.style.top = `${Math.max(8, Math.min(r.height - h - 8, at.top - r.top))}px`;
+  // `B2522`: focus goes back where it was (the editor) when the box closes.
+  const returnTo = document.activeElement;
+  box.setAttribute('aria-modal', 'true');
+  box.addEventListener('keydown', (e) => _trapTab(box, e));
   input.focus();
 
   let busy = false;
   function close() {
     document.removeEventListener('mousedown', outside, true);
+    const had = box.contains(document.activeElement) || document.activeElement === document.body;
     box.remove();
+    if (had && returnTo && returnTo.isConnected && typeof returnTo.focus === 'function') returnTo.focus();
   }
   function outside(e) {
     if (!box.contains(e.target) && !busy) close();

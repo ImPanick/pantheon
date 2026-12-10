@@ -21,6 +21,8 @@ function getOrCreatePanel(pre) {
   }
   panel = document.createElement('div');
   panel.className = 'code-runner-output';
+  // Read out when the run's result arrives.
+  panel.setAttribute('role', 'status');
   pre.parentNode.insertBefore(panel, pre.nextSibling);
   return panel;
 }
@@ -64,9 +66,8 @@ function showOutput(panel, text, isError) {
     // position:relative so the button can sit absolute-top-right of it.
     panel.appendChild(cbtn);
   }
-  if (isError) {
-    setTimeout(() => { if (panel) panel.style.display = 'none'; }, 7000);
-  }
+  // `B2522`: an error stays until the code is run again. It used to vanish
+  // after seven seconds, before a screen reader (or a slow reader) got to it.
 }
 
 /**

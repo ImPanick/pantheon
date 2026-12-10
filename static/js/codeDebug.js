@@ -227,8 +227,9 @@ export function createDebugPane(opts) {
   tbar.appendChild(tfilter);
   const tstate = _el('p', 'cde-debug-state', '');
   tstate.setAttribute('aria-live', 'polite');
+  // `B2522`: nested lists of buttons, not a tree: a tree needs arrow keys on
+  // every row, and these rows are buttons a screen reader reaches with Tab.
   const tlist = _el('ul', 'cde-tests-list');
-  tlist.setAttribute('role', 'tree');
   tlist.setAttribute('aria-label', 'Tests');
   testNode.appendChild(tbar);
   testNode.appendChild(tstate);
@@ -680,23 +681,22 @@ export function createDebugPane(opts) {
     const s = _cur();
     if (!s || !s.scopes.length) { varsBox.appendChild(_el('p', 'cde-debug-dim', 'Not paused.')); return; }
     const ul = _el('ul', 'cde-debug-tree');
-    ul.setAttribute('role', 'tree');
+    ul.setAttribute('aria-label', 'Variables');
     for (const sc of s.scopes) ul.appendChild(_varRow({ name: sc.name, value: '', variablesReference: sc.variablesReference }, !sc.expensive));
     varsBox.appendChild(ul);
   }
 
   function _varRow(v, open = false) {
     const li = _el('li', 'cde-debug-var');
-    li.setAttribute('role', 'treeitem');
     const head = _el('div', 'cde-debug-vhead');
     const kids = _el('ul', 'cde-debug-tree');
-    kids.setAttribute('role', 'group');
     kids.hidden = true;
+    let twisty = null;
     let loaded = false;
     const toggle = async () => {
       if (!v.variablesReference) return;
       kids.hidden = !kids.hidden;
-      li.setAttribute('aria-expanded', String(!kids.hidden));
+      if (twisty) twisty.setAttribute('aria-expanded', String(!kids.hidden));
       if (kids.hidden || loaded) return;
       loaded = true;
       try {
@@ -708,8 +708,11 @@ export function createDebugPane(opts) {
       }
     };
     if (v.variablesReference) {
-      head.appendChild(opts.btn('', () => toggle(), 'cde-debug-twisty'));
-      li.setAttribute('aria-expanded', 'false');
+      // `B2522`: the open-and-close button says what it opens, and whether it is open.
+      twisty = opts.btn('', () => toggle(), 'cde-debug-twisty');
+      twisty.setAttribute('aria-label', `Show what is in ${v.name}`);
+      twisty.setAttribute('aria-expanded', 'false');
+      head.appendChild(twisty);
     } else {
       head.appendChild(_el('span', 'cde-debug-twisty-pad'));
     }
@@ -823,9 +826,12 @@ export function createDebugPane(opts) {
   function _testRow(t) {
     const r = t.result;
     const li = _el('li', `cde-tests-row is-${r ? r.status : 'unrun'}`);
-    li.setAttribute('role', 'treeitem');
     const head = _el('div', 'cde-debug-vhead');
-    head.appendChild(_el('span', 'cde-tests-mark', r ? ({ passed: '✓', failed: '✗', skipped: '○' }[r.status] || '·') : '·'));
+    const mark = _el('span', 'cde-tests-mark', r ? ({ passed: '✓', failed: '✗', skipped: '○' }[r.status] || '·') : '·');
+    // `B2522`: the mark (and its colour) is read as a word.
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', r ? (r.status || 'not run') : 'not run');
+    head.appendChild(mark);
     const line = (r && r.line) || t.line;
     head.appendChild(opts.btn(t.name, () => { if (t.file && /\.\w+$/.test(t.file)) opts.open(t.file, line || 1); }, 'cde-debug-link'));
     head.appendChild(opts.ibtn('play', 'Run this test', () => runTests({ ids: [t.id] })));
@@ -863,6 +869,8 @@ export function createDebugPane(opts) {
     node, testNode,
     setProject, loadTests, runTests, start, attach, runTask, stop, cont, pause, step, runToCursor, restart,
     toggleBreakpoint, editBreakpoint, breakpointsFor, linesMoved, key,
+    // `B2522`: F6 pauses only while something is being debugged; otherwise it moves between regions.
+    running: () => !!_cur(),
     stopLine: () => { const s = _cur(); return s && s.frame && s.frame.inside ? { path: s.frame.path, line: s.frame.line } : null; },
     destroy: () => { _gen += 1; _sessions.clear(); },
   };

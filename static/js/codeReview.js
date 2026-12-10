@@ -158,7 +158,11 @@ export function createReviewPane(opts) {
       if (marks[f.path] === 'accepted' && !done.has(f.path)) { _markReviewed(f.path, true); done.add(f.path); }
       const pick = _el('button', 'cde-review-pick');
       pick.type = 'button';
-      pick.appendChild(_el('span', `cde-review-st cde-review-st-${f.status}`, f.status));
+      const st = _el('span', `cde-review-st cde-review-st-${f.status}`, f.status);
+      // `B2522`: the letter is read as its word.
+      st.setAttribute('role', 'img');
+      st.setAttribute('aria-label', STATUS[f.status] || 'Changed');
+      pick.appendChild(st);
       pick.appendChild(_el('span', 'cde-review-path', f.path));
       if (f.rejected.size) pick.appendChild(_el('span', 'cde-review-undone', `${f.rejected.size} undone`));
       // `code-ide` P11 (`B2331`): the agents whose tools wrote it, from their checkpoints.

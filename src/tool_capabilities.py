@@ -1249,7 +1249,9 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
         **{a: _capabilities(ToolEffect.READ_WORKSPACE,
                             result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED)
            for a in ("projects", "open", "tree", "search", "pending", "problems", "tests",
-                     "test_results")},
+                     "test_results",
+                     # `B2523`: lists stale build output; removing it is the person's.
+                     "cleanup")},
         "run_tests": _capabilities(ToolEffect.EXECUTE_CODE,
                                    result_integrity=ResultIntegrity.WORKSPACE_UNTRUSTED),
     }),

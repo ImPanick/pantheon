@@ -743,6 +743,7 @@ export const DEFAULTS = Object.freeze({
   font_size: 14, tab_size: 4, follow_mode: 'alongside',
   tab_complete: true, complete_model: '', complete_delay: 400,
   font_family: 'default', editor_theme: 'app', format_on_save: false,
+  screen_reader: false,
 });
 
 /**
