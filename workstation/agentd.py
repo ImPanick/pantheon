@@ -77,6 +77,9 @@ _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _KEYS_RE = re.compile(r"^[A-Za-z0-9_+\-]{1,64}( [A-Za-z0-9_+\-]{1,64}){0,15}$")
 _ROUTE_RE = re.compile(r"^/v1/users/(?P<account>[^/]+)/(?P<rest>[a-z/-]+)$")  # `B1733`: and `-`
 _ACCOUNT_PATH_RE = re.compile(r"^/v1/users/(?P<account>[^/]+)$")  # `B959`, `P20-07`
+_OWN_IMAGE_PATH_RE = re.compile(r"^/v1/own-images/(?P<image>[^/]+)$")  # own images, added
+#: How long an image upload may go without a byte before it is given up.
+OWN_IMAGE_IDLE_S = 300.0
 
 
 class WorkstationError(Exception):
@@ -322,6 +325,8 @@ CPUS_NOT_HERE = ("This workstation runs on its host's own processors: only the V
 PLACEMENT_NOT_HERE = ("This workstation is one system for everyone on it: only the VM "
                       "workstation can give a person a machine of their own or a place on a "
                       "shared one.")
+OWN_IMAGES_NOT_HERE = ("This workstation runs one system it was built with: only the VM "
+                       "workstation can boot an image an admin gives it.")
 
 
 def check_placement(value: object) -> Tuple[str, Dict[str, str]]:
@@ -552,6 +557,17 @@ class System:
 
     def set_placement(self, default: str, people: Dict[str, str]) -> None:
         raise WorkstationError("bad_request", PLACEMENT_NOT_HERE)
+
+    # -- own images (the owner, 2026-12-10) -------------------------------------
+    # Only the VM backend boots an admin's image as a person's machine
+    # (`vm.Fleet`, `workstation/own_images.py`); every other system reports
+    # nothing and refuses the field (`Workstation.config`).
+
+    def own_images_report(self) -> Dict:
+        return {}
+
+    def set_own_images(self, people: Dict[str, str]) -> None:
+        raise WorkstationError("bad_request", OWN_IMAGES_NOT_HERE)
 
     # -- the network mode (`P20-06`) -----------------------------------------
     # The base enforces nothing and says so; `UbuntuSystem` holds the mode for
@@ -804,7 +820,8 @@ class Workstation:
                 **self.system.network_report(),  # `P20-06`
                 **self.system.memory_report(),
                 **self.system.cpus_report(),
-                **self.system.placement_report()}
+                **self.system.placement_report(),
+                **self.system.own_images_report()}
 
     def config(self, body: Dict) -> Dict:
         if "sudo" in body:
@@ -854,6 +871,14 @@ class Workstation:
                 raise WorkstationError("bad_request", PLACEMENT_NOT_HERE)
             default, people = check_placement(body["placement"])
             self.system.set_placement(default, people)
+        # Own images: who runs which of the admin's images (`ROUTES["config"]`).
+        # After placement, so a body that moves a person and gives them an
+        # image is read in that order.
+        if "own_images" in body:
+            if not self.system.own_images_report():
+                raise WorkstationError("bad_request", OWN_IMAGES_NOT_HERE)
+            from workstation.own_images import check_people   # it imports this module
+            self.system.set_own_images(check_people(body["own_images"]))
         return self.settings()
 
     def clock(self, body: Dict) -> Dict:
@@ -1630,8 +1655,13 @@ class Workstation:
             out["why"] = why.strip()[:300]
         return out
 
+    def _input_size(self, account: str) -> Optional[Tuple[int, int]]:
+        """The screen `input`'s pixels are checked against: the protocol's,
+        unless a backend's screen is another size (own images, `vm.py`)."""
+        return None
+
     def input(self, account: str, body: Dict) -> Dict:
-        action = _validated_action(body)
+        action = _validated_action(body, self._input_size(account))
         who = body.get("holder") or "agent"
         if who not in P.HOLDERS:
             raise WorkstationError("bad_request", "“holder” is “agent” or “person”.")
@@ -1681,6 +1711,17 @@ class Workstation:
         except BrowserError as e:
             code = e.code if e.code in P.ERRORS else ("bad_request" if e.code in ("gone", "refused") else "unavailable")
             raise WorkstationError(code, e.message)
+
+    # -- own images (`ROUTES["own_images"]`): the VM backend's host only -------
+
+    def own_images(self) -> Dict:
+        raise WorkstationError("not_found", "This workstation backend keeps no images of its own.")
+
+    def own_image_add(self, reader, length: int, name: str, sha256: Optional[str]) -> Dict:
+        raise WorkstationError("not_found", "This workstation backend keeps no images of its own.")
+
+    def own_image_remove(self, image: str) -> Dict:
+        raise WorkstationError("not_found", "This workstation backend keeps no images of its own.")
 
     def network(self, account: str, body: Dict) -> Dict:
         """`P16-20` / `D-2026-10-25-03`. As the account: name this machine's
@@ -2019,6 +2060,18 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and path == P.ROUTES["clock"][1]:  # `B984`
                 self._send(200, self.station.clock(self._body()))
                 return
+            # Own images: the library, an upload (its bytes are the body, read
+            # here in bounded chunks and never through `_body`), a removal.
+            if path == P.ROUTES["own_images"][1] and method == P.ROUTES["own_images"][0]:
+                self._send(200, self.station.own_images())
+                return
+            if path == P.ROUTES["own_image_add"][1] and method == P.ROUTES["own_image_add"][0]:
+                self._own_image_add(parts.query)
+                return
+            image = _OWN_IMAGE_PATH_RE.match(path)
+            if image and method == P.ROUTES["own_image_remove"][0]:
+                self._send(200, self.station.own_image_remove(image.group("image")))
+                return
             # `B959` (`P20-07`): the account itself, looked at and not made.
             bare = _ACCOUNT_PATH_RE.match(path)
             if bare and method == P.ROUTES["account"][0]:
@@ -2106,6 +2159,27 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001 — the caller gets a sentence, the log gets the trace
             logger.exception("workstation route %s failed", path)
             self._fail(WorkstationError("internal", f"The workstation failed: {type(e).__name__}."))
+
+    def _own_image_add(self, query: str) -> None:
+        """`ROUTES["own_image_add"]`: the request body is the image. Only a
+        declared length is read, never chunked, so the bound is checked before
+        a byte is taken; a refusal before the end leaves the rest unread, so
+        the connection closes after the answer either way."""
+        self.close_connection = True
+        if self.headers.get("Transfer-Encoding"):
+            raise WorkstationError("bad_request", "An image is uploaded with Content-Length, "
+                                                  "not in chunks.")
+        raw = (self.headers.get("Content-Length") or "").strip()
+        if not raw.isdigit():
+            raise WorkstationError("bad_request", "An image upload needs Content-Length.")
+        q = parse_qs(query)
+        try:
+            self.connection.settimeout(OWN_IMAGE_IDLE_S)
+        except OSError:
+            pass  # the socket's own timeout stands
+        self._send(200, self.station.own_image_add(self.rfile, int(raw),
+                                                   (q.get("name") or [""])[0],
+                                                   (q.get("sha256") or [None])[0]))
 
     def _desktop(self, account: str, viewer: str, *, browser: bool = False,
                  phone: bool = False) -> None:
@@ -2205,6 +2279,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         self._dispatch("POST")
+
+    def do_PUT(self) -> None:  # noqa: N802 — own images: an upload
+        # Whatever it answers, the body may be left unread: never read it as
+        # the next request on this connection.
+        self.close_connection = True
+        self._dispatch("PUT")
+
+    def do_DELETE(self) -> None:  # noqa: N802 — own images: a removal
+        self._dispatch("DELETE")
 
 
 def make_server(system: System, token: str, *, bind: str = "0.0.0.0",
