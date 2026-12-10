@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.esc_stub import esc_source
 from tests.helpers.js_source import js_function
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,7 +88,7 @@ async function fetch(url, opts = {}) {
 const API_BASE = '';
 const _notes = [{ id: 'n1' }];
 const uiModule = { showToast: (m) => log.toasts.push(m), showError: (m) => log.errors.push(m) };
-const _esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/*ESC*/
 const _attrEscRaw = (s) => _esc(s).replace(/'/g, '&#39;');
 const make = new Function('document', 'fetch', 'API_BASE', 'uiModule', '_esc', '_attrEscRaw', '_notes',
   SRC + '\nreturn _wireNoteShare;');
@@ -113,7 +114,7 @@ def test_the_share_panel_lists_adds_refuses_in_the_servers_words_and_takes_back(
     src = "async function _noteShareCall(url, opts = {}) " + js_function(
         NOTES_JS, "async function _noteShareCall(url, opts = {})")
     src += "\nfunction _wireNoteShare(form, noteId) " + js_function(NOTES_JS, "function _wireNoteShare(form, noteId)")
-    out = _node(SHARE_SCRIPT % json.dumps(src))
+    out = _node((SHARE_SCRIPT % json.dumps(src)).replace("/*ESC*/", esc_source("_esc")))   # `B874`
     assert out["expanded"] == "true"
     assert 'data-share-id="s1"' in out["first"] and "cy" in out["first"]
     posts = [f for f in out["log"]["fetches"] if f[0] == "POST"]
