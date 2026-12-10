@@ -2489,7 +2489,8 @@ class VmStation(Workstation):
                 answer["machine"] = "running"
                 if answer.get("exists"):
                     answer["placement"] = placement
-                answer["own_image"] = own
+                if own is not None:   # said only where there is one: every backend's answer has one shape
+                    answer["own_image"] = own
                 return answer
             except WorkstationError:
                 pass  # what the disk says is still true
@@ -2500,7 +2501,8 @@ class VmStation(Workstation):
             # Where a person who has one has it; a person with none yet has
             # no placement to tell.
             answer["placement"] = placement
-        answer["own_image"] = own
+        if own is not None:
+            answer["own_image"] = own
         return answer
 
     # -- own images (the owner, 2026-12-10; `workstation/own_images.py`) ------
@@ -2552,10 +2554,7 @@ class VmStation(Workstation):
                         "screen": [screen.width, screen.height],
                         "holder": self.holder(account)["holder"], "projects": None,
                         "own_image": self._own_field(account)}
-        answer = self.system.forward(account, "ensure", {}, timeout=120.0)
-        if isinstance(answer, dict):
-            answer["own_image"] = None
-        return answer
+        return self.system.forward(account, "ensure", {}, timeout=120.0)
 
     def reset(self, account: str) -> Dict:
         if self._own(account) is not None:
