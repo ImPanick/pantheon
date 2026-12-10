@@ -1,0 +1,93 @@
+# Pantheon's router (`B2464`): one address in front of every copy of the app,
+# sending each person to the same copy every time.
+#
+# The Helm chart runs it when `app.replicas` is more than one, and the Swarm
+# stack always runs it (`deploy/swarm/pantheon-stack.yml` reads this same file).
+# The official nginx image fills in `${...}` from its environment when it
+# starts (its `/etc/nginx/templates` step); `$name` without braces is nginx's.
+#
+#   PANTHEON_COPIES        the copies, as nginx `server` lines, each looked
+#                          up again as copies restart (`resolve`): on Swarm one
+#                          name for them all (`tasks.pantheon`, one router), on
+#                          Kubernetes one per pod, in order, so every router
+#                          sends a person to the same copy whatever order DNS
+#                          answers in
+#   PANTHEON_HASH          `consistent` with a line per copy, empty with one
+#                          name for all (see the upstream below)
+#   NGINX_LOCAL_RESOLVERS  the container's own DNS servers, which the image
+#                          reads from /etc/resolv.conf when
+#                          NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+#
+# Why a cookie and not the client's address: a chat waiting on an approval, a
+# live agent run and the workstation desktop live in the copy that started
+# them (`docs/deployment.md`, "One replica of the app"), and one person signs
+# in from more than one address. The app sets `pantheon_route` to a value
+# that is the same for one person on every copy (`src/route_cookie.py`); a
+# request without it (the sign-in page) goes to any copy.
+
+map $http_upgrade $pantheon_connection {
+    default upgrade;
+    ''      close;
+}
+
+# Keep what a TLS proxy in front already said.
+map $http_x_forwarded_proto $pantheon_proto {
+    default $http_x_forwarded_proto;
+    ''      $scheme;
+}
+
+# Copies come and go (a restart gives a new address), so the name is looked up
+# again every five seconds, not once at start. A request that reaches a copy in
+# the moment it stops gets a 502; the next one goes to a live copy.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=5s ipv6=off;
+resolver_timeout 5s;
+
+upstream pantheon_copies {
+    zone pantheon_copies 64k;
+    # The same cookie reaches the same copy. With `consistent` (Kubernetes:
+    # one `server` line per pod), losing a copy moves only the people it had,
+    # and they come back when it does; every router agrees, whatever order DNS
+    # answers in. nginx 1.30 ignores `consistent` for one name standing for
+    # many addresses and spreads requests round-robin (measured), so Swarm's
+    # one `tasks.pantheon` line hashes plainly: a copy coming or going moves
+    # most people to another. What they had open there is lost, as on a
+    # restart; their sign-in is not, because every copy shares it.
+    hash $cookie_pantheon_route ${PANTHEON_HASH};
+    ${PANTHEON_COPIES}
+}
+
+server {
+    listen 7000;
+
+    # The app enforces its own upload limits, per kind of upload.
+    client_max_body_size 0;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $pantheon_connection;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $pantheon_proto;
+
+    # Chat answers and task runs stream; the desktop is a WebSocket that stays
+    # open for as long as someone watches it.
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+
+    location / {
+        proxy_pass http://pantheon_copies;
+    }
+}
+
+# The router's own health, on a port of its own so no path of the app's is
+# taken. Says the router runs, not that a copy answers: `/api/ready` on each
+# copy says that.
+server {
+    listen 7001;
+    access_log off;
+    location = /health {
+        return 200 "ok\n";
+    }
+}
