@@ -1103,6 +1103,12 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         ranges = role_limit_ranges()
         return {"roles": auth_manager.list_roles(),
                 "privilege_keys": sorted(DEFAULT_PRIVILEGES),
+                # `P11-11`. What each privilege is when nothing sets it, which
+                # is also its type: the Roles editor draws a switch for a
+                # true/false, a number box for a count, and leaves a list
+                # (allowed models) to each person's own panel.
+                "privilege_defaults": {k: DEFAULT_PRIVILEGES[k]
+                                       for k in sorted(DEFAULT_PRIVILEGES)},
                 "limit_keys": sorted(ranges),
                 "limit_ranges": {k: list(v) for k, v in sorted(ranges.items())}}
 
