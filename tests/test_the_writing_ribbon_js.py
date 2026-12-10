@@ -82,6 +82,8 @@ console.log(JSON.stringify(out));
 def result(tmp_path_factory):
     d = tmp_path_factory.mktemp("ribbon")
     shutil.copy(ROOT / "static/js/mdRibbon.js", d / "mdRibbon.js")
+    (d / "util").mkdir()
+    shutil.copy(ROOT / "static/js/util/escapeHtml.js", d / "util" / "escapeHtml.js")
     (d / "run.mjs").write_text(SCRIPT, encoding="utf-8")
     proc = subprocess.run(["node", "run.mjs"], cwd=d, capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stderr
@@ -174,3 +176,12 @@ def test_the_toolbar_steps_aside_for_the_ribbon():
     # Shown on a markdown document while it is written, never in Preview or on a PDF.
     assert "_syncMdRibbon(lang === 'markdown' && !_mdActive && !isForm)" in DOC_JS
     assert 'id="doc-md-ribbon"' in DOC_JS and "initMdRibbon();" in DOC_JS
+
+
+def test_the_ribbon_uses_the_shared_escaper_not_its_own():
+    """The ribbon writes its labels and actions into attributes, so it takes
+    the shared five-character escaper (`static/js/util/escapeHtml.js`, `B866`)
+    and keeps no local copy that could drift to fewer characters."""
+    src = (ROOT / "static/js/mdRibbon.js").read_text(encoding="utf-8")
+    assert re.search(r"^import \{ esc \} from '\./util/escapeHtml\.js';", src, re.M)
+    assert not re.search(r"^\s*(const|let|var)\s+esc\s*=|function\s+esc\s*\(", src, re.M)

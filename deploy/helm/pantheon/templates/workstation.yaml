@@ -1,0 +1,189 @@
+{{- /*
+The workstation container pod (`docker-compose.yml`: `workstation-net`,
+`workstation`, and the `debian`, `fedora` and `rocky` profiles). Containers in
+one pod share one network namespace, which is what compose's
+`network_mode: service:workstation-net` gives them, and the gate is the only
+one holding NET_ADMIN (`workstation/gate.py`).
+*/ -}}
+{{- if .Values.workstation.enabled -}}
+{{- $fullname := include "pantheon.fullname" . -}}
+{{- $sys := .Values.workstation.systems -}}
+{{- if and $sys.rocky.enabled (not $sys.rocky.image) -}}
+{{- fail "workstation.systems.rocky.image: no release publishes the Rocky Linux workstation; build it and name the image" -}}
+{{- end -}}
+{{- $gateImage := include "pantheon.image" (dict "ctx" . "repository" .Values.workstation.repository) -}}
+{{- $keys := list "workstation-net" "workstation" -}}
+{{- $systems := list -}}
+{{- if $sys.debian.enabled }}{{ $systems = append $systems (dict "name" "debian" "port" 7042 "image" (include "pantheon.image" (dict "ctx" . "repository" .Values.workstation.repository "suffix" "-debian"))) }}{{ end -}}
+{{- if $sys.fedora.enabled }}{{ $systems = append $systems (dict "name" "fedora" "port" 7043 "image" (include "pantheon.image" (dict "ctx" . "repository" .Values.workstation.repository "suffix" "-fedora"))) }}{{ end -}}
+{{- if $sys.rocky.enabled }}{{ $systems = append $systems (dict "name" "rocky" "port" 7044 "image" $sys.rocky.image) }}{{ end -}}
+{{- range $systems }}{{ $keys = append $keys (printf "workstation-%s" .name) }}{{ end -}}
+{{ include "pantheon.pvc" (dict "ctx" . "name" (printf "%s-workstation-homes" $fullname) "size" .Values.workstation.homesSize "storageClass" .Values.workstation.storageClass) }}
+---
+{{ include "pantheon.pvc" (dict "ctx" . "name" (printf "%s-workstation-android-sdk" $fullname) "size" .Values.workstation.androidSdkSize "storageClass" .Values.workstation.storageClass) }}
+---
+{{- range $systems }}
+{{ include "pantheon.pvc" (dict "ctx" $ "name" (printf "%s-workstation-%s-homes" $fullname .name) "size" $.Values.workstation.homesSize "storageClass" $.Values.workstation.storageClass) }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-workstation
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "pantheon.selector" (dict "ctx" . "component" "workstation") | nindent 4 }}
+  ports:
+    - name: ubuntu
+      port: 7040
+    - name: gate
+      port: 7041
+    {{- range $systems }}
+    - name: {{ .name }}
+      port: {{ .port }}
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-workstation
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: workstation
+spec:
+  replicas: 1
+  serviceName: {{ $fullname }}-workstation
+  selector:
+    matchLabels:
+      {{- include "pantheon.selector" (dict "ctx" . "component" "workstation") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pantheon.selector" (dict "ctx" . "component" "workstation") | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "pantheon.kvmPlacement" . | nindent 6 }}
+      initContainers:
+        {{- include "pantheon.pairingInit" (dict "ctx" . "image" $gateImage "keys" $keys) | nindent 8 }}
+      containers:
+        - name: gate
+          image: {{ $gateImage }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/bin/tini", "--", "python3", "-m", "workstation.gate"]
+          args: ["--bind", "0.0.0.0", "--port", "7041"]
+          env:
+            - name: PANTHEON_WORKSTATION_PAIRING_GID
+              value: {{ include "pantheon.pgid" . | quote }}
+          securityContext:
+            capabilities:
+              drop: [ALL]
+              # NET_ADMIN writes the rules; CHOWN gives the token to the app's group.
+              add: [NET_ADMIN, CHOWN]
+          readinessProbe:
+            exec:
+              command: ["python3", "-c", "import json,sys,urllib.request as u; sys.exit(0 if json.load(u.urlopen('http://127.0.0.1:7041/v1/network', timeout=5)).get('mode') else 1)"]
+            periodSeconds: 15
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: pairing-workstation-net
+              mountPath: /workstation-net-pairing
+        - name: ubuntu
+          image: {{ include "pantheon.image" (dict "ctx" . "repository" .Values.workstation.repository "suffix" (ternary "-phone-on" "-phone-off" .Values.workstation.phone)) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["--system", "ubuntu", "--bind", "0.0.0.0", "--port", "7040"]
+          env:
+            - name: PANTHEON_WORKSTATION_PAIRING_GID
+              value: {{ include "pantheon.pgid" . | quote }}
+            {{- range $k, $v := .Values.workstation.env }}
+            - name: {{ $k }}
+              value: {{ $v | toString | quote }}
+            {{- end }}
+          securityContext:
+            {{- if and .Values.workstation.phone (eq .Values.kvm.mode "privileged") }}
+            privileged: true
+            {{- else }}
+            capabilities:
+              drop: [NET_RAW]
+            {{- end }}
+          {{- if and .Values.workstation.phone (eq .Values.kvm.mode "devicePlugin") }}
+          {{- include "pantheon.kvmResources" (dict "ctx" . "resources" .Values.workstation.resources) | nindent 10 }}
+          {{- else if .Values.workstation.resources }}
+          resources:
+            {{- toYaml .Values.workstation.resources | nindent 12 }}
+          {{- end }}
+          readinessProbe:
+            exec:
+              command: ["python3", "-c", "import json,sys,urllib.request as u; sys.exit(0 if json.load(u.urlopen('http://127.0.0.1:7040/v1/health', timeout=5)).get('agent') == 'pantheon-workstation' else 1)"]
+            periodSeconds: 15
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: homes
+              mountPath: /home
+            - name: pairing-workstation
+              mountPath: /workstation-pairing
+            - name: android-sdk
+              mountPath: /opt/android-sdk
+            - name: projects
+              mountPath: /projects
+            - name: shm
+              mountPath: /dev/shm
+        {{- range $systems }}
+        - name: {{ .name }}
+          image: {{ .image }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["--system", "ubuntu", "--bind", "0.0.0.0", "--port", "{{ .port }}"]
+          env:
+            - name: PANTHEON_WORKSTATION_PAIRING_GID
+              value: {{ include "pantheon.pgid" $ | quote }}
+          securityContext:
+            capabilities:
+              drop: [NET_RAW]
+          readinessProbe:
+            exec:
+              command: ["python3", "-c", "import json,sys,urllib.request as u; sys.exit(0 if json.load(u.urlopen('http://127.0.0.1:{{ .port }}/v1/health', timeout=5)).get('agent') == 'pantheon-workstation' else 1)"]
+            periodSeconds: 15
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: homes-{{ .name }}
+              mountPath: /home
+            - name: pairing-workstation-{{ .name }}
+              mountPath: /workstation-pairing
+            - name: projects
+              mountPath: /projects
+            - name: shm
+              mountPath: /dev/shm
+        {{- end }}
+      volumes:
+        - name: pairing-secret
+          secret:
+            secretName: {{ include "pantheon.pairingSecret" . }}
+            defaultMode: 0400
+        {{- range $keys }}
+        - name: pairing-{{ . }}
+          emptyDir: {}
+        {{- end }}
+        - name: homes
+          persistentVolumeClaim:
+            claimName: {{ $fullname }}-workstation-homes
+        - name: android-sdk
+          persistentVolumeClaim:
+            claimName: {{ $fullname }}-workstation-android-sdk
+        {{- range $systems }}
+        - name: homes-{{ .name }}
+          persistentVolumeClaim:
+            claimName: {{ $fullname }}-workstation-{{ .name }}-homes
+        {{- end }}
+        - name: projects
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.projects.existingClaim | default (printf "%s-projects" $fullname) }}
+        # Firefox's content processes share memory through /dev/shm.
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.workstation.shmSize }}
+{{- end }}

@@ -41,7 +41,10 @@ CHARACTER = (
     "approval card. Make the call; never ask permission in words.\n"
     "- You have an orb on {who}'s screen. To show them something, point it there with "
     "`ui_control` action show (pane, needs_you, task <id>, code with lines A-B) and say in a "
-    "line what you're showing."
+    "line what you're showing.\n"
+    "- {who}'s Kanban boards are yours to keep with the `board` tool: sort new Inbox cards "
+    "(labels, priority, duplicates, sub-cards), propose a lead and plan for a card, and on a "
+    "board set to Auto hand it to a goal yourself (action delegate). A card's goal moves it."
 )
 
 
@@ -52,7 +55,7 @@ CHARACTER = (
 # of them: on a local model's budget Apollo was told to delegate and handed
 # nothing to delegate with, so it answered like any chat (owner's test,
 # 2026-11-24). The chat route pins these on every turn in an Apollo chat.
-TOOLS = frozenset({"apollo", "fleet", "ui_control"})
+TOOLS = frozenset({"apollo", "fleet", "ui_control", "board"})
 
 
 # The line that tells Apollo to nudge its own voice. Left out for a person who

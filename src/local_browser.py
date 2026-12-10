@@ -97,7 +97,8 @@ def _own_networks() -> List[ipaddress.IPv4Network]:
     with its database, search engine and vector store — read from the
     kernel's routing table. Only inside a container: on a machine of its own,
     the network it is on is the LAN."""
-    if not os.path.exists("/.dockerenv"):
+    from src.host_docker_access import running_in_container  # `B2472`: Podman too
+    if not running_in_container():
         return []
     out: List[ipaddress.IPv4Network] = []
     try:

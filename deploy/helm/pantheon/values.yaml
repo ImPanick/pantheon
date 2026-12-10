@@ -1,0 +1,211 @@
+# Pantheon on Kubernetes and k3s (`B2457`). `docs/deployment.md`, "Kubernetes
+# and k3s", is the walk-through. Every default here is what `docker-compose.yml`
+# does with nothing set in `.env`, and `.pantheon/check-deploy.py` holds the two
+# together.
+
+image:
+  # Images are the release's, as compose pulls them. An empty tag is the
+  # chart's appVersion.
+  registry: ghcr.io/impanick
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Where the VMs get /dev/kvm. Without it they run emulated: minutes become the
+# better part of an hour, and everything after is about ten times slower.
+#   devicePlugin  request `resourceName` from a device plugin (KubeVirt's
+#                 kvm-device-plugin, or KubeVirt itself, which ships it)
+#   privileged    run the VM containers privileged (every host device)
+#   none          no KVM; the VM services fall back to emulation
+kvm:
+  mode: devicePlugin
+  resourceName: devices.kubevirt.io/kvm
+  # Where KVM pods may run, e.g. {kubernetes.io/hostname: kvm-1} or a label of
+  # your own. Applies to the workstation pod, the workstation VMs and the phones.
+  nodeSelector: {}
+  tolerations: []
+
+app:
+  # How many copies of the app. One by default, on SQLite. More needs
+  # PostgreSQL in DATABASE_URL and ReadWriteMany volumes for data and projects
+  # (the chart refuses otherwise); the copies then share one database and one
+  # data directory, one of them runs the scheduled work, and the router below
+  # keeps each person on one copy (`docs/deployment.md`, "One replica of the
+  # app").
+  replicas: 1
+  repository: pantheon
+  # The same defaults as `docker-compose.yml`'s, by name. Anything else the app
+  # reads (`.env.example`) goes here too; keys and passwords go in a Secret
+  # named by `existingSecret`, which is read as environment variables.
+  env:
+    LLM_HOST: "localhost"
+    DATABASE_URL: "sqlite:///./data/app.db"
+    AUTH_ENABLED: "true"
+    LOCALHOST_BYPASS: "false"
+    PANTHEON_ADMIN_USER: "admin"
+    # Set to the address people open, e.g. https://pantheon.example.com.
+    ALLOWED_ORIGINS: "http://localhost,http://127.0.0.1"
+    # The proxies whose X-Forwarded-For the app believes: your ingress
+    # controller's and, with more than one copy, the router's pods (the pod
+    # network's range). `.env.example` says more.
+    FORWARDED_ALLOW_IPS: "127.0.0.1"
+    FASTEMBED_MODEL: "sentence-transformers/all-MiniLM-L6-v2"
+    CLEANUP_INTERVAL_HOURS: "24"
+    PANTHEON_INPROCESS_POLLERS: "1"
+    PANTHEON_INPROCESS_TASKS: "1"
+    PANTHEON_TASK_CONCURRENCY_CAP: "1"
+    PANTHEON_ALLOW_MODEL_DOWNLOAD: "0"
+    SEARXNG_WIDEN_ENGINES: "0"
+    PANTHEON_METRICS_ENABLED: "0"
+    PANTHEON_SCRIPT_HOST: "localhost"
+    PANTHEON_CHAT_UPLOAD_MAX_BYTES: "10485760"
+    PANTHEON_GALLERY_UPLOAD_MAX_BYTES: "104857600"
+    PANTHEON_GALLERY_TRANSFORM_UPLOAD_MAX_BYTES: "26214400"
+    PANTHEON_MEMORY_IMPORT_MAX_BYTES: "10485760"
+    PANTHEON_PERSONAL_UPLOAD_MAX_BYTES: "26214400"
+    PANTHEON_EMAIL_COMPOSE_UPLOAD_MAX_BYTES: "26214400"
+    PANTHEON_STT_MAX_AUDIO_BYTES: "26214400"
+    PANTHEON_ICS_MAX_BYTES: "10485760"
+    PANTHEON_BACKUP_IMPORT_MAX_BYTES: "26214400"
+    SEARXNG_GENERAL_ENGINES: "bing,mojeek,presearch"
+    # The account the app drops to, and the group that reads the pairing
+    # tokens and owns the data volume (the pod's fsGroup).
+    PUID: "1000"
+    PGID: "1000"
+  existingSecret: ""
+  # Compose's shm_size: /dev/shm for the app's Firefox.
+  shmSize: 1Gi
+  # Compose keeps logs in ./logs. An emptyDir by default; true keeps them on a
+  # volume of their own.
+  persistLogs: false
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  service:
+    type: ClusterIP
+    port: 7000
+
+# `/app/data` (SQLite, settings, uploads, the SSH identity, the model cache).
+persistence:
+  data:
+    existingClaim: ""
+    size: 20Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+  logs:
+    size: 2Gi
+    storageClass: ""
+  # The projects folder, shared by the app (/app/data/projects) and every
+  # workstation (/projects). ReadWriteOnce works while they share one node;
+  # across nodes it needs ReadWriteMany (NFS, CephFS, Longhorn RWX ...).
+  projects:
+    existingClaim: ""
+    size: 20Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+
+# With app.replicas above 1: nginx in front of the copies, sending each signed-
+# in person to the same one by the `pantheon_route` cookie
+# (`files/router.conf.template`). The app's Service and ingress point at it.
+router:
+  image: docker.io/library/nginx:1.30.8-alpine
+  # One router, or more: every router sends a person to the same copy.
+  replicas: 2
+  # Your cluster's DNS domain, if it isn't the default.
+  clusterDomain: cluster.local
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+
+ingress:
+  enabled: false
+  className: ""
+  # The desktop and the chat stream over WebSockets; raise the proxy's read
+  # timeout (e.g. nginx.ingress.kubernetes.io/proxy-read-timeout: "3600").
+  annotations: {}
+  host: pantheon.local
+  tls: []
+
+chromadb:
+  enabled: true
+  image: docker.io/chromadb/chroma:1.5.9
+  size: 10Gi
+  storageClass: ""
+  resources: {}
+
+searxng:
+  enabled: true
+  image: docker.io/searxng/searxng:2026.5.31-7159b8aed
+  resources: {}
+
+ntfy:
+  enabled: true
+  image: docker.io/binwiederhier/ntfy:v2.38.2
+  baseUrl: http://localhost:8091
+  size: 1Gi
+  storageClass: ""
+  resources: {}
+
+# The workstation container pod: the network gate and the Ubuntu workstation
+# share one network namespace, as compose's `network_mode` makes them, and the
+# gate alone holds NET_ADMIN. The namespace needs a Pod Security level that
+# allows NET_ADMIN (privileged).
+workstation:
+  enabled: true
+  repository: pantheon-workstation
+  # The phone built into the container workstation (WORKSTATION_PHONE=on). No
+  # release publishes that image: build and push `-phone-on` yourself.
+  phone: false
+  homesSize: 20Gi
+  androidSdkSize: 20Gi
+  storageClass: ""
+  shmSize: 2Gi
+  env:
+    PANTHEON_PHONE_IDLE_MIN: "30"
+    PANTHEON_PHONE_MAX_RUNNING: "2"
+    PANTHEON_PHONE_MEMORY_MIB: "8192"
+  resources: {}
+  # The other systems a person may pick, each a container in the same pod.
+  # Rocky's image is not published; name one you built to turn it on.
+  systems:
+    debian:
+      enabled: false
+    fedora:
+      enabled: false
+    rocky:
+      enabled: false
+      image: ""
+
+# A virtual machine per person (`workstation/vm.py`).
+workstationVm:
+  enabled: true
+  repository: pantheon-workstation-vm
+  size: 100Gi
+  storageClass: ""
+  env:
+    PANTHEON_WORKSTATION_VM_IMAGE: "on_first_use"
+    PANTHEON_WORKSTATION_VM_MEMORY_MIB: ""
+    PANTHEON_WORKSTATION_VM_CPUS: "2"
+    PANTHEON_WORKSTATION_VM_DISK_GIB: "20"
+    PANTHEON_WORKSTATION_VM_ACCEL: "auto"
+    PANTHEON_WORKSTATION_VM_IDLE_MIN: "30"
+    PANTHEON_WORKSTATION_VM_MAX_RUNNING: "auto"
+  resources: {}
+
+# A phone per person (`workstation/native_android/service.py`). Google's SDK
+# licence is accepted by an admin at a terminal before it downloads anything:
+#   kubectl exec -it <release>-android-vm-0 -- python3 -m workstation.native_android.service accept-license
+androidVm:
+  enabled: true
+  repository: pantheon-android-vm
+  size: 50Gi
+  storageClass: ""
+  shmSize: 512Mi
+  env:
+    PANTHEON_ANDROID_VM_MAX_RUNNING: "auto"
+    PANTHEON_ANDROID_VM_PHONE_MEMORY_MIB: ""
+    PANTHEON_ANDROID_VM_PHONE_CPUS: "4"
+    PANTHEON_ANDROID_VM_INTERNET: "on"
+    PANTHEON_ANDROID_VM_GPU: "software"
+  resources: {}
