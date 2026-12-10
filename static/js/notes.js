@@ -4302,15 +4302,30 @@ function _wireNoteShare(form, noteId) {
           <span class="note-share-who">${_esc(sh.invitee)}</span>
           ${roleSelect('note-share-row-role', sh.role)}
           <button type="button" class="note-form-text-btn note-share-remove">Remove</button>
-        </li>`).join('')}</ul>`
-        : '<p class="note-history-empty">Only you can see this note. An account you share it with can read it, or edit its words.</p>'}`;
+        </li>`).join('')}</ul>` : ''}`;
+    // Nobody on the list yet is the list's empty state, in the shared shape.
+    if (!shares.length) {
+      const box = document.createElement('div');
+      panel.appendChild(box);
+      uiModule.renderEmptyState(box, {
+        kind: 'empty', icon: null, title: 'Only you can see this note',
+        message: 'An account you share it with can read it, or edit its words.',
+      });
+    }
   };
   const load = async () => {
     try {
       const data = await _noteShareCall(base);
       draw(Array.isArray(data?.shares) ? data.shares : []);
     } catch (e) {
-      if (panel) panel.innerHTML = `<p class="note-history-empty">${_esc(e.message)}</p>`;
+      if (!panel) return;
+      panel.innerHTML = '<div class="note-history-head">Share this note</div>';
+      const box = document.createElement('div');
+      panel.appendChild(box);
+      uiModule.renderEmptyState(box, {
+        kind: 'error', icon: null, title: 'Could not load who can see this note',
+        reason: e.message, onRetry: load,
+      });
     }
   };
   const put = async (invitee, role) => {
@@ -4330,7 +4345,7 @@ function _wireNoteShare(form, noteId) {
     panel.className = 'note-history note-share';
     panel.setAttribute('role', 'region');
     panel.setAttribute('aria-label', 'Share this note');
-    panel.innerHTML = '<p class="note-history-empty">Loading who can see this note\u2026</p>';
+    panel.innerHTML = '<p class="note-history-loading">Loading who can see this note\u2026</p>';
     form.appendChild(panel);
     btn.setAttribute('aria-expanded', 'true');
     panel.addEventListener('click', async (e) => {
