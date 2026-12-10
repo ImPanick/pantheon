@@ -21,6 +21,7 @@ Pinned here (`src/boards/qa.py`, the pulse's QA round, the route and drawer):
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -77,6 +78,14 @@ def qa_db(apollo_db, monkeypatch):  # noqa: F811
     def pick(db, owner, task, url, model):
         state["picked"].append((url, model))
     monkeypatch.setattr("src.apollo.runs.pick_model", pick)
+    # the shared model loader: what has to unload before the tester loads
+    state["swap"] = ""
+    state["swap_asked"] = []
+
+    def plan(url, model, **kw):
+        state["swap_asked"].append((url, model))
+        return {"model": model, "say": state["swap"]}
+    monkeypatch.setattr("src.model_swap.plan", plan)
     state["db"] = apollo_db
     return state
 
@@ -263,3 +272,41 @@ def test_the_drawer_shows_the_limits_the_hand_off_and_the_button():
     assert "The builder\\'s hand-off" in js and "p.model" in js
     css = (ROOT / "static/cockpit.css").read_text()
     assert "html.cockpit .bd-qa-limits.is-blind" in css and "html.cockpit .bd-qa-doc" in css
+
+
+def test_the_tester_is_told_what_unloads_first_when_the_machine_is_short(qa_db):
+    """The owner, 2026-12-10: "Can it pass on that the current model may need
+    to be unloaded for the next model to load?" The QA hand-off asks the
+    shared loader about the tester's model and passes its sentence on: in the
+    QA card's brief, the proposal's why, the hand-off event and the drawer."""
+    db = qa_db["db"]()
+    qa_db["swap"] = "qwen-coder unloads first so qwen-vl has room: the two don't fit in the 24 GB LM Studio may use."
+    b, card, goal = _built(db)
+    got = Q.hand(db, ADA, card.id)
+    db.commit()
+    assert qa_db["swap_asked"] == [(SEER[0], SEER[1])]
+    qa = got["qa_card"]
+    assert qa.body.endswith("Before the tester loads: " + qa_db["swap"])
+    proposal = json.loads(qa.proposal) if isinstance(qa.proposal, str) else qa.proposal
+    assert qa_db["swap"] in proposal["why"]
+    assert S.card_view(db, ADA, card.id)["qa"]["room"] == qa_db["swap"]
+
+
+def test_nothing_is_said_when_the_tester_fits_or_the_loader_fails(qa_db, monkeypatch):
+    db = qa_db["db"]()
+    b, card, goal = _built(db)
+    got = Q.hand(db, ADA, card.id)
+    db.commit()
+    assert "Before the tester loads" not in got["qa_card"].body
+    assert S.card_view(db, ADA, card.id)["qa"]["room"] == ""
+
+    def broken(url, model, **kw):
+        raise RuntimeError("server gone")
+    monkeypatch.setattr("src.model_swap.plan", broken)
+    assert Q.room_line("http://127.0.0.1:1234/v1", "qwen-vl") == ""
+
+
+def test_the_drawer_shows_the_loaders_sentence():
+    js = (ROOT / "static/js/boardsView.js").read_text()
+    assert "if (q.room) box.appendChild(_el('p', 'bd-qa-room', q.room));" in js
+    assert "html.cockpit .bd-qa-room" in (ROOT / "static/cockpit.css").read_text()

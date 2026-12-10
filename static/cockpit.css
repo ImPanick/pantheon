@@ -4098,6 +4098,7 @@ html.cockpit .bd-iss-problem { margin: 0; font-size: 12.5px; color: var(--ck-war
 html.cockpit .bd-qa { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 html.cockpit .bd-qa-limits { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ck-text-2); }
 html.cockpit .bd-qa-limits.is-blind { color: var(--ck-warn-text); }
+html.cockpit .bd-qa-room { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ck-text-2); min-width: 0; overflow-wrap: anywhere; }
 html.cockpit .bd-qa-doc { width: 100%; font-size: 12.5px; color: var(--ck-text-2); }
 html.cockpit .bd-qa-doc summary { cursor: pointer; color: var(--ck-text); }
 html.cockpit .bd-qa-doc .bd-pre-t { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--ck-edge); border-radius: 8px; max-height: 280px; overflow: auto; }

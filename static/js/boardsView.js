@@ -823,6 +823,9 @@ export function createBoardView(host, opts = {}) {
     const box = _el('div', 'bd-qa');
     box.appendChild(_el('p', `bd-qa-limits ${q.sees === true ? 'is-sees' : 'is-blind'}`, q.words || ''));
     if (q.qa_card) box.appendChild(_relRow('Tested in', { card_id: q.qa_card.id, ref: q.qa_card.ref, title: q.qa_card.title }));
+    // What has to unload before the tester's model loads, from the shared
+    // model loader (`model_swap`), so a machine short on memory isn't a surprise.
+    if (q.room) box.appendChild(_el('p', 'bd-qa-room', q.room));
     if (q.handoff) {
       const d = _el('details', 'bd-qa-doc');
       d.appendChild(_el('summary', '', 'The builder\'s hand-off'));

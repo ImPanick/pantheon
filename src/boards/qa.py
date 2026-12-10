@@ -269,6 +269,27 @@ def check(db, board, card) -> Dict[str, Any]:
     return data
 
 
+def room_line(url: str, model: str) -> str:
+    """The one sentence `model_swap` passes on when the tester can only load
+    once the builder (or another model) is unloaded; empty when it fits, is a
+    cloud model, or the server can't be read. Nothing is unloaded here: that
+    happens at the local-model gate when the QA goal's first call runs."""
+    try:
+        from src import model_swap
+        return (model_swap.plan(url, model) or {}).get("say") or ""
+    except Exception:
+        logger.debug("model_swap.plan failed for the QA hand-off", exc_info=True)
+        return ""
+
+
+def _handed(db, card) -> Dict[str, Any]:
+    """The latest hand-off of this card's current goal to a tester, or {}."""
+    for data in reversed(_events(db, card, HANDED_EVENT)):
+        if data.get("goal") == card.goal_id:
+            return data
+    return {}
+
+
 def view(db, card) -> Optional[Dict[str, Any]]:
     """What the card's drawer shows of QA, or None before its goal is done."""
     got = noted(db, card)
@@ -283,7 +304,8 @@ def view(db, card) -> Optional[Dict[str, Any]]:
     return {"sees": got.get("sees"), "model": got.get("model"), "words": got.get("words"),
             "handoff": got.get("handoff") or "",
             "qa_card": {"id": qa_card.id, "ref": ref, "title": qa_card.title} if qa_card else None,
-            "can_hand": got.get("sees") is not True and qa_card is None}
+            "can_hand": got.get("sees") is not True and qa_card is None,
+            "room": _handed(db, card).get("room") or "" if qa_card is not None else ""}
 
 
 def hand(db, actor: S.Actor, card_id: Any) -> Dict[str, Any]:
@@ -311,8 +333,12 @@ def hand(db, actor: S.Actor, card_id: Any) -> Dict[str, Any]:
     if not model:
         S.record(db, board, card, HANDED_EVENT, actor, goal=got.get("goal"), model=None, words=why)
         return {"card": card, "qa_card": None, "model": None, "why": why}
+    room = room_line(url, model)
+    body = got.get("handoff") or ""
+    if room:
+        body = f"{body}\n\nBefore the tester loads: {room}".strip()
     system = S.Actor(person=board.owner, system=True)
-    fields = dict(title=f"QA: {card.title}"[:S.TITLE_MAX], body=got.get("handoff") or "",
+    fields = dict(title=f"QA: {card.title}"[:S.TITLE_MAX], body=body,
                   kind="task", priority=card.priority, labels=[LABEL], parent=card.id,
                   acceptance=[{"text": "Every line under What to check passes by eye"}], source=SOURCE)
     try:
@@ -322,9 +348,10 @@ def hand(db, actor: S.Actor, card_id: Any) -> Dict[str, Any]:
         qa_card = S.add_card(db, system, board.id, column="backlog", **fields)
     from src.boards import goals as G
     G.propose(db, system, qa_card.id, lead=QA_LEAD, model=model, endpoint_url=url,
-              why=f"{_short(model)} can see, so it runs the build and checks it by eye.")
+              why=f"{_short(model)} can see, so it runs the build and checks it by eye."
+                  + (f" {room}" if room else ""))
     S.record(db, board, card, HANDED_EVENT, actor, goal=got.get("goal"), model=model,
-             qa=f"{board.key}-{qa_card.number}")
+             qa=f"{board.key}-{qa_card.number}", room=room)
     return {"card": card, "qa_card": qa_card, "model": model, "why": ""}
 
 
