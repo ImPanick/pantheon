@@ -15,14 +15,22 @@ function _fmt(n) {
   return String(Math.round(Number(n) * 1000) / 1000);
 }
 
-/** One line for a model's row: "Model defaults", or what the admin set. */
-export function summarizeModelSettings(settings) {
+/** `B2478`. What the admin set, as "temperature 0.6, top-p 0.95, context
+ *  32,768", or `''` when nothing is set. Shared by the admin's row, the chat's
+ *  context panel and the compare panes, so all three say it the same way. */
+export function describeModelSettings(settings) {
   const s = settings && typeof settings === 'object' ? settings : {};
   const parts = [];
   if (typeof s.temperature === 'number') parts.push(`temperature ${_fmt(s.temperature)}`);
   if (typeof s.top_p === 'number') parts.push(`top-p ${_fmt(s.top_p)}`);
   if (typeof s.context_window === 'number') parts.push(`context ${Number(s.context_window).toLocaleString('en-US')}`);
-  return parts.length ? `Set: ${parts.join(', ')}` : 'Model defaults';
+  return parts.join(', ');
+}
+
+/** One line for a model's row: "Model defaults", or what the admin set. */
+export function summarizeModelSettings(settings) {
+  const text = describeModelSettings(settings);
+  return text ? `Set: ${text}` : 'Model defaults';
 }
 
 /**
