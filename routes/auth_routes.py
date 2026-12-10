@@ -1874,11 +1874,17 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         # protection than they asked for while answering 200 and echoing their
         # typo back. Refutation reproduced exactly that with `ask_every_tim`,
         # `Ask every time` and `ask-every-time`. Reject at the door instead.
+        from routes.image_proxy_routes import VALID_MODES as _IMAGE_MODES
         _ENUMS = {
             "trust_rung": tuple(rung.value for rung in TrustRung),
             # `B1718`. How long a silence ends a voice chat turn; the three
             # `static/js/voiceCapture.js` `PAUSES` knows.
             "voice_chat_pause": ("short", "normal", "relaxed"),
+            # `B2515`. What happens to images nobody here wrote; the three
+            # modes `routes/image_proxy_routes.py` reads. Any other word was
+            # stored and then read as `ask`, a 200 for a setting that did
+            # nothing.
+            "remote_images": _IMAGE_MODES,
         }
         # `P12-01` / `P12-05b`. The eighteen numeric limits, whose shipped value
         # is `None` — the third value an integer needs so the flat merged dict
@@ -2107,6 +2113,20 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                             "source_url: must be an absolute http:// or https:// URL "
                             "(empty means PANTHEON_SOURCE_URL, or else this project's "
                             "own repository)")
+            if key == "issue_tracker_url":
+                # `B2515`. The *Report a bug* link's address, an `href` like
+                # `source_url` above, so held to the same rule: empty, or an
+                # absolute http(s) URL. Before, any string was kept and the
+                # report pointed at it.
+                val = (val or "").strip() if isinstance(val, str) else ""
+                if val:
+                    from src.source_link import normalise_source_url
+                    if not normalise_source_url(val):
+                        raise HTTPException(
+                            400,
+                            "issue_tracker_url: must be an absolute http:// or https:// URL "
+                            "(empty means PANTHEON_ISSUE_TRACKER_URL, or else this project's "
+                            "own issues page)")
             current[key] = val
         _save_settings(current)
         return _settings_for_browser(current)

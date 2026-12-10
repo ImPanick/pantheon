@@ -48,6 +48,8 @@ import { isAltGrEvent } from './platform.js';
 import { bindMenuDismiss } from './escMenuStack.js';
 import backStack from './backStack.js';   // `P23-01`: the Integrations door's `← Settings`
 import { invalidateSettings } from './appConfig.js';
+import { initProfile, noteStatus as noteProfileStatus } from './profileCard.js';   // `B2515`
+import { initInstanceSettings } from './instanceSettings.js';   // `B2515`
 // C-ERR: a refused response is read once, by the one reader.
 import { readRefusal } from './workbench/refusal.js';
 // H19: the Shortcuts panel reads the one registry instead of keeping a
@@ -3599,7 +3601,9 @@ function initAccount() {
         const initial = (d.username || '?')[0].toUpperCase();
         avatarEl.textContent = initial;
       }
+      noteProfileStatus(d);   // `B2515`: the picture and chosen name, where set
     }).catch(() => {});
+  initProfile();   // `B2515`: the Profile card under it
 
   // Update password placeholder and policy from server
   fetch('/api/auth/policy', { credentials: 'same-origin' })
@@ -3991,6 +3995,7 @@ function initAll() {
     initForgeSettings();   // `B1229`
     initInboxCheckInterval();   // `B1152` (f-mail)
     initRetentionWindows();   // `B1539`
+    initInstanceSettings();   // `B2515`: the settings that had no field
     initEnvBackedFlags();   // B95
     initAgentBudget();   // H18
     initTaskModel();     // H18

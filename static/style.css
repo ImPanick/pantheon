@@ -957,6 +957,9 @@ body.bg-pattern-ascii {
       flex-shrink: 0;
       text-transform: uppercase;
     }
+    /* `B2515`. An uploaded picture fills the circle, at full strength. */
+    .user-bar-avatar.has-picture { opacity: 1; overflow: hidden; }
+    .user-bar-avatar .user-avatar-img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
 
     .user-bar-name {
       font-size: 9.75px;
@@ -46796,6 +46799,22 @@ body.theme-frosted .modal {
 }
 .usage-controls label { color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted)); }
 .usage-body { margin: 0 12px 12px; }
+/* `B2515`. Run receipts: two pickers and four actions wrap on a narrow
+   Settings panel rather than running off it; a failed tool and a change
+   nobody asked for read in the error ink. */
+#receipts-panel .usage-controls { flex-wrap: wrap; }
+/* `B2515`. More instance settings: a heading per group, a line under each
+   field for what was kept, and name/value rows that wrap. */
+.inst-group { margin: 14px 0 4px; font-size: 12.5px; font-weight: 600; opacity: .85; }
+.inst-group:first-child { margin-top: 0; }
+.inst-row { margin-bottom: 8px; }
+.inst-row .inst-number { max-width: 140px; }
+.inst-msg { font-size: 11px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.inst-pair { flex-wrap: wrap; gap: 6px; }
+.inst-pair .settings-input { flex: 1 1 140px; }
+.receipts-tools, .receipts-drift, .receipts-diff { margin: 8px 0 0; padding-left: 18px; line-height: 1.5; }
+.receipts-tool.is-failed, .receipts-diff-row.is-inflicted { color: var(--color-error); }
+.receipts-output { margin: 8px 0 0; white-space: pre-wrap; }
 .usage-headline { margin: 0 0 8px; font-variant-numeric: tabular-nums; }
 .usage-empty { margin: 0; color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); line-height: 1.5; }
 .usage-chart {

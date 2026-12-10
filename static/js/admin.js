@@ -3860,6 +3860,7 @@ const _LAZY_PANELS = [
   ['evals-panel', () => import('./evalsPanel.js')],
   ['auth-audit-panel', () => import('./authAudit.js')],
   ['labels-admin-panel', () => import('./labelsAdmin.js')],   // `B2415`
+  ['receipts-panel', () => import('./receiptsPanel.js')],    // `B2515`
 ];
 
 function setupLazyPanels() {

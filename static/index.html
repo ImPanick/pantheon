@@ -3416,6 +3416,36 @@
               </button>
             </div>
           </div>
+          <!-- `B2515`. The profile (2026-10-31: `GET`/`PUT /api/auth/profile`,
+               `POST`/`DELETE /api/auth/profile/avatar`) had no screen, and the
+               sidebar drew the username's first letter whatever was stored.
+               Drawn and saved by `profileCard.js`; each person edits only
+               their own. -->
+          <div class="admin-card" id="settings-profile-card">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7 21v-1a5 5 0 0 1 10 0v1"/></svg>Profile</h2>
+            <div class="admin-toggle-sub" style="margin:0 0 10px 2px;">Your picture and name show in the sidebar. Email, phone and the about line are kept with your account.</div>
+            <div class="settings-row" style="align-items:center;gap:10px;margin-bottom:10px;">
+              <div class="user-bar-avatar" id="settings-profile-picture" style="width:48px;height:48px;font-size:18px;"></div>
+              <button type="button" class="admin-btn-sm" id="settings-profile-pick">Upload picture</button>
+              <input id="settings-profile-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+              <button type="button" class="admin-btn-sm" id="settings-profile-remove" hidden>Remove picture</button>
+              <span class="admin-toggle-sub" style="margin:0;">PNG, JPEG, GIF or WebP, up to 2 MB.</span>
+            </div>
+            <div class="settings-col">
+              <label class="settings-label" for="settings-profile-name">Display name</label>
+              <input id="settings-profile-name" type="text" maxlength="64" autocomplete="name" placeholder="How your name is shown" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;">
+              <label class="settings-label" for="settings-profile-email">Email</label>
+              <input id="settings-profile-email" type="email" maxlength="254" autocomplete="email" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;">
+              <label class="settings-label" for="settings-profile-phone">Phone</label>
+              <input id="settings-profile-phone" type="tel" maxlength="32" autocomplete="tel" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;">
+              <label class="settings-label" for="settings-profile-bio">About</label>
+              <textarea id="settings-profile-bio" maxlength="500" rows="3" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;resize:vertical;"></textarea>
+              <div class="settings-row" style="margin-top:2px;justify-content:flex-end;">
+                <span id="settings-profile-msg" role="status" aria-live="polite" style="font-size:11px;margin-right:auto;"></span>
+                <button type="button" class="admin-btn-add" id="settings-profile-save">Save profile</button>
+              </div>
+            </div>
+          </div>
           <div class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Change Password</h2>
             <div class="settings-col">
@@ -4821,6 +4851,20 @@
             </div>
           </div>
 
+          <!-- `B2515`. Instance settings the server reads and clamps that had
+               no field anywhere: Apollo's per-goal cap, the upload burst gate,
+               approval timeouts, the index ceilings, the workflow caps, the
+               remote-image mode, the source and bug-report links and the
+               metrics push. Drawn by `instanceSettings.js`, each range from
+               `GET /api/auth/settings/ranges`. Admin-only, as the settings are. -->
+          <div class="admin-card admin-only" id="set-instanceSettingsCard">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>More instance settings</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">
+              For everyone on this Pantheon. Each field saves when you change it and shows what was kept. A person's own limits are on the Roles card.
+            </div>
+            <div id="set-instanceSettings" class="settings-col"></div>
+          </div>
+
           <!-- P2-20. The RAG index panel. `loadRag` and `initRag` were written,
                left out of both lists, and had zero callers tree-wide; the
                sixteen `.admin-rag-*` rules in style.css have been orphaned this
@@ -4970,6 +5014,33 @@
                   <button type="button" id="evals-add-case" class="btn-secondary">Add case and save</button>
                   <div id="evals-build-msg" class="usage-empty" role="status" aria-live="polite"></div>
                 </details>
+              </details>
+
+              <!-- Run receipts (`B2515`). `P4-25` to `P4-28` built a receipt for
+                   every reply, a re-run, an export and a two-run comparison,
+                   and nothing under static/ called them. Admin-only, as the
+                   routes are. Drawn by `receiptsPanel.js` on first open. -->
+              <details id="receipts-panel" class="usage-panel admin-only">
+                <summary class="usage-summary-toggle">Run receipts — what one reply used</summary>
+                <p class="usage-empty">A receipt is what one reply used: the model, tools, skills, rounds and tokens, with none of the message text. Check what a re-run would change, run it again, compare two runs, or download one for a bug report.</p>
+                <div class="usage-controls">
+                  <label for="receipts-run">Run</label>
+                  <select id="receipts-run"></select>
+                  <label for="receipts-other">Compare with</label>
+                  <select id="receipts-other"></select>
+                </div>
+                <div class="usage-controls">
+                  <button type="button" id="receipts-show" class="admin-btn-sm">Show receipt</button>
+                  <button type="button" id="receipts-plan" class="admin-btn-sm">Check a re-run</button>
+                  <button type="button" id="receipts-compare" class="admin-btn-sm">Compare</button>
+                  <a id="receipts-export" class="admin-btn-sm" download style="text-decoration:none;">Download</a>
+                </div>
+                <div class="usage-controls">
+                  <label for="receipts-model">Re-run on</label>
+                  <input id="receipts-model" type="text" placeholder="the model the run used" autocomplete="off" spellcheck="false">
+                  <button type="button" id="receipts-rerun" class="admin-btn-sm">Re-run</button>
+                </div>
+                <div id="receipts-out" class="usage-body" role="status" aria-live="polite"></div>
               </details>
 
               <!-- Sign-ins and access (`B684`). `P11-08` writes the auth audit
