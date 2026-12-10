@@ -181,7 +181,7 @@ def vision_pick(db, owner: str) -> Tuple[Optional[str], Optional[str], str]:
         from src.endpoint_resolver import resolve_vision_fallback_candidates
         found += [(c[0], c[1]) for c in resolve_vision_fallback_candidates(owner=owner) if c]
     except Exception:
-        pass
+        pass                        # no fallbacks to read: Settings → Vision's own model still counts
     from src.chat_helpers import vision_answer
     from src.endpoint_resolver import usable_model_problem
     for url, model in found:
