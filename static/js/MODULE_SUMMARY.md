@@ -38,7 +38,7 @@ These are imported first and used across most features.
 |---|---|---|
 | **`ui.js`** | `showToast`, `showError`, `el`, `copyToClipboard`, `scrollHistory`, `setAutoScroll`, `autoResize`, `debounce`, `esc` | Shared UI helpers, toast notifications, scroll behavior, element accessor, text escaping. |
 | **`storage.js`** | `default` storage wrapper | LocalStorage helpers and toggle state persistence. |
-| **`markdown.js`** | `mdToHtml`, `processWithThinking`, `squashOutsideCode`, `normalizeThinkingMarkup`, `extractThinkingBlocks`, `hasUnclosedThinkTag`, `startsWithReasoningPrefix` | Markdown→HTML, thinking/reasoning block parsing, code-block normalization. |
+| **`markdown.js`** | `mdToHtml`, `processWithThinking`, `squashOutsideCode`, `normalizeThinkingMarkup`, `extractThinkingBlocks`, `hasUnclosedThinkTag`, `startsWithReasoningPrefix` | Markdown→HTML, thinking/reasoning block parsing, code-block normalization; footnotes for chat and documents alike through `markdown/extras.js:extractFootnotes`. |
 | **`spinner.js`** | `create`, `createWhirlpool` | Loading/spinner factories for streaming and tool cards. |
 | **`keyboard-shortcuts.js`** | `initKeyboardShortcuts` | Global keyboard shortcut wiring. |
 | **`sidebar-layout.js`** | `initSidebarLayout`, `syncRailSide` | Wide sidebar ↔ icon-rail layout behavior. |
@@ -124,6 +124,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 | **`mdSlash.js`** | The slash menu in a written document (`B2483`): the commands it offers, when a typed `/` opens it (start of a line or after a space, never in a code fence or a path), how a query narrows it, and the section a section command works on (heading to the next heading at its level, subsections included), all worked out from the text. |
 | **`docTemplates.js`** | Document templates in the editor (`B2485`): Save as template (asks for a name, and before replacing one that is taken) and the New from template picker, whose Use asks for each field and hands back the filled document, Edit hands back the template's text, and Delete removes it. The rules for fields live on the server in `src/document_templates.py`. |
 | **`mdDocx.js`** | Export as Word (`B2486`): reads a written document as the preview does (headings, paragraphs with line breaks, lists, checklists, quotes, code, tables, rules, formulas, footnotes, links, pictures) and builds the `.docx` with the vendored `docx` library; a code document stays code, and the paper follows the writer's locale. |
+| **`mdOutline.js`** | The outline of a written document (`B2487`): its headings in order with the section each heads (a `#` line in a code fence is code), the heading the caret is in, and the edit that moves a whole section past its neighbour at the same level within its parent. `document.js` draws the ribbon's Outline menu from it. |
 | **`editor/`** | Gallery image editor canvas modules: layers, brush, inpaint, crop, filters, state, history panel, top-bar wiring, canvas coordinate helpers, and AI model runners for inpainting/background-removal. |
 
 ---

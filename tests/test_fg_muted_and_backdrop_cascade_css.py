@@ -468,11 +468,17 @@ def test_the_three_populations_hold_at_their_counts():
     # 914 -> 917, 906 -> 909 bare: the template picker (`B2485`), three quiet
     # `color:` rungs: its close button, a template's note and its meta line.
     # Text, secondary on purpose.
-    assert len(uses) == 917, f"expected 917 uses of --fg-muted, found {len(uses)}"
+    # 917 -> 920, 909 -> 912 bare: the outline (`B2487`), three quiet
+    # `color:` rungs: a heading entry's level, a move button that cannot move
+    # and the empty outline's line. Text, secondary on purpose. (Its footnotes
+    # are chat markdown's, counted above.)
+    # 920 -> 919, 912 -> 911 bare: the outline's empty hint (B2487) now uses the
+    # shared empty state, so its own --fg-muted colour went with it.
+    assert len(uses) == 919, f"expected 919 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 909, (
-        f"expected 909 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 911, (
+        f"expected 911 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -545,7 +551,9 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 892 -> 894: the same lines, all `color:` (above).
     # 894 -> 895: the same lines, all `color:` (above).
     # 895 -> 898: the same lines, all `color:` (above).
-    assert tally == {"color": 898, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 898 -> 901: the same lines, all `color:` (above).
+    # 901 -> 900: the same lines, all `color:` (above).
+    assert tally == {"color": 900, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():

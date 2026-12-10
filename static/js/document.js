@@ -15,6 +15,7 @@ import mdRibbon from './mdRibbon.js';
 import mdSlash from './mdSlash.js';   // `B2481`: the writing ribbon
 import docTemplates from './docTemplates.js';   // `B2485`: templates to reuse
 import mdDocx from './mdDocx.js';   // `B2486`: Word export that keeps the formatting
+import mdOutline from './mdOutline.js';   // `B2487`: the outline menu
 import codeRunnerModule from './codeRunner.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
@@ -6120,6 +6121,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (!wantPreview && _mdVisualWanted('markdown')) _mdLive?.focus();
     });
     document.getElementById('doc-md-preview')?.addEventListener('click', _handleMarkdownPreviewClickHint);
+    // `B2487`: a footnote number in the Preview goes to its note; Enter does
+    // the same from the keyboard. Chat markdown's renderer draws both
+    // (`markdown/extras.js:extractFootnotes`), for chat and documents alike.
+    document.getElementById('doc-md-preview')?.addEventListener('click', _followFootnote, true);
+    document.getElementById('doc-md-preview')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') _followFootnote(e);
+    });
 
     // Unified Code / Run-or-View two-icon switch — language-aware: CSV flips
     // between code and the table view, Python/JS/etc. between code and run
@@ -7113,6 +7121,81 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   let _assistBusy = null;   // { controller, docId } while a request runs
 
   /** The assistant's menu: a field for any instruction, then the usual asks. */
+  /**
+   * `B2487`. The outline: every heading, indented by level, the one the caret
+   * is in marked. A row jumps there; its arrows move the whole section (its
+   * subsections with it) past the neighbour at the same level, as one undoable
+   * edit, and the menu stays open so a section can be moved more than once.
+   */
+  function _fillOutlineMenu(menu) {
+    menu.classList.add('md-outline-menu');
+    const ta = document.getElementById('doc-editor-textarea');
+    const draw = () => {
+      menu.replaceChildren();
+      const text = ta ? ta.value : '';
+      const outline = mdOutline.outlineOf(text);
+      if (!outline.length) {
+        // The outline is a list of headings, so its empty state is the shared one.
+        uiModule.renderEmptyState(menu, {
+          kind: 'empty', icon: null, title: 'No headings yet',
+          message: 'Choose a heading from the Paragraph style menu and it will show here.',
+        });
+        return;
+      }
+      const cur = mdOutline.currentHeading(outline, ta.selectionStart);
+      const top = Math.min(...outline.map((h) => h.level));
+      outline.forEach((h, i) => {
+        const row = document.createElement('div');
+        row.className = 'md-outline-row';
+        row.style.setProperty('--md-outline-depth', String(h.level - top));
+        if (i === cur) row.classList.add('is-current');
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'doc-overflow-item md-outline-go';
+        go.textContent = h.text;
+        go.title = 'Go to ' + h.text;
+        go.addEventListener('mousedown', (ev) => ev.preventDefault());
+        go.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          menu.remove();
+          _outlineJump(ta, h.from);
+        });
+        row.appendChild(go);
+        [['up', -1, 'Move this section up', '\u2191'], ['down', 1, 'Move this section down', '\u2193']].forEach(([name, dir, label, face]) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'md-outline-move md-outline-' + name;
+          b.textContent = face;
+          b.title = label;
+          b.setAttribute('aria-label', label + ': ' + h.text);
+          const move = mdOutline.moveSection(text, outline, i, dir);
+          b.disabled = !move;
+          b.addEventListener('mousedown', (ev) => ev.preventDefault());
+          b.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (!move) return;
+            _replaceRange(ta, move.from, move.to, move.insert);
+            ta.setSelectionRange(move.selFrom, move.selFrom);
+            requestAnimationFrame(draw);
+          });
+          row.appendChild(b);
+        });
+        menu.appendChild(row);
+      });
+    };
+    draw();
+  }
+
+  /** Put the caret on a heading and bring it into view. */
+  function _outlineJump(ta, at) {
+    if (!ta) return;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(at, at);
+    const linesBefore = ta.value.slice(0, at).split('\n').length;
+    const lineH = parseFloat(getComputedStyle(ta).lineHeight) || 18;
+    ta.scrollTop = Math.max(0, (linesBefore - 3) * lineH);
+  }
+
   function _fillAssistMenu(menu) {
     menu.classList.add('md-assist-menu');
     const ta = document.getElementById('doc-editor-textarea');
@@ -7602,6 +7685,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       style: mdRibbon.STYLES.map(([md, label, ico]) => [md, label, ico]),
       table: [],
       assist: [],   // `B2482`: filled by _fillAssistMenu
+      outline: [],  // `B2487`: filled by _fillOutlineMenu
     };
     const items = groups[kind];
     if (!items) return;
@@ -7619,6 +7703,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     menu.style.zIndex = String(topPortalZ());
     if (kind === 'table') _fillTablePicker(menu);
     if (kind === 'assist') _fillAssistMenu(menu);
+    if (kind === 'outline') _fillOutlineMenu(menu);
     const _curStyle = kind === 'style' ? _ribbonBlockKind() : '';
     items.forEach(([md, label, ico]) => {
       const it = document.createElement('button');
@@ -12024,6 +12109,12 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const md = textarea.value || '';
       if (markdownModule && markdownModule.mdToHtml) {
         preview.innerHTML = markdownModule.mdToHtml(md, { shortcodes: false }); // doc preview: keep :shortcodes: literal
+        // `B2487`: each footnote number is a stop on the keyboard, going to its note.
+        preview.querySelectorAll('sup.md-fnref').forEach((ref) => {
+          ref.tabIndex = 0;
+          ref.setAttribute('role', 'link');
+          ref.setAttribute('aria-label', `Footnote ${ref.textContent}`);
+        });
       } else {
         preview.innerHTML = md.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g, '<br>');
       }
@@ -12688,6 +12779,23 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const preview = document.getElementById('doc-md-preview');
     return !!(preview && preview.style.display !== 'none');
   }
+
+  /** `B2487`. Scroll from a footnote's number to its note in the Preview.
+   *  The number is the note's place in the list under the text. */
+  function _followFootnote(e) {
+    const ref = e.target.closest?.('sup.md-fnref');
+    if (!ref) return;
+    const preview = ref.closest('.doc-md-preview');
+    const n = parseInt(ref.textContent, 10);
+    const note = n > 0 ? preview?.querySelector(`.md-footnotes > ol > li:nth-child(${n})`) : null;
+    if (!note) return;
+    e.preventDefault();
+    e.stopPropagation();
+    note.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
+    note.classList.add('is-flash');
+    setTimeout(() => note.classList.remove('is-flash'), 1200);
+  }
+
 
   function _handleMarkdownPreviewClickHint() {
     if (!_isMarkdownPreviewVisible()) return;

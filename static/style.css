@@ -18105,6 +18105,45 @@ mark.doc-find-mark.current {
   cursor: pointer;
 }
 .md-sel-bar-btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+/* `B2487`: the outline menu */
+.md-outline-menu {
+  min-width: 240px;
+  max-width: 360px;
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+}
+.md-outline-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: calc(var(--md-outline-depth, 0) * 14px);
+}
+.md-outline-row .md-outline-go {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.md-outline-row.is-current .md-outline-go {
+  color: var(--accent-primary, var(--red, #4a9eff));
+  font-weight: 600;
+}
+.md-outline-move {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
+  cursor: pointer;
+}
+.md-outline-move:hover:not(:disabled) { border-color: var(--border); color: var(--fg); }
+.md-outline-move:disabled { color: color-mix(in oklab, var(--fg) 20%, var(--fg-muted)); cursor: default; }
+.md-outline-menu > .empty-state { max-width: 280px; }
+
 /* `B2485`: the template picker and its fill form */
 .doc-templates-box { width: min(520px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 48px)); display: flex; flex-direction: column; }
 .doc-templates-box .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -19253,6 +19292,15 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
   padding-left: 12px;
   margin: 0.6em 0;
   color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted));
+}
+/* `B2487`: in a document's Preview a footnote number goes to its note. Chat
+   markdown draws the numbers and the list (`sup.md-fnref`, `.md-footnotes`). */
+.doc-md-preview sup.md-fnref { cursor: pointer; }
+.doc-md-preview sup.md-fnref:hover,
+.doc-md-preview sup.md-fnref:focus-visible { text-decoration: underline; }
+.doc-md-preview .md-footnotes li.is-flash {
+  background: color-mix(in oklab, var(--accent-primary, var(--red, #4a9eff)) 14%, transparent);
+  border-radius: 4px;
 }
 
 /* ---- Active state for doc action icon buttons ---- */
