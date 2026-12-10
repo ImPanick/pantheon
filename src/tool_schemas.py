@@ -395,6 +395,72 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            # `B2465`. Pantheon Boards (`src/boards/tool.py`).
+            "name": "board",
+            "description": (
+                "The person's Kanban boards in Pantheon (Pantheon Boards, part of Apollo). boards lists "
+                "them; list shows a board's columns and cards (board, column, mine); get reads a card "
+                "(card: its id or ref like PAN-4) with its checklist, plan, notes, comments and Apollo "
+                "goal; add files a card (an agent's lands in the Inbox); update edits it; move puts it "
+                "in a column (an agent moves only a card it holds, never to Done); claim takes a Ready "
+                "card, release hands it back; plan writes your plan on it; note adds to its notes; tick "
+                "checks an acceptance line (item, from 1); comment; link (other, kind blocks, "
+                "duplicates, relates); propose a lead and plan for the person to start with one press; "
+                "delegate hands it to an Apollo goal (Apollo, on an Auto board). File a new card for "
+                "anything outside the card you hold instead of widening it."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": ["boards", "new_board", "list", "get", "add", "update", "move",
+                                        "comment", "claim", "release", "plan", "note", "tick", "link",
+                                        "propose", "delegate"],
+                               "description": "What to do."},
+                    "board": {"type": "string", "description": "A board's key (PAN), name or id; "
+                                                               "leave out when there is one."},
+                    "card": {"type": "string", "description": "A card's ref (PAN-4) or id."},
+                    "title": {"type": "string", "description": "add: the card in a few words."},
+                    "body": {"type": "string", "description": "add/update: what the card is about."},
+                    "kind": {"type": "string", "description": "add/update: task, bug, feature, chore, "
+                                                              "research or epic; link: blocks, "
+                                                              "duplicates or relates."},
+                    "priority": {"type": "string", "enum": ["none", "low", "medium", "high", "urgent"]},
+                    "labels": {"type": "array", "items": {"type": "string"}},
+                    "acceptance": {"type": "array", "items": {"type": "string"},
+                                   "description": "add/update: what done means, a line each."},
+                    "column": {"type": "string", "description": "move/add/list: a column's name or kind "
+                                                                "(inbox, backlog, ready, in_progress, "
+                                                                "review, done)."},
+                    "before": {"type": "string", "description": "move: the card to sit above."},
+                    "text": {"type": "string", "description": "plan, note, comment: the words."},
+                    "item": {"type": "string", "description": "tick: the acceptance line's number "
+                                                              "from 1."},
+                    "done": {"type": "boolean", "description": "tick: false unticks; list: include Done."},
+                    "other": {"type": "string", "description": "link: the other card."},
+                    "parent": {"type": "string", "description": "add: the card this is a part of."},
+                    "branch": {"type": "string", "description": "update: the card's git branch."},
+                    "pr_url": {"type": "string", "description": "update: its pull request."},
+                    "lead_agent": {"type": "string", "description": "propose/delegate: a saved agent's id."},
+                    "lead": {"type": "object", "description": "propose/delegate: a lead written for the "
+                                                              "card ({name, role, steps, tools}).",
+                             "properties": {"name": {"type": "string"}, "role": {"type": "string"},
+                                            "steps": {"type": "array", "items": {"type": "string"}},
+                                            "tools": {"type": "array", "items": {"type": "string"}}}},
+                    "plan": {"type": "string", "description": "propose: how the lead should work it."},
+                    "why": {"type": "string", "description": "propose: why this lead, in a line."},
+                    "name": {"type": "string", "description": "new_board: its name."},
+                    "project": {"type": "string", "description": "new_board: a Code project's path, so "
+                                                                 "its goals work there."},
+                    "mine": {"type": "boolean", "description": "list: only the cards you hold."}
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "fleet",
             "description": "Your team, while you lead one of the person's Apollo tasks: find saved agents that fit a need, hand a sub-task to one or to a teammate written for the job, ask a single question, put a decision only the person can make to them, or propose a saved agent for an admin to approve when the job will come up again. A delegate gets no more tools than you hold. Its report comes back to you as a new run.",
             "parameters": {
@@ -2807,7 +2873,9 @@ def function_call_to_tool_block(name: str, arguments: str) -> Optional[ToolBlock
     elif tool_type == "apollo":
         content = json.dumps(args)      # `src/apollo/tool.py` reads it
     elif tool_type == "fleet":
-        content = json.dumps(args)      # `src/apollo/fleet_tool.py` reads it
+        content = json.dumps(args)
+    elif tool_type == "board":
+        content = json.dumps(args)      # `B2465`: `src/boards/tool.py` reads it      # `src/apollo/fleet_tool.py` reads it
     elif tool_type == "chat_with_model":
         content = args.get("model", "") + "\n" + args.get("message", "")
     elif tool_type == "create_session":

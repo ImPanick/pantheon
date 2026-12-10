@@ -279,6 +279,107 @@ def clean_profile(changes: Dict[str, Any]) -> Dict[str, str]:
     return out
 
 
+# ── `B2462`. One data directory, more than one copy of Pantheon ──────────────
+#
+# Accounts (`auth.json`) and sign-in sessions (`sessions.json`) are files every
+# copy reads into memory. With one copy that is the whole story. With more than
+# one on a shared data directory (an NFS share, a ReadWriteMany volume), which
+# needs a shared database and so is never SQLite, a copy must see what another
+# wrote: an account made on one copy signs in on the next, and a sign-out on
+# one ends the session on all of them. So in that mode a copy re-reads either
+# file when it has changed on disk, takes a lock on the file across processes
+# before it changes it, and merges sessions rather than writing its own
+# memory over another copy's. On SQLite none of this runs.
+
+try:  # POSIX; Windows runs one copy
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - Windows
+    _fcntl = None
+
+
+def _shared_data_dir() -> bool:
+    """True where more than one copy may share this data directory: the
+    database is not SQLite, which is what more than one copy needs."""
+    url = os.getenv("DATABASE_URL", "").strip().lower()
+    return bool(url) and not url.startswith("sqlite")
+
+
+def _file_stamp(path: str):
+    """What says a file changed: its modification time, size and inode
+    (a rename over it is a new inode). None when it is not there."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def _copied(sessions: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Sessions with each entry its own dict, so a change made in place to
+    one (a rename) shows against what was read."""
+    return {token: dict(entry) if isinstance(entry, dict) else entry
+            for token, entry in sessions.items()}
+
+
+class _FileLock:
+    """An exclusive lock on ``path`` held across processes, so across copies
+    of Pantheon on one data directory. `flock`, which Linux carries over NFS
+    as a POSIX lock; a no-op where there is no `fcntl`."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self._fd: Optional[int] = None
+
+    def __enter__(self):
+        if _fcntl is not None:
+            self._fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+            _fcntl.flock(self._fd, _fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        if self._fd is not None:
+            try:
+                _fcntl.flock(self._fd, _fcntl.LOCK_UN)
+            finally:
+                os.close(self._fd)
+                self._fd = None
+        return False
+
+
+class _ConfigLock:
+    """`_config_lock`: the thread lock every change to the accounts takes,
+    and, on a shared data directory, the file lock beside `auth.json` with
+    the accounts read again first if another copy changed them, so a change
+    is made to the newest accounts and saved before any other copy's."""
+
+    def __init__(self, manager: "AuthManager"):
+        self._manager = manager
+        self._inner = threading.Lock()
+        self._file: Optional[_FileLock] = None
+
+    def __enter__(self):
+        self._inner.acquire()
+        if self._manager._shared:
+            try:
+                self._file = _FileLock(self._manager.auth_path + ".lock").__enter__()
+                self._manager._reload_config_if_changed()
+            except BaseException:
+                self._release_file()
+                self._inner.release()
+                raise
+        return self
+
+    def _release_file(self) -> None:
+        held, self._file = self._file, None
+        if held is not None:
+            held.__exit__(None, None, None)
+
+    def __exit__(self, *exc):
+        self._release_file()
+        self._inner.release()
+        return False
+
+
 class AuthManager:
     """Manages multi-user password + session-token auth system."""
 
@@ -295,10 +396,18 @@ class AuthManager:
         # Guards mutations of self._sessions and the on-disk sessions.json.
         # Validate/create/revoke run concurrently from the FastAPI threadpool.
         self._sessions_lock = threading.RLock()
+        # `B2462`: on a shared data directory, what each file held when this
+        # copy last read or wrote it, so a change on disk shows and a merge
+        # knows which side changed a session.
+        self._shared = _shared_data_dir()
+        self._config_stamp = None
+        self._sessions_stamp = None
+        self._sessions_seen: Dict[str, Dict[str, Any]] = {}
         # Guards all mutations of self._config and the on-disk auth.json so
         # concurrent create/delete/rename/privilege operations don't interleave
-        # and corrupt the user database.
-        self._config_lock = threading.Lock()
+        # and corrupt the user database. `B2462`: and, on a shared data
+        # directory, other copies' changes too (`_ConfigLock`).
+        self._config_lock = _ConfigLock(self)
         # Guards the first-run setup check-and-write so concurrent requests
         # cannot both observe is_configured==False and both create admin accounts.
         self._setup_lock = threading.Lock()
@@ -310,6 +419,7 @@ class AuthManager:
         self._assign_account_ids()
 
     def _load(self):
+        self._config_stamp = _file_stamp(self.auth_path)   # `B2462`: before the read
         try:
             if os.path.exists(self.auth_path):
                 with open(self.auth_path, "r", encoding="utf-8") as f:
@@ -354,8 +464,10 @@ class AuthManager:
         """Load persisted session tokens from disk, pruning expired ones."""
         try:
             if os.path.exists(self._sessions_path):
+                self._sessions_stamp = _file_stamp(self._sessions_path)
                 with open(self._sessions_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
+                self._sessions_seen = _copied(data)
                 now = time.time()
                 self._sessions = {k: v for k, v in data.items() if v.get("expiry", 0) > now}
                 pruned = len(data) - len(self._sessions)
@@ -369,11 +481,104 @@ class AuthManager:
     def _save_sessions(self):
         """Persist session tokens to disk (atomic, lock-guarded)."""
         try:
+            if self._shared:
+                self._save_sessions_merged()
+                return
             with self._sessions_lock:
                 snapshot = dict(self._sessions)
             _atomic_write_json(self._sessions_path, snapshot)
         except Exception as e:
             logger.error(f"Failed to save sessions: {e}")
+
+    # ── `B2462`: sessions on a shared data directory ────────────────────────
+
+    def _read_sessions_file(self) -> Dict[str, Dict[str, Any]]:
+        try:
+            with open(self._sessions_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _merged_with(self, disk: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+        """Three-way: what this copy last saw (`_sessions_seen`), what it
+        holds now, and what is on disk. A session only this copy changed takes
+        this copy's side; one it did not touch takes the disk's, deletions
+        included; one this copy has and another copy removed stays removed,
+        because a removal is a sign-out or a revocation and must hold
+        everywhere."""
+        base, mine = self._sessions_seen, self._sessions
+        merged: Dict[str, Dict[str, Any]] = {}
+        for token in set(base) | set(mine) | set(disk):
+            was, ours, theirs = base.get(token), mine.get(token), disk.get(token)
+            if ours == was:
+                keep = theirs
+            elif ours is None:
+                keep = None
+            elif was is not None and theirs is None:
+                keep = None
+            else:
+                keep = ours
+            if keep is not None:
+                merged[token] = keep
+        return merged
+
+    def _save_sessions_merged(self) -> None:
+        with self._sessions_lock, _FileLock(self._sessions_path + ".lock"):
+            merged = self._merged_with(self._read_sessions_file())
+            now = time.time()
+            merged = {k: v for k, v in merged.items() if (v or {}).get("expiry", 0) > now}
+            _atomic_write_json(self._sessions_path, merged)
+            self._sessions = _copied(merged)
+            self._sessions_seen = _copied(merged)
+            self._sessions_stamp = _file_stamp(self._sessions_path)
+
+    def _refresh_sessions(self) -> None:
+        """Take in another copy's sign-ins and sign-outs, when the file moved."""
+        if not self._shared or _file_stamp(self._sessions_path) == self._sessions_stamp:
+            return
+        with self._sessions_lock:
+            stamp = _file_stamp(self._sessions_path)
+            if stamp == self._sessions_stamp:
+                return
+            try:
+                disk = self._read_sessions_file()
+            except (OSError, ValueError) as e:
+                logger.warning("Sessions file unreadable mid-write, kept what was read: %s", e)
+                return
+            self._sessions = _copied(self._merged_with(disk))
+            self._sessions_seen = _copied(disk)
+            self._sessions_stamp = stamp
+
+    # ── `B2462`: accounts on a shared data directory ────────────────────────
+
+    def _reload_config_if_changed(self) -> None:
+        """Called holding `_config_lock`'s thread lock."""
+        if self._load_error or _file_stamp(self.auth_path) == self._config_stamp:
+            return
+        kept, kept_stamp = self._config, self._config_stamp
+        self._load()
+        if self._load_error:
+            # A read that fails here is not a startup failure: this copy read
+            # the accounts once and still holds them. Keep them, and try the
+            # file again next time (`P3-16` still guards a copy that never
+            # read it).
+            logger.warning("auth.json changed on disk but could not be read; keeping "
+                           "the accounts read before: %s", self._load_error)
+            self._load_error = None
+            self._config, self._config_stamp = kept, kept_stamp
+
+    def _refresh_config(self) -> None:
+        """Before a read: take in another copy's change to the accounts. A
+        thread in the middle of a change already read them when it began, so
+        a read on another thread then waits for nothing and changes nothing."""
+        if not self._shared or _file_stamp(self.auth_path) == self._config_stamp:
+            return
+        if self._config_lock._inner.acquire(blocking=False):
+            try:
+                self._reload_config_if_changed()
+            finally:
+                self._config_lock._inner.release()
 
     def _migrate_single_user(self):
         """Migrate old single-user format to multi-user format."""
@@ -488,13 +693,16 @@ class AuthManager:
                 "users. Repair the file and restart."
             )
         _atomic_write_json(self.auth_path, self._config, indent=2, preserve_unreadable=True)
+        self._config_stamp = _file_stamp(self.auth_path)   # `B2462`: our own write is not news
 
     @property
     def users(self) -> Dict[str, Any]:
+        self._refresh_config()
         return self._config.get("users", {})
 
     @property
     def signup_enabled(self) -> bool:
+        self._refresh_config()
         return self._config.get("signup_enabled", False)
 
     @signup_enabled.setter
@@ -720,6 +928,7 @@ class AuthManager:
         # cross-check `self.users`, so without this step a deleted user's
         # cookie keeps authenticating.
         revoked = 0
+        self._refresh_sessions()   # `B2462`: another copy's sign-ins too
         with self._sessions_lock:
             to_drop = [tok for tok, sess in self._sessions.items()
                        if (sess or {}).get("username") == username]
@@ -751,6 +960,7 @@ class AuthManager:
             self._save()
 
         renamed_sessions = 0
+        self._refresh_sessions()   # `B2462`: another copy's sign-ins too
         with self._sessions_lock:
             for sess in self._sessions.values():
                 sess_user = str((sess or {}).get("username") or "").strip().lower()
@@ -1028,6 +1238,7 @@ class AuthManager:
     @property
     def roles(self) -> Dict[str, Dict[str, Any]]:
         """The role catalogue: name -> overrides. `{}` when none are defined."""
+        self._refresh_config()
         found = self._config.get(ROLE_CATALOGUE_KEY)
         return found if isinstance(found, dict) else {}
 
@@ -1420,6 +1631,7 @@ class AuthManager:
     def validate_token(self, token: Optional[str]) -> bool:
         if not token:
             return False
+        self._refresh_sessions()
         expired = False
         deleted_user = False
         with self._sessions_lock:
@@ -1446,6 +1658,7 @@ class AuthManager:
         """Return the username associated with a valid token."""
         if not token:
             return None
+        self._refresh_sessions()
         expired = False
         deleted_user = False
         with self._sessions_lock:
@@ -1479,6 +1692,7 @@ class AuthManager:
         return not uid or uid == row.get("id")
 
     def revoke_token(self, token: str):
+        self._refresh_sessions()   # `B2462`: a sign-in made on another copy
         with self._sessions_lock:
             self._sessions.pop(token, None)
         self._save_sessions()
@@ -1487,6 +1701,7 @@ class AuthManager:
         """Revoke active browser sessions for a user, optionally preserving one."""
         username = username.strip().lower()
         revoked = 0
+        self._refresh_sessions()   # `B2462`: another copy's sign-ins too
         with self._sessions_lock:
             to_drop = [
                 token for token, session in self._sessions.items()

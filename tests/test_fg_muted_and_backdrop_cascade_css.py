@@ -451,17 +451,23 @@ def test_the_three_populations_hold_at_their_counts():
     # 902 -> 903, 894 -> 895 bare: `code-ide` P8's `.allow-rule-row-project`
     # (`B2328`), the "only in this project" line under a saved rule, on the
     # same `color-mix` rung as the rule's other quiet lines. Text.
-    # 903 -> 906, 895 -> 898 bare: the writing ribbon (`B2481`), three quiet
-    # `color:` rungs mixed toward `--fg`: a group's caption, the word count
-    # and the table picker's size label. All text, secondary on purpose.
-    # 906 -> 908, 898 -> 900 bare: the writing assistant (`B2482`), two quiet
+    # 903 -> 906, 895 -> 898 bare: chat markdown's three quiet lines — a code
+    # block's file name, its line-number gutter and the footnote list — each a
+    # `color:` rung mixed toward `--fg`. All text, secondary on purpose.
+    # 906 -> 908, 898 -> 900 bare: chat markdown's chart axis text (a `fill:`
+    # rung, SVG text) and a chart block's "not drawn" note (a `color:` rung).
+    # Both text, secondary on purpose.
+    # 908 -> 911, 900 -> 903 bare: the writing ribbon (`B2481`), three quiet
+    # `color:` rungs mixed toward `--fg`: a group's caption, the word count and
+    # the table picker's size label. All text, secondary on purpose.
+    # 911 -> 913, 903 -> 905 bare: the writing assistant (`B2482`), two quiet
     # `color:` rungs: its menu's hint and field labels, and a disabled control's
     # text. Text, secondary on purpose.
-    assert len(uses) == 908, f"expected 908 uses of --fg-muted, found {len(uses)}"
+    assert len(uses) == 913, f"expected 913 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 900, (
-        f"expected 900 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 905, (
+        f"expected 905 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -528,9 +534,11 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 877 -> 880: a chat's tags, the three `color:` rungs (above).
     # 880 -> 884: sensitivity labels, the four `color:` rungs (above).
     # 884 -> 885: `code-ide` P8's `.allow-rule-row-project` (above).
-    # 885 -> 888: the writing ribbon's three quiet lines (above).
-    # 888 -> 890: the same lines, all `color:` (above).
-    assert tally == {"color": 890, "border-color": 4, "background": 3, "--ctx-stroke": 3}, tally
+    # 885 -> 888: chat markdown's three quiet lines (above), all `color:`.
+    # 888 -> 889, and `fill` 1: a chart block's note and its axis text (above).
+    # 889 -> 892: the same lines, all `color:` (above).
+    # 892 -> 894: the same lines, all `color:` (above).
+    assert tally == {"color": 894, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():
