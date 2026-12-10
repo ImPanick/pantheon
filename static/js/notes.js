@@ -6029,16 +6029,20 @@ function _openMobileFullscreenEdit(id, fromCard) {
     ta.insertAdjacentElement('beforebegin', reader);
     // `B2493`: a task box in the reading view ticks in the note's text, like
     // a keystroke would: the form saves it with the rest when it closes.
+    // The view ticks its own copy of the words, the copy it drew, so box n
+    // is always the n-th box on screen, then hands the result to the text box.
+    let readerText = note.content || '';
     const tickInReader = (box) => {
       const n = [...reader.querySelectorAll('.task-check[role="checkbox"]')].indexOf(box);
-      const ticked = tickBox(ta.value, n, _noteHtml);
+      const ticked = tickBox(readerText, n, _noteHtml);
       if (!ticked) {
         uiModule.showError('This box could not be matched to a line of the note, so it was not ticked. Edit the note to change it.');
         return;
       }
-      ta.value = ticked.text;
+      readerText = ticked.text;
+      ta.value = readerText;
       ta.dispatchEvent(new Event('input', { bubbles: true }));
-      reader.innerHTML = _noteHtml(ticked.text);
+      reader.innerHTML = _noteHtml(readerText);
     };
     reader.addEventListener('keydown', (e) => {
       if (e.key !== ' ' && e.key !== 'Enter') return;

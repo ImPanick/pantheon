@@ -175,9 +175,13 @@ def test_the_card_preview_hands_a_box_to_the_tick_outside_select_mode():
 
 def test_the_reading_view_ticks_into_the_forms_text():
     fs = js_function(NOTES_JS, "function _openMobileFullscreenEdit")
-    assert "tickBox(ta.value, n, _noteHtml)" in fs
+    # It ticks the copy it drew, never text read back out of the page.
+    assert "let readerText = note.content || ''" in fs
+    assert "tickBox(readerText, n, _noteHtml)" in fs
+    assert "ta.value = readerText;" in fs
     assert "ta.dispatchEvent(new Event('input', { bubbles: true }))" in fs
-    assert "reader.innerHTML = _noteHtml(ticked.text)" in fs
+    assert "reader.innerHTML = _noteHtml(readerText)" in fs
+    assert "tickBox(ta.value" not in fs
 
 
 def test_shared_notes_you_only_read_use_the_read_only_drawing():
