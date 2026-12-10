@@ -31,6 +31,7 @@ const ICON = {
   footnote: svg('<path d="M4 6h9"/><path d="M8.5 6v13"/><path d="M16 4h3v6"/><path d="M16 10h6"/>'),
   hr: svg('<line x1="3" y1="12" x2="21" y2="12"/><line x1="8" y1="6" x2="16" y2="6" opacity=".4"/><line x1="8" y1="18" x2="16" y2="18" opacity=".4"/>'),
   find: svg('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'),
+  spark: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0L14.59 8.41L23 12L14.59 15.59L12 24L9.41 15.59L1 12L9.41 8.41Z"/></svg>',
 };
 
 /**
@@ -68,12 +69,33 @@ export const RIBBON_GROUPS = [
     { md: 'footnote', label: 'Footnote', face: ICON.footnote },
     { md: 'hr', label: 'Divider', face: ICON.hr },
   ] },
+  { name: 'Assist', items: [
+    { dd: 'assist', label: 'Ask the writing assistant (Ctrl+J)', face: `${ICON.spark}<span>Ask AI</span>`, wide: false },
+  ] },
   { name: 'Review', items: [
     { act: 'find', label: 'Find in this document (Ctrl+F)', face: ICON.find },
   ] },
 ];
 
 /** The paragraph styles the Style menu offers: action, name, short face. */
+/**
+ * `B2482`. What the writing assistant offers on a selection. The action
+ * names are the server's (`src/document_assist.py`); `needs` says the action
+ * works on selected words, so it waits until there are some.
+ */
+export const ASSIST_ACTIONS = [
+  { action: 'improve', label: 'Improve writing', needs: true },
+  { action: 'fix', label: 'Fix spelling and grammar', needs: true },
+  { action: 'shorter', label: 'Make shorter', needs: true },
+  { action: 'longer', label: 'Make longer', needs: true },
+  { action: 'simplify', label: 'Simplify', needs: true },
+  { action: 'summarize', label: 'Summarize', needs: true },
+  { action: 'outline', label: 'Turn into an outline', needs: true },
+  { action: 'continue', label: 'Continue writing', needs: false },
+];
+export const ASSIST_TONES = ['professional', 'friendly', 'confident', 'casual', 'formal', 'persuasive', 'empathetic'];
+export const ASSIST_LANGUAGES = ['English', 'Spanish', 'French', 'German', 'Portuguese', 'Italian', 'Dutch', 'Polish', 'Russian', 'Ukrainian', 'Arabic', 'Hindi', 'Japanese', 'Korean', 'Chinese (Simplified)', 'Chinese (Traditional)'];
+
 export const STYLES = [
   ['style:p', 'Normal text', 'T'],
   ['style:h1', 'Title', 'H1'],
@@ -342,7 +364,7 @@ export function countWords(text) {
 }
 
 export default {
-  RIBBON_GROUPS, STYLES, ribbonHtml, lineSpan, inFence, blockStyleAt, styleName,
+  RIBBON_GROUPS, STYLES, ASSIST_ACTIONS, ASSIST_TONES, ASSIST_LANGUAGES, ribbonHtml, lineSpan, inFence, blockStyleAt, styleName,
   setBlockStyle, shiftIndent, clearInline, inlineMarksAt, insertBlock,
   tableMarkdown, insertTable, insertMath, insertDiagram, nextFootnote,
   insertFootnote, countWords,

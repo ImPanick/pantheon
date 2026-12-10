@@ -18039,6 +18039,46 @@ mark.doc-find-mark.current {
   border-color: var(--ctl-accent);
   background: color-mix(in srgb, var(--ctl-accent) 22%, transparent);
 }
+/* `B2482`: the writing assistant's menu and its busy state. */
+.md-assist-menu { width: 280px; max-width: calc(100vw - 16px); padding: 6px; }
+.md-assist-ask { margin: 0 0 6px; }
+.md-assist-input, .md-assist-select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.md-assist-input:focus, .md-assist-select:focus { outline: 2px solid var(--ctl-accent); outline-offset: -1px; }
+.md-assist-hint, .md-assist-label {
+  font-size: 11px;
+  color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted));
+  padding: 6px 4px 4px;
+}
+.md-assist-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 2px 4px; }
+.md-assist-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.md-assist-chip:hover:not(:disabled) { border-color: var(--ctl-accent); }
+.md-assist-menu button:disabled, .md-assist-select:disabled {
+  cursor: default;
+  color: color-mix(in oklab, var(--fg) 45%, var(--fg-muted));
+}
+.md-ribbon-btn.is-busy { color: var(--chip-on-fg, var(--red)); }
+.md-ribbon-btn.is-busy svg { animation: md-assist-pulse 1.2s ease-in-out infinite; }
+@keyframes md-assist-pulse { 50% { transform: scale(0.7) rotate(45deg); } }
+@media (prefers-reduced-motion: reduce) { .md-ribbon-btn.is-busy svg { animation: none; } }
+.md-ribbon-stop { color: var(--chip-on-fg, var(--red)); font-size: 12px; padding: 0 8px; }
 @media (max-width: 600px) {
   .md-ribbon-caption, .md-ribbon-count { display: none; }
   .md-ribbon-wide { min-width: 108px; }
