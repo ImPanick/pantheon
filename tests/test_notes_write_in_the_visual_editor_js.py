@@ -23,6 +23,7 @@ And read, for the wiring in `notes.js`: the form, the Note/Todo switch, the
 card, the reader and the save each use those pieces.
 """
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -274,7 +275,7 @@ def test_documents_and_notes_draw_blocks_with_one_function():
 
 def test_notes_import_the_shared_renderer_and_the_editor():
     assert "import markdownModule from './markdown.js';" in NOTES_JS
-    assert "import { attachNoteEditor, noteBase, draftFromSave } from './noteEditor.js';" in NOTES_JS
+    assert re.search(r"import \{ attachNoteEditor, noteBase, draftFromSave\b[^}]*\} from './noteEditor\.js';", NOTES_JS)
 
 
 def test_the_form_and_the_note_todo_switch_put_the_editor_in():

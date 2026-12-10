@@ -149,7 +149,7 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 | **`calendar.js`** / **`calendar/utils.js`** | Calendar views and event forms. Reminders are stored as Notes; `notes.js` owns notification dispatch so they cannot fire twice. |
 | **`tasks.js`** | Scheduled task/recurring LLM job UI. |
 | **`notes.js`** | Notes and todo panel, reminders, pinboard. |
-| **`noteEditor.js`** | A note's text in the documents' Visual editor (`B2490`): `attachNoteEditor` puts `mdLiveEditor.js` beside the note form's textarea and mirrors the two; `noteBase` and `draftFromSave` are the client half of refusing a save made from an old copy (`src/note_edits.py`). |
+| **`noteEditor.js`** | A note's text in the documents' Visual editor (`B2490`): `attachNoteEditor` puts `mdLiveEditor.js` beside the note form's textarea and mirrors the two; `noteBase` and `draftFromSave` are the client half of refusing a save made from an old copy (`src/note_edits.py`); `versionWho` and `versionPreview` word the History panel's kept versions (`B2491`, `src/note_versions.py`). |
 
 ---
 

@@ -41929,6 +41929,42 @@ body.notes-mobile-mode.notes-drag-mode .note-card-pin.active {
   min-height: 55vh;
 }
 
+/* `B2491`: the note form's History panel, its kept versions newest first. */
+.note-history {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.note-history-head { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.note-history-loading { margin: 0; font-size: 12px; color: var(--fg-muted); }
+.note-history-list { list-style: none; margin: 0; padding: 0; }
+.note-history-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "meta btn" "preview btn";
+  gap: 2px 10px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.note-history-row:first-child { border-top: 0; }
+.note-history-meta { grid-area: meta; display: flex; gap: 8px; font-size: 12px; }
+.note-history-who { font-weight: 600; }
+.note-history-meta time { color: var(--fg-muted); }
+.note-history-preview {
+  grid-area: preview;
+  font-size: 12px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.note-history-restore { grid-area: btn; }
+
 /* `B2490`: a note's text drawn as markdown, on its card and in the phone's
    reading view, with the renderer the chat and the documents use. */
 .note-md { white-space: normal; }

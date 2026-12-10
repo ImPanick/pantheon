@@ -4808,6 +4808,30 @@ class Note(TimestampMixin, Base):
     agent_stream_completed_at = Column(String, nullable=True)
 
 
+class NoteVersion(Base):
+    """`B2491`. A past state of a note's words: its title, text, checklist and
+    kind, kept when an edit replaced them, so a person can look back and put
+    one back. `source` says whose change replaced this state: `user` (their
+    own edit), `agent` (the assistant's) or `restore` (a version put back).
+    Every agent edit keeps one, so the assistant's change can be undone.
+    `owner` is the note's, so account export and erase cover these rows the
+    way they cover notes (`src/account_data.py` `_person_tables`). No foreign
+    key, as `notes` has none to point at; the three places that delete a note
+    delete its versions (`src/note_versions.py` `drop_note_versions`). A new
+    table, so `init_db`'s `create_all` is the whole migration."""
+    __tablename__ = "note_versions"
+
+    id         = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    note_id    = Column(String, nullable=False, index=True)
+    owner      = Column(String, nullable=True, index=True)
+    title      = Column(String, default="")
+    content    = Column(Text, nullable=True)
+    items      = Column(Text, nullable=True)       # JSON string of [{text, done}]
+    note_type  = Column(String, default="note")
+    source     = Column(String, default="user")    # user | agent | restore
+    created_at = Column(DateTime, default=utcnow_naive, index=True)
+
+
 class CalendarCal(TimestampMixin, Base):
     """A calendar (e.g. 'Personal', 'TimeTree')."""
     __tablename__ = "calendars"

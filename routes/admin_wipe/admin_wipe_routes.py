@@ -21,6 +21,7 @@ from core.database import (
     SessionLocal,
     Memory,
     Note,
+    NoteVersion,
     ScheduledTask,
     TaskRun,
     Document,
@@ -123,6 +124,7 @@ def setup_admin_wipe_routes(session_manager):
 
             if kind == "notes":
                 count = db.query(Note).count()
+                db.query(NoteVersion).delete()  # `B2491`: their past versions too
                 db.query(Note).delete()
                 db.commit()
                 return {"status": "deleted", "kind": kind, "count": count}

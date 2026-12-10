@@ -18,7 +18,7 @@ import { getNotes } from './appConfig.js';   // `B1228`
 // `B2490`: a note's text is markdown, written in the documents' Visual
 // editor and shown with the renderer the chat and the documents use.
 import markdownModule from './markdown.js';
-import { attachNoteEditor, noteBase, draftFromSave } from './noteEditor.js';
+import { attachNoteEditor, noteBase, draftFromSave, versionWho, versionPreview } from './noteEditor.js';
 import { quietIfUnreached } from './presets.js';   // `B1256` (`B1228`: `getNotes` marks an unreached read itself)
 
 import { scrollBehavior } from './motion.js';
@@ -3306,6 +3306,9 @@ function _buildForm(note = null) {
       <input type="text" class="note-form-label" value="${_esc(note?.label || '')}" placeholder="#tag1 #tag2" title="Tag(s) — space-separated" />
       <div class="note-form-actions-group">
         ${isEdit ? `
+        <button type="button" class="note-form-text-btn note-form-history-btn note-form-collapsible" title="Earlier versions of this note" aria-expanded="false">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/><polyline points="12 7 12 12 15 14"/></svg><span class="nft-label">History</span>
+        </button>
         <button type="button" class="note-form-text-btn note-form-archive-btn note-form-collapsible" title="Archive">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 002 2h12a2 2 0 002-2V8"/><path d="M10 12h4"/></svg><span class="nft-label">Archive</span>
         </button>
@@ -4128,11 +4131,106 @@ function _buildForm(note = null) {
     });
   });
 
+  // `B2491`: earlier versions of the note's words, each one put back with a press.
+  if (isEdit) _wireNoteHistory(form, note.id);
+
   // Autosave a draft to localStorage on every change so unsaved edits
   // survive connection loss / reload / accidental close.
   _wireDraftAutosave(form, isEdit ? note.id : '__new__');
 
   return form;
+}
+
+// `B2491`. The History control: the note's kept versions (the words each
+// edit replaced, newest first), and Restore on each. The newest one, when the
+// assistant's edit replaced it, reads "Undo", since putting it back undoes
+// that edit. A restore keeps the words it replaces too, so it can be undone.
+function _wireNoteHistory(form, noteId) {
+  const btn = form.querySelector('.note-form-history-btn');
+  if (!btn) return;
+  let panel = null;
+  const close = () => {
+    panel?.remove();
+    panel = null;
+    btn.setAttribute('aria-expanded', 'false');
+  };
+  const when = (iso) => {
+    const d = iso ? new Date(iso) : null;
+    return d && !isNaN(d) ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  };
+  const head = '<div class="note-history-head">Earlier versions</div>';
+  // An empty or failed history is a list's state, so it takes the shared shape.
+  const state = (spec) => {
+    panel.innerHTML = head;
+    const box = document.createElement('div');
+    panel.appendChild(box);
+    uiModule.renderEmptyState(box, { icon: null, ...spec });
+  };
+  const draw = (versions) => {
+    if (!panel) return;
+    if (!versions.length) {
+      state({ kind: 'empty', title: 'None yet', message: "A version is kept when an edit changes this note's words." });
+      return;
+    }
+    panel.innerHTML = `<div class="note-history-head">Earlier versions</div>
+      <ul class="note-history-list">${versions.map((v, i) => `
+        <li class="note-history-row">
+          <div class="note-history-meta"><span class="note-history-who">${_esc(versionWho(v.source))}</span><time datetime="${_attrEscRaw(v.created_at || '')}">${_esc(when(v.created_at))}</time></div>
+          <div class="note-history-preview">${_esc(versionPreview(v))}</div>
+          <button type="button" class="note-form-text-btn note-history-restore" data-vid="${_attrEscRaw(v.id)}" data-label="${i === 0 && v.source === 'agent' ? 'Undo' : 'Restore'}">${i === 0 && v.source === 'agent' ? 'Undo' : 'Restore'}</button>
+        </li>`).join('')}
+      </ul>`;
+  };
+  const restore = async (vid, label) => {
+    const ask = label === 'Undo'
+      ? "Undo the assistant's edit? Its words are kept as a version too."
+      : "Put this version back? The note's current words are kept as a version too.";
+    if (uiModule.styledConfirm) {
+      if (!(await uiModule.styledConfirm(ask, { confirmText: label }))) return;
+    } else if (!confirm(ask)) return;
+    let updated;
+    try {
+      const res = await fetch(`${API_BASE}/api/notes/${noteId}/versions/${encodeURIComponent(vid)}/restore`,
+        { method: 'POST', credentials: 'same-origin' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      updated = await res.json();
+    } catch {
+      uiModule.showError('Could not put that version back');
+      return;
+    }
+    _clearDraft(noteId);
+    const i = _notes.findIndex(n => n.id === noteId);
+    if (i >= 0) _notes[i] = updated;
+    uiModule.showToast(label === 'Undo' ? "The assistant's edit is undone" : 'Version put back');
+    if (form.closest('.note-fullscreen-overlay')) _closeMobileFullscreenEdit({ save: false });
+    _renderNotes();
+  };
+  btn.addEventListener('click', async () => {
+    if (panel) { close(); return; }
+    panel = document.createElement('div');
+    panel.className = 'note-history';
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', 'Earlier versions of this note');
+    form.appendChild(panel);
+    btn.setAttribute('aria-expanded', 'true');
+    panel.addEventListener('click', (e) => {
+      const b = e.target.closest('.note-history-restore');
+      if (b) restore(b.dataset.vid, b.dataset.label);
+    });
+    await load();
+  });
+  async function load() {
+    if (!panel) return;
+    panel.innerHTML = '<p class="note-history-loading">Loading earlier versions\u2026</p>';
+    try {
+      const res = await fetch(`${API_BASE}/api/notes/${noteId}/versions`, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      draw(Array.isArray(data.versions) ? data.versions : []);
+    } catch (err) {
+      if (panel) state({ kind: 'error', title: 'Could not load earlier versions', reason: err?.message, onRetry: load });
+    }
+  }
 }
 
 // Legacy goal-typed notes still render through this branch so existing
