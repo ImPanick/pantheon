@@ -64,6 +64,8 @@ async function fetchModels() {
       const extraDisplay = item.models_extra_display || item.models_extra || [];
       // Curated list (item.models) takes priority; non-curated extras come
       // after so newer/uncatalogued models (e.g. deepseek-v4-pro) still show.
+      // `B2478`: what an admin set for each model, for the panes' line.
+      const set = item.model_settings && typeof item.model_settings === 'object' ? item.model_settings : {};
       (item.models || []).forEach((mid, i) => {
         models.push({
           id: mid,
@@ -72,6 +74,7 @@ async function fetchModels() {
           endpointId: item.endpoint_id || null,
           endpointName: item.endpoint_name || '',
           type: classifyModel(mid),
+          settings: set[mid] || null,
         });
       });
       (item.models_extra || []).forEach((mid, i) => {
@@ -82,6 +85,7 @@ async function fetchModels() {
           endpointId: item.endpoint_id || null,
           endpointName: item.endpoint_name || '',
           type: classifyModel(mid),
+          settings: set[mid] || null,
         });
       });
     });

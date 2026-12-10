@@ -1,0 +1,14 @@
+apiVersion: v2
+name: pantheon
+description: Pantheon, a self-hosted AI workspace, with its search, vector store, notifications, workstations and VM services.
+type: application
+# The chart's own version; appVersion is the release whose images it pulls and
+# `.pantheon/check-deploy.py` holds it to src/constants.py's APP_VERSION.
+version: 0.1.0
+appVersion: "0.2.0"
+home: https://github.com/ImPanick/pantheon
+sources:
+  - https://github.com/ImPanick/pantheon
+annotations:
+  artifacthub.io/license: AGPL-3.0-or-later
+keywords: [ai, llm, self-hosted]
