@@ -1844,6 +1844,29 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         return {"ranges": {k: list(v) for k, v in sorted(int_setting_ranges().items())},
                 "unset_by_null": sorted(INT_SETTINGS_UNSET_BY_NULL)}
 
+    @router.get("/settings/limit-sources")
+    async def settings_limit_sources(request: Request):
+        """Whoever runs the instance (`require_operator`, `B683`): every instance-wide limit, now.
+
+        `B2511`, re-opening `P12-07` (`D-2026-10-17-02` §5's own condition: a
+        second account exists). One row per `LIMIT_RANGES` key — the stored
+        value, the effective value, the layer that decided it (`setting`, `env`
+        with the variable's name, or `default`), the floor and ceiling — so the
+        Limits card in Settings → System can say which number is in force and
+        why, which `resolve_limit` has always computed and nothing rendered.
+
+        The rows are built by `src.limit_panel`, which asks the resolvers the
+        enforcing code asks. The three sign-in throttles are this function's
+        locals, so they are handed in: the card shows the limiter's own answer,
+        not a second resolution beside it. Writing stays the admin's, through
+        `POST /api/auth/settings` below; this is the operator tier for the same
+        reason `/settings/flag-sources` is — it reports the deploy environment.
+        """
+        require_operator(request)
+        from src.limit_panel import limit_panel_report
+        return limit_panel_report(
+            auth_limiters=(_login_limiter, _signup_limiter, _setup_limiter))
+
     @router.post("/settings")
     async def set_settings(request: Request):
         """Admin only: update app settings."""
