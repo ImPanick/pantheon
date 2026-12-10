@@ -523,7 +523,7 @@ VENDORED = [
         "v6.44.2",
         build="cd scripts/codemirror && npm ci && npm run build",
         files={"static/lib/codemirror/codemirror.min.js":
-               "d7c88301c690a14bf3ddcb2bcb71e6fa5f4f9905047ecddc6c4cf1bdca855a91"},
+               "89183cb306a0846012bb1db13d6c47403422ea2443d57154921ddfe4cc11dc72"},
         note="`code-ide` P2 (B2321), the Code surface's editor. Built, not "
              "upstream's bytes: CodeMirror 6 ships ES modules that import "
              "each other by package name, so esbuild bundles "
@@ -542,7 +542,11 @@ VENDORED = [
              "the record is the only witness of what is inside. `code-ide` "
              "P13 (B2333) added @codemirror/collab 6.1.1 (latest on "
              "2026-12-05), CodeMirror's own protocol for editing one "
-             "document together.",
+             "document together. B2489 (2026-12-09) exports `gfm` (Table, "
+             "TaskList, Strikethrough from @lezer/markdown 1.8.3, already "
+             "bundled under lang-markdown) for the documents editor's Visual "
+             "view; no package changed, and the new bytes are the same on "
+             "every `npm ci && npm run build` (measured three times).",
     ),
     Vendored(
         "xterm.js", "@xterm/xterm", "6.0.0", "2026-12-02",

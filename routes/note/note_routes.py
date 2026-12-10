@@ -11,13 +11,22 @@ from typing import Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from core.database import SessionLocal, Note
+from core.database import SessionLocal, Note, NoteVersion
 from core.middleware import INTERNAL_TOOL_USER
 from src.auth_helpers import require_user
 from src.env_flags import env_flag
 from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.constants import DATA_DIR
 from src.upload_handler import reserve_upload_references
+from src.note_edits import note_base_is_current  # `B2490`
+from src.note_versions import (  # `B2491`
+    drop_note_versions, keep_note_version, note_snapshot, version_to_dict,
+)
+from src.design_access import AccessRefused
+from src.note_access import (  # `B2492`
+    check_fields, drop_note_shares, need as need_note, note_access, note_shares, notes_shared_with,
+    share_counts, share_note, shared_note_dict, unshare_note,
+)
 from sqlalchemy.orm.attributes import flag_modified
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
@@ -44,6 +53,11 @@ class NoteCreate(BaseModel):
     sort_order: Optional[int] = None
 
 
+class NoteShare(BaseModel):
+    invitee: str = ""
+    role: str = "viewer"
+
+
 class NoteUpdate(BaseModel):
     title: Optional[str] = None
     content: Optional[str] = None
@@ -63,6 +77,10 @@ class NoteUpdate(BaseModel):
     agent_status: Optional[str] = None
     agent_session_title: Optional[str] = None
     agent_stream_completed_at: Optional[str] = None
+    # `B2490`. What the note editor saw when it opened (title, content, items
+    # as text and tick). A save whose base the note no longer matches is
+    # refused with 409; see `src/note_edits.py`.
+    base: Optional[dict] = None
 
 
 # ---------------------------------------------------------------------------
@@ -645,6 +663,20 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         if missing_id:
             raise HTTPException(409, f"Referenced upload is no longer available: {missing_id}")
 
+    def _access(db, user: Optional[str], note_id: str):
+        """`B2492`: the caller's own note or one shared with them, or the
+        refusal in words (404 for a note that is neither)."""
+        try:
+            return note_access(db, user, note_id)
+        except AccessRefused as e:
+            raise HTTPException(e.status, e.sentence)
+
+    def _need(access, at_least: str):
+        try:
+            return need_note(access, at_least)
+        except AccessRefused as e:
+            raise HTTPException(e.status, e.sentence)
+
     def _is_admin_or_single_user(request: Request, user: str | None) -> bool:
         if user == INTERNAL_TOOL_USER:
             return True
@@ -686,7 +718,24 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
                 notes = q.order_by(Note.updated_at.desc()).all()
             else:
                 notes = q.order_by(Note.pinned.desc(), Note.sort_order.asc(), Note.updated_at.desc()).all()
-            return {"notes": [_note_to_dict(n) for n in notes]}
+            counts = share_counts(db, user)  # `B2492`
+            out = []
+            for n in notes:
+                d = _note_to_dict(n)
+                if counts.get(n.id):
+                    d["shared_count"] = counts[n.id]
+                out.append(d)
+            return {"notes": out}
+        finally:
+            db.close()
+
+    # --- SHARED WITH ME (`B2492`) ---
+    @router.get("/shared")
+    def list_shared_notes(request: Request):
+        user = _owner(request)
+        db = SessionLocal()
+        try:
+            return {"notes": notes_shared_with(db, user)}
         finally:
             db.close()
 
@@ -733,14 +782,13 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         user = _owner(request)
         db = SessionLocal()
         try:
-            note = db.query(Note).filter(Note.id == note_id).first()
-            if not note:
-                raise HTTPException(404, "Note not found")
             # SECURITY: strict ownership — previously `note.owner and note.owner != user`
-            # let any user touch a row whose owner field was null/empty.
-            if user is not None and note.owner != user:
-                raise HTTPException(404, "Note not found")
-            return _note_to_dict(note)
+            # let any user touch a row whose owner field was null/empty. `B2492`:
+            # or a note shared with the caller, shown as its invitee sees it.
+            access = _access(db, user, note_id)
+            if not access.mine:
+                return shared_note_dict(access.note, access.role, access.share_id)
+            return _note_to_dict(access.note)
         finally:
             db.close()
 
@@ -750,21 +798,32 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         user = _owner(request)
         db = SessionLocal()
         try:
-            note = db.query(Note).filter(Note.id == note_id).first()
-            if not note:
-                raise HTTPException(404, "Note not found")
             # SECURITY: strict ownership — previously `note.owner and note.owner != user`
-            # let any user touch a row whose owner field was null/empty.
-            if user is not None and note.owner != user:
-                raise HTTPException(404, "Note not found")
+            # let any user touch a row whose owner field was null/empty. `B2492`:
+            # an editor it is shared with changes its words, nothing else.
+            access = _access(db, user, note_id)
+            note = access.note
+            try:
+                check_fields(access, body.model_fields_set)
+            except AccessRefused as e:
+                raise HTTPException(e.status, e.sentence)
+
+            def _as_seen():
+                return _note_to_dict(note) if access.mine else shared_note_dict(note, access.role, access.share_id)
+
+            # `B2490`: the note changed since the editor opened it. Save
+            # nothing and send the newer copy; the editor keeps its draft.
+            if not note_base_is_current(note.title, note.content, note.items, body.base):
+                raise HTTPException(409, {"error": "note_changed", "note": _as_seen()})
 
             _reserve_note_uploads(
-                user,
+                note.owner if not access.mine else user,
                 body.image_url,
                 body.color,
                 body.content,
                 json.dumps(body.items) if body.items is not None else None,
             )
+            before = note_snapshot(note)  # `B2491`
             # `B1802`. A field left out of the body keeps its value; an explicit
             # null clears the six optional fields the editor's remove controls
             # send as null (a reminder's x, the last tag, the image, the card's
@@ -805,9 +864,11 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
             if body.agent_stream_completed_at is not None:
                 note.agent_stream_completed_at = body.agent_stream_completed_at
 
+            # `B2491`: the words this edit replaced, kept as a version.
+            keep_note_version(db, note, before, "user")
             db.commit()
             db.refresh(note)
-            return _note_to_dict(note)
+            return _as_seen()
         finally:
             db.close()
 
@@ -817,14 +878,97 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         user = _owner(request)
         db = SessionLocal()
         try:
-            note = db.query(Note).filter(Note.id == note_id).first()
-            if not note:
-                raise HTTPException(404, "Note not found")
             # SECURITY: strict ownership — previously `note.owner and note.owner != user`
             # let any user touch a row whose owner field was null/empty.
-            if user is not None and note.owner != user:
-                raise HTTPException(404, "Note not found")
+            note = _need(_access(db, user, note_id), "owner").note
+            drop_note_versions(db, note.id)  # `B2491`
+            drop_note_shares(db, note.id)  # `B2492`
             db.delete(note)
+            db.commit()
+            return {"ok": True}
+        finally:
+            db.close()
+
+    # --- VERSIONS (`B2491`) ---
+    def _owned_note(db, request: Request, note_id: str) -> Note:
+        user = _owner(request)
+        note = db.query(Note).filter(Note.id == note_id).first()
+        if not note or (user is not None and note.owner != user):
+            raise HTTPException(404, "Note not found")
+        return note
+
+    @router.get("/{note_id}/versions")
+    def list_note_versions(request: Request, note_id: str):
+        db = SessionLocal()
+        try:
+            note = _owned_note(db, request, note_id)
+            rows = (db.query(NoteVersion)
+                    .filter(NoteVersion.note_id == note.id)
+                    .order_by(NoteVersion.created_at.desc())
+                    .all())
+            return {"versions": [version_to_dict(v) for v in rows]}
+        finally:
+            db.close()
+
+    @router.post("/{note_id}/versions/{version_id}/restore")
+    def restore_note_version(request: Request, note_id: str, version_id: str):
+        db = SessionLocal()
+        try:
+            note = _owned_note(db, request, note_id)
+            v = (db.query(NoteVersion)
+                 .filter(NoteVersion.id == version_id, NoteVersion.note_id == note.id)
+                 .first())
+            if not v:
+                raise HTTPException(404, "Version not found")
+            before = note_snapshot(note)
+            note.title = v.title or ""
+            note.content = v.content
+            note.items = v.items
+            flag_modified(note, "items")
+            note.note_type = v.note_type or "note"
+            # The words put back replace the current ones, which are kept,
+            # so the restore can itself be undone.
+            keep_note_version(db, note, before, "restore")
+            db.commit()
+            db.refresh(note)
+            return _note_to_dict(note)
+        finally:
+            db.close()
+
+    # --- SHARING (`B2492`): the owner's, by an account's name ---
+    @router.get("/{note_id}/shares")
+    def list_note_shares(request: Request, note_id: str):
+        db = SessionLocal()
+        try:
+            access = _need(_access(db, _owner(request), note_id), "owner")
+            return {"shares": note_shares(db, access)}
+        finally:
+            db.close()
+
+    @router.post("/{note_id}/shares")
+    def add_note_share(request: Request, note_id: str, body: NoteShare):
+        user = _owner(request)
+        db = SessionLocal()
+        try:
+            access = _access(db, user, note_id)
+            try:
+                out = share_note(db, user, access, body.invitee, body.role)
+            except AccessRefused as e:
+                raise HTTPException(e.status, e.sentence)
+            db.commit()
+            return out
+        finally:
+            db.close()
+
+    @router.delete("/{note_id}/shares/{share_id}")
+    def remove_note_share(request: Request, note_id: str, share_id: str):
+        db = SessionLocal()
+        try:
+            access = _access(db, _owner(request), note_id)
+            try:
+                unshare_note(db, access, share_id)
+            except AccessRefused as e:
+                raise HTTPException(e.status, e.sentence)
             db.commit()
             return {"ok": True}
         finally:

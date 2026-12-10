@@ -1646,6 +1646,104 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             pdf_doc.close()
 
     # ---- POST /api/document/{doc_id}/ai-fill-annotations ----
+    # ---- POST /api/document/{doc_id}/assist — `B2482` ----
+    @router.post("/api/document/{doc_id}/assist")
+    async def assist_document(doc_id: str, request: Request) -> Dict[str, Any]:
+        """The editor's writing assistant: rewrite, shorten, translate or
+        continue the writer's text, and hand the change back for review.
+
+        Body: `action` (see `src.document_assist.ACTIONS`), `text` (the
+        document as it stands in the editor), `start` and `end` (the
+        selection), and `instruction`, `tone` or `language` where the action
+        takes one. Answers `replacement` (the new words) and `proposed` (the
+        whole document with them in place). Nothing is saved: the editor shows
+        `proposed` in its diff review, and the writer accepts or rejects it.
+        """
+        from src import document_assist as da
+        from src.task_endpoint import resolve_task_endpoint
+        from src.endpoint_resolver import resolve_endpoint
+        from src.llm_core import llm_call_async
+
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "Send the request as JSON")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Send the request as JSON")
+        user = get_current_user(request)
+
+        # The model the writer is already talking to: the document's own
+        # chat's, so the assistant beside the page is the same one as in the
+        # chat. Without one, their default chat model, then the task model.
+        def _doc_and_route():
+            db = SessionLocal()
+            try:
+                doc = db.query(Document).filter(Document.id == doc_id).first()
+                if not doc:
+                    raise HTTPException(404, "Document not found")
+                _verify_doc_owner(db, doc, user)
+                route = None
+                if doc.session_id:
+                    sess = db.query(DbSession).filter(DbSession.id == doc.session_id).first()
+                    if (sess and sess.endpoint_url and sess.model
+                            and (not user or getattr(sess, "owner", None) == user)):
+                        route = (sess.endpoint_url, sess.model, sess.headers)
+                return doc.title or "", route
+            finally:
+                db.close()
+        title, route = await asyncio.to_thread(_doc_and_route)
+
+        action = str(body.get("action") or "").strip()
+        text = body.get("text")
+        if not isinstance(text, str):
+            raise HTTPException(400, "text is required")
+        try:
+            start, end = da.validate_span(text, body.get("start"), body.get("end"))
+            selection = text[start:end]
+            messages = da.build_messages(
+                action, selection=selection, before=text[:start], after=text[end:],
+                instruction=str(body.get("instruction") or ""), tone=str(body.get("tone") or ""),
+                language=str(body.get("language") or ""), title=title,
+            )
+        except da.AssistError as e:
+            raise HTTPException(400, str(e))
+
+        url = model = headers = None
+        if route:
+            url, model, headers = route[0], route[1], da.headers_dict(route[2])
+        if not url or not model:
+            url, model, headers = await asyncio.to_thread(resolve_endpoint, "default", owner=user or None)
+        if not url or not model:
+            url, model, headers = await asyncio.to_thread(resolve_task_endpoint, owner=user or None)
+        if not url or not model:
+            raise HTTPException(503, "No model is set up to write with. Add one in Settings, then try again.")
+
+        try:
+            reply = await llm_call_async(
+                url, model, messages,
+                temperature=0.2 if action in ("fix", "translate") else 0.6,
+                max_tokens=da.max_tokens_for(action, selection),
+                headers=headers,
+                timeout=120,
+            )
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"Document assist failed: {type(e).__name__}: {e}")
+            raise HTTPException(502, f"The model ({model}) did not answer. Check that it is running, then try again.")
+        try:
+            replacement = da.clean_reply(reply, selection=selection, action=action)
+        except da.AssistError as e:
+            raise HTTPException(502, str(e))
+        return {
+            "action": action,
+            "start": start,
+            "end": end,
+            "replacement": replacement,
+            "proposed": da.splice(text, start, end, replacement, action=action),
+            "model": model,
+        }
+
     @router.post("/api/document/{doc_id}/ai-fill-annotations")
     async def ai_fill_annotations(doc_id: str, request: Request) -> Dict[str, Any]:
         """Ask a vision-capable LLM to locate fillable areas on a flat PDF and
@@ -2243,5 +2341,11 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
     # `P21-01`. Folders, on this router so they share its feature gate.
     from routes.document.document_folder_routes import register_document_folder_routes
     register_document_folder_routes(router)
+    # `B2485`. Templates, on the same router and gate.
+    from routes.document.document_template_routes import register_document_template_routes
+    register_document_template_routes(router)
+    # `B2488`: comments pinned to words in a document.
+    from routes.document.document_comment_routes import register_document_comment_routes
+    register_document_comment_routes(router)
 
     return router
