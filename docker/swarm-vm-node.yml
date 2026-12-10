@@ -1,0 +1,73 @@
+# The workstations and VM services beside a Swarm stack (`B2457`).
+#
+# Swarm gives a service no devices, no shared network namespace and no
+# `shm_size`, and the workstation family needs all three, so on Swarm it runs
+# here: plain Docker Compose on a node with KVM, joined to the stack's overlay
+# network (`deploy/swarm/pantheon-stack.yml`) under the names the app already
+# dials — `workstation`, `workstation-vm`, `android-vm`. On that node:
+#
+#   sudo deploy/swarm/setup.sh vm-node    # once, with the pairing files copied over
+#   COMPOSE_FILE=docker-compose.yml:docker/swarm-vm-node.yml
+#   docker compose up -d
+#
+# The app, Chroma, SearXNG and ntfy are the stack's, so here each sits behind a
+# profile nobody enables (as `docker/workstation-remote.yml` does).
+#
+# Pairing: compose's named volumes would give every daemon a token the app on
+# another node never sees. Here each daemon's pairing directory is a directory
+# on this node that already holds the token the stack hands the app as a secret,
+# so both sides read one value. A daemon finding a token there keeps it
+# (`workstation/agentd.py`, `load_or_create_token`).
+#
+# Projects: each machine mounts `${APP_DATA_DIR}/projects` as in compose. When
+# this is not the data node, point APP_DATA_DIR here at a share whose
+# `projects` folder is the data node's (NFS or the like); a local folder gives
+# the workstations files the app cannot see.
+services:
+  pantheon:
+    profiles: [swarm-stack]
+  chromadb:
+    profiles: [swarm-stack]
+  searxng:
+    profiles: [swarm-stack]
+  ntfy:
+    profiles: [swarm-stack]
+
+  workstation-net:
+    networks:
+      pantheon:
+        aliases: [workstation]
+    volumes:
+      - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-net:/workstation-net-pairing
+  workstation:
+    volumes:
+      - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation:/workstation-pairing
+  workstation-debian:
+    volumes:
+      - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-debian:/workstation-pairing
+  workstation-fedora:
+    volumes:
+      - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-fedora:/workstation-pairing
+  workstation-rocky:
+    volumes:
+      - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-rocky:/workstation-pairing
+  workstation-vm:
+    networks:
+      default: {}
+      pantheon:
+        aliases: [workstation-vm]
+    volumes:
+      - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-vm:/workstation-pairing
+  android-vm:
+    networks:
+      default: {}
+      pantheon:
+        aliases: [android-vm]
+    volumes:
+      - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/android-vm:/android-pairing
+
+networks:
+  # The stack's network, which it names outright.
+  pantheon:
+    external: true
+    name: pantheon

@@ -739,6 +739,13 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         if body.remember:
             cookie_kwargs["max_age"] = TOKEN_TTL
         response.set_cookie(**cookie_kwargs)
+        # `B2464`: with more than one copy, the router sends this person to
+        # one of them from now on (`src/route_cookie.py`).
+        from src.route_cookie import set_on, wanted_for
+        route = wanted_for(username, request)
+        if route:
+            set_on(response, route, secure=cookie_kwargs["secure"],
+                   max_age=cookie_kwargs.get("max_age"))
         await _audit("login", actor=username,
                      detail={"remember": bool(body.remember),
                              "totp": auth_manager.totp_enabled(username)})

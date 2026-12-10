@@ -1,0 +1,199 @@
+{{- /*
+The VM services (`docker-compose.yml`: `workstation-vm`, `android-vm`), one
+StatefulSet each on a KVM node. Each powers its machines off cleanly on stop,
+which takes longer than Kubernetes' default 30 s, so each gets compose's two
+minutes. Not privileged unless `kvm.mode` is `privileged`.
+*/ -}}
+{{- $fullname := include "pantheon.fullname" . -}}
+{{- if not (has .Values.kvm.mode (list "devicePlugin" "privileged" "none")) -}}
+{{- fail (printf "kvm.mode is %q; it is devicePlugin, privileged or none" .Values.kvm.mode) -}}
+{{- end -}}
+{{- if .Values.workstationVm.enabled }}
+{{- $image := include "pantheon.image" (dict "ctx" . "repository" .Values.workstationVm.repository) }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-workstation-vm
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "pantheon.selector" (dict "ctx" . "component" "workstation-vm") | nindent 4 }}
+  ports:
+    - name: agent
+      port: 7040
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-workstation-vm
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: workstation-vm
+spec:
+  replicas: 1
+  serviceName: {{ $fullname }}-workstation-vm
+  selector:
+    matchLabels:
+      {{- include "pantheon.selector" (dict "ctx" . "component" "workstation-vm") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pantheon.selector" (dict "ctx" . "component" "workstation-vm") | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "pantheon.kvmPlacement" . | nindent 6 }}
+      terminationGracePeriodSeconds: 120
+      initContainers:
+        {{- include "pantheon.pairingInit" (dict "ctx" . "image" $image "keys" (list "workstation-vm")) | nindent 8 }}
+      containers:
+        - name: workstation-vm
+          image: {{ $image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: PANTHEON_WORKSTATION_PAIRING_GID
+              value: {{ include "pantheon.pgid" . | quote }}
+            {{- range $k, $v := .Values.workstationVm.env }}
+            - name: {{ $k }}
+              value: {{ $v | toString | quote }}
+            {{- end }}
+          {{- if eq .Values.kvm.mode "privileged" }}
+          securityContext:
+            privileged: true
+          {{- end }}
+          {{- include "pantheon.kvmResources" (dict "ctx" . "resources" .Values.workstationVm.resources) | nindent 10 }}
+          readinessProbe:
+            exec:
+              command: ["python3", "-c", "import json,sys,urllib.request as u; sys.exit(0 if json.load(u.urlopen('http://127.0.0.1:7040/v1/health', timeout=5)).get('agent') == 'pantheon-workstation' else 1)"]
+            periodSeconds: 15
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/pantheon-workstation-vm
+            - name: pairing-workstation-vm
+              mountPath: /workstation-pairing
+            - name: projects
+              mountPath: /projects
+      volumes:
+        - name: pairing-secret
+          secret:
+            secretName: {{ include "pantheon.pairingSecret" . }}
+            defaultMode: 0400
+        - name: pairing-workstation-vm
+          emptyDir: {}
+        - name: projects
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.projects.existingClaim | default (printf "%s-projects" $fullname) }}
+  volumeClaimTemplates:
+    - metadata:
+        name: state
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.workstationVm.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.workstationVm.size }}
+---
+{{- end }}
+{{- if .Values.androidVm.enabled }}
+{{- $image := include "pantheon.image" (dict "ctx" . "repository" .Values.androidVm.repository) }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-android-vm
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "pantheon.selector" (dict "ctx" . "component" "android-vm") | nindent 4 }}
+  ports:
+    - name: service
+      port: 7993
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-android-vm
+  labels:
+    {{- include "pantheon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: android-vm
+spec:
+  replicas: 1
+  serviceName: {{ $fullname }}-android-vm
+  selector:
+    matchLabels:
+      {{- include "pantheon.selector" (dict "ctx" . "component" "android-vm") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pantheon.selector" (dict "ctx" . "component" "android-vm") | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "pantheon.kvmPlacement" . | nindent 6 }}
+      terminationGracePeriodSeconds: 120
+      initContainers:
+        {{- include "pantheon.pairingInit" (dict "ctx" . "image" $image "keys" (list "android-vm")) | nindent 8 }}
+      containers:
+        - name: android-vm
+          image: {{ $image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: PANTHEON_ANDROID_PAIRING_GID
+              value: {{ include "pantheon.pgid" . | quote }}
+            {{- range $k, $v := .Values.androidVm.env }}
+            - name: {{ $k }}
+              value: {{ $v | toString | quote }}
+            {{- end }}
+          securityContext:
+            {{- if eq .Values.kvm.mode "privileged" }}
+            privileged: true
+            {{- else }}
+            # NET_ADMIN only to write the service's kernel rules at start; then
+            # every process runs as uid 500 with no capability at all.
+            capabilities:
+              add: [NET_ADMIN]
+            {{- end }}
+          {{- include "pantheon.kvmResources" (dict "ctx" . "resources" .Values.androidVm.resources) | nindent 10 }}
+          readinessProbe:
+            exec:
+              command: ["python3", "-m", "workstation.native_android.service", "health"]
+            periodSeconds: 15
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/pantheon-android
+            - name: pairing-android-vm
+              mountPath: /android-pairing
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: pairing-secret
+          secret:
+            secretName: {{ include "pantheon.pairingSecret" . }}
+            defaultMode: 0400
+        - name: pairing-android-vm
+          emptyDir: {}
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.androidVm.shmSize }}
+  volumeClaimTemplates:
+    - metadata:
+        name: state
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.androidVm.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.androidVm.size }}
+{{- end }}

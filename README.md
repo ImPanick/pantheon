@@ -306,7 +306,7 @@ lands and test it on my own machines. The repository is the evidence:
   who asked for it has tested it, not when the code lands.
 - **A test has to fail first.** A new test earns its place by failing on the tree as it stood before
   the fix, and mutation testing checks that it would catch the bug coming back.
-- **Thirty checkers run in CI**, each added after a specific defect got through: unwired
+- **Thirty-one checkers run in CI**, each added after a specific defect got through: unwired
   buttons, licence gaps, missing SPDX headers, unpinned versions, outbound calls, stale claims.
 - **Security gates every merge.** CodeQL, secret scanning, workflow security, dependency review with
   `pip-audit`, and Trivy on the container image.
@@ -316,11 +316,11 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2332 tracked tasks, 2067 done.** Over the last ten waves, done went **88.6% → 88.6%** and open
+**2350 tracked tasks, 2085 done.** Over the last ten waves, done went **88.7% → 88.7%** and open
 went **265 → 265**: 10 rows filed against 10 closed, a file-to-close ratio of **1.000**. That's new
 work held open until it's been tested by hand, not a pile of defects; on 2026-11-11 I closed 177 rows
 on CI evidence, every test each one names passing. Of the last 40 rows filed
-(`B2426`–`B2487`), **none** is on the ship line, the short list of things that would stop a
+(`B2444`–`B2487`), **none** is on the ship line, the short list of things that would stop a
 stranger relying on this repository ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so
