@@ -123,6 +123,9 @@ def share_note(db, user: Optional[str], access: NoteAccess, invitee: Any, role: 
         row = DesignShare(id=uuid.uuid4().hex, kind=KIND, owner=user, project="", ref=note.id,
                           invitee=name)
         db.add(row)
+        # Sessions here do not autoflush, so a second share in the same
+        # session would not find this row and would insert a duplicate.
+        db.flush()
     row.role = role
     row.name = (note.title or "Untitled note")[:120]
     return public_share(row)
