@@ -12,6 +12,7 @@ from src import memory_retrieval, memory_style, retrieval_engine
 from src.chat_helpers import extract_urls
 from src.youtube_handler import is_youtube_url
 from src.search import comprehensive_web_search, fetch_webpage_content
+from src.chat_formatting import MARKDOWN_RULES
 from src.prompt_security import (
     UNTRUSTED_CONTEXT_POLICY,
     is_framed_context_content,
@@ -370,6 +371,12 @@ class ChatProcessor:
         preface.append({
             "role": "system",
             "content": UNTRUSTED_CONTEXT_POLICY,
+        })
+        # How Pantheon draws a reply, for every model (`src/chat_formatting.py`).
+        # A fixed string, so the cached system prefix is unchanged turn to turn.
+        preface.append({
+            "role": "system",
+            "content": MARKDOWN_RULES,
         })
 
         # Memory: core pinned facts + relevant pinned/extended recall.
