@@ -34,6 +34,8 @@ const MERMAID_SRC = '/static/lib/mermaid.min.js';
 const FOLD_LINES = 40;
 const CODE_WRAP_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M3 12h15a3 3 0 0 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><path d="M3 18h7"/></svg>';
 const CODE_SAVE_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+// Open in the Code window: a folder with an arrow into it.
+const CODE_IDE_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="12 10 15 13 12 16"/><line x1="8" y1="13" x2="15" y2="13"/></svg>';
 const SNIPPET_EXT = {
   python: 'py', py: 'py', javascript: 'js', js: 'js', typescript: 'ts', ts: 'ts', jsx: 'jsx', tsx: 'tsx',
   bash: 'sh', sh: 'sh', shell: 'sh', zsh: 'sh', powershell: 'ps1', ps1: 'ps1', pwsh: 'ps1',
@@ -947,8 +949,12 @@ export function mdToHtml(src, opts) {
     // Wrap long lines, and save the block as a file named for it.
     const wrapBtn = `<button type="button" class="code-tool wrap-code" title="Wrap long lines" aria-label="Wrap long lines" aria-pressed="false">${CODE_WRAP_ICON}</button>`;
     const saveBtn = `<button type="button" class="code-tool save-code" data-file="${escapeHtml(fileName || snippetName(lang))}" title="Download" aria-label="Download">${CODE_SAVE_ICON}</button>`;
+    // Open in the Code window, in the project the reply's turn ran in. Hidden
+    // until `revealOpenInIde` finds that turn had one; the server reads the
+    // project from the reply itself (`POST /api/code/from-chat`).
+    const ideBtn = `<button type="button" class="code-tool open-ide" hidden data-file="${escapeHtml(fileName || snippetName(lang))}" title="Open in Code, in this chat's project" aria-label="Open in Code, in this chat's project">${CODE_IDE_ICON}</button>`;
     const header = `<div class="code-block-header">${headerLang}${headerFile}${headerNote}`
-      + `<span class="code-block-actions">${runBtn}${editBtn}${wrapBtn}${saveBtn}${copyBtn}</span></div>`;
+      + `<span class="code-block-actions">${runBtn}${editBtn}${wrapBtn}${saveBtn}${ideBtn}${copyBtn}</span></div>`;
     const lineCount = cleaned ? cleaned.split('\n').length : 0;
     const gutter = wantsLineNumbers(info, lineCount) ? lineGutter(lineCount) : '';
     // A very long block opens folded to its first lines, with a button for the rest.
@@ -1276,6 +1282,24 @@ export function renderContent(content) {
  * Initialize any unprocessed Mermaid diagrams in a container (or whole document).
  * Returns a promise so callers can await the (lazy) library load if they need to.
  */
+/** Show the Open in Code button under each reply whose turn ran in a
+ *  workstation project: the person's message that started the turn carries
+ *  it (`data-project`, from `user_message_saved` live or the message's
+ *  metadata on a reload). Rounds and tool cards of one turn sit between that
+ *  message and the reply, so the nearest person's message before it decides.
+ *  A turn with none keeps the button hidden: there is no project of its own. */
+export function revealOpenInIde(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return 0;
+  let shown = 0;
+  for (const btn of root.querySelectorAll('.open-ide[hidden]')) {
+    let msg = btn.closest('.msg');
+    let prev = msg ? msg.previousElementSibling : null;
+    while (prev && !(prev.classList && prev.classList.contains('msg-user'))) prev = prev.previousElementSibling;
+    if (prev && prev.dataset && prev.dataset.project) { btn.hidden = false; shown++; }
+  }
+  return shown;
+}
+
 export function renderMermaid(container) {
   const target = container || document;
   if (!target || typeof target.querySelectorAll !== 'function') return Promise.resolve();
@@ -1364,6 +1388,7 @@ const markdownModule = {
   normalizeThinkingMarkup,
   startsWithReasoningPrefix,
   renderMermaid,
+  revealOpenInIde,
   renderMath,
   ensureMermaid,
   ensureKatex,

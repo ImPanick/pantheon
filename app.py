@@ -1901,6 +1901,19 @@ async def _startup_event():
             _db.close()
     except Exception as e:
         logger.debug(f"Incognito purge skipped: {e}")
+    # `B2500`. A step the last stop cut off is closed, and its chat told, before
+    # any turn can open a new one.
+    try:
+        from src.step_ledger import sweep_interrupted as _sweep_interrupted
+        await asyncio.to_thread(_sweep_interrupted)
+    except Exception as e:
+        logger.warning(f"Cut-off step sweep skipped: {e}")
+    # `B2503`. A browser a crash left running is stopped before any is opened.
+    try:
+        from src.browser_leftovers import stop_left_behind as _stop_left_behind
+        await asyncio.to_thread(_stop_left_behind)
+    except Exception as e:
+        logger.warning(f"Left-behind browser sweep skipped: {e}")
     # Strong refs to fire-and-forget startup tasks. Without this, Python may
     # GC tasks created with `asyncio.create_task(...)` before they finish.
     _startup_tasks: list[asyncio.Task] = getattr(app.state, "_startup_tasks", [])
@@ -2180,6 +2193,12 @@ async def _startup_event():
 
     _as_leader(_null_owner_sweep_loop)
 
+    # `B2465`. Pantheon Boards' pulse: Apollo triages new Inbox cards, starts
+    # Ready cards on boards set to Auto, and flags a stalled card Stuck. One
+    # copy runs it (the duties lease); a new or moved card nudges it at once.
+    from src.boards.pulse import pulse_loop as _board_pulse_loop
+    _as_leader(lambda: _board_pulse_loop(auth_manager))
+
     # `B560`. An unanswered approval is denied at its deadline, not whenever
     # the store is next touched: on an idle box nothing else would reach
     # `_purge_expired_locked`. Jittered, a few seconds apart.
@@ -2345,6 +2364,12 @@ async def _shutdown_event():
         await mcp_manager.disconnect_all()
     except Exception as e:
         logger.warning(f"MCP shutdown error: {e}")
+    # `B2503`. Pantheon's own browsers stop with it, not only at `atexit`.
+    try:
+        from src.local_browser import stop_started as _stop_browsers
+        await asyncio.to_thread(_stop_browsers)
+    except Exception as e:
+        logger.warning(f"Browser shutdown error: {e}")
     logger.info("Application shutdown complete")
 
 

@@ -2499,6 +2499,10 @@ def setup_chat_routes(
                 ),
                 persist_user_message=not tool_approval_continuation,
                 invoked_skill=invoked_skill,   # `B1374`
+                # The workstation project this turn runs in, kept on the
+                # person's message so a code block in the reply opens there
+                # and in no other project (`src/code_from_chat.py`).
+                project=(workspace if workspace and _works_in_workstation(request) else None),
                 # `B1736`. A fresh message may be reacted to; a continuation after
                 # an approval card answers a message the model already saw.
                 offer_reactions=not tool_approval_continuation,
@@ -3052,7 +3056,11 @@ def setup_chat_routes(
             _user_row_id = ((getattr(_user_row, "metadata", None) or {}).get("_db_id")
                             if _user_row is not None else None)
             if _user_row_id:
-                yield f"data: {json.dumps({'type': 'user_message_saved', 'id': _user_row_id})}\n\n"
+                _saved_ev = {'type': 'user_message_saved', 'id': _user_row_id}
+                _turn_project = (getattr(_user_row, "metadata", None) or {}).get("workstation_project")
+                if _turn_project:
+                    _saved_ev['project'] = _turn_project
+                yield f"data: {json.dumps(_saved_ev)}\n\n"
 
             # The client sent a workspace the server refused to bind (deleted
             # folder, file path, sensitive dir, filesystem root). Tell it up
@@ -4886,6 +4894,42 @@ def setup_chat_routes(
             return _reasoning_effort.effort_support(run_url, str(model or "").strip())
 
         return await asyncio.to_thread(_support)
+
+    @router.get("/api/chat/model-room")
+    async def model_room(
+        request: Request,
+        model: str = "",
+        endpoint_id: str = "",
+        endpoint_url: str = "",
+    ) -> Dict[str, Any]:
+        """`B2510`. Whether the selected model has to unload another from its
+        local model server first (`src/model_swap.plan`), for the Code IDE's
+        picker to say so. Only a registered endpoint the person may use is
+        asked (owner-filtered, as a send resolves it); a URL nobody registered
+        is not fetched. The answer names models and the server's kind (LM
+        Studio, Ollama), never its address."""
+        owner = effective_user(request)
+        selected_id = str(endpoint_id or "").strip()
+        selected_url = str(endpoint_url or "").strip()
+        picked = str(model or "").strip()
+
+        def _plan():
+            from src import model_swap
+            none = {"action": model_swap.ACTION_NONE, "say": ""}
+            if not picked or not (selected_id or selected_url):
+                return none
+            try:
+                resolved = _selected_registered_endpoint(selected_id, selected_url, owner=owner)
+            except Exception:
+                logger.warning("model room: selected endpoint lookup failed", exc_info=True)
+                resolved = None
+            if not resolved:
+                return none
+            p = model_swap.plan(resolved[0], picked)
+            return {k: p.get(k) for k in ("action", "why", "by", "server", "unload",
+                                          "need_gb", "room_gb", "basis", "say")}
+
+        return await asyncio.to_thread(_plan)
 
 
     # ------------------------------------------------------------------ #

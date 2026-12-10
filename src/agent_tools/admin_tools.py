@@ -767,6 +767,9 @@ _SELF_RESTRAINT_KEYS = frozenset({
     "agents_max_concurrent",
     # `P24-09`. Nor switch off the second reading of whether it delivered.
     "agents_judge",
+    # `B2502`. Switched off, commands run on the machine that holds the
+    # keys again: a wall the agent would be moving from inside.
+    "agent_commands_only_in_workstation",
 })
 #
 # `trust_rung` is NOT here, and the first version of this set had it.
@@ -842,6 +845,8 @@ _SELF_RESTRAINT_WHY = {
         "decides whether my shell runs in the workstation or beside your keys",
     "workstation_route_tools":
         "decides whether my shell and file tools run in the workstation",
+    "agent_commands_only_in_workstation":
+        "keeps my commands off the machine Pantheon runs on",
     "workstation_url":
         "is where the workstation is, and whoever answers there gets my commands",
     "workstation_backend":
@@ -888,6 +893,8 @@ _SELF_RESTRAINT_WHERE = {
     "workstation_route_tools": (
         "Workstation", "Agent shell, Python and file tools run in the workstation",
         "ws-route-tools"),
+    "agent_commands_only_in_workstation": (
+        "Workstation", "Agent commands only in a workstation", "ws-commands-only"),
     "workstation_backend": None,
     "workstation_vm_placement": ("Workstation", "New people's machine", "ws-vm-placement"),
     "workstation_vm_placement_people": (

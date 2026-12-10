@@ -152,6 +152,13 @@ export function createCodeChat(opts) {
   const ctxText = _el('span', 'cde-chat-ctx-t', '');
   ctxMeter.append(ctxBar, ctxText);
   route.append(agentSel, modelSel, effortSel, reviewTick, untilTick, ctxMeter);
+  // `B2510`: whether the picked model has to unload another first on a local
+  // model server (`GET /api/chat/model-room`). Pantheon unloads it itself when
+  // the first message reaches the server; this says so beforehand.
+  const roomNote = _el('p', 'cde-chat-note cde-chat-room');
+  roomNote.hidden = true;
+  roomNote.setAttribute('role', 'status');
+  route.appendChild(roomNote);
 
   const log = _el('div', 'cde-chat-log');
   log.setAttribute('role', 'log');
@@ -221,6 +228,8 @@ export function createCodeChat(opts) {
 
   let _project = '';
   let _sid = '';
+  let _planFiled = '';     // `B2465`: the chat and plan text last filed on the board
+  let _planCards = [];      // and the cards it made, for the go-ahead to name
   let _turns = [];          // M.turnsOf(history)
   let _busy = false;
   let _runId = '';
@@ -289,8 +298,48 @@ export function createCodeChat(opts) {
   function _paintGate() {
     const show = _plan && !_busy && M.planReady(_replyOf(_turns), _stepOf(_turns));
     planGate.hidden = !show;
-    if (show) nextRow.hidden = true;
+    if (show) {
+      nextRow.hidden = true;
+      _filePlan();
+    }
     return show;
+  }
+
+  // `B2465`: a finished plan is also filed on the project's board, one card
+  // per part of it (`src/boards/plans.py`); filing it again after changes
+  // updates the same cards.
+  async function _filePlan() {
+    const text = _replyOf(_turns);
+    const key = `${_sid}\n${text}`;
+    if (!_sid || !_project || !text || key === _planFiled) return;
+    _planFiled = key;
+    const sid = _sid;
+    try {
+      const got = await opts.api('/api/boards/plans', { method: 'POST', body: {
+        project: _project, session: sid, text, title: _chatTitle() } });
+      if (sid !== _sid) return;
+      _planCards = (got.cards || []).map((c) => c.ref);
+      const line = M.planBoardLine(got);
+      if (line && got.key) _sayBoard(line, got.key, _planCards[0]);
+    } catch (_) {
+      // Boards are off here, or the plan had no steps to file: it stays in the chat.
+      _planCards = [];
+    }
+  }
+
+  function _chatTitle() {
+    const ch = _sid && _chats().list.find((x) => x.id === _sid);
+    return (ch && ch.name) || '';
+  }
+
+  /** The note under the plan, its words a link to the first card. */
+  function _sayBoard(line, key, ref) {
+    const p = _el('p', 'cde-chat-note cde-chat-plan-board');
+    const a = _el('a', 'cde-chat-plan-board-link', line);
+    a.href = `#/boards/${encodeURIComponent(key)}/${encodeURIComponent(ref || '')}`;
+    p.append(a);
+    log.appendChild(p);
+    log.scrollTop = log.scrollHeight;
   }
 
   /** The person concurs: Build mode, and the plan runs to the end. */
@@ -302,7 +351,17 @@ export function createCodeChat(opts) {
     _paintPlan();
     _chain = { on: true, runs: 0, idle: 0, base: '' };
     _stopAsked = false;
-    await _send(M.PLAN_GO_PROMPT);
+    let refs = [];
+    if (_planCards.length) {
+      try {
+        const go = await opts.api('/api/boards/plans/go', { method: 'POST', body: { project: _project, session: _sid } });
+        refs = go.cards || [];
+      } catch (_) {
+        // The cards stay where they are; the build runs all the same.
+        refs = [];
+      }
+    }
+    await _send(M.planGoPrompt(refs));
   }
 
   /** The person wants changes: stay in Plan, and wait for their words. */
@@ -352,6 +411,7 @@ export function createCodeChat(opts) {
     if (!opts.lane) c.current = sid;
     _saveChats(c);
     _sid = sid;
+    _planCards = [];
     _queue = [];
     _paintQueue();
     quotes.clear();
@@ -436,6 +496,7 @@ export function createCodeChat(opts) {
       modelSel.appendChild(o);
     }
     await _loadEffort();
+    _loadRoom();
     if (_agents.length) _paintAgent();
   }
 
@@ -463,7 +524,21 @@ export function createCodeChat(opts) {
     effortSel.hidden = false;
   }
 
-  modelSel.addEventListener('change', () => { _lsSet(MODEL_LS, modelSel.value); _loadEffort(); });
+  async function _loadRoom() {
+    const m = _route();
+    roomNote.hidden = true;
+    roomNote.textContent = '';
+    if (!m) return;
+    let got;
+    try {
+      got = await opts.api(`/api/chat/model-room?model=${encodeURIComponent(m.model)}&endpoint_id=${encodeURIComponent(m.endpoint_id)}&endpoint_url=${encodeURIComponent(m.url)}`);
+    } catch (_) { return; }   // nothing read is nothing to say
+    if (_route() !== m || !got || !got.say) return;
+    roomNote.textContent = got.say;
+    roomNote.hidden = false;
+  }
+
+  modelSel.addEventListener('change', () => { _lsSet(MODEL_LS, modelSel.value); _loadEffort(); _loadRoom(); });
   effortSel.addEventListener('change', () => { _lsSet(EFFORT_LS, effortSel.value); });
 
   /* ── the log ── */
@@ -1669,6 +1744,7 @@ export function createCodeChat(opts) {
   agentSel.addEventListener('change', () => {
     if (_project) _lsSet(AGENT_LS + _project, agentSel.value);
     const { agent, own } = _paintAgent();
+    _loadRoom();
     if (agent && agent.model && !own) opts.status(`${agent.name} asks for ${agent.model}, which is not one of your models; the chat's own model answers.`, 'warn');
   });
 
@@ -1696,10 +1772,7 @@ export function createCodeChat(opts) {
     session: () => _sid,
     project: () => _project,
     busy: () => _busy,
-    title: () => {
-      const ch = _sid && _chats().list.find((x) => x.id === _sid);
-      return (ch && ch.name) || (_sid ? 'Chat' : 'New chat');
-    },
+    title: () => _chatTitle() || (_sid ? 'Chat' : 'New chat'),
     openChat: (sid) => _switchTo(sid || ''),
     width: () => width,
     setWidth: (w) => { width = Math.max(MIN_W, Number(w) || width); node.style.setProperty('--cde-chat-w', `${width}px`); },

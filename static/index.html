@@ -1342,6 +1342,21 @@
            assistant session is still maintained for log_to_assistant()
            writes from scheduled tasks. -->
 
+      <!-- Pantheon Boards (`B2465`), a section of its own, out of the Tools:
+           the owner's boards, each with what waits on him, one press from
+           anywhere. The title opens Boards (Apollo's deck when Apollo's page is
+           up, else `#/boards`); `#rail-boards` presses it (`app.js:_railToolMap`).
+           The chevron folds the list (`section-management.js`: a section whose
+           title opens something keeps its title for that). `boardsSidebar.js`
+           fills the list, the count here and the count on `#rail-boards`. -->
+      <div class="section" id="boards-section" data-title-opens="1">
+        <div class="section-header-flex">
+          <button type="button" class="section-title" id="tool-boards-btn" title="Open Boards"><svg class="section-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg><span>Boards</span></button>
+          <span id="boards-needs-dot" class="sidebar-notif-dot" style="display:none"></span>
+        </div>
+        <div class="boards-side-list" id="boards-side-list" role="list" aria-label="Your boards"></div>
+      </div>
+
       <div class="section" id="sessions-section">
         <div class="section-header-flex">
           <span class="section-title" id="chats-section-title"><svg class="section-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span id="chats-section-label" class="section-title-label">Chats</span></span>
@@ -1455,13 +1470,6 @@
             <path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/>
           </svg>
           <span class="grow">Brain</span>
-        </button>
-        <!-- Pantheon Boards (`B2465`). Its own page at `#/boards` (`boardsPage.js`);
-             Apollo's deck opens the same board view in its centre. `#rail-boards`
-             presses it (`app.js:_railToolMap`). -->
-        <button type="button" class="list-item" id="tool-boards-btn">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;opacity:0.5;"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>
-          <span class="grow">Boards</span>
         </button>
         <button type="button" class="list-item" id="tool-calendar-btn">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -2659,6 +2667,29 @@
               <div id="set-visionSettingsMsg" style="font-size:11px;color:color-mix(in oklab, var(--fg) 45%, var(--fg-muted));"></div>
             </div>
           </div>
+          <!-- `B2510`. Smart model loading (`src/model_swap.py`): the two
+               install-wide settings `model_swap_unload` and
+               `model_swap_memory_gb`, saved through `POST /api/auth/settings`
+               (admin), drawn by `static/js/modelSwapSettings.js`. -->
+          <div class="admin-card admin-only">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7V5M12 7V5M17 7V5M7 19v-2M12 19v-2M17 19v-2"/></svg>Model hand-offs</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">When Apollo, the Code IDE or a board hands work from one local model to another, the next model may not fit beside the one that is loaded. Pantheon checks first, on LM Studio 0.4 or later and on Ollama.</div>
+            <div class="admin-toggle-row">
+              <div>
+                <div class="admin-toggle-label" id="swap-unloadLabel">Unload a model to make room</div>
+                <div class="admin-toggle-sub" id="swap-unloadSub">On: the models used longest ago are unloaded until the next one fits, and when the server refuses to load a model, the others are unloaded and it is tried again. Off: Pantheon only says so where you pick the model.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="swap-unloadToggle" aria-labelledby="swap-unloadLabel" aria-describedby="swap-unloadSub"><span class="admin-slider"></span></label>
+            </div>
+            <div class="admin-toggle-row">
+              <div>
+                <div class="admin-toggle-label" id="swap-memoryLabel">Memory the model server may fill (GB)</div>
+                <div class="admin-toggle-sub" id="swap-memorySub">Blank: Pantheon measures this machine's GPU memory (or its RAM, with no GPU) when the server runs here. Set it when Pantheon can't see that machine, such as LM Studio on the Windows host while Pantheon runs in Docker. Without a number, models are unloaded only when the server refuses one.</div>
+              </div>
+              <input type="number" id="swap-memoryInput" class="settings-select" min="1" max="4096" step="1" placeholder="Measure" aria-labelledby="swap-memoryLabel" aria-describedby="swap-memorySub">
+            </div>
+            <div id="swap-settingsResult" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
           <div class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Research Model</h2>
             <div class="admin-toggle-sub" style="margin-bottom:8px">More under <a href="#" data-go-settings-tab="search" style="color:var(--accent, var(--red));text-decoration:underline;font-weight:600;">Search →</a></div>
@@ -3056,6 +3087,12 @@
                 <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span>
                 <span class="vis-label">New Chat</span>
                 <input type="checkbox" checked data-ui-key="sidebar-new-chat"><span class="vis-switch"></span>
+              </label>
+              <!-- `B2465`. Boards, a section of the sidebar: the key was in `UI_VIS_MAP` with no switch. -->
+              <label class="vis-row">
+                <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg></span>
+                <span class="vis-label">Boards <span class="vis-hint">Your boards and what waits on you</span></span>
+                <input type="checkbox" checked data-ui-key="tool-boards"><span class="vis-switch"></span>
               </label>
               <label class="vis-row">
                 <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
@@ -4688,6 +4725,15 @@
                   <div class="admin-toggle-sub" id="ws-route-tools-why">Off: they run inside Pantheon.</div>
                 </div>
                 <label class="admin-switch"><input type="checkbox" id="ws-route-tools" aria-describedby="ws-route-tools-why"><span class="admin-slider"></span></label>
+              </div>
+
+              <!-- `B2502`. Commands only in a workstation. -->
+              <div class="admin-toggle-row ws-toggle">
+                <div>
+                  <label class="admin-toggle-label" for="ws-commands-only">Agent commands only in a workstation</label>
+                  <div class="admin-toggle-sub" id="ws-commands-only-why">On: an agent's shell, Python, git and signed-in commands are never run on the machine Pantheon runs on, for admins too; for anyone without a workstation they are refused. Off: they run here when there is no workstation.</div>
+                </div>
+                <label class="admin-switch"><input type="checkbox" id="ws-commands-only" aria-describedby="ws-commands-only-why"><span class="admin-slider"></span></label>
               </div>
 
               <!-- `P16-20` (`D-2026-10-25-02`). Reaching the local network. -->

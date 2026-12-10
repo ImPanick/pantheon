@@ -93,6 +93,11 @@ html.cockpit {
   --ck-danger: color-mix(in oklab, #d24f45 82%, var(--fg));
   --ck-warn-text: color-mix(in oklab, var(--ck-warn) 60%, #fff);
   --ck-danger-text: var(--ck-danger);
+  /* Medium priority's gold. It was --ck-accent-2, which is red on a red accent
+     and so read as urgent; gold is its own hue, between the accent and
+     --ck-warn's orange, on every palette. */
+  --ck-gold: color-mix(in oklab, #e6c229 82%, var(--fg));
+  --ck-gold-text: color-mix(in oklab, var(--ck-gold) 85%, #fff);
   --ck-shade: color-mix(in srgb, #000 40%, transparent);
   --ck-shade-deep: color-mix(in srgb, #000 55%, transparent);
   --ck-lamp-off: color-mix(in oklab, var(--fg) 38%, var(--bg));
@@ -144,6 +149,10 @@ html.cockpit[data-ck-tone="light"] {
   --ck-ring-lo: color-mix(in oklab, #000 12%, transparent);
   --ck-warn-text: color-mix(in oklab, var(--ck-warn) 55%, #000);
   --ck-danger-text: color-mix(in oklab, var(--ck-danger) 60%, var(--ck-text));
+  /* gold on light glass is a step deeper, so the edge still shows (3.5:1 or
+     more) and its label clears 7:1 on every light palette */
+  --ck-gold: color-mix(in oklab, color-mix(in oklab, #e6c229 82%, var(--fg)) 80%, #000);
+  --ck-gold-text: color-mix(in oklab, var(--ck-gold) 70%, #000);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html.cockpit { --ck-glass: color-mix(in oklab, var(--ck-glass-base) 92%, var(--bg)); --ck-glass-strong: var(--ck-glass-base); }
@@ -394,6 +403,55 @@ html.cockpit .sidebar .session-item:hover .session-menu-btn, html.cockpit .sideb
    rail already holds every tool. A phone has no rail, so its drawer keeps them. */
 @media (min-width: 769px) { html.cockpit #tools-section { display: none !important; } }
 html.cockpit #email-section { order: 3; }
+/* Boards in the drawer (`B2465`, `boardsSidebar.js`): out of the Tools and
+   above the chats, so a board is one press away from anywhere. Each row is a
+   board's key chip, its name and, when something waits on the person, a lit
+   count; the open board's row sits raised like a lifted tile. The title opens
+   Boards, so it reads as a control, not a caption. */
+html.cockpit #boards-section .section-title {
+  cursor: pointer; padding: 3px 8px; margin-left: -8px; border-radius: 9px;
+  transition: background var(--ck-t) var(--ck-ease), color var(--ck-t) var(--ck-ease);
+}
+html.cockpit #boards-section .section-title:hover { background: var(--ck-tint); color: var(--ck-text) !important; }
+html.cockpit #boards-needs-dot.sidebar-notif-dot.has-count {
+  background: var(--ck-warn); color: #111; font-family: var(--ck-font-ui); font-weight: 700;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ck-warn) 22%, transparent);
+}
+html.cockpit .boards-side-list { gap: 1px; }
+html.cockpit .sidebar .boards-side-row {
+  min-height: 32px; padding: 6px 8px 6px 8px !important; margin: 0 !important; gap: 9px;
+  color: var(--ck-text-2) !important;
+}
+html.cockpit .sidebar .boards-side-row:hover { background: var(--ck-tint) !important; color: var(--ck-text) !important; transform: translateX(1px); }
+html.cockpit .sidebar .boards-side-row:active { transform: translateY(1px); }
+html.cockpit .sidebar .boards-side-row:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: -2px; }
+html.cockpit .boards-side-key {
+  min-width: 34px; padding: 3px 6px; border-radius: 7px;
+  font: 600 10px/1.2 var(--ck-font-mono); letter-spacing: .05em;
+  color: var(--ck-text-2); background: var(--ck-glass-strong);
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi); outline: 1px solid var(--ck-edge-lo); outline-offset: -1px;
+}
+html.cockpit .boards-side-name { font-family: var(--ck-font-ui); font-size: 13px; }
+html.cockpit .boards-side-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .boards-side-key, html.cockpit .boards-side-count { flex: 0 0 auto; }
+html.cockpit .boards-side-count {
+  min-width: 20px; line-height: 18px; border-radius: 999px; font-family: var(--ck-font-ui); font-size: 11px;
+  background: var(--ck-warn); color: #111;
+  box-shadow: inset 0 1px 0 color-mix(in oklab, #fff 35%, transparent), 0 2px 6px -2px color-mix(in oklab, var(--ck-warn) 70%, transparent);
+}
+html.cockpit .sidebar .boards-side-row.waits .boards-side-key { color: var(--ck-warn-text); }
+html.cockpit .sidebar .boards-side-row[aria-current="page"] {
+  background: var(--ck-glass-strong) !important; color: var(--ck-text) !important;
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 6px 16px -10px var(--ck-shade-deep) !important;
+}
+html.cockpit .sidebar .boards-side-row[aria-current="page"] .boards-side-key { color: var(--ck-accent); background: var(--ck-accent-wash); }
+html.cockpit .boards-side-new { font-style: normal; opacity: 1; color: var(--ck-text-3) !important; }
+/* the same count on the rail's Boards icon */
+html.cockpit .icon-rail-btn .rail-count {
+  top: 3px; right: 2px; min-width: 15px; height: 15px; line-height: 15px; border-radius: 999px;
+  font-family: var(--ck-font-ui); font-size: 9px; background: var(--ck-warn); color: #111;
+  box-shadow: 0 0 0 2px var(--ck-glass-base, var(--bg));
+}
 html.cockpit #session-list .list-item,
 html.cockpit .sidebar .session-item {
   padding: 7px 6px 7px 10px !important; margin: 0 !important; border-radius: 11px !important; font-size: 13px !important; color: var(--ck-text-2) !important;
@@ -3918,12 +3976,21 @@ html.cockpit .bd-card::before {
   background: var(--bd-edge); box-shadow: 0 0 10px var(--bd-edge);
 }
 html.cockpit .bd-card[data-priority="low"] { --bd-edge: var(--ck-text-3); }
-html.cockpit .bd-card[data-priority="medium"] { --bd-edge: var(--ck-accent-2); }
+html.cockpit .bd-card[data-priority="medium"] { --bd-edge: var(--ck-gold); }
 html.cockpit .bd-card[data-priority="high"] { --bd-edge: var(--ck-warn); }
 html.cockpit .bd-card[data-priority="urgent"] { --bd-edge: var(--ck-danger); }
 html.cockpit .bd-card:hover { transform: translateY(-2px); border-color: var(--ck-accent-line); box-shadow: inset 0 1px 0 var(--ck-edge-hi), var(--ck-lift-1); }
 html.cockpit .bd-card:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 2px; }
 html.cockpit .bd-card.is-open { border-color: var(--ck-accent-line); box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 0 0 1px var(--ck-accent-line), 0 8px 26px -12px var(--ck-accent-glow); }
+/* An urgent card glows faintly all the way round its border, and keeps the
+   glow when it is hovered or open. */
+html.cockpit .bd-card[data-priority="urgent"] {
+  --bd-urgent-glow: 0 0 0 1px color-mix(in oklab, var(--ck-danger) 22%, transparent), 0 0 14px -3px color-mix(in oklab, var(--ck-danger) 38%, transparent);
+  border-color: color-mix(in oklab, var(--ck-danger) 42%, var(--ck-edge));
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 1px 2px var(--ck-shade), var(--bd-urgent-glow);
+}
+html.cockpit .bd-card[data-priority="urgent"]:hover { border-color: color-mix(in oklab, var(--ck-danger) 55%, var(--ck-edge)); box-shadow: inset 0 1px 0 var(--ck-edge-hi), var(--ck-lift-1), var(--bd-urgent-glow); }
+html.cockpit .bd-card[data-priority="urgent"].is-open { box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 0 0 1px var(--ck-accent-line), 0 8px 26px -12px var(--ck-accent-glow), var(--bd-urgent-glow); }
 html.cockpit .bd-card.is-dragging { opacity: .45; transform: rotate(1.2deg) scale(.98); }
 html.cockpit .bd-card.is-proposed { border-style: dashed; border-color: var(--ck-accent-line); }
 html.cockpit .bd-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -3938,6 +4005,27 @@ html.cockpit .bd-badge {
   margin-left: auto; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
   color: var(--ck-text); border: 1px solid var(--ck-accent-line); background: var(--ck-accent-wash);
 }
+/* One tap raises a card's priority a step (Shift lowers it): a raised pill that
+   wears the card's own edge colour, so the chip and the edge always agree. */
+html.cockpit .bd-pri {
+  --bd-p: var(--ck-text-3);
+  margin-left: auto; display: inline-flex; align-items: center; gap: 3px; min-height: 22px; padding: 1px 6px 1px 7px;
+  border-radius: 999px; font: inherit; font-size: 10.5px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase;
+  color: var(--ck-text-2); border: 1px solid var(--ck-edge); background: var(--ck-glass-soft); cursor: pointer;
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 1px 2px var(--ck-shade);
+  transition: transform var(--ck-t-fast) var(--ck-spring), border-color var(--ck-t-fast) var(--ck-ease), color var(--ck-t-fast) var(--ck-ease);
+}
+html.cockpit .bd-badge + .bd-pri { margin-left: 0; }
+html.cockpit .bd-card-top > .bd-pri { flex: 0 0 auto; white-space: nowrap; }
+html.cockpit .bd-pri .bd-ico { display: inline-flex; color: var(--bd-p); }
+html.cockpit .bd-pri.is-low { --bd-p: var(--ck-text-3); }
+html.cockpit .bd-pri.is-medium { --bd-p: var(--ck-gold); color: var(--ck-gold-text); border-color: color-mix(in oklab, var(--ck-gold) 45%, transparent); }
+html.cockpit .bd-pri.is-high { --bd-p: var(--ck-warn); color: var(--ck-warn-text); border-color: color-mix(in oklab, var(--ck-warn) 45%, transparent); }
+html.cockpit .bd-pri.is-urgent { --bd-p: var(--ck-danger); color: var(--ck-danger-text); border-color: color-mix(in oklab, var(--ck-danger) 50%, transparent); background: color-mix(in oklab, var(--ck-danger) 12%, transparent); }
+html.cockpit .bd-pri:hover { transform: translateY(-1px); border-color: var(--ck-accent-line); color: var(--ck-text); }
+html.cockpit .bd-pri:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 2px; }
+html.cockpit .bd-pri.is-still { cursor: default; box-shadow: none; }
+html.cockpit .bd-pri.is-still:hover { transform: none; }
 html.cockpit .bd-labels { display: flex; flex-wrap: wrap; gap: 4px; }
 html.cockpit .bd-label {
   padding: 1px 7px; border-radius: 999px; font-size: 11px; color: var(--ck-text-2);
@@ -3952,6 +4040,8 @@ html.cockpit .bd-lamp.is-working .bd-lamp-dot { --bd-l: var(--ck-accent); animat
 html.cockpit .bd-lamp.is-needs .bd-lamp-dot { --bd-l: var(--ck-warn); }
 html.cockpit .bd-lamp.is-needs { color: var(--ck-warn-text); font-weight: 600; }
 html.cockpit .bd-lamp.is-waiting .bd-lamp-dot { --bd-l: var(--ck-text-3); }
+html.cockpit .bd-lamp.is-stuck .bd-lamp-dot { --bd-l: var(--ck-danger); }
+html.cockpit .bd-lamp.is-stuck { color: var(--ck-danger-text); font-weight: 600; }
 html.cockpit .bd-lamp.is-done .bd-lamp-dot { --bd-l: var(--ck-ok); }
 @keyframes bd-beat { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--bd-l) 18%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--bd-l) 6%, transparent), 0 0 12px var(--bd-l); } }
 html.cockpit .bd-check { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-family: var(--ck-font-mono); font-size: 11px; color: var(--ck-text-2); }
@@ -4010,11 +4100,30 @@ html.cockpit .bd-drawer::before {
   content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; border-radius: 0 3px 3px 0; pointer-events: none;
   background: transparent;
 }
+html.cockpit .bd-drawer[data-priority="medium"]::before { background: var(--ck-gold); box-shadow: 0 0 12px var(--ck-gold); }
 html.cockpit .bd-drawer[data-priority="high"]::before { background: var(--ck-warn); box-shadow: 0 0 12px var(--ck-warn); }
 html.cockpit .bd-drawer[data-priority="urgent"]::before { background: var(--ck-danger); box-shadow: 0 0 12px var(--ck-danger); }
 html.cockpit .bd-dr-head { display: flex; align-items: center; gap: 10px; }
 html.cockpit .bd-dr-crumbs { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
 html.cockpit .bd-dr-board { font-size: 12px; color: var(--ck-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .bd-dr-issue { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ck-text-2); text-decoration: none; padding: 1px 7px; border: 1px solid var(--ck-edge); border-radius: 999px; white-space: nowrap; }
+html.cockpit .bd-dr-issue:hover { color: var(--ck-text); border-color: var(--ck-accent); }
+html.cockpit .bd-dr-issue .bd-ico svg { width: 12px; height: 12px; }
+html.cockpit .bd-iss-lead { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ck-text-2); }
+html.cockpit .bd-iss-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 12.5px; }
+html.cockpit .bd-iss-facts dt { color: var(--ck-text-3); }
+html.cockpit .bd-iss-facts dd { margin: 0; color: var(--ck-text); }
+html.cockpit .bd-iss-problem { margin: 0; font-size: 12.5px; color: var(--ck-warn-text); }
+html.cockpit .bd-qa { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+html.cockpit .bd-qa-limits { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ck-text-2); }
+html.cockpit .bd-qa-limits.is-blind { color: var(--ck-warn-text); }
+html.cockpit .bd-qa-room { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ck-text-2); min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-qa-doc { width: 100%; font-size: 12.5px; color: var(--ck-text-2); }
+html.cockpit .bd-qa-doc summary { cursor: pointer; color: var(--ck-text); }
+html.cockpit .bd-qa-doc .bd-pre-t { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--ck-edge); border-radius: 8px; max-height: 280px; overflow: auto; }
+html.cockpit .bd-dr-issue { flex: 0 0 auto; white-space: nowrap; }
+html.cockpit .bd-iss-facts dd, html.cockpit .bd-iss-problem, html.cockpit .bd-iss-lead { min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-qa-limits, html.cockpit .bd-qa-doc summary { min-width: 0; overflow-wrap: anywhere; }
 html.cockpit .bd-input.bd-dr-title {
   min-height: 0; padding: 2px 0; border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; box-shadow: none;
   font-family: var(--ck-font-display); font-size: 30px; line-height: 1.12; resize: none; field-sizing: content;
@@ -4105,6 +4214,46 @@ html.cockpit .bd-set-add { grid-template-columns: 120px 1fr; }
 html.cockpit .bd-own { display: flex; align-items: center; gap: 10px; min-height: 30px; }
 html.cockpit .bd-own-t { flex: 1 1 auto; font-size: 13px; color: var(--ck-text-2); }
 html.cockpit .bd-link-f { display: grid; grid-template-columns: 120px 1fr auto; gap: 6px; margin-top: 4px; }
+
+/* alignment: a column that scrolls never squeezes what is in it, and long
+   words wrap or trim inside their own box instead of pushing on the next one */
+html.cockpit .bd-drawer[open] > *, html.cockpit .bd-dlg > *, html.cockpit .bd-dlg-b > *,
+html.cockpit .bd-view > :not(.bd-lanes), html.cockpit .bd-goal > *, html.cockpit .bd-dr-sec > * { flex-shrink: 0; }
+html.cockpit .bd-dlg > .bd-dlg-b { flex-shrink: 1; min-height: 0; }
+html.cockpit .bd-btn { max-width: 100%; min-width: 0; }
+html.cockpit .bd-btn-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html.cockpit .bd-btn > .bd-ico { flex: 0 0 auto; }
+html.cockpit .bd-tools { flex-wrap: wrap; justify-content: flex-end; }
+html.cockpit .bd-lane-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .bd-lane-h > :not(.bd-lane-t) { flex: 0 0 auto; }
+html.cockpit .bd-card-top > *, html.cockpit .bd-card-foot > * { min-width: 0; }
+html.cockpit .bd-card-top > .bd-kind, html.cockpit .bd-card-top > .bd-ref, html.cockpit .bd-card-top > .bd-badge { flex: 0 0 auto; }
+html.cockpit .bd-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .bd-goal-lead { min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-goal-t, html.cockpit .bd-dlg-t, html.cockpit .bd-empty-t { min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-goal-p, html.cockpit .bd-goal-plan, html.cockpit .bd-goal-out, html.cockpit .bd-ask-q, html.cockpit .bd-pre-t,
+html.cockpit .bd-acc-t, html.cockpit .bd-steps, html.cockpit .bd-status, html.cockpit .bd-hint { overflow-wrap: anywhere; }
+html.cockpit .bd-acc-t { flex: 1 1 auto; min-width: 0; }
+html.cockpit .bd-ask-f > .bd-input, html.cockpit .bd-comment-f > .bd-input, html.cockpit .bd-acc-add > .bd-input { flex: 1 1 auto; min-width: 0; }
+html.cockpit .bd-ask-f > .bd-btn, html.cockpit .bd-comment-f > .bd-btn, html.cockpit .bd-acc-add > .bd-btn { flex: 0 0 auto; }
+html.cockpit .bd-kv { flex-wrap: wrap; }
+html.cockpit .bd-kv-v { min-width: 0; }
+html.cockpit .bd-own { flex-wrap: wrap; }
+html.cockpit .bd-own-t { min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-btn.bd-rel-row { width: 100%; }
+html.cockpit .bd-rel-k, html.cockpit .bd-rel-row > .bd-ref { flex: 0 0 auto; }
+html.cockpit .bd-link-f > *, html.cockpit .bd-set-row > *, html.cockpit .bd-dr-facts > * { min-width: 0; }
+html.cockpit .bd-comment-h { min-width: 0; }
+html.cockpit .bd-comment-a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit .bd-comment-at, html.cockpit .bd-act-at { flex: 0 0 auto; }
+html.cockpit .bd-act { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  html.cockpit .bd-link-f { grid-template-columns: 1fr auto; }
+  html.cockpit .bd-link-f > select { grid-column: 1 / -1; }
+  html.cockpit .bd-set-cols > .bd-set-row:not(.bd-set-add) { grid-template-columns: 1fr 1fr; }
+  html.cockpit .bd-set-cols > .bd-set-row:not(.bd-set-add) > :first-child { grid-column: 1 / -1; }
+  html.cockpit .bd-ask-f, html.cockpit .bd-comment-f { flex-wrap: wrap; justify-content: flex-end; }
+}
 
 /* Apollo's control pane: the Boards section */
 html.cockpit .apo-ctl-boards .apo-ctl-t { display: flex; align-items: center; gap: 6px; }
