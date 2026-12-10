@@ -46911,7 +46911,8 @@ body.theme-frosted .modal {
 .receipts-tool.is-failed, .receipts-diff-row.is-inflicted { color: var(--color-error); }
 .receipts-output { margin: 8px 0 0; white-space: pre-wrap; }
 .usage-headline { margin: 0 0 8px; font-variant-numeric: tabular-nums; }
-.usage-empty { margin: 0; color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); line-height: 1.5; }
+.usage-empty,
+.receipts-intro /* `B2515`: the Run receipts card's intro, not an empty state */ { margin: 0; color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); line-height: 1.5; }
 .usage-chart {
   display: block;
   width: 100%;
