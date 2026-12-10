@@ -18075,12 +18075,7 @@ mark.doc-find-mark.current {
 }
 .md-outline-move:hover:not(:disabled) { border-color: var(--border); color: var(--fg); }
 .md-outline-move:disabled { color: color-mix(in oklab, var(--fg) 20%, var(--fg-muted)); cursor: default; }
-.md-outline-empty {
-  padding: 10px 12px;
-  max-width: 280px;
-  font-size: 12px;
-  color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
-}
+.md-outline-menu > .empty-state { max-width: 280px; }
 /* `B2488`: the Comments menu */
 .md-comments-menu {
   width: 320px;
