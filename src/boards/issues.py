@@ -21,8 +21,22 @@ shared with others shows its cards to them, so the token is the linker's own
 choice of what to share, never the owner's by default.
 
 WHICH WAY IT SYNCS, AND WHO WINS.
-One way, forge to board, in this phase. Nothing is written back to GitHub or
-GitLab.
+Forge to board, with one write back: the close. The owner's ruling,
+2026-12-10: "when the test passes (actual QA) and the issue is confirmed done,
+then the issue is closed. When closing a GH issue, we annotate the fix."
+
+  * An issue's card closes its issue once both hold: a person moved the card to
+    Done (Done is the person's call), and its QA passed (`qa.result`: the QA
+    card's tester ended its report with "QA: pass", or, with no QA card, the
+    builder Pantheon found can see did). Pantheon first comments on the issue
+    with what changed (the builder's hand-off), where (the card's pull request
+    or branch) and the QA verdict, then closes it as completed. Once per move
+    to Done: an issue a person reopens upstream stays open until the card is
+    moved to Done again.
+  * Until QA passes the issue stays open, and the card says why, once.
+  * The linker's token writes as it reads, so it needs write access to issues;
+    when the forge turns it away the card says so, and the next round tries
+    again.
 
   * The forge owns an imported card's title and description. An issue edited
     upstream rewrites them on the card; edit the issue to change them.
@@ -39,7 +53,8 @@ GitLab.
 NO SCHEMA CHANGE.
 The link lives on the board's own feed: `issues_linked` and `issues_unlinked`
 say whether a board is linked and to what, `issues_synced` records a sync that
-changed something. A card's `source` is `issue` and its `source_ref` is the
+changed something, and a card's `issue_closed` event with `closed_here` says
+Pantheon closed it, for which move to Done (`done_at`). A card's `source` is `issue` and its `source_ref` is the
 issue's address, which is how a later sync finds it. Issue text is someone
 else's words: the board tool shows it to a model fenced as data
 (`src.boards.tool._card_text`).
@@ -585,3 +600,257 @@ async def sync_due(*, now: Optional[datetime] = None) -> int:
         except Exception as err:  # noqa: BLE001 — one board's failure is that board's
             logger.warning("issues: board %s didn't sync: %s", board_id, err)
     return ran
+
+
+# ── closing, once QA passes ──────────────────────────────────────────────────
+
+#: Pantheon commented on the issue for this move to Done (`done_at`).
+NOTED_EVENT = "issue_fix_noted"
+#: The card said why its issue stays open, for this move to Done.
+HELD_EVENT = "issue_close_held"
+NOTE_MAX = 6000
+PART_MAX = 1800
+_NUMBER = re.compile(r"/issues/(\d+)/?$")
+_PARTS = re.compile(r"^[ \t>#*_-]*(what changed|how to run it|what to check)\b[ \t*_:]*",
+                    re.IGNORECASE | re.MULTILINE)
+_close_tried: Dict[str, datetime] = {}
+
+
+def issue_number(card) -> Optional[int]:
+    found = _NUMBER.search(str(card.source_ref or ""))
+    return int(found.group(1)) if found else None
+
+
+def _stamp(card) -> str:
+    return card.done_at.isoformat() if card.done_at else ""
+
+
+def _this_move(db, card, kind: str, **match) -> bool:
+    """Whether `kind` was recorded on the card for its current move to Done."""
+    from core.database import CardEvent
+    stamp = _stamp(card)
+    for ev in db.query(CardEvent).filter(CardEvent.card_id == card.id, CardEvent.kind == kind).all():
+        data = _data(ev)
+        if data.get("done_at") == stamp and all(data.get(k) == v for k, v in match.items()):
+            return True
+    return False
+
+
+def closing_due(db, board) -> List[Any]:
+    """The board's issue cards in Done whose issue is open, and that Pantheon
+    hasn't closed for this move to Done."""
+    from core.database import Card
+    done = [c.id for c in S.columns_of(db, board) if c.kind == "done"]
+    if not done:
+        return []
+    rows = (db.query(Card).filter(Card.board_id == board.id, Card.archived == False,  # noqa: E712
+                                  Card.source == "issue", Card.column_id.in_(done))
+            .order_by(Card.number).all())
+    out = []
+    for card in rows:
+        if issue_number(card) is None or _issue_state(db, card)[0] == "closed":
+            continue
+        if _this_move(db, card, "issue_closed", closed_here=True):
+            continue
+        out.append(card)
+    return out
+
+
+def _part(text: str, name: str) -> str:
+    """One part of a QA hand-off (What changed, How to run it, What to check)."""
+    marks = list(_PARTS.finditer(text or ""))
+    for i, m in enumerate(marks):
+        if m.group(1).lower() == name:
+            end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+            return text[m.end():end].strip()
+    return ""
+
+
+def _cut(text: str, room: int = PART_MAX) -> str:
+    text = str(text or "").strip()
+    return text if len(text) <= room else text[:room - 2].rstrip() + " …"
+
+
+def fix_note(db, board, card, qa: Dict[str, Any]) -> str:
+    """The comment that closes the issue: what fixed it, where, and the QA."""
+    from src.boards import qa as Q
+    seen = Q.noted(db, card) or {}
+    handoff = str(seen.get("handoff") or "")
+    changed = _part(handoff, "what changed")
+    if not changed:
+        goal = Q._goal(db, card)
+        changed = str(getattr(goal, "outcome", "") or "").strip() or card.title
+    lines = ["Fixed, and QA passed.", "", "What changed:", _cut(changed)]
+    where = card.pr_url or (f"branch `{card.branch}`" if card.branch else "")
+    if where:
+        lines += ["", f"Where: {where}"]
+    tester = qa.get("by") or "the tester"
+    said = _VERDICT_LINE.sub("", str(qa.get("report") or "")).strip()
+    lines += ["", f"QA: {tester} ran it and checked it by eye"
+                  + (f" ({qa['ref']})" if qa.get("ref") else "") + ". Every check passed."]
+    if said:
+        lines += ["", _cut(said)]
+    lines += ["", f"Closed from the Pantheon board \u201c{board.name}\u201d, card {board.key}-{card.number}, "
+                  "once QA passed and the card was moved to Done."]
+    return "\n".join(lines)[:NOTE_MAX]
+
+
+_VERDICT_LINE = re.compile(r"^[ \t>#*_-]*QA(?:[ \t]+verdict)?[ \t*_]*[:\u2013\u2014-][ \t*_]*(?:pass|fail)\w*[^\n]*\n?",
+                           re.IGNORECASE | re.MULTILINE)
+
+
+def _issue_api(repo: Dict[str, str], number: int, token: Optional[str]) -> Tuple[str, Dict[str, str]]:
+    if repo["forge"] == "github":
+        headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        return f"https://api.github.com/repos/{repo['path']}/issues/{number}", headers
+    return (f"https://{repo['host']}/api/v4/projects/{quote(repo['path'], safe='')}/issues/{number}",
+            {"PRIVATE-TOKEN": token} if token else {})
+
+
+def _refusal(repo: Dict[str, str], number: int, status: int, doing: str) -> BoardRefused:
+    name = FORGES[repo["forge"]]
+    if status in (401, 403, 404):
+        return BoardRefused(f"{name} turned the token away when {doing} #{number}. The token for "
+                            f"{repo['host']} in Settings → Git needs write access to issues.", 403)
+    return BoardRefused(f"{name} refused {doing} #{number} ({status}); the next round tries again.", 502)
+
+
+async def _send(method: str, url: str, headers: Dict[str, str], body: Dict[str, Any]):
+    from src import paced_http
+    return await paced_http.request(method, url, headers=headers, json=body, authenticated=True,
+                                    timeout=HTTP_TIMEOUT)
+
+
+async def _write(repo: Dict[str, str], token: Optional[str], number: int, doing: str,
+                 method: str, suffix: str, body: Dict[str, Any]) -> None:
+    if not token:
+        raise BoardRefused(f"{doing.capitalize()} #{number} needs a token for {repo['host']} in "
+                           "Settings → Git with write access to issues.", 403)
+    url, headers = _issue_api(repo, number, token)
+    try:
+        r = await _send(method, url + suffix, headers, body)
+    except Exception as exc:  # noqa: BLE001 — an unreachable host is a sentence
+        raise BoardRefused(f"{FORGES[repo['forge']]} didn't answer ({type(exc).__name__}); the next "
+                           "round tries again.", 502)
+    if r.status_code not in (200, 201):
+        raise _refusal(repo, number, r.status_code, doing)
+
+
+async def note_fix(repo: Dict[str, str], token: Optional[str], number: int, note: str) -> None:
+    """Comment `note` on the issue. Raises BoardRefused with a sentence."""
+    await _write(repo, token, number, "commenting on", "POST",
+                 "/comments" if repo["forge"] == "github" else "/notes", {"body": note})
+
+
+async def close_issue(repo: Dict[str, str], token: Optional[str], number: int) -> None:
+    """Close the issue as completed. Raises BoardRefused with a sentence."""
+    if repo["forge"] == "github":
+        await _write(repo, token, number, "closing", "PATCH", "",
+                     {"state": "closed", "state_reason": "completed"})
+    else:
+        await _write(repo, token, number, "closing", "PUT", "", {"state_event": "close"})
+
+
+def _hold(db, board, card, why: str, actor: S.Actor) -> None:
+    """Say once per move to Done why the issue stays open."""
+    if _this_move(db, card, HELD_EVENT, why=why):
+        return
+    S.comment(db, actor, card.id, f"The issue stays open on {FORGES[link_of(db, board)['forge']]}: "
+                                  f"{why} It closes on its own once QA passes.")
+    S.record(db, board, card, HELD_EVENT, actor, done_at=_stamp(card), why=why)
+
+
+def _ready_to_close(board_id: str) -> List[Dict[str, Any]]:
+    """For one linked board: the cards whose issue closes now, with their
+    note and the token, after saying why on the ones that wait."""
+    from core.database import Board
+    from src.boards import qa as Q
+
+    def read(db):
+        board = db.query(Board).filter(Board.id == board_id).first()
+        link = link_of(db, board) if board is not None else None
+        if link is None:
+            return []
+        actor = S.Actor(person=link["by"], system=True)
+        repo = {k: link[k] for k in ("forge", "host", "path")}
+        out = []
+        for card in closing_due(db, board):
+            got = Q.result(db, card)
+            if got["verdict"] != "pass":
+                _hold(db, board, card, got["why"], actor)
+                continue
+            noted_already = _this_move(db, card, NOTED_EVENT)
+            out.append({"card": card.id, "ref": f"{board.key}-{card.number}", "number": issue_number(card),
+                        "done_at": _stamp(card), "repo": repo, "by": link["by"],
+                        "note": None if noted_already else fix_note(db, board, card, got)})
+        if out:
+            from src.git_accounts import credential_for, hosts
+            saved = [h["host"] for h in hosts(db, link["by"])]
+            host = api_host(repo, saved)
+            token = credential_for(db, link["by"], repo["host"])
+            for item in out:
+                item["repo"] = {**repo, "host": host}
+                item["token"] = token[1] if token else None
+        return out
+    return _in_db(read)
+
+
+async def close_done(*, now: Optional[datetime] = None) -> int:
+    """Close every linked board's issues whose card is in Done and passed
+    QA, with a note on the fix. A refusal waits `SYNC_EVERY` before the next
+    try. Returns how many closed."""
+    now = now or utcnow_naive()
+    closed = 0
+    for board_id, _by in await asyncio.to_thread(_linked_boards):
+        try:
+            ready = await asyncio.to_thread(_ready_to_close, board_id)
+        except BoardRefused as refused:
+            logger.info("issues: board %s can't close issues: %s", board_id, refused.sentence)
+            continue
+        except Exception as err:  # noqa: BLE001 — one board's failure is that board's
+            logger.warning("issues: board %s close check failed: %s", board_id, err)
+            continue
+        for item in ready:
+            last = _close_tried.get(item["card"])
+            if last is not None and now - last < SYNC_EVERY:
+                continue
+            _close_tried[item["card"]] = now
+            said, noted = "", False
+            try:
+                if item["note"] is not None:
+                    await note_fix(item["repo"], item["token"], item["number"], item["note"])
+                    noted = True
+                await close_issue(item["repo"], item["token"], item["number"])
+            except BoardRefused as refused:
+                said = refused.sentence
+            await asyncio.to_thread(_in_db, lambda db, i=item, w=said, n=noted: _closed(db, board_id, i, w, n))
+            if not said:
+                closed += 1
+                _close_tried.pop(item["card"], None)
+    return closed
+
+
+def _closed(db, board_id: str, item: Dict[str, Any], said: str, noted: bool) -> None:
+    """Record what the close did on the card."""
+    from core.database import Board, Card
+    board = db.query(Board).filter(Board.id == board_id).first()
+    card = db.query(Card).filter(Card.id == item["card"]).first()
+    if board is None or card is None:
+        return
+    actor = S.Actor(person=item["by"], system=True)
+    forge = FORGES[item["repo"]["forge"]]
+    if said:
+        if noted:
+            S.record(db, board, card, NOTED_EVENT, actor, done_at=item["done_at"])
+        if not _this_move(db, card, HELD_EVENT, why=said):
+            S.comment(db, actor, card.id, f"QA passed, but the issue is still open: {said}")
+            S.record(db, board, card, HELD_EVENT, actor, done_at=item["done_at"], why=said)
+        return
+    if noted:
+        S.record(db, board, card, NOTED_EVENT, actor, done_at=item["done_at"])
+    S.comment(db, actor, card.id, f"QA passed, so Pantheon closed issue #{item['number']} on {forge} "
+                                  "with a note on the fix.")
+    S.record(db, board, card, "issue_closed", actor, closed_here=True, done_at=item["done_at"])
+

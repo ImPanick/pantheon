@@ -44,7 +44,7 @@ ROLES = ("viewer", "editor", "admin")
 AUTOPILOT = ("off", "suggest", "auto")
 LINK_KINDS = ("blocks", "duplicates", "relates")
 FLAGS = ("working", "needs_you", "waiting", "stuck")
-SOURCES = ("person", "agent", "apollo", "chat", "ci", "error_report", "ide", "issue")
+SOURCES = ("person", "agent", "apollo", "chat", "ci", "error_report", "ide", "issue", "qa")
 
 NAME_MAX = 80
 KEY_MAX = 6
@@ -926,6 +926,8 @@ def card_view(db, actor: Actor, card_id: Any) -> Dict[str, Any]:
     out = card_dict(card, board, column=col, goal=goals.get(card.goal_id), progress=kept.get(card.goal_id),
                     comments=comments, links=links)
     out["sub_cards"] = [{"id": s.id, "ref": f"{board.key}-{s.number}", "title": s.title} for s in subs]
+    from src.boards import qa as Q
+    out["qa"] = Q.view(db, card)
     out["board"] = {"id": board.id, "key": board.key, "name": board.name,
                     "role": role_of(board, actor.person), "autopilot": board.autopilot}
     return out
