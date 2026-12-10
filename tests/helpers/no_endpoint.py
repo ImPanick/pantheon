@@ -33,8 +33,16 @@ class _Unreachable:
 
 def no_endpoint_answers(monkeypatch) -> None:
     """Make the context-window lookups fail as with no network, and start each
-    test from an empty cache of windows."""
+    test from an empty cache of windows.
+
+    `B2510` put `src.model_swap` in the local-model gate, so a call to a LAN
+    address also asks that server what it has loaded. Its reads answer here as
+    an unreachable server's do (nothing known, so nothing is unloaded), and its
+    cache of server views starts empty."""
     import src.model_context as model_context
+    import src.model_swap as model_swap
 
     monkeypatch.setattr(model_context, "paced_http", _Unreachable())
     monkeypatch.setattr(model_context, "_context_cache", {})
+    monkeypatch.setattr(model_swap, "_get_json", lambda url, headers: None)
+    monkeypatch.setattr(model_swap, "_views", {})

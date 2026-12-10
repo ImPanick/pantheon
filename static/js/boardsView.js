@@ -25,7 +25,7 @@
 // view's own icons.
 
 import * as BM from './boardsModel.js';
-import { STOP_GLYPH } from './icons.js';
+import { STOP_GLYPH, chevronGlyph } from './icons.js';
 
 const API_MS = 15000;
 const WATCH_MS = 20000;
@@ -40,6 +40,8 @@ const ICONS = {
   close: _SVG('<path d="M6 6l12 12M18 6 6 18"/>'),
   spark: _SVG('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5"/>'),
   stop: _SVG(STOP_GLYPH),   // the one stop square (`icons.js`)
+  up: _SVG(chevronGlyph('up')),   // the one chevron (`icons.js`)
+  issue: _SVG('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="1.8"/>'),
   board: _SVG('<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>'),
 };
 
@@ -68,7 +70,11 @@ function _btn(cls, text, onClick, { icon, label, type = 'button' } = {}) {
 }
 
 function _field(labelText, control, cls = '') {
-  const f = _el('label', `bd-field ${cls}`.trim());
+  // A <label> passes every click inside it to its first control, so a row of
+  // words and a button (the assignee and its Let go) is a <div>: a click on
+  // the name must not press Let go.
+  const one = control.matches && control.matches('input, select, textarea');
+  const f = _el(one ? 'label' : 'div', `bd-field ${cls}`.trim());
   f.appendChild(_el('span', 'bd-field-l', labelText));
   f.appendChild(control);
   return f;
@@ -190,12 +196,14 @@ export function createBoardView(host, opts = {}) {
   const tools = _el('div', 'bd-tools');
   const newCard = _btn('is-primary', 'New card', () => quickAdd(null), { icon: 'plus' });
   const settings = _btn('is-icon', '', () => openSettings(), { icon: 'gear', label: 'Board settings' });
+  const issuesBtn = _btn('is-icon', '', () => openIssues(), { icon: 'issue', label: 'Repository issues' });
   const newBoard = _btn('is-icon', '', () => openNewBoard(), { icon: 'plus', label: 'New board' });
   const seatBtn = seat === 'page'
     ? _btn('is-ghost', 'Apollo', () => opts.onSeat && opts.onSeat(), { icon: 'back', label: 'Back to Apollo' })
     : _btn('is-icon', '', () => opts.onSeat && opts.onSeat(), { icon: 'expand', label: 'Open as a page' });
   tools.appendChild(newCard);
   tools.appendChild(newBoard);
+  tools.appendChild(issuesBtn);
   tools.appendChild(settings);
   tools.appendChild(seatBtn);
 
@@ -336,6 +344,8 @@ export function createBoardView(host, opts = {}) {
           result = 'news';
           since = Math.max(since, ...evs.map((e) => Number(e.seq) || 0));
           soon();
+          // The sidebar's Boards counts read again (`boardsSidebar.js`).
+          document.dispatchEvent(new CustomEvent('pantheon:boards-changed', { detail: { board: id } }));
           if (BM.touches(evs, openCardId)) {
             if (drawer.contains(document.activeElement)) drawerStale = true;
             else openCard(openCardId, { quiet: true });
@@ -388,6 +398,7 @@ export function createBoardView(host, opts = {}) {
     key.textContent = view.key;
     newCard.hidden = !editor();
     settings.hidden = !BM.may(role(), 'admin');
+    issuesBtn.hidden = !editor();
     const adm = BM.may(role(), 'admin');
     for (const b of pilotBtns) {
       const on = b.dataset.v === (view.autopilot || 'off');
@@ -454,6 +465,19 @@ export function createBoardView(host, opts = {}) {
     top.appendChild(_el('span', 'bd-ref', c.ref));
     if (c.kind && c.kind !== 'task') top.appendChild(_el('span', `bd-kind is-${c.kind}`, c.kind));
     if (c.proposal) top.appendChild(_el('span', 'bd-badge', 'Proposed'));
+    const pri = c.priority || 'none';
+    if (editor()) {
+      // One tap raises it a step, Shift lowers it; + and - do the same on a focused card.
+      const p = _el('button', `bd-pri is-${pri}`, pri === 'none' ? '' : _words(pri));
+      p.type = 'button';
+      p.title = pri === 'urgent' ? 'Urgent. Shift-click to lower it.' : `Priority: ${_words(pri)}. Click to raise it, Shift-click to lower it.`;
+      p.setAttribute('aria-label', `Priority ${_words(pri)}. Raise it.`);
+      p.appendChild(_icon('up'));
+      p.addEventListener('click', (e) => { e.stopPropagation(); bumpPriority(c, t, e.shiftKey ? -1 : 1); });
+      top.appendChild(p);
+    } else if (pri !== 'none') {
+      top.appendChild(_el('span', `bd-pri is-${pri} is-still`, _words(pri)));
+    }
     t.appendChild(top);
     t.appendChild(_el('h4', 'bd-card-t', c.title));
     if ((c.labels || []).length) {
@@ -490,7 +514,13 @@ export function createBoardView(host, opts = {}) {
     }
     if (foot.childNodes.length) t.appendChild(foot);
     t.addEventListener('click', () => openCard(c.id));
-    t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCard(c.id); } });
+    t.addEventListener('keydown', (e) => {
+      if (e.target !== t) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCard(c.id); return; }
+      if (!editor()) return;
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); bumpPriority(c, t, 1); }
+      else if (e.key === '-' || e.key === '_') { e.preventDefault(); bumpPriority(c, t, -1); }
+    });
     if (editor()) {
       t.draggable = true;
       t.addEventListener('dragstart', (e) => {
@@ -632,6 +662,25 @@ export function createBoardView(host, opts = {}) {
     if (!quiet) _route();
   }
 
+  /** Raise or lower a card's priority from its tile: the edge lights at
+   *  once, and the board is redrawn from what the server kept. */
+  async function bumpPriority(c, tile, step) {
+    const to = BM.bump(c.priority, step);
+    if (to === (c.priority || 'none')) return;
+    tile.dataset.priority = to;
+    try {
+      await api(`/api/boards/cards/${encodeURIComponent(c.id)}`, { method: 'PATCH', body: { priority: to } });
+      if (card && card.id === c.id) card.priority = to;
+    } catch (err) {
+      tile.dataset.priority = c.priority || 'none';
+      _fail(err);
+    }
+    lastSig = '';
+    reload();
+    const again = root.querySelector(`.bd-card[data-card-id="${CSS.escape(c.id)}"]`);
+    if (again && document.activeElement === document.body) again.focus();
+  }
+
   async function patch(fields) {
     if (!card) return;
     try {
@@ -673,13 +722,25 @@ export function createBoardView(host, opts = {}) {
     const crumbs = _el('div', 'bd-dr-crumbs');
     crumbs.appendChild(_el('span', 'bd-ref', c.ref));
     if (c.board) crumbs.appendChild(_el('span', 'bd-dr-board', c.board.name));
+    const fromIssue = c.source === 'issue' && /^https:\/\//.test(c.source_ref || '');
+    if (fromIssue) {
+      // The issue it came from: the forge owns its title and description.
+      const a = _el('a', 'bd-dr-issue');
+      a.href = c.source_ref;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.appendChild(_icon('issue'));
+      a.appendChild(_el('span', '', 'Issue #' + (String(c.source_ref).match(/(\d+)\/?$/) || ['', ''])[1]));
+      a.title = 'Open the issue this card came from';
+      crumbs.appendChild(a);
+    }
     top.appendChild(crumbs);
     top.appendChild(_btn('is-icon', '', () => drawer.close(), { icon: 'close', label: 'Close' }));
     drawer.appendChild(top);
 
     const title = _input('textarea', c.title, { rows: 1, maxlength: 160, 'aria-label': 'Title' });
     title.classList.add('bd-dr-title');
-    title.readOnly = !can;
+    title.readOnly = !can || fromIssue;
     title.addEventListener('change', () => { const v = title.value.trim(); if (v && v !== c.title) patch({ title: v }); });
     title.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); title.blur(); } });
     drawer.appendChild(title);
@@ -722,9 +783,11 @@ export function createBoardView(host, opts = {}) {
     drawer.appendChild(drawGoal(c, can));
 
     const body = _input('textarea', c.body || '', { rows: 5, maxlength: 20000, placeholder: can ? 'Describe the work' : '' });
-    body.readOnly = !can;
+    body.readOnly = !can || fromIssue;
     body.addEventListener('change', () => { if (body.value !== (c.body || '')) patch({ body: body.value }); });
-    drawer.appendChild(_sec('Description', body));
+    const described = _sec('Description', body);
+    if (fromIssue) described.appendChild(_el('p', 'bd-hint', 'From the issue, in its author\'s words. Edit the issue to change it; the rest of the card is the board\'s.'));
+    drawer.appendChild(described);
 
     drawer.appendChild(drawChecklist(c, can));
 
@@ -736,6 +799,8 @@ export function createBoardView(host, opts = {}) {
       if (c.pr_url) work.appendChild(_kv('Pull request', c.pr_url));
       drawer.appendChild(_sec('The work so far', work));
     }
+
+    if (c.qa) drawer.appendChild(_sec('QA', drawQA(c, can)));
 
     if ((c.links || []).length || (c.sub_cards || []).length || can) {
       const rel = _el('div', 'bd-rel');
@@ -749,6 +814,32 @@ export function createBoardView(host, opts = {}) {
     const activity = _el('ol', 'bd-activity');
     drawer.appendChild(_sec('Activity', activity));
     readActivity(c.id, activity);
+  }
+
+  // QA by eye (src/boards/qa.py): what Pantheon found about the model that
+  // built the card, the builder's hand-off, and the tester's card.
+  function drawQA(c, can) {
+    const q = c.qa;
+    const box = _el('div', 'bd-qa');
+    box.appendChild(_el('p', `bd-qa-limits ${q.sees === true ? 'is-sees' : 'is-blind'}`, q.words || ''));
+    if (q.qa_card) box.appendChild(_relRow('Tested in', { card_id: q.qa_card.id, ref: q.qa_card.ref, title: q.qa_card.title }));
+    // What has to unload before the tester's model loads, from the shared
+    // model loader (`model_swap`), so a machine short on memory isn't a surprise.
+    if (q.room) box.appendChild(_el('p', 'bd-qa-room', q.room));
+    if (q.handoff) {
+      const d = _el('details', 'bd-qa-doc');
+      d.appendChild(_el('summary', '', 'The builder\'s hand-off'));
+      d.appendChild(_el('p', 'bd-pre-t', q.handoff));
+      box.appendChild(d);
+    }
+    if (can && q.can_hand) {
+      const hand = _btn('is-primary is-small', 'Hand QA to a model that can see', async () => {
+        const got = await act(`/api/boards/cards/${encodeURIComponent(c.id)}/qa`, {}, hand, 'Handing on…');
+        if (got) toast(got.why || 'Filed a QA card for a model that can see.');
+      }, { icon: 'spark' });
+      box.appendChild(hand);
+    }
+    return box;
   }
 
   function _sec(title, content) {
@@ -811,6 +902,7 @@ export function createBoardView(host, opts = {}) {
       box.appendChild(head);
       if (p) {
         if (p.lead_agent || (p.lead && p.lead.name)) box.appendChild(_el('p', 'bd-goal-p', `Lead: ${p.lead_agent || p.lead.name}`));
+        if (p.model) box.appendChild(_el('p', 'bd-goal-p', `On: ${String(p.model).split('/').pop()}`));
         if (p.why) box.appendChild(_el('p', 'bd-goal-p', p.why));
         if (p.plan) box.appendChild(_el('p', 'bd-goal-plan', p.plan));
       } else {
@@ -1138,6 +1230,66 @@ export function createBoardView(host, opts = {}) {
       await reload();
       return true;
     });
+  }
+
+  // ── the repository's issues ──────────────────────────────────────────────
+
+  async function openIssues() {
+    if (!view) return;
+    const v = view;
+    const adm = BM.may(role(), 'admin');
+    let st;
+    try {
+      st = await api(`/api/boards/${encodeURIComponent(v.id)}/issues`);
+    } catch (err) { _fail(err); return; }
+    let repoIn = null;
+    _dialog('Repository issues', (b) => {
+      b.appendChild(_el('p', 'bd-iss-lead', st.linked
+        ? `Open issues from ${st.repo_words} on ${st.forge_name} come onto this board as Inbox cards. Their edits and closes follow every 15 minutes.`
+        : 'Bring a GitHub or GitLab repository\'s open issues onto this board as Inbox cards. They stay in step every 15 minutes, and nothing is written back.'));
+      if (st.linked) {
+        const facts = _el('dl', 'bd-iss-facts');
+        const fact = (k, val) => { facts.appendChild(_el('dt', '', k)); facts.appendChild(_el('dd', '', val)); };
+        fact('Last sync', st.last_sync ? new Date(st.last_sync + (String(st.last_sync).endsWith('Z') ? '' : 'Z')).toLocaleString() : 'Not yet');
+        fact('Open issue cards', String(st.cards || 0));
+        fact('Read with', `${st.linked_by}'s token, if one is set`);
+        b.appendChild(facts);
+        if (st.problem) b.appendChild(_el('p', 'bd-iss-problem', st.problem));
+      }
+      if (adm) {
+        repoIn = _input('text', st.linked ? st.repo : '', {
+          maxlength: 200,
+          placeholder: st.project_path ? 'Empty: the project folder\'s own remote' : 'owner/repo, or its address',
+          'aria-label': 'Repository',
+        });
+        const f = _field('Repository', repoIn);
+        f.appendChild(_el('span', 'bd-hint', 'A private repository reads with your token in Settings → Git.'));
+        b.appendChild(f);
+        if (st.linked) {
+          const stop = _btn('is-ghost is-small', 'Stop syncing', async () => {
+            stop.disabled = true;
+            try {
+              const got = await api(`/api/boards/${encodeURIComponent(v.id)}/issues`, { method: 'DELETE' });
+              toast(got.said || 'Stopped syncing.');
+              dialog.close();
+            } catch (err) { _fail(err); } finally { stop.disabled = false; }
+          });
+          b.appendChild(stop);
+        }
+      } else if (!st.linked) {
+        b.appendChild(_el('p', 'bd-hint', 'The board\'s owner or an admin links its repository.'));
+      }
+      b.appendChild(_el('p', 'bd-hint', 'An imported card\'s title and description follow its issue. Its column, priority, labels and everything else are the board\'s.'));
+    }, async () => {
+      const body = {};
+      const want = repoIn ? repoIn.value.trim() : '';
+      if (want && !(st.linked && want === st.repo)) body.repo = want;
+      const got = await api(`/api/boards/${encodeURIComponent(v.id)}/issues`, { method: 'POST', body, timeout: 90000 });
+      toast(got.said || 'Synced.');
+      lastSig = '';
+      await reload();
+      return true;
+    }, st.linked ? 'Sync now' : 'Link and sync');
   }
 
   // ── the view's handle ────────────────────────────────────────────────────
