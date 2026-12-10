@@ -417,8 +417,8 @@ def test_processors_are_still_the_persons_to_choose(tmp_path):
 def test_someone_without_an_image_is_answered_as_before(tmp_path):
     with host(tmp_path) as (fleet, _url):
         ws = station(fleet)
-        assert ws.ensure(BOB)["own_image"] is None
-        assert ws.account(BOB)["own_image"] is None
+        assert ws.ensure(BOB).get("own_image") is None
+        assert ws.account(BOB).get("own_image") is None
         assert isinstance(fleet.machine_of(BOB), vm_fleet.InProcessMachine)
         assert ws.exec(BOB, {"command": "echo hi"})["exit_code"] == 0
 
