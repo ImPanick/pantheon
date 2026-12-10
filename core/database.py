@@ -14,6 +14,7 @@ from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import declarative_base, declared_attr
 from sqlalchemy.orm import relationship, sessionmaker, backref, deferred
+from sqlalchemy.orm import Session as _OrmSession
 from sqlalchemy.pool import Pool, StaticPool
 
 from src.runtime_paths import get_app_root
@@ -75,8 +76,35 @@ def _normalize_sqlite_url(url: str) -> str:
     )
 
 
+# `B2460`: the Postgres driver Pantheon ships. SQLAlchemy 2.1 made a bare
+# `postgresql://` URL load psycopg 3, which Pantheon does not install, so the
+# URL every guide shows failed at startup with `No module named 'psycopg'`.
+SHIPPED_POSTGRES_DRIVER = "psycopg2"
+
+
+def with_shipped_driver(url: str) -> str:
+    """A Postgres URL that names no driver gets the one Pantheon ships, and
+    `postgres://` (what Heroku-style hosts and many Compose files write) is
+    read as `postgresql://`. A URL naming its own driver, or not Postgres,
+    is returned as it came."""
+    raw = url.strip()
+    if raw.lower().startswith("postgres://"):
+        raw = "postgresql://" + raw[len("postgres://"):]
+    try:
+        parsed = make_url(raw)
+    except Exception:
+        return url
+    if parsed.drivername != "postgresql":
+        return url if raw == url.strip() else raw
+    return parsed.set(drivername=f"postgresql+{SHIPPED_POSTGRES_DRIVER}").render_as_string(
+        hide_password=False
+    )
+
+
 # Get database URL from environment, default to SQLite in DATA_DIR
-DATABASE_URL = _normalize_sqlite_url(os.getenv("DATABASE_URL", _default_database_url()))
+DATABASE_URL = with_shipped_driver(
+    _normalize_sqlite_url(os.getenv("DATABASE_URL", _default_database_url()))
+)
 
 
 # Sidecar files SQLite can create next to the main DB. -journal is the default
@@ -2237,6 +2265,33 @@ class AgentRunReport(Base):
     )
 
 
+class LeaderLease(Base):
+    """`B2459`. Which copy of Pantheon runs the work only one copy may run.
+
+    The scheduled-task runner, the email pollers and the nightly sweeps each
+    assume they are the only one: two copies of the app on one database would
+    send a scheduled mail twice and run a task twice. So with more than one
+    copy, one of them holds this lease and runs that work, renews it every few
+    seconds, and gives it up when it stops; a copy that finds the lease run out
+    takes it (`src/leader.py`). One row per lease, by name.
+
+    On SQLite there is one copy by definition and the lease is not used. A new
+    table, so `init_db`'s `create_all` is its whole migration.
+    """
+    __tablename__ = "leader_leases"
+
+    name       = Column(String, primary_key=True)
+    #: The copy holding it: its host name, process and a random tag.
+    holder     = Column(String, nullable=False)
+    #: UTC. Past this, any copy may take it.
+    expires_at = Column(DateTime, nullable=False)
+    #: UTC. When the holder first took it, so a hand-over shows in the row.
+    since      = Column(DateTime, nullable=False)
+    #: `B2463`. Where the other copies reach the holder (`http://10.0.3.7:7000`),
+    #: so a request only it can answer, about a task it is running, goes to it.
+    address    = Column(String, nullable=True)
+
+
 class AutoApproveAcceptance(Base):
     """`B1703` / `D-2026-10-30-01`. One person accepting Auto-approve's risk.
 
@@ -2724,6 +2779,174 @@ class ApolloRhythm(Base):
     quiet_end       = Column(String, nullable=True)
     reported        = Column(Text, nullable=False, default="{}")
     last_spoke_at   = Column(DateTime, nullable=True)
+
+
+# ── Pantheon Boards (`B2465`) ─────────────────────────────────────────────────
+# The Kanban that people, Apollo and agents work from
+# (`/mnt/project-files/pantheon/kanban/plan.md`; `src/boards/`). A board has no
+# runtime of its own: a card handed to an agent is bound to an Apollo goal
+# (`Card.goal_id`), and the goal's state moves the card
+# (`_boards_follow_their_goals` below, `src.boards.goals.follow`). Every row
+# carries the board owner's name in `owner`; a member a board is shared with
+# reaches it through `Board.members`, never through a row of their own. New
+# tables, so `create_all` is their whole migration.
+
+
+class Board(TimestampMixin, Base):
+    """One board. `key` prefixes its cards' numbers (PAN-42). `project_path` is
+    a project in the owner's Code page, or NULL for work that is not code
+    (marketing, ops). `autopilot`: `off` (people start every card), `suggest`
+    (Apollo proposes the lead, a person starts it) or `auto` (Ready cards
+    start on their own). `budget_tokens` caps a card's goal on paid models
+    only; local models have no cap. `members` is JSON: [{"name", "role"}],
+    role `viewer`, `editor` or `admin`. `seq` is the last `CardEvent.seq`."""
+    __tablename__ = "boards"
+
+    id            = Column(String, primary_key=True)
+    owner         = Column(String, nullable=False, index=True)
+    key           = Column(String, nullable=False)
+    name          = Column(String, nullable=False)
+    project_path  = Column(Text, nullable=True)
+    guidance      = Column(Text, nullable=True)
+    autopilot     = Column(String, nullable=False, default="suggest")
+    budget_tokens = Column(Integer, nullable=True)
+    members       = Column(Text, nullable=False, default="[]")
+    next_number   = Column(Integer, nullable=False, default=1)
+    seq           = Column(Integer, nullable=False, default=0)
+    archived      = Column(Boolean, nullable=False, default=False, server_default=false())
+
+
+class BoardColumn(Base):
+    """A column. `kind` is what automation reads (`inbox`, `backlog`, `ready`,
+    `in_progress`, `review`, `done`); a renamed or added column keeps one, so
+    a goal moving to Working always finds the in-progress column."""
+    __tablename__ = "board_columns"
+
+    id        = Column(String, primary_key=True)
+    board_id  = Column(String, nullable=False, index=True)
+    owner     = Column(String, nullable=False, index=True)
+    name      = Column(String, nullable=False)
+    kind      = Column(String, nullable=False)
+    wip_limit = Column(Integer, nullable=True)
+    position  = Column(Integer, nullable=False, default=0)
+
+
+class Card(TimestampMixin, Base):
+    """One unit of work on a board. `assignee` is the person accountable;
+    `delegate` the agent doing it (a saved agent's id, `apollo`, or a lead
+    written for its goal). `acceptance` is JSON [{"text", "done"}]; `plan`
+    is a markdown checklist in `ApolloProgress.plan`'s form; `notes` is what
+    was done and why. `flag` is the live badge: `working`, `needs_you`,
+    `waiting`, `stuck` or NULL. `rank` orders a column (a float between its
+    neighbours, so a drag rewrites one row)."""
+    __tablename__ = "board_cards"
+
+    id          = Column(String, primary_key=True)
+    board_id    = Column(String, nullable=False, index=True)
+    owner       = Column(String, nullable=False, index=True)
+    number      = Column(Integer, nullable=False)
+    title       = Column(String, nullable=False)
+    body        = Column(Text, nullable=True)
+    kind        = Column(String, nullable=False, default="task")
+    priority    = Column(String, nullable=False, default="none")
+    labels      = Column(Text, nullable=False, default="[]")
+    due         = Column(DateTime, nullable=True)
+    column_id   = Column(String, nullable=False, index=True)
+    rank        = Column(Float, nullable=False, default=0.0)
+    assignee    = Column(String, nullable=True)
+    delegate    = Column(String, nullable=True)
+    parent_id   = Column(String, nullable=True, index=True)
+    acceptance  = Column(Text, nullable=False, default="[]")
+    plan        = Column(Text, nullable=True)
+    notes       = Column(Text, nullable=True)
+    #: Apollo's proposal on a Suggest board: the lead and the plan it would
+    #: start with, waiting for a person's press (JSON {"lead", "plan", "why"}).
+    proposal    = Column(Text, nullable=True)
+    source      = Column(String, nullable=False, default="person")
+    source_ref  = Column(Text, nullable=True)
+    goal_id     = Column(String, nullable=True, index=True)
+    branch      = Column(String, nullable=True)
+    pr_url      = Column(Text, nullable=True)
+    flag        = Column(String, nullable=True)
+    created_by  = Column(String, nullable=False)
+    archived    = Column(Boolean, nullable=False, default=False, server_default=false())
+    done_at     = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("board_id", "number", name="uq_board_cards_board_number"),
+        Index("ix_board_cards_board_column_rank", "board_id", "column_id", "rank"),
+    )
+
+
+class CardEvent(Base):
+    """Append-only: what happened on a board, numbered per board (`seq`). It
+    is a card's activity tab, the board's audit trail and its live feed
+    (`GET /api/boards/{id}/watch?since=`). `data` is JSON."""
+    __tablename__ = "board_card_events"
+
+    id         = Column(String, primary_key=True)
+    board_id   = Column(String, nullable=False)
+    owner      = Column(String, nullable=False, index=True)
+    card_id    = Column(String, nullable=True, index=True)
+    seq        = Column(Integer, nullable=False)
+    kind       = Column(String, nullable=False)
+    actor      = Column(String, nullable=False)
+    data       = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+    __table_args__ = (
+        UniqueConstraint("board_id", "seq", name="uq_board_card_events_board_seq"),
+    )
+
+
+class CardComment(Base):
+    """A comment on a card, by a person or an agent (`agent:<name>`)."""
+    __tablename__ = "board_card_comments"
+
+    id         = Column(String, primary_key=True)
+    board_id   = Column(String, nullable=False, index=True)
+    owner      = Column(String, nullable=False, index=True)
+    card_id    = Column(String, nullable=False, index=True)
+    author     = Column(String, nullable=False)
+    body       = Column(Text, nullable=False)
+    reply_to   = Column(String, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
+class CardLink(Base):
+    """`card_id` `kind` `other_id`: blocks, duplicates or relates. "Blocked
+    by" is the same row read from the other end."""
+    __tablename__ = "board_card_links"
+
+    id         = Column(String, primary_key=True)
+    board_id   = Column(String, nullable=False, index=True)
+    owner      = Column(String, nullable=False, index=True)
+    card_id    = Column(String, nullable=False, index=True)
+    other_id   = Column(String, nullable=False, index=True)
+    kind       = Column(String, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+    __table_args__ = (
+        UniqueConstraint("card_id", "other_id", "kind", name="uq_board_card_links"),
+    )
+
+
+@event.listens_for(_OrmSession, "before_flush")
+def _boards_follow_their_goals(session, flush_context, instances):
+    """A card bound to an Apollo goal moves with it (`B2465`). Every write of
+    a goal's state goes through a flush, wherever in Apollo it is made, so
+    this is the one place that sees them all. Cheap when no goal moved."""
+    moved = []
+    for obj in session.dirty:
+        if isinstance(obj, ApolloTask):
+            try:
+                if inspect(obj).attrs.state.history.has_changes():
+                    moved.append(obj)
+            except Exception:
+                continue
+    if moved:
+        from src.boards import goals as _board_goals
+        _board_goals.follow(session, moved)
 
 
 class Event(Base):
@@ -4048,6 +4271,8 @@ def _migrate_backfill_document_owner_from_session():
     legacy-owner sweep, so session-linked docs get their *true* owner
     while only genuinely orphaned (sessionless) docs fall through to the
     admin assignment. Idempotent — only touches NULL-owner rows."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(documents)"))]
@@ -4070,6 +4295,8 @@ def _migrate_backfill_document_owner_from_session():
 
 def _migrate_add_tidy_verdict():
     """Add tidy_verdict column to documents table if missing."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(documents)"))]
@@ -4083,6 +4310,8 @@ def _migrate_add_tidy_verdict():
 
 def _migrate_add_doc_source_email_cols():
     """Add source-email provenance columns to documents (for the Sign-and-Reply flow)."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     cols_to_add = {
         "source_email_uid":        "VARCHAR",
         "source_email_folder":     "VARCHAR",
@@ -4150,6 +4379,8 @@ def _migrate_add_document_provenance_column():
     reads NULL as not the person's own — the envelope those documents already
     had. Backfilling `authored_here` would hand an imported PDF the trusted one.
     """
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = {r[1] for r in conn.execute(text("PRAGMA table_info(documents)"))}
@@ -4169,6 +4400,8 @@ def _migrate_add_document_source_name_column():
     it came from, and guessing from the title would invent a name the person
     never gave it.
     """
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = {r[1] for r in conn.execute(text("PRAGMA table_info(documents)"))}
@@ -4231,6 +4464,8 @@ def _rebuild_relaxing_not_null(conn, table: str, relax) -> bool:
 
 def _migrate_add_task_automation_columns():
     """Add automation columns to scheduled_tasks table if missing."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     new_cols = {
         "task_type": "VARCHAR DEFAULT 'llm'",
         "action": "VARCHAR",
@@ -4266,6 +4501,8 @@ def _migrate_add_task_automation_columns():
 
 def _migrate_add_email_oauth_columns():
     """Add Google OAuth and display_name columns to email_accounts if missing."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(email_accounts)"))]
@@ -4285,6 +4522,8 @@ def _migrate_add_email_oauth_columns():
 
 def _migrate_add_oauth_config():
     """Add oauth_config column to mcp_servers table if missing."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(mcp_servers)"))]
@@ -4297,6 +4536,8 @@ def _migrate_add_oauth_config():
 
 def _migrate_add_disabled_tools():
     """Add disabled_tools column to mcp_servers table if missing."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(mcp_servers)"))]
@@ -4320,6 +4561,8 @@ def _migrate_add_mcp_tool_overrides_column():
     Nullable with no default: an existing row reads as "this operator has said
     nothing about any of these tools", which is exactly what those rows mean.
     """
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(mcp_servers)"))]
@@ -4338,6 +4581,8 @@ def _migrate_add_mcp_oauth_tokens_column():
     TEXT on purpose: EncryptedText is a SQLAlchemy TypeDecorator that encrypts at
     the Python layer and stores the ciphertext as TEXT, so the DB column type is
     TEXT. This matches the existing encrypted columns (see _migrate_encrypt_*)."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(mcp_servers)"))]
@@ -4350,6 +4595,8 @@ def _migrate_add_mcp_oauth_tokens_column():
 
 def _migrate_add_task_v2_columns():
     """Add cron_expression, then_task_id, webhook_token to scheduled_tasks."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     new_cols = {
         "cron_expression": "VARCHAR",
         "then_task_id": "VARCHAR",
@@ -4391,6 +4638,8 @@ def _migrate_drop_ping_notes_tasks():
 
 def _migrate_add_notifications_enabled():
     """Per-task notification on/off toggle (default ON)."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(scheduled_tasks)"))]
@@ -4404,6 +4653,8 @@ def _migrate_add_notifications_enabled():
 
 def _migrate_add_crew_member_id():
     """Add crew_member_id column to sessions and scheduled_tasks tables if missing."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(sessions)"))]
@@ -4421,6 +4672,8 @@ def _migrate_add_crew_member_id():
 
 def _migrate_add_assistant_columns():
     """Add is_default_assistant + timezone columns to crew_members for the personal-assistant feature."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(crew_members)"))]
@@ -4715,6 +4968,80 @@ def _migrate_seed_email_account():
 # Any future migrations or schema changes that temporarily violate foreign-key
 # constraints will fail. To perform such operations, foreign_keys must be
 # temporarily disabled around the migration workflow.
+def _migrate_add_missing_columns(bind=None):
+    """`B2458`. Every column and index the models name and the database lacks,
+    on a database that is not SQLite.
+
+    `create_all` makes a table that is missing and leaves one that is there as
+    it found it, so a Postgres database made by an older Pantheon never got a
+    column added since: the ``_migrate_add_*`` functions below read the SQLite
+    file by its path and return when there is none, which on Postgres is
+    always. This compares the models with what the inspector reports and adds
+    the difference with a plain ``ALTER TABLE ... ADD COLUMN``, typed by the
+    database's own dialect. A column the model requires is added with the
+    model's default where it has one, and as nullable where it has none, so a
+    table with rows in it still takes it. SQLite keeps its own migrations, which
+    this leaves alone. Idempotent: a column that is there is left as it is."""
+    bind = bind or engine
+    if bind.dialect.name == "sqlite":
+        return []
+    log = logging.getLogger(__name__)
+    added = []
+    try:
+        insp = inspect(bind)
+        present = set(insp.get_table_names())
+        with bind.begin() as conn:
+            for table in Base.metadata.sorted_tables:
+                if table.name not in present:
+                    continue
+                have = {c["name"] for c in insp.get_columns(table.name)}
+                for column in table.columns:
+                    if column.name in have:
+                        continue
+                    ddl = f"{column.type.compile(dialect=bind.dialect)}"
+                    default = _column_default_sql(column, bind)
+                    if default is not None:
+                        ddl += f" DEFAULT {default}"
+                        if not column.nullable:
+                            ddl += " NOT NULL"
+                    preparer = bind.dialect.identifier_preparer
+                    conn.execute(text(
+                        f"ALTER TABLE {preparer.quote(table.name)} "
+                        f"ADD COLUMN {preparer.quote(column.name)} {ddl}"))
+                    added.append(f"{table.name}.{column.name}")
+            for table in Base.metadata.sorted_tables:
+                if table.name not in present:
+                    continue
+                for index in table.indexes:
+                    index.create(bind=conn, checkfirst=True)
+    except Exception as exc:
+        log.warning("Adding the columns this database lacks failed: %s", exc)
+        return added
+    if added:
+        log.info("Migrated: added %d column(s): %s", len(added), ", ".join(added))
+    return added
+
+
+def _column_default_sql(column, bind):
+    """The SQL for a column's default, or None: the model's server default
+    where it states one, else its Python default when that is a plain value."""
+    server = column.server_default
+    if server is not None and getattr(server, "arg", None) is not None:
+        arg = server.arg
+        return arg if isinstance(arg, str) else str(arg.compile(dialect=bind.dialect))
+    python = column.default
+    if python is None or not getattr(python, "is_scalar", False):
+        return None
+    value = python.arg
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return "'" + value.replace("'", "''") + "'"
+    return None
+
+
 def init_db():
     """
     Initialize the database by creating all tables.
@@ -4722,6 +5049,7 @@ def init_db():
     """
     _migrate_model_endpoints()
     Base.metadata.create_all(bind=engine)
+    _migrate_add_missing_columns()               # `B2458`: Postgres, before any read
     # `B2411`. First, before anything below reads a session through the ORM,
     # whose SELECT names these columns.
     _migrate_add_label_columns()
@@ -5032,6 +5360,8 @@ def _migrate_backfill_task_folders():
     older sessions that predate that assignment.  Idempotent — only touches
     rows where folder is NULL or empty and the title matches known prefixes.
     """
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         with engine.connect() as conn:
             cols = [r[1] for r in conn.execute(text("PRAGMA table_info(sessions)"))]
@@ -5291,6 +5621,8 @@ def _migrate_encrypt_signatures():
     """Encrypt any plaintext signature images still in the signatures table.
     Idempotent — rows already prefixed with `enc:` are skipped. Uses raw SQL
     so the EncryptedText type decorator isn't applied twice."""
+    if engine.dialect.name != "sqlite":  # `B2461`: SQLite's own; `_migrate_add_missing_columns` does the rest
+        return
     try:
         from src.secret_storage import encrypt, is_encrypted
     except Exception as e:

@@ -458,9 +458,13 @@ Re-measured 2026-12-09, after the compliance rows (`B2450` to `B2456`; `B2451` a
 
 **Direction as of 2026-12-09, after the compliance map: the open count is rising.**
 
-Re-measured 2026-12-09, after the per-model settings rows (`B2476` to `B2478`, each filed and closed in its own wave): **13 filed, 14 closed**, open **266 → 265**, falling. The ship-line composition is unchanged: none of the last 40 `B` rows (`B2426`–`B2478`) is on the ship line.
+Re-measured 2026-12-09, after the `swarm-k8s` rows (`B2457` to `B2464`, Pantheon on Docker Swarm and Kubernetes, each filed and closed in the same wave) on top of the compliance rows: **16 filed, 14 closed**, open **263 → 265**, rising only by the two compliance rows still open. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2425`–`B2464`).
 
-**Direction as of 2026-12-09, after the per-model settings: the open count is falling.**
+**Direction as of 2026-12-09, after `swarm-k8s` tier 2: the open count is rising, by the compliance map's two open rows.**
+
+Re-measured 2026-12-09, after Pantheon Boards phases 1 and 2 (`B2465`, filed and closed in the same wave) on top of the compliance and `swarm-k8s` rows: **16 filed, 14 closed**, open **263 → 265**, rising only by the two compliance rows still open. The ship-line composition is unchanged: 0 of the last 40 `B` rows (`B2426`–`B2465`).
+
+**Direction as of 2026-12-09, after Pantheon Boards phases 1 and 2: the open count is rising, by the compliance map's two open rows.**
 
 Re-measured 2026-12-09, after the agent harness rows (`B2500` to `B2503`, each filed and closed in its own wave): **13 filed, 13 closed**, open **265 → 265**, flat. The ship-line composition is unchanged: none of the last 40 `B` rows (`B2430`–`B2503`) is on the ship line.
 

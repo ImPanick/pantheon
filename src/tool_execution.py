@@ -1977,6 +1977,13 @@ async def _execute_tool_block_impl(
         desc = f"apollo: {first_line}" if first_line else "apollo"
         result = await _document_tool_dispatch(tool, content, session_id, owner) \
             or {"error": "apollo: execution failed", "exit_code": 1}
+    elif tool == "board":
+        # `B2465`. Pantheon Boards, by name with the owner, the session (Apollo's
+        # chat, or a goal's run) and the agent: who acts decides what they may.
+        from src.boards.tool import board as _board, command_line as _board_line
+        desc = f"board: {_board_line(content)}"
+        result = await _board(content, owner=owner, session_id=session_id,
+                              agent_id=getattr(tool_policy, "agent_id", None))
     elif tool == "fleet":
         # An Apollo lead's team (`src/apollo/fleet_tool.py`). The task comes
         # from the run's own session, never from the arguments.

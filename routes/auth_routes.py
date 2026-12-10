@@ -739,6 +739,13 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         if body.remember:
             cookie_kwargs["max_age"] = TOKEN_TTL
         response.set_cookie(**cookie_kwargs)
+        # `B2464`: with more than one copy, the router sends this person to
+        # one of them from now on (`src/route_cookie.py`).
+        from src.route_cookie import set_on, wanted_for
+        route = wanted_for(username, request)
+        if route:
+            set_on(response, route, secure=cookie_kwargs["secure"],
+                   max_age=cookie_kwargs.get("max_age"))
         await _audit("login", actor=username,
                      detail={"remember": bool(body.remember),
                              "totp": auth_manager.totp_enabled(username)})
@@ -2042,6 +2049,10 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             if key in ("agents_paused", "agents_judge") and not isinstance(val, bool):
                 # `P24-10`. Read as `is True` (`src/agents/runtime.agents_paused`),
                 # so a string would store and pause nothing.
+                raise HTTPException(400, f"{key} must be true or false")
+            if key == "model_swap_unload" and not isinstance(val, bool):
+                # `B2510`. Read as `is not False` (`model_swap.unloading_on`),
+                # so a string would store and switch nothing off.
                 raise HTTPException(400, f"{key} must be true or false")
             if key == "networks_per_person" and not isinstance(val, bool):
                 # `B1475`. Read as `is True` (`person_networks.enabled`), so a

@@ -68,7 +68,12 @@ async def test_the_first_call_carries_one_date_note_and_still_fits_a_light_model
     # agent loop's own, about 110 tokens each.
     assert len(notes) == 1, [m["content"][:200] for m in notes]
     # `git` joined the lead's kit (2026-12-07, the owner's ask): about 280 more.
-    assert estimate_tokens(sent) < 4_700, estimate_tokens(sent)
+    # How a reply is drawn (`src/chat_formatting.py`, 2026-12-08, the owner's
+    # ask for every model): about 220 more, 4,843 measured; with callouts,
+    # footnotes and file names in it (the same day), about 30 more.
+    # Charts, diagram kinds, folded callouts and <kbd> (2026-12-09, the
+    # owner's "graphs as well"): about 100 more, 4,980 measured.
+    assert estimate_tokens(sent) < 5_050, estimate_tokens(sent)
 
 
 def test_apollos_own_steps_come_after_learning_the_intent(monkeypatch):

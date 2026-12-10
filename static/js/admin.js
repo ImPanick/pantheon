@@ -374,7 +374,7 @@ function initKeys() {
       const res = await fetch('/api/auth/sessions/revoke-all', { method: 'POST', credentials: 'same-origin' });
       if (!res.ok) { msg.textContent = (await readRefusal(res, 'Nobody was signed out.')).sentence; return; }
       const r = await res.json();
-      msg.textContent = r.revoked === 1 ? 'One other session ended.' : `${r.revoked} other sessions ended.`;
+      msg.textContent = r.revoked === 1 ? 'One other sign-in ended.' : `${r.revoked} other sign-ins ended.`;
     } catch (_) {
       msg.textContent = 'Pantheon did not answer.';
     } finally {

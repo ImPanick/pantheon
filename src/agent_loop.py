@@ -1094,7 +1094,7 @@ _DOMAIN_TOOL_MAP = {
     "notes_calendar_tasks": {"manage_notes", "manage_calendar", "manage_tasks"},
     "ui": {"ui_control"},
     "sessions": {"create_session", "list_sessions", "manage_session", "send_to_session", "search_chats",
-                 "read_chat", "apollo", "fleet"},
+                 "read_chat", "apollo", "fleet", "board"},
     "files": {"bash", "python", "read_file", "write_file", "edit_file", "apply_patch", "todowrite", "grep", "glob", "ls", "get_workspace", "manage_bg_jobs"},
     "settings": {"manage_settings", "manage_endpoints", "manage_mcp", "manage_webhooks", "manage_tokens", "app_api"},
     "contacts": {"resolve_contact", "manage_contact"},
@@ -1887,6 +1887,8 @@ If the user asks for a reminder/alarm before the event, pass `reminder_minutes` 
     "search_chats": "- ```search_chats``` — Search past session transcripts for direct conversation evidence. Use when user asks 'did we discuss X?', 'find the conversation about Y', or when prior chat context is more appropriate than persistent memory.",
     # `B1621`.
     "apollo": "- ```apollo``` — Apollo's own records for the person: tasks (each led by a teammate written for it, or a saved agent), the notebook and what Apollo knows about them. Args (JSON): {\"action\": \"status|create_task|start_task|update_task|ask|tell|note|settle_note|remember|confirm|forget|knows|nudge_voice\", ...}; create_task takes title, brief, kind, lead_agent (optional; left out, a lead is written for the goal), lead ({name, role, steps, tools}, optional), budget_tokens; ask takes id and question; tell takes id and text (the person's own words for that task's lead: it hears them at its next step, or as their answer when it waits on them); note takes text and kind (open_loop, talked_through, working); remember takes text, basis (stated or inferred, inferred needs evidence) and category (fact, rule, preference); nudge_voice takes toward (terse, warm, dry, playful, fewer, more) and reason (what they did that suggests it).",
+    # `B2465`. Pantheon Boards.
+    "board": "- ```board``` — the person's Kanban boards (Pantheon Boards, part of Apollo). Args (JSON): {\"action\": \"boards|new_board|list|get|add|update|move|comment|claim|release|plan|note|tick|link|propose|delegate\", ...}; list takes board (key or name) and column; get, claim, release take card (a ref like PAN-4); add takes board, title, body, kind, priority, labels, acceptance (lines); move takes card and column (an agent moves only a card it holds, never to Done); plan, note, comment take card and text; tick takes card and item (number from 1); link takes card, other, kind (blocks, duplicates, relates); propose takes card, lead_agent or lead, plan, why; delegate hands a card to an Apollo goal. File a new card for anything outside the card you hold.",
     "fleet": "- ```fleet``` — your team while you lead an Apollo task. Args (JSON): {\"action\": \"roster|delegate|ask|escalate\", ...}; roster takes need; delegate takes agent (optional; left out, a teammate is written for the job, shaped by lead {name, role, steps, tools}), brief and review_by (an agent id or person, optional); ask takes agent (or lead) and question; escalate: question, kind. A delegate's report comes back to you as a new run, so end this run after handing off.",
     "read_chat": "- ```read_chat``` — Read one of the user's own past chats through, in order, a page at a time — to summarise, quote or learn from a whole conversation, where a search shows only a match and a few lines around it. Args (JSON): {\"session_id\": \"<id from list_sessions or search_chats>\", \"from\": <message number, default 1>}; the answer says where the next page starts.",
     "pipeline": "- ```pipeline``` — Run a multi-step AI pipeline. Args (JSON) with ordered steps, each specifying a model and prompt. Use for complex workflows.",
@@ -4812,6 +4814,10 @@ def _build_system_prompt(
     global _cached_base_prompt, _cached_base_prompt_key
     if suppress_local_context:
         active_document = None
+    # The agent's own prompt says how a reply is drawn (`_build_base_prompt`),
+    # so the chat preface's copy of the same rules is not sent twice.
+    from src.chat_formatting import without_markdown_rules
+    messages = without_markdown_rules(messages)
 
     # With RAG tools, cache key includes the selected tools
     _rt_key = frozenset(relevant_tools) if relevant_tools else None
@@ -6239,6 +6245,12 @@ def _build_base_prompt(
     # A test double that keeps working when a function learns something new is
     # a test double describing the contract; one that breaks is describing the
     # shape, and the shape was never the point.
+    # How Pantheon draws a reply (`src/chat_formatting.py`), for every model on
+    # every agent turn: Apollo, its goal leads, code and agent chat alike. A
+    # fixed string at the end of the cached base, so the prefix stays static.
+    from src.chat_formatting import MARKDOWN_RULES
+    agent_prompt = agent_prompt + "\n\n" + MARKDOWN_RULES
+
     if context_report is not None:
         context_report["skill_index"] = list(skill_index_used)
     return agent_prompt, skill_index_block
