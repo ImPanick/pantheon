@@ -466,6 +466,10 @@ Re-measured 2026-12-09, after Pantheon Boards phases 1 and 2 (`B2465`, filed and
 
 **Direction as of 2026-12-09, after Pantheon Boards phases 1 and 2: the open count is rising, by the compliance map's two open rows.**
 
+Re-measured 2026-12-10, after the document editor's rows (each filed and closed in the same wave): the compliance map's two open rows have left the ten-wave window, so the window holds as many rows closed as filed and the open count reads **265 → 265**, flat. The two rows are still open; they are simply older than the window. The ship-line composition is unchanged: none of the last 40 `B` rows is on the ship line.
+
+**Direction as of 2026-12-10, after the document editor's rows: the open count is flat.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
