@@ -5,10 +5,10 @@
 # Changed by Odysseus, and further by Pantheon: the bound on concurrent
 # searches (`P15-06`) and the SPDX line above (`P0-18`).
 # Pantheon also searches the question when the model plans none (`B2029`),
-# keeps an evidence ledger the report is written from (`DR-1`), chooses what
-# it reads by meaning, credibility and the person's own search chain (`DR-2`),
-# reading the planner's yes as a tool argument is read (`B97`), and splits
-# sub-questions across parallel researchers under one search bound (`DR-3`).
+# keeps an evidence ledger the report is written from (`DR-1`), reads by
+# meaning, credibility and the person's own search chain (`DR-2`), reads
+# the planner's yes as a tool argument (`B97`), splits sub-questions across
+# researchers (`DR-3`), runs light work light (`DR-5`) and holds JSON (`DR-6`).
 # Upstream licence text (Tongyi DeepResearch): licenses/DeepResearch-Apache-2.0.txt
 # Attribution: CREDITS.md
 # This file as distributed in Pantheon: AGPL-3.0-or-later, see LICENSE.
@@ -214,6 +214,34 @@ Example claim: {{"claim": "X grew 12% in 2025", "quote": "Sales of X rose 12 per
 Return the JSON object with "rational", "evidence", "summary" and "claims" (at most 12 claims, an empty list if the page has nothing for the goal).
 """
 
+# `DR-6`. The shapes the run's JSON steps ask for, held to by a local model's
+# server; see `research_writer.json_reply`.
+_STR = {"type": "string"}
+PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "sub_questions": {"type": "array", "items": _STR},
+        "key_topics": {"type": "array", "items": _STR},
+        "success_criteria": _STR,
+        "perspectives": {"type": "array", "items": _STR},
+        "time_sensitive": {"type": "boolean"},
+        "needs_academic": {"type": "boolean"},
+    },
+    "required": ["sub_questions", "key_topics", "success_criteria", "perspectives",
+                 "time_sensitive", "needs_academic"],
+}
+QUERIES_SCHEMA = {"type": "array", "items": _STR, "minItems": 1}
+CLAIMS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "rational": _STR, "evidence": _STR, "summary": _STR,
+        "claims": {"type": "array", "items": {"type": "object", "properties": {
+            "claim": _STR, "quote": _STR, "sq": {"type": "integer"}},
+            "required": ["claim", "quote", "sq"]}},
+    },
+    "required": ["rational", "evidence", "summary", "claims"],
+}
+
 COVERAGE_QUERY_PROMPT = """\
 You are a research assistant planning web searches.
 
@@ -332,7 +360,13 @@ class DeepResearcher:
         parallel: Optional[str] = "off",
         parallel_token_cap: Optional[int] = None,
         count_tokens: bool = False,
+        light_llm: Optional[Tuple[str, str, Optional[Dict]]] = None,
     ):
+        # `DR-5`. ``(url, model, headers)`` for the light work of a run (the
+        # category, the searches and reading pages), or None for the run's
+        # own model; `research_handler.research_light_llm` chooses it.
+        self.light_llm = tuple(light_llm) if light_llm and light_llm[0] and light_llm[1] else None
+        self._light_billed = False
         # Count every paid token, team or not, for a caller that
         # charges the run to a budget (an Apollo lead's research).
         self.count_tokens = bool(count_tokens)
@@ -691,20 +725,50 @@ class DeepResearcher:
                    max_tokens: int = 4096, timeout: int = 60,
                    thinking: Optional[bool] = None) -> str:
         """Call the LLM asynchronously and strip thinking tags."""
+        return await self._call_model(
+            (self.llm_endpoint, self.llm_model, self.llm_headers), messages,
+            temperature=temperature, max_tokens=max_tokens, timeout=timeout,
+            thinking=thinking, counted=True)
+
+    async def _llm_light(self, messages: List[Dict], temperature: float = 0.3,
+                         max_tokens: int = 4096, timeout: int = 60,
+                         thinking: Optional[bool] = None) -> str:
+        """`DR-5`. Light work (the category, the searches, reading a page): on
+        the light model when the run has one, else exactly `_llm`. Its tokens
+        are counted only when that model is billed."""
+        lite = getattr(self, "light_llm", None)
+        if not lite:
+            kwargs = {"thinking": thinking} if thinking is not None else {}
+            return await self._llm(messages, temperature=temperature,
+                                   max_tokens=max_tokens, timeout=timeout, **kwargs)
+        return await self._call_model(
+            lite, messages, temperature=temperature, max_tokens=max_tokens,
+            timeout=timeout, thinking=thinking,
+            counted=bool(getattr(self, "_light_billed", False)))
+
+    async def _call_model(self, target, messages: List[Dict], *, temperature: float,
+                          max_tokens: int, timeout: int, thinking: Optional[bool],
+                          counted: bool) -> str:
         from src.llm_core import llm_call_async
+        url, model, headers = target
         kwargs = {"thinking": thinking} if thinking is not None else {}
+        # `DR-6`. A local model's server holds the reply to the step's shape.
+        # Paid APIs are left alone: not every one takes the field.
+        schema = research_writer.JSON_SCHEMA.get()
+        if schema is not None and research_workers.is_local(url):
+            kwargs["json_schema"] = schema
         response = await llm_call_async(
-            url=self.llm_endpoint,
-            model=self.llm_model,
+            url=url,
+            model=model,
             messages=messages,
             temperature=temperature,
             max_tokens=max_tokens,
-            headers=self.llm_headers,
+            headers=headers,
             timeout=timeout,
             **kwargs,
         )
         meter = getattr(self, "_meter", None)
-        if meter is not None:
+        if meter is not None and counted:
             meter.add(messages, response)
         return strip_thinking(response)
 
@@ -715,14 +779,14 @@ class DeepResearcher:
         """LLM analyzes the question and creates a research plan."""
         prompt = current_date_context() + RESEARCH_PLAN_PROMPT.format(question=question)
         try:
-            response = await self._llm(
-                [{"role": "user", "content": prompt}],
+            # `DR-6`: held to its shape, and asked once more if it is not JSON.
+            response, parsed = await research_writer.json_reply(
+                self._llm, [{"role": "user", "content": prompt}],
+                self._parse_json_object, PLAN_SCHEMA,
                 temperature=0.3,
                 max_tokens=1024,
                 timeout=getattr(self, "planning_timeout", 90),
             )
-            # Try to parse as JSON for structured plan
-            parsed = self._parse_json_object(response)
             if isinstance(parsed, dict):
                 sqs = parsed.get("sub_questions")
                 if isinstance(sqs, list):
@@ -763,7 +827,7 @@ class DeepResearcher:
             f"Respond with ONLY the category name, nothing else."
         )
         try:
-            result = await self._llm(
+            result = await self._llm_light(
                 [{"role": "user", "content": prompt}],
                 temperature=0, max_tokens=20, timeout=15,
                 thinking=False,   # upstream Odysseus e4cc8ef: one word needs no reasoning
@@ -862,13 +926,14 @@ class DeepResearcher:
             )
 
         try:
-            response = await self._llm(
-                [{"role": "user", "content": prompt}],
+            response, queries = await research_writer.json_reply(
+                self._llm_light, [{"role": "user", "content": prompt}],
+                lambda r: self._parse_json_array(r) or None, QUERIES_SCHEMA,   # `DR-6`
                 temperature=0.5,
                 max_tokens=4096,
                 timeout=getattr(self, "query_timeout", 120),
             )
-            queries = self._parse_json_array(response)
+            queries = queries or []
             # Deduplicate
             new_queries = [q for q in queries if q not in self.queries_used]
             if not new_queries and round_num == 1 and not report:
@@ -962,6 +1027,8 @@ class DeepResearcher:
         nothing and is never capped. A caller that charges the run to a budget
         (`count_tokens`: an Apollo lead's research) has it counted with no team too; the cap only
         ever stops a team."""
+        if getattr(self, "light_llm", None):
+            self._light_billed = await asyncio.to_thread(research_workers.billed, self.light_llm[0])
         mode, _n = research_workers.parse(getattr(self, "parallel", "off"))
         if mode == "off" and not getattr(self, "count_tokens", False):
             self._meter = research_workers.TokenMeter(False, 0)
@@ -980,8 +1047,11 @@ class DeepResearcher:
         if research_workers.parse(raw)[0] == "off":
             self.workers_planned, self.workers_why = 1, "off"
             return
+        # `DR-5`. Researchers do the light work, so a light local model
+        # decides Auto as the run's own model would.
+        lite = getattr(self, "light_llm", None)
         n, why = await asyncio.to_thread(
-            research_workers.resolve, raw, self.llm_endpoint,
+            research_workers.resolve, raw, lite[0] if lite else self.llm_endpoint,
             len(self.sub_questions or []), self.category)
         self.workers_planned, self.workers_why = n, why
         if n > 1:
@@ -1299,18 +1369,19 @@ class DeepResearcher:
         sq_text = ("Sub-questions:\n" + "\n".join(f"{i + 1}. {q}" for i, q in enumerate(sqs))
                    if sqs else "There are no sub-questions; use sq 0.")
         try:
-            response = await self._llm(
+            response, parsed = await research_writer.json_reply(
+                self._llm_light,
                 [
                     {"role": "user", "content": CLAIM_EXTRACTOR.format(goal=question, sub_questions=sq_text)},
                     untrusted_context_message(
                         "document" if url.startswith(research_retrieval.LIBRARY_SCHEME) else "webpage",
                         content),
                 ],
+                self._parse_json_object, CLAIMS_SCHEMA,   # `DR-6`
                 temperature=0.2,
                 max_tokens=3072,
                 timeout=self.extraction_timeout,
             )
-            parsed = self._parse_json_object(response)
             if parsed:
                 parsed["url"] = url
                 parsed["title"] = title or page.get("title", "")

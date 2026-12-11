@@ -2287,6 +2287,9 @@ var _SEARCH_PROVIDER_LOGOS = {
 async function initResearchSettings() {
   var epSel = el('set-researchEndpoint');
   var modelSel = el('set-researchModel');
+  // `DR-5`. The light work model: empty is the model above.
+  var lightEpSel = el('set-researchLightEndpoint');
+  var lightModelSel = el('set-researchLightModel');
   var tokensInput = el('set-researchMaxTokens');
   var extractTimeoutInput = el('set-researchExtractTimeout');
   var planTimeoutInput = el('set-researchPlanTimeout');     // H18
@@ -2311,7 +2314,17 @@ async function initResearchSettings() {
   try {
     endpoints = await _fetchModelEndpoints();
     _fillEndpointSelect(epSel, endpoints, epSel.value, true);
+    if (lightEpSel) _fillEndpointSelect(lightEpSel, endpoints, lightEpSel.value, true);
   } catch (e) { console.warn('Failed to load endpoints for research', e); }
+
+  function refreshLightModels(selectedModel) {
+    if (!lightEpSel || !lightModelSel) return;
+    var ep = endpoints.find(function(e) { return e.id === lightEpSel.value; });
+    _fillModelSelect(lightModelSel, ep ? ep.models : [], selectedModel, true);
+    [lightEpSel, lightModelSel].forEach(function(s) {
+      if (s.options[0] && s.options[0].value === '') s.options[0].textContent = 'Same as above';
+    });
+  }
 
   function refreshModels(selectedModel) {
     var epId = epSel.value;
@@ -2366,6 +2379,8 @@ async function initResearchSettings() {
     _fb.chat = [settings.default_endpoint_id || '', settings.default_model || ''];
     if (settings.research_endpoint_id) epSel.value = settings.research_endpoint_id;
     refreshModels(settings.research_model || '');
+    if (lightEpSel && settings.research_light_endpoint_id) lightEpSel.value = settings.research_light_endpoint_id;
+    refreshLightModels(settings.research_light_model || '');
     if (settings.research_max_tokens) tokensInput.value = settings.research_max_tokens;
     if (settings.research_extraction_timeout_seconds) extractTimeoutInput.value = settings.research_extraction_timeout_seconds;
     // H18. Two lightweight LLM calls happen before any search starts, and
@@ -2399,6 +2414,10 @@ async function initResearchSettings() {
     } else {
       parts.push(_sayFallback().said);   // `B1504`: what runs, not "chat defaults"
     }
+    if (lightEpSel && lightEpSel.value) {
+      var lName = lightEpSel.options[lightEpSel.selectedIndex].textContent;
+      parts.push('Light work: ' + lName + ' / ' + (lightModelSel.value ? lightModelSel.value.split('/').pop() : 'auto'));
+    }
     if (tokensInput.value) {
       parts.push('Max tokens: ' + tokensInput.value);
     }
@@ -2424,6 +2443,10 @@ async function initResearchSettings() {
       research_endpoint_id: epSel.value,
       research_model: modelSel.value,
     };
+    if (lightEpSel && lightModelSel) {
+      payload.research_light_endpoint_id = lightEpSel.value;
+      payload.research_light_model = lightEpSel.value ? lightModelSel.value : '';
+    }
     var tv = parseInt(tokensInput.value, 10);
     if (tv && tv >= 1024) payload.research_max_tokens = tv;
     var et = parseInt(extractTimeoutInput.value, 10);
@@ -2470,6 +2493,8 @@ async function initResearchSettings() {
     saveResearch();
   });
   modelSel.addEventListener('change', saveResearch);
+  if (lightEpSel) lightEpSel.addEventListener('change', function() { refreshLightModels(''); saveResearch(); });
+  if (lightModelSel) lightModelSel.addEventListener('change', saveResearch);
   tokensInput.addEventListener('change', saveResearch);
   extractTimeoutInput.addEventListener('change', saveResearch);
   planTimeoutInput.addEventListener('change', saveResearch);    // H18

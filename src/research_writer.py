@@ -20,6 +20,7 @@ JSON still yields a report built from what the run found.
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
@@ -138,6 +139,76 @@ def parse_json(text: str, want=dict):
     return None
 
 
+# `DR-6`. Local-model hardening. A step that wants JSON names its shape; a
+# local model is held to it by its server (`llm_core`'s ``json_schema``), and
+# a reply that still is not the JSON asked for is sent back once to be fixed
+# before the step falls back. The shape travels in a context variable so every
+# model call of the step (the run's `_llm`, a test's fake) is left as it was.
+JSON_SCHEMA: contextvars.ContextVar = contextvars.ContextVar("research_json_schema", default=None)
+
+REPAIR_PROMPT = ("That reply was not the JSON asked for. Reply again with only the JSON, "
+                 "with no other words and no code fence.")
+
+
+async def json_reply(llm: "LLM", messages: List[dict], parse: Callable, schema: Optional[dict],
+                     **kwargs):
+    """Ask, parse, and once more if the reply did not parse. Returns the reply
+    the value came from and the value, None when neither reply parsed."""
+    token = JSON_SCHEMA.set(schema)
+    try:
+        reply = await llm(messages, **kwargs)
+        value = parse(reply)
+        if value is not None:
+            return reply, value
+        logger.info("A reply was not the JSON asked for; asking once more")
+        try:
+            fixed = await llm(list(messages) + [
+                {"role": "assistant", "content": (reply or "")[:4000]},
+                {"role": "user", "content": REPAIR_PROMPT},
+            ], **{**kwargs, "temperature": 0.0})
+        except Exception as e:
+            logger.warning("JSON repair failed: %s", e)
+            return reply, None
+        value = parse(fixed)
+        return (fixed, value) if value is not None else (reply, None)
+    finally:
+        JSON_SCHEMA.reset(token)
+
+
+def _list_of(item: dict) -> dict:
+    return {"type": "array", "items": item}
+
+
+_STR = {"type": "string"}
+_IDS = _list_of(_STR)
+
+OUTLINE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "sections": _list_of({"type": "object", "properties": {
+            "heading": _STR, "focus": _STR, "evidence": _IDS},
+            "required": ["heading", "focus", "evidence"]}),
+        "disagreements": _list_of({"type": "object", "properties": {
+            "topic": _STR, "evidence": _IDS}, "required": ["topic", "evidence"]}),
+    },
+    "required": ["sections", "disagreements"],
+}
+
+FRAME_SCHEMA = {
+    "type": "object",
+    "properties": {"title": _STR, "summary": _STR, "conclusion": _STR},
+    "required": ["title", "summary", "conclusion"],
+}
+
+VERIFY_SCHEMA = _list_of({
+    "type": "object",
+    "properties": {"s": {"type": "integer"},
+                   "verdict": {"type": "string", "enum": ["supported", "partial", "unsupported"]},
+                   "fix": _STR},
+    "required": ["s", "verdict", "fix"],
+})
+
+
 def _ids(value, ledger: EvidenceLedger) -> List[str]:
     out = []
     for x in value if isinstance(value, list) else []:
@@ -195,9 +266,10 @@ async def build_outline(llm: LLM, question: str, sub_questions: Sequence[str],
     sections: List[dict] = []
     disagreements: List[dict] = []
     try:
-        reply = await llm([{"role": "user", "content": prompt}], temperature=0.2,
-                          max_tokens=3072, timeout=timeout)
-        data = parse_json(reply, dict) or {}
+        _, data = await json_reply(llm, [{"role": "user", "content": prompt}],
+                                   lambda r: parse_json(r, dict), OUTLINE_SCHEMA,
+                                   temperature=0.2, max_tokens=3072, timeout=timeout)
+        data = data or {}
         for s in data.get("sections") or []:
             if not isinstance(s, dict) or not str(s.get("heading", "")).strip():
                 continue
@@ -271,10 +343,10 @@ async def write_frame(llm: LLM, question: str, sections: Sequence[Tuple[str, str
                       *, timeout: int = 180) -> Dict[str, str]:
     body = "\n\n".join(f"## {h}\n{t[:3000]}" for h, t in sections)
     try:
-        reply = await llm([{"role": "user", "content": FRAME_PROMPT.format(
-            question=question, sections=body)}],
+        _, data = await json_reply(llm, [{"role": "user", "content": FRAME_PROMPT.format(
+            question=question, sections=body)}], lambda r: parse_json(r, dict), FRAME_SCHEMA,
             temperature=0.3, max_tokens=1536, timeout=timeout)
-        data = parse_json(reply, dict) or {}
+        data = data or {}
         return {k: str(data.get(k) or "").strip() for k in ("title", "summary", "conclusion")}
     except Exception as e:
         logger.warning("Report frame failed: %s", e)
@@ -310,12 +382,12 @@ async def verify_section(llm: LLM, text: str, ledger: EvidenceLedger, *,
                 quotes.append(f'  [{eid}] "{(e.get("quote") or e["claim"])[:420]}"')
         items.append(f"S{n}: {s}\n" + "\n".join(quotes))
     try:
-        reply = await llm([{"role": "user", "content": VERIFY_PROMPT.format(
-            items="\n\n".join(items))}], temperature=0.0, max_tokens=2048, timeout=timeout)
+        _, verdicts = await json_reply(llm, [{"role": "user", "content": VERIFY_PROMPT.format(
+            items="\n\n".join(items))}], lambda r: parse_json(r, list), VERIFY_SCHEMA,
+            temperature=0.0, max_tokens=2048, timeout=timeout)
     except Exception as e:
         logger.warning("Verification failed: %s", e)
         return text, 0, 0
-    verdicts = parse_json(reply, list)
     if not verdicts:
         return text, 0, 0
     checked = held = 0

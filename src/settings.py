@@ -822,6 +822,10 @@ DEFAULT_SETTINGS = {
     "you_com_api_key": "",   # `B2473`
     "research_endpoint_id": "",
     "research_model": "",
+    # `DR-5`. The model for a run's light work (category, searches, reading
+    # pages); empty, the run's own model does it all.
+    "research_light_endpoint_id": "",
+    "research_light_model": "",
     "research_search_provider": "",
     "research_max_tokens": 16384,
     "research_extraction_timeout_seconds": 90,
@@ -2109,6 +2113,7 @@ _PER_USER_KEYS = {
     "default_endpoint_id", "default_model",
     "utility_endpoint_id", "utility_model", "utility_model_fallbacks",
     "research_endpoint_id", "research_model",
+    "research_light_endpoint_id", "research_light_model",   # `DR-5`
 }
 
 

@@ -58,6 +58,7 @@ _ENDPOINT_SETTING_FIELDS = {
     "default_endpoint_id":  ("default_model",  "Default Model"),
     "utility_endpoint_id":  ("utility_model",   "Utility Model"),
     "research_endpoint_id": ("research_model",  "Deep Research"),
+    "research_light_endpoint_id": ("research_light_model", "Deep Research light work"),   # `DR-5`
     "task_endpoint_id":     ("task_model",       "Background Tasks"),
 }
 

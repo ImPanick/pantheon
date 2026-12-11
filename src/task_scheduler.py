@@ -7392,7 +7392,7 @@ class TaskScheduler:
         from core.database import Session as DbSession, ChatMessage
         from src.deep_research import DeepResearcher
         from src.research_retrieval import enabled_academic_sources
-        from src.research_handler import RESEARCH_DATA_DIR, ResearchHandler, research_run_settings
+        from src.research_handler import RESEARCH_DATA_DIR, ResearchHandler, research_light_llm, research_run_settings
         from src.research_utils import strip_thinking
         from src.settings import get_setting
 
@@ -7453,6 +7453,8 @@ class TaskScheduler:
             # `DR-3`. A scheduled run takes the install's parallel setting
             # and its paid-token cap, as a panel run does.
             parallel=get_setting("research_parallel", "auto"),
+            # `DR-5`. And the light work model, as a panel run does.
+            light_llm=await asyncio.to_thread(research_light_llm, endpoint_url, model, task.owner or None),
         )
 
         started_ts = time.time()

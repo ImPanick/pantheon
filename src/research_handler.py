@@ -66,6 +66,46 @@ def research_run_settings(get_setting, *, extraction_timeout=None, extraction_co
     )
 
 
+LIGHT_PREFIX = "research_light"
+
+
+def research_light_llm(main_url: Optional[str], main_model: Optional[str] = None,
+                       owner: Optional[str] = None):
+    """`DR-5`. ``(url, model, headers)`` for a run's light work (the category,
+    its searches and reading pages), from the Deep Research card's Light work
+    model, or None when the run's own model does it all.
+
+    None when the setting is empty (it never falls back to the Utility or chat
+    model, as the main research model does), when it does not resolve to a
+    model, when it is the run's own model, and when it would move work off a
+    model that costs nothing onto one that is billed: a run on a local model
+    stays local, so its pages are never sent to a paid model the person did
+    not point this run at."""
+    try:
+        from src.settings import get_user_setting_pair, load_settings
+        ep_id, _model = get_user_setting_pair(f"{LIGHT_PREFIX}_endpoint_id", f"{LIGHT_PREFIX}_model",
+                                              owner or "", load_settings())
+    except Exception:  # noqa: BLE001
+        return None
+    if not ep_id:
+        return None
+    try:
+        from src.endpoint_resolver import resolve_endpoint
+        url, model, headers = resolve_endpoint(LIGHT_PREFIX, owner=owner)
+    except Exception as exc:  # noqa: BLE001
+        logger.info("research: light model did not resolve (%s)", exc)
+        return None
+    if not url or not model:
+        return None
+    from src import research_workers
+    if research_workers.billed(url) and not research_workers.billed(main_url):
+        logger.info("research: light model is billed and the run's model is not; not used")
+        return None
+    if url == main_url and model == main_model:
+        return None
+    return (url, model, headers)
+
+
 def _format_probe_failure(model: str, exc: Exception) -> str:
     """Turn a failed research model probe into a user-facing message."""
     detail = getattr(exc, "detail", None)
@@ -910,6 +950,8 @@ class ResearchHandler:
                 # `DR-3`. Researchers at once, and the paid-token cap on them.
                 parallel=(get_setting("research_parallel", "auto")
                           if parallel is None else parallel),
+                # `DR-5`. The light work on the light model, when one is set.
+                light_llm=await asyncio.to_thread(research_light_llm, llm_endpoint, llm_model, owner),
             )
             if _task_entry is not None:
                 _task_entry["researcher"] = researcher

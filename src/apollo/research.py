@@ -184,7 +184,7 @@ async def research(owner: str, session_id: Any, args: Dict[str, Any]) -> Dict[st
         return {"error": refused.sentence, "exit_code": 1}
 
     from src.deep_research import DeepResearcher
-    from src.research_handler import live, research_run_settings
+    from src.research_handler import live, research_light_llm, research_run_settings
     from src.research_retrieval import enabled_academic_sources
     from src.settings import get_setting
 
@@ -217,6 +217,9 @@ async def research(owner: str, session_id: Any, args: Dict[str, Any]) -> Dict[st
         # Charged in full to the goal below, so the run counts every paid
         # token, not only a team's.
         count_tokens=True,
+        # `DR-5`. The person's light work model, held to the same rule: it
+        # never moves work from a model that costs nothing to one billed.
+        light_llm=await asyncio.to_thread(research_light_llm, spot["url"], spot["model"], owner),
     )
     entry["researcher"] = researcher
     research_handler.track(rid, entry)

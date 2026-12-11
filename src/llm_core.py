@@ -2768,8 +2768,16 @@ async def llm_call_async(
     max_tokens_floor: Optional[int] = None,
     thinking: Optional[bool] = None,
     reasoning_level: Optional[str] = None,
+    json_schema: Optional[Dict] = None,
 ) -> str | tuple[str, str]:
     """Asynchronous LLM call using httpx with connection pooling, timeout, retry logic, and performance logging.
+
+    ``json_schema`` (`B2536`, `DR-6`) asks the server to hold the reply to a
+    JSON shape: ``response_format`` on the OpenAI-compatible path (LM Studio,
+    llama.cpp, vLLM, Ollama's /v1), ``format`` on Ollama's own API. A server
+    that refuses the field is sent the request again once without it, so the
+    caller's own parsing and repair still decide. Opt-in; Deep Research passes
+    it for self-hosted models only.
 
     ``reasoning_level`` (`B2123`) carries a turn's composer effort into a
     non-streaming call that is part of that turn — the agent loop's closing
@@ -2841,6 +2849,8 @@ async def llm_call_async(
         url, model, messages_copy, temperature, max_tokens, headers=headers,
         explicit_params=explicit_params, sampling=_model_sampling,
     )
+    if json_schema:   # `B2536`: a held reply is not the same answer as a free one
+        cache_key = f"{cache_key}:schema:{hashlib.sha256(json.dumps(json_schema, sort_keys=True).encode()).hexdigest()[:16]}"
     cached_response = _get_cached_response(cache_key)
     if cached_response:
         logger.debug(f"Returning cached response for key: {cache_key}")
@@ -2915,6 +2925,7 @@ async def llm_call_async(
 
     _length_key = None   # `B1029`; set only on the OpenAI-compatible payload
     _resent = False
+    _schema_key = None   # `B2536`: the field that carries ``json_schema``, if sent
     if provider == "anthropic":
         target_url = _normalize_anthropic_url(url)
         h = _build_anthropic_headers(headers)
@@ -2933,6 +2944,9 @@ async def llm_call_async(
         )
         await asyncio.to_thread(_model_settings.apply_to_payload, payload, url, model,
                                 ollama_native=True)   # `B2476`
+        if json_schema:
+            payload["format"] = json_schema
+            _schema_key = "format"
     else:
         target_url = _normalize_openai_chat_url(url)
         h = _provider_headers(provider, headers)
@@ -2966,6 +2980,10 @@ async def llm_call_async(
                                     reasoning_level)
         await asyncio.to_thread(_apply_local_profiles, payload, url, target_url, model,
                                 session_id, explicit_params)   # `B1588`
+        if json_schema:
+            payload["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": "reply", "strict": True, "schema": json_schema}}
+            _schema_key = "response_format"
 
     _prompt_cache.apply(payload, provider=provider, url=url, model=model, session_id=session_id)   # `B2132`
 
@@ -2989,6 +3007,14 @@ async def llm_call_async(
                 r = await httpx_post_kimi_aware_async(client, target_url, h, json=payload, timeout=call_timeout)
             duration = time.time() - start
             if not r.is_success:
+                # `B2536`: a server that does not take the JSON shape is sent
+                # the request without it, once. Not a retry either.
+                if _schema_key and _schema_key in payload and r.status_code in (400, 422):
+                    logger.info("[llm] %s refused %s (%s); sending without it",
+                                _host_key(target_url), _schema_key, r.status_code)
+                    payload.pop(_schema_key, None)
+                    attempt -= 1
+                    continue
                 # `B1029`, as `stream_llm`: once, asking for what the server
                 # said it can serve. Not a retry, so it spends no attempt.
                 if _length_key and max_tokens_floor is not None:   # `B1089`
