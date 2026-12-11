@@ -482,6 +482,10 @@ Re-measured 2026-12-11, after the chat naming row (`B2516`, filed open and claim
 
 **Direction as of 2026-12-11, after the chat naming row: the open count is rising.**
 
+Re-measured 2026-12-11, after the suggestion, emoji and chat-room rows (`B2517` to `B2519`, each filed open and claimed until the owner has tested it): the ten distinct headlines read **11 filed, 7 closed**, open **265 → 269**, done 88.8 % → 88.6 %, rising by those three rows. The ship-line composition is unchanged: none of the last 40 `B` rows (`B2464`–`B2519`) is on the ship line.
+
+**Direction as of 2026-12-11, after the suggestion, emoji and chat-room rows: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
