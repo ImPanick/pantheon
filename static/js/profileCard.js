@@ -104,11 +104,11 @@ export const FIELD_INPUTS = {
   phone: 'settings-profile-phone', bio: 'settings-profile-bio', skills: 'settings-profile-skills',
 };
 // Who may see a field is chosen beside it; the display name is always shown.
-const visId = (field) => `settings-profile-vis-${field}`;
+const visSelect = (field) => document.getElementById(`settings-profile-vis-${field}`);
 const LEVEL_ORDER = ['everyone', 'groups', 'admins', 'me'];
 
 function _fillVisibility(spec, levels) {
-  const sel = $(visId(spec.name));
+  const sel = visSelect(spec.name);
   if (!sel) return;
   const widest = LEVEL_ORDER.indexOf(spec.widest || 'everyone');
   sel.replaceChildren();
@@ -182,7 +182,7 @@ export async function saveProfile() {
   }
   const visibility = {};
   for (const field of [...Object.keys(FIELD_INPUTS), 'avatar']) {
-    const sel = $(visId(field));
+    const sel = visSelect(field);
     if (sel && sel.value) visibility[field] = sel.value;
   }
   if (Object.keys(visibility).length) body.visibility = visibility;
