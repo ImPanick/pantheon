@@ -234,6 +234,7 @@ html.cockpit[data-ck-finish="hairline"] .bd-card[data-priority="urgent"].is-open
 html.cockpit[data-ck-finish="hairline"] .bd-badge { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-pri { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-label { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .bd-row { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-who.is-agent { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .bd-quick { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-input { border-radius: 6px; }
