@@ -3143,20 +3143,30 @@ export function needsAutoName(name) {
  * chat" until the page was reloaded. The page looks again, further apart
  * each time, until the chat has its name or the server's own wait for the
  * title (60 s) is over. A chat that already has a name is looked at once.
+ *
+ * `B2516`. A title can take longer than that: the server waits its turn at a
+ * busy local model, and asks the chat's own model when the first one cannot
+ * name it. While the list says the server is still naming the chat
+ * (`naming`), the page keeps looking every 15 s, for five minutes at most.
  */
 export const CHAT_NAME_LOOKS_MS = [3000, 8000, 15000, 30000, 65000];
+export const CHAT_NAME_NAMING_EVERY_MS = 15000;
+export const CHAT_NAME_LONGEST_MS = 300000;
 export function watchForChatName(sessionId, { load = () => loadSessions(), list = () => sessions, wait = setTimeout } = {}) {
   let look = 0;
-  const next = () => {
-    const delay = CHAT_NAME_LOOKS_MS[look] - (look ? CHAT_NAME_LOOKS_MS[look - 1] : 0);
-    look += 1;
+  let at = 0;
+  const next = (delay) => {
     wait(async () => {
+      at += delay;
+      look += 1;
       try { await load(); } catch (_) { return; }
       const s = sessionId ? list().find((x) => x.id === sessionId) : null;
-      if (s && needsAutoName(s.name) && look < CHAT_NAME_LOOKS_MS.length) next();
+      if (!s || !needsAutoName(s.name)) return;
+      if (look < CHAT_NAME_LOOKS_MS.length) next(CHAT_NAME_LOOKS_MS[look] - CHAT_NAME_LOOKS_MS[look - 1]);
+      else if (s.naming && at + CHAT_NAME_NAMING_EVERY_MS <= CHAT_NAME_LONGEST_MS) next(CHAT_NAME_NAMING_EVERY_MS);
     }, delay);
   };
-  next();
+  next(CHAT_NAME_LOOKS_MS[0]);
 }
 
 export function getSessions() {

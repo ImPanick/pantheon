@@ -187,7 +187,11 @@ def test_no_model_to_name_with_is_said_in_the_log(monkeypatch, caplog):
     monkeypatch.setattr(task_endpoint, "resolve_side_job_endpoint",
                         lambda url, model, headers, owner=None: ("", "", {}))
     manager = _Manager()
+    # `B2516`: the chat's own model names it when no side-job model can, so
+    # "no model" is a chat with none of its own either.
+    sess = _sess()
+    sess.endpoint_url, sess.model = "", ""
     with caplog.at_level(logging.WARNING, logger="routes.chat_helpers"):
-        asyncio.run(auto_name_session(manager, _sess()))
+        asyncio.run(auto_name_session(manager, sess))
     assert manager.named == []
     assert any("no model to name it with" in r.getMessage() for r in caplog.records)
