@@ -393,8 +393,12 @@ It was 552 until 2026-09-18, and the one that arrived is named rather than
     # accent once, `--ctl-accent: var(--accent, var(--red))` on `:root` in
     # style.css; every `.ctl-*` control reads that token instead of spelling
     # the fallback itself.
-    assert len(exact) == 551, (
-        f"expected 551 sites spelling the fallback `var(--red)` exactly, found "
+    # 551 -> 555: the Boards sidebar (`claude/boards-priority-colours`, in dev
+    # 2026-12-10), four tints and fills — `.boards-side-key`'s tint, the
+    # current row's tint and two count-badge fills. Its key label's `color`
+    # was a fifth, and is `--chip-on-fg` instead (`B2514`), as `B1552`'s was.
+    assert len(exact) == 555, (
+        f"expected 555 sites spelling the fallback `var(--red)` exactly, found "
         f"{len(exact)}. If a site was legitimately added or removed, move this "
         "number and say which site in the commit — do not widen the assertion."
     )
@@ -413,13 +417,15 @@ It was 552 until 2026-09-18, and the one that arrived is named rather than
         if painted == red:
             resolving.append(expr)
     # 558 -> 559: the same `--ctl-accent` site (PR 60) as above.
-    assert len(resolving) == 559, (
-        f"expected 559 sites whose fallback resolves to the theme's red, found "
+    # 559 -> 563: the Boards sidebar's four (above).
+    assert len(resolving) == 563, (
+        f"expected 563 sites whose fallback resolves to the theme's red, found "
         f"{len(resolving)}"
     )
     # 810 -> 811: the same `--ctl-accent` site (PR 60).
-    assert len(_var_uses("accent")) == 811, (
-        f"expected 811 uses of --accent in total, found {len(_var_uses('accent'))}"
+    # 811 -> 815: the Boards sidebar's four (above).
+    assert len(_var_uses("accent")) == 815, (
+        f"expected 815 uses of --accent in total, found {len(_var_uses('accent'))}"
     )
 
 

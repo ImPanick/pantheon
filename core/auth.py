@@ -1111,9 +1111,20 @@ class AuthManager:
             {"username": u, "id": d.get("id"), "is_admin": d.get("is_admin", False),
              "display_name": str(((d.get("profile") or {}) if isinstance(d.get("profile"), dict) else {}).get("display_name") or ""),
              "role": self.get_role(u),
-             "privileges": self.get_privileges(u)}
+             "privileges": self.get_privileges(u),
+             # `P11-11`. Which privileges are this person's own, set on them
+             # rather than come from their role or the defaults, so the
+             # Users panel can offer the way back (`None` clears one).
+             "own_privileges": self._own_privilege_keys(d)}
             for u, d in self.users.items()
         ]
+
+    @staticmethod
+    def _own_privilege_keys(row: Any) -> List[str]:
+        stored = row.get("privileges") if isinstance(row, dict) else None
+        if not isinstance(stored, dict) or row.get("is_admin"):
+            return []
+        return sorted(k for k in stored if k in DEFAULT_PRIVILEGES)
 
     def get_privileges(self, username: str) -> Dict[str, Any]:
         """Get privileges for a user. Admins get all privileges.

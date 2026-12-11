@@ -489,6 +489,47 @@ ROUTES: Dict[str, Tuple[str, str]] = {
     # keeps): the caller reads the folder again. "available" false is a
     # system without inotify; the caller polls `list` instead.
     "watch": ("POST", "/v1/users/{account}/watch"),
+    # ── own images (the owner, 2026-12-10), added. The VM backend's host only.
+    # An admin gives the host an operating-system image of their own — a live
+    # ISO, a raw disk image or a qcow2 — by uploading it or by a link Pantheon
+    # fetches, and chooses who runs it ("Direct image upload, and the link. For
+    # admin controls, admin only. Admins provide the image to the backend.").
+    # A person assigned one gets, as their machine, that image booted on a
+    # throwaway disk made fresh at every start. Pantheon's own software is not
+    # in it, so only the screen, keyboard and mouse reach it: `screenshot`,
+    # `input` and `control` are answered by the host itself (QEMU's screen and
+    # input), `desktop` answers `available: false` with `OWN_IMAGE_SCREEN_WHY`,
+    # and every other per-account route answers `unavailable` with
+    # `OWN_IMAGE_ONLY_SCREEN`. Every other backend answers `not_found` to these
+    # three routes and refuses `config`'s `own_images` (`400`).
+    #
+    # The library:
+    #   -> {"images": [OWN_IMAGE_FIELDS ...], "max_bytes": int,
+    #       "free_bytes": int | null}
+    "own_images": ("GET", "/v1/own-images"),
+    # One image, as the request body itself (not JSON): `Content-Length` is
+    # required and at most OWN_IMAGE_MAX_BYTES and the free space; the query
+    # carries "name" (1..OWN_IMAGE_NAME_MAX printable characters) and,
+    # optionally, "sha256" (64 hex) which the bytes must match. The host reads
+    # the format from the bytes (OWN_IMAGE_FORMATS) and refuses anything else,
+    # and a qcow2 that names a backing or data file (it could point at another
+    # person's disk) — `400 bad_request` with a sentence; too big is
+    # `413 too_large`.
+    #   -> {"image": OWN_IMAGE_FIELDS}
+    "own_image_add": ("PUT", "/v1/own-images"),
+    # Takes the image out of the library. Everyone assigned it is put back on
+    # Pantheon's desktop, and a machine running it is powered off first.
+    #   -> {"removed": bool, "people": [account, ...] (the ones moved back)}
+    "own_image_remove": ("DELETE", "/v1/own-images/{image}"),
+    # And `config` takes
+    #   "own_images": {"people": {account: image id}}
+    # which replaces the whole map (an account not named runs Pantheon's own
+    # desktop); an id the library does not hold is `400`. A running machine
+    # whose image changes powers off cleanly and boots the new one on its next
+    # use. The host's `health` (with the token) and `config` answer
+    #   "own_images": {"people": {account: image id}, "count": int}
+    # and its `ensure` and `account` answers add
+    #   "own_image": {"id", "name", "format"} | null
 }
 
 # ── what the fields may hold ──────────────────────────────────────────────────
@@ -794,6 +835,27 @@ DEFAULT_PLACEMENT = "own"
 SHARED_MACHINE = "shared"
 MAX_PLACEMENT_PEOPLE = 10_000
 
+# Own images (`ROUTES["own_images"]`). `iso` boots as a read-only CD with an
+# empty throwaway disk beside it; `raw` and `qcow2` boot from a throwaway
+# overlay on top of the image, which itself is never written.
+OWN_IMAGE_FORMATS = ("iso", "raw", "qcow2")
+# What the library says of each image.
+OWN_IMAGE_FIELDS = ("id", "name", "format", "bytes", "sha256", "added")
+OWN_IMAGE_ID_RE = re.compile(r"^img-[0-9a-f]{12}$")
+OWN_IMAGE_NAME_MAX = 80
+# The host's own ceiling. An admin's own cap (Pantheon's
+# `workstation_own_image_max_gib`) sits under it.
+OWN_IMAGE_MAX_BYTES = 128 * 1024 ** 3
+# The empty disk an ISO boots beside, and the most a raw/qcow2 overlay may grow
+# to, in GiB. Sparse: it takes only what the machine writes, and it is thrown
+# away when the machine powers off.
+OWN_IMAGE_SCRATCH_GIB = 32
+OWN_IMAGE_SCREEN_WHY = ("This machine runs an image of its own, so it shows as pictures: "
+                        "take over to use its mouse and keyboard.")
+OWN_IMAGE_ONLY_SCREEN = ("Your workstation runs {name}, an image an admin gave it. Pantheon "
+                         "can see its screen and use its keyboard and mouse, and nothing else: "
+                         "no shell, files, browser or phone tools.")
+
 # ── the network mode in force (`P20-06`, additive) ────────────────────────────
 #
 # THE ADVERSARY (`Law 17`, named in `D-2026-09-30-03`): content the agent reads
@@ -986,12 +1048,18 @@ def project_folder_of(account: str) -> str:
     return account[len(ACCOUNT_PREFIX):]
 
 
-def route_path(name: str, account: Optional[str] = None) -> Tuple[str, str]:
+def route_path(name: str, account: Optional[str] = None, *,
+               image: Optional[str] = None) -> Tuple[str, str]:
     """`(method, path)` for a route name, refusing a name not in `ROUTES` and
-    an account that does not match `ACCOUNT_RE`."""
+    an account that does not match `ACCOUNT_RE` — and, for the own-image
+    routes, an image id that does not match `OWN_IMAGE_ID_RE`."""
     if name not in ROUTES:
         raise KeyError(f"no workstation route named {name!r}")
     method, template = ROUTES[name]
+    if "{image}" in template:
+        if not image or not OWN_IMAGE_ID_RE.match(image):
+            raise ValueError(f"{image!r} is not an own image id")
+        return method, template.format(image=image)
     if "{account}" in template:
         if not account or not ACCOUNT_RE.match(account):
             raise ValueError(f"{account!r} is not a workstation account")
@@ -1048,4 +1116,8 @@ __all__ = [
     "PROC_MAX_WAIT_MS", "PROC_RING_BYTES", "PROC_STREAMS", "SEARCH_ACTIONS", "SEARCH_CASES",
     "SEARCH_MAX_FILES", "SEARCH_MAX_RESULTS", "SEARCH_TIMEOUT_S", "WATCH_KINDS",
     "WATCH_MAX_DIRS", "WATCH_MAX_EVENTS", "WATCH_MAX_PER_ACCOUNT",
+    # Own images (2026-12-10), added.
+    "OWN_IMAGE_FIELDS", "OWN_IMAGE_FORMATS", "OWN_IMAGE_ID_RE", "OWN_IMAGE_MAX_BYTES",
+    "OWN_IMAGE_NAME_MAX", "OWN_IMAGE_ONLY_SCREEN", "OWN_IMAGE_SCRATCH_GIB",
+    "OWN_IMAGE_SCREEN_WHY",
 ]

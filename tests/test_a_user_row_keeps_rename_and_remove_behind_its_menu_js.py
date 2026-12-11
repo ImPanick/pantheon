@@ -54,6 +54,12 @@ def _script() -> str:
         "const topPortalZ = () => 10000;",
         "function chevronIcon() { return '<svg></svg>'; }",
         "function el(id) { return document.getElementById(id); }",
+        # `P11-11`: the Users list asks the Roles card for its catalogue and
+        # a Role picker; this case is not about roles, so they answer with nothing.
+        "async function fetchRoles() { return null; }",
+        "function noteUsers() {}",
+        "function rolePickerHtml() { return ''; }",
+        "function bindRolePanel() {}",
         "// `B2450`: a removal also refreshes the Left behind card.",
         "function loadLeftBehind() {}",
         js_binding(src, "PRIV_LABELS") + ";",

@@ -58,10 +58,16 @@ def _export(tmp_path: Path, text: str) -> bytes:
         "const ensureDocx = async () => {};\n"
         "const uiModule = { showToast: (m) => { toast = m; }, showError: (m) => { toast = 'ERR ' + m; } };\n"
         "const _getExportBaseName = () => 'probe';\n"
+        # `B2486`: the body comes from `static/js/mdDocx.js`, with no picture loader.
+        "const docs = new Map([['d1', { title: 'Probe' }]]);\n"
+        "const _docxImage = async () => null;\n"
+        f"import({json.dumps((ROOT / 'static' / 'js' / 'mdDocx.js').as_uri())}).then((mod) => {{\n"
+        "const mdDocx = mod.default;\n"
         + fn + "\n"
-        "exportAsDocx().then(async () => {\n"
+        "return exportAsDocx().then(async () => {\n"
         "  fs.writeFileSync(process.argv[3], Buffer.from(await saved.arrayBuffer()));\n"
         "  console.log(JSON.stringify({ toast }));\n"
+        "});\n"
         "}).catch((e) => { console.error(e); process.exit(1); });\n",
         encoding="utf-8")
     proc = subprocess.run(["node", str(case), json.dumps(text), str(out)],
