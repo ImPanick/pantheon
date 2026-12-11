@@ -43,6 +43,63 @@ def resolve_side_job_endpoint(fallback_url=None, fallback_model=None, fallback_h
     return fallback_url, fallback_model, fallback_headers
 
 
+def _server(url):
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(str(url or ""))
+        return (u.scheme.lower(), (u.netloc or "").lower())
+    except Exception:
+        return ("", "")
+
+
+def _side_job_would_swap(side, own) -> bool:
+    """`B2517`. Whether asking the side-job model would make the chat's own
+    local model server put the chat's model away: both on that one server, the
+    chat's model loaded there and the side-job model not. A side-job model on
+    another server or in the cloud never does, and nor does one already
+    loaded beside the chat's. Reads the server's list (`src/model_swap.plan`),
+    so it runs in a worker thread."""
+    if not (side[0] and side[1] and own[0] and own[1]):
+        return False
+    if _server(side[0]) != _server(own[0]):
+        return False
+    try:
+        from src import model_swap
+        from src.model_context import is_local_endpoint
+        if not is_local_endpoint(own[0]):
+            return False
+        own_loaded = model_swap.plan(own[0], own[1]).get("action") == model_swap.ACTION_NONE
+        side_loaded = model_swap.plan(side[0], side[1]).get("action") == model_swap.ACTION_NONE
+        return own_loaded and not side_loaded
+    except Exception:
+        return False
+
+
+def side_job_models(chat_url, chat_model, chat_headers=None, owner=None) -> list:
+    """`B2517`. The models for a job a chat turn sets off (its title, tags,
+    memory, skills, label memory), in the order to ask them: the side-job model
+    (`resolve_side_job_endpoint`) and the chat's own model, the chat's own
+    first when asking the side-job model would swap the chat's model out of a
+    one-GPU server (`_side_job_would_swap`). Unloading the model the person is
+    talking to for a few words of a side job made the next-step suggestion
+    wait behind two loads and the person's next message behind one."""
+    side = tuple(resolve_side_job_endpoint(chat_url, chat_model, chat_headers, owner=owner))
+    own = (chat_url, chat_model, chat_headers)
+    models = [m for m in (side, own) if m[0] and m[1]]
+    if len(models) == 2 and (side[0], side[1]) == (own[0], own[1]):
+        models = models[:1]
+    if len(models) == 2 and _side_job_would_swap(side, own):
+        models.reverse()
+    return models
+
+
+def side_job_endpoint_for_turn(chat_url, chat_model, chat_headers=None, owner=None):
+    """`B2517`. The one model a turn's side job asks: the first of
+    `side_job_models`, else the chat's own values as given."""
+    models = side_job_models(chat_url, chat_model, chat_headers, owner=owner)
+    return models[0] if models else (chat_url, chat_model, chat_headers)
+
+
 #: `B2100`. The model a built-in task picked, for the length of its run. The
 #: task form offers Model for every task and the list shows it, but the ten
 #: model-backed actions resolved their model here, with no per-task choice, so

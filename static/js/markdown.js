@@ -715,10 +715,15 @@ function createTaskCompletedMarker() {
 /**
  * Process text and render with thinking sections
  */
-// ── Emoji → monochrome SVG (OpenMoji-black via same-origin /api/emoji proxy) ──
-// Replace colorful system/Twemoji emoji with single-color line icons tinted to
-// the surrounding text color (project rule: never colorful emoji). Operates on
-// rendered HTML: only touches text outside tags and skips <code>/<pre>.
+// ── Emoji: the system's own colour emoji, or the line icons, or text ──
+// `B2518`. An emoji in prose is the character itself, in a span that asks for
+// the platform's colour emoji face (`.emoji-sys`), the way every other app on
+// the machine shows it. Appearance offers two other ways: *Line-icon Emojis*
+// (`body.line-emojis`), the OpenMoji line drawings tinted to the text colour
+// through the same-origin /api/emoji route, and *Text-only Emojis*
+// (`body.text-emojis`), which leaves the Unicode for app.js to spell out.
+// Operates on rendered HTML: only touches text outside tags and skips
+// <code>/<pre>.
 const _EMOJI_RE = /\p{Extended_Pictographic}/u;
 const _emojiSeg = (typeof Intl !== 'undefined' && Intl.Segmenter)
   ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
@@ -739,30 +744,86 @@ function _emojiImg(emoji) {
   // supply the glyph it returns a transparent SVG, so the mask shows nothing.
   return `<span class="emoji" role="img" aria-label="${emoji}" style="--em:url('/api/emoji/${code}.svg')"></span>`;
 }
+// A character that is text unless asked otherwise (©, ™, ↔, a ❤ with no
+// U+FE0F, anything with U+FE0E) stays text as the system emoji: only a
+// character that is an emoji by default, or one asked to be with U+FE0F or a
+// keycap, takes the emoji face.
+const _EMOJI_FACE_RE = /\p{Emoji_Presentation}|\uFE0F|\u20E3/u;
+const _KEYCAP_RE = /\u20E3/u;
+function _systemEmoji(emoji) {
+  if (emoji.indexOf('\uFE0E') >= 0 || !_EMOJI_FACE_RE.test(emoji)) return emoji;
+  return `<span class="emoji-sys">${emoji}</span>`;
+}
 function _svgifyText(text) {
   if (!_emojiSeg) return text;
+  const line = _emojiMode() === 'line';
   let out = '';
   for (const { segment } of _emojiSeg.segment(text)) {
-    out += _EMOJI_RE.test(segment) ? _emojiImg(segment) : segment;
+    if (_EMOJI_RE.test(segment)) out += line ? _emojiImg(segment) : _systemEmoji(segment);
+    else if (!line && _KEYCAP_RE.test(segment)) out += _systemEmoji(segment);   // 1️⃣
+    else out += segment;
   }
   return out;
 }
+/** `'system'` (the default), `'line'` or `'text'`, from Appearance. */
+function _emojiMode() {
+  const cls = typeof document === 'undefined' ? null : document.body?.classList;
+  if (cls?.contains('text-emojis')) return 'text';
+  if (cls?.contains('line-emojis')) return 'line';
+  return 'system';
+}
 /** When "Text-only Emojis" is on, keep Unicode in HTML so deEmojify() can strip them. */
 function _useSvgEmoji() {
-  return typeof document === 'undefined' || !document.body?.classList.contains('text-emojis');
+  return _emojiMode() !== 'text';
+}
+
+/**
+ * `B2518`. Redraw the emoji already on screen under `root` the way Appearance
+ * now asks (system emoji or line icons), so switching the setting changes the
+ * chat in view and not only the replies after it. Text-only is app.js's
+ * `deEmojify`.
+ */
+export function restyleEmoji(root) {
+  if (!root?.querySelectorAll) return;
+  const mode = _emojiMode();
+  if (mode === 'text') return;
+  const from = mode === 'line' ? '.emoji-sys' : '.emoji[aria-label]';
+  root.querySelectorAll(from).forEach((el) => {
+    const emoji = mode === 'line' ? el.textContent : el.getAttribute('aria-label');
+    if (!emoji) return;
+    // Built as nodes, never as markup: the text read back off the page is
+    // only ever set as text or an attribute.
+    const doc = el.ownerDocument;
+    const span = doc.createElement('span');
+    if (mode === 'line') {
+      const code = _emojiCodepoints(emoji);
+      if (!code) { el.replaceWith(doc.createTextNode(emoji)); return; }
+      span.className = 'emoji';
+      span.setAttribute('role', 'img');
+      span.setAttribute('aria-label', emoji);
+      span.style.setProperty('--em', `url('/api/emoji/${code}.svg')`);
+    } else {
+      if (emoji.indexOf('\uFE0E') >= 0 || !_EMOJI_FACE_RE.test(emoji)) {
+        el.replaceWith(doc.createTextNode(emoji)); return;
+      }
+      span.className = 'emoji-sys';
+      span.textContent = emoji;
+    }
+    el.replaceWith(span);
+  });
 }
 
 // `opts.shortcodes` (default true) controls the issue-#345 `:name:` → emoji
 // expansion. Chat passes it through as true; document/email body renderers pass
 // false so author-typed `:shortcode:` text stays literal (see mdToHtml callers).
-// The Unicode-emoji → monochrome-SVG pass always runs regardless, so a real 😀
-// in a document still renders as the themed line icon as it always has.
+// The Unicode-emoji pass always runs regardless, so a real 😀 in a document
+// is drawn the same way as in the chat.
 export function svgifyEmoji(html, opts) {
   if (!_useSvgEmoji() || !html) return html;
   const allowShortcodes = !opts || opts.shortcodes !== false;
   // Two reasons to walk the HTML: real Unicode emoji to turn into SVG icons,
   // or `:shortcode:` text the model emitted instead of an emoji (issue #345).
-  const hasUnicode = _EMOJI_RE.test(html);
+  const hasUnicode = _EMOJI_RE.test(html) || _KEYCAP_RE.test(html);
   const hasShortcode = allowShortcodes && hasEmojiShortcode(html);
   if (!hasUnicode && !hasShortcode) return html;
   const parts = html.split(/(<[^>]*>)/);   // odd indices = tags
@@ -777,9 +838,9 @@ export function svgifyEmoji(html, opts) {
     if (codeDepth !== 0) continue;
     let seg = parts[i];
     // Expand shortcodes to Unicode first, then both they and any pre-existing
-    // Unicode emoji get rendered as the same monochrome line icons below.
+    // Unicode emoji are drawn the one way Appearance asks.
     if (hasShortcode) seg = replaceEmojiShortcodes(seg);
-    if (_EMOJI_RE.test(seg)) seg = _svgifyText(seg);
+    if (_EMOJI_RE.test(seg) || _KEYCAP_RE.test(seg)) seg = _svgifyText(seg);
     parts[i] = seg;
   }
   return parts.join('');
@@ -1393,6 +1454,7 @@ const markdownModule = {
   ensureMermaid,
   ensureKatex,
   drawLiveBlock,
+  restyleEmoji,
   // `B1675`: where KaTeX's sheet is, for the export that has to keep it.
   KATEX_CSS,
 };

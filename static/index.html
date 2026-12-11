@@ -1168,6 +1168,22 @@
             </select>
           </div>
           <div class="theme-fd-group">
+            <label class="theme-fd-label" for="theme-reply-font-select">Reply font</label>
+            <select id="theme-reply-font-select" class="theme-fd-select" title="The face a chat's replies are read in">
+              <option value="app">Same as the app</option>
+              <option value="inter">Inter</option>
+              <option value="reading">Reading serif</option>
+            </select>
+          </div>
+          <div class="theme-fd-group">
+            <label class="theme-fd-label" for="theme-code-font-select">Code font</label>
+            <select id="theme-code-font-select" class="theme-fd-select" title="The face code is set in, in replies and the editor">
+              <option value="geist-mono">Geist Mono</option>
+              <option value="fira">Fira Code (ligatures)</option>
+              <option value="system">System monospace</option>
+            </select>
+          </div>
+          <div class="theme-fd-group">
             <label class="theme-fd-label" for="theme-finish-select">Finish</label>
             <select id="theme-finish-select" class="theme-fd-select" title="How surfaces are drawn: Hairline is the getpantheon.ai look (solid panels, fine lines); Glass is translucent and soft">
               <option value="hairline">Hairline</option>
@@ -3153,6 +3169,11 @@
                 <span class="vis-icon" style="font-size:13px;line-height:14px;">Aa</span>
                 <span class="vis-label">Text-only Emojis <span class="vis-hint">Strip emojis from AI replies</span></span>
                 <input type="checkbox" data-ui-key="text-emojis"><span class="vis-switch"></span>
+              </label>
+              <label class="vis-row">
+                <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c.9 1.1 2.1 1.7 3.5 1.7s2.6-.6 3.5-1.7"/><path d="M9 9.5h.01M15 9.5h.01"/></svg></span>
+                <span class="vis-label">Line-icon Emojis <span class="vis-hint">Draw emoji as one-colour line icons instead of your system's emoji</span></span>
+                <input type="checkbox" data-ui-key="line-emojis"><span class="vis-switch"></span>
               </label>
               <label class="vis-row">
                 <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2a7 7 0 0 0-7 7c0 3 2 5.5 4.5 7.5.7.6 1.2 1.3 1.5 2h2c.3-.7.8-1.4 1.5-2C17 14.5 19 12 19 9a7 7 0 0 0-7-7z"/><line x1="10" y1="22" x2="14" y2="22"/></svg></span>

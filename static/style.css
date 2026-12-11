@@ -45652,9 +45652,23 @@ body.theme-frosted .modal {
   #hwfit-deps-server { padding-bottom: 4px; line-height: 1; }
 }
 
-/* Emoji rendered as monochrome line icons (OpenMoji-black via /api/emoji proxy)
-   instead of colorful system glyphs — project rule: never colorful emoji. The
-   SVG is used as a mask filled with the current text color, so it tints to the
+/* `B2518`. An emoji is the system's own colour emoji (markdown.js wraps it in
+   .emoji-sys): the platform's emoji face first, whatever the text's own font,
+   a touch larger than the letters and sitting on their baseline. */
+.emoji-sys {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla",
+               "Android Emoji", "EmojiOne Color", sans-serif;
+  font-variant-emoji: emoji;
+  font-style: normal;
+  font-weight: normal;
+  font-size: 1.12em;
+  line-height: 1;
+  vertical-align: -0.08em;
+  margin: 0 0.04em;
+  letter-spacing: 0;
+}
+/* Line-icon Emojis (Appearance): the OpenMoji black set through /api/emoji,
+   used as a mask filled with the current text colour, so it tints to the
    theme. Sized to sit on the text baseline. */
 .emoji {
   height: 1.15em;

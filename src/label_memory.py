@@ -417,12 +417,12 @@ async def extract_and_remember(sess, session_id: str, owner: Optional[str]) -> i
         label_set, guard = await asyncio.to_thread(_ready)
         if not label_set:
             return 0
-        from src.task_endpoint import resolve_side_job_endpoint
+        from src.task_endpoint import side_job_endpoint_for_turn   # `B2517`
         with route_locality.guard_scope(guard):
             # The side-job endpoint is chosen under the guard, so a model the
             # labels refuse is never picked (`B2418`).
             url, model, headers = await asyncio.to_thread(
-                resolve_side_job_endpoint, getattr(sess, "endpoint_url", None),
+                side_job_endpoint_for_turn, getattr(sess, "endpoint_url", None),
                 getattr(sess, "model", None), getattr(sess, "headers", None), owner=owner)
             if not url or not model:
                 return 0

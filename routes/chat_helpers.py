@@ -322,28 +322,18 @@ def naming_now(session_id: str) -> bool:
 
 def _title_models(sess, owner) -> list:
     """`B2516`. The models to ask for a chat's title, in order: the side-job
-    model (`resolve_side_job_endpoint`), then the chat's own model, which has
-    just answered. The chat's own goes first when asking the side-job model
-    would make a local server swap models (`src/model_swap.plan`): unload the
-    chat's model to load another, for a few words. Runs in a worker thread
-    (endpoint rows, and the model server's list)."""
-    from src.task_endpoint import resolve_side_job_endpoint   # `B2136`
+    model, then the chat's own model, which has just answered; the chat's own
+    first when asking the side-job model would make a local server swap models
+    (`side_job_models`, `B2517`). Runs in a worker thread (endpoint rows, and
+    the model server's list)."""
+    from src.task_endpoint import side_job_models   # `B2136`, `B2517`
 
-    side = tuple(resolve_side_job_endpoint(sess.endpoint_url, sess.model, sess.headers, owner=owner))
-    own = (sess.endpoint_url, sess.model, sess.headers)
-    models = [m for m in (side, own) if m[0] and m[1]]
-    if len(models) == 2 and (side[0], side[1]) == (own[0], own[1]):
-        models = models[:1]
-    if len(models) == 2:
-        try:
-            from src import model_swap
-            side_swaps = model_swap.plan(side[0], side[1]).get("action") != model_swap.ACTION_NONE
-            own_swaps = model_swap.plan(own[0], own[1]).get("action") != model_swap.ACTION_NONE
-            if side_swaps and not own_swaps:
-                models.reverse()
-        except Exception:
-            logger.debug("[auto-name] could not ask the model server what is loaded", exc_info=True)
-    return models
+    try:
+        return side_job_models(sess.endpoint_url, sess.model, sess.headers, owner=owner)
+    except Exception:
+        logger.debug("[auto-name] could not pick the title's models", exc_info=True)
+        own = (sess.endpoint_url, sess.model, sess.headers)
+        return [own] if own[0] and own[1] else []
 
 
 async def auto_name_session(session_manager, sess):
@@ -542,7 +532,7 @@ async def auto_tag_session(sess, memory_manager=None, *, owner=None,
     """
     from src import chat_tags
     from src.llm_core import llm_call_async
-    from src.task_endpoint import resolve_side_job_endpoint
+    from src.task_endpoint import side_job_endpoint_for_turn   # `B2517`
     from src.text_helpers import strip_think
 
     sid = getattr(sess, "id", None) or getattr(sess, "session_id", None)
@@ -575,7 +565,7 @@ async def auto_tag_session(sess, memory_manager=None, *, owner=None,
 
         current, vocab, raisable = await asyncio.to_thread(_read)
         t_url, t_model, t_headers = await asyncio.to_thread(
-            resolve_side_job_endpoint, sess.endpoint_url, sess.model, sess.headers, owner=owner,
+            side_job_endpoint_for_turn, sess.endpoint_url, sess.model, sess.headers, owner=owner,
         )
         if not t_model:
             logger.debug("[auto-tag] no model for the tag pass, skipping")
@@ -2142,7 +2132,7 @@ async def run_post_response_tasks(
     _should_extract = (_msg_count >= 4) and (_msg_count % 4 == 0)
     if allow_background_extraction and _policy.shared_memory_write and not compare_mode and _should_extract and uprefs.get("auto_memory", True):
         from services.memory.memory_extractor import extract_and_store
-        from src.task_endpoint import resolve_side_job_endpoint   # `B2136`
+        from src.task_endpoint import side_job_endpoint_for_turn   # `B2136`, `B2517`
 
         async def _memory_job():
             # `B1598`. The endpoint is read in a worker thread when the job
@@ -2153,7 +2143,7 @@ async def run_post_response_tasks(
             if await asyncio.to_thread(_labeled_now, sess, session_id):
                 return
             t_url, t_model, t_headers = await asyncio.to_thread(
-                resolve_side_job_endpoint, sess.endpoint_url, sess.model, sess.headers, owner=owner,
+                side_job_endpoint_for_turn, sess.endpoint_url, sess.model, sess.headers, owner=owner,
             )
             await extract_and_store(sess, memory_manager, memory_vector, t_url, t_model, t_headers)
 
@@ -2199,7 +2189,7 @@ async def run_post_response_tasks(
             )
         else:
             from services.memory.skill_extractor import maybe_extract_skill
-            from src.task_endpoint import resolve_side_job_endpoint   # `B2136`
+            from src.task_endpoint import side_job_endpoint_for_turn   # `B2136`, `B2517`
 
             async def _skill_job():
                 # `B2422`: as the memory job's, not once the chat is labeled.
@@ -2207,7 +2197,7 @@ async def run_post_response_tasks(
                     return
                 # `B1598`: as the memory job's, off the event loop.
                 s_url, s_model, s_headers = await asyncio.to_thread(
-                    resolve_side_job_endpoint, sess.endpoint_url, sess.model, sess.headers, owner=owner,
+                    side_job_endpoint_for_turn, sess.endpoint_url, sess.model, sess.headers, owner=owner,
                 )
                 logger.debug("[skill-extract] dispatching extractor (model=%s)", s_model)
                 await maybe_extract_skill(
