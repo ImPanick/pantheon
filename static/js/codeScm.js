@@ -87,8 +87,9 @@ export function createScmPane(opts) {
   const formActs = _el('div', 'cde-search-acts');
   formActs.append(amendLabel, commitBtn);
   form.append(message, formActs);
+  // `B2522`: not a live region (it is redrawn after every save); a change in
+  // the count is said instead, in `_draw`.
   const lists = _el('div', 'cde-scm-lists');
-  lists.setAttribute('aria-live', 'polite');
   const trees = _el('details', 'cde-scm-worktrees');
   const treesSum = _el('summary', '', 'Worktrees');
   trees.appendChild(treesSum);
@@ -146,7 +147,24 @@ export function createScmPane(opts) {
     }
   }
 
+  let _countSaid = null;
   function _draw() {
+    // `B2522`: the focused row's button keeps focus across the redraw.
+    const had = lists.contains(document.activeElement) ? document.activeElement.dataset.focus : '';
+    _drawLists();
+    if (had) {
+      const again = [...lists.querySelectorAll('[data-focus]')].find((b) => b.dataset.focus === had);
+      const near = again || lists.querySelector('[data-focus]');
+      if (near) near.focus();
+    }
+    const n = _st && _st.repo ? (_st.files || []).length : null;
+    if (n !== null && _countSaid !== null && n !== _countSaid && opts.announce) {
+      opts.announce(`${n} changed ${n === 1 ? 'file' : 'files'}`);
+    }
+    _countSaid = n;
+  }
+
+  function _drawLists() {
     lists.textContent = '';
     const st = _st;
     branch.textContent = branchLabel(st);
@@ -188,6 +206,7 @@ export function createScmPane(opts) {
     const row = _el('div', 'cde-scm-row');
     const toggle = _el('button', 'cde-scm-toggle');
     toggle.type = 'button';
+    toggle.dataset.focus = `${key}:toggle`;
     toggle.setAttribute('aria-expanded', String(_open.has(key)));
     toggle.title = item.untracked ? 'A new file: stage it to see it as a change' : 'Show the changes, hunk by hunk';
     const slash = item.path.lastIndexOf('/');
@@ -203,12 +222,22 @@ export function createScmPane(opts) {
     });
     const code = _el('span', `cde-scm-code cde-scm-${item.code === 'U' && item.untracked ? 'new' : item.code}`, item.untracked ? 'U' : item.code);
     code.title = item.from ? `${item.word} from ${item.from}` : item.word;
+    // `B2522`: the letter is read as its word.
+    code.setAttribute('aria-label', code.title);
+    code.setAttribute('role', 'img');
     row.append(toggle, code);
-    row.appendChild(opts.ibtn('file', 'Open the file', () => opts.open(item.path)));
-    if (which === 'staged') row.appendChild(opts.ibtn('minus', 'Unstage', () => _files([item.path], 'unstage')));
+    // Each button names its file, so a list of buttons tells them apart.
+    const act = (icon, label, run, id) => {
+      const b = opts.ibtn(icon, `${label}: ${item.path}`, run);
+      b.title = label;
+      b.dataset.focus = `${key}:${id}`;
+      return b;
+    };
+    row.appendChild(act('file', 'Open the file', () => opts.open(item.path), 'open'));
+    if (which === 'staged') row.appendChild(act('minus', 'Unstage', () => _files([item.path], 'unstage'), 'unstage'));
     else {
-      if (!item.untracked && !item.conflict) row.appendChild(opts.ibtn('undo', 'Discard the changes', () => _discard([item.path])));
-      row.appendChild(opts.ibtn('plus', 'Stage', () => _files([item.path], 'stage')));
+      if (!item.untracked && !item.conflict) row.appendChild(act('undo', 'Discard the changes', () => _discard([item.path]), 'discard'));
+      row.appendChild(act('plus', 'Stage', () => _files([item.path], 'stage'), 'stage'));
     }
     li.appendChild(row);
     if (_open.has(key)) li.appendChild(_hunkList(which, item.path));

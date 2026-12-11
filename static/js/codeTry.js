@@ -56,6 +56,7 @@ export function createTryIt(opts) {
 
   body.appendChild(_el('p', 'cde-try-said', 'Web app'));
   const webSaid = _el('p', 'cde-try-said');
+  webSaid.setAttribute('role', 'status');
   const webRow = _el('div', 'cde-try-row');
   const startBtn = opts.btn('Start and check', () => startWeb(), 'cde-btn-primary');
   const checkBtn = opts.btn('Check the page', () => checkPage());
@@ -68,6 +69,7 @@ export function createTryIt(opts) {
 
   const droidHead = _el('p', 'cde-try-said', 'Android app');
   const droidSaid = _el('p', 'cde-try-said');
+  droidSaid.setAttribute('role', 'status');
   const droidRow = _el('div', 'cde-try-row');
   const buildBtn = opts.btn('Build', () => buildApp());
   const installBtn = opts.btn('Install and test', () => installApp(), 'cde-btn-primary');

@@ -53653,7 +53653,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-debug-row .cde-ibtn { margin-left: auto; }
 .cde-debug-twisty { width: 12px; padding: 0; border: 0; background: none; color: var(--ctl-text-2); cursor: pointer; }
 .cde-debug-twisty::before { content: '›'; display: inline-block; transition: transform .12s ease; }
-[aria-expanded="true"] > .cde-debug-vhead > .cde-debug-twisty::before { transform: rotate(90deg); }
+.cde-debug-twisty[aria-expanded="true"]::before { transform: rotate(90deg); }
 .cde-debug-twisty-pad { width: 12px; flex: 0 0 auto; }
 .cde-debug-vname { color: var(--ctl-accent); font-family: var(--font-mono, ui-monospace, monospace); white-space: nowrap; }
 .cde-debug-vval { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, ui-monospace, monospace); color: var(--ctl-text); }
@@ -54208,6 +54208,11 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 /* `code-ide` P16 (`B2336`): Tab completions. The ghost is the theme's quiet
    text, never the accent; the admin's fields sit apart in the settings. */
 .cde-ghost { color: var(--ctl-text-3); font-style: italic; pointer-events: none; white-space: pre; }
+/* `B2521`: the next edit. The old text struck through, the new beside it, and on the cursor's
+   line a note of where it is when it is elsewhere. */
+.cde-jump-old { text-decoration: line-through; text-decoration-color: var(--red); }
+.cde-jump-new { color: var(--ctl-text-2); font-style: italic; pointer-events: none; white-space: pre; margin-left: 2px; padding: 0 2px; border-radius: 3px; outline: 1px dashed var(--ctl-edge); }
+.cde-jump-hint { margin-left: 12px; font-size: 11.5px; color: var(--ctl-text-3); pointer-events: none; }
 .cde-field-hint { display: block; margin-top: 4px; font-size: 11.5px; color: var(--ctl-text-2); }
 .cde-settings-admin { margin: 10px 0 0; padding: 8px 10px 10px; border: 1px solid var(--ctl-edge); border-radius: 8px; }
 .cde-settings-admin legend { padding: 0 4px; font-size: 11.5px; font-weight: 600; color: var(--ctl-text-2); }

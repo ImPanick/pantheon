@@ -148,6 +148,12 @@ export function acpView({ api, project, status, filesChanged, drawCard, onState 
   node.hidden = true;
   node.setAttribute('role', 'log');
   node.setAttribute('aria-live', 'polite');
+  // `B2522`: busy while the agent works, so its reply is read once it is done.
+  const _said = (st) => {
+    if (st === 'working') node.setAttribute('aria-busy', 'true');
+    else node.removeAttribute('aria-busy');
+    onState(st);
+  };
   let _agent = '';
   let _sid = '';
   let _since = 0;
@@ -240,14 +246,14 @@ export function acpView({ api, project, status, filesChanged, drawCard, onState 
       _since = (got && got.next) || _since;
       const was = _state;
       _state = (got && got.session && got.session.status) || _state;
-      if (_state !== was) onState(_state);
+      if (_state !== was) _said(_state);
       const ready = events.find((e) => e.type === 'ready');
       if (ready && ready.name) _name = ready.name;
       // `B2441`: the files it wrote, so the tree, Watch and the pending list follow them.
       const wrote = events.filter((e) => e.type === 'wrote' && e.path).map((e) => e.path);
       if (events.some((e) => e.type === 'wrote')) filesChanged(wrote.length ? wrote : null);
       if (events.length) paint();
-      if (_state === 'ended') { _sid = ''; onState(''); return; }
+      if (_state === 'ended') { _sid = ''; _said(''); return; }
     }
   }
 
@@ -288,7 +294,7 @@ export function acpView({ api, project, status, filesChanged, drawCard, onState 
     try {
       await api('/api/code/acp/prompt', { method: 'POST', body: { session: _sid, text } });
       _state = 'working';
-      onState(_state);
+      _said(_state);
     } catch (e) {
       status(e.message, 'error');
       return false;
@@ -306,7 +312,7 @@ export function acpView({ api, project, status, filesChanged, drawCard, onState 
     ++_gen;
     _sid = '';
     _state = '';
-    onState('');
+    _said('');
     if (!sid) return;
     try { await api('/api/code/acp/stop', { method: 'POST', body: { session: sid } }); } catch (_) { /* gone already */ }
   }

@@ -33,21 +33,22 @@ from typing import Any, Dict, List, Optional, Tuple
 
 #: Actions that only look.
 READ_ACTIONS = ("projects", "open", "tree", "read", "search", "pending", "problems", "tests",
-                "test_results")
+                "test_results", "cleanup")
 #: Actions that change a file, run something, or settle a review.
 WRITE_ACTIONS = ("write", "edit", "run", "run_tests", "accept", "deny")
 ACTIONS = READ_ACTIONS + WRITE_ACTIONS
 #: What the in-chat `code` tool offers: the chat already has its own file and
 #: shell tools, and accepting or denying an agent's change is the person's.
 AGENT_ACTIONS = ("projects", "open", "tree", "search", "pending", "problems", "tests",
-                 "run_tests", "test_results")
+                 "run_tests", "test_results", "cleanup")
 
 _ALIASES = {"list_projects": "projects", "open_project": "open", "switch": "open",
             "ls": "tree", "files": "tree", "cat": "read", "grep": "search", "find": "search",
             "review": "pending", "changes": "pending", "diagnostics": "problems",
             "errors": "problems", "discover_tests": "tests", "test": "run_tests",
             "results": "test_results", "save": "write", "replace": "edit", "shell": "run",
-            "bash": "run", "approve": "accept", "reject": "deny"}
+            "bash": "run", "approve": "accept", "reject": "deny",
+            "clean": "cleanup", "clean_up": "cleanup", "stale": "cleanup", "build_output": "cleanup"}
 
 TREE_MAX = 400
 READ_MAX = 400_000
@@ -296,6 +297,33 @@ async def _problems(place: Place, args, **_):
             "data": got}
 
 
+async def _cleanup(place: Place, args, **_):
+    """`code-ide` P31 (`B2523`): the project's stale build and test output,
+    listed. It only lists: removing is the person's, ticked and confirmed in
+    the Code page (`src/code_cleanup.py`), so an agent asks them."""
+    from src import code_cleanup as CC
+    got = await CC.scan(place.client, place.account, place.need_project())
+    items = got.get("items") or []
+    if not items:
+        return {"text": "No stale build or test output in this project.", "data": got}
+
+    def size(n: int) -> str:
+        for unit in ("bytes", "KB", "MB", "GB"):
+            if n < 1024 or unit == "GB":
+                return f"{n:,.0f} {unit}" if unit == "bytes" else f"{n:,.1f} {unit}"
+            n /= 1024
+        return f"{n} bytes"
+    rows = [f"{it['path']}  ({it['kind']}, {int(it['files']):,} files, {size(int(it['bytes']))})"
+            f"{'' if it.get('ticked') else '  [not ticked: it comes back only with an install]'}"
+            for it in items[:200]]
+    text = ("Stale build and test output (made again by a build, a test run or an install; "
+            "nothing git tracks is listed):\n" + "\n".join(rows) +
+            f"\nIn all: {int(got.get('files') or 0):,} files, {size(int(got.get('bytes') or 0))}."
+            "\nNothing was removed. Removing is the person's: ask them, and they tick what goes "
+            "in the Code page (the broom in the files bar, “Clean up build and test output”).")
+    return {"text": text, "data": got}
+
+
 async def _tests(place: Place, args, **_):
     from src import code_tests as T
     try:
@@ -411,4 +439,4 @@ async def _deny(place: Place, args, **_):
 _ACTS = {"projects": _projects, "open": _open, "tree": _tree, "read": _read, "search": _search,
          "pending": _pending, "problems": _problems, "tests": _tests, "run_tests": _run_tests,
          "test_results": _test_results, "write": _write, "edit": _edit, "run": _run,
-         "accept": _accept, "deny": _deny}
+         "accept": _accept, "deny": _deny, "cleanup": _cleanup}

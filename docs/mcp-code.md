@@ -74,6 +74,7 @@ which needs nothing but Python 3:
 | `code_pending` | changes waiting for your review | read |
 | `code_problems` | the language servers' errors and warnings | read |
 | `code_tests`, `code_test_results` | the project's tests, the last run | read |
+| `code_cleanup` | stale build and test output with sizes; removes nothing, the person ticks what goes in the Code page | read |
 | `code_write`, `code_edit` | change a file (waits for review) | write |
 | `code_run`, `code_run_tests` | a command or the tests, in the project | write |
 | `code_accept`, `code_deny` | settle a review | write |

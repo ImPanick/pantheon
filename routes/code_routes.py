@@ -266,7 +266,9 @@ SETTING_SWITCHES = ("word_wrap", "minimap", "sticky_scroll", "line_numbers",
                     # `B2336`: Tab completions (they also need a model).
                     "tab_complete",
                     # `B2337`: the file's language server formats it as it saves.
-                    "format_on_save")
+                    "format_on_save",
+                    # `B2522`: the terminal keeps a text copy a screen reader can read.
+                    "screen_reader")
 SETTING_NUMBERS: Dict[str, Tuple[int, int]] = {
     "font_size": (9, 32),
     "tab_size": (1, 8),
@@ -282,6 +284,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "tab_complete": True, "complete_model": "", "complete_delay": 400,
     "recent_projects": [],
     "font_family": "default", "editor_theme": "app", "format_on_save": False,
+    "screen_reader": False,
 }
 #: `B2337`: "app" (the app's own theme), or the name of one of its themes for
 #: the editor alone. The names live in `static/js/theme.js`; one the editor
@@ -2171,6 +2174,25 @@ def setup_code_routes() -> APIRouter:
         try:
             return await CA.complete(owner, endpoint_id=ep_id, model=model, path=rel,
                                      prefix=body.get("prefix"), suffix=body.get("suffix"))
+        except CA.AssistError as e:
+            raise HTTPException(e.status, e.message)
+
+    @router.post("/next_edit")
+    async def code_next_edit(request: Request):
+        """`B2521`: the next place the person's last edits call for, from their
+        completion model, when the editor's own guess finds none. Only what
+        the editor sends is used: numbered lines around the cursor in their
+        own file, and their last few edits there."""
+        from src import code_assist as CA
+        owner = require_user(request)
+        body = await _json(request)
+        place = await _place(request, body.get("project"))
+        rel = _pending_rel(place, body.get("path"))
+        ep_id, model = CA.split_pick(body.get("pick"))
+        try:
+            return await CA.next_edit(owner, endpoint_id=ep_id, model=model, path=rel,
+                                      lines=body.get("lines"), first=body.get("first"),
+                                      cursor=body.get("cursor"), edits=body.get("edits"))
         except CA.AssistError as e:
             raise HTTPException(e.status, e.message)
 

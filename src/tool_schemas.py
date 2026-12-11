@@ -958,7 +958,9 @@ FUNCTION_TOOL_SCHEMAS = [
                 "search finds text (query, path, regex, case); pending lists the changes "
                 "waiting for the person's review; problems gives the language servers' errors "
                 "and warnings now; tests lists the project's tests with their ids; run_tests "
-                "runs them (ids or files, or all) and test_results reads the last run. Read and "
+                "runs them (ids or files, or all) and test_results reads the last run; cleanup "
+                "lists the project's stale build and test output (dist, coverage, caches) and "
+                "removes nothing: ask the person, who ticks what goes in the Code page. Read and "
                 "change files with the file tools; every change waits for the person's review."
             ),
             "parameters": {
@@ -966,7 +968,8 @@ FUNCTION_TOOL_SCHEMAS = [
                 "properties": {
                     "action": {"type": "string",
                                "enum": ["projects", "open", "tree", "search", "pending",
-                                        "problems", "tests", "run_tests", "test_results"],
+                                        "problems", "tests", "run_tests", "test_results",
+                                        "cleanup"],
                                "description": "What to do."},
                     "project": {"type": "string",
                                 "description": "The project's name or path; leave out to use "

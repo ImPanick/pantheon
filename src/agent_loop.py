@@ -2025,7 +2025,8 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "```\n"
         "The person's Code page: projects, open (project; their Code page follows), tree "
         "(path), search (query), pending (changes waiting for their review), problems, tests, "
-        "run_tests (ids or files), test_results. Read and change files with the file tools."
+        "run_tests (ids or files), test_results, cleanup (lists stale build output; the "
+        "person removes it). Read and change files with the file tools."
     ),
     # `code-ide` P6 (`B2325`). The fenced form of the `lsp` schema.
     "lsp": (

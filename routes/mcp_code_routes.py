@@ -59,6 +59,11 @@ _SPEC = (
      {}, [], False),
     ("code_test_results", "test_results", "Last test results",
      "The last test run's results in this project.", {}, [], False),
+    # `code-ide` P31 (`B2523`): it only lists; the person removes, in the Code page.
+    ("code_cleanup", "cleanup", "Stale build output",
+     "The project's stale build and test output (dist, coverage, caches, node_modules), with "
+     "file counts and sizes. Nothing is removed: the person ticks what goes in the Code page.",
+     {}, [], False),
     ("code_write", "write", "Write a file",
      "Write a whole file. The change waits for review in the person's Code page.",
      {"path": _PATH, "text": {"type": "string", "description": "The whole file."}},

@@ -85,6 +85,8 @@ function _lsSet(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* a private window keeps no choice; the chat still works */ }
 }
 
+let _chatN = 0;   // `B2522`: ids for each chat's suggestion list
+
 /**
  * opts: `api`, `project()`, `ibtn(icon, label, fn)`, `btn(text, fn, cls)`,
  * `status(text, tone)`, `choose({title, text, buttons})` → Promise<id|null>,
@@ -178,8 +180,15 @@ export function createCodeChat(opts) {
   const form = _el('form', 'cde-chat-form');
   const complete = _el('ul', 'cde-chat-complete');
   complete.setAttribute('role', 'listbox');
+  complete.setAttribute('aria-label', 'Suggestions');
+  _chatN += 1;
+  complete.id = `cde-chat-complete-${_chatN}`;
   complete.hidden = true;
   const input = _el('textarea', 'cde-input cde-chat-input');
+  // `B2522`: the box says when it has suggestions, and which one is picked.
+  input.setAttribute('aria-controls', complete.id);
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
   input.rows = 3;
   input.placeholder = INPUT_HINT;
   input.setAttribute('aria-label', 'Message the agent');
@@ -656,7 +665,18 @@ export function createCodeChat(opts) {
    *  doing for this chat, and draw it as it comes. `_lastEnd` is left saying
    *  how it ended (`B2435`): `{ ok, done, stop, tools, error }`, where `done`
    *  is the stream's own `[DONE]` — without it the connection was lost. */
-  async function _stream(fd, { into, resume = false } = {}) {
+  async function _stream(fd, how = {}) {
+    // `B2522`: the log is busy while the reply streams, so a screen reader
+    // reads the finished reply once, not every repaint of it.
+    log.setAttribute('aria-busy', 'true');
+    try {
+      return await _streamOnce(fd, how);
+    } finally {
+      log.removeAttribute('aria-busy');
+    }
+  }
+
+  async function _streamOnce(fd, { into, resume = false } = {}) {
     const end = { ok: false, done: false, stop: '', tools: 0, error: '' };
     _lastEnd = end;
     const live = into || _el('div', 'cde-msg cde-msg-assistant cde-msg-live');
@@ -1451,6 +1471,7 @@ export function createCodeChat(opts) {
       complete.appendChild(li);
     });
     complete.hidden = false;
+    _syncComplete();
   }
 
   async function _complete() {
@@ -1478,9 +1499,23 @@ export function createCodeChat(opts) {
       complete.appendChild(li);
     });
     complete.hidden = false;
+    _syncComplete();
   }
 
-  function _closeComplete() { complete.hidden = true; _completeItems = []; _completeAt = -1; _completeKind = ''; }
+  function _closeComplete() { complete.hidden = true; _completeItems = []; _completeAt = -1; _completeKind = ''; _syncComplete(); }
+
+  /** `B2522`: the suggestions' state, for a screen reader. */
+  function _syncComplete() {
+    const open = !complete.hidden && _completeItems.length > 0;
+    input.setAttribute('aria-expanded', String(open));
+    [...complete.children].forEach((li, i) => {
+      li.id = `${complete.id}-${i}`;
+      li.setAttribute('aria-selected', String(i === _completeAt));
+      li.classList.toggle('is-on', i === _completeAt);
+    });
+    if (open && _completeAt >= 0) input.setAttribute('aria-activedescendant', `${complete.id}-${_completeAt}`);
+    else input.removeAttribute('aria-activedescendant');
+  }
 
   function _takeComplete(i) {
     if (_completeKind === 'command') {
@@ -1511,7 +1546,7 @@ export function createCodeChat(opts) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         _completeAt = (_completeAt + (e.key === 'ArrowDown' ? 1 : -1) + _completeItems.length) % _completeItems.length;
-        [...complete.children].forEach((li, i) => li.classList.toggle('is-on', i === _completeAt));
+        _syncComplete();
         return;
       }
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); _takeComplete(_completeAt); return; }
