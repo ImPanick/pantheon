@@ -1616,6 +1616,17 @@ html.cockpit .tour-hint-visual { color: var(--ck-accent-2) !important; }
 html.cockpit .tour-hint-text b, html.cockpit #tour-tooltip .tour-text b { color: var(--ck-text) !important; }
 html.cockpit .tour-nav button { border-radius: 999px !important; border-color: var(--ck-edge-lo) !important; font-family: var(--ck-font-ui) !important; }
 html.cockpit .tour-btn-skip { border-color: transparent !important; }
+/* the orb's attention tour: the same card, solid so its tail (the same fill)
+   joins it without a seam */
+html.cockpit .apollo-orb-bubble {
+  background: var(--ck-glass-solid); color: var(--ck-text);
+  border-color: var(--ck-edge); border-radius: 16px; box-shadow: inset 0 1px 0 var(--ck-edge-hi), var(--ck-lift-2);
+  font: 400 12.5px/1.5 var(--ck-font-ui); padding: 13px 16px 11px;
+}
+html.cockpit .apollo-orb-bubble-next, html.cockpit .apollo-orb-bubble-count { color: var(--ck-text-2); }
+html.cockpit .apollo-orb-bubble-step { border-radius: 999px; border-color: var(--ck-edge-lo); font-family: var(--ck-font-ui); }
+html.cockpit .apollo-orb-bubble-done { border-color: var(--ck-accent-line); color: var(--ck-accent); }
+html.cockpit .apollo-orb-bubble-x { border-radius: 999px; top: 9px; right: 12px; }
 
 /* scrollbars: thin, tinted, only where they are needed */
 html.cockpit * { scrollbar-width: thin; scrollbar-color: var(--ck-tint-2) transparent; }

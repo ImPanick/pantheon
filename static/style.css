@@ -53410,6 +53410,94 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   transition: transform 0.25s ease, width 0.25s ease, height 0.25s ease;
 }
 .apollo-orb-say[hidden], .apollo-orb-spot[hidden] { display: none; }
+/* The attention tour (`apolloOrbTour.js`): a speech bubble out of the orb,
+   its tail on the orb. Placed by left/top (`apolloOrbModel.tourLayout`), so
+   the pop has transform to itself. The tail is a 12px square turned 45°, its
+   centre on the bubble's outer edge (`tailCss`), clipped to the half outside
+   the bubble plus a sliver that covers the bubble's border where it joins, so
+   a see-through theme never shows the two overlapping. */
+.apollo-orb-bubble {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: calc(var(--apollo-orb-layer) + 2);
+  box-sizing: border-box;
+  width: min(288px, calc(100vw - 16px));
+  padding: 11px 14px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  box-shadow: 0 6px 22px color-mix(in srgb, #000 26%, transparent);
+  visibility: hidden;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 0.16s ease-out, transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.25), visibility 0s linear 0.2s;
+}
+.apollo-orb-bubble.apollo-orb-bubble-in {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.16s ease-out, transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.25), visibility 0s;
+}
+.apollo-orb-bubble.apollo-orb-bubble-still { transition-property: none; transform: none; }
+.apollo-orb-bubble-what { margin: 0; padding-right: 22px; font-weight: 600; }
+.apollo-orb-bubble-next { margin: 4px 0 0; color: var(--fg-muted); }
+.apollo-orb-bubble-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+.apollo-orb-bubble-count { font-size: 0.72rem; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.apollo-orb-bubble-step, .apollo-orb-bubble-x {
+  font: inherit;
+  color: var(--fg);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.1s, transform 0.1s;
+}
+.apollo-orb-bubble-step { min-width: 34px; padding: 2px 10px; line-height: 1.5; }
+.apollo-orb-bubble-nav > .apollo-orb-bubble-step:only-child,
+.apollo-orb-bubble-nav > .apollo-orb-bubble-step:last-child { margin-left: auto; }
+.apollo-orb-bubble-done { font-weight: 600; border-color: color-mix(in srgb, var(--fg) 45%, var(--border)); }
+.apollo-orb-bubble-step:hover, .apollo-orb-bubble-x:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.apollo-orb-bubble-step:active, .apollo-orb-bubble-x:active { background: color-mix(in srgb, var(--fg) 16%, transparent); transform: scale(0.95); }
+.apollo-orb-bubble-step:disabled { color: var(--fg-muted); border-color: transparent; cursor: default; background: none; transform: none; }
+.apollo-orb-bubble-x {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-color: transparent;
+  line-height: 18px;
+  font-size: 15px;
+  color: var(--fg-muted);
+}
+.apollo-orb-bubble-x:hover { color: var(--fg); }
+.apollo-orb-bubble-tail {
+  position: absolute;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  background: inherit;
+  border: 0 solid var(--border);
+  border-color: inherit;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.apollo-orb-bubble-tail[data-edges="top right"] { border-top-width: 1px; border-right-width: 1px; clip-path: polygon(0 0, 100% 0, 100% 100%, calc(100% - 2px) 100%, 0 2px); }
+.apollo-orb-bubble-tail[data-edges="bottom left"] { border-bottom-width: 1px; border-left-width: 1px; clip-path: polygon(0 0, 2px 0, 100% calc(100% - 2px), 100% 100%, 0 100%); }
+.apollo-orb-bubble-tail[data-edges="bottom right"] { border-bottom-width: 1px; border-right-width: 1px; clip-path: polygon(100% 0, 100% 100%, 0 100%, 0 calc(100% - 2px), calc(100% - 2px) 0); }
+.apollo-orb-bubble-tail[data-edges="top left"] { border-top-width: 1px; border-left-width: 1px; clip-path: polygon(0 0, 100% 0, 100% 2px, 2px 100%, 0 100%); }
+.apollo-orb-bubble [hidden] { display: none; }
 
 /* ── The Code window (`codeWindow.js`, `code-ide` P2) ───────────────────────
    A project's files, tabs of CodeMirror 6 editors in one or two groups, find

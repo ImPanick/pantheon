@@ -27,9 +27,10 @@ PLACES: Dict[str, Optional[str]] = {
     "chat_input": None,   # the composer
     "code": "n",          # a code block in this chat; 1 is the newest
     "view": "id",         # a code view registered by name (an editor, a diff)
+    "attention": None,    # walk them through what needs them, most pressing first
 }
 ALIASES = {"composer": "chat_input", "input": "chat_input", "needs": "needs_you",
-           "editor": "view", "back": "home"}
+           "editor": "view", "back": "home", "tour": "attention"}
 MAX_LINES = 400          # the widest line range one show may mark
 MAX_LABEL = 140          # the words beside the orb stay a line
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
@@ -90,7 +91,8 @@ def show(parts: List[str]) -> Dict[str, Any]:
     what = {"home": "Sent the orb home", "pane": "Pointing at the pane",
             "needs_you": "Pointing at Needs you", "activity": "Pointing at Activity",
             "task": f"Pointing at task {out.get('target', '')}", "chat_input": "Pointing at the message box",
-            "code": "Pointing at the code", "view": f"Pointing at {out.get('target', '')}"}[place]
+            "code": "Pointing at the code", "view": f"Pointing at {out.get('target', '')}",
+            "attention": "Walking them through what needs them, most pressing first"}[place]
     if "lines" in out:
         a, b = out["lines"]
         what += f", line {a}" if a == b else f", lines {a} to {b}"

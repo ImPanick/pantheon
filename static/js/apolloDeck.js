@@ -555,6 +555,7 @@ function _answerBox(task) {
 function _approvalRow(a) {
   const row = _el('div', 'apo-need');
   row.dataset.taskId = a.task_id;
+  row.dataset.approvalId = a.approval_id;   // the orb's attention tour finds it by it
   row.appendChild(_btn('apo-link apo-need-t', a.title, () => openGoal(a.task_id)));
   // Who asks, to do what, and the exact thing: nobody should answer a card
   // without seeing the command it is for.

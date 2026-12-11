@@ -133,7 +133,7 @@ export function showWords(detail) {
 
 /** Read a show event: the place and its target, or null for one the orb
  *  can't follow. Mirrors `src/apollo/orb.py:PLACES`. */
-export const PLACES = ['home', 'pane', 'needs_you', 'activity', 'task', 'chat_input', 'code', 'view', 'selector'];
+export const PLACES = ['home', 'pane', 'needs_you', 'activity', 'task', 'chat_input', 'code', 'view', 'selector', 'attention'];
 
 export function readShow(d) {
   if (!d || typeof d.place !== 'string' || !PLACES.includes(d.place)) return null;
@@ -151,3 +151,176 @@ export function readShow(d) {
   out.words = showWords({ label: d.label, lines: out.lines });
   return out;
 }
+
+/* ───────────── the attention tour ───────────── */
+
+/** Whether a message the person sent asks what needs them: "what's demanding
+ *  my attention right now", "what needs me", "where should I look". The orb
+ *  answers it by walking them through it (`apolloOrbTour.js`); a long message
+ *  that only mentions it is something else. */
+export function asksForAttention(text) {
+  const s = String(text || '').toLowerCase().replace(/[’‘`]/g, "'").replace(/[^a-z' ]+/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  if (!s || s.length > 120) return false;
+  return [
+    /\bwhat(?:'s| is| s)?\b.*\b(?:demand\w*|needs?|need\w*|wants?|grab\w*|deserves?|requires?)\b.*\b(?:my|me)\b.*\battention\b/,
+    /\bwhat(?:'s| is| s)?\b.*\b(?:needs?|waiting on|waits on|pending for) me\b/,
+    /\b(?:anything|something)\b.*\b(?:needs?|need\w*|waiting on|waits on) (?:me|my attention)\b/,
+    /\bwhat should i (?:look at|be looking at|focus on|check|deal with|handle) (?:first|now|right now|next|today)?\b/,
+    /\bwhere should i (?:look|start|focus)\b/,
+  ].some((re) => re.test(s));
+}
+
+const _SIDES = ['left', 'right', 'above', 'below'];
+const _AWAY = { left: 'left', right: 'right', above: 'above', below: 'below' };
+const _TOWARD = { left: 'right', right: 'left', above: 'below', below: 'above' };
+
+function _overlap(a, b) {
+  if (!a || !b) return 0;
+  const w = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left);
+  const h = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+function _within(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+/** Where the orb sits beside `t` on `side`, and whether it fits there
+ *  without being pushed back onto the target. `slot` is where along that
+ *  edge: its middle, or level with its start or end (top or left first),
+ *  for a target longer than the orb, so a tall row on a phone still leaves
+ *  room for the bubble above or below the orb. */
+function _orbAt(t, side, size, vw, vh, gap, m, slot = 'mid') {
+  const across = side === 'left' || side === 'right';
+  const lo = across ? t.top : t.left;
+  const len = across ? t.height : t.width;
+  const at = slot === 'start' ? lo : slot === 'end' ? lo + len - size : lo + len / 2 - size / 2;
+  const p = {
+    left: { x: t.left - size - gap, y: at },
+    right: { x: t.left + t.width + gap, y: at },
+    above: { x: at, y: t.top - size - gap },
+    below: { x: at, y: t.top + t.height + gap },
+  }[side];
+  const fits = side === 'left' ? p.x >= m
+    : side === 'right' ? p.x + size <= vw - m
+      : side === 'above' ? p.y >= m : p.y + size <= vh - m;
+  return { x: Math.round(_within(p.x, m, Math.max(m, vw - size - m))),
+    y: Math.round(_within(p.y, m, Math.max(m, vh - size - m))), side, slot, fits };
+}
+
+/** Where a bubble of `w`×`h` sits on `side` of the orb at `o`, with its tail
+ *  on the edge that faces the orb. `tail` is the tail's centre along that
+ *  edge, from the bubble's top (left, right) or left (above, below), so it
+ *  points at the orb's centre. `fits` is false when the bubble would leave
+ *  the viewport or the tail couldn't reach the orb past a rounded corner. */
+export function bubbleAt(o, side, size, w, h, vw, vh, { gap = 10, margin = 8, corner = 16 } = {}) {
+  const ox = o.x + size / 2;
+  const oy = o.y + size / 2;
+  let x;
+  let y;
+  if (side === 'left' || side === 'right') {
+    x = side === 'left' ? o.x - gap - w : o.x + size + gap;
+    y = _within(oy - h / 2, margin, Math.max(margin, vh - h - margin));
+  } else {
+    y = side === 'above' ? o.y - gap - h : o.y + size + gap;
+    x = _within(ox - w / 2, margin, Math.max(margin, vw - w - margin));
+  }
+  x = Math.round(x);
+  y = Math.round(y);
+  const along = side === 'left' || side === 'right' ? Math.round(oy) - y : Math.round(ox) - x;
+  const span = side === 'left' || side === 'right' ? h : w;
+  const fits = x >= margin && y >= margin && x + w <= vw - margin && y + h <= vh - margin
+    && along >= corner && along <= span - corner;
+  return { x, y, side, tail: _within(along, corner, Math.max(corner, span - corner)), fits };
+}
+
+/** Where the orb and its bubble go for one stop of the tour. The orb sits
+ *  beside the target (`t`, a rect, or null for no target: the orb stays at
+ *  `at`) and the bubble beside the orb, clear of the target and its outline,
+ *  inside the viewport, its tail on the orb. The first pair that covers none
+ *  of the target wins, in order: the orb left, right, above, below the
+ *  middle of the target, then level with either end of that edge, and the
+ *  bubble on the far side of the orb from the target, then above, below,
+ *  and last the near side. `prefer` ({orb, bubble}) is kept
+ *  while it still works, so a scroll doesn't flip it from side to side.
+ *  `corner` is how far from a corner the tail's centre must stay: the
+ *  bubble's corner radius and half the tail, so the tail meets a straight
+ *  edge. */
+export function tourLayout(t, at, size, w, h, vw, vh, { gap = 14, margin = 8, corner = 16, prefer = null } = {}) {
+  const pad = 8;   // the outline round the target, and its glow
+  const keep = t ? { left: t.left - pad, top: t.top - pad, width: t.width + pad * 2, height: t.height + pad * 2 } : null;
+  const slots = (s) => (t[s === 'left' || s === 'right' ? 'height' : 'width'] > size ? ['start', 'end'] : []);
+  const orbs = t
+    ? [..._SIDES.map((s) => _orbAt(t, s, size, vw, vh, gap, margin)),
+      ..._SIDES.flatMap((s) => slots(s).map((slot) => _orbAt(t, s, size, vw, vh, gap, margin, slot)))]
+    : [{ ...clampOrb(at, size, vw, vh, margin), side: 'none', slot: 'mid', fits: true }];
+  let best = null;
+  orbs.forEach((o, oi) => {
+    if (!o.fits) return;
+    const order = t
+      ? [_AWAY[o.side], ...['above', 'below', 'left', 'right'].filter((s) => s !== _AWAY[o.side] && s !== _TOWARD[o.side]), _TOWARD[o.side]]
+      : ['left', 'right', 'above', 'below'];
+    order.forEach((side, bi) => {
+      const b = bubbleAt(o, side, size, w, h, vw, vh, { margin, corner });
+      if (!b.fits) return;
+      const box = { left: b.x, top: b.y, width: w, height: h };
+      const cost = _overlap(box, keep);
+      const preferred = prefer && prefer.orb === o.side && prefer.slot === o.slot && prefer.bubble === side && cost === 0;
+      const rank = [preferred ? 0 : 1, cost, oi, bi];
+      if (!best || _less(rank, best.rank)) best = { rank, orb: { x: o.x, y: o.y, side: o.side, slot: o.slot }, bubble: b };
+    });
+  });
+  if (best) return { orb: best.orb, bubble: best.bubble };
+  // Nothing fits whole (a phone with the target filling it): the orb where
+  // it best can, the bubble where it covers least, pushed inside the screen.
+  const o = t ? besideRect(t, size, vw, vh, gap) : { ...clampOrb(at, size, vw, vh, margin), side: 'none' };
+  let pick = null;
+  for (const side of ['below', 'above', 'left', 'right']) {
+    const b = bubbleAt(o, side, size, w, h, vw, vh, { margin, corner });
+    const x = Math.round(_within(b.x, margin, Math.max(margin, vw - w - margin)));
+    const y = Math.round(_within(b.y, margin, Math.max(margin, vh - h - margin)));
+    const box = { left: x, top: y, width: w, height: h };
+    const cost = _overlap(box, keep) + _overlap(box, { left: o.x, top: o.y, width: size, height: size }) * 4;
+    if (!pick || cost < pick.cost) pick = { cost, b: { ...b, x, y, tail: null, fits: false } };
+  }
+  return { orb: { x: o.x, y: o.y, side: o.side }, bubble: pick.b };
+}
+
+function _less(a, b) {
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+}
+
+function clampOrb(at, size, vw, vh, margin) {
+  return clamp(at || home(size, vw, vh), size, vw, vh, margin);
+}
+
+/** The tail's CSS for a bubble on `side` of the orb with its centre `tail`
+ *  px along the edge. The tail is a 12px square (border-box) turned 45°, its
+ *  centre on the bubble's outer edge; `border` is the bubble's border width,
+ *  since a positioned child is placed from inside the border. Null hides it. */
+export function tailCss(side, tail, border = 1) {
+  if (tail === null || tail === undefined || !_SIDES.includes(side)) return null;
+  const half = 6;
+  const at = `${Math.round(tail - border - half)}px`;
+  const out = `${-half - border}px`;
+  // The bubble's side of the orb is the opposite edge of the bubble.
+  if (side === 'left') return { right: out, top: at, edges: ['top', 'right'] };
+  if (side === 'right') return { left: out, top: at, edges: ['bottom', 'left'] };
+  if (side === 'above') return { bottom: out, left: at, edges: ['bottom', 'right'] };
+  return { top: out, left: at, edges: ['top', 'left'] };
+}
+
+/** Where the bubble grows from as it pops: the point where its tail meets
+ *  the orb, or its middle when it has no tail. */
+export function popOrigin(side, tail) {
+  if (tail === null || tail === undefined) return '50% 50%';
+  const at = `${Math.round(tail)}px`;
+  if (side === 'left') return `100% ${at}`;
+  if (side === 'right') return `0px ${at}`;
+  if (side === 'above') return `${at} 100%`;
+  if (side === 'below') return `${at} 0px`;
+  return '50% 50%';
+}
+
+/** "1 of 3", for the bubble's count. */
+export function stopCount(i, n) { return `${i + 1} of ${n}`; }

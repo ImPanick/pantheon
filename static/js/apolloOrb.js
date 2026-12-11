@@ -18,6 +18,9 @@
 //   `pantheon:apollo-state`     (apolloPane.js) needs you
 //   `pantheon:orb-show`         (chatStream.js) a place to point at, from the
 //                                               model's `ui_control show`
+//   `pantheon:message-sent`     (chat.js)       "what needs my attention?":
+//                                               the orb walks them through it
+//                                               (`apolloOrbTour.js`)
 // A code view (an editor, a diff) registers with
 //   window.pantheonOrb.registerCodeView(name, { element(), rangeRects(from, to), reveal(from, to) })
 // and Apollo can then point at its lines with `show view <name> lines=A-B`.
@@ -39,7 +42,7 @@ let _at = null;             // where it is now
 let _glide = null;          // { from, to, start }
 let _raf = 0;
 let _poll = 0;
-let _show = null;           // { rect: () => rect|null, timer }
+let _show = null;           // { rect: () => rect|null, timer, onEnd, onFrame }
 let _audio = null;          // { ctx, analyser, buf, el }
 let _drag = null;
 const _views = new Map();
@@ -137,7 +140,7 @@ function _mount() {
 }
 
 function _unmount() {
-  _endShow(false);
+  _endShow(false, 'gone');
   if (_raf) cancelAnimationFrame(_raf);
   _raf = 0;
   if (_poll) clearInterval(_poll);
@@ -175,7 +178,7 @@ function _up() {
   _root.el.removeEventListener('pointermove', _move);
   if (_drag && _drag.moved) {
     _write(KEYS.pos, JSON.stringify(_at));
-    _endShow(false);   // they've put it somewhere: it stays there
+    _endShow(false, 'moved');   // they've put it somewhere: it stays there
     _root.el.dataset.dragged = '1';
   }
   _drag = null;
@@ -197,7 +200,7 @@ function _key(ev) {
     return;
   }
   if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); _openPane(); }
-  if (ev.key === 'Escape' && _show) _endShow(true);
+  if (ev.key === 'Escape' && _show) _endShow(true, 'escape');
 }
 
 function _openPane() {
@@ -211,6 +214,18 @@ function _place(p) {
   _at = { x: p.x, y: p.y };
   _root.el.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`;
   _sayAt();
+}
+
+/** Where it is now, its top-left corner. */
+export function orbAt() { return _at ? { ..._at } : null; }
+
+/** Straight to `p`, no glide: the tour keeps it beside a row as the page
+ *  scrolls. */
+export function jumpTo(p) {
+  if (!_root) return false;
+  _glide = null;
+  _place(M.clamp(p, SIZE, _vw(), _vh()));
+  return true;
 }
 
 /** Glide to `p`; jump there when it should keep still. */
@@ -258,6 +273,7 @@ function _loop() {
     if (!_root) return;
     _stepGlide(now);
     _follow();
+    if (_show && _show.onFrame) _show.onFrame({ at: { ..._at }, gliding: !!_glide });
     _paint(now / 1000);
     // Still and settled: one frame is enough until something changes.
     const moving = !_still() || _glide || _show;
@@ -355,17 +371,26 @@ function _hear(audio) {
 /* ───────────── pointing ───────────── */
 
 /** Point at a rect (or a function returning one, followed as the page
- *  scrolls), with `words` beside the orb. */
-export function point(rect, words = '') {
+ *  scrolls), with `words` beside the orb. With `opts`, a tour holds the
+ *  show: `hold` keeps it until the tour ends it (no timer), `to` is where
+ *  the orb goes instead of beside the rect, `onFrame({at, gliding})` runs
+ *  every frame while it shows, and `onEnd(why)` once when it ends: `moved`
+ *  (the person dragged the orb), `escape`, `replaced` (another show),
+ *  `gone` (the orb went away) or `done`. A rect of null with `to` shows
+ *  nothing outlined. */
+export function point(rect, words = '', opts = {}) {
   if (!_root) return false;
   const get = typeof rect === 'function' ? rect : () => rect;
   const r = get();
-  if (!r) return false;
-  _endShow(false);
-  _show = { rect: get, timer: setTimeout(() => _endShow(true), SPOT_MS) };
-  _spotTo(r);
-  glideTo(M.besideRect(r, SIZE, _vw(), _vh()));
+  if (!r && !opts.to) return false;
+  _endShow(false, 'replaced');
+  _show = { rect: get, timer: opts.hold ? 0 : setTimeout(() => _endShow(true, 'done'), SPOT_MS),
+    onEnd: opts.onEnd || null, onFrame: opts.onFrame || null };
+  if (r) _spotTo(r);
+  else _root.spot.hidden = true;
+  glideTo(opts.to || M.besideRect(r, SIZE, _vw(), _vh()));
   _say(words);
+  _loop();
   return true;
 }
 
@@ -387,21 +412,26 @@ function _say(words) {
 function _follow() {
   if (!_show || _glide) return;
   const r = _show.rect();
-  if (!r) return;
+  if (!r) { if (_show.onFrame) _root.spot.hidden = true; return; }
   _spotTo(r);
 }
 
-function _endShow(goBack) {
-  if (_show && _show.timer) clearTimeout(_show.timer);
+function _endShow(goBack, why = 'done') {
+  const was = _show;
+  if (was && was.timer) clearTimeout(was.timer);
   _show = null;
-  if (!_root) return;
-  _root.spot.hidden = true;
-  _say('');
-  if (goBack) glideTo(_rest());
+  if (_root) {
+    _root.spot.hidden = true;
+    _say('');
+    if (goBack) glideTo(_rest());
+  }
+  if (was && was.onEnd) {
+    try { was.onEnd(why); } catch (_) { /* the tour cleans up after itself */ }
+  }
 }
 
 /** Back to where the person put it. */
-export function goHome() { _endShow(true); }
+export function goHome() { _endShow(true, 'done'); }
 
 function _rectOf(el) {
   if (!el || !el.getBoundingClientRect) return null;
@@ -510,6 +540,7 @@ export async function show(detail) {
   const s = M.readShow(detail);
   if (!s || !_root) return false;
   if (s.place === 'home') { goHome(); return true; }
+  if (s.place === 'attention') return _tour('model');
   let el = null;
   let words = s.words;
   if (s.place === 'pane') el = await _withPane(_paneEl);
@@ -547,6 +578,15 @@ export async function show(detail) {
   if (!el) return false;
   try { el.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }); } catch (_) { /* detached */ }
   return point(() => _rectOf(el), words);
+}
+
+/** Walk the person through what needs them (`apolloOrbTour.js`). */
+async function _tour(why) {
+  if (!_root) return false;
+  try {
+    const T = await import('./apolloOrbTour.js');
+    return await T.startAttentionTour({ why });
+  } catch (_) { return false; }
 }
 
 /* ───────────── Needs you while the pane is shut ───────────── */
@@ -590,9 +630,13 @@ _on(window, 'pantheon:speaking', (ev) => {
 });
 _on(document, 'pantheon:apollo-state', (ev) => { _signals.needs = !!(ev.detail && ev.detail.tone === 'needs'); _changed(); });
 _on(document, 'pantheon:orb-show', (ev) => { show(ev.detail); });
+_on(window, 'pantheon:message-sent', (ev) => {
+  if (_root && M.asksForAttention(ev.detail && ev.detail.text)) _tour('asked');
+});
 _on(document, 'visibilitychange', () => { if (!document.hidden) _loop(); });
 _on(window, 'resize', () => { if (_root && !_show) _place(_rest()); });
 
 if (typeof window !== 'undefined') {
-  window.pantheonOrb = { show, point, glideTo, goHome, highlightCode, registerCodeView, codeViews, currentMood };
+  window.pantheonOrb = { show, point, glideTo, goHome, highlightCode, registerCodeView, codeViews, currentMood,
+    attention: () => _tour('asked') };
 }
