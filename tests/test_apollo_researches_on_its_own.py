@@ -21,7 +21,7 @@ import pytest
 from src.apollo import research as R
 from src.apollo import tasks as T
 from src.apollo.errors import ApolloRefused
-from src.research_handler import live
+from src.research_handler import live, set_live
 from tests.helpers.apollo_db import apollo_db  # noqa: F401  (fixture)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +29,19 @@ research_handler = live()
 ADA = "ada"
 LOCAL = "http://localhost:11434"
 PAID = "https://api.openai.com/v1"
+
+
+
+@pytest.fixture(autouse=True)
+def _one_live_handler():
+    """The app sets the live handler when it starts, and other tests start it,
+    so each test here puts back the one this file reads before it runs."""
+    import src.research_handler as rh
+    was = rh._live
+    set_live(research_handler)
+    yield
+    rh._live = was
+
 
 _ROSTER = {
     "lead": dict(name="Lead", tagline="runs the goal", tools=["web_search", "bash"], effects={}),
