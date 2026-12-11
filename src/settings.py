@@ -831,6 +831,21 @@ DEFAULT_SETTINGS = {
     # quotes it cites, rewriting or cutting what they do not support. One
     # extra model call per section; off for a very slow model.
     "research_verify_report": True,
+    # `DR-2`. Order search results by what they say about the question, on the
+    # embedding lane already running (nothing is downloaded for it; no lane,
+    # lexical order). Off only to save a slow CPU embedder the work.
+    "research_semantic_rerank": True,
+    # `DR-2`. Send each research query at once to the primary and to the
+    # providers in the person's own fallback chain that need no key. A keyed
+    # provider stays a fallback: fanning out to it would spend a paid quota.
+    "research_search_fanout": True,
+    # `DR-2`. Scholarly sources a run may search when the question wants
+    # papers: any of "arxiv", "semantic_scholar", "pubmed". Each is a third
+    # party, so the list ships EMPTY (`Law 16`) and the operator ticks them.
+    "research_academic_sources": [],
+    # `DR-2`. Read the person's own indexed documents beside the web. A run
+    # from the research panel can switch it per run.
+    "research_use_library": False,
     "agent_max_tool_calls": 0,
     "agent_max_rounds": 20,  # per-message agent step cap (clamped 1..200)
     # `P3-21` / `D-2026-09-08-02`. The local-inference `max_tokens` ceiling:

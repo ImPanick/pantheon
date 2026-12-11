@@ -2290,6 +2290,15 @@ async function initResearchSettings() {
   var queryTimeoutInput = el('set-researchQueryTimeout');   // H18
   var extractConcurrencyInput = el('set-researchExtractConcurrency');
   var runTimeoutInput = el('set-researchRunTimeout');
+  // `DR-1` / `DR-2`. Switches saved the moment they change.
+  var researchSwitches = [
+    ['set-researchVerify', 'research_verify_report', true],
+    ['set-researchRerank', 'research_semantic_rerank', true],
+    ['set-researchFanout', 'research_search_fanout', true],
+    ['set-researchLibrary', 'research_use_library', false],
+  ];
+  var academicBoxes = Array.prototype.slice.call(
+    document.querySelectorAll('[data-research-academic]'));
   var msg = el('set-researchMsg');
   var endpoints = [];
 
@@ -2361,6 +2370,14 @@ async function initResearchSettings() {
     if (settings.research_run_timeout_seconds !== undefined && settings.research_run_timeout_seconds !== null) {
       runTimeoutInput.value = settings.research_run_timeout_seconds;
     }
+    researchSwitches.forEach(function(row) {
+      var box = el(row[0]);
+      if (box) box.checked = settings[row[1]] === undefined || settings[row[1]] === null ? row[2] : !!settings[row[1]];
+    });
+    var academic = Array.isArray(settings.research_academic_sources) ? settings.research_academic_sources : [];
+    academicBoxes.forEach(function(box) {
+      box.checked = academic.indexOf(box.getAttribute('data-research-academic')) !== -1;
+    });
   } catch (e) { console.warn('Failed to load research settings', e); }
 
   function showStatus() {
@@ -2417,6 +2434,15 @@ async function initResearchSettings() {
         payload.research_run_timeout_seconds = rt;
       }
     }
+    researchSwitches.forEach(function(row) {
+      var box = el(row[0]);
+      if (box) payload[row[1]] = !!box.checked;
+    });
+    if (academicBoxes.length) {
+      payload.research_academic_sources = academicBoxes
+        .filter(function(box) { return box.checked; })
+        .map(function(box) { return box.getAttribute('data-research-academic'); });
+    }
     try {
       await _postSettings(payload);
       msg.textContent = 'Saved'; msg.style.color = 'var(--fg)';
@@ -2435,6 +2461,11 @@ async function initResearchSettings() {
   queryTimeoutInput.addEventListener('change', saveResearch);   // H18
   extractConcurrencyInput.addEventListener('change', saveResearch);
   runTimeoutInput.addEventListener('change', saveResearch);
+  researchSwitches.forEach(function(row) {
+    var box = el(row[0]);
+    if (box) box.addEventListener('change', saveResearch);
+  });
+  academicBoxes.forEach(function(box) { box.addEventListener('change', saveResearch); });
 
   _registerAiEndpointRefresh(function(nextEndpoints) {
     endpoints = nextEndpoints;

@@ -1976,6 +1976,16 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                     val = await asyncio.to_thread(checked_default, val)
                 except ValueError as exc:
                     raise HTTPException(400, str(exc))
+            if key == "research_academic_sources":
+                # `DR-2`. Each name is a third party a research run may then
+                # reach (`Law 16`), so an unknown one is refused, not stored.
+                from src.research_retrieval import ACADEMIC_SOURCES
+                if isinstance(val, str):
+                    val = [v.strip() for v in val.split(",") if v.strip()]
+                if not isinstance(val, list) or any(v not in ACADEMIC_SOURCES for v in val):
+                    raise HTTPException(
+                        400, f"research_academic_sources lists any of: {', '.join(ACADEMIC_SOURCES)}")
+                val = [v for v in ACADEMIC_SOURCES if v in val]
             if key == "github_token":
                 # `B927`. Written from the GitHub token panel in MCP &
                 # Integrations. It travels in an `Authorization` header, so a

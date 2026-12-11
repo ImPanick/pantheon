@@ -251,6 +251,34 @@ def locate_quote(quote: str, page: str, min_overlap: float = 0.75) -> str:
 # Ledger
 # ---------------------------------------------------------------------------
 
+LIBRARY_SCHEME = "library://"
+
+
+def source_label(e: dict) -> str:
+    """How the writer sees a claim's source: its site, said to be the
+    person's own document or a primary or weak source when it is one
+    (`DR-2`: the writer weighs sources, it does not count them)."""
+    url = e.get("url") or ""
+    if url.startswith(LIBRARY_SCHEME):
+        return f"your document: {e.get('title') or url[len(LIBRARY_SCHEME):]}"
+    label = domain_of(url)
+    cred = e.get("cred")
+    if isinstance(cred, (int, float)):
+        if cred >= 0.9:
+            label += ", primary source"
+        elif cred < 0.3:
+            label += ", weak source"
+    return label
+
+
+def _source_link(e: dict) -> str:
+    url = e.get("url") or ""
+    title = e.get("title") or domain_of(url)
+    if url.startswith(LIBRARY_SCHEME):
+        return f"{title} (your library)"
+    return f"[{title}]({url})"
+
+
 class EvidenceLedger:
     """Every claim a run found, once, with the quote and page it rests on.
 
@@ -294,7 +322,8 @@ class EvidenceLedger:
         return self._by_id.get(eid)
 
     def add(self, *, claim: str, quote: str, url: str, title: str = "",
-            sq: Optional[int] = None, round_num: int = 0) -> Optional[dict]:
+            sq: Optional[int] = None, round_num: int = 0,
+            cred: Optional[float] = None) -> Optional[dict]:
         claim = re.sub(r"\s+", " ", claim or "").strip()
         if len(claim) < 8 or not url:
             return None
@@ -308,6 +337,8 @@ class EvidenceLedger:
             "sq": sq if isinstance(sq, int) else None,
             "round": round_num, "retrieved_at": time.time(),
         }
+        if isinstance(cred, (int, float)):
+            entry["cred"] = round(float(cred), 2)
         self._next += 1
         self.entries.append(entry)
         self._by_id[entry["id"]] = entry
@@ -336,7 +367,7 @@ class EvidenceLedger:
                 with_quote: bool = False, limit: int = 0) -> str:
         rows = []
         for e in (self.entries if entries is None else entries):
-            line = f"[{e['id']}] {e['claim']} ({domain_of(e['url'])})"
+            line = f"[{e['id']}] {e['claim']} ({source_label(e)})"
             if with_quote:
                 line += f'\n    quote: "{e["quote"][:600]}"'
             rows.append(line)
@@ -354,14 +385,12 @@ class EvidenceLedger:
             if not items:
                 continue
             parts.append(f"## {q}")
-            parts.extend(f"- {e['claim']} ([{e['title'] or domain_of(e['url'])}]({e['url']}))"
-                         for e in items)
+            parts.extend(f"- {e['claim']} ({_source_link(e)})" for e in items)
         rest = [e for k, v in groups.items()
                 if not (isinstance(k, int) and 0 <= k < len(sub_questions)) for e in v]
         if rest:
             parts.append("## Other findings")
-            parts.extend(f"- {e['claim']} ([{e['title'] or domain_of(e['url'])}]({e['url']}))"
-                         for e in rest)
+            parts.extend(f"- {e['claim']} ({_source_link(e)})" for e in rest)
         return "\n".join(parts)
 
 
@@ -446,5 +475,5 @@ def references_section(ledger: EvidenceLedger, numbering: Dict[str, int]) -> str
     for key, n in sorted(numbering.items(), key=lambda kv: kv[1]):
         e = first.get(key)
         if e:
-            rows.append(f"{n}. [{e['title'] or domain_of(e['url'])}]({e['url']})")
+            rows.append(f"{n}. {_source_link(e)}")
     return "## References\n\n" + "\n".join(rows) if rows else ""

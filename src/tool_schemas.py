@@ -1941,6 +1941,9 @@ FUNCTION_TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {
                     "topic": {"type": "string", "description": "Research question or topic"},
+                    # `DR-2`. Both optional; the panel offers the same two.
+                    "sites": {"type": "string", "description": "Optional: hold the search to these sites, comma-separated (e.g. \"nngroup.com, web.dev\")"},
+                    "use_library": {"type": "boolean", "description": "Optional: also read the user's own indexed documents"},
                 },
                 "required": ["topic"]
             }

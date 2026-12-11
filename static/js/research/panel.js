@@ -85,6 +85,7 @@ function _saveSettingsToStorage() {
       endpoint_id: document.getElementById('research-endpoint')?.value || '',
       model: document.getElementById('research-model')?.value || '',
       category: document.getElementById('research-category')?.value || '',
+      sources: document.getElementById('research-sources')?.value || '',
     }));
   } catch {}
 }
@@ -440,6 +441,18 @@ function _buildPanelHTML() {
             </select>
           </label>
           <label class="research-setting">
+            <span class="research-setting-label">Sources <span class="hwfit-help-chip hwfit-help-chip-inline" title="The web, or the web and your own indexed documents. Default follows Settings.">?</span></span>
+            <select id="research-sources">
+              <option value="" selected>Default</option>
+              <option value="web">Web</option>
+              <option value="library">Web + my documents</option>
+            </select>
+          </label>
+          <label class="research-setting">
+            <span class="research-setting-label">Sites <span class="hwfit-help-chip hwfit-help-chip-inline" title="Optional. Search only these sites, comma-separated, e.g. nngroup.com, web.dev">?</span></span>
+            <input id="research-sites" type="text" maxlength="500" placeholder="Any site" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="research-setting">
             <span class="research-setting-label">Search engine</span>
             <select id="research-search-provider">${providerOpts}</select>
           </label>
@@ -552,7 +565,11 @@ function _readSettings() {
     endpoint_id: document.getElementById('research-endpoint')?.value || undefined,
     model: document.getElementById('research-model')?.value || undefined,
     category: category || undefined,
+    sites: (document.getElementById('research-sites')?.value || '').trim() || undefined,
   };
+  // `DR-2`. Default leaves the choice to Settings; the other two say it.
+  const sources = document.getElementById('research-sources')?.value || '';
+  if (sources) settings.use_library = sources === 'library';
   const epSel = document.getElementById('research-endpoint');
   if (epSel && epSel.value) {
     const opt = epSel.options[epSel.selectedIndex];
@@ -560,7 +577,9 @@ function _readSettings() {
   }
   const modelSel = document.getElementById('research-model');
   if (modelSel && modelSel.value) settings._modelName = modelSel.value;
-  Object.keys(settings).forEach(k => { if (!settings[k]) delete settings[k]; });
+  Object.keys(settings).forEach(k => {
+    if (!settings[k] && !(k === 'use_library' && settings[k] === false)) delete settings[k];
+  });
   return settings;
 }
 
@@ -596,6 +615,10 @@ function _editJob(job) {
   if (epEl && s.endpoint_id) epEl.value = s.endpoint_id;
   const mEl = document.getElementById('research-model');
   if (mEl && s.model) mEl.value = s.model;
+  const srcEl = document.getElementById('research-sources');
+  if (srcEl) srcEl.value = s.use_library === true ? 'library' : s.use_library === false ? 'web' : '';
+  const sitesEl = document.getElementById('research-sites');
+  if (sitesEl) sitesEl.value = s.sites || '';
   // Remove the old job so clicking Start/Queue makes a fresh one
   jobs.removeJob(job.id);
   // Scroll the form into view
@@ -679,6 +702,8 @@ function _restoreSavedSettings() {
   // Users can pick a specific cap each time if needed.
   const search = document.getElementById('research-search-provider');
   if (search && saved.search_provider !== undefined) search.value = saved.search_provider;
+  const sources = document.getElementById('research-sources');
+  if (sources && saved.sources !== undefined) sources.value = saved.sources;
   const ep = document.getElementById('research-endpoint');
   if (ep && saved.endpoint_id) {
     ep.value = saved.endpoint_id;

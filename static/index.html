@@ -3064,6 +3064,34 @@
                 <label class="settings-label">Timeout</label>
                 <input id="set-researchRunTimeout" type="text" inputmode="numeric" placeholder="1800 sec (0 = no limit)" class="settings-select settings-control-wide">
               </div>
+              <!-- `DR-1` / `DR-2`. How a run checks and finds what it reads. -->
+              <div class="settings-row">
+                <label class="settings-label" for="set-researchVerify">Check citations</label>
+                <label class="admin-switch" title="Check each cited sentence against the quotes it cites, and rewrite or cut what they do not support. One extra model call per section."><input type="checkbox" id="set-researchVerify" checked /><span class="admin-slider"></span></label>
+              </div>
+              <div class="settings-row">
+                <label class="settings-label" for="set-researchRerank">Rank by meaning</label>
+                <label class="admin-switch" title="Order search results and page passages by what they say about the question, on the embedding model already set up. Nothing is downloaded for it."><input type="checkbox" id="set-researchRerank" checked /><span class="admin-slider"></span></label>
+              </div>
+              <div class="settings-row">
+                <label class="settings-label" for="set-researchFanout">Search engines together</label>
+                <label class="admin-switch" title="Send each query at once to your search engine and to the keyless engines in your fallback list. Engines that need a key stay fallbacks, so no paid quota is spent."><input type="checkbox" id="set-researchFanout" checked /><span class="admin-slider"></span></label>
+              </div>
+              <div class="settings-row">
+                <label class="settings-label" for="set-researchLibrary">Read my documents</label>
+                <label class="admin-switch" title="Also read your own indexed documents, by default. The research panel can switch it per run."><input type="checkbox" id="set-researchLibrary" /><span class="admin-slider"></span></label>
+              </div>
+              <div class="settings-row">
+                <label class="settings-label">Papers</label>
+                <div class="settings-control-wide" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:12px;">
+                  <label style="display:inline-flex;gap:4px;align-items:center;"><input type="checkbox" data-research-academic="arxiv">arXiv</label>
+                  <label style="display:inline-flex;gap:4px;align-items:center;"><input type="checkbox" data-research-academic="semantic_scholar">Semantic Scholar</label>
+                  <label style="display:inline-flex;gap:4px;align-items:center;"><input type="checkbox" data-research-academic="pubmed">PubMed</label>
+                </div>
+              </div>
+              <div class="admin-toggle-sub" style="margin:-4px 0 4px;font-size:11px;opacity:0.6;line-height:1.4;">
+                Off until you tick them. A ticked source is searched when a question wants papers.
+              </div>
             </div>
           </div>
         </div>

@@ -240,6 +240,8 @@ class ResearchHandler:
         extraction_concurrency: int = None,
         owner: str = "",
         prior_evidence: list = None,
+        use_library: bool = None,
+        sites: list = None,
     ) -> dict:
         """Start research as a background task. Returns task info dict.
 
@@ -324,6 +326,9 @@ class ResearchHandler:
                         extraction_timeout=extraction_timeout,
                         extraction_concurrency=extraction_concurrency,
                         prior_evidence=prior_evidence,
+                        owner=owner,
+                        use_library=use_library,
+                        sites=sites,
                     ),
                     timeout=hard_timeout,
                 )
@@ -793,6 +798,9 @@ class ResearchHandler:
         extraction_timeout: int = None,
         extraction_concurrency: int = None,
         prior_evidence: list = None,
+        owner: str = None,
+        use_library: bool = None,
+        sites: list = None,
     ) -> str:
         """
         Run iterative deep research using the LLM-in-the-loop DeepResearcher.
@@ -807,6 +815,10 @@ class ResearchHandler:
             prior_findings: Previous findings to build on.
             prior_urls: URLs already visited (won't re-fetch).
             prior_evidence: The previous run's evidence ledger (`DR-1`).
+            owner: Whose run it is; scopes the library search (`DR-2`).
+            use_library: Read the person's own documents too (`DR-2`); None
+                takes `research_use_library`.
+            sites: Hold the web search to these sites (`DR-2`).
 
         Returns:
             Formatted research report with expandable section and summary
@@ -826,6 +838,7 @@ class ResearchHandler:
 
         try:
             from src.deep_research import DeepResearcher
+            from src.research_retrieval import enabled_academic_sources
 
             from src.settings import get_setting
             _max_report_tokens, _extraction_timeout, _extraction_concurrency = research_run_settings(
@@ -864,6 +877,14 @@ class ResearchHandler:
                 search_provider=search_provider,
                 category=category,
                 verify_report=bool(get_setting("research_verify_report", True)),
+                # `DR-2`. What the run reads.
+                owner=owner or None,
+                use_library=(bool(get_setting("research_use_library", False))
+                             if use_library is None else bool(use_library)),
+                sites=sites,
+                semantic_rerank=bool(get_setting("research_semantic_rerank", True)),
+                search_fanout=bool(get_setting("research_search_fanout", True)),
+                academic_sources=enabled_academic_sources(),
             )
             if _task_entry is not None:
                 _task_entry["researcher"] = researcher
@@ -918,6 +939,10 @@ class ResearchHandler:
             summary_lines.append(f"**Evidence:** {stats['Evidence']} claims")
         if stats.get("Supported"):
             summary_lines.append(f"**Supported:** {stats['Supported']}")
+        if stats.get("Library"):
+            summary_lines.append(f"**Your library:** {stats['Library']} documents")
+        if stats.get("Sites"):
+            summary_lines.append(f"**Held to:** {stats['Sites']}")
         summary_text = " | ".join(summary_lines)
 
         formatted = f"""---

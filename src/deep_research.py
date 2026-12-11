@@ -5,7 +5,9 @@
 # Changed by Odysseus, and further by Pantheon: the bound on concurrent
 # searches (`P15-06`) and the SPDX line above (`P0-18`).
 # Pantheon also searches the question when the model plans none (`B2029`),
-# and keeps an evidence ledger the report is written from (`DR-1`).
+# keeps an evidence ledger the report is written from (`DR-1`), and chooses
+# what it reads by meaning, credibility and the person's own search chain
+# (`DR-2`), reading the planner's yes as a tool argument is read (`B97`).
 #
 # Upstream licence text (Tongyi DeepResearch): licenses/DeepResearch-Apache-2.0.txt
 # Attribution: CREDITS.md
@@ -35,6 +37,7 @@ from src.research_evidence import (
     locate_quote, references_section, select_passages,
 )
 from src import research_writer
+from src import research_retrieval
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +80,13 @@ def _question_as_query(question: str) -> str:
 # ---------------------------------------------------------------------------
 # Prompts
 # ---------------------------------------------------------------------------
+def _truthy(value) -> bool:
+    """A planner's yes, as JSON true or as the word: the model's answer is
+    read as a tool argument is (`B97`)."""
+    from src.env_flags import tool_arg_truthy
+    return tool_arg_truthy(value)
+
+
 RESEARCH_PLAN_PROMPT = """\
 You are a research strategist. Before searching, analyze this question and create a research plan.
 
@@ -91,12 +101,18 @@ Return a JSON object with:
 - "sub_questions": Array of 3-6 specific sub-questions to investigate
 - "key_topics": Array of key topics/angles to cover
 - "success_criteria": One sentence describing what a complete answer looks like
+- "perspectives": Array of 2-4 viewpoints a thorough researcher would read from (for example a practitioner, a critic, a researcher, a regulator, a buyer)
+- "time_sensitive": true if the answer depends on recent events, prices, releases or current state; false if it is settled knowledge
+- "needs_academic": true if papers or scholarly sources would materially improve the answer; false otherwise
 
 Example:
 {{
   "sub_questions": ["What is the cost of living in X?", "How is the healthcare system?"],
   "key_topics": ["economy", "healthcare", "safety", "culture"],
-  "success_criteria": "A balanced comparison covering cost, quality of life, and practical considerations."
+  "success_criteria": "A balanced comparison covering cost, quality of life, and practical considerations.",
+  "perspectives": ["recent expat", "local resident", "economist"],
+  "time_sensitive": true,
+  "needs_academic": false
 }}
 """
 
@@ -306,6 +322,12 @@ class DeepResearcher:
         search_provider: Optional[str] = None,
         category: Optional[str] = None,
         verify_report: bool = True,
+        owner: Optional[str] = None,
+        use_library: bool = False,
+        sites: Optional[List[str]] = None,
+        semantic_rerank: bool = True,
+        search_fanout: bool = True,
+        academic_sources: Optional[List[str]] = None,
     ):
         self.llm_endpoint = llm_endpoint
         self.llm_model = llm_model
@@ -361,6 +383,23 @@ class DeepResearcher:
         self.verification: Dict[str, int] = {"checked": 0, "held": 0}
         self.links_cut: int = 0
         self._seen_pages: Set[str] = set()
+        # `DR-2`. What the run reads: the planner's reading of the question,
+        # the person's own documents and site limits, and the sources it may
+        # search. Academic sources are the operator's to switch on (`Law 16`).
+        self.owner = owner
+        self.use_library = bool(use_library)
+        self.sites = research_retrieval.parse_sites(sites)
+        self.semantic_rerank = bool(semantic_rerank)
+        self.search_fanout = bool(search_fanout)
+        self.academic_sources = [s for s in (academic_sources or [])
+                                 if s in research_retrieval.ACADEMIC_SOURCES]
+        self.perspectives: List[str] = []
+        self.time_sensitive = False
+        self.needs_academic = False
+        self.library_docs: int = 0
+        self.academic_used: List[str] = []
+        self._question = ""
+        self._embedder: Optional[research_retrieval.Embedder] = None
 
     def cancel(self):
         """Request cooperative cancellation of the research loop."""
@@ -388,6 +427,7 @@ class DeepResearcher:
                 follow-up keeps its claims and their numbers.
         """
         self._start_time = time.time()
+        self._question = question
         findings: List[Dict] = list(prior_findings) if prior_findings else []
         report = prior_report or ""
         if prior_evidence:
@@ -407,6 +447,16 @@ class DeepResearcher:
             self._seen_pages.update(canonical_url(u) for u in prior_urls if u)
         self.findings = findings  # expose for handler
         consecutive_empty_rounds = 0
+
+        # `DR-2`. The person's own documents, read first when the run asks for
+        # them: what they already hold frames what the web is searched for.
+        if getattr(self, "use_library", False) and not self._cancelled:
+            library_findings = await self._read_library(question)
+            if library_findings:
+                findings.extend(library_findings)
+                if len(self.ledger):
+                    report = self.ledger.as_notes(self.sub_questions)
+                    self.evolving_report = report
 
         for round_num in range(1, self.max_rounds + 1):
             self.round_count = round_num
@@ -661,6 +711,12 @@ class DeepResearcher:
                     # `DR-1`. Kept as a list too: the coverage the stop
                     # decision and the next round's searches go by.
                     self.sub_questions = [str(q).strip() for q in sqs if str(q).strip()][:8]
+                # `DR-2`. How the question should be searched.
+                persp = parsed.get("perspectives")
+                if isinstance(persp, list):
+                    self.perspectives = [str(p).strip()[:80] for p in persp if str(p).strip()][:4]
+                self.time_sensitive = _truthy(parsed.get("time_sensitive"))
+                self.needs_academic = _truthy(parsed.get("needs_academic"))
             if parsed:
                 parts = []
                 if parsed.get("sub_questions"):
@@ -669,6 +725,8 @@ class DeepResearcher:
                     parts.append("Key topics: " + ", ".join(parsed["key_topics"]))
                 if parsed.get("success_criteria"):
                     parts.append("Success: " + parsed["success_criteria"])
+                if getattr(self, "perspectives", None):
+                    parts.append("Perspectives: " + "; ".join(self.perspectives))
                 return "\n".join(parts) if parts else response
             return response
         except Exception as e:
@@ -720,6 +778,15 @@ class DeepResearcher:
                 "This is the first round — generate broad, diverse queries "
                 "that explore the key facets of the question."
             )
+            perspectives = getattr(self, "perspectives", None) or []
+            if perspectives:
+                # `DR-2`. STORM's lesson: a question read from several seats
+                # finds what one seat's queries never ask.
+                num_queries = min(6, max(4, len(perspectives) + 2))
+                round_instruction += (
+                    " Read it from each of these perspectives and include at "
+                    "least one query per perspective: " + "; ".join(perspectives) + "."
+                )
         else:
             num_queries = 3
             round_instruction = (
@@ -808,33 +875,14 @@ class DeepResearcher:
         search_tasks = [_bounded_search(q) for q in queries]
         search_results = await asyncio.gather(*search_tasks, return_exceptions=True)
 
-        # Collect URLs to fetch from all search results
-        urls_to_fetch = []
+        per_query: List[List[Dict]] = []
         for result in search_results:
             if isinstance(result, Exception):
                 logger.warning(f"Search error: {result}")
                 continue
-            if not result:
-                continue
-            seen_pages = getattr(self, "_seen_pages", None)
-            if seen_pages is None:
-                seen_pages = self._seen_pages = {canonical_url(u) for u in self.urls_fetched}
-            for r in result:
-                url = r.get("url", "")
-                # `DR-1`. The same page under another address (tracking
-                # parameters, AMP, www., a trailing slash) is read once.
-                page_key = canonical_url(url) if url else ""
-                if url and url not in self.urls_fetched and page_key not in seen_pages:
-                    urls_to_fetch.append(r)
-                    self.urls_fetched.add(url)
-                    seen_pages.add(page_key)
-                    self.analyzed_urls.append({
-                        "url": url,
-                        "title": r.get("title", "") or url,
-                    })
-                if len(urls_to_fetch) >= self.max_urls_per_round * len(queries):
-                    break
-
+            if result:
+                per_query.append(list(result))
+        urls_to_fetch = self._pick_pages(per_query, len(queries))
         if self._cancelled or self._time_exceeded():
             return all_findings
 
@@ -859,8 +907,104 @@ class DeepResearcher:
 
         return all_findings
 
+    async def _read_library(self, question: str) -> List[Dict]:
+        """`DR-2`. Claims from the person's own indexed documents that bear on
+        the question and its sub-questions, owner-scoped as chat retrieval is."""
+        self._emit(phase="reading", title="Your library", total_sources=len(self.urls_fetched))
+        queries = [question] + list(self.sub_questions[:3])
+        docs: Dict[str, Dict] = {}
+        for q in queries:
+            try:
+                hits = await asyncio.to_thread(research_retrieval.library_search, q,
+                                               getattr(self, "owner", None))
+            except Exception as e:  # noqa: BLE001 — the web still runs
+                logger.info(f"Library search failed: {e}")
+                hits = []
+            for d in hits:
+                have = docs.get(d["url"])
+                if have is None:
+                    docs[d["url"]] = dict(d)
+                elif d["content"] not in have["content"]:
+                    have["content"] += "\n\n" + d["content"]
+        found: List[Dict] = []
+        semaphore = asyncio.Semaphore(self.extraction_concurrency)
+
+        async def _one(d: Dict) -> Optional[Dict]:
+            async with semaphore:
+                return await self._extract(d["url"], d["title"], d["content"], question)
+
+        picked = list(docs.values())[:4]
+        for d in picked:
+            self.urls_fetched.add(d["url"])
+            self._seen_pages.add(canonical_url(d["url"]))
+            self.analyzed_urls.append({"url": d["url"], "title": d["title"]})
+        results = await asyncio.gather(*[_one(d) for d in picked], return_exceptions=True)
+        for r in results:
+            if isinstance(r, dict):
+                found.append(r)
+        self.library_docs = len(found)
+        if found:
+            logger.info(f"Library: {len(found)} of the person's documents bear on the question")
+        return found
+
+    def _pick_pages(self, per_query: List[List[Dict]], n_queries: int) -> List[Dict]:
+        """`DR-2`. The pages to read this round: each query's best unseen
+        results in turn, so every query is read and one query with many hits
+        cannot take the whole round (it used to: the first list filled the
+        round's budget before the second was looked at). Each list arrives
+        ranked best first by `_search`."""
+        seen_pages = getattr(self, "_seen_pages", None)
+        if seen_pages is None:
+            seen_pages = self._seen_pages = {canonical_url(u) for u in self.urls_fetched}
+        sites = getattr(self, "sites", None) or []
+        per_cap = max(1, self.max_urls_per_round)
+        total_cap = per_cap * max(1, n_queries)
+        taken = [0] * len(per_query)
+        cursor = [0] * len(per_query)
+        picked: List[Dict] = []
+        progress = True
+        while progress and len(picked) < total_cap:
+            progress = False
+            for qi, results in enumerate(per_query):
+                if taken[qi] >= per_cap or len(picked) >= total_cap:
+                    continue
+                while cursor[qi] < len(results):
+                    r = results[cursor[qi]]
+                    cursor[qi] += 1
+                    url = (r or {}).get("url", "")
+                    # `DR-1`. The same page under another address (tracking
+                    # parameters, AMP, www., a trailing slash) is read once.
+                    page_key = canonical_url(url) if url else ""
+                    if not url or url in self.urls_fetched or page_key in seen_pages:
+                        continue
+                    if sites and not research_retrieval.site_allowed(url, sites):
+                        continue
+                    picked.append(r)
+                    taken[qi] += 1
+                    progress = True
+                    self.urls_fetched.add(url)
+                    seen_pages.add(page_key)
+                    self.analyzed_urls.append({"url": url, "title": r.get("title", "") or url})
+                    break
+        return picked
+
+    def _get_embedder(self) -> Optional["research_retrieval.Embedder"]:
+        if not getattr(self, "semantic_rerank", False):
+            return None
+        if getattr(self, "_embedder", None) is None:
+            self._embedder = research_retrieval.Embedder()
+        return self._embedder
+
     async def _search(self, query: str) -> List[Dict]:
-        """Run a search query using the configured research search provider."""
+        """Run a search query using the configured research search provider.
+
+        `DR-2`: the query goes at once to the primary and to the keyless
+        providers in the person's own chain (fan-out), held to the run's sites,
+        with a time filter when the question is about now, plus the academic
+        sources the operator switched on when the question wants them. The
+        merged list comes back ranked by what each result says about the
+        question. With fan-out off and nothing else asked, this is the old
+        primary-then-fallbacks walk."""
         try:
             from src.search.providers import _get_search_settings
             from src.search.core import _call_provider, _build_provider_chain
@@ -877,33 +1021,78 @@ class DeepResearcher:
                 self._search_disabled = True
                 return []
 
-            # Try primary provider, then fallbacks
+            sites = getattr(self, "sites", None) or []
+            q = research_retrieval.site_query(query, sites)
+            time_filter = "year" if getattr(self, "time_sensitive", False) else None
             chain = _build_provider_chain(provider)
-            raised = False
-            for prov in chain:
+            lead = research_retrieval.fan_out_providers(
+                chain, enabled=getattr(self, "search_fanout", False))
+            errors: List[str] = []
+
+            async def _ask(prov: str, tf: Optional[str]) -> List[Dict]:
                 try:
-                    results = await asyncio.to_thread(_call_provider, prov, query, 10)
-                    if results:
-                        logger.info(f"Research search: {prov} returned {len(results)} results")
-                        if prov not in self.providers_used:
-                            self.providers_used.append(prov)
-                        return results
+                    if tf:
+                        results = await asyncio.to_thread(_call_provider, prov, q, 10, tf)
+                    else:
+                        results = await asyncio.to_thread(_call_provider, prov, q, 10)
                 except Exception as e:
-                    raised = True
+                    errors.append(f"{prov}: {e}")
                     logger.warning(f"Research search: {prov} failed: {e}")
                     self._last_search_error = f"{prov}: {e}"
-            # Every provider ran but none returned results. If none of them
-            # raised, record an actionable reason here — otherwise this empty
-            # path leaves `_last_search_error` unset and the caller surfaces a
-            # bare "unknown error" (issue #344). This is exactly the SearXNG
-            # case where the service is reachable but all its engines fail, so
-            # each provider returns [] without throwing.
-            if not raised:
-                self._last_search_error = (
-                    f"no results from search provider(s): "
-                    f"{', '.join(chain) if chain else provider}"
-                )
-            return []
+                    return []
+                results = [r for r in (results or []) if isinstance(r, dict)]
+                if results:
+                    logger.info(f"Research search: {prov} returned {len(results)} results")
+                    if prov not in self.providers_used:
+                        self.providers_used.append(prov)
+                return results
+
+            batches = list(await asyncio.gather(*[_ask(p, time_filter) for p in lead]))
+            if time_filter and not any(batches):
+                # A year's filter that finds nothing is too narrow, not an answer.
+                batches = list(await asyncio.gather(*[_ask(p, None) for p in lead]))
+            if not any(batches):
+                # Try primary provider, then fallbacks
+                for prov in chain:
+                    if prov in lead:
+                        continue
+                    found = await _ask(prov, None)
+                    if found:
+                        batches.append(found)
+                        break
+
+            academic = getattr(self, "academic_sources", None) or []
+            if academic and getattr(self, "needs_academic", False):
+                found = await asyncio.to_thread(research_retrieval.academic_search, query, academic, 4)
+                if found:
+                    batches.append(found)
+                    for r in found:
+                        name = r.get("provider")
+                        if name and name not in self.academic_used:
+                            self.academic_used.append(name)
+                            if name not in self.providers_used:
+                                self.providers_used.append(name)
+
+            merged = research_retrieval.merge_results(batches)
+            if sites:
+                merged = [r for r in merged if research_retrieval.site_allowed(r.get("url", ""), sites)]
+            if not merged:
+                # Every provider ran but none returned results. If none of them
+                # raised, record an actionable reason here — otherwise this
+                # empty path leaves `_last_search_error` unset and the caller
+                # surfaces a bare "unknown error" (issue #344). This is exactly
+                # the SearXNG case where the service is reachable but all its
+                # engines fail, so each provider returns [] without throwing.
+                if not errors:
+                    self._last_search_error = (
+                        f"no results from search provider(s): "
+                        f"{', '.join(chain) if chain else provider}"
+                    )
+                return []
+            question = getattr(self, "_question", "") or query
+            return await asyncio.to_thread(
+                research_retrieval.rerank, question, query, merged,
+                self._get_embedder(), getattr(self, "time_sensitive", False))
         except Exception as e:
             logger.error(f"Search failed for '{query}': {e}")
             self._last_search_error = str(e)
@@ -925,11 +1114,25 @@ class DeepResearcher:
         if not page.get("success") or not page.get("content"):
             return None
 
-        full_content = page["content"]
+        return await self._extract(url, title or page.get("title", ""), page["content"],
+                                   question, og_image=page.get("og_image", ""))
+
+    async def _extract(self, url: str, title: str, full_content: str, question: str,
+                       og_image: str = "") -> Optional[Dict]:
+        """Claims from one source's text: a web page, a paper, or one of the
+        person's own documents (`DR-2`)."""
         # `DR-1`. Past the budget, keep the passages that bear on the question
         # (with the page's opening), not the first max_content_chars: the
-        # answer on page 9 of a paper used to be cut off.
-        content = select_passages(full_content, question, self.max_content_chars)
+        # answer on page 9 of a paper used to be cut off. `DR-2`: by meaning
+        # too, when the embedding lane is running.
+        embedder = self._get_embedder() if len(full_content) > self.max_content_chars else None
+        if embedder is not None:
+            content = await asyncio.to_thread(
+                select_passages, full_content, question, self.max_content_chars,
+                embedder.passage_scorer())
+        else:
+            content = select_passages(full_content, question, self.max_content_chars)
+        page = {"title": title, "og_image": og_image}
 
         sqs = getattr(self, "sub_questions", None) or []
         sq_text = ("Sub-questions:\n" + "\n".join(f"{i + 1}. {q}" for i, q in enumerate(sqs))
@@ -938,7 +1141,9 @@ class DeepResearcher:
             response = await self._llm(
                 [
                     {"role": "user", "content": CLAIM_EXTRACTOR.format(goal=question, sub_questions=sq_text)},
-                    untrusted_context_message("webpage", content),
+                    untrusted_context_message(
+                        "document" if url.startswith(research_retrieval.LIBRARY_SCHEME) else "webpage",
+                        content),
                 ],
                 temperature=0.2,
                 max_tokens=3072,
@@ -949,6 +1154,7 @@ class DeepResearcher:
                 parsed["url"] = url
                 parsed["title"] = title or page.get("title", "")
                 parsed["og_image"] = page.get("og_image", "")
+                parsed["credibility"] = research_retrieval.credibility(url, parsed["title"])
                 added = self._ledger_claims(parsed, full_content, len(sqs))
                 # Skip findings where the LLM says the page is useless
                 if is_low_quality(parsed.get("summary", "")) and not added:
@@ -995,7 +1201,8 @@ class DeepResearcher:
                 sq = None
             entry = ledger.add(claim=claim[:400], quote=quote[:800], url=parsed["url"],
                                title=parsed.get("title") or "", sq=sq,
-                               round_num=getattr(self, "round_count", 0))
+                               round_num=getattr(self, "round_count", 0),
+                               cred=parsed.get("credibility"))
             if entry:
                 added.append(entry["id"])
         return added
@@ -1294,4 +1501,8 @@ class DeepResearcher:
         ver = getattr(self, "verification", None) or {}
         if ver.get("checked"):
             stats["Supported"] = f"{round(100 * ver['held'] / ver['checked'])}%"
+        if getattr(self, "library_docs", 0):
+            stats["Library"] = self.library_docs
+        if getattr(self, "sites", None):
+            stats["Sites"] = ", ".join(self.sites)
         return stats

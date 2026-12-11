@@ -43943,7 +43943,8 @@ body.research-panel-view #research-divider { display:none; }
   font-size:9px; text-transform:uppercase; letter-spacing:0.5px;
   color: color-mix(in oklab, var(--fg) 50%, var(--fg-muted)); margin-bottom:2px;
 }
-.research-setting select {
+.research-setting select,
+.research-setting input[type="text"] {
   font-size: 11px; padding: 4px 6px;
   background: var(--bg);
   color: var(--fg);

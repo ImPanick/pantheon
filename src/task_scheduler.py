@@ -7391,6 +7391,7 @@ class TaskScheduler:
         """Execute a deep research task using DeepResearcher."""
         from core.database import Session as DbSession, ChatMessage
         from src.deep_research import DeepResearcher
+        from src.research_retrieval import enabled_academic_sources
         from src.research_handler import RESEARCH_DATA_DIR, ResearchHandler, research_run_settings
         from src.research_utils import strip_thinking
         from src.settings import get_setting
@@ -7443,6 +7444,12 @@ class TaskScheduler:
             extraction_timeout=extraction_timeout,
             extraction_concurrency=extraction_concurrency,
             verify_report=bool(get_setting("research_verify_report", True)),  # `DR-1`
+            # `DR-2`. A scheduled run reads as a panel run does, for its owner.
+            owner=task.owner or None,
+            use_library=bool(get_setting("research_use_library", False)),
+            semantic_rerank=bool(get_setting("research_semantic_rerank", True)),
+            search_fanout=bool(get_setting("research_search_fanout", True)),
+            academic_sources=enabled_academic_sources(),
         )
 
         started_ts = time.time()

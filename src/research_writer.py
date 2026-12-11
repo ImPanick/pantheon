@@ -124,7 +124,7 @@ def parse_json(text: str, want=dict):
         if isinstance(v, want):
             return v
     except (json.JSONDecodeError, TypeError):
-        pass
+        pass  # not bare JSON: the model wrapped it in prose, so look for the braces below
     open_c, close_c = ("{", "}") if want is dict else ("[", "]")
     start = text.find(open_c)
     end = text.rfind(close_c)
@@ -134,7 +134,7 @@ def parse_json(text: str, want=dict):
             if isinstance(v, want):
                 return v
         except json.JSONDecodeError:
-            pass
+            pass  # no JSON in the reply: None tells the caller to use its fallback
     return None
 
 

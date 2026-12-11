@@ -524,6 +524,10 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         extraction_timeout: Optional[int] = Field(default=None, ge=15, le=3600)
         extraction_concurrency: Optional[int] = Field(default=None, ge=1, le=12)
         category: Optional[str] = None
+        # `DR-2`. Read the person's own documents too (None: the setting), and
+        # hold the web search to these sites ("nature.com, arxiv.org").
+        use_library: Optional[bool] = None
+        sites: Optional[str] = Field(default=None, max_length=500)
 
     @router.post("/api/research/start")
     async def research_start(body: ResearchStartRequest, request: Request):
@@ -611,6 +615,8 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
             extraction_timeout=body.extraction_timeout,
             extraction_concurrency=body.extraction_concurrency,
             owner=user,
+            use_library=body.use_library,
+            sites=body.sites or None,
         )
         return {"session_id": session_id, "status": "running", "query": body.query}
 

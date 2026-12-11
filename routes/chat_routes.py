@@ -1807,7 +1807,8 @@ def setup_chat_routes(
                 try:
                     _r_ep, _r_model, _r_headers = _resolve_research_endpoint(sess)
                     research_ctx = await research_handler.call_research_service(
-                        message, _r_ep, _r_model, llm_headers=_r_headers
+                        message, _r_ep, _r_model, llm_headers=_r_headers,
+                        owner=owner,  # `DR-2`: scopes the library search
                     )
                     research_message = untrusted_context_message("research context", research_ctx)
                     ctx.messages.insert(len(ctx.preface), research_message)

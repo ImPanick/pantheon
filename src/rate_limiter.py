@@ -189,6 +189,13 @@ _HOST_POLICIES = {
     "huggingface.co": HostPolicy(min_interval=0.5, max_concurrent=2),
     "html.duckduckgo.com": HostPolicy(min_interval=2.0, max_concurrent=1),
     "cdn.jsdelivr.net": HostPolicy(min_interval=0.05, max_concurrent=8),
+    # `DR-2`. Deep Research's academic sources, each held to the host's own
+    # published limit: arXiv asks for one request every three seconds, NCBI
+    # allows three a second without a key, Semantic Scholar's keyless pool is
+    # shared and throttles bursts. Only reached once the operator ticks them.
+    "export.arxiv.org": HostPolicy(min_interval=3.0, max_concurrent=1, max_wait=20.0),
+    "api.semanticscholar.org": HostPolicy(min_interval=1.0, max_concurrent=1, max_wait=15.0),
+    "eutils.ncbi.nlm.nih.gov": HostPolicy(min_interval=0.4, max_concurrent=1, max_wait=15.0),
 }
 
 # Applied when the caller says the request is authenticated: the quota is larger,
