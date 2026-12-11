@@ -921,8 +921,13 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         prof = auth_manager.get_profile(username)
         from src.profiles import may_see
         shown = next((f["visibility"] for f in prof.get("fields") or [] if f["name"] == "avatar"), "everyone")
+        try:
+            require_admin(request)
+            as_admin = True
+        except HTTPException:
+            as_admin = False
         if not may_see(shown, viewer=viewer, person=(username or "").strip().lower(),
-                       viewer_is_admin=auth_manager.is_admin(viewer)):
+                       viewer_is_admin=as_admin):
             raise HTTPException(404, "No picture")
         name = prof.get("avatar") or ""
         # A bare file name this module wrote; anything with a path in it is

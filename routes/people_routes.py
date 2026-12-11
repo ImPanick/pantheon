@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from core.middleware import require_admin
 
 from src.auth_helpers import require_user
 from src.profiles import directory
@@ -25,8 +27,15 @@ def setup_people_routes(auth_manager) -> APIRouter:
     router = APIRouter(prefix="/api", tags=["people"])
 
     @router.get("/people")
-    async def list_people(q: str = "", limit: int = 50, user: str = Depends(require_user)):
-        is_admin = auth_manager.is_admin(user)
+    async def list_people(request: Request, q: str = "", limit: int = 50,
+                          user: str = Depends(require_user)):
+        # An admin sees past the directory setting; the gate decides which,
+        # it does not refuse (`B1130`'s shape, so rule C's count holds).
+        try:
+            require_admin(request)
+            is_admin = True
+        except HTTPException:
+            is_admin = False
         policy = auth_manager.profile_policy
         if policy.get("directory") == "off" and not is_admin:
             raise HTTPException(403, "An admin has turned the people directory off. "

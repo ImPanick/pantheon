@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 104 · Depends 14 · total 118
+derived: direct 108 · Depends 14 · total 122
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 97 |
+| `superuser` | 101 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **97 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **101 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -170,6 +170,10 @@ derived: direct 104 · Depends 14 · total 118
 | `routes/auth_routes.py` | `get_sso_config` | `GET /api/auth/sso` | the single sign-on set-up: providers, addresses and switches, the client secret only as set or not. `B2456` |
 | `routes/auth_routes.py` | `set_sso_config` | `PUT /api/auth/sso` | turns single sign-on on or off and points it at an identity provider, which decides who can sign in. `B2456` |
 | `routes/auth_routes.py` | `set_settings` | `POST /api/auth/settings` | writes every app setting, credentials included. Not auth-exempt since `B542`; on this gate since `B543` |
+| `routes/auth_routes.py` | `read_profile_policy` | `GET /api/auth/profile-policy` | the install's profile rules: which fields are required, which an identity provider fills and locks, the widest visibility each field may take, and whether the people directory is open. `B2552` |
+| `routes/auth_routes.py` | `write_profile_policy` | `PUT /api/auth/profile-policy` | changes those rules for every account at once. `B2552` |
+| `routes/auth_routes.py` | `read_avatar` | `GET /api/auth/avatar/{username}` | lets an admin see a picture its person hid from them; anyone else signed in sees it as far as its person chose. The gate decides which, it does not refuse (`B1130`'s shape). `B2552` |
+| `routes/people_routes.py` | `list_people` | `GET /api/people` | lets an admin search the directory when it is off and see every field; anyone else gets what each person chose to show. The gate decides which, it does not refuse. `B2552` |
 | `routes/shell_routes.py` | `shell_exec` | `POST /api/shell/exec` | runs a shell command on the serving host — "RCE-after-signup" if it were anyone's. On this gate since `B543` folded the file's own `_require_admin` into it |
 | `routes/shell_routes.py` | `shell_stream` | `POST /api/shell/stream` | the same, streamed. `B543` |
 | `routes/shell_routes.py` | `install_system_deps` | `POST /api/cookbook/install-system-deps` | installs OS packages, locally or over SSH, from an allowlist. `B543` |
@@ -364,7 +368,7 @@ The largest file in the fifteen and the one that matters most. Until `B543` (202
 
 The four role routes (`P11-02`) were the first here on `require_admin`, and they are the reason § A's superuser tier moved from 37 to 41 and this file's count from 35 to 39.
 
-routes: 68
+routes: 70
 
 | route | handler | gate | intended |
 |---|---|---|---|
@@ -415,7 +419,9 @@ routes: 68
 | `PUT /api/auth/profile` | `update_own_profile` | `middleware + require_user` | yes — 2026-10-31: the caller's own profile and nobody else's; the handler takes the account from the session and has no username parameter. Each field is checked (`clean_profile`) before it is kept. |
 | `POST /api/auth/profile/avatar` | `upload_own_avatar` | `middleware + require_user` | yes — 2026-10-31: the caller's own profile and nobody else's; the handler takes the account from the session and has no username parameter. At most 2 MB, PNG/JPEG/GIF/WebP by their magic bytes, kept under a random name beside `auth.json`. |
 | `DELETE /api/auth/profile/avatar` | `remove_own_avatar` | `middleware + require_user` | yes — 2026-10-31: the caller's own profile and nobody else's; the handler takes the account from the session and has no username parameter. |
-| `GET /api/auth/avatar/{username}` | `read_avatar` | `middleware + require_user` | yes — 2026-10-31: anyone signed in may see anyone's picture, which is what a picture is for; with no session the gate refuses. The stored name must be a bare file name or it is 404. |
+| `GET /api/auth/avatar/{username}` | `read_avatar` | `middleware + require_admin + require_user` | yes — 2026-10-31: anyone signed in may see a picture its person shows them, which is what a picture is for; since `B2552` its person may narrow that, and `require_admin` only lets an admin see past the narrowing, it refuses nobody. With no session the gate refuses. The stored name must be a bare file name or it is 404. |
+| `GET /api/auth/profile-policy` | `read_profile_policy` | `middleware + require_admin` | yes — `B2552`: the install's profile rules are the admin's to read. |
+| `PUT /api/auth/profile-policy` | `write_profile_policy` | `middleware + require_admin` | yes — `B2552`: and the admin's to change. |
 | `GET /api/auth/me/export` | `export_my_data` | `middleware + get_current_user` | yes — `B2450`: the caller's own data and nobody else's, one zip; the handler takes the account from the session, has no username parameter, and refuses an API token or the assistant's loopback (`request_is_a_person`). GDPR 15 and 20. |
 | `POST /api/auth/me/delete` | `delete_my_account` | `middleware + get_current_user` | yes — `B2450`: closes the caller's own account and erases everything of theirs. Asks the password again, refuses an API token or the assistant's loopback, and the last admin can't close theirs. GDPR 17. |
 | `GET /api/auth/held-names` | `list_held_names` | `middleware + require_admin` | yes — `B2450`: names held by deleted accounts and the deletion record. Who was here is the instance's business, so admin. |
@@ -603,11 +609,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **97 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **101 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  97 superuser sites moved. The only way to let someone keep the instance up was to make
+  101 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate
