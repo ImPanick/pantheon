@@ -912,20 +912,18 @@ const CODE_FONT_KEY = 'pantheon-code-font';
 const REPLY_FONTS = ['app', 'inter', 'reading'];
 const CODE_FONTS = ['geist-mono', 'fira', 'system'];
 
-function _pickClass(prefix, values, value, fallback) {
-  const v = values.includes(value) ? value : fallback;
-  const cls = document.documentElement.classList;
-  values.forEach((name) => cls.remove(prefix + name));
-  if (v !== fallback) cls.add(prefix + v);
+export function applyReplyFont(font) {
+  const v = REPLY_FONTS.includes(font) ? font : 'app';
+  document.documentElement.classList.toggle('reply-font-inter', v === 'inter');
+  document.documentElement.classList.toggle('reply-font-reading', v === 'reading');
   return v;
 }
 
-export function applyReplyFont(font) {
-  return _pickClass('reply-font-', REPLY_FONTS, font, 'app');
-}
-
 export function applyCodeFont(font) {
-  return _pickClass('code-font-', CODE_FONTS, font, 'geist-mono');
+  const v = CODE_FONTS.includes(font) ? font : 'geist-mono';
+  document.documentElement.classList.toggle('code-font-fira', v === 'fira');
+  document.documentElement.classList.toggle('code-font-system', v === 'system');
+  return v;
 }
 
 function _wireStoredSelect(id, key, apply, fallback) {
