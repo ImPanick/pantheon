@@ -122,8 +122,8 @@ device in somebody else's cloud.
 | Where it runs | Accelerator | State |
 |---|---|---|
 | macOS on Apple Silicon | Hypervisor.Framework | Accepted on real hardware: boot, image switching, live input, file transfer |
-| Windows | WHPX | Built; acceptance on a real Windows host still open |
-| Linux | KVM | Built; acceptance on a real Linux host still open. Also runs inside a workstation VM with nested KVM |
+| Windows | WHPX | Tested on real hardware |
+| Linux | KVM | Tested on a multi-node Proxmox cluster, in Debian LXC containers running Docker. Also runs inside a workstation VM with nested KVM |
 | No hardware acceleration | none | No Android. You get a mobile browser view instead, and it says so |
 
 The phone runs on a small host worker outside Docker, because that's where the hypervisor is.
@@ -316,11 +316,11 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2351 tracked tasks, 2086 done.** Over the last ten waves, done went **88.7% → 88.7%** and open
+**2370 tracked tasks, 2105 done.** Over the last ten waves, done went **88.8% → 88.8%** and open
 went **265 → 265**: 9 rows filed against 9 closed, a file-to-close ratio of **1.000**. That's new
 work held open until it's been tested by hand, not a pile of defects; on 2026-11-11 I closed 177 rows
 on CI evidence, every test each one names passing. Of the last 40 rows filed
-(`B2445`–`B2533`), **none** is on the ship line, the short list of things that would stop a
+(`B2464`–`B2533`), **none** is on the ship line, the short list of things that would stop a
 stranger relying on this repository ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so

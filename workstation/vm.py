@@ -93,6 +93,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
+from workstation import own_images as OI
 from workstation import protocol as P
 from workstation import service
 from workstation.agentd import (
@@ -420,12 +421,19 @@ def qemu_argv(*, name: str, accel: str, cpus: int, memory_mib: int, disk: Path,
               forward: Optional[Tuple[str, int]] = None,
               dump: Optional[Path] = None, qemu: str = "qemu-system-x86_64",
               restrict: bool = False, share: Optional[Path] = None,
-              hotplug_mib: int = 0) -> List[str]:
+              hotplug_mib: int = 0, screen: bool = False, cdrom: Optional[Path] = None,
+              disk_if: str = "virtio", nic: str = "virtio-net-pci") -> List[str]:
     """One machine's command line. No display device (the desktop is Xvfb
     inside), no default devices, the serial console to a file, one virtio
     disk, the read-only seed or app disk (`iso`), user-mode network with at most one
     port forwarded to this container's loopback, and a QMP socket to power it
-    off cleanly."""
+    off cleanly.
+
+    Own images (`OwnImageMachine`), added: `screen` gives the machine a
+    display device and an absolute pointer, because QEMU's screen and input
+    are the only way into an image with nothing of Pantheon's inside;
+    `cdrom` boots an ISO read-only as a CD, before the disk; `disk_if` and
+    `nic` name devices an image of anyone's choosing has drivers for."""
     if accel not in P.ACCELS:
         raise ValueError(f"accel is one of {P.ACCELS}")
     argv = [qemu, "-name", name, "-nodefaults", "-no-user-config",
@@ -436,7 +444,7 @@ def qemu_argv(*, name: str, accel: str, cpus: int, memory_mib: int, disk: Path,
                    if hotplug_mib else str(int(memory_mib))),
             "-display", "none", "-serial", f"file:{console}",
             "-rtc", "base=utc,driftfix=slew",
-            "-drive", f"if=virtio,file={disk},format=qcow2,discard=unmap",
+            "-drive", f"if={disk_if},file={disk},format=qcow2,discard=unmap",
             "-device", "virtio-rng-pci",
             # Pages the guest frees go back to the host (QEMU 5.1+, Linux
             # 5.7+; the image is Noble's 8.2 and 6.8). Without it a machine
@@ -449,6 +457,16 @@ def qemu_argv(*, name: str, accel: str, cpus: int, memory_mib: int, disk: Path,
         argv += ["-object", f"memory-backend-ram,id={PHONE_ROOM_MEMDEV},size={int(hotplug_mib)}M",
                  "-device", f"virtio-mem-pci,id={PHONE_ROOM_DEVICE},memdev={PHONE_ROOM_MEMDEV},"
                             "requested-size=0"]
+    if screen:
+        # Plain VGA: every live ISO and installer drives it, where a
+        # paravirtual display needs a driver the image may not have. The
+        # tablet is an absolute pointer, so a click lands on the pixel the
+        # picture shows; the keyboard is the board's own PS/2 one.
+        argv += ["-device", "VGA", "-device", "qemu-xhci", "-device", "usb-tablet"]
+    if cdrom is not None:
+        # Read-only: the library's file is never written (`own_images`).
+        argv += ["-drive", f"if=ide,media=cdrom,readonly=on,format=raw,file={cdrom}",
+                 "-boot", "order=dc"]
     if iso is not None:
         # A read-only virtio disk, not a CD-ROM: udev labels a virtio disk as
         # soon as it is probed, where a CD-ROM's label waits on `cdrom_id`
@@ -462,7 +480,7 @@ def qemu_argv(*, name: str, accel: str, cpus: int, memory_mib: int, disk: Path,
     if forward is not None:
         host, port = forward
         netdev += f",hostfwd=tcp:{host}:{int(port)}-:{P.DEFAULT_PORT}"
-    argv += ["-netdev", netdev, "-device", "virtio-net-pci,netdev=net0"]
+    argv += ["-netdev", netdev, "-device", f"{nic},netdev=net0"]
     if share is not None:
         # `B1427`. One folder. `security_model=none`: the machine's owners and
         # modes land on the host as they are (QEMU runs as root here), so the
@@ -611,36 +629,57 @@ class QmpError(Exception):
     """QEMU refused a command, or was not there to take it."""
 
 
-def qmp_execute(sock_path: Path, command: str, arguments: Optional[Dict] = None,
-                timeout: float = 5.0):
-    """One QMP command with its arguments; what QEMU returned, or `QmpError`
-    with what it said. Events QEMU sends in between are skipped."""
+@contextlib.contextmanager
+def qmp_session(sock_path: Path, timeout: float = 5.0):
+    """One connection to QEMU's control socket, capabilities negotiated:
+    yields `call(command, arguments=None)`, which answers what QEMU returned
+    or raises `QmpError` with what it said. Events QEMU sends in between are
+    skipped. Own images (`workstation/own_images.py`) send a whole typed
+    sentence as many commands over one connection, not one connection each."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(timeout)
             s.connect(str(sock_path))
             f = s.makefile("rwb")
             f.readline()  # the greeting
-            result = None
-            for cmd, args in (("qmp_capabilities", None), (command, arguments)):
-                msg_out: Dict = {"execute": cmd}
-                if args:
-                    msg_out["arguments"] = args
-                f.write(json.dumps(msg_out).encode() + b"\n")
-                f.flush()
-                while True:
-                    line = f.readline()
-                    if not line:
-                        raise QmpError("QEMU closed its control socket.")
-                    msg = json.loads(line)
-                    if "error" in msg:
-                        raise QmpError(str((msg["error"] or {}).get("desc") or msg["error"]))
-                    if "return" in msg:
-                        result = msg["return"]
-                        break
-            return result
+
+            def call(command: str, arguments: Optional[Dict] = None):
+                msg_out: Dict = {"execute": command}
+                if arguments:
+                    msg_out["arguments"] = arguments
+                try:
+                    f.write(json.dumps(msg_out).encode() + b"\n")
+                    f.flush()
+                    while True:
+                        line = f.readline()
+                        if not line:
+                            raise QmpError("QEMU closed its control socket.")
+                        msg = json.loads(line)
+                        if "error" in msg:
+                            raise QmpError(str((msg["error"] or {}).get("desc") or msg["error"]))
+                        if "return" in msg:
+                            return msg["return"]
+                except (OSError, ValueError) as e:
+                    raise QmpError(f"QEMU's control socket did not answer: {e}") from e
+
+            try:
+                call("qmp_capabilities")
+                yield call
+            finally:
+                # The file holds the socket open past the `with` while a
+                # `call` is still referenced, and QEMU's control socket takes
+                # one client at a time: the next one would wait forever.
+                f.close()
     except (OSError, ValueError) as e:
         raise QmpError(f"QEMU's control socket did not answer: {e}") from e
+
+
+def qmp_execute(sock_path: Path, command: str, arguments: Optional[Dict] = None,
+                timeout: float = 5.0):
+    """One QMP command with its arguments; what QEMU returned, or `QmpError`
+    with what it said. Events QEMU sends in between are skipped."""
+    with qmp_session(sock_path, timeout) as call:
+        return call(command, arguments)
 
 
 # ── one person's machine ──────────────────────────────────────────────────────
@@ -653,6 +692,9 @@ class Machine:
     account: str
     port: Optional[int]
     token: str
+    #: Own images, added: the image this machine boots — its library fields
+    #: (`protocol.OWN_IMAGE_FIELDS`) — or None for Pantheon's own desktop.
+    own_image: Optional[Dict] = None
 
     def exists(self) -> bool:  # pragma: no cover - interface
         raise NotImplementedError
@@ -838,6 +880,126 @@ class QemuMachine(Machine):
         return tail(self.dir / "qemu.log", 2) or tail(self.console, 3)
 
 
+class OwnImageMachine(QemuMachine):
+    """A person's machine booting an image an admin gave the host (the owner,
+    2026-12-10; `workstation/own_images.py`). Same folder as their own
+    machine — whose disk, `disk.qcow2`, is never touched, so moving them back
+    to Pantheon's desktop finds it as they left it — and, beside it, a
+    throwaway disk made fresh at every start and deleted at every stop:
+    a qcow2 overlay over a raw or qcow2 image, or an empty disk beside an ISO.
+    Nothing inside answers the protocol, so it has no port, no token and no
+    app disk; QEMU's control socket is the way in (`screen_png`,
+    `send_steps`)."""
+
+    def __init__(self, fleet: "Fleet", account: str, image: Dict) -> None:
+        super().__init__(fleet, account)
+        self.own_image = dict(image)
+        self.scratch = self.dir / "own-image.qcow2"
+        self.screen = OI.OwnImageScreen(self)
+
+    def exists(self) -> bool:
+        # Its folder: the throwaway disk is never there while it is off.
+        return self.dir.is_dir()
+
+    def _throw_away(self) -> None:
+        for path in (self.scratch, self.scratch.with_name(self.scratch.name + ".tmp")):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass  # nothing left from the last run: nothing to throw away
+
+    def _make_scratch(self) -> None:
+        image = self.fleet.own_images.path(self.own_image["id"])
+        if image is None:
+            raise WorkstationError("unavailable", f"The image an admin gave your workstation, "
+                                                  f"{self.own_image.get('name')}, is no longer "
+                                                  "on this host. Ask an admin to choose another.")
+        self._throw_away()
+        tmp = self.scratch.with_name(self.scratch.name + ".tmp")
+        fmt = self.own_image["format"]
+        scratch = P.OWN_IMAGE_SCRATCH_GIB * 1024 ** 3
+        if fmt == "iso":
+            self.fleet.run(["qemu-img", "create", "-q", "-f", "qcow2", str(tmp), str(scratch)])
+        else:
+            # Never smaller than the image's own disk: a smaller overlay cuts
+            # the end of the disk off, and its partition table with it.
+            size = max(scratch, self.fleet.own_images.virtual_bytes(self.own_image["id"]))
+            self.fleet.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", fmt,
+                            "-b", str(image.resolve()), str(tmp), str(size)])
+        os.replace(tmp, self.scratch)
+
+    def start(self) -> None:
+        if self.running():
+            return
+        self.dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.dir, 0o700)
+        self._make_scratch()
+        self.port, self.token = None, ""
+        try:
+            self.qmp.unlink()
+        except FileNotFoundError:
+            pass  # no socket left from a previous run: nothing to clear
+        self.console.write_bytes(b"")
+        argv = self.fleet.machine_argv(self)
+        logger.info("starting the machine for %s on its own image %s (%s)", self.account,
+                    self.own_image["id"], self.fleet.accel)
+        try:
+            self.proc = self._launch(argv)
+        except BaseException:
+            self._throw_away()
+            raise
+
+    def _launch(self, argv: List[str]) -> subprocess.Popen:
+        """QEMU, its messages to a file (`QemuMachine.start` says why)."""
+        with open(self.dir / "qemu.log", "wb") as log:
+            return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=log, start_new_session=True)
+
+    def stop(self, *, graceful: bool = True) -> None:
+        # Never a clean power-off: everything the machine wrote is thrown
+        # away below, so a guest's shutdown would save nothing — and a live
+        # ISO may sit at a "power off?" dialog for the whole grace period.
+        super().stop(graceful=False)
+        self._throw_away()
+
+    def destroy(self) -> None:
+        # The folder is also where the person's own machine keeps its disk.
+        self.stop()
+
+    def set_phone_room(self, mib: int, *, wait_s: float = PHONE_ROOM_WAIT_S) -> int:
+        return 0  # no room for a phone: no Pantheon inside to run one
+
+    @contextlib.contextmanager
+    def qmp_session(self):
+        try:
+            with qmp_session(self.qmp, timeout=10.0) as call:
+                yield call
+        except QmpError as e:
+            raise WorkstationError("unavailable", f"Your workstation machine's screen did not "
+                                                  f"answer: {e}") from e
+
+    def answering(self) -> bool:
+        """QEMU's control socket answers: the machine is up (what is inside
+        is the image's own business, and shows on its screen)."""
+        try:
+            qmp_execute(self.qmp, "query-status", timeout=2.0)
+            return True
+        except QmpError:
+            return False
+
+    def screen_png(self) -> Tuple[bytes, int, int]:
+        with self.qmp_session() as call:
+            return OI.screendump(call, self.dir / f"screen-{secrets.token_hex(4)}.png")
+
+    def send_steps(self, steps) -> None:
+        with self.qmp_session() as call:
+            OI.send_steps(call, steps)
+
+
+def _image_id(image: Optional[Dict]) -> Optional[str]:
+    return image.get("id") if isinstance(image, dict) else None
+
+
 # ── every person's machine ────────────────────────────────────────────────────
 
 class Fleet(System):
@@ -861,6 +1023,7 @@ class Fleet(System):
                  memory_mib: int = DEFAULT_MEMORY_MIB, cpus: int = DEFAULT_CPUS,
                  disk_gib: int = DEFAULT_DISK_GIB,
                  machine_factory: Optional[Callable[["Fleet", str], Machine]] = None,
+                 own_image_factory: Optional[Callable[["Fleet", str, Dict], Machine]] = None,
                  image_options: Optional[Dict] = None, need_image: bool = True,
                  image_on_first_use: bool = False,
                  start_timeout: float = P.MACHINE_START_S - 30.0,
@@ -888,6 +1051,10 @@ class Fleet(System):
         self._cpus_lock = threading.Lock()
         self.cpus_max_choice, self._account_cpus = self._persisted_cpus()
         self.factory = machine_factory or QemuMachine
+        # Own images (the owner, 2026-12-10): the admin's images and who runs
+        # which, kept with the machines; and the machine such a person gets.
+        self.own_images = OI.Library(self.state / "own-images")
+        self.own_image_factory = own_image_factory or OwnImageMachine
         self.image_options = dict(image_options or {})
         self.start_timeout = start_timeout
         self.network = self._persisted_network()  # `B992`
@@ -971,6 +1138,8 @@ class Fleet(System):
         for account, m in list(self._machines.items()):
             if account == P.SHARED_MACHINE:
                 continue  # placement: sudo is off on the shared machine, always
+            if m.own_image is not None:
+                continue  # an image of its own: no daemon inside to tell
             if m.running():
                 try:
                     self.forward(account, "config", {"sudo": on}, start=False)
@@ -1189,7 +1358,7 @@ class Fleet(System):
     def _out_of_date(self, account: str) -> bool:
         """Started with a network, a memory size or a number of processors
         that is no longer the one it should have."""
-        return (self._wrong_network(account)
+        return (self._wrong_network(account) or self._image_changed(account)
                 or self._started_memory.get(account, self.memory_mib) != self.memory_mib
                 or self._started_cpus.get(account, self.account_cpus(account))
                 != self.account_cpus(account))
@@ -1242,9 +1411,12 @@ class Fleet(System):
         os.replace(tmp, path)
         self.network = mode
         for account in self.running_accounts():
-            if self._restricted.get(account, False) != (mode == "none"):
+            own = self._runs_own(account)
+            if self._restricted.get(account, False) != self._wants_restrict(account, own):
                 self._retire(account)
                 continue
+            if own:
+                continue  # an image of its own: nothing inside to tell
             try:
                 self._hold(account, self.machine_for(account))
             except WorkstationError as e:
@@ -1267,8 +1439,10 @@ class Fleet(System):
                 and said.get("network_in_force") == "internet")
 
     def _wrong_network(self, account: str) -> bool:
-        return (self._restricted.get(account, False) != (self.network == "none")
-                or (self.network == "internet" and not self._holds_internet(account)))
+        own = self._runs_own(account)
+        return (self._restricted.get(account, False) != self._wants_restrict(account, own)
+                or (self.network == "internet" and not own
+                    and not self._holds_internet(account)))
 
     def _retire(self, account: str) -> None:
         """Power the machine off in the background (a clean power-off takes up
@@ -1623,6 +1797,8 @@ class Fleet(System):
         """The QEMU command line for a person's machine: its files under its
         own folder, its forwarded port, and `restrict=on` when the network it
         is started with is *none* (`B992`)."""
+        if m.own_image is not None:
+            return self.own_image_argv(m)
         folder = self.state / "machines" / m.account
         shared = m.account == P.SHARED_MACHINE
         return qemu_argv(name=f"pantheon-{m.account}", accel=self.accel,
@@ -1693,10 +1869,19 @@ class Fleet(System):
         return folder
 
     def machine_for(self, account: str) -> Machine:
+        """This name's machine — Pantheon's, or, for a person an admin gave an
+        image of their own, that image's. One whose image changed while it
+        was off is made again as the other kind; a running one is left to
+        power off first (`_out_of_date`, `set_own_images`)."""
+        image = self.own_image_of(account)
         with self._registry:
             m = self._machines.get(account)
+            if (m is not None and _image_id(m.own_image) != _image_id(image)
+                    and not m.running()):
+                m = None
             if m is None:
-                m = self._machines[account] = self.factory(self, account)
+                m = self._machines[account] = (self.own_image_factory(self, account, image)
+                                               if image else self.factory(self, account))
             return m
 
     def ready(self, account: str) -> Machine:
@@ -1709,12 +1894,17 @@ class Fleet(System):
         m = self.machine_for(account)
         self._touch(account)  # `B979`
         with self._locks[account]:
-            if m.running() and m.port is not None:
+            if m.running() and (m.port is not None or m.own_image is not None):
                 if not self._out_of_date(account):
                     return m
-                # Started under another network mode (`B992`) or memory size:
-                # it boots again with this one.
+                # Started under another network mode (`B992`) or memory size,
+                # or another image of its own: it boots again with this one.
                 m.stop(graceful=True)
+                m = self.machine_for(account)
+            if m.own_image is not None:
+                # Nothing of Pantheon's inside: Pantheon's image is not
+                # needed, and there is no daemon to configure or wait for.
+                return self._start_own(account, m)
             if (not m.exists() and self.image_state != "ready"
                     and self.starting_disk(account) is None):   # `B1733`
                 sentence = self.image_sentence()
@@ -1774,6 +1964,137 @@ class Fleet(System):
         m.stop(graceful=False)
         raise WorkstationError("unavailable", f"Your workstation machine did not answer within "
                                               f"{self.start_timeout:.0f} s of starting.")
+
+    # -- own images (the owner, 2026-12-10; `workstation/own_images.py`) --------
+
+    def own_image_of(self, account: str) -> Optional[Dict]:
+        """The image this person's machine boots, its fields — or None: they
+        run Pantheon's desktop. The shared machine never runs one, so an image
+        given to a person whose workstation is on the shared machine waits in
+        the map, unused, until they have a machine of their own. Read without
+        `placement_of`, which asks `machine_for`, which asks this."""
+        if account == P.SHARED_MACHINE or not P.ACCOUNT_RE.match(account or ""):
+            return None
+        image = self.own_images.image_of(account)
+        if image is None:
+            return None
+        with self._placement_lock:
+            where = self._placement_people.get(account) or self._placement_made.get(account)
+            default = self.placement_default
+        if where is None and default == "shared" \
+                and not (self.state / "machines" / account).is_dir():
+            where = "shared"   # where `placement_of` will make them
+        return None if where == "shared" else image
+
+    def _runs_own(self, name: str) -> bool:
+        m = self._machines.get(name)
+        return m is not None and m.own_image is not None
+
+    def _image_changed(self, name: str) -> bool:
+        m = self._machines.get(name)
+        return _image_id(m.own_image if m is not None else None) \
+            != _image_id(self.own_image_of(name))
+
+    def _wants_restrict(self, name: str, own: bool) -> bool:
+        """`restrict=on` for this machine. Pantheon's machine holds *internet*
+        inside it (`_hold`); an image of one's own has nothing inside to hold
+        it, and user mode cannot filter by destination, so under *internet*
+        it runs with no network at all — narrower than the admin's choice,
+        never wider."""
+        return self.network != "full" if own else self.network == "none"
+
+    def _start_own(self, account: str, m: Machine) -> Machine:
+        """Start an own image's machine (its lock held) and wait for QEMU to
+        answer on its control socket."""
+        started = time.monotonic()
+        with self._start_lock:  # `B979`: counted and started as one step
+            others = [a for a in self.running_accounts() if a != account]
+            if self.max_running is not None and len(others) >= self.max_running:
+                raise WorkstationError("unavailable", self.cap_sentence(len(others)))
+            self._restricted[account] = self._wants_restrict(account, True)
+            self._started_memory[account] = self.memory_mib
+            self._started_cpus[account] = self.account_cpus(account)
+            self._phone_room.pop(account, None)
+            self._guest_net.pop(account, None)
+            m.start()
+        while time.monotonic() - started < self.start_timeout:
+            if not m.running():
+                why = getattr(m, 'why_not', lambda: '')()
+                m.stop(graceful=False)   # and its throwaway disk with it
+                raise WorkstationError("unavailable", "Your workstation machine stopped while it "
+                                       f"was starting: {why}")
+            if m.answering():
+                logger.info("the machine for %s is up on its own image after %.1f s", account,
+                            time.monotonic() - started)
+                return m
+            time.sleep(0.2)
+        m.stop(graceful=False)
+        raise WorkstationError("unavailable", f"Your workstation machine did not start within "
+                                              f"{self.start_timeout:.0f} s.")
+
+    def own_image_argv(self, m: Machine) -> List[str]:
+        """QEMU's command line for an own image: the person's memory and
+        processors and the admin's network, as any machine; a screen and a
+        tablet; the throwaway disk, and the ISO beside it read-only. No app
+        disk, no forwarded port and no projects folder: nothing inside would
+        use them, and an image of anyone's choosing is not handed a folder of
+        the host's. AHCI and an e1000 rather than virtio: every operating
+        system has drivers for those."""
+        image = m.own_image or {}
+        folder = self.state / "machines" / m.account
+        cdrom = self.own_images.path(image.get("id", "")) if image.get("format") == "iso" \
+            else None
+        return qemu_argv(name=f"pantheon-{m.account}", accel=self.accel,
+                         cpus=self._started_cpus.get(m.account, self.account_cpus(m.account)),
+                         memory_mib=self._started_memory.get(m.account, self.memory_mib),
+                         disk=folder / "own-image.qcow2", iso=None,
+                         console=folder / "console.log", qmp=folder / "qmp.sock", forward=None,
+                         restrict=self._restricted.get(m.account, False), screen=True,
+                         cdrom=cdrom, disk_if="ide", nic="e1000")
+
+    def screen(self, account: str):
+        """`agentd.System.screen`: an own image's screen is the host's to
+        grab and drive (`OwnImageScreen`); every other is in the machine."""
+        m = self.machine_of(account)
+        if m.own_image is not None and getattr(m, "screen", None) is not None:
+            return m.screen
+        return super().screen(account)
+
+    def ensure(self, account: str) -> Dict:
+        """`agentd.System.ensure`, which `Workstation`'s own screenshot and
+        input call first: the person's machine, started."""
+        self.ready(account)
+        return {"home": str(self.home(account)), "display": None, "created": False}
+
+    def own_images_report(self) -> Dict:
+        """`health`'s and `config`'s words (`protocol.ROUTES["own_images"]`):
+        who runs which image, and how many images the library holds."""
+        return {"own_images": {"people": self.own_images.people(),
+                               "count": len(self.own_images.list())}}
+
+    def set_own_images(self, people: Dict[str, str]) -> None:
+        """The admin's whole map (its shape checked by `Workstation.config`;
+        each id checked here). A running machine whose image changes, or that
+        moves onto or off one, powers off and boots the other on its next use."""
+        self.own_images.set_people(people)
+        for name in self.running_accounts():
+            if name != P.SHARED_MACHINE and self._image_changed(name):
+                self._power_off(name, "the admin gave it another image")
+
+    def remove_own_image(self, image: str) -> Dict:
+        """`ROUTES["own_image_remove"]`: everyone running it back on Pantheon's
+        desktop — a running machine powered off first, here and now — and the
+        image's folder gone."""
+        if not P.OWN_IMAGE_ID_RE.match(image or ""):
+            raise WorkstationError("bad_request", f"“{image}” is not an image id.")
+        moved = self.own_images.unassign(image)
+        for name in self.running_accounts():
+            m = self._machines.get(name)
+            if m is not None and _image_id(m.own_image) == image:
+                with self._locks[name]:
+                    logger.info("powering off %s's machine: its image was removed", name)
+                    m.stop(graceful=False)
+        return {"removed": self.own_images.remove(image), "people": moved}
 
     # -- `B1733`: a starting point — the machine's whole disk -------------------
 
@@ -1851,6 +2172,13 @@ class Fleet(System):
         if self.machine_name(account) != account:
             raise WorkstationError("bad_request", SHARED_NOT_OWN)
         m = self.machine_for(account)
+        if m.own_image is not None:
+            # An image of its own is fresh at every start: powered off, its
+            # throwaway disk goes, and the next start makes another. The
+            # person's own machine's disk is not touched.
+            with self._locks[account]:
+                m.stop(graceful=False)
+            return
         with self._locks[account]:
             if self.image_state != "ready":
                 sentence = self.image_sentence()
@@ -1961,6 +2289,9 @@ class Fleet(System):
         out: Dict[str, Optional[float]] = {}
         for account in self.running_accounts():
             m = self.machine_for(account)
+            if m.own_image is not None:
+                out[account] = None  # its own clock: nothing inside answers `clock`
+                continue
             try:
                 out[account] = self._sync_clock(account, m) if m.running() else None
             except WorkstationError as e:
@@ -2151,12 +2482,15 @@ class VmStation(Workstation):
         the shared machine, their account there is asked, not made."""
         placement = self.system.placement_of(account)
         m = self.system.machine_of(account)
+        own = self._own_field(account)   # own images, added
         if m.running() and m.port is not None:
             try:
                 answer = dict(self.system._call(m, "account", account, timeout=10.0) or {})
                 answer["machine"] = "running"
                 if answer.get("exists"):
                     answer["placement"] = placement
+                if own is not None:   # said only where there is one: every backend's answer has one shape
+                    answer["own_image"] = own
                 return answer
             except WorkstationError:
                 pass  # what the disk says is still true
@@ -2167,15 +2501,71 @@ class VmStation(Workstation):
             # Where a person who has one has it; a person with none yet has
             # no placement to tell.
             answer["placement"] = placement
+        if own is not None:
+            answer["own_image"] = own
         return answer
+
+    # -- own images (the owner, 2026-12-10; `workstation/own_images.py`) ------
+    #
+    # A person whose machine boots an admin's image has nothing of Pantheon's
+    # inside it, so nothing is forwarded: this host answers their screen,
+    # input and holder itself (QEMU's, through `Fleet.screen` and
+    # `Workstation`'s own code), and every route that needs software inside
+    # answers `unavailable` with the protocol's sentence naming the image.
+
+    def _own(self, account: str) -> Optional[Dict]:
+        return self.system.own_image_of(account) if isinstance(self.system, Fleet) else None
+
+    def _own_field(self, account: str) -> Optional[Dict]:
+        own = self._own(account)
+        return None if own is None else {k: own.get(k) for k in ("id", "name", "format")}
+
+    def _only_screen(self, account: str) -> None:
+        """`unavailable`, said, for a route an own image cannot answer."""
+        own = self._own(account)
+        if own is not None:
+            raise WorkstationError("unavailable",
+                                   P.OWN_IMAGE_ONLY_SCREEN.format(name=own.get("name")))
+
+    def own_images(self) -> Dict:
+        return self.system.own_images.report()
+
+    def own_image_add(self, reader, length: int, name: str, sha256: Optional[str]) -> Dict:
+        return {"image": self.system.own_images.add_stream(reader, length, name, sha256)}
+
+    def own_image_remove(self, image: str) -> Dict:
+        return self.system.remove_own_image(image)
+
+    def _input_size(self, account: str) -> Optional[Tuple[int, int]]:
+        if self._own(account) is None:
+            return None
+        return self.system.screen(account).size()
 
     def _shared(self, account: str) -> bool:
         return isinstance(self.system, Fleet) and self.system.placement_of(account) == "shared"
 
     def ensure(self, account: str) -> Dict:
+        if self._own(account) is not None:
+            with self.system._using(account):
+                self.system.ready(account)
+                screen = self.system.screen(account)
+                return {"account": account, "home": str(self.system.home(account)),
+                        "display": None, "created": False, "sudo": False,
+                        "screen": [screen.width, screen.height],
+                        "holder": self.holder(account)["holder"], "projects": None,
+                        "own_image": self._own_field(account)}
         return self.system.forward(account, "ensure", {}, timeout=120.0)
 
     def reset(self, account: str) -> Dict:
+        if self._own(account) is not None:
+            # Fresh at every start already: powered off and on, a new
+            # throwaway disk, and the screen back with the agent.
+            with self._lock:
+                self._holders.pop(account, None)
+                self._frames.pop(account, None)
+            self.system.reset(account)
+            self.ensure(account)
+            return {"account": account, "reset": True}
         if self._shared(account):
             # Their home on the shared machine, back to its start — by that
             # machine's daemon, as the container resets one. Nobody else's.
@@ -2193,6 +2583,11 @@ class VmStation(Workstation):
         shared machine, which others are working in: their desktop only."""
         if self._shared(account):
             return self.system.forward(account, "restart", {}, timeout=120.0)
+        if self._own(account) is not None:
+            with self._lock:
+                self._frames.pop(account, None)  # the next picture is a new one
+            self.system.restart(account)
+            return {"account": account, "restarted": "machine"}
         self.system.restart(account)
         self.system.forward(account, "ensure", {}, timeout=120.0)
         return {"account": account, "restarted": "machine"}
@@ -2202,6 +2597,7 @@ class VmStation(Workstation):
         the machine. A machine powered off to be saved is started again.
         On the shared machine it is their home, kept by that machine's daemon
         beside the homes, as the container keeps one (scope `home`)."""
+        self._only_screen(account)
         if self._shared(account):
             return self.system.forward(account, "starting_point", body, timeout=300.0)
         answer = super().starting_point(account, body)
@@ -2210,10 +2606,14 @@ class VmStation(Workstation):
         return answer
 
     def control(self, account: str, body: Dict) -> Dict:
+        if self._own(account) is not None:
+            # Held here, where its screen and input are answered.
+            return super().control(account, body)
         return self.system.forward(account, "control", body)
 
     def _exec_prepare(self, account: str, body: Dict):
         # Started (and its errors said) before `200` goes out on a stream.
+        self._only_screen(account)
         self.system.ready(account)
         return ("vm", dict(body))
 
@@ -2224,23 +2624,28 @@ class VmStation(Workstation):
         except (TypeError, ValueError):
             timeout = P.DEFAULT_EXEC_TIMEOUT_S
         wait = min(max(timeout, 1.0), P.MAX_EXEC_TIMEOUT_S) + 60.0
+        self._only_screen(account)
         if on_chunk is None:
             return self.system.forward(account, "exec", {k: v for k, v in body.items()
                                                          if k != "stream"}, timeout=wait)
         return self.system.stream_exec(account, body, on_chunk, caller_gone, wait)
 
     def read(self, account: str, body: Dict) -> Dict:
+        self._only_screen(account)
         return self.system.forward(account, "read", body)
 
     def write(self, account: str, body: Dict) -> Dict:
+        self._only_screen(account)
         return self.system.forward(account, "write", body)
 
     def list(self, account: str, body: Dict) -> Dict:
+        self._only_screen(account)
         return self.system.forward(account, "list", body)
 
     # `code-ide` P1: the terminals, language servers and watches live in the
     # person's own machine, where their files are; each is a plain request.
     def _code(self, name: str, account: str, body: Dict) -> Dict:
+        self._only_screen(account)
         try:
             wait = float(body.get("wait_ms") or 0) / 1000
         except (TypeError, ValueError):
@@ -2275,37 +2680,59 @@ class VmStation(Workstation):
         return self._code("watch", account, body)
 
     def screenshot(self, account: str, fmt: str = "png") -> Dict:
+        if self._own(account) is not None:
+            # QEMU's picture of the display, in `Workstation`'s own answer
+            # (always a PNG: its "mime" says so when a JPEG was asked for).
+            with self.system._using(account):
+                return super().screenshot(account, fmt)
         return self.system.forward(account, "screenshot", query={"format": fmt})
 
     def screenshot_unless(self, account: str, fmt: str, if_none_match: str = "") -> Optional[Dict]:
         """`B974`: the conditional travels to the machine, whose display can
-        tell whether it moved without a grab; its `304` comes back as None."""
+        tell whether it moved without a grab; its `304` comes back as None.
+        An own image's is answered here: grabbed, and its digest compared."""
+        if self._own(account) is not None:
+            return super().screenshot_unless(account, fmt, if_none_match)
         return self.system.forward(account, "screenshot", allow_304=True,
                                    query={"format": fmt, "if_none_match": if_none_match or None})
 
     def marks(self, account: str) -> Dict:
         """`G2`: the tree is the machine's desktop's; read there, as the account."""
+        self._only_screen(account)   # the caller reads the picture instead
         return self.system.forward(account, "marks", timeout=30.0)
 
     def input(self, account: str, body: Dict) -> Dict:
+        if self._own(account) is not None:
+            # The holder rules and the bounds are `Workstation`'s; the
+            # pixels are the picture's own size (`_input_size`).
+            with self.system._using(account):
+                self.system.ready(account)
+                return super().input(account, body)
         return self.system.forward(account, "input", body,
                                    timeout=P.MAX_WAIT_MS / 1000 + 120.0)
 
     def browser(self, account: str, body: Dict) -> Optional[Dict]:
         """`P25-05`: the browser is the machine's; its `304` comes back as None."""
+        self._only_screen(account)
         return self.system.forward(account, "browser", body, timeout=180.0, allow_304=True)
 
     def names(self, account: str, body: Dict) -> Dict:
         """`P27-04`: the names proxy runs in the machine, as the account."""
+        self._only_screen(account)
         return self.system.forward(account, "names", body, timeout=60.0)
 
     def network(self, account: str, body: Dict) -> Dict:
         """`P16-20`: the check runs in the machine, on the machine's network."""
+        self._only_screen(account)
         return self.system.forward(account, "network", body, timeout=30.0)
 
     def desktop(self, account: str) -> Dict:
         """`D-2026-10-31-01`: the machine's own answer — its display is the one
-        that streams, under its own KasmVNC."""
+        that streams, under its own KasmVNC. An own image has no stream: it
+        shows as pictures, and says so."""
+        if self._own(account) is not None:
+            return {"kind": None, "holder": self.holder(account)["holder"],
+                    "available": False, "why": P.OWN_IMAGE_SCREEN_WHY}
         return self.system.forward(account, "desktop", timeout=120.0)
 
     #: What may start Android: the phone's memory is plugged in first.
@@ -2319,6 +2746,7 @@ class VmStation(Workstation):
         may start Android and taken out again once Android is off — after a
         stop, after a start that failed, or when a status finds it off
         (the guest stops an idle phone on its own)."""
+        self._only_screen(account)
         fleet = self.system
         if not isinstance(fleet, Fleet):
             return self._phone(account, body)
@@ -2409,6 +2837,7 @@ class VmStation(Workstation):
         return out.get("mode") == "mobile_view"
 
     def phone_screen(self, account: str) -> Dict:
+        self._only_screen(account)
         if not self.system.machine_of(account).running():
             return {"kind": None, "holder": self.holder(account)["holder"],
                     "why": "Your VM is off; the phone has no live screen."}
@@ -2418,6 +2847,7 @@ class VmStation(Workstation):
         return self.system.forward(account, "phone_screen", timeout=120.0, start=False)
 
     def phone_screen_upstream(self, account: str, viewer: str):
+        self._only_screen(account)
         if self.system.accel != "kvm" and not self._phone_is_preview(account):
             raise WorkstationError("unavailable", self._phone_host_why())
         return self._machine_stream(account, viewer, "phone_screen", start=False)
@@ -2425,14 +2855,18 @@ class VmStation(Workstation):
     def browser_screen(self, account: str) -> Dict:
         """`D-2026-11-01-01`: the machine's own answer — its browser runs there,
         on a screen of its own under the machine's KasmVNC."""
+        self._only_screen(account)
         return self.system.forward(account, "browser_screen", timeout=120.0)
 
     def desktop_upstream(self, account: str, viewer: str):
+        if self._own(account) is not None:
+            raise WorkstationError("unavailable", P.OWN_IMAGE_SCREEN_WHY)
         return self._machine_stream(account, viewer, "desktop")
 
     def browser_screen_upstream(self, account: str, viewer: str):
         """`D-2026-11-01-01`: the browser's screen, from the machine, the
         desktop's way."""
+        self._only_screen(account)
         return self._machine_stream(account, viewer, "browser_screen")
 
     @contextlib.contextmanager

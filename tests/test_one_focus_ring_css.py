@@ -283,8 +283,8 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
     """The row's other stale number, measured in both of its readings."""
     occurrences = len(re.findall(r":focus-visible", CSS))
     rules = sum(1 for sel, _b in _rules() if ":focus-visible" in sel)
-    assert (occurrences, rules) == (60, 57), (
-        f"expected 60 occurrences across 57 rules, found {occurrences} / {rules}. "
+    assert (occurrences, rules) == (62, 59), (
+        f"expected 61 occurrences across 58 rules, found {occurrences} / {rules}. "
         "The row says 35 rules; it said so on 2026-08-27, and it was 45 "
         "occurrences across 42 rules the morning this one landed — `P10-01` "
         "adds the armoured guard and `P10-03` adds `:focus-visible` to three "
@@ -312,7 +312,13 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
         "55/52 → 58/55 on 2026-12-02: the Code window's `.cde-menu-item`, `.cde-term-grip`, `.cde-chat-grip`, whose hover fill shows on keyboard focus too, the same way; their "
         "own rings went, as the global one paints them. "
         "58/55 → 60/57 on 2026-12-06: `B2435`'s context meter (`.cde-chat-ctx`) and next-step row "
-        "(`.cde-chat-next`), new focusable controls whose hover border shows on keyboard focus too."
+        "(`.cde-chat-next`), new focusable controls whose hover border shows on keyboard focus too. "
+        "60/57 → 61/58 on 2026-12-09: `B2487`'s footnote mark in a document's Preview "
+        "(`sup.md-fnref`), a new focusable control whose hover underline shows on keyboard focus too."
+        " 61/58 → 62/59 on 2026-12-10: `B2513`'s Roles card segmented choice "
+        "(`.adm-tri .adm-tri-opt:focus-visible`), an inset ring, because the "
+        "control clips its own corners (`overflow: hidden`) and would cut the "
+        "global ring off."
     )
 
 

@@ -1033,6 +1033,59 @@ class DocumentFolder(TimestampMixin, Base):
     )
 
 
+class DocumentTemplate(TimestampMixin, Base):
+    """`B2485` — a document a person made once to start others from.
+
+    The owner, 2026-12-09: *"a user creates an initial template, and then that
+    template can be saved and reused in the future infinitely."* The text is
+    the document as written, with `{{Field}}` (or `{{Field|default}}`) where
+    each new copy takes its own words; `src/document_templates.py` reads the
+    fields and fills them. Its own table, not a flag on `documents`, so no
+    library list, search, tidy or agent tool that reads documents has to learn
+    to skip it. A new table only, so `init_db`'s `create_all` is the whole
+    migration. One name per owner: saving under a name that is taken replaces
+    that template, once the person says so.
+    """
+    __tablename__ = "document_templates"
+
+    id          = Column(String, primary_key=True, index=True)
+    owner       = Column(String, nullable=True, index=True)
+    name        = Column(String, nullable=False)
+    description = Column(String, nullable=True)
+    language    = Column(String, nullable=True)
+    content     = Column(Text, nullable=False, default="")
+    use_count   = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        Index("ix_document_templates_owner_name", "owner", "name", unique=True),
+    )
+
+
+class DocumentComment(TimestampMixin, Base):
+    """`B2488` — a remark pinned to words in a document.
+
+    The owner, 2026-12-09, on the documents editor: people "legitimately
+    write" there, and a writer revising a draft leaves themselves notes on
+    parts of it. A comment keeps the words it was made on (`quote`), a few
+    words before them (`prefix`) and where they were (`position`, in the
+    editor's own UTF-16 count), so it finds its words again after the text
+    around them changes; `static/js/mdComments.js` does that finding. Kept
+    beside the document, never in its text, so an export, a template or the
+    assistant never sees it. Goes with its document (`ondelete="CASCADE"`,
+    and the wipes that clear versions clear these).
+    """
+    __tablename__ = "document_comments"
+
+    id          = Column(String, primary_key=True, index=True)
+    document_id = Column(String, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner       = Column(String, nullable=True, index=True)
+    quote       = Column(Text, nullable=False, default="")
+    prefix      = Column(String, nullable=False, default="")
+    position    = Column(Integer, nullable=False, default=0)
+    body        = Column(Text, nullable=False, default="")
+    resolved    = Column(Boolean, nullable=False, default=False)
+
+
 class DocumentPlan(Base):
     """`B1018` — a document reorganisation waiting for its person's answer.
 
@@ -2214,7 +2267,9 @@ class DesignShare(TimestampMixin, Base):
     `ref` its slug in the owner's `project`) or a design system (`kind`
     "system", `ref` its id), shared by its owner with one other account as
     viewer, commenter or editor. Read in one place, `src/design_access.py`;
-    a new table only, so `init_db`'s `create_all` is the whole migration."""
+    a new table only, so `init_db`'s `create_all` is the whole migration.
+    `B2492`: a note (`kind` "note", `ref` its id, `project` empty) shared as
+    viewer or editor, read in `src/note_access.py`."""
     __tablename__ = "design_shares"
 
     id      = Column(String, primary_key=True)
@@ -4753,6 +4808,30 @@ class Note(TimestampMixin, Base):
     agent_status              = Column(String, nullable=True)
     agent_session_title       = Column(String, nullable=True)
     agent_stream_completed_at = Column(String, nullable=True)
+
+
+class NoteVersion(Base):
+    """`B2491`. A past state of a note's words: its title, text, checklist and
+    kind, kept when an edit replaced them, so a person can look back and put
+    one back. `source` says whose change replaced this state: `user` (their
+    own edit), `agent` (the assistant's) or `restore` (a version put back).
+    Every agent edit keeps one, so the assistant's change can be undone.
+    `owner` is the note's, so account export and erase cover these rows the
+    way they cover notes (`src/account_data.py` `_person_tables`). No foreign
+    key, as `notes` has none to point at; the three places that delete a note
+    delete its versions (`src/note_versions.py` `drop_note_versions`). A new
+    table, so `init_db`'s `create_all` is the whole migration."""
+    __tablename__ = "note_versions"
+
+    id         = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    note_id    = Column(String, nullable=False, index=True)
+    owner      = Column(String, nullable=True, index=True)
+    title      = Column(String, default="")
+    content    = Column(Text, nullable=True)
+    items      = Column(Text, nullable=True)       # JSON string of [{text, done}]
+    note_type  = Column(String, default="note")
+    source     = Column(String, default="user")    # user | agent | restore
+    created_at = Column(DateTime, default=utcnow_naive, index=True)
 
 
 class CalendarCal(TimestampMixin, Base):

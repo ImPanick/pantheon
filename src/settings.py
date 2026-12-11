@@ -549,6 +549,18 @@ DEFAULT_SETTINGS = {
     # "shared"}. Moving someone powers off the machine they leave, its files
     # kept for when they come back. VM backend only; pushed by `sync_config`.
     "workstation_vm_placement_people": {},
+    # Images of your own (the owner, 2026-12-10): "Direct image upload, and
+    # the link. For admin controls, admin only." An admin gives the VM host an
+    # operating-system image (an ISO, a raw disk or a qcow2) in Settings ->
+    # Workstation and chooses who runs one, by username: {"ana": "img-…"}. A
+    # person named here gets that image, booted on a throwaway disk, as their
+    # workstation machine; anyone else runs Pantheon's own desktop. VM backend
+    # only; pushed by `sync_config` (`config`'s `own_images`).
+    "workstation_own_image_people": {},
+    # Pantheon's own cap on one image an admin adds, in GiB — under the VM
+    # host's ceiling (`workstation/protocol.OWN_IMAGE_MAX_BYTES`, 128 GiB). An
+    # upload or a link larger than this is refused before a byte is kept.
+    "workstation_own_image_max_gib": 16,
     # When the workstation is on, do the agent's `bash`, `python` and file
     # tools run in it (`P20-03`)? ON: that is the point of the phase — a shell
     # stops being a key to the house. Off puts them back where they run today.
@@ -1234,6 +1246,11 @@ def _code_assist_cap_range() -> tuple[int, int]:
     return CAP_RANGE
 
 
+def _own_image_gib_range() -> tuple[int, int]:
+    from workstation import protocol as P
+    return (1, P.OWN_IMAGE_MAX_BYTES // 1024 ** 3)
+
+
 def _apollo_cap_range() -> tuple[int, int]:
     from src.apollo.budget import CAP_RANGE
     return CAP_RANGE
@@ -1366,6 +1383,10 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         # `DR-3`. A paid research run's token cap for parallel researchers,
         # from the module that enforces it (`Law 7`); `0` is no cap.
         RESEARCH_PARALLEL_CAP_SETTING: RESEARCH_PARALLEL_CAP_RANGE,
+        # Images of your own: Pantheon's cap on one image, in GiB, held under
+        # the VM host's own ceiling (`workstation/protocol.py`), from which
+        # the top is read rather than restated.
+        "workstation_own_image_max_gib": _own_image_gib_range(),
         # `B2510`. The memory a local model server may fill, in GB: one is a
         # small model on a small card, and 4096 is past any one machine.
         "model_swap_memory_gb": (1, 4096),

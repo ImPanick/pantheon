@@ -27,6 +27,7 @@ import { createMcpPresetPicker } from './settings/mcpPresets.js';
 // `P22-22`: build a server in your workstation, and *Try* a tool.
 import { mountBuildsSent, mountMcpBuild, mountMcpBuildDoor, mountToolTry, sentNotice } from './settings/mcpBuild.js';
 import { bindSettingsSearch } from './settings/search.js';
+import { mountInstanceLimits } from './settings/limits.js';   // `B2514`
 import { bindSettingsSidebar } from './settings/sidebar.js';
 import { initPushSettings, turnOffHere as turnPushOffHere } from './settings/push.js';
 import {
@@ -48,6 +49,8 @@ import { isAltGrEvent } from './platform.js';
 import { bindMenuDismiss } from './escMenuStack.js';
 import backStack from './backStack.js';   // `P23-01`: the Integrations door's `← Settings`
 import { invalidateSettings } from './appConfig.js';
+import { initProfile, noteStatus as noteProfileStatus } from './profileCard.js';   // `B2515`
+import { initInstanceSettings } from './instanceSettings.js';   // `B2515`
 // C-ERR: a refused response is read once, by the one reader.
 import { readRefusal } from './workbench/refusal.js';
 // H19: the Shortcuts panel reads the one registry instead of keeping a
@@ -2990,6 +2993,40 @@ async function initEnvBackedFlags() {
   await render();
 }
 
+/* ── Limits (`B2514`, re-opening `P12-07`) ──
+   Every key in `LIMIT_RANGES` — upload sizes, the upload pace, the sign-in
+   throttles, the character budgets of a message — could be written through
+   `POST /api/auth/settings` and from nowhere in this page. The card draws one
+   row per key from `GET /api/auth/settings/limit-sources`; the rows and their
+   rules live in `settings/limits.js`. The six sign-in throttles are in the
+   page's markup rather than drawn, because the agent's refusal to change them
+   (`_SELF_RESTRAINT_WHERE` in `src/agent_tools/admin_tools.py`) names these
+   controls by id — so they are handed over here by that id. */
+async function initInstanceLimits() {
+  const host = el('settings-limits-rows');
+  if (!host) return;
+  const placed = {
+    auth_login_rate_limit: el('set-limit-auth_login_rate_limit'),
+    auth_login_rate_window_seconds: el('set-limit-auth_login_rate_window_seconds'),
+    auth_signup_rate_limit: el('set-limit-auth_signup_rate_limit'),
+    auth_signup_rate_window_seconds: el('set-limit-auth_signup_rate_window_seconds'),
+    auth_setup_rate_limit: el('set-limit-auth_setup_rate_limit'),
+    auth_setup_rate_window_seconds: el('set-limit-auth_setup_rate_window_seconds'),
+  };
+  await mountInstanceLimits({
+    host,
+    msg: el('set-limitsMsg'),
+    placed,
+    async load() {
+      const res = await fetch('/api/auth/settings/limit-sources', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(String(res.status));
+      return res.json();
+    },
+    save: (body) => _postSettings(body),
+    notSaved: _notSaved,
+  });
+}
+
 /* ── Nightly skill audit (H16) ──
    Three knobs read by a `while True` loop in `app.py` and absent from
    `DEFAULT_SETTINGS`, which is the allowlist `POST /api/auth/settings`
@@ -3642,7 +3679,9 @@ function initAccount() {
         const initial = (d.username || '?')[0].toUpperCase();
         avatarEl.textContent = initial;
       }
+      noteProfileStatus(d);   // `B2515`: the picture and chosen name, where set
     }).catch(() => {});
+  initProfile();   // `B2515`: the Profile card under it
 
   // Update password placeholder and policy from server
   fetch('/api/auth/policy', { credentials: 'same-origin' })
@@ -4034,7 +4073,9 @@ function initAll() {
     initForgeSettings();   // `B1229`
     initInboxCheckInterval();   // `B1152` (f-mail)
     initRetentionWindows();   // `B1539`
+    initInstanceSettings();   // `B2515`: the settings that had no field
     initEnvBackedFlags();   // B95
+    initInstanceLimits();   // `B2514`
     initAgentBudget();   // H18
     initTaskModel();     // H18
     initReasoningCache();   // `B2241`: the models and numbers, an admin's

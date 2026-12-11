@@ -125,7 +125,9 @@ def test_the_sweep_actually_landed_somewhere():
     assert sum(1 for n in sites.values() if n) >= 15
     # The row's own three heaviest files, so a file-by-file regression shows up
     # as that file rather than as a total that still looks large enough.
-    for name, expected in (("slashCommands.js", 2), ("document.js", 8),
+    # document.js 8 -> 9 on 2026-12-09: the Preview's jump from a footnote
+    # mark to its note (`B2487`), which asks the helper like the other eight.
+    for name, expected in (("slashCommands.js", 2), ("document.js", 9),
                            ("emailLibrary.js", 7)):
         got = sites.get(f"static/js/{name}", 0)
         assert got == expected, f"{name} has {got} call sites, the row measured {expected}"

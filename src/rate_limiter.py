@@ -52,18 +52,46 @@ class RateLimiter:
         making the number policy is a different act from removing the limiter,
         and a resolver that could return 0 would erase the difference.
         """
-        max_requests, window = self.max_requests, self.window
-        if self.limit_key or self.window_key:
-            from src.settings import resolve_limit
-            if self.limit_key:
-                max_requests = resolve_limit(
-                    self.limit_key, self.max_requests, owner=owner,
-                    minimum=1, maximum=100_000)[0]
-            if self.window_key:
-                window = resolve_limit(
-                    self.window_key, self.window, owner=owner,
-                    minimum=1, maximum=86_400)[0]
-        return max_requests, window
+        # `B2514`: through `effective_detail`, so the number the Limits card
+        # shows and the number `check()` enforces are one computation.
+        detail = self.effective_detail(owner)
+        return detail["max_requests"]["value"], detail["window_seconds"]["value"]
+
+    # The bounds each half is held to — the numbers `effective` has always
+    # passed, and the same as `src.settings.LIMIT_RANGES` gives the six
+    # `auth_*_rate_*` keys, which is what `POST /api/auth/settings` clamps a
+    # save to.
+    MAX_REQUESTS_BOUNDS = (1, 100_000)
+    WINDOW_SECONDS_BOUNDS = (1, 86_400)
+
+    def effective_detail(self, owner: str | None = None) -> dict:
+        """`effective`, with the layer that decided each half (`B2514`).
+
+        `{"max_requests": {...}, "window_seconds": {...}}`, each
+        `{"value", "source", "clamped", "key", "default"}`. `source` is
+        `settings.resolve_limit`'s vocabulary — `"role profile"`,
+        `"instance setting"` or `"built-in default"` — and `"built-in default"`
+        too for a half with no settings key, whose number is the constructor's.
+        `default` is the constructor's value: these three limiters are locals
+        inside `setup_auth_routes`, and the Limits card has no other way to
+        learn the number a cleared setting falls back to.
+        """
+        def half(key, fallback, bounds):
+            if not key:
+                return {"value": fallback, "source": "built-in default",
+                        "clamped": False, "key": None, "default": fallback}
+            from src.settings import resolve_limit_detail
+            value, source, clamped = resolve_limit_detail(
+                key, fallback, owner=owner, minimum=bounds[0], maximum=bounds[1])
+            return {"value": value, "source": source, "clamped": clamped,
+                    "key": key, "default": fallback}
+
+        return {
+            "max_requests": half(self.limit_key, self.max_requests,
+                                 self.MAX_REQUESTS_BOUNDS),
+            "window_seconds": half(self.window_key, self.window,
+                                   self.WINDOW_SECONDS_BOUNDS),
+        }
 
     def check(self, key: str, owner: str | None = None) -> bool:
         """Return True if the request is allowed, False if rate-limited."""

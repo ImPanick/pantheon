@@ -38,7 +38,7 @@ These are imported first and used across most features.
 |---|---|---|
 | **`ui.js`** | `showToast`, `showError`, `el`, `copyToClipboard`, `scrollHistory`, `setAutoScroll`, `autoResize`, `debounce`, `esc` | Shared UI helpers, toast notifications, scroll behavior, element accessor, text escaping. |
 | **`storage.js`** | `default` storage wrapper | LocalStorage helpers and toggle state persistence. |
-| **`markdown.js`** | `mdToHtml`, `processWithThinking`, `squashOutsideCode`, `normalizeThinkingMarkup`, `extractThinkingBlocks`, `hasUnclosedThinkTag`, `startsWithReasoningPrefix` | Markdown→HTML, thinking/reasoning block parsing, code-block normalization. |
+| **`markdown.js`** | `mdToHtml`, `processWithThinking`, `squashOutsideCode`, `normalizeThinkingMarkup`, `extractThinkingBlocks`, `hasUnclosedThinkTag`, `startsWithReasoningPrefix` | Markdown→HTML, thinking/reasoning block parsing, code-block normalization; footnotes for chat and documents alike through `markdown/extras.js:extractFootnotes`. |
 | **`spinner.js`** | `create`, `createWhirlpool` | Loading/spinner factories for streaming and tool cards. |
 | **`keyboard-shortcuts.js`** | `initKeyboardShortcuts` | Global keyboard shortcut wiring. |
 | **`sidebar-layout.js`** | `initSidebarLayout`, `syncRailSide` | Wide sidebar ↔ icon-rail layout behavior. |
@@ -119,6 +119,13 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 |---|---|
 | **`document.js`** | Tabbed document editor, AI edit suggestions, Markdown/HTML/CSV editing, document streaming (`streamDocOpen`/`streamDocDelta`), and panel state. |
 | **`documentLibrary.js`** | Document library modal. |
+| **`mdLiveEditor.js`** | The Visual view of a markdown document (`B2479`, `B2480`): the stored text in CodeMirror 6 with markup hidden off the cursor's line, tables, formulas, Mermaid, pictures and task boxes drawn until the cursor reaches them, and `mirrorTextarea`, which keeps the document window's textarea the one source everything else reads. Its parser is CommonMark plus GitHub's tables, task lists and strikethrough (`docMarkdown`, `B2489`). Notes use it too (`noteEditor.js`, `B2490`). |
+| **`mdRibbon.js`** | The writing ribbon over a markdown document (`B2481`): its groups and buttons, and the plain-text edits behind them (paragraph styles, indent by marker width, clear formatting, tables, formulas, diagrams, footnotes, word count), worked out from the text so Visual and Source make the same edit. |
+| **`mdSlash.js`** | The slash menu in a written document (`B2483`): the commands it offers, when a typed `/` opens it (start of a line or after a space, never in a code fence or a path), how a query narrows it, and the section a section command works on (heading to the next heading at its level, subsections included), all worked out from the text. |
+| **`docTemplates.js`** | Document templates in the editor (`B2485`): Save as template (asks for a name, and before replacing one that is taken) and the New from template picker, whose Use asks for each field and hands back the filled document, Edit hands back the template's text, and Delete removes it. The rules for fields live on the server in `src/document_templates.py`. |
+| **`mdDocx.js`** | Export as Word (`B2486`): reads a written document as the preview does (headings, paragraphs with line breaks, lists, checklists, quotes, code, tables, rules, formulas, footnotes, links, pictures) and builds the `.docx` with the vendored `docx` library; a code document stays code, and the paper follows the writer's locale. |
+| **`mdOutline.js`** | The outline of a written document (`B2487`): its headings in order with the section each heads (a `#` line in a code fence is code), the heading the caret is in, and the edit that moves a whole section past its neighbour at the same level within its parent. `document.js` draws the ribbon's Outline menu from it. |
+| **`mdComments.js`** | Comments on a written document (`B2488`): the anchor a comment keeps (its words, the characters before them, where they were), finding those words again after edits, a short quote for the list, and the calls to the comment routes. `document.js` draws the ribbon's Comments menu from it. |
 | **`editor/`** | Gallery image editor canvas modules: layers, brush, inpaint, crop, filters, state, history panel, top-bar wiring, canvas coordinate helpers, and AI model runners for inpainting/background-removal. |
 
 ---
@@ -141,7 +148,8 @@ The largest and most central subsystem. Chat submission → backend SSE → prog
 | **`emailInbox.js`** / **`emailLibrary.js`** | Email inbox reader and library modal. Sub-modules handle signatures, reply recipients, state, and signature folding. |
 | **`calendar.js`** / **`calendar/utils.js`** | Calendar views and event forms. Reminders are stored as Notes; `notes.js` owns notification dispatch so they cannot fire twice. |
 | **`tasks.js`** | Scheduled task/recurring LLM job UI. |
-| **`notes.js`** | Notes and todo panel, reminders, pinboard. |
+| **`notes.js`** | Notes and todo panel, reminders, pinboard; a note's History and Share controls, and the notes shared with the person (`B2492`); a task box in a written note ticks from its card (`B2493`). |
+| **`noteEditor.js`** | A note's text in the documents' Visual editor (`B2490`): `attachNoteEditor` puts `mdLiveEditor.js` beside the note form's textarea and mirrors the two; `noteBase` and `draftFromSave` are the client half of refusing a save made from an old copy (`src/note_edits.py`); `versionWho` and `versionPreview` word the History panel's kept versions (`B2491`, `src/note_versions.py`); `sharedLine` and `sharedSavePayload` word a note shared with the person and build an editor's save of its words (`B2492`, `src/note_access.py`). |
 
 ---
 

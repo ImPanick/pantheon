@@ -98,6 +98,8 @@ html.cockpit {
      --ck-warn's orange, on every palette. */
   --ck-gold: color-mix(in oklab, #e6c229 82%, var(--fg));
   --ck-gold-text: color-mix(in oklab, var(--ck-gold) 85%, #fff);
+  /* green words (Ready for review, Done) that read as text, not only as a lamp */
+  --ck-ok-text: color-mix(in oklab, var(--ck-ok) 78%, #fff);
   --ck-shade: color-mix(in srgb, #000 40%, transparent);
   --ck-shade-deep: color-mix(in srgb, #000 55%, transparent);
   --ck-lamp-off: color-mix(in oklab, var(--fg) 38%, var(--bg));
@@ -153,6 +155,7 @@ html.cockpit[data-ck-tone="light"] {
      more) and its label clears 7:1 on every light palette */
   --ck-gold: color-mix(in oklab, color-mix(in oklab, #e6c229 82%, var(--fg)) 80%, #000);
   --ck-gold-text: color-mix(in oklab, var(--ck-gold) 70%, #000);
+  --ck-ok-text: color-mix(in oklab, var(--ck-ok) 78%, #000);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html.cockpit { --ck-glass: color-mix(in oklab, var(--ck-glass-base) 92%, var(--bg)); --ck-glass-strong: var(--ck-glass-base); }
@@ -4043,6 +4046,61 @@ html.cockpit .bd-lamp.is-waiting .bd-lamp-dot { --bd-l: var(--ck-text-3); }
 html.cockpit .bd-lamp.is-stuck .bd-lamp-dot { --bd-l: var(--ck-danger); }
 html.cockpit .bd-lamp.is-stuck { color: var(--ck-danger-text); font-weight: 600; }
 html.cockpit .bd-lamp.is-done .bd-lamp-dot { --bd-l: var(--ck-ok); }
+/* All, Suggested or Scheduled, and columns or a list (the owner, 2026-12-10) */
+html.cockpit .bd-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: -4px; }
+html.cockpit .bd-bar[hidden] { display: none; }
+html.cockpit .bd-seg-n { margin-left: 6px; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ck-text-3); }
+html.cockpit .bd-btn.bd-seg-b.is-on .bd-seg-n { color: var(--ck-text-2); }
+html.cockpit .bd-layouts .bd-btn.bd-seg-b { padding: 0 9px; }
+
+/* the progress ring: finished steps over all of them, in the card's state colour */
+html.cockpit .bd-ring { --bd-r: var(--ck-text-3); display: inline-flex; flex: 0 0 auto; width: 18px; height: 18px; color: var(--bd-r); }
+html.cockpit .bd-ring svg { display: block; width: 100%; height: 100%; overflow: visible; }
+html.cockpit .bd-ring-track { fill: none; stroke: color-mix(in oklab, var(--bd-r) 26%, transparent); stroke-width: 2; }
+html.cockpit .bd-ring-fill { fill: none; stroke: var(--bd-r); stroke-width: 2; stroke-linecap: round; transition: stroke-dasharray var(--ck-t-fast) var(--ck-ease); }
+html.cockpit .bd-ring-tick { fill: none; stroke: var(--bd-r); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+html.cockpit .bd-ring.is-dotted .bd-ring-track { stroke: var(--ck-text-3); stroke-dasharray: 1.4 3.2; stroke-linecap: round; }
+html.cockpit .bd-ring.is-review, html.cockpit .bd-ring.is-done { --bd-r: var(--ck-ok); }
+html.cockpit .bd-ring.is-needs { --bd-r: var(--ck-warn); }
+html.cockpit .bd-ring.is-stuck { --bd-r: var(--ck-danger); }
+html.cockpit .bd-ring.is-working { --bd-r: var(--ck-accent); }
+html.cockpit .bd-ring.is-busy svg { animation: bd-ring-turn 1.8s linear infinite; }
+@keyframes bd-ring-turn { to { transform: rotate(360deg); } }
+html.cockpit .bd-card-top > .bd-card-ring { width: 16px; height: 16px; }
+
+/* the list: one row a card, as Claude Duet's own task list reads */
+html.cockpit .bd-list {
+  display: flex; flex-direction: column; gap: 2px; min-height: 0; flex: 1 1 auto; overflow-y: auto;
+  padding: 2px 2px 10px; scrollbar-width: thin;
+}
+html.cockpit .bd-list[hidden] { display: none; }
+html.cockpit .bd-list > * { flex-shrink: 0; }
+html.cockpit .bd-row {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 12px; align-items: start;
+  padding: 10px 12px; border-radius: 12px; border: 1px solid transparent; cursor: pointer;
+  transition: background var(--ck-t-fast) var(--ck-ease), border-color var(--ck-t-fast) var(--ck-ease);
+}
+html.cockpit .bd-row:hover { background: var(--ck-tint); }
+html.cockpit .bd-row.is-open { background: var(--ck-glass-strong); border-color: var(--ck-accent-line); box-shadow: inset 0 1px 0 var(--ck-edge-hi); }
+html.cockpit .bd-row:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 2px; }
+html.cockpit .bd-row[data-priority="urgent"] { border-color: color-mix(in oklab, var(--ck-danger) 30%, transparent); box-shadow: 0 0 12px -4px color-mix(in oklab, var(--ck-danger) 32%, transparent); }
+html.cockpit .bd-row-ring { margin-top: 1px; }
+html.cockpit .bd-row-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+html.cockpit .bd-row-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+html.cockpit .bd-row-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; color: var(--ck-text); }
+html.cockpit .bd-row-when { flex: 0 0 auto; font-size: 12px; color: var(--ck-text-3); font-variant-numeric: tabular-nums; }
+html.cockpit .bd-row-when.is-due { color: var(--ck-text-2); font-weight: 600; }
+html.cockpit .bd-row-when.is-late { color: var(--ck-danger-text); }
+html.cockpit .bd-row-sub { display: flex; align-items: baseline; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 12.5px; }
+html.cockpit .bd-row-state { flex: 0 0 auto; font-weight: 600; color: var(--ck-text-3); }
+html.cockpit .bd-row-state.is-review, html.cockpit .bd-row-state.is-done { color: var(--ck-ok-text); }
+html.cockpit .bd-row-state.is-needs { color: var(--ck-warn-text); }
+html.cockpit .bd-row-state.is-stuck { color: var(--ck-danger-text); }
+html.cockpit .bd-row-state.is-working { color: var(--ck-text); }
+html.cockpit .bd-row-dot { flex: 0 0 auto; color: var(--ck-text-3); }
+html.cockpit .bd-row-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ck-text-2); }
+html.cockpit .bd-row-ref { align-self: center; }
+html.cockpit .bd-list-none { margin: 28px auto; max-width: 420px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--ck-text-3); }
 @keyframes bd-beat { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--bd-l) 18%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--bd-l) 6%, transparent), 0 0 12px var(--bd-l); } }
 html.cockpit .bd-check { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-family: var(--ck-font-mono); font-size: 11px; color: var(--ck-text-2); }
 html.cockpit .bd-check-track { width: 42px; height: 4px; border-radius: 4px; background: var(--ck-tint-2); overflow: hidden; }
@@ -4156,8 +4214,14 @@ html.cockpit .bd-goal-out { margin: 0; padding: 8px 10px; border-radius: 9px; ba
 html.cockpit .bd-ask { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--ck-glass-strong); border: 1px solid var(--ck-edge); }
 html.cockpit .bd-ask-q { margin: 0; font-size: 13.5px; font-weight: 500; line-height: 1.45; }
 html.cockpit .bd-ask-f { display: flex; gap: 8px; align-items: flex-end; }
-html.cockpit .bd-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--ck-text-2); }
-html.cockpit .bd-steps li.is-done { color: var(--ck-text-3); text-decoration: line-through; text-decoration-color: var(--ck-ok); }
+html.cockpit .bd-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--ck-text-2); }
+html.cockpit .bd-steps li.is-done .bd-step-t { color: var(--ck-text-3); text-decoration: line-through; text-decoration-color: var(--ck-ok); }
+/* a goal's steps, each with its own ring; the finished run folds into one line */
+html.cockpit .bd-step { display: flex; align-items: flex-start; gap: 9px; min-width: 0; line-height: 1.45; }
+html.cockpit .bd-step-ring { margin-top: 1px; }
+html.cockpit .bd-step-t { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+html.cockpit .bd-step.is-current .bd-step-t { color: var(--ck-text); font-weight: 500; }
+html.cockpit .bd-btn.bd-step-more-b { min-height: 22px; padding: 0 6px; margin-left: -6px; font-size: 12.5px; color: var(--ck-text-3); }
 
 /* the checklist */
 html.cockpit .bd-acc { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -4275,4 +4339,6 @@ html.cockpit .apo-board-nav.is-open .apo-board-key { border-color: var(--ck-acce
   html.cockpit .bd-card:hover, html.cockpit .bd-btn:hover:not(:disabled) { transform: none; }
   html.cockpit .bd-drawer[open], html.cockpit .bd-dialog[open] { animation: none; }
   html.cockpit .bd-lamp.is-working .bd-lamp-dot { animation: none; }
+  html.cockpit .bd-ring.is-busy svg { animation: none; }
+  html.cockpit .bd-ring-fill, html.cockpit .bd-row { transition: none; }
 }

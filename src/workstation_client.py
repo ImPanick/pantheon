@@ -58,6 +58,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import ssl
 import threading
 import weakref
@@ -699,6 +700,16 @@ class WorkstationClient:
 
     # -- plumbing ---------------------------------------------------------------
 
+    def _image_url(self, name: str, image: Optional[str] = None,
+                   query: Optional[Dict] = None):
+        """`_url` for the own-image routes, whose path names an image, not an
+        account (`P.route_path` refuses an id that is not one)."""
+        method, path = P.route_path(name, image=image)
+        url = f"{self.base}{path}"
+        if query:
+            url += "?" + urlencode({k: v for k, v in query.items() if v is not None})
+        return method, url
+
     def _url(self, name: str, account: Optional[str] = None, query: Optional[Dict] = None):
         method, path = P.route_path(name, account)
         url = f"{self.base}{path}"
@@ -734,8 +745,9 @@ class WorkstationClient:
 
     async def _call(self, name: str, account: Optional[str] = None, body: Optional[Dict] = None,
                     *, query: Optional[Dict] = None, timeout: Optional[float] = None,
-                    allow_304: bool = False) -> Optional[Dict]:
-        method, url = self._url(name, account, query)
+                    allow_304: bool = False, image: Optional[str] = None) -> Optional[Dict]:
+        method, url = (self._image_url(name, image, query) if name in _OWN_IMAGE_ROUTES
+                       else self._url(name, account, query))
         headers = self._headers() if name != "health" else (
             {"Authorization": f"Bearer {self.token}"} if self.token else {})
         verify = await self._wire()  # `P20-07`: before the token goes anywhere
@@ -1098,6 +1110,121 @@ class WorkstationClient:
         return await self._call("network", account, body, timeout=30.0 + _TIMEOUT)
 
 
+    # -- own images (the owner, 2026-12-10) ------------------------------------
+    #
+    # "Direct image upload, and the link. For admin controls, admin only.
+    # Admins provide the image to the backend." The VM host keeps a library of
+    # operating-system images an admin gave it; these three are its routes
+    # (`protocol.ROUTES["own_images"]` and the two beside it). Every other
+    # backend, and a VM host older than them, answers `not_found` for the
+    # route itself, which is said as `OWN_IMAGES_NOT_HERE`.
+
+    async def own_images(self) -> Dict:
+        """`{"images": [OWN_IMAGE_FIELDS …], "max_bytes", "free_bytes"}`."""
+        try:
+            return await self._call("own_images")
+        except WorkstationError as e:
+            if e.status == 404:
+                raise WorkstationError("not_found", OWN_IMAGES_NOT_HERE, 404) from e
+            raise
+
+    async def own_image_remove(self, image: str) -> Dict:
+        """`{"removed", "people"}`: the image out of the library, and the
+        accounts the host moved back to Pantheon's own desktop. A machine
+        running it is powered off first, so this waits as long as that may."""
+        if not isinstance(image, str) or not P.OWN_IMAGE_ID_RE.match(image):
+            raise WorkstationError("bad_request", f"{image!r} is not an image id.")
+        return await self._call("own_image_remove", image=image, timeout=150.0)
+
+    async def own_image_add(self, source: Union[str, "os.PathLike[str]", Any], *, size: int,
+                            name: str, sha256: Optional[str] = None,
+                            timeout: Optional[float] = None,
+                            on_sent: Optional[Callable[[int], None]] = None) -> Dict:
+        """`{"image": OWN_IMAGE_FIELDS}`: one image given to the VM host, as
+        the request body itself (`ROUTES["own_image_add"]`).
+
+        `source` is a path or an open binary file; it is read and sent in
+        pieces, never held whole, because an image is gigabytes. `size` is
+        its length in bytes and goes as `Content-Length`, which the host
+        requires; a file that turns out longer or shorter than that stops the
+        request rather than sending something else. Under the same wire rule
+        as every call (`_wire`, before the token goes anywhere), on the same
+        kept connection pool (`_http`), paced like `_call` (`paced_http`)."""
+        if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+            raise WorkstationError("bad_request", "An image's size is a whole number of bytes.")
+        if size > P.OWN_IMAGE_MAX_BYTES:
+            raise WorkstationError(
+                "too_large", f"An image is at most {P.OWN_IMAGE_MAX_BYTES // 1024 ** 3} GiB.")
+        name = name.strip() if isinstance(name, str) else ""
+        if not name or len(name) > P.OWN_IMAGE_NAME_MAX or not name.isprintable():
+            raise WorkstationError(
+                "bad_request", f"An image's name is 1 to {P.OWN_IMAGE_NAME_MAX} printable "
+                               "characters.")
+        if sha256 is not None:
+            sha256 = sha256.strip().lower() if isinstance(sha256, str) else ""
+            if not _SHA256_RE.match(sha256):
+                raise WorkstationError("bad_request", "A SHA-256 is 64 hexadecimal digits.")
+        method, url = self._image_url("own_image_add", query={"name": name, "sha256": sha256})
+        headers = {**self._headers(), "Content-Length": str(size),
+                   "Content-Type": "application/octet-stream"}
+        verify = await self._wire()  # `P20-07`: before the token goes anywhere
+        owned = not hasattr(source, "read")
+        fh = open(source, "rb") if owned else source  # noqa: SIM115 — closed below
+
+        async def _body():
+            sent = 0
+            while True:
+                chunk = await asyncio.to_thread(fh.read, _IMAGE_CHUNK)
+                if not chunk:
+                    break
+                sent += len(chunk)
+                if sent > size:
+                    raise WorkstationError("bad_request",
+                                           "The image is longer than the size it was sent as.")
+                if on_sent is not None:
+                    on_sent(sent)
+                yield chunk
+            if sent != size:
+                raise WorkstationError("bad_request",
+                                       "The image is shorter than the size it was sent as.")
+
+        # The host reads and checks every byte as it lands: give the transfer
+        # a floor of ten minutes, and past that as long as 10 MiB a second
+        # takes (a slow disk on the host, a VPN in between).
+        wait = timeout or max(600.0, size / (10 * 1024 * 1024))
+        try:
+            from src import paced_http
+            http = self._http(verify)   # `B2439`
+            response = await paced_http.request(
+                method, url, client=http, headers=headers, content=_body(),
+                authenticated=True, request_timeout=_timeouts(wait))
+        except WorkstationError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            # httpx wraps what the body raised; the sentence is the body's.
+            cause: Optional[BaseException] = e
+            while cause is not None:
+                if isinstance(cause, WorkstationError):
+                    raise cause from e
+                cause = cause.__cause__ or cause.__context__
+            logger.info("workstation unreachable at %s: %s", self.base, type(e).__name__)
+            raise self._unreachable(e) from e
+        finally:
+            if owned:
+                fh.close()
+        if response.status_code == 404:
+            raise WorkstationError("not_found", OWN_IMAGES_NOT_HERE, 404)
+        if response.status_code != 200:
+            raise self._error_from(response)
+        try:
+            payload = response.json()
+        except Exception as e:  # noqa: BLE001
+            raise WorkstationError("internal", "The workstation answered with something that is "
+                                               "not JSON.") from e
+        if not isinstance(payload, dict) or not isinstance(payload.get("image"), dict):
+            raise WorkstationError("internal", "The workstation did not say which image it kept.")
+        return payload
+
     # -- `D-2026-10-31-01`: the live desktop ------------------------------------
 
     async def desktop(self, account: str) -> Dict:
@@ -1187,6 +1314,18 @@ class WorkstationClient:
             yield upstream
         finally:
             await upstream.close()
+
+
+#: Own images (the owner, 2026-12-10): the routes whose path names an image.
+_OWN_IMAGE_ROUTES = frozenset({"own_images", "own_image_add", "own_image_remove"})
+#: How much of an image is read from disk and sent at a time.
+_IMAGE_CHUNK = 1024 * 1024
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+#: Said for a workstation that answers `not_found` to the routes themselves.
+OWN_IMAGES_NOT_HERE = (
+    "This workstation takes no images of its own. Only the virtual-machine workstation does, "
+    "and one older than images of your own does not either: choose Virtual machine under "
+    "Kind of machine, or update it (docker compose up -d --build).")
 
 
 class _StatusResponse:
