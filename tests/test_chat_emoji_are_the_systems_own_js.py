@@ -118,3 +118,59 @@ def test_line_icon_emojis_is_a_setting_off_by_default_and_applied():
     app = _read("static/app.js")
     assert "classList.toggle('line-emojis'" in app
     assert "restyleEmoji(" in app   # the chat already on screen follows the switch
+
+
+def _restyle(mode, nodes):
+    """Run `restyleEmoji` over stand-in nodes and return what each became."""
+    script = textwrap.dedent(r"""
+        __IMPORT__
+        const cls = new Set(process.argv[2] ? [process.argv[2]] : []);
+        const made = [];
+        const doc = {
+          createElement(tag) {
+            const props = {}; const attrs = {};
+            const el = { tag, attrs, props, setAttribute(k, v) { attrs[k] = String(v); },
+                         style: { setProperty(k, v) { props[k] = v; } } };
+            Object.defineProperty(el, 'innerHTML', { set() { throw new Error('innerHTML used'); } });
+            return el;
+          },
+          createTextNode(t) { return { text: t }; },
+        };
+        globalThis.window = { location: { origin: 'http://localhost' }, katex: null };
+        globalThis.document = {
+          readyState: 'loading', addEventListener() {},
+          body: { classList: { contains: (c) => cls.has(c) } },
+          createElement: doc.createElement,
+        };
+        globalThis.MutationObserver = class { observe() {} };
+        const mod = await importMarkdown();
+        const els = JSON.parse(process.argv[1]).map((n) => ({
+          ownerDocument: doc, textContent: n.text,
+          getAttribute: (k) => (k === 'aria-label' ? n.label : null),
+          replaceWith(x) {
+            if (x.text !== undefined) { made.push({ text: x.text }); return; }
+            const a = { ...x.attrs };
+            made.push({ className: x.className, textContent: x.textContent ?? null,
+                        attrs: a, props: x.props });
+          },
+        }));
+        mod.restyleEmoji({ querySelectorAll: () => els });
+        console.log(JSON.stringify(made));
+    """).replace("__IMPORT__", harness_import("importMarkdown"))
+    out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(nodes), mode],
+                         capture_output=True, text=True, timeout=60, cwd=ROOT)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_switching_to_line_icons_redraws_the_chat_on_screen_without_markup():
+    made = _restyle("line-emojis", [{"text": "🎉"}])
+    assert made == [{"className": "emoji", "textContent": None,
+                     "attrs": {"role": "img", "aria-label": "🎉"},
+                     "props": {"--em": "url('/api/emoji/1f389.svg')"}}]
+
+
+def test_switching_back_to_system_emoji_sets_the_character_as_text():
+    made = _restyle("", [{"label": "👍"}, {"label": "<img src=x onerror=alert(1)>"}])
+    assert made[0]["className"] == "emoji-sys" and made[0]["textContent"] == "👍"
+    assert made[1] == {"text": "<img src=x onerror=alert(1)>"}   # never read back as HTML

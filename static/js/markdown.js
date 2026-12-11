@@ -791,9 +791,25 @@ export function restyleEmoji(root) {
   root.querySelectorAll(from).forEach((el) => {
     const emoji = mode === 'line' ? el.textContent : el.getAttribute('aria-label');
     if (!emoji) return;
-    const tpl = el.ownerDocument.createElement('template');
-    tpl.innerHTML = mode === 'line' ? _emojiImg(emoji) : _systemEmoji(emoji);
-    el.replaceWith(tpl.content);
+    // Built as nodes, never as markup: the text read back off the page is
+    // only ever set as text or an attribute.
+    const doc = el.ownerDocument;
+    const span = doc.createElement('span');
+    if (mode === 'line') {
+      const code = _emojiCodepoints(emoji);
+      if (!code) { el.replaceWith(doc.createTextNode(emoji)); return; }
+      span.className = 'emoji';
+      span.setAttribute('role', 'img');
+      span.setAttribute('aria-label', emoji);
+      span.style.setProperty('--em', `url('/api/emoji/${code}.svg')`);
+    } else {
+      if (emoji.indexOf('\uFE0E') >= 0 || !_EMOJI_FACE_RE.test(emoji)) {
+        el.replaceWith(doc.createTextNode(emoji)); return;
+      }
+      span.className = 'emoji-sys';
+      span.textContent = emoji;
+    }
+    el.replaceWith(span);
   });
 }
 
