@@ -44368,6 +44368,13 @@ body.research-panel-view #research-divider { display:none; }
 .research-job-phase {
   font-size:11px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); margin-top:4px;
 }
+/* `DR-3`. One line per researcher on a running research card. */
+.research-job-team { display:flex; flex-direction:column; gap:2px; margin-top:4px; font-size:10.5px; }
+.research-job-worker { display:flex; gap:8px; align-items:baseline; color:var(--ctl-text-3); min-width:0; }
+.research-job-worker-searching, .research-job-worker-reading { color:var(--ctl-text-2); }
+.research-job-worker-n { font-variant-numeric:tabular-nums; font-weight:600; min-width:1.2em; }
+.research-job-worker-state { flex:0 0 auto; }
+.research-job-worker-focus { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .research-job-queued-meta {
   font-size:10px; color: color-mix(in oklab, var(--fg) 40%, var(--fg-muted)); margin-top:2px;
 }
@@ -52465,6 +52472,9 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 div.apo-dev-b { cursor: default; }
 .apo-row-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .apo-row-s { font-size: 11px; color: var(--ctl-text-3); flex: 0 0 auto; }
+/* `DR-3`. A Deep Research run in Apollo's pane, a line per researcher. */
+.apo-research { display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; }
+.apo-research-w { font-size: 11px; color: var(--ctl-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .apo-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--ctl-text-3); }
 .apo-dot-working { background: var(--ctl-ok); }

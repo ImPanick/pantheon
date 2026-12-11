@@ -242,6 +242,7 @@ class ResearchHandler:
         prior_evidence: list = None,
         use_library: bool = None,
         sites: list = None,
+        parallel: str = None,
     ) -> dict:
         """Start research as a background task. Returns task info dict.
 
@@ -329,6 +330,7 @@ class ResearchHandler:
                         owner=owner,
                         use_library=use_library,
                         sites=sites,
+                        parallel=parallel,
                     ),
                     timeout=hard_timeout,
                 )
@@ -801,6 +803,7 @@ class ResearchHandler:
         owner: str = None,
         use_library: bool = None,
         sites: list = None,
+        parallel: str = None,
     ) -> str:
         """
         Run iterative deep research using the LLM-in-the-loop DeepResearcher.
@@ -819,6 +822,8 @@ class ResearchHandler:
             use_library: Read the person's own documents too (`DR-2`); None
                 takes `research_use_library`.
             sites: Hold the web search to these sites (`DR-2`).
+            parallel: Off, Auto or a team size for this run (`DR-3`); None
+                takes `research_parallel`.
 
         Returns:
             Formatted research report with expandable section and summary
@@ -885,6 +890,9 @@ class ResearchHandler:
                 semantic_rerank=bool(get_setting("research_semantic_rerank", True)),
                 search_fanout=bool(get_setting("research_search_fanout", True)),
                 academic_sources=enabled_academic_sources(),
+                # `DR-3`. Researchers at once, and the paid-token cap on them.
+                parallel=(get_setting("research_parallel", "auto")
+                          if parallel is None else parallel),
             )
             if _task_entry is not None:
                 _task_entry["researcher"] = researcher

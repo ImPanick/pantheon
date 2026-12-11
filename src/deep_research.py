@@ -5,10 +5,10 @@
 # Changed by Odysseus, and further by Pantheon: the bound on concurrent
 # searches (`P15-06`) and the SPDX line above (`P0-18`).
 # Pantheon also searches the question when the model plans none (`B2029`),
-# keeps an evidence ledger the report is written from (`DR-1`), and chooses
-# what it reads by meaning, credibility and the person's own search chain
-# (`DR-2`), reading the planner's yes as a tool argument is read (`B97`).
-#
+# keeps an evidence ledger the report is written from (`DR-1`), chooses what
+# it reads by meaning, credibility and the person's own search chain (`DR-2`),
+# reading the planner's yes as a tool argument is read (`B97`), and splits
+# sub-questions across parallel researchers under one search bound (`DR-3`).
 # Upstream licence text (Tongyi DeepResearch): licenses/DeepResearch-Apache-2.0.txt
 # Attribution: CREDITS.md
 # This file as distributed in Pantheon: AGPL-3.0-or-later, see LICENSE.
@@ -38,6 +38,7 @@ from src.research_evidence import (
 )
 from src import research_writer
 from src import research_retrieval
+from src import research_workers
 
 logger = logging.getLogger(__name__)
 
@@ -328,6 +329,8 @@ class DeepResearcher:
         semantic_rerank: bool = True,
         search_fanout: bool = True,
         academic_sources: Optional[List[str]] = None,
+        parallel: Optional[str] = "off",
+        parallel_token_cap: Optional[int] = None,
     ):
         self.llm_endpoint = llm_endpoint
         self.llm_model = llm_model
@@ -400,6 +403,17 @@ class DeepResearcher:
         self.academic_used: List[str] = []
         self._question = ""
         self._embedder: Optional[research_retrieval.Embedder] = None
+        # `DR-3`. Parallel researchers: the switch (Off, Auto or a number), the
+        # team the run settled on, what each one is doing, and the paid tokens
+        # that stop it spawning more. Off is today's run, serially.
+        self.parallel = parallel if parallel is not None else "off"
+        self.parallel_token_cap = parallel_token_cap
+        self.workers_planned: int = 1
+        self.workers_why: str = "off"
+        self.workers: List[Dict] = []
+        self.parallel_stopped: bool = False
+        self.worker_rounds: int = 0
+        self._meter = research_workers.TokenMeter(False, 0)
 
     def cancel(self):
         """Request cooperative cancellation of the research loop."""
@@ -433,6 +447,8 @@ class DeepResearcher:
         if prior_evidence:
             self.ledger = EvidenceLedger(prior_evidence)
 
+        await self._start_meter()
+
         # PLAN: Analyze the question and create a research strategy
         self._emit(phase="planning")
         self.research_plan = await self._create_plan(question)
@@ -447,6 +463,7 @@ class DeepResearcher:
             self._seen_pages.update(canonical_url(u) for u in prior_urls if u)
         self.findings = findings  # expose for handler
         consecutive_empty_rounds = 0
+        await self._plan_team()
 
         # `DR-2`. The person's own documents, read first when the run asks for
         # them: what they already hold frames what the web is searched for.
@@ -470,21 +487,15 @@ class DeepResearcher:
             logger.info(f"=== Research Round {round_num} ===")
             self._emit(phase="searching", round=round_num, total_sources=len(self.urls_fetched))
 
-            # THINK: generate queries
-            queries = await self._generate_queries(question, report, round_num)
-            if not queries:
+            # THINK + SEARCH + EXTRACT: one researcher, or several on their
+            # own sub-questions at once (`DR-3`).
+            claims_before = len(self.ledger)
+            asked, round_findings = await self._run_round(question, report, round_num)
+            if not asked:
                 logger.warning(f"Round {round_num}: no queries generated, stopping")
                 if not findings and not self.stopped:
                     self.stopped = "no_queries"
                 break
-
-            self._emit(phase="searching", round=round_num, queries=len(queries),
-                       query_preview=queries[0] if queries else "",
-                       total_sources=len(self.urls_fetched))
-
-            # SEARCH + EXTRACT
-            claims_before = len(self.ledger)
-            round_findings = await self._search_and_extract(queries, question)
             if round_findings:
                 findings.extend(round_findings)
                 consecutive_empty_rounds = 0
@@ -688,6 +699,9 @@ class DeepResearcher:
             timeout=timeout,
             **kwargs,
         )
+        meter = getattr(self, "_meter", None)
+        if meter is not None:
+            meter.add(messages, response)
         return strip_thinking(response)
 
     # ------------------------------------------------------------------
@@ -771,14 +785,16 @@ class DeepResearcher:
     # THINK: generate search queries
     # ------------------------------------------------------------------
     async def _generate_queries(self, question: str, report: str,
-                                round_num: int) -> List[str]:
+                                round_num: int, focus: Optional[List[int]] = None,
+                                perspectives: Optional[List[str]] = None) -> List[str]:
+        if perspectives is None:
+            perspectives = getattr(self, "perspectives", None) or []
         if round_num == 1:
             num_queries = 4
             round_instruction = (
                 "This is the first round — generate broad, diverse queries "
                 "that explore the key facets of the question."
             )
-            perspectives = getattr(self, "perspectives", None) or []
             if perspectives:
                 # `DR-2`. STORM's lesson: a question read from several seats
                 # finds what one seat's queries never ask.
@@ -794,6 +810,22 @@ class DeepResearcher:
                 "queries to fill gaps, verify claims, or explore specific aspects "
                 "that the report doesn't yet cover well."
             )
+        if focus:
+            # `DR-3`. One researcher of several: its own sub-questions only,
+            # so the team does not search the same thing N times.
+            sqs = getattr(self, "sub_questions", None) or []
+            mine = [f"{i + 1}. {sqs[i]}" for i in focus if 0 <= i < len(sqs)]
+            if mine:
+                per = 2 if round_num > 1 else 3
+                num_queries = min(num_queries, max(2, per * len(mine)))
+                if perspectives and round_num == 1:
+                    num_queries = max(num_queries, min(5, len(perspectives) + 1))
+                round_instruction += (
+                    f" You are one of {max(2, getattr(self, 'workers_planned', 2))} researchers "
+                    "working on this question at once. Search only for these "
+                    "sub-questions; the rest of the team covers the others: "
+                    + "; ".join(mine) + "."
+                )
 
         ledger = getattr(self, "ledger", None)
         if ledger is not None and len(ledger) and getattr(self, "sub_questions", None):
@@ -866,7 +898,12 @@ class DeepResearcher:
         # a burst at the socket layer even when it is polite at the HTTP one —
         # and if the provider chain falls through to a second provider, it is 25
         # more. The extraction path below has had this bound all along.
-        search_gate = asyncio.Semaphore(self.search_concurrency)
+        # `DR-3`. One gate for the run, so parallel researchers share the
+        # bound rather than each bringing their own.
+        search_gate = getattr(self, "_search_gate", None)
+        if search_gate is None:
+            search_gate = asyncio.Semaphore(self.search_concurrency)
+            self._search_gate = search_gate
 
         async def _bounded_search(query: str):
             async with search_gate:
@@ -906,6 +943,119 @@ class DeepResearcher:
                 all_findings.append(result)
 
         return all_findings
+
+    # ------------------------------------------------------------------
+    # PARALLEL RESEARCHERS (`DR-3`)
+    # ------------------------------------------------------------------
+    async def _start_meter(self) -> None:
+        """Count this run's tokens when it is on an API-billed model and may
+        run a team: the count stops the team at the cap. A local model counts
+        nothing and is never capped."""
+        mode, _n = research_workers.parse(getattr(self, "parallel", "off"))
+        if mode == "off":
+            self._meter = research_workers.TokenMeter(False, 0)
+            return
+        billed = await asyncio.to_thread(research_workers.billed, self.llm_endpoint)
+        cap = self.parallel_token_cap
+        if cap is None:
+            cap = await asyncio.to_thread(research_workers.token_cap)
+        self._meter = research_workers.TokenMeter(billed, cap)
+
+    async def _plan_team(self) -> None:
+        """How many researchers this run gets, once the plan has named its
+        sub-questions. Off, a local model under Auto, one sub-question or no
+        room under the agent limit give one: the serial run."""
+        raw = getattr(self, "parallel", "off")
+        if research_workers.parse(raw)[0] == "off":
+            self.workers_planned, self.workers_why = 1, "off"
+            return
+        n, why = await asyncio.to_thread(
+            research_workers.resolve, raw, self.llm_endpoint,
+            len(self.sub_questions or []), self.category)
+        self.workers_planned, self.workers_why = n, why
+        if n > 1:
+            logger.info(f"Research team: {n} researchers ({why})")
+            self._emit(phase="planning", team=n)
+
+    def _team_for_round(self) -> List[List[int]]:
+        """The sub-questions each researcher takes this round: the ones not
+        covered yet, dealt round-robin. One slice means a serial round."""
+        if self.workers_planned <= 1 or self.parallel_stopped:
+            return [[]]
+        if self._meter.over():
+            self.parallel_stopped = True
+            logger.info(f"Research team stopped at {self._meter.used} paid tokens (cap {self._meter.cap})")
+            self._emit(phase="warning", message=(
+                f"Paid-model budget for parallel research reached "
+                f"({self._meter.used:,} of {self._meter.cap:,} tokens): "
+                "finishing with one researcher."))
+            self.workers = []
+            return [[]]
+        cov = self.ledger.coverage(len(self.sub_questions))
+        open_sqs = [i for i, c in enumerate(cov)
+                    if not (c["claims"] >= COVERED_CLAIMS and c["domains"] >= COVERED_DOMAINS)]
+        if len(open_sqs) <= 1:
+            return [[]]
+        return research_workers.split(open_sqs, self.workers_planned)
+
+    async def _run_round(self, question: str, report: str,
+                         round_num: int) -> Tuple[int, List[Dict]]:
+        """One round's searching and reading: ``(queries asked, findings)``."""
+        team = self._team_for_round()
+        if len(team) <= 1:
+            queries = await self._generate_queries(question, report, round_num)
+            if not queries:
+                return 0, []
+            self._emit(phase="searching", round=round_num, queries=len(queries),
+                       query_preview=queries[0] if queries else "",
+                       total_sources=len(self.urls_fetched))
+            return len(queries), await self._search_and_extract(queries, question)
+
+        persp = list(getattr(self, "perspectives", None) or []) if round_num == 1 else []
+        dealt = research_workers.split(list(range(len(persp))), len(team)) if persp else []
+        self.workers = [
+            {"n": i + 1, "sq": sl, "focus": [self.sub_questions[j] for j in sl],
+             "state": "planning", "found": 0,
+             "perspectives": [persp[k] for k in dealt[i]] if i < len(dealt) else []}
+            for i, sl in enumerate(team)
+        ]
+        self.worker_rounds += 1
+        self._emit(phase="searching", round=round_num, total_sources=len(self.urls_fetched))
+        results = await asyncio.gather(
+            *(self._worker(w, question, report, round_num) for w in self.workers),
+            return_exceptions=True)
+        asked, found = 0, []
+        for w, r in zip(self.workers, results):
+            if isinstance(r, BaseException):
+                logger.warning(f"Researcher {w['n']} failed: {r}")
+                w["state"] = "failed"
+                continue
+            asked += r[0]
+            found.extend(r[1])
+        return asked, found
+
+    async def _worker(self, w: Dict, question: str, report: str,
+                      round_num: int) -> Tuple[int, List[Dict]]:
+        """One researcher's round: queries for its own sub-questions, then
+        search and read, into the run's one ledger."""
+        if self._cancelled or self._time_exceeded():
+            w["state"] = "done"
+            return 0, []
+        queries = await self._generate_queries(question, report, round_num,
+                                               focus=w["sq"], perspectives=w.get("perspectives") or [])
+        if not queries:
+            w["state"] = "done"
+            self._emit(phase="searching", round=round_num, total_sources=len(self.urls_fetched))
+            return 0, []
+        w["state"] = "searching"
+        self._emit(phase="searching", round=round_num, queries=len(queries),
+                   query_preview=queries[0], total_sources=len(self.urls_fetched))
+        found = await self._search_and_extract(queries, question)
+        w["found"] += len(found)
+        w["state"] = "done"
+        self._emit(phase="reading", round=round_num, new_sources=len(found),
+                   total_sources=len(self.urls_fetched), evidence=len(self.ledger))
+        return len(queries), found
 
     async def _read_library(self, question: str) -> List[Dict]:
         """`DR-2`. Claims from the person's own indexed documents that bear on
@@ -1355,7 +1505,12 @@ class DeepResearcher:
         return out
 
     def _emit(self, **kwargs):
-        """Send a progress event via the callback, if one is registered."""
+        """Send a progress event via the callback, if one is registered. A
+        run with a team carries each researcher's state on every event
+        (`DR-3`): the handler keeps only the newest event."""
+        if getattr(self, "workers_planned", 1) > 1 and getattr(self, "workers", None) \
+                and "workers" not in kwargs:
+            kwargs["workers"] = research_workers.view(self.workers)
         if self._progress:
             try:
                 self._progress(kwargs)
@@ -1505,4 +1660,7 @@ class DeepResearcher:
             stats["Library"] = self.library_docs
         if getattr(self, "sites", None):
             stats["Sites"] = ", ".join(self.sites)
+        if getattr(self, "workers_planned", 1) > 1:
+            stats["Researchers"] = (f"{self.workers_planned} (one after the paid-token cap)"
+                                    if self.parallel_stopped else self.workers_planned)
         return stats

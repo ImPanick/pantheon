@@ -3081,6 +3081,23 @@
                 <label class="settings-label" for="set-researchLibrary">Read my documents</label>
                 <label class="admin-switch" title="Also read your own indexed documents, by default. The research panel can switch it per run."><input type="checkbox" id="set-researchLibrary" /><span class="admin-slider"></span></label>
               </div>
+              <!-- `DR-3`. Researchers at once, and what paid models may spend on them. -->
+              <div class="settings-row">
+                <label class="settings-label" for="set-researchParallel">Researchers</label>
+                <select id="set-researchParallel" class="settings-select settings-control-wide" title="How many researchers work one question at once. Auto uses one on a local model, whose calls queue for the same GPU, and sizes the team to the question on an API model, within the agent limit.">
+                  <option value="off">One at a time</option>
+                  <option value="auto">Auto</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="6">6</option>
+                  <option value="8">8</option>
+                </select>
+              </div>
+              <div class="settings-row">
+                <label class="settings-label" for="set-researchParallelCap">Paid token cap</label>
+                <input id="set-researchParallelCap" type="text" inputmode="numeric" placeholder="500000 (0 = no cap)" title="On a paid model, the tokens a run may spend before it stops its extra researchers and finishes on one. Local models are never counted." class="settings-select settings-control-wide">
+              </div>
               <div class="settings-row">
                 <label class="settings-label">Papers</label>
                 <div class="settings-control-wide" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:12px;">

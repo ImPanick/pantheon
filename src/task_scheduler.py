@@ -7450,6 +7450,9 @@ class TaskScheduler:
             semantic_rerank=bool(get_setting("research_semantic_rerank", True)),
             search_fanout=bool(get_setting("research_search_fanout", True)),
             academic_sources=enabled_academic_sources(),
+            # `DR-3`. A scheduled run takes the install's parallel setting
+            # and its paid-token cap, as a panel run does.
+            parallel=get_setting("research_parallel", "auto"),
         )
 
         started_ts = time.time()

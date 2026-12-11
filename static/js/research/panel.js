@@ -86,6 +86,7 @@ function _saveSettingsToStorage() {
       model: document.getElementById('research-model')?.value || '',
       category: document.getElementById('research-category')?.value || '',
       sources: document.getElementById('research-sources')?.value || '',
+      parallel: document.getElementById('research-parallel')?.value || '',
     }));
   } catch {}
 }
@@ -453,6 +454,19 @@ function _buildPanelHTML() {
             <input id="research-sites" type="text" maxlength="500" placeholder="Any site" autocomplete="off" spellcheck="false">
           </label>
           <label class="research-setting">
+            <span class="research-setting-label">Researchers <span class="hwfit-help-chip hwfit-help-chip-inline" title="How many researchers work the question at once. Auto uses one on a local model and sizes the team on an API model. Default follows Settings.">?</span></span>
+            <select id="research-parallel">
+              <option value="" selected>Default</option>
+              <option value="off">One</option>
+              <option value="auto">Auto</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="6">6</option>
+              <option value="8">8</option>
+            </select>
+          </label>
+          <label class="research-setting">
             <span class="research-setting-label">Search engine</span>
             <select id="research-search-provider">${providerOpts}</select>
           </label>
@@ -557,6 +571,22 @@ function _wireEvents(pane) {
   _renderJobs();
 }
 
+// `DR-3`. One line per researcher on a running card: its number, what it is
+// doing, what it has found, and the first sub-question it took.
+function _teamLines(progress) {
+  const w = progress && Array.isArray(progress.workers) ? progress.workers : [];
+  if (w.length < 2) return '';
+  const rows = w.map(x => {
+    const focus = Array.isArray(x.focus) && x.focus.length ? x.focus[0] : '';
+    const more = Array.isArray(x.focus) && x.focus.length > 1 ? ` +${x.focus.length - 1}` : '';
+    return `<div class="research-job-worker research-job-worker-${_esc(String(x.state || 'planning'))}">`
+      + `<span class="research-job-worker-n">${_esc(String(x.n || ''))}</span>`
+      + `<span class="research-job-worker-state">${_esc(String(x.state || 'planning'))}${x.found ? ` · ${_esc(String(x.found))} found` : ''}</span>`
+      + `<span class="research-job-worker-focus">${_esc(focus)}${more}</span></div>`;
+  }).join('');
+  return `<div class="research-job-team">${rows}</div>`;
+}
+
 function _readSettings() {
   const category = document.getElementById('research-category')?.value || undefined;
   const settings = {
@@ -570,6 +600,9 @@ function _readSettings() {
   // `DR-2`. Default leaves the choice to Settings; the other two say it.
   const sources = document.getElementById('research-sources')?.value || '';
   if (sources) settings.use_library = sources === 'library';
+  // `DR-3`. Default leaves the team size to Settings.
+  const parallel = document.getElementById('research-parallel')?.value || '';
+  if (parallel) settings.parallel = parallel;
   const epSel = document.getElementById('research-endpoint');
   if (epSel && epSel.value) {
     const opt = epSel.options[epSel.selectedIndex];
@@ -619,6 +652,8 @@ function _editJob(job) {
   if (srcEl) srcEl.value = s.use_library === true ? 'library' : s.use_library === false ? 'web' : '';
   const sitesEl = document.getElementById('research-sites');
   if (sitesEl) sitesEl.value = s.sites || '';
+  const parEl = document.getElementById('research-parallel');
+  if (parEl) parEl.value = s.parallel || '';
   // Remove the old job so clicking Start/Queue makes a fresh one
   jobs.removeJob(job.id);
   // Scroll the form into view
@@ -704,6 +739,8 @@ function _restoreSavedSettings() {
   if (search && saved.search_provider !== undefined) search.value = saved.search_provider;
   const sources = document.getElementById('research-sources');
   if (sources && saved.sources !== undefined) sources.value = saved.sources;
+  const parallel = document.getElementById('research-parallel');
+  if (parallel && saved.parallel !== undefined) parallel.value = saved.parallel;
   const ep = document.getElementById('research-endpoint');
   if (ep && saved.endpoint_id) {
     ep.value = saved.endpoint_id;
@@ -1003,7 +1040,7 @@ function _buildJobCard(job) {
         <button class="research-synapse-toggle${_synapseMinimized ? ' active' : ''}" title="${_synapseMinimized ? 'Show visualization' : 'Minimize visualization'}">${_synapseMinimized ? _vizExpandIcon : _vizCollapseIcon}</button>
         <button class="research-job-cancel" title="Cancel research">${_cancelIcon}</button>
       </div>
-      <div class="research-job-phase">${phase}</div>
+      <div class="research-job-phase">${_esc(phase)}</div>${_teamLines(job.progress)}
       <div class="research-job-synapse-host${_synapseMinimized ? ' synapse-collapsed' : ''}" data-synapse-host="${job.id}"></div>
       <div class="research-progress-bar"><div class="research-progress-fill" style="width:${pct}%"></div></div>
     `;

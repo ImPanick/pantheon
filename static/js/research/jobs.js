@@ -265,17 +265,34 @@ export function formatElapsed(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+// `DR-3`. A run with several researchers says how many and what each is
+// doing: "3 researchers: 2 searching, 1 done". Empty for a one-researcher run.
+export function formatTeam(progress) {
+  const w = progress && Array.isArray(progress.workers) ? progress.workers : [];
+  if (w.length < 2) return '';
+  const order = ['planning', 'searching', 'reading', 'done', 'failed'];
+  const counts = {};
+  w.forEach(x => { const st = x && x.state ? String(x.state) : 'planning'; counts[st] = (counts[st] || 0) + 1; });
+  const parts = Object.keys(counts)
+    .sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99)
+    .map(k => `${counts[k]} ${k}`);
+  return `${w.length} researchers: ${parts.join(', ')}`;
+}
+
 export function formatPhase(progress, maxRounds) {
   if (!progress || !progress.phase) return 'Starting...';
   const p = progress;
   const rn = p.round ? (maxRounds ? `Round ${p.round}/${maxRounds}: ` : `Round ${p.round}: `) : '';
+  const team = formatTeam(p);
+  const withTeam = (text) => team ? `${text} -- ${team}` : text;
   switch (p.phase) {
     case 'probing': return 'Probing model...';
-    case 'planning': return 'Planning research strategy...';
-    case 'searching': return `${rn}Searching (${p.queries || 0} queries)`;
-    case 'reading': return `${rn}Reading ${p.total_sources || 0} sources`;
+    case 'planning': return p.team > 1 ? `Planning research strategy (${p.team} researchers)...` : 'Planning research strategy...';
+    case 'searching': return withTeam(team ? `${rn}Searching` : `${rn}Searching (${p.queries || 0} queries)`);
+    case 'reading': return withTeam(`${rn}Reading ${p.total_sources || 0} sources`);
     case 'analyzing': return `${rn}Analyzing ${p.total_findings || 0} findings`;
     case 'writing': return `Writing report -- ${p.total_sources || 0} sources`;
+    case 'warning': return p.message || 'Warning';
     default: return p.phase;
   }
 }

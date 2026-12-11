@@ -25,6 +25,7 @@ import * as emailInbox from './emailInbox.js?v=20261009approvalcensus';
 import codeRunnerModule from './codeRunner.js';
 import slashCommands, { initSlashCommands, isCommand, handleSlashCommand, handleSetupInput, handleSetupWizard, typewriterInto } from './slashCommands.js?v=20261009approvalcensus';
 import createResearchSynapse from './researchSynapse.js';
+import { formatTeam as _researchTeam } from './research/jobs.js?v=20260630researchthumb';   // `DR-3`
 import { createStreamRenderer } from './streamingRenderer.js';
 import { applyAgentThreadNode, verifierCardOptions, blockedCardOptions,
          toolOutputPanesHtml, agentThreadContent, ensureThreadToggleAll,
@@ -4772,7 +4773,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                   } else if (rp.phase === 'searching') {
                     const q = rp.queries ? `${rp.queries} queries` : '';
                     const s = rp.total_sources ? ` · ${rp.total_sources} sources` : '';
-                    spinner.updateMessage(`Round ${rp.round || '?'}: Searching${q ? ' (' + q + ')' : ''}${s}`);
+                    const t = _researchTeam(rp);
+                    spinner.updateMessage(`Round ${rp.round || '?'}: Searching${q && !t ? ' (' + q + ')' : ''}${s}${t ? ' · ' + t : ''}`);
                   } else if (rp.phase === 'reading') {
                     spinner.updateMessage(rp.title ? `Reading: ${rp.title}` : `Round ${rp.round || '?'}: Reading ${rp.new_sources || ''} pages · ${rp.total_sources || 0} sources total`);
                   } else if (rp.phase === 'analyzing') {
@@ -8741,7 +8743,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         } else if (rp.phase === 'searching') {
           const q = rp.queries ? `${rp.queries} queries` : '';
           const s = rp.total_sources ? ` · ${rp.total_sources} sources` : '';
-          spinner.updateMessage(`Round ${rp.round || '?'}: Searching${q ? ' (' + q + ')' : ''}${s}`);
+          const t = _researchTeam(rp);
+          spinner.updateMessage(`Round ${rp.round || '?'}: Searching${q && !t ? ' (' + q + ')' : ''}${s}${t ? ' · ' + t : ''}`);
         } else if (rp.phase === 'reading') {
           spinner.updateMessage(rp.title ? `Reading: ${rp.title}` : `Round ${rp.round || '?'}: Reading ${rp.new_sources || ''} pages · ${rp.total_sources || 0} sources total`);
         } else if (rp.phase === 'analyzing') {

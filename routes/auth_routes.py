@@ -1986,6 +1986,14 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                     raise HTTPException(
                         400, f"research_academic_sources lists any of: {', '.join(ACADEMIC_SOURCES)}")
                 val = [v for v in ACADEMIC_SOURCES if v in val]
+            if key == "research_parallel":
+                # `DR-3`. Off, Auto or a team size the run knows; anything
+                # else is refused, not stored and read as Off.
+                from src.research_workers import check as _check_parallel
+                try:
+                    val = _check_parallel(val)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc))
             if key == "github_token":
                 # `B927`. Written from the GitHub token panel in MCP &
                 # Integrations. It travels in an `Authorization` header, so a

@@ -846,6 +846,15 @@ DEFAULT_SETTINGS = {
     # `DR-2`. Read the person's own indexed documents beside the web. A run
     # from the research panel can switch it per run.
     "research_use_library": False,
+    # `DR-3`. Researchers working one question at once: "off", "auto" or a
+    # number (2, 3, 4, 6, 8). Auto is Off on a local model, whose calls queue
+    # for one GPU anyway, and on an API model sizes the team to the question
+    # within `agents_max_concurrent`.
+    "research_parallel": "auto",
+    # `DR-3`. The tokens a run on a paid model may spend before it stops its
+    # extra researchers and finishes on one; 0 is no cap. Local runs are
+    # never counted.
+    "research_parallel_token_cap": 500000,
     "agent_max_tool_calls": 0,
     "agent_max_rounds": 20,  # per-message agent step cap (clamped 1..200)
     # `P3-21` / `D-2026-09-08-02`. The local-inference `max_tokens` ceiling:
@@ -1275,6 +1284,8 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         MIN_UPLOAD_BURST_WINDOW_SECONDS,
     )
     from src.events import RETENTION_DAYS_RANGE
+    from src.research_workers import CAP_RANGE as RESEARCH_PARALLEL_CAP_RANGE
+    from src.research_workers import CAP_SETTING as RESEARCH_PARALLEL_CAP_SETTING
     from src.event_bus import (
         TRIGGER_PAYLOAD_MAX_CHARS_RANGE,
         TRIGGER_PAYLOAD_MAX_CHARS_SETTING,
@@ -1352,6 +1363,9 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         # second *Pause all agents*; sixteen is past what one served model
         # answers without every run slowing the rest.
         "agents_max_concurrent": (1, 16),
+        # `DR-3`. A paid research run's token cap for parallel researchers,
+        # from the module that enforces it (`Law 7`); `0` is no cap.
+        RESEARCH_PARALLEL_CAP_SETTING: RESEARCH_PARALLEL_CAP_RANGE,
         # `B2510`. The memory a local model server may fill, in GB: one is a
         # small model on a small card, and 4096 is past any one machine.
         "model_swap_memory_gb": (1, 4096),

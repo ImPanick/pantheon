@@ -528,6 +528,9 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         # hold the web search to these sites ("nature.com, arxiv.org").
         use_library: Optional[bool] = None
         sites: Optional[str] = Field(default=None, max_length=500)
+        # `DR-3`. Researchers at once for this run: off, auto, 2..8. None
+        # takes the setting.
+        parallel: Optional[str] = Field(default=None, max_length=8)
 
     @router.post("/api/research/start")
     async def research_start(body: ResearchStartRequest, request: Request):
@@ -547,6 +550,13 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                         raise HTTPException(403, "Your account is not allowed to use research.")
                 user = tool_owner
         session_id = f"rp-{uuid.uuid4().hex[:12]}"
+        parallel = None
+        if body.parallel not in (None, ""):
+            from src.research_workers import check as _check_parallel
+            try:
+                parallel = _check_parallel(body.parallel)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
 
         def _db_work():
             if body.endpoint_id:
@@ -617,6 +627,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
             owner=user,
             use_library=body.use_library,
             sites=body.sites or None,
+            parallel=parallel,
         )
         return {"session_id": session_id, "status": "running", "query": body.query}
 

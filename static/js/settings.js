@@ -2290,6 +2290,9 @@ async function initResearchSettings() {
   var queryTimeoutInput = el('set-researchQueryTimeout');   // H18
   var extractConcurrencyInput = el('set-researchExtractConcurrency');
   var runTimeoutInput = el('set-researchRunTimeout');
+  // `DR-3`. Researchers at once, and the paid-token cap on them.
+  var parallelSel = el('set-researchParallel');
+  var parallelCapInput = el('set-researchParallelCap');
   // `DR-1` / `DR-2`. Switches saved the moment they change.
   var researchSwitches = [
     ['set-researchVerify', 'research_verify_report', true],
@@ -2374,6 +2377,10 @@ async function initResearchSettings() {
       var box = el(row[0]);
       if (box) box.checked = settings[row[1]] === undefined || settings[row[1]] === null ? row[2] : !!settings[row[1]];
     });
+    if (parallelSel) parallelSel.value = settings.research_parallel || 'auto';
+    if (parallelCapInput && settings.research_parallel_token_cap !== undefined && settings.research_parallel_token_cap !== null) {
+      parallelCapInput.value = settings.research_parallel_token_cap;
+    }
     var academic = Array.isArray(settings.research_academic_sources) ? settings.research_academic_sources : [];
     academicBoxes.forEach(function(box) {
       box.checked = academic.indexOf(box.getAttribute('data-research-academic')) !== -1;
@@ -2438,6 +2445,11 @@ async function initResearchSettings() {
       var box = el(row[0]);
       if (box) payload[row[1]] = !!box.checked;
     });
+    if (parallelSel && parallelSel.value) payload.research_parallel = parallelSel.value;
+    if (parallelCapInput && parallelCapInput.value !== '') {
+      var pc = parseInt(parallelCapInput.value, 10);
+      if (!isNaN(pc) && pc >= 0 && pc <= 1000000000) payload.research_parallel_token_cap = pc;
+    }
     if (academicBoxes.length) {
       payload.research_academic_sources = academicBoxes
         .filter(function(box) { return box.checked; })

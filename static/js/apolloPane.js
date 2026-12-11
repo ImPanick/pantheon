@@ -444,6 +444,24 @@ function _activitySection(tasks, spaces = []) {
   return s;
 }
 
+// `DR-3`. Deep Research runs going now, and what each researcher on them is
+// doing. Shown only while one runs.
+function _researchSection(active) {
+  const rows = M.researchRows(active);
+  if (!rows.length) return null;
+  const s = _section('Research');
+  const list = _el('ul', 'apo-list');
+  for (const r of rows) {
+    const li = _el('li', 'apo-row apo-research');
+    li.appendChild(_el('div', 'apo-row-t', r.query));
+    li.appendChild(_el('div', 'apo-row-s', r.line));
+    for (const w of r.workers) li.appendChild(_el('div', 'apo-research-w', w));
+    list.appendChild(li);
+  }
+  s.appendChild(list);
+  return s;
+}
+
 function _outputsSection(tasks) {
   const outs = M.outputs(tasks);
   if (!outs.length) return null;
@@ -644,7 +662,7 @@ function _loopsSection(notes) {
 
 async function _drawMain(gen) {
   const reach = _reachParam();
-  const [state, tasksOut, notesOut, ws, apprOut, phone, spaces, rhythm, voice, trustOut, madeOut, review] = await Promise.all([
+  const [state, tasksOut, notesOut, ws, apprOut, phone, spaces, rhythm, voice, trustOut, madeOut, review, research] = await Promise.all([
     _api(`/api/apollo/state?space=${_here()}`),
     _api(`/api/apollo/tasks?space=${reach}`),
     _api(`/api/apollo/notebook?kind=open_loop&state=open&space=${reach}`),
@@ -657,6 +675,7 @@ async function _drawMain(gen) {
     _api(`/api/apollo/trust?space=${reach}`).catch(() => null),
     _api('/api/apollo/agents/proposals').catch(() => null),
     fetch('/api/apollo/agents/review', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    fetch('/api/research/active', { credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
   ]);
   if (gen !== _gen || !_win) return;
   const tasks = (tasksOut && tasksOut.tasks) || [];
@@ -671,6 +690,8 @@ async function _drawMain(gen) {
   body.appendChild(_computerSection(ws));
   body.appendChild(_devicesSection(ws, phone));
   body.appendChild(_activitySection(tasks, spaces));
+  const researching = _researchSection(research && research.active);
+  if (researching) body.appendChild(researching);
   const room = _spacesSection(state, spaces);
   if (room) body.appendChild(room);
   const outs = _outputsSection(tasks);
