@@ -87,6 +87,7 @@ function _saveSettingsToStorage() {
       category: document.getElementById('research-category')?.value || '',
       sources: document.getElementById('research-sources')?.value || '',
       parallel: document.getElementById('research-parallel')?.value || '',
+      review_plan: !!document.getElementById('research-review-plan')?.checked,
     }));
   } catch {}
 }
@@ -466,6 +467,10 @@ function _buildPanelHTML() {
               <option value="8">8</option>
             </select>
           </label>
+          <label class="research-setting research-setting-check">
+            <span class="research-setting-label">Review plan <span class="hwfit-help-chip hwfit-help-chip-inline" title="Show the sub-questions before any search, to edit them or answer the one question the planner would ask. The run goes on by itself after five minutes.">?</span></span>
+            <input id="research-review-plan" type="checkbox">
+          </label>
           <label class="research-setting">
             <span class="research-setting-label">Search engine</span>
             <select id="research-search-provider">${providerOpts}</select>
@@ -603,6 +608,8 @@ function _readSettings() {
   // `DR-3`. Default leaves the team size to Settings.
   const parallel = document.getElementById('research-parallel')?.value || '';
   if (parallel) settings.parallel = parallel;
+  // `DR-7`. The plan shown before any search.
+  if (document.getElementById('research-review-plan')?.checked) settings.review_plan = true;
   const epSel = document.getElementById('research-endpoint');
   if (epSel && epSel.value) {
     const opt = epSel.options[epSel.selectedIndex];
@@ -654,6 +661,8 @@ function _editJob(job) {
   if (sitesEl) sitesEl.value = s.sites || '';
   const parEl = document.getElementById('research-parallel');
   if (parEl) parEl.value = s.parallel || '';
+  const revEl = document.getElementById('research-review-plan');
+  if (revEl) revEl.checked = !!s.review_plan;
   // Remove the old job so clicking Start/Queue makes a fresh one
   jobs.removeJob(job.id);
   // Scroll the form into view
@@ -741,6 +750,8 @@ function _restoreSavedSettings() {
   if (sources && saved.sources !== undefined) sources.value = saved.sources;
   const parallel = document.getElementById('research-parallel');
   if (parallel && saved.parallel !== undefined) parallel.value = saved.parallel;
+  const review = document.getElementById('research-review-plan');
+  if (review && saved.review_plan !== undefined) review.checked = !!saved.review_plan;
   const ep = document.getElementById('research-endpoint');
   if (ep && saved.endpoint_id) {
     ep.value = saved.endpoint_id;
@@ -811,6 +822,10 @@ function _renderJobs() {
   _syncResearchRail();
   const container = document.getElementById('research-jobs-list');
   if (!container) return;
+  // `DR-7`. The cards are rebuilt every second; not while the person is
+  // typing into one (the plan review, a steer). It rebuilds on blur.
+  const typing = document.activeElement;
+  if (typing && typing.classList?.contains('research-job-input') && container.contains(typing)) return;
 
   const allJobs = jobs.getJobs();
   if (!allJobs.length) {
@@ -985,6 +1000,60 @@ function _promptParallelOrSequential(count, anchorBtn) {
   });
 }
 
+// `DR-7`. The person's hand on a running research: the plan review (the
+// sub-questions to edit, the planner's one question to answer) and a note
+// that steers the rest of the run. What they type is kept on the job, since
+// the card is rebuilt every second.
+function _steerBlock(job) {
+  const p = job.progress || {};
+  if (p.phase === 'plan_review' && !job._planSent) {
+    const sqs = job._planDraft ?? (p.sub_questions || []).join('\n');
+    const mins = Math.max(1, Math.round((p.timeout || 300) / 60));
+    const ask = p.clarify
+      ? `<div class="research-plan-ask">${_esc(p.clarify)}</div>`
+      : '';
+    return `<div class="research-plan-review">
+      <div class="research-plan-title">The plan, one sub-question a line. It goes on as it stands in ${mins} min.</div>
+      <textarea class="research-job-input" data-field="plan" rows="${Math.min(8, Math.max(3, (sqs.match(/\n/g) || []).length + 1))}" maxlength="2400">${_esc(sqs)}</textarea>
+      ${ask}
+      <input class="research-job-input" data-field="plan-note" type="text" maxlength="500" placeholder="${p.clarify ? 'Your answer' : 'Anything to add (optional)'}" value="${_esc(job._planNote || '')}">
+      <button class="research-job-action" data-action="plan-go">${_playIcon} Start searching</button>
+    </div>`;
+  }
+  const sent = (job._steering || []).map(n => `<div class="research-steer-note">${_esc(n)}</div>`).join('');
+  return `<div class="research-steer">${sent}
+    <input class="research-job-input" data-field="steer" type="text" maxlength="500" placeholder="Steer this run, e.g. only sources from 2026" value="${_esc(job._steerDraft || '')}">
+  </div>`;
+}
+
+function _wireSteer(card, job) {
+  card.querySelectorAll('.research-job-input').forEach((el) => {
+    el.addEventListener('click', (e) => e.stopPropagation());
+    el.addEventListener('input', () => {
+      if (el.dataset.field === 'plan') job._planDraft = el.value;
+      else if (el.dataset.field === 'plan-note') job._planNote = el.value;
+      else if (el.dataset.field === 'steer') job._steerDraft = el.value;
+    });
+    el.addEventListener('blur', () => setTimeout(_renderJobs, 0));
+    if (el.dataset.field === 'steer') {
+      el.addEventListener('keydown', async (e) => {
+        if (e.key !== 'Enter' || !el.value.trim()) return;
+        e.preventDefault();
+        const note = el.value.trim();
+        if (await jobs.steerJob(job.id, note)) { job._steerDraft = ''; el.value = ''; el.blur(); }
+      });
+    }
+  });
+  card.querySelector('[data-action="plan-go"]')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const text = job._planDraft ?? (job.progress?.sub_questions || []).join('\n');
+    const sqs = text.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 8);
+    if (await jobs.answerPlan(job.id, sqs, (job._planNote || '').trim())) {
+      job._planSent = true; _renderJobs();
+    }
+  });
+}
+
 function _buildJobCard(job) {
   const card = document.createElement('div');
   card.className = `research-job-card ${job.status}${job._fromLibrary ? ' from-library' : ''}`;
@@ -1041,12 +1110,14 @@ function _buildJobCard(job) {
         <button class="research-job-cancel" title="Cancel research">${_cancelIcon}</button>
       </div>
       <div class="research-job-phase">${_esc(phase)}</div>${_teamLines(job.progress)}
+      ${_steerBlock(job)}
       <div class="research-job-synapse-host${_synapseMinimized ? ' synapse-collapsed' : ''}" data-synapse-host="${job.id}"></div>
       <div class="research-progress-bar"><div class="research-progress-fill" style="width:${pct}%"></div></div>
     `;
     card.querySelector('.research-job-cancel').addEventListener('click', (e) => {
       e.stopPropagation(); jobs.cancelJob(job.id);
     });
+    _wireSteer(card, job);
     card.querySelector('.research-synapse-toggle')?.addEventListener('click', (e) => {
       e.stopPropagation(); _toggleSynapseMinimized();
     });
@@ -1174,13 +1245,17 @@ function _buildJobCard(job) {
         <span class="research-job-query">${_esc(job.query)}</span>${job.category ? `<span class="research-cat-badge">${_esc(job.category)}</span>` : ""}
         <span class="research-job-status">${job.status}</span>
       </div>
-      ${errMsg}
+      ${errMsg}${job._resumeNote ? `<div class="research-job-failnote">${_esc(job._resumeNote)}</div>` : ''}
       <div class="research-job-actions">
-        <button class="research-job-action" data-action="retry" title="Retry">${_retryIcon} Retry</button>
+        ${String(job.id).startsWith('pending-') ? '' : `<button class="research-job-action" data-action="resume" title="Carry on from what this run found">${_playIcon} Carry on</button>`}
+        <button class="research-job-action" data-action="retry" title="Start over">${_retryIcon} Retry</button>
         <button class="research-job-action" data-action="edit" title="Edit and retry">${_editIcon} Edit</button>
         <button class="research-job-action research-job-action-dim" data-action="dismiss" title="Dismiss">${_cancelIcon}</button>
       </div>
     `;
+    card.querySelector('[data-action="resume"]')?.addEventListener('click', (e) => {
+      e.stopPropagation(); jobs.resumeJob(job.id);
+    });
     card.querySelector('[data-action="retry"]').addEventListener('click', (e) => {
       e.stopPropagation(); jobs.retryJob(job.id);
     });

@@ -8,7 +8,7 @@
 # keeps an evidence ledger the report is written from (`DR-1`), reads by
 # meaning, credibility and the person's own search chain (`DR-2`), reads
 # the planner's yes as a tool argument (`B97`), splits sub-questions across
-# researchers (`DR-3`), runs light work light (`DR-5`) and holds JSON (`DR-6`).
+# researchers (`DR-3`), runs light work light (`DR-5`), holds JSON (`DR-6`), is steered (`DR-7`).
 # Upstream licence text (Tongyi DeepResearch): licenses/DeepResearch-Apache-2.0.txt
 # Attribution: CREDITS.md
 # This file as distributed in Pantheon: AGPL-3.0-or-later, see LICENSE.
@@ -242,6 +242,28 @@ CLAIMS_SCHEMA = {
     "required": ["rational", "evidence", "summary", "claims"],
 }
 
+# `DR-7`. The plan shown for review carries the one question the planner
+# would put to the person, if the question is ambiguous in a way that changes
+# the research.
+CLARIFY_ASK = (
+    '\n- "clarify": one short question to ask the person before researching, only if the '
+    'question is ambiguous in a way that would change what to search for; "" otherwise'
+)
+PLAN_REVIEW_SCHEMA = {
+    **PLAN_SCHEMA,
+    "properties": {**PLAN_SCHEMA["properties"], "clarify": _STR},
+    "required": PLAN_SCHEMA["required"] + ["clarify"],
+}
+STEER_NOTE_MAX = 500
+STEER_NOTES_KEPT = 5
+
+
+def _with_sub_questions(plan: str, sqs: List[str]) -> str:
+    """The plan text with its sub-questions line replaced by the person's."""
+    line = "Sub-questions: " + "; ".join(sqs)
+    lines = [ln for ln in (plan or "").split("\n") if not ln.startswith("Sub-questions:")]
+    return "\n".join([line] + [ln for ln in lines if ln.strip()])
+
 COVERAGE_QUERY_PROMPT = """\
 You are a research assistant planning web searches.
 
@@ -361,12 +383,26 @@ class DeepResearcher:
         parallel_token_cap: Optional[int] = None,
         count_tokens: bool = False,
         light_llm: Optional[Tuple[str, str, Optional[Dict]]] = None,
+        review_plan: bool = False,
+        plan_review_timeout: int = 300,
+        resume_state: Optional[Dict] = None,
+        checkpoint: Optional[Callable[[Dict], None]] = None,
     ):
         # `DR-5`. ``(url, model, headers)`` for the light work of a run (the
         # category, the searches and reading pages), or None for the run's
         # own model; `research_handler.research_light_llm` chooses it.
         self.light_llm = tuple(light_llm) if light_llm and light_llm[0] and light_llm[1] else None
         self._light_billed = False
+        # `DR-7`. The person's hand on a run: the plan shown before any search
+        # (with the one question the planner would ask), notes added while it
+        # runs, and a run carried on from its saved state.
+        self.review_plan = bool(review_plan)
+        self.plan_review_timeout = max(30, min(int(plan_review_timeout or 300), 900))
+        self.resume_state = dict(resume_state) if resume_state else None
+        self._checkpoint = checkpoint
+        self.steering: List[str] = []
+        self.clarify = ""
+        self._plan_gate: Optional[asyncio.Event] = None
         # Count every paid token, team or not, for a caller that
         # charges the run to a budget (an Apollo lead's research).
         self.count_tokens = bool(count_tokens)
@@ -456,6 +492,106 @@ class DeepResearcher:
     def cancel(self):
         """Request cooperative cancellation of the research loop."""
         self._cancelled = True
+        gate = getattr(self, "_plan_gate", None)
+        if gate is not None:
+            gate.set()
+
+    # `DR-7`. Steering, the plan review and the saved state.
+    def steer(self, note: str) -> bool:
+        """The person's direction for the rest of the run. Read by the query
+        planner, the stop decision and the writer; the newest five are kept."""
+        note = " ".join(str(note or "").split())[:STEER_NOTE_MAX]
+        if not note:
+            return False
+        steering = getattr(self, "steering", None)
+        if steering is None:
+            steering = self.steering = []
+        steering.append(note)
+        del steering[:-STEER_NOTES_KEPT]
+        self._emit(phase="steered", message=note, steering=list(steering))
+        return True
+
+    def confirm_plan(self, sub_questions: Optional[List[str]] = None, note: str = "") -> bool:
+        """The person's answer to the plan review: the sub-questions as they
+        left them, and anything they added (the planner's question answered)."""
+        gate = getattr(self, "_plan_gate", None)
+        if gate is None or gate.is_set():
+            return False
+        if isinstance(sub_questions, list):
+            sqs = [" ".join(str(q).split())[:300] for q in sub_questions]
+            sqs = [q for q in sqs if q][:8]
+            if sqs and sqs != list(self.sub_questions or []):
+                self.sub_questions = sqs
+                self.research_plan = _with_sub_questions(self.research_plan, sqs)
+        if note:
+            self.steer(note)
+        gate.set()
+        return True
+
+    def _steering_text(self) -> str:
+        notes = getattr(self, "steering", None) or []
+        if not notes:
+            return ""
+        return ("\n\nThe person running this research added (follow it):\n"
+                + "\n".join(f"- {n}" for n in notes) + "\n")
+
+    async def _await_plan_review(self) -> None:
+        """Show the plan and wait for the person, up to plan_review_timeout;
+        then go on with the plan as it stands. The wait is not research time."""
+        self._plan_gate = asyncio.Event()
+        self._emit(phase="plan_review", sub_questions=list(self.sub_questions or []),
+                   clarify=self.clarify, timeout=self.plan_review_timeout)
+        waited = time.time()
+        try:
+            await asyncio.wait_for(self._plan_gate.wait(), timeout=self.plan_review_timeout)
+        except asyncio.TimeoutError:
+            logger.info("Plan review: no answer in %ss; going on with the plan", self.plan_review_timeout)
+        finally:
+            self._plan_gate.set()
+            self._start_time += time.time() - waited
+
+    def state(self) -> Dict:
+        """What a stopped run needs to carry on (`DR-7`): its ledger, what it
+        planned, searched and read. No model, key or endpoint."""
+        ledger = getattr(self, "ledger", None)
+        return {
+            "sub_questions": list(getattr(self, "sub_questions", None) or []),
+            "perspectives": list(getattr(self, "perspectives", None) or []),
+            "research_plan": getattr(self, "research_plan", "") or "",
+            "category": self.category or "",
+            "time_sensitive": bool(getattr(self, "time_sensitive", False)),
+            "needs_academic": bool(getattr(self, "needs_academic", False)),
+            "queries_used": sorted(getattr(self, "queries_used", None) or [])[:400],
+            "urls_fetched": sorted(getattr(self, "urls_fetched", None) or [])[:800],
+            "evidence": list(ledger.entries) if ledger is not None else [],
+            "rounds": self.round_count,
+            "steering": list(getattr(self, "steering", None) or []),
+        }
+
+    def _save_checkpoint(self) -> None:
+        cb = getattr(self, "_checkpoint", None)
+        if cb is None:
+            return
+        try:
+            cb(self.state())
+        except Exception as e:
+            logger.warning("Research checkpoint failed: %s", e)
+
+    def _restore(self, st: Dict) -> int:
+        """Carry on a stopped run from its saved state. Returns the rounds it
+        had done, so the round count goes on from there."""
+        self.sub_questions = [str(q) for q in st.get("sub_questions") or []][:8]
+        self.perspectives = [str(p) for p in st.get("perspectives") or []][:4]
+        self.research_plan = str(st.get("research_plan") or "")
+        self.category = self.category or (str(st.get("category") or "") or None)
+        self.time_sensitive = bool(st.get("time_sensitive"))
+        self.needs_academic = bool(st.get("needs_academic"))
+        self.queries_used.update(str(q) for q in st.get("queries_used") or [])
+        self.steering = [str(n) for n in st.get("steering") or []][-STEER_NOTES_KEPT:]
+        try:
+            return max(0, int(st.get("rounds") or 0))
+        except (TypeError, ValueError):
+            return 0
 
     # ------------------------------------------------------------------
     # Public API
@@ -487,14 +623,23 @@ class DeepResearcher:
 
         await self._start_meter()
 
-        # PLAN: Analyze the question and create a research strategy
-        self._emit(phase="planning")
-        self.research_plan = await self._create_plan(question)
-        logger.info(f"{'Continuation' if prior_report else 'Research'} plan: {self.research_plan[:200]}")
-        if not self.category and not prior_report:
-            self.category = await self._classify_category(question)
-            if self.category:
-                logger.info(f"Auto-detected category: {self.category}")
+        done_before = 0
+        if getattr(self, "resume_state", None):
+            # `DR-7`. A stopped run carried on: its plan, searches and claims
+            # as they were, no second plan.
+            done_before = self._restore(self.resume_state)
+            self._emit(phase="resuming", evidence=len(self.ledger), round=done_before)
+        else:
+            # PLAN: Analyze the question and create a research strategy
+            self._emit(phase="planning")
+            self.research_plan = await self._create_plan(question)
+            logger.info(f"{'Continuation' if prior_report else 'Research'} plan: {self.research_plan[:200]}")
+            if not self.category and not prior_report:
+                self.category = await self._classify_category(question)
+                if self.category:
+                    logger.info(f"Auto-detected category: {self.category}")
+            if getattr(self, "review_plan", False) and not self._cancelled:
+                await self._await_plan_review()   # `DR-7`
 
         if prior_urls:
             self.urls_fetched.update(prior_urls)
@@ -513,7 +658,7 @@ class DeepResearcher:
                     report = self.ledger.as_notes(self.sub_questions)
                     self.evolving_report = report
 
-        for round_num in range(1, self.max_rounds + 1):
+        for round_num in range(done_before + 1, done_before + self.max_rounds + 1):
             self.round_count = round_num
             if self._cancelled:
                 logger.info(f"Research cancelled after {round_num - 1} rounds")
@@ -573,9 +718,11 @@ class DeepResearcher:
                            total_findings=len(findings))
                 report = await self._synthesize(question, round_findings, report)
             self.evolving_report = report
+            self._save_checkpoint()   # `DR-7`
 
             # DECIDE
-            if round_num >= self.min_rounds and round_num < self.max_rounds:
+            this_run = round_num - done_before   # `DR-7`: a carried-on run counts its own
+            if this_run >= self.min_rounds and this_run < self.max_rounds:
                 if self._covered():
                     logger.info(f"Every sub-question is covered after round {round_num}")
                     break
@@ -653,6 +800,7 @@ class DeepResearcher:
         run, with a References list. "" if nothing could be written."""
         ledger = self.ledger
         fmt = CATEGORY_PROMPTS.get(self.category or "", "")
+        fmt = (fmt + self._steering_text()).strip()   # `DR-7`: what the person asked for, in the report too
 
         async def llm(messages, temperature=0.3, max_tokens=2048, timeout=180):
             return await self._llm(messages, temperature=temperature,
@@ -778,11 +926,14 @@ class DeepResearcher:
     async def _create_plan(self, question: str) -> str:
         """LLM analyzes the question and creates a research plan."""
         prompt = current_date_context() + RESEARCH_PLAN_PROMPT.format(question=question)
+        reviewed = bool(getattr(self, "review_plan", False))
+        if reviewed:   # `DR-7`: the person sees the plan, so the planner may ask
+            prompt += "\nAlso include:" + CLARIFY_ASK + "\n"
         try:
             # `DR-6`: held to its shape, and asked once more if it is not JSON.
             response, parsed = await research_writer.json_reply(
                 self._llm, [{"role": "user", "content": prompt}],
-                self._parse_json_object, PLAN_SCHEMA,
+                self._parse_json_object, PLAN_REVIEW_SCHEMA if reviewed else PLAN_SCHEMA,
                 temperature=0.3,
                 max_tokens=1024,
                 timeout=getattr(self, "planning_timeout", 90),
@@ -799,6 +950,8 @@ class DeepResearcher:
                     self.perspectives = [str(p).strip()[:80] for p in persp if str(p).strip()][:4]
                 self.time_sensitive = _truthy(parsed.get("time_sensitive"))
                 self.needs_academic = _truthy(parsed.get("needs_academic"))
+                if reviewed:
+                    self.clarify = " ".join(str(parsed.get("clarify") or "").split())[:300]
             if parsed:
                 parts = []
                 if parsed.get("sub_questions"):
@@ -894,6 +1047,9 @@ class DeepResearcher:
                     "sub-questions; the rest of the team covers the others: "
                     + "; ".join(mine) + "."
                 )
+        steer = self._steering_text()   # `DR-7`
+        if steer:
+            round_instruction += steer
 
         ledger = getattr(self, "ledger", None)
         if ledger is not None and len(ledger) and getattr(self, "sub_questions", None):
@@ -1500,6 +1656,7 @@ class DeepResearcher:
                 round_num=round_num,
                 max_rounds=self.max_rounds,
             )
+        prompt += self._steering_text()   # `DR-7`
 
         try:
             response = await self._llm(

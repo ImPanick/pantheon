@@ -296,8 +296,16 @@ class ResearchHandler:
         use_library: bool = None,
         sites: list = None,
         parallel: str = None,
+        review_plan: bool = False,
+        resume_state: dict = None,
+        options: dict = None,
     ) -> dict:
         """Start research as a background task. Returns task info dict.
+
+        `DR-7`: ``review_plan`` shows the plan before any search;
+        ``resume_state`` carries on a stopped run; ``options`` are the run's
+        own settings (no key, no URL), saved with its checkpoint so it can be
+        carried on.
 
         max_rounds is the safety cap; the AI's _should_stop decision (after
         min_rounds) terminates the loop earlier in normal operation.
@@ -347,6 +355,12 @@ class ResearchHandler:
         }
         self._active_tasks[session_id] = entry
 
+        def on_checkpoint(state):   # `DR-7`
+            self._write_checkpoint(session_id, {
+                "query": query, "owner": owner or "", "by": entry.get("by") or "you",
+                "options": dict(options or {}), "state": state, "saved_at": time.time(),
+            })
+
         def on_progress(event):
             entry["progress"] = event
 
@@ -384,12 +398,16 @@ class ResearchHandler:
                         use_library=use_library,
                         sites=sites,
                         parallel=parallel,
+                        review_plan=review_plan,
+                        resume_state=resume_state,
+                        checkpoint=on_checkpoint,
                     ),
                     timeout=hard_timeout,
                 )
                 entry["result"] = result
                 entry["status"] = "done"
                 self._save_result(session_id, entry)
+                self.drop_checkpoint(session_id)   # `DR-7`: finished, nothing to carry on
                 # Persist to DB via callback (ensures result survives even if SSE disconnected)
                 try:
                     sources = entry.get("sources", [])
@@ -504,6 +522,87 @@ class ResearchHandler:
             task.cancel()
         entry["status"] = "cancelled"
         return True
+
+    # ------------------------------------------------------------------
+    # `DR-7`. Steering a run, the plan review, and carrying on a stopped run
+    # ------------------------------------------------------------------
+    def _running_researcher(self, session_id: str, owner: str):
+        entry = self._active_tasks.get(session_id)
+        if not entry or entry.get("status") != "running" or entry.get("owner", "") != (owner or ""):
+            return None
+        return entry.get("researcher")
+
+    def steer(self, session_id: str, note: str, owner: str) -> bool:
+        researcher = self._running_researcher(session_id, owner)
+        return bool(researcher is not None and researcher.steer(note))
+
+    def confirm_plan(self, session_id: str, owner: str, sub_questions=None, note: str = "") -> bool:
+        researcher = self._running_researcher(session_id, owner)
+        return bool(researcher is not None and researcher.confirm_plan(sub_questions, note))
+
+    @staticmethod
+    def _checkpoint_path(session_id: str) -> Optional[Path]:
+        path = _research_json_path(session_id)
+        return path.with_suffix(".ckpt") if path is not None else None
+
+    def _write_checkpoint(self, session_id: str, data: dict) -> None:
+        path = self._checkpoint_path(session_id)
+        if path is None:
+            return
+        try:
+            tmp = path.with_suffix(".ckpt.tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.replace(path)
+        except Exception as e:
+            logger.warning("Could not save research checkpoint %s: %s", session_id, e)
+
+    def load_checkpoint(self, session_id: str, owner: str) -> Optional[dict]:
+        """The saved state of a stopped run, only to its owner."""
+        path = self._checkpoint_path(session_id)
+        if path is None or not path.exists():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        if not isinstance(data, dict) or data.get("owner", "") != (owner or ""):
+            return None
+        return data
+
+    def drop_checkpoint(self, session_id: str) -> None:
+        path = self._checkpoint_path(session_id)
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                # A checkpoint left behind only lists a finished run as one to
+                # carry on; the next finish or a Delete removes it.
+                pass
+
+    def resumable(self, owner: str) -> list:
+        """This person's runs that stopped before they finished (cancelled, out
+        of time, failed, or cut off by a restart), newest first."""
+        out = []
+        try:
+            files = list(Path(RESEARCH_DATA_DIR).glob("*.ckpt"))
+        except Exception:
+            return out
+        for path in files:
+            sid = path.stem
+            entry = self._active_tasks.get(sid)
+            if entry and entry.get("status") == "running":
+                continue
+            data = self.load_checkpoint(sid, owner)
+            if not data:
+                continue
+            st = data.get("state") or {}
+            out.append({
+                "session_id": sid, "query": data.get("query", ""),
+                "rounds": st.get("rounds", 0), "claims": len(st.get("evidence") or []),
+                "saved_at": data.get("saved_at", 0), "by": data.get("by") or "you",
+            })
+        out.sort(key=lambda r: r["saved_at"], reverse=True)
+        return out[:20]
 
     def get_result(self, session_id: str) -> Optional[str]:
         """Get the completed research result."""
@@ -861,6 +960,9 @@ class ResearchHandler:
         use_library: bool = None,
         sites: list = None,
         parallel: str = None,
+        review_plan: bool = False,
+        resume_state: dict = None,
+        checkpoint=None,
     ) -> str:
         """
         Run iterative deep research using the LLM-in-the-loop DeepResearcher.
@@ -952,6 +1054,11 @@ class ResearchHandler:
                           if parallel is None else parallel),
                 # `DR-5`. The light work on the light model, when one is set.
                 light_llm=await asyncio.to_thread(research_light_llm, llm_endpoint, llm_model, owner),
+                # `DR-7`. The plan shown first, a stopped run carried on, and
+                # its state saved each round.
+                review_plan=bool(review_plan),
+                resume_state=resume_state,
+                checkpoint=checkpoint,
             )
             if _task_entry is not None:
                 _task_entry["researcher"] = researcher

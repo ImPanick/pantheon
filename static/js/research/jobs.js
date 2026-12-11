@@ -101,6 +101,7 @@ async function _reconnectActive(options = {}) {
     }
 
     if (options.includeLibrary) await _syncLibrary({ force: !!options.forceLibrary });
+    if (options.includeLibrary) await _addResumable();   // `DR-7`
     _notify();
   } catch {
   } finally {
@@ -232,6 +233,68 @@ export async function retryJob(jobId) {
   await _launchJob(job);
 }
 
+// `DR-7`. Steer a running job, answer its plan review, carry a stopped one on.
+async function _post(path, body) {
+  try {
+    const res = await fetch(`${_apiBase}${path}`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return res;
+  } catch { return null; }
+}
+
+export async function steerJob(id, note) {
+  const job = _jobs.find(j => j.id === id);
+  if (!job || !note) return false;
+  const res = await _post(`/api/research/${id}/steer`, { note });
+  if (!res || !res.ok) return false;
+  (job._steering = job._steering || []).push(note);
+  _notify();
+  return true;
+}
+
+export async function answerPlan(id, subQuestions, note) {
+  const res = await _post(`/api/research/${id}/plan`, { sub_questions: subQuestions, note: note || '' });
+  return !!(res && res.ok);
+}
+
+export async function resumeJob(id) {
+  const job = _jobs.find(j => j.id === id);
+  if (!job) return;
+  const res = await _post(`/api/research/${id}/resume`);
+  if (!res || !res.ok) {
+    job._resumeNote = 'Nothing was saved from this run to carry on. Retry starts it over.';
+    _notify();
+    return;
+  }
+  if (job._es) { job._es.close(); job._es = null; }
+  if (job._timerInterval) { clearInterval(job._timerInterval); job._timerInterval = null; }
+  Object.assign(job, { status: 'running', progress: {}, errorMsg: null, _resumeNote: '',
+                       _planSent: false, startedAt: Date.now(), elapsed: 0 });
+  _connectStream(job);
+  _notify();
+}
+
+async function _addResumable() {
+  try {
+    const res = await fetch(`${_apiBase}/api/research/resumable`, { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const data = await res.json();
+    for (const r of (data.resumable || [])) {
+      if (_jobs.some(j => j.id === r.session_id) || _isDismissed(r.session_id)) continue;
+      _jobs.push({
+        id: r.session_id, query: r.by === 'apollo' ? `Apollo: ${r.query}` : r.query,
+        status: 'cancelled', by: r.by || 'you', progress: {}, settings: {},
+        startedAt: null, elapsed: 0, result: null, sources: null, findings: null,
+        errorMsg: null, avgDuration: null, modelName: null, _es: null, _timerInterval: null,
+        _resumeNote: `Stopped after ${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'} with ${r.claims} ${r.claims === 1 ? 'claim' : 'claims'}.`,
+      });
+    }
+  } catch {}
+}
+
 export async function cancelJob(id) {
   const job = _jobs.find(j => j.id === id);
   if (!job) return;
@@ -245,7 +308,7 @@ export function removeJob(id) {
   if (idx >= 0) {
     const job = _jobs[idx];
     // Persist dismissal so it doesn't reappear from the library on reload.
-    if (job.status === 'done') _markDismissed([id]);
+    if (job.status === 'done' || job._resumeNote) _markDismissed([id]);
     _jobs.splice(idx, 1);
   }
   _notify();
@@ -297,6 +360,10 @@ export function formatPhase(progress, maxRounds) {
     case 'analyzing': return `${rn}Analyzing ${p.total_findings || 0} findings`;
     case 'writing': return `Writing report -- ${p.total_sources || 0} sources`;
     case 'warning': return p.message || 'Warning';
+    // `DR-7`.
+    case 'plan_review': return 'Waiting for you to review the plan';
+    case 'steered': return `Steered: ${p.message || ''}`;
+    case 'resuming': return `Carrying on with ${p.evidence || 0} claims`;
     default: return p.phase;
   }
 }
