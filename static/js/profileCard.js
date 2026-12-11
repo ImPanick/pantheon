@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // static/js/profileCard.js — `B2515`. A person's profile has a door.
+// `B2552`: names, job title, team, time zone and the rest, each with who may
+// see it, within what an admin allows.
 //
 // 2026-10-31 built the profile: `GET`/`PUT /api/auth/profile` (display name,
 // email, phone, about), `POST`/`DELETE /api/auth/profile/avatar` (a picture of
@@ -91,12 +93,56 @@ export function paintEverywhere(who = _who) {
   }
 }
 
+// `B2552`: each profile field and the input that edits it. A field whose
+// input is not on the page is neither filled nor sent.
+export const FIELD_INPUTS = {
+  display_name: 'settings-profile-name', first_name: 'settings-profile-first',
+  last_name: 'settings-profile-last', preferred_name: 'settings-profile-preferred',
+  email: 'settings-profile-email', title: 'settings-profile-title',
+  department: 'settings-profile-department', time_zone: 'settings-profile-tz',
+  working_hours: 'settings-profile-hours', pronouns: 'settings-profile-pronouns',
+  phone: 'settings-profile-phone', bio: 'settings-profile-bio', skills: 'settings-profile-skills',
+};
+// Who may see a field is chosen beside it; the display name is always shown.
+const visId = (field) => `settings-profile-vis-${field}`;
+const LEVEL_ORDER = ['everyone', 'groups', 'admins', 'me'];
+
+function _fillVisibility(spec, levels) {
+  const sel = $(visId(spec.name));
+  if (!sel) return;
+  const widest = LEVEL_ORDER.indexOf(spec.widest || 'everyone');
+  sel.replaceChildren();
+  for (const level of levels) {
+    const opt = document.createElement('option');
+    opt.value = level.value;
+    opt.textContent = level.label;
+    // Wider than the admin allows: shown, not choosable.
+    if (LEVEL_ORDER.indexOf(level.value) < widest) opt.disabled = true;
+    sel.appendChild(opt);
+  }
+  sel.value = spec.visibility;
+  sel.title = `Who can see your ${String(spec.label || '').toLowerCase()}`;
+}
+
 function _fill(profile) {
   const set = (id, v) => { const n = $(id); if (n) n.value = v == null ? '' : String(v); };
-  set('settings-profile-name', profile.display_name);
-  set('settings-profile-email', profile.email);
-  set('settings-profile-phone', profile.phone);
-  set('settings-profile-bio', profile.bio);
+  for (const [field, id] of Object.entries(FIELD_INPUTS)) set(id, profile[field]);
+  const fields = Array.isArray(profile.fields) ? profile.fields : [];
+  const levels = Array.isArray(profile.levels) ? profile.levels : [];
+  for (const spec of fields) {
+    _fillVisibility(spec, levels);
+    const input = $(FIELD_INPUTS[spec.name]);
+    if (!input) continue;
+    // Supplied by the organization's sign-in: read here, changed there.
+    input.readOnly = !!spec.locked;
+    input.title = spec.locked ? 'From your organization\'s sign-in' : '';
+    if (spec.required) input.setAttribute('aria-required', 'true');
+  }
+  const missing = Array.isArray(profile.missing) ? profile.missing : [];
+  if (missing.length) {
+    const names = fields.filter((f) => missing.includes(f.name)).map((f) => f.label.toLowerCase());
+    _say(`Your admin asks every profile for: ${names.join(', ')}.`, true);
+  }
   const remove = $('settings-profile-remove');
   if (remove) remove.hidden = !profile.avatar;
 }
@@ -125,15 +171,21 @@ export async function loadProfile() {
   return data;
 }
 
-/** Save the four text fields. A blank field clears it. */
+/** Save every field on the card and who may see each. A blank field clears
+ *  it; a field the sign-in locked is not sent. */
 export async function saveProfile() {
-  const val = (id) => String($(id)?.value ?? '').trim();
-  const body = {
-    display_name: val('settings-profile-name'),
-    email: val('settings-profile-email'),
-    phone: val('settings-profile-phone'),
-    bio: String($('settings-profile-bio')?.value ?? '').trim(),
-  };
+  const body = {};
+  for (const [field, id] of Object.entries(FIELD_INPUTS)) {
+    const input = $(id);
+    if (!input || input.readOnly) continue;
+    body[field] = String(input.value ?? '').trim();
+  }
+  const visibility = {};
+  for (const field of [...Object.keys(FIELD_INPUTS), 'avatar']) {
+    const sel = $(visId(field));
+    if (sel && sel.value) visibility[field] = sel.value;
+  }
+  if (Object.keys(visibility).length) body.visibility = visibility;
   let res, data;
   try {
     res = await fetch('/api/auth/profile', {
@@ -220,6 +272,15 @@ export async function initProfile() {
   if (!$('settings-profile-card')) return null;
   if (!_wired) {
     _wired = true;
+    // The time zones this browser knows, offered as the field is typed in.
+    const zones = $('settings-profile-tz-list');
+    if (zones && typeof Intl !== 'undefined' && typeof Intl.supportedValuesOf === 'function') {
+      for (const zone of Intl.supportedValuesOf('timeZone')) {
+        const opt = document.createElement('option');
+        opt.value = zone;
+        zones.appendChild(opt);
+      }
+    }
     $('settings-profile-save')?.addEventListener('click', () => { saveProfile(); });
     $('settings-profile-remove')?.addEventListener('click', () => { removePicture(); });
     const input = $('settings-profile-file');

@@ -1144,6 +1144,9 @@ webhook_manager = WebhookManager(api_key_manager=api_key_manager)
 # Auth
 auth_router = setup_auth_routes(auth_manager)
 app.include_router(auth_router)
+# `B2552`: the people directory the pickers ask.
+from routes.people_routes import setup_people_routes
+app.include_router(setup_people_routes(auth_manager))
 
 
 @app.post("/api/activity/heartbeat")
