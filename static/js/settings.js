@@ -2287,19 +2287,44 @@ var _SEARCH_PROVIDER_LOGOS = {
 async function initResearchSettings() {
   var epSel = el('set-researchEndpoint');
   var modelSel = el('set-researchModel');
+  // `DR-5`. The light work model: empty is the model above.
+  var lightEpSel = el('set-researchLightEndpoint');
+  var lightModelSel = el('set-researchLightModel');
   var tokensInput = el('set-researchMaxTokens');
   var extractTimeoutInput = el('set-researchExtractTimeout');
   var planTimeoutInput = el('set-researchPlanTimeout');     // H18
   var queryTimeoutInput = el('set-researchQueryTimeout');   // H18
   var extractConcurrencyInput = el('set-researchExtractConcurrency');
   var runTimeoutInput = el('set-researchRunTimeout');
+  // `DR-3`. Researchers at once, and the paid-token cap on them.
+  var parallelSel = el('set-researchParallel');
+  var parallelCapInput = el('set-researchParallelCap');
+  // `DR-1` / `DR-2`. Switches saved the moment they change.
+  var researchSwitches = [
+    ['set-researchVerify', 'research_verify_report', true],
+    ['set-researchRerank', 'research_semantic_rerank', true],
+    ['set-researchFanout', 'research_search_fanout', true],
+    ['set-researchLibrary', 'research_use_library', false],
+  ];
+  var academicBoxes = Array.prototype.slice.call(
+    document.querySelectorAll('[data-research-academic]'));
   var msg = el('set-researchMsg');
   var endpoints = [];
 
   try {
     endpoints = await _fetchModelEndpoints();
     _fillEndpointSelect(epSel, endpoints, epSel.value, true);
+    if (lightEpSel) _fillEndpointSelect(lightEpSel, endpoints, lightEpSel.value, true);
   } catch (e) { console.warn('Failed to load endpoints for research', e); }
+
+  function refreshLightModels(selectedModel) {
+    if (!lightEpSel || !lightModelSel) return;
+    var ep = endpoints.find(function(e) { return e.id === lightEpSel.value; });
+    _fillModelSelect(lightModelSel, ep ? ep.models : [], selectedModel, true);
+    [lightEpSel, lightModelSel].forEach(function(s) {
+      if (s.options[0] && s.options[0].value === '') s.options[0].textContent = 'Same as above';
+    });
+  }
 
   function refreshModels(selectedModel) {
     var epId = epSel.value;
@@ -2354,6 +2379,8 @@ async function initResearchSettings() {
     _fb.chat = [settings.default_endpoint_id || '', settings.default_model || ''];
     if (settings.research_endpoint_id) epSel.value = settings.research_endpoint_id;
     refreshModels(settings.research_model || '');
+    if (lightEpSel && settings.research_light_endpoint_id) lightEpSel.value = settings.research_light_endpoint_id;
+    refreshLightModels(settings.research_light_model || '');
     if (settings.research_max_tokens) tokensInput.value = settings.research_max_tokens;
     if (settings.research_extraction_timeout_seconds) extractTimeoutInput.value = settings.research_extraction_timeout_seconds;
     // H18. Two lightweight LLM calls happen before any search starts, and
@@ -2364,6 +2391,18 @@ async function initResearchSettings() {
     if (settings.research_run_timeout_seconds !== undefined && settings.research_run_timeout_seconds !== null) {
       runTimeoutInput.value = settings.research_run_timeout_seconds;
     }
+    researchSwitches.forEach(function(row) {
+      var box = el(row[0]);
+      if (box) box.checked = settings[row[1]] === undefined || settings[row[1]] === null ? row[2] : !!settings[row[1]];
+    });
+    if (parallelSel) parallelSel.value = settings.research_parallel || 'auto';
+    if (parallelCapInput && settings.research_parallel_token_cap !== undefined && settings.research_parallel_token_cap !== null) {
+      parallelCapInput.value = settings.research_parallel_token_cap;
+    }
+    var academic = Array.isArray(settings.research_academic_sources) ? settings.research_academic_sources : [];
+    academicBoxes.forEach(function(box) {
+      box.checked = academic.indexOf(box.getAttribute('data-research-academic')) !== -1;
+    });
   } catch (e) { console.warn('Failed to load research settings', e); }
 
   function showStatus() {
@@ -2374,6 +2413,10 @@ async function initResearchSettings() {
       parts.push(epName + ' / ' + mName);
     } else {
       parts.push(_sayFallback().said);   // `B1504`: what runs, not "chat defaults"
+    }
+    if (lightEpSel && lightEpSel.value) {
+      var lName = lightEpSel.options[lightEpSel.selectedIndex].textContent;
+      parts.push('Light work: ' + lName + ' / ' + (lightModelSel.value ? lightModelSel.value.split('/').pop() : 'auto'));
     }
     if (tokensInput.value) {
       parts.push('Max tokens: ' + tokensInput.value);
@@ -2400,6 +2443,10 @@ async function initResearchSettings() {
       research_endpoint_id: epSel.value,
       research_model: modelSel.value,
     };
+    if (lightEpSel && lightModelSel) {
+      payload.research_light_endpoint_id = lightEpSel.value;
+      payload.research_light_model = lightEpSel.value ? lightModelSel.value : '';
+    }
     var tv = parseInt(tokensInput.value, 10);
     if (tv && tv >= 1024) payload.research_max_tokens = tv;
     var et = parseInt(extractTimeoutInput.value, 10);
@@ -2420,6 +2467,20 @@ async function initResearchSettings() {
         payload.research_run_timeout_seconds = rt;
       }
     }
+    researchSwitches.forEach(function(row) {
+      var box = el(row[0]);
+      if (box) payload[row[1]] = !!box.checked;
+    });
+    if (parallelSel && parallelSel.value) payload.research_parallel = parallelSel.value;
+    if (parallelCapInput && parallelCapInput.value !== '') {
+      var pc = parseInt(parallelCapInput.value, 10);
+      if (!isNaN(pc) && pc >= 0 && pc <= 1000000000) payload.research_parallel_token_cap = pc;
+    }
+    if (academicBoxes.length) {
+      payload.research_academic_sources = academicBoxes
+        .filter(function(box) { return box.checked; })
+        .map(function(box) { return box.getAttribute('data-research-academic'); });
+    }
     try {
       await _postSettings(payload);
       msg.textContent = 'Saved'; msg.style.color = 'var(--fg)';
@@ -2432,12 +2493,19 @@ async function initResearchSettings() {
     saveResearch();
   });
   modelSel.addEventListener('change', saveResearch);
+  if (lightEpSel) lightEpSel.addEventListener('change', function() { refreshLightModels(''); saveResearch(); });
+  if (lightModelSel) lightModelSel.addEventListener('change', saveResearch);
   tokensInput.addEventListener('change', saveResearch);
   extractTimeoutInput.addEventListener('change', saveResearch);
   planTimeoutInput.addEventListener('change', saveResearch);    // H18
   queryTimeoutInput.addEventListener('change', saveResearch);   // H18
   extractConcurrencyInput.addEventListener('change', saveResearch);
   runTimeoutInput.addEventListener('change', saveResearch);
+  researchSwitches.forEach(function(row) {
+    var box = el(row[0]);
+    if (box) box.addEventListener('change', saveResearch);
+  });
+  academicBoxes.forEach(function(box) { box.addEventListener('change', saveResearch); });
 
   _registerAiEndpointRefresh(function(nextEndpoints) {
     endpoints = nextEndpoints;

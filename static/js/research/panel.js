@@ -85,6 +85,10 @@ function _saveSettingsToStorage() {
       endpoint_id: document.getElementById('research-endpoint')?.value || '',
       model: document.getElementById('research-model')?.value || '',
       category: document.getElementById('research-category')?.value || '',
+      sources: document.getElementById('research-sources')?.value || '',
+      parallel: document.getElementById('research-parallel')?.value || '',
+      review_plan: !!document.getElementById('research-review-plan')?.checked,
+      heavy: document.getElementById('research-heavy')?.value || '',
     }));
   } catch {}
 }
@@ -440,6 +444,44 @@ function _buildPanelHTML() {
             </select>
           </label>
           <label class="research-setting">
+            <span class="research-setting-label">Sources <span class="hwfit-help-chip hwfit-help-chip-inline" title="The web, or the web and your own indexed documents. Default follows Settings.">?</span></span>
+            <select id="research-sources">
+              <option value="" selected>Default</option>
+              <option value="web">Web</option>
+              <option value="library">Web + my documents</option>
+            </select>
+          </label>
+          <label class="research-setting">
+            <span class="research-setting-label">Sites <span class="hwfit-help-chip hwfit-help-chip-inline" title="Optional. Search only these sites, comma-separated, e.g. nngroup.com, web.dev">?</span></span>
+            <input id="research-sites" type="text" maxlength="500" placeholder="Any site" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="research-setting">
+            <span class="research-setting-label">Researchers <span class="hwfit-help-chip hwfit-help-chip-inline" title="How many researchers work the question at once. Auto uses one on a local model and sizes the team on an API model. Default follows Settings.">?</span></span>
+            <select id="research-parallel">
+              <option value="" selected>Default</option>
+              <option value="off">One</option>
+              <option value="auto">Auto</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="6">6</option>
+              <option value="8">8</option>
+            </select>
+          </label>
+          <label class="research-setting">
+            <span class="research-setting-label">Heavy <span class="hwfit-help-chip hwfit-help-chip-inline" title="For a question that matters: this many independent runs search it from different angles, their evidence is merged, and the report is checked against its quotes. About that many times the work. They run at once when Researchers allows a team, otherwise one after another.">?</span></span>
+            <select id="research-heavy">
+              <option value="">Off</option>
+              <option value="2">2 runs</option>
+              <option value="3">3 runs</option>
+              <option value="4">4 runs</option>
+            </select>
+          </label>
+          <label class="research-setting research-setting-check">
+            <span class="research-setting-label">Review plan <span class="hwfit-help-chip hwfit-help-chip-inline" title="Show the sub-questions before any search, to edit them or answer the one question the planner would ask. The run goes on by itself after five minutes.">?</span></span>
+            <input id="research-review-plan" type="checkbox">
+          </label>
+          <label class="research-setting">
             <span class="research-setting-label">Search engine</span>
             <select id="research-search-provider">${providerOpts}</select>
           </label>
@@ -544,6 +586,31 @@ function _wireEvents(pane) {
   _renderJobs();
 }
 
+// `DR-3`. One line per researcher on a running card: its number, what it is
+// doing, what it has found, and the first sub-question it took.
+function _teamLines(progress) {
+  // `DR-8`. A heavy run's runs, each with its angle.
+  const runs = progress && Array.isArray(progress.runs) ? progress.runs : [];
+  if (runs.length > 1) {
+    return `<div class="research-job-team">${runs.map(x =>
+      `<div class="research-job-worker research-job-worker-${_esc(String(x.state || 'waiting'))}">`
+      + `<span class="research-job-worker-n">${_esc(String(x.n || ''))}</span>`
+      + `<span class="research-job-worker-state">${_esc(String(x.state || 'waiting'))}${x.claims ? ` · ${_esc(String(x.claims))} claims` : ''}</span>`
+      + `<span class="research-job-worker-focus">${_esc(String(x.angle || ''))}</span></div>`).join('')}</div>`;
+  }
+  const w = progress && Array.isArray(progress.workers) ? progress.workers : [];
+  if (w.length < 2) return '';
+  const rows = w.map(x => {
+    const focus = Array.isArray(x.focus) && x.focus.length ? x.focus[0] : '';
+    const more = Array.isArray(x.focus) && x.focus.length > 1 ? ` +${x.focus.length - 1}` : '';
+    return `<div class="research-job-worker research-job-worker-${_esc(String(x.state || 'planning'))}">`
+      + `<span class="research-job-worker-n">${_esc(String(x.n || ''))}</span>`
+      + `<span class="research-job-worker-state">${_esc(String(x.state || 'planning'))}${x.found ? ` · ${_esc(String(x.found))} found` : ''}</span>`
+      + `<span class="research-job-worker-focus">${_esc(focus)}${more}</span></div>`;
+  }).join('');
+  return `<div class="research-job-team">${rows}</div>`;
+}
+
 function _readSettings() {
   const category = document.getElementById('research-category')?.value || undefined;
   const settings = {
@@ -552,7 +619,19 @@ function _readSettings() {
     endpoint_id: document.getElementById('research-endpoint')?.value || undefined,
     model: document.getElementById('research-model')?.value || undefined,
     category: category || undefined,
+    sites: (document.getElementById('research-sites')?.value || '').trim() || undefined,
   };
+  // `DR-2`. Default leaves the choice to Settings; the other two say it.
+  const sources = document.getElementById('research-sources')?.value || '';
+  if (sources) settings.use_library = sources === 'library';
+  // `DR-3`. Default leaves the team size to Settings.
+  const parallel = document.getElementById('research-parallel')?.value || '';
+  if (parallel) settings.parallel = parallel;
+  // `DR-7`. The plan shown before any search.
+  if (document.getElementById('research-review-plan')?.checked) settings.review_plan = true;
+  // `DR-8`. Heavy mode, opt-in.
+  const heavyRuns = parseInt(document.getElementById('research-heavy')?.value || '0', 10);
+  if (heavyRuns > 1) settings.heavy = heavyRuns;
   const epSel = document.getElementById('research-endpoint');
   if (epSel && epSel.value) {
     const opt = epSel.options[epSel.selectedIndex];
@@ -560,7 +639,9 @@ function _readSettings() {
   }
   const modelSel = document.getElementById('research-model');
   if (modelSel && modelSel.value) settings._modelName = modelSel.value;
-  Object.keys(settings).forEach(k => { if (!settings[k]) delete settings[k]; });
+  Object.keys(settings).forEach(k => {
+    if (!settings[k] && !(k === 'use_library' && settings[k] === false)) delete settings[k];
+  });
   return settings;
 }
 
@@ -596,6 +677,16 @@ function _editJob(job) {
   if (epEl && s.endpoint_id) epEl.value = s.endpoint_id;
   const mEl = document.getElementById('research-model');
   if (mEl && s.model) mEl.value = s.model;
+  const srcEl = document.getElementById('research-sources');
+  if (srcEl) srcEl.value = s.use_library === true ? 'library' : s.use_library === false ? 'web' : '';
+  const sitesEl = document.getElementById('research-sites');
+  if (sitesEl) sitesEl.value = s.sites || '';
+  const parEl = document.getElementById('research-parallel');
+  if (parEl) parEl.value = s.parallel || '';
+  const revEl = document.getElementById('research-review-plan');
+  if (revEl) revEl.checked = !!s.review_plan;
+  const heavyEl = document.getElementById('research-heavy');
+  if (heavyEl) heavyEl.value = s.heavy ? String(s.heavy) : '';
   // Remove the old job so clicking Start/Queue makes a fresh one
   jobs.removeJob(job.id);
   // Scroll the form into view
@@ -679,6 +770,14 @@ function _restoreSavedSettings() {
   // Users can pick a specific cap each time if needed.
   const search = document.getElementById('research-search-provider');
   if (search && saved.search_provider !== undefined) search.value = saved.search_provider;
+  const sources = document.getElementById('research-sources');
+  if (sources && saved.sources !== undefined) sources.value = saved.sources;
+  const parallel = document.getElementById('research-parallel');
+  if (parallel && saved.parallel !== undefined) parallel.value = saved.parallel;
+  const review = document.getElementById('research-review-plan');
+  if (review && saved.review_plan !== undefined) review.checked = !!saved.review_plan;
+  const heavy = document.getElementById('research-heavy');
+  if (heavy && saved.heavy !== undefined) heavy.value = saved.heavy;
   const ep = document.getElementById('research-endpoint');
   if (ep && saved.endpoint_id) {
     ep.value = saved.endpoint_id;
@@ -749,6 +848,10 @@ function _renderJobs() {
   _syncResearchRail();
   const container = document.getElementById('research-jobs-list');
   if (!container) return;
+  // `DR-7`. The cards are rebuilt every second; not while the person is
+  // typing into one (the plan review, a steer). It rebuilds on blur.
+  const typing = document.activeElement;
+  if (typing && typing.classList?.contains('research-job-input') && container.contains(typing)) return;
 
   const allJobs = jobs.getJobs();
   if (!allJobs.length) {
@@ -923,6 +1026,60 @@ function _promptParallelOrSequential(count, anchorBtn) {
   });
 }
 
+// `DR-7`. The person's hand on a running research: the plan review (the
+// sub-questions to edit, the planner's one question to answer) and a note
+// that steers the rest of the run. What they type is kept on the job, since
+// the card is rebuilt every second.
+function _steerBlock(job) {
+  const p = job.progress || {};
+  if (p.phase === 'plan_review' && !job._planSent) {
+    const sqs = job._planDraft ?? (p.sub_questions || []).join('\n');
+    const mins = Math.max(1, Math.round((p.timeout || 300) / 60));
+    const ask = p.clarify
+      ? `<div class="research-plan-ask">${_esc(p.clarify)}</div>`
+      : '';
+    return `<div class="research-plan-review">
+      <div class="research-plan-title">The plan, one sub-question a line. It goes on as it stands in ${mins} min.</div>
+      <textarea class="research-job-input" data-field="plan" rows="${Math.min(8, Math.max(3, (sqs.match(/\n/g) || []).length + 1))}" maxlength="2400">${_esc(sqs)}</textarea>
+      ${ask}
+      <input class="research-job-input" data-field="plan-note" type="text" maxlength="500" placeholder="${p.clarify ? 'Your answer' : 'Anything to add (optional)'}" value="${_esc(job._planNote || '')}">
+      <button class="research-job-action" data-action="plan-go">${_playIcon} Start searching</button>
+    </div>`;
+  }
+  const sent = (job._steering || []).map(n => `<div class="research-steer-note">${_esc(n)}</div>`).join('');
+  return `<div class="research-steer">${sent}
+    <input class="research-job-input" data-field="steer" type="text" maxlength="500" placeholder="Steer this run, e.g. only sources from 2026" value="${_esc(job._steerDraft || '')}">
+  </div>`;
+}
+
+function _wireSteer(card, job) {
+  card.querySelectorAll('.research-job-input').forEach((el) => {
+    el.addEventListener('click', (e) => e.stopPropagation());
+    el.addEventListener('input', () => {
+      if (el.dataset.field === 'plan') job._planDraft = el.value;
+      else if (el.dataset.field === 'plan-note') job._planNote = el.value;
+      else if (el.dataset.field === 'steer') job._steerDraft = el.value;
+    });
+    el.addEventListener('blur', () => setTimeout(_renderJobs, 0));
+    if (el.dataset.field === 'steer') {
+      el.addEventListener('keydown', async (e) => {
+        if (e.key !== 'Enter' || !el.value.trim()) return;
+        e.preventDefault();
+        const note = el.value.trim();
+        if (await jobs.steerJob(job.id, note)) { job._steerDraft = ''; el.value = ''; el.blur(); }
+      });
+    }
+  });
+  card.querySelector('[data-action="plan-go"]')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const text = job._planDraft ?? (job.progress?.sub_questions || []).join('\n');
+    const sqs = text.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 8);
+    if (await jobs.answerPlan(job.id, sqs, (job._planNote || '').trim())) {
+      job._planSent = true; _renderJobs();
+    }
+  });
+}
+
 function _buildJobCard(job) {
   const card = document.createElement('div');
   card.className = `research-job-card ${job.status}${job._fromLibrary ? ' from-library' : ''}`;
@@ -978,13 +1135,15 @@ function _buildJobCard(job) {
         <button class="research-synapse-toggle${_synapseMinimized ? ' active' : ''}" title="${_synapseMinimized ? 'Show visualization' : 'Minimize visualization'}">${_synapseMinimized ? _vizExpandIcon : _vizCollapseIcon}</button>
         <button class="research-job-cancel" title="Cancel research">${_cancelIcon}</button>
       </div>
-      <div class="research-job-phase">${phase}</div>
+      <div class="research-job-phase">${_esc(phase)}</div>${_teamLines(job.progress)}
+      ${_steerBlock(job)}
       <div class="research-job-synapse-host${_synapseMinimized ? ' synapse-collapsed' : ''}" data-synapse-host="${job.id}"></div>
       <div class="research-progress-bar"><div class="research-progress-fill" style="width:${pct}%"></div></div>
     `;
     card.querySelector('.research-job-cancel').addEventListener('click', (e) => {
       e.stopPropagation(); jobs.cancelJob(job.id);
     });
+    _wireSteer(card, job);
     card.querySelector('.research-synapse-toggle')?.addEventListener('click', (e) => {
       e.stopPropagation(); _toggleSynapseMinimized();
     });
@@ -1112,13 +1271,17 @@ function _buildJobCard(job) {
         <span class="research-job-query">${_esc(job.query)}</span>${job.category ? `<span class="research-cat-badge">${_esc(job.category)}</span>` : ""}
         <span class="research-job-status">${job.status}</span>
       </div>
-      ${errMsg}
+      ${errMsg}${job._resumeNote ? `<div class="research-job-failnote">${_esc(job._resumeNote)}</div>` : ''}
       <div class="research-job-actions">
-        <button class="research-job-action" data-action="retry" title="Retry">${_retryIcon} Retry</button>
+        ${String(job.id).startsWith('pending-') ? '' : `<button class="research-job-action" data-action="resume" title="Carry on from what this run found">${_playIcon} Carry on</button>`}
+        <button class="research-job-action" data-action="retry" title="Start over">${_retryIcon} Retry</button>
         <button class="research-job-action" data-action="edit" title="Edit and retry">${_editIcon} Edit</button>
         <button class="research-job-action research-job-action-dim" data-action="dismiss" title="Dismiss">${_cancelIcon}</button>
       </div>
     `;
+    card.querySelector('[data-action="resume"]')?.addEventListener('click', (e) => {
+      e.stopPropagation(); jobs.resumeJob(job.id);
+    });
     card.querySelector('[data-action="retry"]').addEventListener('click', (e) => {
       e.stopPropagation(); jobs.retryJob(job.id);
     });

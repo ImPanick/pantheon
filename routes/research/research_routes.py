@@ -21,7 +21,7 @@ import logging
 import re
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -295,6 +295,8 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                     "status": "running",
                     "progress": entry.get("progress", {}),
                     "started_at": entry.get("started_at", 0),
+                    # `DR-4`. An Apollo lead's own research says so.
+                    "by": entry.get("by") or "you",
                 })
         return {"active": active}
 
@@ -335,8 +337,10 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
             raise HTTPException(404, "No research result available")
         sources = research_handler.get_sources(session_id) or []
         raw_findings = research_handler.get_raw_findings(session_id) or []
+        evidence = research_handler.get_evidence(session_id)   # `DR-1`
         research_handler.clear_result(session_id)
-        return {"result": result, "sources": sources, "raw_findings": raw_findings}
+        return {"result": result, "sources": sources, "raw_findings": raw_findings,
+                "evidence": evidence}
 
     def _assert_owns_research(session_id: str, user: str) -> None:
         """404-not-403 ownership gate for a research session's on-disk JSON.
@@ -424,6 +428,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                     "query": query,
                     "category": d.get("category") or "",
                     "source_count": len(sources),
+                    "by": d.get("by") or "you",  # `DR-4`
                     "status": d.get("status", "done"),
                     "duration": d.get("stats", {}).get("Duration", ""),
                     "rounds": d.get("stats", {}).get("Rounds", ""),
@@ -505,6 +510,10 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                 raise HTTPException(404, "Research not found")
             json_path.unlink()
             deleted = True
+        # `DR-7`. A stopped run's saved state goes with it, its owner's only.
+        if isinstance(research_handler.load_checkpoint(session_id, user), dict):
+            research_handler.drop_checkpoint(session_id)
+            deleted = True
         return {"deleted": deleted}
 
     # ------------------------------------------------------------------
@@ -522,6 +531,71 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         extraction_timeout: Optional[int] = Field(default=None, ge=15, le=3600)
         extraction_concurrency: Optional[int] = Field(default=None, ge=1, le=12)
         category: Optional[str] = None
+        # `DR-2`. Read the person's own documents too (None: the setting), and
+        # hold the web search to these sites ("nature.com, arxiv.org").
+        use_library: Optional[bool] = None
+        sites: Optional[str] = Field(default=None, max_length=500)
+        # `DR-3`. Researchers at once for this run: off, auto, 2..8. None
+        # takes the setting.
+        parallel: Optional[str] = Field(default=None, max_length=8)
+        # `DR-7`. Show the plan (and the planner's one question) before any
+        # search, for the person to edit or answer.
+        review_plan: bool = False
+        # `DR-8`. Heavy mode: this many independent runs, merged and verified.
+        heavy: Optional[int] = Field(default=None, ge=1, le=4)
+
+    def _start_endpoint(user: str, endpoint_id, model):
+        """The model a panel run uses: the chosen endpoint, else research,
+        utility, default, chat, then the person's first enabled endpoint.
+        `DR-7`: a carried-on run resolves it again the same way."""
+        if endpoint_id:
+            from src.database import SessionLocal
+            db = SessionLocal()
+            try:
+                # Owner-scoped: never resolve another user's private endpoint
+                # (and its decrypted api_key / internal base_url). A scoped miss
+                # reads as 404 so the endpoint's existence isn't revealed.
+                ep = _owned_enabled_endpoint(db, user, endpoint_id)
+                if not ep:
+                    raise HTTPException(404, "Endpoint not found or disabled")
+                resolved = _resolve_endpoint_runtime(ep, owner=user, model=model)
+                if not resolved:
+                    raise HTTPException(400, "Endpoint is not configured with a usable model.")
+                ep_url, ep_model, ep_headers = resolved
+            finally:
+                db.close()
+        else:
+            ep_url, ep_model, ep_headers = resolve_endpoint("research", owner=user)
+            if not ep_url:
+                ep_url, ep_model, ep_headers = resolve_endpoint("utility", owner=user)
+            # When neither research nor utility is configured, use the user's
+            # configured DEFAULT model (default_endpoint_id/default_model) rather
+            # than arbitrarily grabbing the first enabled endpoint's first model
+            # (which surfaced gpt-3.5). "Default" should mean the default model.
+            if not ep_url:
+                ep_url, ep_model, ep_headers = resolve_endpoint("default", owner=user)
+            if not ep_url:
+                ep_url, ep_model, ep_headers = resolve_endpoint("chat", owner=user)
+            if not ep_url:
+                from src.database import SessionLocal
+                db = SessionLocal()
+                try:
+                    # Owner-scoped first-enabled fallback: the caller's own rows
+                    # + legacy null-owner shared rows only — never borrow another
+                    # user's private endpoint/api_key. Same fix as the
+                    # /api/v1/chat fallback (webhook_routes._first_enabled_endpoint).
+                    ep = _owned_enabled_endpoint(db, user)
+                    if ep:
+                        resolved = _resolve_endpoint_runtime(ep, owner=user)
+                        if resolved:
+                            ep_url, ep_model, ep_headers = resolved
+                finally:
+                    db.close()
+            if not ep_url:
+                raise HTTPException(400, "No endpoints configured. Add one in Settings first.")
+            if model:
+                ep_model = model
+        return ep_headers, ep_model, ep_url
 
     @router.post("/api/research/start")
     async def research_start(body: ResearchStartRequest, request: Request):
@@ -541,58 +615,17 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                         raise HTTPException(403, "Your account is not allowed to use research.")
                 user = tool_owner
         session_id = f"rp-{uuid.uuid4().hex[:12]}"
+        parallel = None
+        if body.parallel not in (None, ""):
+            from src.research_workers import check as _check_parallel
+            try:
+                parallel = _check_parallel(body.parallel)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
 
-        def _db_work():
-            if body.endpoint_id:
-                from src.database import SessionLocal
-                db = SessionLocal()
-                try:
-                    # Owner-scoped: never resolve another user's private endpoint
-                    # (and its decrypted api_key / internal base_url). A scoped miss
-                    # reads as 404 so the endpoint's existence isn't revealed.
-                    ep = _owned_enabled_endpoint(db, user, body.endpoint_id)
-                    if not ep:
-                        raise HTTPException(404, "Endpoint not found or disabled")
-                    resolved = _resolve_endpoint_runtime(ep, owner=user, model=body.model)
-                    if not resolved:
-                        raise HTTPException(400, "Endpoint is not configured with a usable model.")
-                    ep_url, ep_model, ep_headers = resolved
-                finally:
-                    db.close()
-            else:
-                ep_url, ep_model, ep_headers = resolve_endpoint("research", owner=user)
-                if not ep_url:
-                    ep_url, ep_model, ep_headers = resolve_endpoint("utility", owner=user)
-                # When neither research nor utility is configured, use the user's
-                # configured DEFAULT model (default_endpoint_id/default_model) rather
-                # than arbitrarily grabbing the first enabled endpoint's first model
-                # (which surfaced gpt-3.5). "Default" should mean the default model.
-                if not ep_url:
-                    ep_url, ep_model, ep_headers = resolve_endpoint("default", owner=user)
-                if not ep_url:
-                    ep_url, ep_model, ep_headers = resolve_endpoint("chat", owner=user)
-                if not ep_url:
-                    from src.database import SessionLocal
-                    db = SessionLocal()
-                    try:
-                        # Owner-scoped first-enabled fallback: the caller's own rows
-                        # + legacy null-owner shared rows only — never borrow another
-                        # user's private endpoint/api_key. Same fix as the
-                        # /api/v1/chat fallback (webhook_routes._first_enabled_endpoint).
-                        ep = _owned_enabled_endpoint(db, user)
-                        if ep:
-                            resolved = _resolve_endpoint_runtime(ep, owner=user)
-                            if resolved:
-                                ep_url, ep_model, ep_headers = resolved
-                    finally:
-                        db.close()
-                if not ep_url:
-                    raise HTTPException(400, "No endpoints configured. Add one in Settings first.")
-                if body.model:
-                    ep_model = body.model
-            return ep_headers, ep_model, ep_url
         # `B1223`: the endpoint is resolved off the event loop; starting the research (a task on the loop) stays here.
-        ep_headers, ep_model, ep_url = await asyncio.to_thread(_db_work)
+        ep_headers, ep_model, ep_url = await asyncio.to_thread(
+            _start_endpoint, user, body.endpoint_id, body.model)
 
         # max_rounds=0 → "Auto", let AI decide; pass 20 as the safety cap.
         effective_max_rounds = body.max_rounds if body.max_rounds > 0 else 20
@@ -609,8 +642,102 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
             extraction_timeout=body.extraction_timeout,
             extraction_concurrency=body.extraction_concurrency,
             owner=user,
+            use_library=body.use_library,
+            sites=body.sites or None,
+            parallel=parallel,
+            review_plan=body.review_plan,
+            heavy=body.heavy or 1,
+            # `DR-7`. What carrying the run on needs: the choices, never a key.
+            options=_run_options(body, parallel),
         )
         return {"session_id": session_id, "status": "running", "query": body.query}
+
+    # ------------------------------------------------------------------
+    # `DR-7`. Steering a run, answering its plan, carrying a stopped one on
+    # ------------------------------------------------------------------
+    def _run_options(body, parallel) -> dict:
+        return {
+            "endpoint_id": body.endpoint_id or "", "model": body.model or "",
+            "max_rounds": body.max_rounds, "max_time": body.max_time,
+            "search_provider": body.search_provider or "", "category": body.category or "",
+            "extraction_timeout": body.extraction_timeout,
+            "extraction_concurrency": body.extraction_concurrency,
+            "use_library": body.use_library, "sites": body.sites or "",
+            "parallel": parallel or "",
+        }
+
+    class ResearchSteerRequest(BaseModel):
+        note: str = Field(min_length=1, max_length=500)
+
+    class ResearchPlanRequest(BaseModel):
+        sub_questions: Optional[List[str]] = Field(default=None, max_length=8)
+        note: str = Field(default="", max_length=500)
+
+    @router.post("/api/research/{session_id}/steer")
+    async def research_steer(session_id: str, body: ResearchSteerRequest, request: Request):
+        """Add the person's direction to a running research run."""
+        user = _require_user(request)
+        _validate_session_id(session_id)
+        if not research_handler.steer(session_id, body.note, user):
+            raise HTTPException(404, "No running research found for this session")
+        return {"steered": True}
+
+    @router.post("/api/research/{session_id}/plan")
+    async def research_plan_answer(session_id: str, body: ResearchPlanRequest, request: Request):
+        """The person's answer to a run's plan review: the sub-questions as
+        they left them and anything they added."""
+        user = _require_user(request)
+        _validate_session_id(session_id)
+        if not research_handler.confirm_plan(session_id, user, body.sub_questions, body.note):
+            raise HTTPException(404, "No research is waiting on its plan for this session")
+        return {"confirmed": True}
+
+    @router.get("/api/research/resumable")
+    async def research_resumable(request: Request):
+        """This person's runs that stopped before they finished."""
+        user = _require_user(request)
+        return {"resumable": await asyncio.to_thread(research_handler.resumable, user)}
+
+    @router.post("/api/research/{session_id}/resume")
+    async def research_resume(session_id: str, request: Request):
+        """Carry a stopped run on from its saved ledger, plan and searches,
+        under the same session, on the model it would be given now."""
+        from src.auth_helpers import require_privilege
+        user = require_privilege(request, "can_use_research")
+        _validate_session_id(session_id)
+        data = await asyncio.to_thread(research_handler.load_checkpoint, session_id, user)
+        if data is None:
+            raise HTTPException(404, "No stopped research to carry on for this session")
+        entry = research_handler._active_tasks.get(session_id)
+        if entry and entry.get("status") == "running":
+            raise HTTPException(409, "This research is still running")
+        opts = data.get("options") or {}
+        state = data.get("state") or {}
+        ep_headers, ep_model, ep_url = await asyncio.to_thread(
+            _start_endpoint, user, opts.get("endpoint_id") or None, opts.get("model") or None)
+        max_rounds = int(opts.get("max_rounds") or 0)
+        research_handler.start_research(
+            session_id=session_id,
+            query=data.get("query", ""),
+            llm_endpoint=ep_url,
+            llm_model=ep_model,
+            max_time=int(opts.get("max_time") or 300),
+            llm_headers=ep_headers,
+            max_rounds=max_rounds if max_rounds > 0 else 20,
+            search_provider=opts.get("search_provider") or None,
+            category=opts.get("category") or None,
+            extraction_timeout=opts.get("extraction_timeout"),
+            extraction_concurrency=opts.get("extraction_concurrency"),
+            owner=user,
+            use_library=opts.get("use_library"),
+            sites=opts.get("sites") or None,
+            parallel=opts.get("parallel") or None,
+            prior_evidence=state.get("evidence") or None,
+            prior_urls=set(state.get("urls_fetched") or []),
+            resume_state=state,
+            options=opts,
+        )
+        return {"session_id": session_id, "status": "running", "query": data.get("query", "")}
 
     @router.get("/api/research/stream/{session_id}")
     async def research_stream(session_id: str, request: Request):
@@ -663,12 +790,14 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                     "raw_findings": d.get("raw_findings", []),
                     "category": d.get("category") or "",
                     "stopped": d.get("stopped") or "",      # `BRAIN-M-6`
+                    "evidence": d.get("evidence") or [],    # `DR-1`
                 }
             raise HTTPException(404, "No research result available")
         sources = research_handler.get_sources(session_id) or []
         raw_findings = research_handler.get_raw_findings(session_id) or []
         return {"result": result, "sources": sources, "raw_findings": raw_findings, "category": "",
-                "stopped": research_handler.get_stopped(session_id)}   # `BRAIN-M-6`
+                "stopped": research_handler.get_stopped(session_id),   # `BRAIN-M-6`
+                "evidence": research_handler.get_evidence(session_id)}  # `DR-1`
 
     @router.post("/api/research/spinoff/{session_id}")
     async def research_spinoff(session_id: str, request: Request):

@@ -73,7 +73,10 @@ async def test_the_first_call_carries_one_date_note_and_still_fits_a_light_model
     # footnotes and file names in it (the same day), about 30 more.
     # Charts, diagram kinds, folded callouts and <kbd> (2026-12-09, the
     # owner's "graphs as well"): about 100 more, 4,980 measured.
-    assert estimate_tokens(sent) < 5_050, estimate_tokens(sent)
+    # A lead researching for itself (`DR-4`, 2026-12-10, the owner's ask: the
+    # fleet tool's research action and the line that says to use it): about
+    # 80 more, 5,060 measured.
+    assert estimate_tokens(sent) < 5_130, estimate_tokens(sent)
 
 
 def test_apollos_own_steps_come_after_learning_the_intent(monkeypatch):

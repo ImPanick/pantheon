@@ -70,6 +70,17 @@ async def do_manage_research(content: str, owner: Optional[str] = None) -> Dict:
         summary = d.get("result") or d.get("raw_report") or d.get("summary") or d.get("report") or "(no report body)"
         srcs = d.get("sources", []) or []
         out = f"# {d.get('query', '(untitled)')}\n\n{summary}"
+        # `DR-1`. How much evidence the report rests on and how much of it
+        # held when checked, so an agent can weigh the report.
+        st = d.get("stats") if isinstance(d.get("stats"), dict) else {}
+        ev = d.get("evidence") if isinstance(d.get("evidence"), list) else []
+        facts = []
+        if ev:
+            facts.append(f"{len(ev)} evidence claims")
+        if st.get("Supported"):
+            facts.append(f"{st['Supported']} of cited sentences supported by their sources")
+        if facts:
+            out += "\n\nEvidence: " + "; ".join(facts) + "."
         if srcs:
             out += "\n\nSources:\n" + "\n".join(
                 f"- {s.get('title') or s.get('url', '')}: {s.get('url', '')}" for s in srcs[:30]
@@ -133,6 +144,12 @@ async def do_trigger_research(content: str, owner: Optional[str] = None) -> Dict
         payload["category"] = args["category"]
     if args.get("search_provider"):
         payload["search_provider"] = args["search_provider"]
+    # `DR-2`. A site limit and the user's own documents, as the panel offers.
+    if args.get("sites"):
+        sites = args["sites"]
+        payload["sites"] = (", ".join(str(x) for x in sites) if isinstance(sites, list) else str(sites))[:500]
+    if isinstance(args.get("use_library"), bool):
+        payload["use_library"] = args["use_library"]
     try:
         async with httpx.AsyncClient(
                 timeout=30, mounts=paced_http.direct_mounts(_INTERNAL_BASE)) as client:

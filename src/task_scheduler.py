@@ -7391,7 +7391,8 @@ class TaskScheduler:
         """Execute a deep research task using DeepResearcher."""
         from core.database import Session as DbSession, ChatMessage
         from src.deep_research import DeepResearcher
-        from src.research_handler import RESEARCH_DATA_DIR, ResearchHandler, research_run_settings
+        from src.research_retrieval import enabled_academic_sources
+        from src.research_handler import RESEARCH_DATA_DIR, ResearchHandler, research_light_llm, research_run_settings
         from src.research_utils import strip_thinking
         from src.settings import get_setting
 
@@ -7442,6 +7443,18 @@ class TaskScheduler:
             max_report_tokens=max_tokens,
             extraction_timeout=extraction_timeout,
             extraction_concurrency=extraction_concurrency,
+            verify_report=bool(get_setting("research_verify_report", True)),  # `DR-1`
+            # `DR-2`. A scheduled run reads as a panel run does, for its owner.
+            owner=task.owner or None,
+            use_library=bool(get_setting("research_use_library", False)),
+            semantic_rerank=bool(get_setting("research_semantic_rerank", True)),
+            search_fanout=bool(get_setting("research_search_fanout", True)),
+            academic_sources=enabled_academic_sources(),
+            # `DR-3`. A scheduled run takes the install's parallel setting
+            # and its paid-token cap, as a panel run does.
+            parallel=get_setting("research_parallel", "auto"),
+            # `DR-5`. And the light work model, as a panel run does.
+            light_llm=await asyncio.to_thread(research_light_llm, endpoint_url, model, task.owner or None),
         )
 
         started_ts = time.time()
@@ -7497,6 +7510,9 @@ class TaskScheduler:
                 "raw_report": strip_thinking(report or ""),
                 "sources": ResearchHandler._extract_sources(findings),
                 "raw_findings": ResearchHandler._extract_raw_findings(findings),
+                # `DR-1`. Saved as the Research panel saves it.
+                "evidence": ResearchHandler.evidence_of(researcher),
+                "sub_questions": list(getattr(researcher, "sub_questions", None) or []),
                 "stats": stats,
                 "category": "scheduled",
                 "started_at": started_ts,

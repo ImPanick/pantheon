@@ -370,6 +370,15 @@ def plan_for_task(db, task, run_id: Optional[str] = None) -> Optional[RunPlan]:
         from src.apollo.fleet import narrow
         tools, never, ask, allow = narrow(tools, never, ask, allow, _apollo.get("ceiling"))
         if _apollo.get("fleet") and "fleet" not in tools:
+            # `DR-4`. The fleet's `research` reads the web. A kit that reads
+            # none (a sealed one, as the person chose it) is not opened to the
+            # web by the tool that only hands work on: the read is refused
+            # before anything is asked, and the kit stays as sealed as it was.
+            from src.tool_capabilities import reach_left as _reach_left
+            if not any("brokered_network_read" in {e.value for e in _reach_left(t, never)} for t in tools):
+                never = frozenset(set(never) | {"brokered_network_read"})
+                ask = frozenset(set(ask) - {"brokered_network_read"})
+                allow = frozenset(set(allow) - {"brokered_network_read"})
             tools = list(tools) + ["fleet"]
         # The goal's plan is what its board shows (`apollo.progress`), so
         # every agent on a goal can write one, whatever its kit or ceiling:

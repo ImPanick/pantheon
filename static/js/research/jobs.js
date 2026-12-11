@@ -85,7 +85,9 @@ async function _reconnectActive(options = {}) {
       for (const task of (data.active || [])) {
         if (_jobs.some(j => j.id === task.session_id)) continue;
         const job = {
-          id: task.session_id, query: task.query, status: 'running',
+          // `DR-4`. An Apollo lead's own research says whose it is.
+          id: task.session_id, query: task.by === 'apollo' ? `Apollo: ${task.query}` : task.query,
+          status: 'running', by: task.by || 'you',
           progress: task.progress || {},
           startedAt: task.started_at ? task.started_at * 1000 : Date.now(),
           elapsed: task.started_at ? Date.now() - task.started_at * 1000 : 0,
@@ -99,6 +101,7 @@ async function _reconnectActive(options = {}) {
     }
 
     if (options.includeLibrary) await _syncLibrary({ force: !!options.forceLibrary });
+    if (options.includeLibrary) await _addResumable();   // `DR-7`
     _notify();
   } catch {
   } finally {
@@ -116,7 +119,9 @@ async function _syncLibrary(options = {}) {
     if (libRes.ok) {
       const libData = await libRes.json();
       const dismissed = _loadDismissed();
-      for (const item of (libData.research || [])) {
+      for (const raw of (libData.research || [])) {
+        // `DR-4`: an Apollo lead's run is labelled as Apollo's.
+        const item = raw.by === 'apollo' ? { ...raw, query: `Apollo: ${raw.query}` } : raw;
         if (item.status !== 'done') continue;
         if (dismissed.has(item.id)) continue;
         const elapsed = item.duration ? _parseDuration(item.duration) : 0;
@@ -228,6 +233,68 @@ export async function retryJob(jobId) {
   await _launchJob(job);
 }
 
+// `DR-7`. Steer a running job, answer its plan review, carry a stopped one on.
+async function _post(path, body) {
+  try {
+    const res = await fetch(`${_apiBase}${path}`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return res;
+  } catch { return null; }
+}
+
+export async function steerJob(id, note) {
+  const job = _jobs.find(j => j.id === id);
+  if (!job || !note) return false;
+  const res = await _post(`/api/research/${id}/steer`, { note });
+  if (!res || !res.ok) return false;
+  (job._steering = job._steering || []).push(note);
+  _notify();
+  return true;
+}
+
+export async function answerPlan(id, subQuestions, note) {
+  const res = await _post(`/api/research/${id}/plan`, { sub_questions: subQuestions, note: note || '' });
+  return !!(res && res.ok);
+}
+
+export async function resumeJob(id) {
+  const job = _jobs.find(j => j.id === id);
+  if (!job) return;
+  const res = await _post(`/api/research/${id}/resume`);
+  if (!res || !res.ok) {
+    job._resumeNote = 'Nothing was saved from this run to carry on. Retry starts it over.';
+    _notify();
+    return;
+  }
+  if (job._es) { job._es.close(); job._es = null; }
+  if (job._timerInterval) { clearInterval(job._timerInterval); job._timerInterval = null; }
+  Object.assign(job, { status: 'running', progress: {}, errorMsg: null, _resumeNote: '',
+                       _planSent: false, startedAt: Date.now(), elapsed: 0 });
+  _connectStream(job);
+  _notify();
+}
+
+async function _addResumable() {
+  try {
+    const res = await fetch(`${_apiBase}/api/research/resumable`, { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const data = await res.json();
+    for (const r of (data.resumable || [])) {
+      if (_jobs.some(j => j.id === r.session_id) || _isDismissed(r.session_id)) continue;
+      _jobs.push({
+        id: r.session_id, query: r.by === 'apollo' ? `Apollo: ${r.query}` : r.query,
+        status: 'cancelled', by: r.by || 'you', progress: {}, settings: {},
+        startedAt: null, elapsed: 0, result: null, sources: null, findings: null,
+        errorMsg: null, avgDuration: null, modelName: null, _es: null, _timerInterval: null,
+        _resumeNote: `Stopped after ${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'} with ${r.claims} ${r.claims === 1 ? 'claim' : 'claims'}.`,
+      });
+    }
+  } catch {}
+}
+
 export async function cancelJob(id) {
   const job = _jobs.find(j => j.id === id);
   if (!job) return;
@@ -241,7 +308,7 @@ export function removeJob(id) {
   if (idx >= 0) {
     const job = _jobs[idx];
     // Persist dismissal so it doesn't reappear from the library on reload.
-    if (job.status === 'done') _markDismissed([id]);
+    if (job.status === 'done' || job._resumeNote) _markDismissed([id]);
     _jobs.splice(idx, 1);
   }
   _notify();
@@ -265,17 +332,43 @@ export function formatElapsed(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+// `DR-3`. A run with several researchers says how many and what each is
+// doing: "3 researchers: 2 searching, 1 done". Empty for a one-researcher run.
+export function formatTeam(progress) {
+  const w = progress && Array.isArray(progress.workers) ? progress.workers : [];
+  if (w.length < 2) return '';
+  const order = ['planning', 'searching', 'reading', 'done', 'failed'];
+  const counts = {};
+  w.forEach(x => { const st = x && x.state ? String(x.state) : 'planning'; counts[st] = (counts[st] || 0) + 1; });
+  const parts = Object.keys(counts)
+    .sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99)
+    .map(k => `${counts[k]} ${k}`);
+  return `${w.length} researchers: ${parts.join(', ')}`;
+}
+
 export function formatPhase(progress, maxRounds) {
   if (!progress || !progress.phase) return 'Starting...';
   const p = progress;
   const rn = p.round ? (maxRounds ? `Round ${p.round}/${maxRounds}: ` : `Round ${p.round}: `) : '';
+  const team = formatTeam(p);
+  const withTeam = (text) => team ? `${text} -- ${team}` : text;
   switch (p.phase) {
     case 'probing': return 'Probing model...';
-    case 'planning': return 'Planning research strategy...';
-    case 'searching': return `${rn}Searching (${p.queries || 0} queries)`;
-    case 'reading': return `${rn}Reading ${p.total_sources || 0} sources`;
+    case 'planning': return p.team > 1 ? `Planning research strategy (${p.team} researchers)...` : 'Planning research strategy...';
+    case 'searching': return withTeam(team ? `${rn}Searching` : `${rn}Searching (${p.queries || 0} queries)`);
+    case 'reading': return withTeam(`${rn}Reading ${p.total_sources || 0} sources`);
     case 'analyzing': return `${rn}Analyzing ${p.total_findings || 0} findings`;
     case 'writing': return `Writing report -- ${p.total_sources || 0} sources`;
+    case 'warning': return p.message || 'Warning';
+    // `DR-7`.
+    case 'plan_review': return 'Waiting for you to review the plan';
+    case 'heavy': {   // `DR-8`
+      const runs = Array.isArray(p.runs) ? p.runs : [];
+      const done = runs.filter(r => r.state === 'done').length;
+      return `${runs.length} independent runs · ${done} done · ${p.evidence || 0} claims`;
+    }
+    case 'steered': return `Steered: ${p.message || ''}`;
+    case 'resuming': return `Carrying on with ${p.evidence || 0} claims`;
     default: return p.phase;
   }
 }

@@ -1807,7 +1807,8 @@ def setup_chat_routes(
                 try:
                     _r_ep, _r_model, _r_headers = _resolve_research_endpoint(sess)
                     research_ctx = await research_handler.call_research_service(
-                        message, _r_ep, _r_model, llm_headers=_r_headers
+                        message, _r_ep, _r_model, llm_headers=_r_headers,
+                        owner=owner,  # `DR-2`: scopes the library search
                     )
                     research_message = untrusted_context_message("research context", research_ctx)
                     ctx.messages.insert(len(ctx.preface), research_message)
@@ -3160,11 +3161,18 @@ def setup_chat_routes(
                     _prior_report = ""
                     _prior_findings = None
                     _prior_urls = None
+                    _prior_evidence = None
                     _prior_json = research_handler._get_session_json(session)
                     if _prior_json:
                         _prior_report = _prior_json.get("raw_report", "")
                         _prior_findings = _prior_json.get("raw_findings")
                         _src_urls = {s.get("url", "") for s in (_prior_json.get("sources") or []) if s.get("url")}
+                        # `DR-1`. The follow-up keeps the last run's evidence
+                        # ledger, and never re-reads a page it holds claims from.
+                        _ev = _prior_json.get("evidence")
+                        if isinstance(_ev, list) and _ev:
+                            _prior_evidence = [e for e in _ev if isinstance(e, dict)]
+                            _src_urls |= {e.get("url", "") for e in _prior_evidence if e.get("url")}
                         _prior_urls = _src_urls if _src_urls else None
                         if _prior_report:
                             logger.info(f"Continuing research for session {session} with {len(_src_urls)} prior URLs")
@@ -3181,6 +3189,7 @@ def setup_chat_routes(
                         prior_report=_prior_report,
                         prior_findings=_prior_findings,
                         prior_urls=_prior_urls,
+                        prior_evidence=_prior_evidence,
                         on_complete=_on_research_done,
                         owner=_user,
                     )

@@ -486,6 +486,10 @@ Re-measured 2026-12-11, after the suggestion, emoji and chat-room rows (`B2517` 
 
 **Direction as of 2026-12-11, after the suggestion, emoji and chat-room rows: the open count is rising.**
 
+Re-measured 2026-12-11, after Deep Research merged into dev on top of the rows before it: the ten distinct headlines read **9 filed, 9 closed**, open **269 → 269**, done 88.6 % → 88.7 %, flat.
+
+**Direction as of 2026-12-11, after Deep Research: the open count is flat.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus

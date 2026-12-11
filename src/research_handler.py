@@ -66,6 +66,46 @@ def research_run_settings(get_setting, *, extraction_timeout=None, extraction_co
     )
 
 
+LIGHT_PREFIX = "research_light"
+
+
+def research_light_llm(main_url: Optional[str], main_model: Optional[str] = None,
+                       owner: Optional[str] = None):
+    """`DR-5`. ``(url, model, headers)`` for a run's light work (the category,
+    its searches and reading pages), from the Deep Research card's Light work
+    model, or None when the run's own model does it all.
+
+    None when the setting is empty (it never falls back to the Utility or chat
+    model, as the main research model does), when it does not resolve to a
+    model, when it is the run's own model, and when it would move work off a
+    model that costs nothing onto one that is billed: a run on a local model
+    stays local, so its pages are never sent to a paid model the person did
+    not point this run at."""
+    try:
+        from src.settings import get_user_setting_pair, load_settings
+        ep_id, _model = get_user_setting_pair(f"{LIGHT_PREFIX}_endpoint_id", f"{LIGHT_PREFIX}_model",
+                                              owner or "", load_settings())
+    except Exception:  # noqa: BLE001
+        return None
+    if not ep_id:
+        return None
+    try:
+        from src.endpoint_resolver import resolve_endpoint
+        url, model, headers = resolve_endpoint(LIGHT_PREFIX, owner=owner)
+    except Exception as exc:  # noqa: BLE001
+        logger.info("research: light model did not resolve (%s)", exc)
+        return None
+    if not url or not model:
+        return None
+    from src import research_workers
+    if research_workers.billed(url) and not research_workers.billed(main_url):
+        logger.info("research: light model is billed and the run's model is not; not used")
+        return None
+    if url == main_url and model == main_model:
+        return None
+    return (url, model, headers)
+
+
 def _format_probe_failure(model: str, exc: Exception) -> str:
     """Turn a failed research model probe into a user-facing message."""
     detail = getattr(exc, "detail", None)
@@ -220,6 +260,19 @@ class ResearchHandler:
                 changed += 1
         return changed
 
+    def track(self, session_id: str, entry: dict) -> None:
+        """`DR-4`. Show a run that someone else drives, such as an Apollo
+        lead's own research (`src/apollo/research.py`), in the research panel
+        and Apollo's pane, and let the person stop it there. The entry has the
+        same keys a panel run's has; its id is held to the same pattern."""
+        if not _RESEARCH_SESSION_ID_RE.fullmatch(str(session_id or "")):
+            raise ValueError(f"not a research session id: {session_id!r}")
+        self._active_tasks[session_id] = entry
+
+    def forget(self, session_id: str) -> None:
+        """`DR-4`. Drop a tracked run that saves nothing to disk."""
+        self._active_tasks.pop(session_id, None)
+
     def start_research(
         self,
         session_id: str,
@@ -239,8 +292,21 @@ class ResearchHandler:
         extraction_timeout: int = None,
         extraction_concurrency: int = None,
         owner: str = "",
+        prior_evidence: list = None,
+        use_library: bool = None,
+        sites: list = None,
+        parallel: str = None,
+        review_plan: bool = False,
+        resume_state: dict = None,
+        options: dict = None,
+        heavy: int = 1,
     ) -> dict:
         """Start research as a background task. Returns task info dict.
+
+        `DR-7`: ``review_plan`` shows the plan before any search;
+        ``resume_state`` carries on a stopped run; ``options`` are the run's
+        own settings (no key, no URL), saved with its checkpoint so it can be
+        carried on.
 
         max_rounds is the safety cap; the AI's _should_stop decision (after
         min_rounds) terminates the loop earlier in normal operation.
@@ -290,6 +356,12 @@ class ResearchHandler:
         }
         self._active_tasks[session_id] = entry
 
+        def on_checkpoint(state):   # `DR-7`
+            self._write_checkpoint(session_id, {
+                "query": query, "owner": owner or "", "by": entry.get("by") or "you",
+                "options": dict(options or {}), "state": state, "saved_at": time.time(),
+            })
+
         def on_progress(event):
             entry["progress"] = event
 
@@ -322,12 +394,22 @@ class ResearchHandler:
                         category=category,
                         extraction_timeout=extraction_timeout,
                         extraction_concurrency=extraction_concurrency,
+                        prior_evidence=prior_evidence,
+                        owner=owner,
+                        use_library=use_library,
+                        sites=sites,
+                        parallel=parallel,
+                        review_plan=review_plan,
+                        resume_state=resume_state,
+                        checkpoint=on_checkpoint,
+                        heavy=heavy,
                     ),
                     timeout=hard_timeout,
                 )
                 entry["result"] = result
                 entry["status"] = "done"
                 self._save_result(session_id, entry)
+                self.drop_checkpoint(session_id)   # `DR-7`: finished, nothing to carry on
                 # Persist to DB via callback (ensures result survives even if SSE disconnected)
                 try:
                     sources = entry.get("sources", [])
@@ -443,6 +525,87 @@ class ResearchHandler:
         entry["status"] = "cancelled"
         return True
 
+    # ------------------------------------------------------------------
+    # `DR-7`. Steering a run, the plan review, and carrying on a stopped run
+    # ------------------------------------------------------------------
+    def _running_researcher(self, session_id: str, owner: str):
+        entry = self._active_tasks.get(session_id)
+        if not entry or entry.get("status") != "running" or entry.get("owner", "") != (owner or ""):
+            return None
+        return entry.get("researcher")
+
+    def steer(self, session_id: str, note: str, owner: str) -> bool:
+        researcher = self._running_researcher(session_id, owner)
+        return bool(researcher is not None and researcher.steer(note))
+
+    def confirm_plan(self, session_id: str, owner: str, sub_questions=None, note: str = "") -> bool:
+        researcher = self._running_researcher(session_id, owner)
+        return bool(researcher is not None and researcher.confirm_plan(sub_questions, note))
+
+    @staticmethod
+    def _checkpoint_path(session_id: str) -> Optional[Path]:
+        path = _research_json_path(session_id)
+        return path.with_suffix(".ckpt") if path is not None else None
+
+    def _write_checkpoint(self, session_id: str, data: dict) -> None:
+        path = self._checkpoint_path(session_id)
+        if path is None:
+            return
+        try:
+            tmp = path.with_suffix(".ckpt.tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.replace(path)
+        except Exception as e:
+            logger.warning("Could not save research checkpoint %s: %s", session_id, e)
+
+    def load_checkpoint(self, session_id: str, owner: str) -> Optional[dict]:
+        """The saved state of a stopped run, only to its owner."""
+        path = self._checkpoint_path(session_id)
+        if path is None or not path.exists():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        if not isinstance(data, dict) or data.get("owner", "") != (owner or ""):
+            return None
+        return data
+
+    def drop_checkpoint(self, session_id: str) -> None:
+        path = self._checkpoint_path(session_id)
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                # A checkpoint left behind only lists a finished run as one to
+                # carry on; the next finish or a Delete removes it.
+                pass
+
+    def resumable(self, owner: str) -> list:
+        """This person's runs that stopped before they finished (cancelled, out
+        of time, failed, or cut off by a restart), newest first."""
+        out = []
+        try:
+            files = list(Path(RESEARCH_DATA_DIR).glob("*.ckpt"))
+        except Exception:
+            return out
+        for path in files:
+            sid = path.stem
+            entry = self._active_tasks.get(sid)
+            if entry and entry.get("status") == "running":
+                continue
+            data = self.load_checkpoint(sid, owner)
+            if not data:
+                continue
+            st = data.get("state") or {}
+            out.append({
+                "session_id": sid, "query": data.get("query", ""),
+                "rounds": st.get("rounds", 0), "claims": len(st.get("evidence") or []),
+                "saved_at": data.get("saved_at", 0), "by": data.get("by") or "you",
+            })
+        out.sort(key=lambda r: r["saved_at"], reverse=True)
+        return out[:20]
+
     def get_result(self, session_id: str) -> Optional[str]:
         """Get the completed research result."""
         if session_id in self._active_tasks:
@@ -486,7 +649,7 @@ class ResearchHandler:
             if entry.get("sources"):
                 return entry["sources"]
             researcher = entry.get("researcher")
-            if researcher and researcher.findings:
+            if researcher and getattr(researcher, "findings", None):
                 return self._extract_sources(researcher.findings)
         # Check disk
         path = _research_json_path(session_id)
@@ -505,7 +668,7 @@ class ResearchHandler:
         if session_id in self._active_tasks:
             entry = self._active_tasks[session_id]
             researcher = entry.get("researcher")
-            if researcher and researcher.findings:
+            if researcher and getattr(researcher, "findings", None):
                 return self._extract_raw_findings(researcher.findings)
         # Check disk
         path = _research_json_path(session_id)
@@ -518,6 +681,30 @@ class ResearchHandler:
             except Exception as e:
                 logger.warning(f"Failed to read raw findings for {session_id}: {e}")
         return None
+
+    @staticmethod
+    def evidence_of(researcher) -> list:
+        """`DR-1`. The researcher's evidence ledger as plain dicts ([] when none)."""
+        ledger = getattr(researcher, "ledger", None)
+        entries = getattr(ledger, "entries", None)
+        return [dict(e) for e in entries] if isinstance(entries, list) else []
+
+    def get_evidence(self, session_id: str) -> list:
+        """`DR-1`. A run's evidence ledger: live while it runs, else from disk."""
+        entry = self._active_tasks.get(session_id)
+        if entry and entry.get("researcher") is not None:
+            ev = self.evidence_of(entry["researcher"])
+            if ev:
+                return ev
+        path = _research_json_path(session_id)
+        if path is None or not path.exists():
+            return []
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        ev = data.get("evidence") if isinstance(data, dict) else None
+        return [e for e in ev if isinstance(e, dict)] if isinstance(ev, list) else []
 
     @staticmethod
     def _extract_sources(findings: list) -> list:
@@ -610,7 +797,7 @@ class ResearchHandler:
             sources = []
             raw_findings = []
             researcher = entry.get("researcher")
-            if researcher and researcher.findings:
+            if researcher and getattr(researcher, "findings", None):
                 sources = self._extract_sources(researcher.findings)
                 raw_findings = self._extract_raw_findings(researcher.findings)
             entry["sources"] = sources
@@ -622,6 +809,10 @@ class ResearchHandler:
                 "raw_report": entry.get("raw_report", ""),
                 "sources": sources,
                 "raw_findings": raw_findings,
+                # `DR-1`. The evidence ledger the report was written from, so a
+                # follow-up run keeps its claims and the Library can show them.
+                "evidence": self.evidence_of(researcher),
+                "sub_questions": list(getattr(researcher, "sub_questions", None) or []),
                 "stats": entry.get("stats"),
                 "category": entry.get("category"),
                 # `BRAIN-M-6` (P23-02): why a run with nothing in it stopped.
@@ -630,6 +821,8 @@ class ResearchHandler:
                 "completed_at": time.time(),
                 # SECURITY: stamp owner so route handlers can filter by user.
                 "owner": entry.get("owner", ""),
+                # `DR-4`. Whose run it was: an Apollo lead's is labelled so.
+                "by": entry.get("by") or "you",
             }
             path.write_text(json.dumps(data), encoding="utf-8")
             logger.info(f"Research result saved to {path}")
@@ -679,6 +872,8 @@ class ResearchHandler:
                 category=data.get("category"),
                 session_id=session_id,
                 hidden_images=data.get("hidden_images") or [],
+                evidence=data.get("evidence") or [],  # `DR-1`
+                sub_questions=data.get("sub_questions") or [],
             )
             logger.info(f"Visual report generated for {session_id}")
             return html_content
@@ -762,6 +957,15 @@ class ResearchHandler:
         category: str = None,
         extraction_timeout: int = None,
         extraction_concurrency: int = None,
+        prior_evidence: list = None,
+        owner: str = None,
+        use_library: bool = None,
+        sites: list = None,
+        parallel: str = None,
+        review_plan: bool = False,
+        resume_state: dict = None,
+        checkpoint=None,
+        heavy: int = 1,
     ) -> str:
         """
         Run iterative deep research using the LLM-in-the-loop DeepResearcher.
@@ -775,6 +979,13 @@ class ResearchHandler:
             prior_report: Previous report to continue from.
             prior_findings: Previous findings to build on.
             prior_urls: URLs already visited (won't re-fetch).
+            prior_evidence: The previous run's evidence ledger (`DR-1`).
+            owner: Whose run it is; scopes the library search (`DR-2`).
+            use_library: Read the person's own documents too (`DR-2`); None
+                takes `research_use_library`.
+            sites: Hold the web search to these sites (`DR-2`).
+            parallel: Off, Auto or a team size for this run (`DR-3`); None
+                takes `research_parallel`.
 
         Returns:
             Formatted research report with expandable section and summary
@@ -794,6 +1005,7 @@ class ResearchHandler:
 
         try:
             from src.deep_research import DeepResearcher
+            from src.research_retrieval import enabled_academic_sources
 
             from src.settings import get_setting
             _max_report_tokens, _extraction_timeout, _extraction_concurrency = research_run_settings(
@@ -817,7 +1029,11 @@ class ResearchHandler:
                 llm_model=llm_model,
                 llm_headers=llm_headers,
                 max_rounds=max_rounds,
-                min_rounds=max(2, max_rounds - 2),
+                # `DR-1`. Was max(2, max_rounds - 2): Auto and chat pass 20,
+                # so the stop decision was first asked in round 18 and every
+                # run ended on the clock instead. Two rounds, then the
+                # evidence coverage and the model decide.
+                min_rounds=min(2, max(1, max_rounds)),
                 max_time=max_time,
                 max_report_tokens=_max_report_tokens,
                 extraction_timeout=_extraction_timeout,
@@ -827,6 +1043,27 @@ class ResearchHandler:
                 progress_callback=progress_callback,
                 search_provider=search_provider,
                 category=category,
+                verify_report=bool(get_setting("research_verify_report", True)),
+                # `DR-2`. What the run reads.
+                owner=owner or None,
+                use_library=(bool(get_setting("research_use_library", False))
+                             if use_library is None else bool(use_library)),
+                sites=sites,
+                semantic_rerank=bool(get_setting("research_semantic_rerank", True)),
+                search_fanout=bool(get_setting("research_search_fanout", True)),
+                academic_sources=enabled_academic_sources(),
+                # `DR-3`. Researchers at once, and the paid-token cap on them.
+                parallel=(get_setting("research_parallel", "auto")
+                          if parallel is None else parallel),
+                # `DR-5`. The light work on the light model, when one is set.
+                light_llm=await asyncio.to_thread(research_light_llm, llm_endpoint, llm_model, owner),
+                # `DR-7`. The plan shown first, a stopped run carried on, and
+                # its state saved each round.
+                review_plan=bool(review_plan),
+                resume_state=resume_state,
+                checkpoint=checkpoint,
+                # `DR-8`. k independent runs merged and verified, opt-in.
+                heavy=heavy or 1,
             )
             if _task_entry is not None:
                 _task_entry["researcher"] = researcher
@@ -837,6 +1074,7 @@ class ResearchHandler:
                 prior_report=prior_report,
                 prior_findings=prior_findings,
                 prior_urls=prior_urls,
+                prior_evidence=prior_evidence,
             )
             elapsed = time.time() - start_time
 
@@ -874,6 +1112,16 @@ class ResearchHandler:
             f"**Queries:** {stats.get('Queries', stats.get('Searches', '?'))}",
             f"**URLs Analyzed:** {stats.get('URLs', '?')}",
         ]
+        # `DR-1`. How many claims the report rests on, and how many of its
+        # cited sentences held when checked against their quotes.
+        if stats.get("Evidence"):
+            summary_lines.append(f"**Evidence:** {stats['Evidence']} claims")
+        if stats.get("Supported"):
+            summary_lines.append(f"**Supported:** {stats['Supported']}")
+        if stats.get("Library"):
+            summary_lines.append(f"**Your library:** {stats['Library']} documents")
+        if stats.get("Sites"):
+            summary_lines.append(f"**Held to:** {stats['Sites']}")
         summary_text = " | ".join(summary_lines)
 
         formatted = f"""---
@@ -937,3 +1185,22 @@ Try the web search toggle for simpler queries, or fix the research engine for co
 - Search config endpoint: `/api/search/config`
 - Test basic search toggle with a simple query first
 """
+
+
+# `DR-4`. The app's one research handler, for code that has no route or chat
+# handler to be given it (an Apollo lead's own research, `src/apollo/research.py`):
+# its runs must be in the same list the research panel reads. `app_initializer`
+# sets it at boot; outside the app (a script, a test) one is made on first use.
+_live: Optional["ResearchHandler"] = None
+
+
+def set_live(handler: "ResearchHandler") -> None:
+    global _live
+    _live = handler
+
+
+def live() -> "ResearchHandler":
+    global _live
+    if _live is None:
+        _live = ResearchHandler()
+    return _live

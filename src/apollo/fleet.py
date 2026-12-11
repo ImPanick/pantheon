@@ -224,7 +224,8 @@ def hand_off(db, owner: str, parent, *, from_agent: str, to_agent: Any, brief: A
 
 
 ESCALATE_WHY = ("Escalate only when you can't go on without the person, and say why with kind: "
-                "needs_info (you lack something only they know, after you looked for it), "
+                "needs_info (you lack something only they know, after you looked for it; what a source "
+                "can tell you, research it with fleet instead), "
                 "destructive (the step deletes, overwrites, spends, sends or can't be undone) or "
                 "design_shift (the work would stray from what the goal set out to do). Anything "
                 "else is yours to decide: decide it, say so in your plan, and carry on.")

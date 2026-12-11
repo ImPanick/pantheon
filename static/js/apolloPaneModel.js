@@ -421,3 +421,33 @@ export function goalLabels(task) {
   return { labels, color_token: labels[0].color_token || null,
            summary: `this goal and its chat are kept under ${names}` };
 }
+
+/** `DR-3`. The person's running Deep Research runs, from
+ *  `/api/research/active`, as rows: the question, a line on where the run is,
+ *  and one line per researcher when the run has a team. Text only. */
+export function researchRows(active, { limit = 4 } = {}) {
+  const runs = Array.isArray(active) ? active : [];
+  return runs.slice(0, limit).map((r) => {
+    const p = (r && r.progress) || {};
+    const team = Array.isArray(p.workers) ? p.workers.filter(Boolean) : [];
+    const round = Number(p.round) > 0 ? `Round ${Number(p.round)}` : '';
+    const sources = Number(p.total_sources) > 0 ? `${Number(p.total_sources)} sources` : '';
+    const phase = p.phase === 'writing' ? 'Writing the report'
+      : p.phase === 'planning' || p.phase === 'probing' || !p.phase ? 'Planning'
+      : p.phase === 'warning' ? String(p.message || 'Warning')
+      : [round, p.phase === 'reading' ? 'reading' : 'searching'].filter(Boolean).join(', ');
+    const lead = team.length > 1 ? `${team.length} researchers` : 'One researcher';
+    return {
+      id: String((r && r.session_id) || ''),
+      query: String((r && r.query) || 'Research'),
+      // `DR-4`. A run a lead started for itself, apart from the person's own.
+      by: r && r.by === 'apollo' ? 'apollo' : 'you',
+      line: [r && r.by === 'apollo' ? "Apollo's" : '', phase, sources, lead].filter(Boolean).join(' · '),
+      workers: team.length > 1 ? team.map((w) => {
+        const focus = Array.isArray(w.focus) && w.focus.length ? String(w.focus[0]) : '';
+        const found = Number(w.found) > 0 ? `, ${Number(w.found)} found` : '';
+        return `${Number(w.n) || ''}. ${String(w.state || 'planning')}${found}${focus ? `: ${focus}` : ''}`;
+      }) : [],
+    };
+  });
+}

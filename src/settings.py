@@ -822,6 +822,10 @@ DEFAULT_SETTINGS = {
     "you_com_api_key": "",   # `B2473`
     "research_endpoint_id": "",
     "research_model": "",
+    # `DR-5`. The model for a run's light work (category, searches, reading
+    # pages); empty, the run's own model does it all.
+    "research_light_endpoint_id": "",
+    "research_light_model": "",
     "research_search_provider": "",
     "research_max_tokens": 16384,
     "research_extraction_timeout_seconds": 90,
@@ -839,6 +843,34 @@ DEFAULT_SETTINGS = {
     # unbounded model/API bill. Other values are bounded to [60, 86400].
     # Tune via Settings or by editing data/settings.json.
     "research_run_timeout_seconds": 1800,
+    # `DR-1`. Check each cited sentence of a Deep Research report against the
+    # quotes it cites, rewriting or cutting what they do not support. One
+    # extra model call per section; off for a very slow model.
+    "research_verify_report": True,
+    # `DR-2`. Order search results by what they say about the question, on the
+    # embedding lane already running (nothing is downloaded for it; no lane,
+    # lexical order). Off only to save a slow CPU embedder the work.
+    "research_semantic_rerank": True,
+    # `DR-2`. Send each research query at once to the primary and to the
+    # providers in the person's own fallback chain that need no key. A keyed
+    # provider stays a fallback: fanning out to it would spend a paid quota.
+    "research_search_fanout": True,
+    # `DR-2`. Scholarly sources a run may search when the question wants
+    # papers: any of "arxiv", "semantic_scholar", "pubmed". Each is a third
+    # party, so the list ships EMPTY (`Law 16`) and the operator ticks them.
+    "research_academic_sources": [],
+    # `DR-2`. Read the person's own indexed documents beside the web. A run
+    # from the research panel can switch it per run.
+    "research_use_library": False,
+    # `DR-3`. Researchers working one question at once: "off", "auto" or a
+    # number (2, 3, 4, 6, 8). Auto is Off on a local model, whose calls queue
+    # for one GPU anyway, and on an API model sizes the team to the question
+    # within `agents_max_concurrent`.
+    "research_parallel": "auto",
+    # `DR-3`. The tokens a run on a paid model may spend before it stops its
+    # extra researchers and finishes on one; 0 is no cap. Local runs are
+    # never counted.
+    "research_parallel_token_cap": 500000,
     "agent_max_tool_calls": 0,
     "agent_max_rounds": 20,  # per-message agent step cap (clamped 1..200)
     # `P3-21` / `D-2026-09-08-02`. The local-inference `max_tokens` ceiling:
@@ -1273,6 +1305,8 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         MIN_UPLOAD_BURST_WINDOW_SECONDS,
     )
     from src.events import RETENTION_DAYS_RANGE
+    from src.research_workers import CAP_RANGE as RESEARCH_PARALLEL_CAP_RANGE
+    from src.research_workers import CAP_SETTING as RESEARCH_PARALLEL_CAP_SETTING
     from src.event_bus import (
         TRIGGER_PAYLOAD_MAX_CHARS_RANGE,
         TRIGGER_PAYLOAD_MAX_CHARS_SETTING,
@@ -1350,6 +1384,9 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         # second *Pause all agents*; sixteen is past what one served model
         # answers without every run slowing the rest.
         "agents_max_concurrent": (1, 16),
+        # `DR-3`. A paid research run's token cap for parallel researchers,
+        # from the module that enforces it (`Law 7`); `0` is no cap.
+        RESEARCH_PARALLEL_CAP_SETTING: RESEARCH_PARALLEL_CAP_RANGE,
         # Images of your own: Pantheon's cap on one image, in GiB, held under
         # the VM host's own ceiling (`workstation/protocol.py`), from which
         # the top is read rather than restated.
@@ -2076,6 +2113,7 @@ _PER_USER_KEYS = {
     "default_endpoint_id", "default_model",
     "utility_endpoint_id", "utility_model", "utility_model_fallbacks",
     "research_endpoint_id", "research_model",
+    "research_light_endpoint_id", "research_light_model",   # `DR-5`
 }
 
 
