@@ -482,6 +482,9 @@ def setup_session_routes(
                     by_model.setdefault(_sid, []).append(_key)
         finally:
             db.close()
+        # `B2516`: whether a title is being made for the chat now, so the page
+        # keeps looking for it past its usual looks.
+        from routes.chat_helpers import naming_now
 
         sessions = [{"id": s.id, "name": s.name, "model": _public_model(s.name, s.model),
                      "endpoint_url": s.endpoint_url, "rag": s.rag,
@@ -496,6 +499,7 @@ def setup_session_routes(
                      "mode": mode_map.get(s.id),
                      "message_count": msg_count_map.get(s.id, 0),
                      "tags": tag_map.get(s.id, []),
+                     "naming": naming_now(s.id),
                      "labels": label_info.get(getattr(s, "label_set", None) or ""),
                      **({"labels_by_model": sorted(by_model[s.id])} if s.id in by_model else {})}
                     for s in page

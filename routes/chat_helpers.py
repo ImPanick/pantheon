@@ -307,11 +307,53 @@ def needs_auto_name(name: str) -> bool:
     return False
 
 
+#: `B2516`. The chats a title is being made for now. One title at a time for
+#: a chat: every reply to a chat still unnamed sets off another, and a slow
+#: local model would otherwise be asked for the same title over and over.
+#: `/api/sessions` says so per chat (`naming`), and the page keeps looking
+#: while it does.
+_NAMING_NOW: set = set()
+
+
+def naming_now(session_id: str) -> bool:
+    """`B2516`. Whether a title is being made for the chat now."""
+    return bool(session_id) and session_id in _NAMING_NOW
+
+
+def _title_models(sess, owner) -> list:
+    """`B2516`. The models to ask for a chat's title, in order: the side-job
+    model (`resolve_side_job_endpoint`), then the chat's own model, which has
+    just answered. The chat's own goes first when asking the side-job model
+    would make a local server swap models (`src/model_swap.plan`): unload the
+    chat's model to load another, for a few words. Runs in a worker thread
+    (endpoint rows, and the model server's list)."""
+    from src.task_endpoint import resolve_side_job_endpoint   # `B2136`
+
+    side = tuple(resolve_side_job_endpoint(sess.endpoint_url, sess.model, sess.headers, owner=owner))
+    own = (sess.endpoint_url, sess.model, sess.headers)
+    models = [m for m in (side, own) if m[0] and m[1]]
+    if len(models) == 2 and (side[0], side[1]) == (own[0], own[1]):
+        models = models[:1]
+    if len(models) == 2:
+        try:
+            from src import model_swap
+            side_swaps = model_swap.plan(side[0], side[1]).get("action") != model_swap.ACTION_NONE
+            own_swaps = model_swap.plan(own[0], own[1]).get("action") != model_swap.ACTION_NONE
+            if side_swaps and not own_swaps:
+                models.reverse()
+        except Exception:
+            logger.debug("[auto-name] could not ask the model server what is loaded", exc_info=True)
+    return models
+
+
 async def auto_name_session(session_manager, sess):
     """Generate a short title for a session from its first user message."""
+    if naming_now(sess.id):
+        return
+    _NAMING_NOW.add(sess.id)
     try:
         from src.llm_core import llm_call_async
-        from src.task_endpoint import resolve_side_job_endpoint   # `B2136`
+        from src.text_helpers import strip_think
 
         # Find first user message
         first_msg = ""
@@ -332,42 +374,49 @@ async def auto_name_session(session_manager, sess):
         owner = getattr(sess, "owner", None)
         # `B1598`: the endpoint rows, read in a worker thread — this runs on
         # the event loop, spawned by the chat routes after a reply.
-        t_url, t_model, t_headers = await asyncio.to_thread(
-            resolve_side_job_endpoint, sess.endpoint_url, sess.model, sess.headers, owner=owner
-        )
-        if not t_model:
+        models = await asyncio.to_thread(_title_models, sess, owner)
+        if not models:
             # `B2430`: said where a server log is read, not at debug level.
             logger.warning("[auto-name] %s keeps its name: no model to name it with", sess.id)
             return
 
-        # max_tokens big enough that reasoning models (Minimax M2,
-        # DeepSeek R1, QwQ, etc.) have headroom for <think>…</think>
-        # plus the actual title — 200 used to clip them mid-reasoning
-        # so strip_think left an empty string and no rename happened.
-        # Timeout matches: 60s gives slow local reasoners room to finish.
-        title = await llm_call_async(
-            t_url,
-            t_model,
-            [
-                {"role": "system", "content": "Generate a short title (3-6 words, no quotes) for a conversation that starts with this message. Reply with ONLY the title, nothing else. Do NOT include any thinking, reasoning, or explanation — just the title."},
-                {"role": "user", "content": first_msg},
-            ],
-            temperature=0.3,
-            max_tokens=4096,
-            headers=t_headers,
-            timeout=60,
-            thinking=False,   # `B1755`: a title needs no reasoning pass
-        )
+        for t_url, t_model, t_headers in models:
+            # max_tokens big enough that reasoning models (Minimax M2,
+            # DeepSeek R1, QwQ, etc.) have headroom for <think>…</think>
+            # plus the actual title — 200 used to clip them mid-reasoning
+            # so strip_think left an empty string and no rename happened.
+            # Timeout matches: 60s gives slow local reasoners room to finish.
+            try:
+                title = await llm_call_async(
+                    t_url,
+                    t_model,
+                    [
+                        {"role": "system", "content": "Generate a short title (3-6 words, no quotes) for a conversation that starts with this message. Reply with ONLY the title, nothing else. Do NOT include any thinking, reasoning, or explanation — just the title."},
+                        {"role": "user", "content": first_msg},
+                    ],
+                    temperature=0.3,
+                    max_tokens=4096,
+                    headers=t_headers,
+                    timeout=60,
+                    thinking=False,   # `B1755`: a title needs no reasoning pass
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                # `B2516`: the next model names it; before, the chat stayed
+                # "New chat".
+                logger.warning("[auto-name] %s: %s could not name it: %s",
+                               sess.id, t_model, getattr(e, "detail", None) or repr(e))
+                continue
 
-        title = title.strip().strip('"\'').strip()
-        # Strip <think>/<thinking> blocks (closed, dangling, or stray tags)
-        # via the central helper.
-        from src.text_helpers import strip_think
-        title = strip_think(title, prose=False, prompt_echo=False)
-        if title and len(title) < 80:
-            session_manager.update_session_name(sess.id, title)
-            logger.info(f"Auto-named session {sess.id}: {title}")
-        else:
+            title = str(title or "").strip().strip('"\'').strip()
+            # Strip <think>/<thinking> blocks (closed, dangling, or stray tags)
+            # via the central helper.
+            title = strip_think(title, prose=False, prompt_echo=False)
+            if title and len(title) < 80:
+                session_manager.update_session_name(sess.id, title)
+                logger.info(f"Auto-named session {sess.id}: {title}")
+                return
             # `B2430`. A model that answered with only its reasoning, or with
             # a paragraph, left the chat "New chat" and said nothing.
             logger.warning("[auto-name] %s keeps its name: %s's answer was not a title "
@@ -377,6 +426,8 @@ async def auto_name_session(session_manager, sess):
     except Exception as e:
         import traceback
         logger.error(f"Auto-name failed for {sess.id}: {e}\n{traceback.format_exc()}")
+    finally:
+        _NAMING_NOW.discard(sess.id)
 
 
 #: `B2406`. The tag pass's instructions. The answer is held to

@@ -478,6 +478,10 @@ Re-measured 2026-12-10, after the agent harness rows (`B2500` to `B2503`, each f
 
 **Direction as of 2026-12-10, after the agent harness: the open count is flat.**
 
+Re-measured 2026-12-11, after the chat naming row (`B2516`, filed open and claimed until the owner has tested it): the ten distinct headlines read **9 filed, 8 closed**, open **265 → 266**, done 88.8 % → 88.8 %, rising by that one row. The ship-line composition is unchanged: none of the last 40 `B` rows (`B2461`–`B2516`) is on the ship line.
+
+**Direction as of 2026-12-11, after the chat naming row: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
