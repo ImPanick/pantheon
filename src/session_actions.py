@@ -6,6 +6,7 @@ Reusable session actions that can be called from both REST routes
 and the task scheduler / builtin actions system.
 """
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import json
 import logging
 import re
@@ -79,7 +80,7 @@ async def run_auto_sort(owner: str, skip_llm: bool = False, delete_throwaway: bo
 
         rows = db.query(DbSession).filter(
             DbSession.archived == False,
-            *([DbSession.owner == owner] if owner else []),
+            *([_owned(DbSession, owner)] if owner else []),
         ).all()
 
         cleanup_now = utcnow_naive()
@@ -161,7 +162,7 @@ async def run_auto_sort(owner: str, skip_llm: bool = False, delete_throwaway: bo
         # ── Phase 2: AI folder assignment ──
         remaining = db.query(DbSession).filter(
             DbSession.archived == False,
-            *([DbSession.owner == owner] if owner else []),
+            *([_owned(DbSession, owner)] if owner else []),
         ).all()
 
         session_list = []

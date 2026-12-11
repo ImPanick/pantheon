@@ -21,6 +21,7 @@ read or change a note: a note that is neither yours nor shared with you is
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned, owns as _owns  # `B2551`: account id first
 import json
 import uuid
 from dataclasses import dataclass
@@ -54,11 +55,11 @@ def note_access(db, user: Optional[str], note_id: str) -> NoteAccess:
     note = db.query(Note).filter(Note.id == str(note_id)).first()
     if note is None:
         raise AccessRefused(NOT_FOUND, 404)
-    if user is None or note.owner == user:
+    if user is None or _owns(note, user):
         return NoteAccess(note, "owner")
     row = (db.query(DesignShare)
            .filter(DesignShare.kind == KIND, DesignShare.ref == note.id,
-                   DesignShare.owner == (note.owner or ""), DesignShare.invitee == user)
+                   DesignShare.owner == (note.owner or ""), _owned(DesignShare, user, name_column="invitee", id_column="invitee_id"))
            .first())
     if row is None:
         raise AccessRefused(NOT_FOUND, 404)
@@ -197,7 +198,7 @@ def notes_shared_with(db, user: Optional[str]) -> List[Dict[str, Any]]:
     from core.database import DesignShare, Note
     if not user:
         return []
-    rows = db.query(DesignShare).filter(DesignShare.kind == KIND, DesignShare.invitee == user).all()
+    rows = db.query(DesignShare).filter(DesignShare.kind == KIND, _owned(DesignShare, user, name_column="invitee", id_column="invitee_id")).all()
     by_id = {r.ref: r for r in rows}
     if not by_id:
         return []

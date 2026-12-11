@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # routes/session_routes.py
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import re
 import html
@@ -238,7 +239,9 @@ def _verify_session_owner(request: Request, session_id: str, session_manager=Non
     finally:
         db.close()
     if row is not None:
-        if user and row.owner != user:
+        # `B2551`: the owner's account id first, the name where it has none.
+        from src.owner_ids import owns
+        if user and not owns(row, user):
             raise HTTPException(404, CHAT_GONE)
         return row
     # No DB row — allow the caller to act on an in-memory ghost they own.
@@ -1098,7 +1101,7 @@ def setup_session_routes(
             q = db.query(DbSession).filter(DbSession.archived == True)
             if not user:
                 raise HTTPException(403, "Authentication required")
-            q = q.filter(DbSession.owner == user)
+            q = q.filter(_owned(DbSession, user))
             if search:
                 safe_search = search.replace('%', r'\%').replace('_', r'\_')
                 q = q.filter(DbSession.name.ilike(f"%{safe_search}%", escape='\\'))
@@ -1422,7 +1425,7 @@ def setup_session_routes(
             # Only the caller's own chats. An auth-off install once sorted
             # everyone's here when nobody was signed in (`D-2026-10-07-02` §2).
             rows_q = db.query(DbSession).filter(DbSession.archived == False)
-            rows_q = rows_q.filter(DbSession.owner == user)
+            rows_q = rows_q.filter(_owned(DbSession, user))
             rows = rows_q.limit(2000).all()
             folder_map = {r.id: r.folder for r in rows}
             # Precompute per-session message counts in TWO aggregate queries
@@ -1659,7 +1662,7 @@ def setup_session_routes(
         try:
             for sid, folder_name in assignments.items():
                 db_session_q = db.query(DbSession).filter(DbSession.id == sid)
-                db_session_q = db_session_q.filter(DbSession.owner == user)
+                db_session_q = db_session_q.filter(_owned(DbSession, user))
                 db_session = db_session_q.first()
                 if db_session:
                     db_session.folder = folder_name

@@ -62,6 +62,7 @@ is spelled literally in `static/js/workbench/workflowApi.js`, its one caller,
 so the count of routes no page reaches does not move (design § 5).
 """
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import json
 import logging
@@ -288,7 +289,7 @@ def setup_workflow_routes(task_scheduler) -> APIRouter:
         try:
             q = db.query(Workflow)
             if user:
-                q = q.filter(Workflow.owner == user)
+                q = q.filter(_owned(Workflow, user))
             rows = q.order_by(Workflow.updated_at.desc(), Workflow.id).all()
             return {"workflows": store.summaries(db, rows, name_of=_name_of)}
         finally:

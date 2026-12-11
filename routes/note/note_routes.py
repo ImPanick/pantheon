@@ -2,6 +2,7 @@
 # routes/note_routes.py
 """Google Keep-style notes / checklists API."""
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import json
 import uuid
@@ -706,7 +707,7 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         try:
             q = db.query(Note)
             if user is not None:
-                q = q.filter(Note.owner == user)
+                q = q.filter(_owned(Note, user))
             if archived is not None:
                 q = q.filter(Note.archived == archived)
             else:
@@ -1071,9 +1072,9 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
                     q = db.query(Note).filter(Note.id == nid)
                     if user is not None:
                         if _allow_null:
-                            q = q.filter((Note.owner == user) | (Note.owner == None))  # noqa: E711
+                            q = q.filter((_owned(Note, user)) | (Note.owner == None))  # noqa: E711
                         else:
-                            q = q.filter(Note.owner == user)
+                            q = q.filter(_owned(Note, user))
                     note = q.first()
                     if note:
                         note.sort_order = i

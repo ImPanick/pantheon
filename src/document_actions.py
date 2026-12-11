@@ -5,6 +5,7 @@ document_actions.py
 Reusable document actions callable from both REST routes and the task scheduler.
 """
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import json
 import logging
 import re
@@ -318,7 +319,7 @@ def remember_kept(db, plan) -> int:
     if not shown:
         return 0
     docs = (db.query(Document)
-            .filter(Document.owner == plan.owner)
+            .filter(_owned(Document, plan.owner))
             .filter(Document.is_active == True)  # noqa: E712 — SQL
             .filter(Document.id.in_(list(shown)))
             .all())
@@ -450,7 +451,7 @@ def propose_document_tidy(owner: str):
     db = SessionLocal()
     try:
         docs = (db.query(Document)
-                .filter(Document.owner == owner)
+                .filter(_owned(Document, owner))
                 .filter(Document.is_active == True)  # noqa: E712 — SQL
                 .all())
         judged = len(docs)

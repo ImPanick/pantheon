@@ -21,6 +21,7 @@ are, so whether it exists isn't told either. A board shared with a person
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned, owns as _owns  # `B2551`: account id first
 import json
 import re
 import uuid
@@ -205,7 +206,7 @@ def members_of(board) -> List[Dict[str, str]]:
 def role_of(board, person: str) -> Optional[str]:
     if not person:
         return None
-    if board.owner == person:
+    if _owns(board, person):
         return "owner"
     for m in members_of(board):
         if m["name"] == person:
@@ -236,7 +237,7 @@ def boards_for(db, person: str, *, include_archived: bool = False) -> List[Any]:
     q = db.query(Board)
     if not include_archived:
         q = q.filter(Board.archived == False)  # noqa: E712
-    own = q.filter(Board.owner == person).order_by(Board.created_at).all()
+    own = q.filter(_owned(Board, person)).order_by(Board.created_at).all()
     shared = [b for b in q.filter(Board.owner != person,
                                   Board.members.like(f'%"{person}"%')).order_by(Board.created_at).all()
               if role_of(b, person)]
@@ -330,7 +331,7 @@ def _no_agents(actor: Actor, what: str) -> None:
 def _unique_key(db, owner: str, key: str, *, skip: Optional[str] = None) -> str:
     from core.database import Board
     base = re.sub(r"[^A-Z0-9]", "", key.upper())[:KEY_MAX] or "BRD"
-    taken = {b.key for b in db.query(Board.key, Board.id).filter(Board.owner == owner).all()
+    taken = {b.key for b in db.query(Board.key, Board.id).filter(_owned(Board, owner)).all()
              if b.id != skip}
     if base not in taken:
         return base

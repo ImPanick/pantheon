@@ -12,6 +12,7 @@ the assistant and the page cannot tell the person two different things
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import json
 import logging
@@ -179,7 +180,7 @@ def _find(db, owner, ref):
         pass
     q = db.query(Workflow)
     if owner:
-        q = q.filter(Workflow.owner == owner)
+        q = q.filter(_owned(Workflow, owner))
     named = [wf for wf in q.all() if (wf.name or "").strip().casefold() == ref.casefold()]
     if len(named) == 1:
         return named[0]
@@ -196,7 +197,7 @@ def _list(db, owner) -> Dict:
     from src.workflow_document import marked_nodes
     q = db.query(Workflow)
     if owner:
-        q = q.filter(Workflow.owner == owner)
+        q = q.filter(_owned(Workflow, owner))
     rows = q.order_by(Workflow.updated_at.desc(), Workflow.id).all()
     if not rows:
         return {"response": "No workflows yet. manage_tasks draft_workflow drafts one from "

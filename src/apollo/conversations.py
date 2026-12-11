@@ -19,6 +19,7 @@ does the same for that space's chat and nothing else.
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -67,7 +68,7 @@ def start_new(db, owner: str, space_id: Optional[str] = None) -> Dict[str, Any]:
     crew_name = crew.name or APOLLO_NAME
     row = spaces.get(db, owner, space_id) if space_id else None
     old_id = spaces.chat_for(db, owner, row.id if row is not None else None)
-    old = db.query(DbSession).filter(DbSession.id == old_id, DbSession.owner == owner).first()
+    old = db.query(DbSession).filter(DbSession.id == old_id, _owned(DbSession, owner)).first()
     if old is None:
         raise ApolloRefused("Your Apollo chat isn't set up yet. Open Apollo once first.", 409)
     if agent_runs.is_active(old_id):
@@ -108,7 +109,7 @@ def earlier(db, owner: str, limit: int = 30) -> List[Dict[str, Any]]:
     from core.database import Session as DbSession
     crew = _crew(db, owner)
     rows = (db.query(DbSession)
-            .filter(DbSession.owner == owner, DbSession.crew_member_id == crew.id,
+            .filter(_owned(DbSession, owner), DbSession.crew_member_id == crew.id,
                     DbSession.folder == EARLIER_FOLDER)
             .order_by(DbSession.last_message_at.desc(), DbSession.updated_at.desc())
             .limit(max(1, min(int(limit or 30), 100))).all())

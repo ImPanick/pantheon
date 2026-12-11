@@ -360,6 +360,10 @@ def move_owner_rows(old_username: str, new_username: str) -> None:
                 .filter(func.lower(model.owner) == old_username)
                 .update({"owner": new_username}, synchronize_session=False)
             )
+        # `B2550`: the person's name on rows filed under someone else, and
+        # their place in other people's member lists and shares.
+        from src.account_data import rename_references
+        rename_references(db, old_username, new_username)
         db.commit()
     except Exception:
         db.rollback()

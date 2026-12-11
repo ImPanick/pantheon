@@ -3,6 +3,7 @@
 
 """Document routes — CRUD for living documents with version history."""
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import logging
 import os
 import re
@@ -109,7 +110,9 @@ def _verify_doc_owner(db, doc: Document, user: str):
     if user is None:
         raise HTTPException(403, "Authentication required")
     if doc.owner is not None:
-        if doc.owner != user:
+        # `B2551`: the owner's account id first, the name where it has none.
+        from src.owner_ids import owns
+        if not owns(doc, user):
             raise HTTPException(404, "Document not found")
         return
     # Legacy fallback: derive ownership from the linked session.
@@ -140,7 +143,7 @@ def _owner_session_filter(q, user):
     branch was removed (`Law 13`) and no person matches nothing."""
     if not user:
         return q.filter(False)
-    return q.filter(Document.owner == user)
+    return q.filter(_owned(Document, user))
 
 
 def _pdf_export_name(title, variant: str, fallback: str = "form") -> str:

@@ -10,6 +10,7 @@ The session manager is a runtime-set singleton in src.ai_interaction, so each
 function fetches it via get_session_manager() (imported here); _resolve_model and
 AI_CHAT_TIMEOUT are reused from there too.
 """
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import json
 import logging
@@ -363,7 +364,7 @@ async def manage_session(content: str, session_id: Optional[str] = None, owner: 
         query = db.query(DbSession).filter(DbSession.id == target_sid,
                                            DbSession.label_set.is_(None))   # `B2413`
         if owner is not None:
-            query = query.filter(DbSession.owner == owner)
+            query = query.filter(_owned(DbSession, owner))
         return query
 
     if action in ("switch", "open", "select", "view"):
@@ -599,7 +600,7 @@ def _read_chat_page(owner: str, target: str, start: int) -> Dict:
     db = SessionLocal()
     try:
         row = (db.query(DbSession)
-               .filter(DbSession.id == target, DbSession.owner == owner).first())
+               .filter(DbSession.id == target, _owned(DbSession, owner)).first())
         if row is None:
             return {"error": NOT_YOUR_CHAT, "exit_code": 1}
         name = row.name or "Untitled"

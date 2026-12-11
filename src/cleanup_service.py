@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # src/cleanup_service.py
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import logging
 from datetime import timedelta
@@ -28,7 +29,7 @@ def _apply_owner_filter(query, DbSession, owner: Optional[str]):
     """
     if owner is None:
         return query
-    return query.filter(DbSession.owner == owner)
+    return query.filter(_owned(DbSession, owner))
 
 
 def _message_count_subquery(db, DbSession, DbChatMessage):

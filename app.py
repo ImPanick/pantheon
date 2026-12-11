@@ -366,6 +366,9 @@ app.state.auth_manager = auth_manager
 # `P23-07` (`PERF-M-15`): the one the policy checks ask for (`core.auth.shared_auth_manager`).
 from core.auth import register_shared_auth_manager
 register_shared_auth_manager(auth_manager)
+# `B2551`: rows filed under a name that is an account are given its id.
+from src.owner_ids import backfill_at_start as _owner_ids_backfill
+_owner_ids_backfill(auth_manager)
 # `P11-02`. The one line `P12-01` left this registry waiting for: from here on
 # `settings.resolve_limit` consults the caller's role profile before the
 # instance setting, the environment and the built-in default — for every byte

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import logging
 import re
 from dataclasses import dataclass, replace
@@ -215,8 +216,8 @@ def _owner_filter(query, owner: str | None, include_legacy_owner: bool):
     if owner is None:
         return query.filter(DBSession.owner.is_(None))
     if not include_legacy_owner:
-        return query.filter(DBSession.owner == owner)
-    return query.filter((DBSession.owner == owner) | (DBSession.owner.is_(None)))
+        return query.filter(_owned(DBSession, owner))
+    return query.filter((_owned(DBSession, owner)) | (DBSession.owner.is_(None)))
 
 
 def _context_for_message(db, msg: DBChatMessage, count: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
