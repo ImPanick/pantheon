@@ -541,6 +541,8 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         # `DR-7`. Show the plan (and the planner's one question) before any
         # search, for the person to edit or answer.
         review_plan: bool = False
+        # `DR-8`. Heavy mode: this many independent runs, merged and verified.
+        heavy: Optional[int] = Field(default=None, ge=1, le=4)
 
     def _start_endpoint(user: str, endpoint_id, model):
         """The model a panel run uses: the chosen endpoint, else research,
@@ -644,6 +646,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
             sites=body.sites or None,
             parallel=parallel,
             review_plan=body.review_plan,
+            heavy=body.heavy or 1,
             # `DR-7`. What carrying the run on needs: the choices, never a key.
             options=_run_options(body, parallel),
         )

@@ -299,6 +299,7 @@ class ResearchHandler:
         review_plan: bool = False,
         resume_state: dict = None,
         options: dict = None,
+        heavy: int = 1,
     ) -> dict:
         """Start research as a background task. Returns task info dict.
 
@@ -401,6 +402,7 @@ class ResearchHandler:
                         review_plan=review_plan,
                         resume_state=resume_state,
                         checkpoint=on_checkpoint,
+                        heavy=heavy,
                     ),
                     timeout=hard_timeout,
                 )
@@ -963,6 +965,7 @@ class ResearchHandler:
         review_plan: bool = False,
         resume_state: dict = None,
         checkpoint=None,
+        heavy: int = 1,
     ) -> str:
         """
         Run iterative deep research using the LLM-in-the-loop DeepResearcher.
@@ -1059,6 +1062,8 @@ class ResearchHandler:
                 review_plan=bool(review_plan),
                 resume_state=resume_state,
                 checkpoint=checkpoint,
+                # `DR-8`. k independent runs merged and verified, opt-in.
+                heavy=heavy or 1,
             )
             if _task_entry is not None:
                 _task_entry["researcher"] = researcher

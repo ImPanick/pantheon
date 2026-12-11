@@ -362,6 +362,11 @@ export function formatPhase(progress, maxRounds) {
     case 'warning': return p.message || 'Warning';
     // `DR-7`.
     case 'plan_review': return 'Waiting for you to review the plan';
+    case 'heavy': {   // `DR-8`
+      const runs = Array.isArray(p.runs) ? p.runs : [];
+      const done = runs.filter(r => r.state === 'done').length;
+      return `${runs.length} independent runs · ${done} done · ${p.evidence || 0} claims`;
+    }
     case 'steered': return `Steered: ${p.message || ''}`;
     case 'resuming': return `Carrying on with ${p.evidence || 0} claims`;
     default: return p.phase;

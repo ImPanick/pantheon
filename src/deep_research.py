@@ -8,7 +8,7 @@
 # keeps an evidence ledger the report is written from (`DR-1`), reads by
 # meaning, credibility and the person's own search chain (`DR-2`), reads
 # the planner's yes as a tool argument (`B97`), splits sub-questions across
-# researchers (`DR-3`), runs light work light (`DR-5`), holds JSON (`DR-6`), is steered (`DR-7`).
+# researchers (`DR-3`), runs light work light (`DR-5`), holds JSON (`DR-6`), is steered (`DR-7`), runs heavy (`DR-8`).
 # Upstream licence text (Tongyi DeepResearch): licenses/DeepResearch-Apache-2.0.txt
 # Attribution: CREDITS.md
 # This file as distributed in Pantheon: AGPL-3.0-or-later, see LICENSE.
@@ -257,6 +257,18 @@ PLAN_REVIEW_SCHEMA = {
 STEER_NOTE_MAX = 500
 STEER_NOTES_KEPT = 5
 
+# `DR-8`. Heavy mode: k independent runs of the same question and plan, each
+# searching from its own angle, their ledgers merged into one before a single
+# verified report. Tongyi's Heavy mode (k trajectories aggregated) is where
+# the plan's figure comes from. Opt-in: it costs about k times the work.
+HEAVY_MAX = 4
+HEAVY_ANGLES = (
+    "official, primary and first-hand sources",
+    "recent reporting, reviews and expert analysis",
+    "critical, dissenting and independent views",
+    "data, statistics, benchmarks and technical detail",
+)
+
 
 def _with_sub_questions(plan: str, sqs: List[str]) -> str:
     """The plan text with its sub-questions line replaced by the person's."""
@@ -387,7 +399,10 @@ class DeepResearcher:
         plan_review_timeout: int = 300,
         resume_state: Optional[Dict] = None,
         checkpoint: Optional[Callable[[Dict], None]] = None,
+        heavy: int = 1,
     ):
+        # `DR-8`. What this run was made with, for the runs a heavy run spawns.
+        self._init_args = {k: v for k, v in locals().items() if k != "self"}
         # `DR-5`. ``(url, model, headers)`` for the light work of a run (the
         # category, the searches and reading pages), or None for the run's
         # own model; `research_handler.research_light_llm` chooses it.
@@ -403,6 +418,17 @@ class DeepResearcher:
         self.steering: List[str] = []
         self.clarify = ""
         self._plan_gate: Optional[asyncio.Event] = None
+        # `DR-8`. Heavy mode: how many independent runs, what each is doing,
+        # and, in a run spawned by one, its angle and that it writes nothing.
+        try:
+            self.heavy = max(1, min(int(heavy or 1), HEAVY_MAX))
+        except (TypeError, ValueError):
+            self.heavy = 1
+        self.trajectories: List[Dict] = []
+        self._children: List["DeepResearcher"] = []
+        self.rounds_only = False
+        self.angle = ""
+        self._shared_meter = False
         # Count every paid token, team or not, for a caller that
         # charges the run to a budget (an Apollo lead's research).
         self.count_tokens = bool(count_tokens)
@@ -495,6 +521,8 @@ class DeepResearcher:
         gate = getattr(self, "_plan_gate", None)
         if gate is not None:
             gate.set()
+        for child in getattr(self, "_children", None) or []:   # `DR-8`
+            child.cancel()
 
     # `DR-7`. Steering, the plan review and the saved state.
     def steer(self, note: str) -> bool:
@@ -509,6 +537,8 @@ class DeepResearcher:
         steering.append(note)
         del steering[:-STEER_NOTES_KEPT]
         self._emit(phase="steered", message=note, steering=list(steering))
+        for child in getattr(self, "_children", None) or []:   # `DR-8`: every run hears it
+            child.steer(note)
         return True
 
     def confirm_plan(self, sub_questions: Optional[List[str]] = None, note: str = "") -> bool:
@@ -621,7 +651,8 @@ class DeepResearcher:
         if prior_evidence:
             self.ledger = EvidenceLedger(prior_evidence)
 
-        await self._start_meter()
+        if not getattr(self, "_shared_meter", False):   # `DR-8`: a heavy run's runs share its meter
+            await self._start_meter()
 
         done_before = 0
         if getattr(self, "resume_state", None):
@@ -658,7 +689,14 @@ class DeepResearcher:
                     report = self.ledger.as_notes(self.sub_questions)
                     self.evolving_report = report
 
-        for round_num in range(done_before + 1, done_before + self.max_rounds + 1):
+        # `DR-8`. Heavy mode: k runs do the rounds, merged into this run's
+        # ledger; this run then writes the one report.
+        heavy_done = False
+        if getattr(self, "heavy", 1) > 1 and not done_before and not self._cancelled:
+            report = await self._run_heavy(question, findings, report)
+            heavy_done = True
+
+        for round_num in (() if heavy_done else range(done_before + 1, done_before + self.max_rounds + 1)):
             self.round_count = round_num
             if self._cancelled:
                 logger.info(f"Research cancelled after {round_num - 1} rounds")
@@ -732,6 +770,9 @@ class DeepResearcher:
                 if should_stop:
                     logger.info(f"LLM decided to stop after round {round_num}")
                     break
+
+        if getattr(self, "rounds_only", False):
+            return report   # `DR-8`: a heavy run's run; the parent writes
 
         # FINAL REPORT
         self._emit(phase="writing", total_sources=len(self.urls_fetched),
@@ -1050,6 +1091,10 @@ class DeepResearcher:
         steer = self._steering_text()   # `DR-7`
         if steer:
             round_instruction += steer
+        if getattr(self, "angle", ""):   # `DR-8`
+            round_instruction += (
+                f" You are one of several independent runs on this question; search "
+                f"first from this angle: {self.angle}.")
 
         ledger = getattr(self, "ledger", None)
         if ledger is not None and len(ledger) and getattr(self, "sub_questions", None):
@@ -1194,6 +1239,123 @@ class DeepResearcher:
         if cap is None:
             cap = await asyncio.to_thread(research_workers.token_cap)
         self._meter = research_workers.TokenMeter(billed, cap)
+
+    # ------------------------------------------------------------------
+    # HEAVY MODE (`DR-8`)
+    # ------------------------------------------------------------------
+    async def _run_heavy(self, question: str, findings: List[Dict], report: str) -> str:
+        """k independent runs from this run's plan, each from its own angle,
+        merged into this run's ledger as each finishes. They run at once when
+        the run may have a team (`DR-3`'s switch: Off, or a local model under
+        Auto, runs them one after another in the time left). The report is
+        then verified whatever the setting: the person asked for the most
+        careful answer."""
+        k = self.heavy
+        at_once = getattr(self, "workers_planned", 1) > 1
+        base = self.state()
+        self.verify_report = True
+        self.trajectories = [{"n": i + 1, "angle": HEAVY_ANGLES[i % len(HEAVY_ANGLES)],
+                              "state": "waiting", "round": 0, "claims": 0}
+                             for i in range(k)]
+        self._emit_heavy()
+        left = max(30.0, self.max_time - (time.time() - self._start_time))
+        seconds = left if at_once else left / k
+        logger.info(f"Heavy research: {k} runs, {'at once' if at_once else 'one after another'}, "
+                    f"{seconds:.0f}s each")
+
+        self._heavy_base_round = int(base.get("rounds") or 0)
+
+        async def one(i: int):
+            if self._cancelled:
+                return i, None
+            child = self._trajectory(i, base, seconds)
+            self.trajectories[i]["state"] = "searching"
+            self._emit_heavy()
+            try:
+                await child.research(question, prior_urls=set(base["urls_fetched"]),
+                                     prior_evidence=base["evidence"])
+            except Exception as e:  # noqa: BLE001 — the other runs still count
+                logger.warning(f"Heavy run {i + 1} failed: {e}")
+                self.trajectories[i]["state"] = "failed"
+                self._emit_heavy()
+                return i, None
+            return i, child
+
+        if at_once:
+            for step in asyncio.as_completed([one(i) for i in range(k)]):
+                i, child = await step
+                if child is not None:
+                    self._merge_run(child, i, findings)
+                    self._save_checkpoint()
+        else:
+            for i in range(k):
+                if self._cancelled or self._time_exceeded():
+                    break
+                i, child = await one(i)
+                if child is not None:
+                    self._merge_run(child, i, findings)
+                    self._save_checkpoint()
+        self._children = []
+        if len(self.ledger):
+            report = self.ledger.as_notes(self.sub_questions)
+            self.evolving_report = report
+        return report
+
+    def _trajectory(self, i: int, base: Dict, seconds: float) -> "DeepResearcher":
+        """Run i of a heavy run: this run's settings and plan, its own angle,
+        searches and pages, no team, no checkpoint, no report."""
+        args = dict(getattr(self, "_init_args", None) or {})
+        args.update(
+            max_time=int(max(30, seconds)), progress_callback=lambda ev, i=i: self._on_run_event(i, ev),
+            review_plan=False, resume_state=base, checkpoint=None, heavy=1,
+            parallel="off", use_library=False, verify_report=False, category=self.category,
+        )
+        child = DeepResearcher(**args)
+        child.rounds_only = True
+        child.angle = HEAVY_ANGLES[i % len(HEAVY_ANGLES)]
+        child._meter = self._meter
+        child._shared_meter = True
+        child._light_billed = getattr(self, "_light_billed", False)
+        self._children.append(child)
+        return child
+
+    def _on_run_event(self, i: int, ev: Dict) -> None:
+        t = self.trajectories[i] if i < len(self.trajectories) else None
+        if t is None or t["state"] in ("done", "failed"):
+            return
+        phase = ev.get("phase")
+        if phase in ("searching", "reading", "analyzing"):
+            t["state"] = phase
+        if isinstance(ev.get("round"), int):
+            t["round"] = max(t["round"], ev["round"] - getattr(self, "_heavy_base_round", 0))
+        if isinstance(ev.get("evidence"), int):
+            t["claims"] = ev["evidence"]
+        self._emit_heavy()
+
+    def _merge_run(self, child: "DeepResearcher", i: int, findings: List[Dict]) -> None:
+        """Run i's claims, pages and searches into this run."""
+        added = self.ledger.merge(child.ledger.entries, run=i + 1)
+        self.urls_fetched |= child.urls_fetched
+        self._seen_pages |= child._seen_pages
+        self.queries_used |= child.queries_used
+        have = {u.get("url") for u in self.analyzed_urls}
+        self.analyzed_urls.extend(u for u in child.analyzed_urls if u.get("url") not in have)
+        self.providers_used.extend(p for p in child.providers_used if p not in self.providers_used)
+        findings.extend(child.findings or [])
+        self.round_count = max(int(self.round_count or 0), int(child.round_count or 0))
+        if child._search_disabled:
+            self._search_disabled = True
+        t = self.trajectories[i]
+        t.update(state="done", claims=added)
+        self._emit_heavy()
+
+    def _emit_heavy(self) -> None:
+        self._emit(phase="heavy", runs=[dict(t) for t in self.trajectories],
+                   evidence=len(self.ledger), total_sources=len(self.urls_fetched))
+
+    def agreed(self) -> int:
+        """`DR-8`. Claims more than one heavy run found on the same page."""
+        return sum(1 for e in self.ledger.entries if len(e.get("runs") or []) > 1)
 
     async def _plan_team(self) -> None:
         """How many researchers this run gets, once the plan has named its
@@ -1902,4 +2064,7 @@ class DeepResearcher:
         if getattr(self, "workers_planned", 1) > 1:
             stats["Researchers"] = (f"{self.workers_planned} (one after the paid-token cap)"
                                     if self.parallel_stopped else self.workers_planned)
+        if getattr(self, "trajectories", None):   # `DR-8`
+            stats["Runs"] = sum(1 for t in self.trajectories if t["state"] == "done")
+            stats["Agreed"] = self.agreed()
         return stats

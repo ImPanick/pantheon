@@ -88,6 +88,7 @@ function _saveSettingsToStorage() {
       sources: document.getElementById('research-sources')?.value || '',
       parallel: document.getElementById('research-parallel')?.value || '',
       review_plan: !!document.getElementById('research-review-plan')?.checked,
+      heavy: document.getElementById('research-heavy')?.value || '',
     }));
   } catch {}
 }
@@ -467,6 +468,15 @@ function _buildPanelHTML() {
               <option value="8">8</option>
             </select>
           </label>
+          <label class="research-setting">
+            <span class="research-setting-label">Heavy <span class="hwfit-help-chip hwfit-help-chip-inline" title="For a question that matters: this many independent runs search it from different angles, their evidence is merged, and the report is checked against its quotes. About that many times the work. They run at once when Researchers allows a team, otherwise one after another.">?</span></span>
+            <select id="research-heavy">
+              <option value="">Off</option>
+              <option value="2">2 runs</option>
+              <option value="3">3 runs</option>
+              <option value="4">4 runs</option>
+            </select>
+          </label>
           <label class="research-setting research-setting-check">
             <span class="research-setting-label">Review plan <span class="hwfit-help-chip hwfit-help-chip-inline" title="Show the sub-questions before any search, to edit them or answer the one question the planner would ask. The run goes on by itself after five minutes.">?</span></span>
             <input id="research-review-plan" type="checkbox">
@@ -579,6 +589,15 @@ function _wireEvents(pane) {
 // `DR-3`. One line per researcher on a running card: its number, what it is
 // doing, what it has found, and the first sub-question it took.
 function _teamLines(progress) {
+  // `DR-8`. A heavy run's runs, each with its angle.
+  const runs = progress && Array.isArray(progress.runs) ? progress.runs : [];
+  if (runs.length > 1) {
+    return `<div class="research-job-team">${runs.map(x =>
+      `<div class="research-job-worker research-job-worker-${_esc(String(x.state || 'waiting'))}">`
+      + `<span class="research-job-worker-n">${_esc(String(x.n || ''))}</span>`
+      + `<span class="research-job-worker-state">${_esc(String(x.state || 'waiting'))}${x.claims ? ` · ${_esc(String(x.claims))} claims` : ''}</span>`
+      + `<span class="research-job-worker-focus">${_esc(String(x.angle || ''))}</span></div>`).join('')}</div>`;
+  }
   const w = progress && Array.isArray(progress.workers) ? progress.workers : [];
   if (w.length < 2) return '';
   const rows = w.map(x => {
@@ -610,6 +629,9 @@ function _readSettings() {
   if (parallel) settings.parallel = parallel;
   // `DR-7`. The plan shown before any search.
   if (document.getElementById('research-review-plan')?.checked) settings.review_plan = true;
+  // `DR-8`. Heavy mode, opt-in.
+  const heavyRuns = parseInt(document.getElementById('research-heavy')?.value || '0', 10);
+  if (heavyRuns > 1) settings.heavy = heavyRuns;
   const epSel = document.getElementById('research-endpoint');
   if (epSel && epSel.value) {
     const opt = epSel.options[epSel.selectedIndex];
@@ -663,6 +685,8 @@ function _editJob(job) {
   if (parEl) parEl.value = s.parallel || '';
   const revEl = document.getElementById('research-review-plan');
   if (revEl) revEl.checked = !!s.review_plan;
+  const heavyEl = document.getElementById('research-heavy');
+  if (heavyEl) heavyEl.value = s.heavy ? String(s.heavy) : '';
   // Remove the old job so clicking Start/Queue makes a fresh one
   jobs.removeJob(job.id);
   // Scroll the form into view
@@ -752,6 +776,8 @@ function _restoreSavedSettings() {
   if (parallel && saved.parallel !== undefined) parallel.value = saved.parallel;
   const review = document.getElementById('research-review-plan');
   if (review && saved.review_plan !== undefined) review.checked = !!saved.review_plan;
+  const heavy = document.getElementById('research-heavy');
+  if (heavy && saved.heavy !== undefined) heavy.value = saved.heavy;
   const ep = document.getElementById('research-endpoint');
   if (ep && saved.endpoint_id) {
     ep.value = saved.endpoint_id;

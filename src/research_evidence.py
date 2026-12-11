@@ -293,6 +293,7 @@ class EvidenceLedger:
         self.entries: List[dict] = []
         self._by_id: Dict[str, dict] = {}
         self._seen: Set[Tuple[str, str]] = set()
+        self._by_key: Dict[Tuple[str, str], dict] = {}
         self._next = 1
         for e in entries or []:
             self._restore(e)
@@ -314,6 +315,7 @@ class EvidenceLedger:
         self.entries.append(entry)
         self._by_id[eid] = entry
         self._seen.add(key)
+        self._by_key[key] = entry
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -342,7 +344,37 @@ class EvidenceLedger:
         self._next += 1
         self.entries.append(entry)
         self._by_id[entry["id"]] = entry
+        self._by_key[key] = entry
         return entry
+
+    def merge(self, entries: Iterable[dict], run: int) -> int:
+        """`DR-8`. Another run's claims into this ledger, renumbered. A claim
+        another heavy run also found on the same page is kept once, with both
+        runs named; claims this ledger held before the runs began are left as
+        they were. Returns how many were new."""
+        added = 0
+        for e in entries:
+            if not isinstance(e, dict) or not e.get("claim") or not e.get("url"):
+                continue
+            key = (canonical_url(e["url"]), _norm(str(e["claim"])))
+            have = self._by_key.get(key)
+            if have is not None:
+                runs = have.get("runs")
+                if isinstance(runs, list) and run not in runs:
+                    runs.append(run)
+                continue
+            entry = dict(e)
+            entry["id"] = f"E{self._next}"
+            entry["runs"] = [run]
+            entry.setdefault("quote", "")
+            entry.setdefault("title", entry["url"])
+            self._next += 1
+            self.entries.append(entry)
+            self._by_id[entry["id"]] = entry
+            self._seen.add(key)
+            self._by_key[key] = entry
+            added += 1
+        return added
 
     def coverage(self, n_sub_questions: int) -> List[Dict[str, int]]:
         """Per sub-question: how many claims, and from how many sites."""
@@ -368,6 +400,8 @@ class EvidenceLedger:
         rows = []
         for e in (self.entries if entries is None else entries):
             line = f"[{e['id']}] {e['claim']} ({source_label(e)})"
+            if len(e.get("runs") or []) > 1:   # `DR-8`: found by more than one heavy run
+                line += f" [found by {len(e['runs'])} runs]"
             if with_quote:
                 line += f'\n    quote: "{e["quote"][:600]}"'
             rows.append(line)
