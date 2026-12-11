@@ -118,7 +118,9 @@ async function _syncLibrary(options = {}) {
     if (libRes.ok) {
       const libData = await libRes.json();
       const dismissed = _loadDismissed();
-      for (const item of (libData.research || [])) {
+      for (const raw of (libData.research || [])) {
+        // `DR-4`: an Apollo lead's run is labelled as Apollo's.
+        const item = raw.by === 'apollo' ? { ...raw, query: `Apollo: ${raw.query}` } : raw;
         if (item.status !== 'done') continue;
         if (dismissed.has(item.id)) continue;
         const elapsed = item.duration ? _parseDuration(item.duration) : 0;

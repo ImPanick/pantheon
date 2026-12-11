@@ -33,13 +33,15 @@ PAID = "https://api.openai.com/v1"
 
 
 @pytest.fixture(autouse=True)
-def _one_live_handler():
+def _one_live_handler(tmp_path, monkeypatch):
     """The app sets the live handler when it starts, and other tests start it,
-    so each test here puts back the one this file reads before it runs."""
+    so each test here puts back the one this file reads before it runs. A
+    finished run is saved to the research Library, here a temporary one."""
     import src.research_handler as rh
     was = rh._live
     set_live(research_handler)
-    yield
+    monkeypatch.setattr(rh, "RESEARCH_DATA_DIR", tmp_path)
+    yield tmp_path
     rh._live = was
 
 
@@ -400,3 +402,14 @@ def test_end_to_end_a_lead_gets_cited_claims_from_a_team_run(monkeypatch):
     linked = set(re.findall(r"\]\((https://[^)]+)\)", said))
     assert linked and linked <= set(pages)
     assert charged and charged[0] > 0
+
+
+def test_a_finished_run_stays_in_the_library_as_apollos(fake_run, _one_live_handler):
+    """`B2534`. The run is saved where the person's own runs are, owner-scoped
+    and labelled, so its report outlives the live entry."""
+    out = asyncio.run(R.research(ADA, "s-1", {"question": "modern dashboard design"}))
+    saved = json.loads((_one_live_handler / f"{out['research_session_id']}.json").read_text())
+    assert saved["owner"] == ADA and saved["by"] == "apollo"
+    assert saved["query"] == "modern dashboard design" and saved["status"] == "done"
+    for k in [k for k, e in research_handler._active_tasks.items() if e.get("apollo_task") == "t-1"]:
+        research_handler.forget(k)

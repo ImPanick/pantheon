@@ -252,8 +252,11 @@ async def research(owner: str, session_id: Any, args: Dict[str, Any]) -> Dict[st
         entry["result"] = research_handler._format_research_report(
             question, report, researcher.get_stats(), time.time() - started)
     entry["status"] = status
-    # Nothing is saved to disk, so the panel reads the finished run from the
-    # entry until it goes.
+    if status != "error":
+        # Kept in the person's research Library like any run they started,
+        # labelled as Apollo's, so its report and evidence stay openable
+        # after the live entry goes.
+        await asyncio.to_thread(research_handler._save_result, rid, entry)
     asyncio.get_running_loop().call_later(KEEP_SECONDS, research_handler.forget, rid)
     if status == "error":
         return {"error": f"The research run failed: {entry.get('result') or 'no report'}. "

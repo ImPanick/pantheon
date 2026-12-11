@@ -836,7 +836,12 @@ class DeepResearcher:
             # `DR-1`. Later rounds search where the evidence is thin, from a
             # coverage table and the newest claims, not from a report that
             # grows each round and crowds the model's context.
-            recent = ledger.compact(ledger.entries[-12:])
+            # `DR-2`. What came from the person's own documents never goes
+            # to the planner that writes web queries: a sentence from a
+            # private file would leave the machine as a search term.
+            web = [e for e in ledger.entries
+                   if not str(e.get("url", "")).startswith(research_retrieval.LIBRARY_SCHEME)]
+            recent = ledger.compact(web[-12:])
             prompt = current_date_context() + COVERAGE_QUERY_PROMPT.format(
                 question=question,
                 coverage=self._coverage_table(),

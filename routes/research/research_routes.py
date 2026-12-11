@@ -428,6 +428,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                     "query": query,
                     "category": d.get("category") or "",
                     "source_count": len(sources),
+                    "by": d.get("by") or "you",  # `DR-4`
                     "status": d.get("status", "done"),
                     "duration": d.get("stats", {}).get("Duration", ""),
                     "rounds": d.get("stats", {}).get("Rounds", ""),

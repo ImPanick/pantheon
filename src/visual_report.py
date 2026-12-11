@@ -808,6 +808,11 @@ body::after {{
 }}
 .sources-panel details[open] summary::before {{ transform: rotate(90deg); }}
 .sources-list {{ padding: 0.5rem 0 0 0.25rem; }}
+.evidence-list {{ list-style: none; padding: 0; margin: 0.25rem 0 1rem; }}
+.evidence-list li {{ margin: 0 0 0.75rem; }}
+.evidence-list blockquote {{ margin: 0.25rem 0 0.25rem 1rem; padding-left: 0.75rem; border-left: 2px solid var(--border); color: var(--text-muted); font-size: 0.9em; }}
+.evidence-list .eid {{ font-family: monospace; font-size: 0.8em; opacity: 0.7; }}
+.evidence-list .esrc {{ font-size: 0.85em; opacity: 0.8; }}
 .sources-list a {{
   display: flex; align-items: baseline; gap: 0.5rem;
   padding: 0.35rem 0; font-size: 0.85rem;
@@ -1790,6 +1795,53 @@ def _is_icon_or_logo_url(url: str) -> bool:
     return bool(_ICON_LOGO_RE.search(url or ""))
 
 
+def _evidence_panel(evidence: List[Dict], sub_questions: List[str]) -> str:
+    """`DR-1`. The claims the report was written from, each with the sentence
+    it rests on and its page, grouped by the sub-question it answers, so a
+    reader can check a cited sentence against its source without leaving the
+    report. A claim from the person's own documents names the file and links
+    nowhere; only an http(s) page gets a link. Empty when the run kept none."""
+    rows = [e for e in evidence if isinstance(e, dict) and e.get("claim")]
+    if not rows:
+        return ""
+    groups: Dict[object, List[Dict]] = {}
+    for e in rows:
+        sq = e.get("sq")
+        key = sq if isinstance(sq, int) and 0 <= sq < len(sub_questions) else None
+        groups.setdefault(key, []).append(e)
+    order = [i for i in range(len(sub_questions)) if i in groups] + ([None] if None in groups else [])
+    parts = []
+    for key in order:
+        head = sub_questions[key] if key is not None else "Other findings"
+        items = []
+        for e in groups[key]:
+            url = str(e.get("url") or "")
+            title = html.escape(str(e.get("title") or url))
+            if url.startswith("library://"):
+                src = f'<span class="esrc">your document: {title}</span>'
+            elif url.startswith(("http://", "https://")):
+                src = (f'<a class="esrc" href="{html.escape(url)}" target="_blank" '
+                       f'rel="noopener noreferrer">{title}</a>')
+            else:
+                src = f'<span class="esrc">{title}</span>'
+            quote = str(e.get("quote") or "")
+            items.append(
+                f'<li id="ev-{html.escape(str(e.get("id", "")))}">'
+                f'<span class="eid">{html.escape(str(e.get("id", "")))}</span> '
+                f'{html.escape(str(e["claim"]))}'
+                + (f'<blockquote>{html.escape(quote[:600])}</blockquote>' if quote else "")
+                + f'{src}</li>'
+            )
+        parts.append(f'<h4>{html.escape(str(head))}</h4>\n<ul class="evidence-list">\n'
+                     + "\n".join(items) + "\n</ul>")
+    return (
+        '\n<div class="sources-panel evidence-panel">\n<details>\n'
+        f'<summary>Evidence ({len(rows)} claims)</summary>\n'
+        + "\n".join(parts)
+        + "\n</details>\n</div>"
+    )
+
+
 def generate_visual_report(
     question: str,
     report_markdown: str,
@@ -1798,6 +1850,8 @@ def generate_visual_report(
     category: Optional[str] = None,
     session_id: Optional[str] = None,
     hidden_images: Optional[List[str]] = None,
+    evidence: Optional[List[Dict]] = None,
+    sub_questions: Optional[List[str]] = None,
 ) -> str:
     sources = sources or []
     stats = stats or {}
@@ -1885,7 +1939,11 @@ def generate_visual_report(
 
     # Build stats bar
     stat_items = []
-    for key, label in [("Duration", "Duration"), ("Rounds", "Rounds"), ("Queries", "Queries"), ("URLs", "URLs Analyzed"), ("Model", "Model"), ("Search", "Search")]:
+    # `DR-1`/`DR-2`/`DR-3`: what the run wrote from, how much of it held, and
+    # who read it, beside the old counts.
+    for key, label in [("Duration", "Duration"), ("Rounds", "Rounds"), ("Queries", "Queries"), ("URLs", "URLs Analyzed"),
+                       ("Evidence", "Claims"), ("Supported", "Cited sentences held"), ("Library", "Your documents"),
+                       ("Researchers", "Researchers"), ("Sites", "Sites only"), ("Model", "Model"), ("Search", "Search")]:
         val = stats.get(key)
         if val is not None:
             stat_items.append(
@@ -1922,6 +1980,8 @@ def generate_visual_report(
             + "\n".join(items)
             + "\n</div>\n</details>\n</div>"
         )
+
+    sources_html += _evidence_panel(evidence or [], sub_questions or [])
 
     # `D-38` (P23-02): "3 Oct 2026, 03:53".
     _now = datetime.now()

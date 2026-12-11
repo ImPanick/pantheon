@@ -508,7 +508,7 @@ class ResearchHandler:
             if entry.get("sources"):
                 return entry["sources"]
             researcher = entry.get("researcher")
-            if researcher and researcher.findings:
+            if researcher and getattr(researcher, "findings", None):
                 return self._extract_sources(researcher.findings)
         # Check disk
         path = _research_json_path(session_id)
@@ -527,7 +527,7 @@ class ResearchHandler:
         if session_id in self._active_tasks:
             entry = self._active_tasks[session_id]
             researcher = entry.get("researcher")
-            if researcher and researcher.findings:
+            if researcher and getattr(researcher, "findings", None):
                 return self._extract_raw_findings(researcher.findings)
         # Check disk
         path = _research_json_path(session_id)
@@ -656,7 +656,7 @@ class ResearchHandler:
             sources = []
             raw_findings = []
             researcher = entry.get("researcher")
-            if researcher and researcher.findings:
+            if researcher and getattr(researcher, "findings", None):
                 sources = self._extract_sources(researcher.findings)
                 raw_findings = self._extract_raw_findings(researcher.findings)
             entry["sources"] = sources
@@ -680,6 +680,8 @@ class ResearchHandler:
                 "completed_at": time.time(),
                 # SECURITY: stamp owner so route handlers can filter by user.
                 "owner": entry.get("owner", ""),
+                # `DR-4`. Whose run it was: an Apollo lead's is labelled so.
+                "by": entry.get("by") or "you",
             }
             path.write_text(json.dumps(data), encoding="utf-8")
             logger.info(f"Research result saved to {path}")
@@ -729,6 +731,8 @@ class ResearchHandler:
                 category=data.get("category"),
                 session_id=session_id,
                 hidden_images=data.get("hidden_images") or [],
+                evidence=data.get("evidence") or [],  # `DR-1`
+                sub_questions=data.get("sub_questions") or [],
             )
             logger.info(f"Visual report generated for {session_id}")
             return html_content

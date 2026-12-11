@@ -3496,7 +3496,9 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
         const res = await fetch('/api/research/library' + (_researchArchivedView ? '?archived=true' : ''), { credentials: 'same-origin' });
         if (!res.ok) throw new Error(res.statusText);
         const data = await res.json();
-        _researchItems = data.research || data || [];
+        // `DR-4`: an Apollo lead's run is labelled as Apollo's.
+        _researchItems = (data.research || data || []).map(it =>
+          (it && it.by === 'apollo') ? { ...it, query: `Apollo: ${it.query}` } : it);
       } catch (e) {
         // `P9-08`. This already carried the server's words — it was the only
         // one of the four that did — but it drew them in `.hwfit-loading`, the
