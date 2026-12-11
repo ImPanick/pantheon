@@ -692,6 +692,12 @@ def test_the_users_list_offers_no_revoke_on_the_only_admin_and_a_privileges_butt
             "const uiModule = { esc, showError: () => {}, showToast: () => {} };",
             "function chevronIcon() { return '<svg></svg>'; }",
             "function el(id) { return document.getElementById(id); }",
+            # `P11-11`: the Users list asks the Roles card for its catalogue and
+            # a Role picker; this case is not about roles, so they answer with nothing.
+            "async function fetchRoles() { return null; }",
+            "function noteUsers() {}",
+            "function rolePickerHtml() { return ''; }",
+            "function bindRolePanel() {}",
             f"import {{ toolsHiddenBy, hidesLine }} from {json.dumps(UI_VIS.as_uri())};",
             js_binding(src, "PRIV_LABELS") + ";",
             js_binding(src, "NON_ADMIN_RETIRED_PRIVS") + ";",

@@ -26,6 +26,7 @@ import {
   settleSessionHydration
 } from './js/startupShell.js';
 import markdownModule from './js/markdown.js';
+import { noteStatus as noteProfileStatus } from './js/profileCard.js';   // `B2515`
 import chatRenderer from './js/chatRenderer.js?v=20261009census';
 import sessionModule from './js/sessions.js';
 import approvalModeModule from './js/approvalMode.js';   // `D-2026-10-09-01` §2
@@ -1584,6 +1585,8 @@ function initializeEventListeners() {
         userBarName.textContent = displayName;
         if (userBarAvatar) userBarAvatar.textContent = d.username.charAt(0).toUpperCase();
       }
+      // `B2515`. The picture and the name the person chose, once they have one.
+      noteProfileStatus(d);
       // `P23-03` (C-VIS, SET-M-1/3/15). The person's column of the one table
       // (`ui_visibility.js`). This block and `init.js` were two appliers with
       // two selector sets — one hid `#tool-doc-btn`, which no template renders,

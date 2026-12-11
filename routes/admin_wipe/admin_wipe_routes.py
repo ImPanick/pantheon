@@ -21,11 +21,14 @@ from core.database import (
     SessionLocal,
     Memory,
     Note,
+    NoteVersion,
+    DesignShare,
     ScheduledTask,
     TaskRun,
     Document,
     DocumentFolder,
     DocumentVersion,
+    DocumentComment,
     GalleryImage,
     GalleryAlbum,
     CalendarEvent,
@@ -122,6 +125,9 @@ def setup_admin_wipe_routes(session_manager):
 
             if kind == "notes":
                 count = db.query(Note).count()
+                db.query(NoteVersion).delete()  # `B2491`: their past versions too
+                db.query(DesignShare).filter(DesignShare.kind == "note").delete(
+                    synchronize_session=False)  # `B2492`: and their shares
                 db.query(Note).delete()
                 db.commit()
                 return {"status": "deleted", "kind": kind, "count": count}
@@ -152,6 +158,7 @@ def setup_admin_wipe_routes(session_manager):
             if kind == "documents":
                 # DocumentVersion FKs Document — clear children first.
                 db.query(DocumentVersion).delete()
+                db.query(DocumentComment).delete()   # `B2488`
                 count = db.query(Document).count()
                 db.query(Document).delete()
                 # `P21-01`. The folders go with the documents: a wipe that left

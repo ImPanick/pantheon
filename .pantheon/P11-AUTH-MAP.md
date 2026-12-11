@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 103 · Depends 14 · total 117
+derived: direct 104 · Depends 14 · total 118
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 96 |
+| `superuser` | 97 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **96 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **97 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -175,6 +175,7 @@ derived: direct 103 · Depends 14 · total 117
 | `routes/shell_routes.py` | `install_system_deps` | `POST /api/cookbook/install-system-deps` | installs OS packages, locally or over SSH, from an allowlist. `B543` |
 | `routes/shell_routes.py` | `rebuild_engine` | `POST /api/cookbook/rebuild-engine` | deletes the Forge-managed llama.cpp build, locally or on the selected server. `B543` |
 | `routes/workstation_routes.py` | `_watched` | `—` | not a route: `GET /api/workstation/screen` and `GET /api/workstation/control` ask it when a `person` is named — an admin may watch another person's workstation screen and who holds it, and only watch (the input, take-over and reset routes take no `person`). Without `person` the caller's own screen, open to anyone the workstation answers. Another person's screen is their data, so this stays the owner's. `B1424` |
+| `routes/workstation_routes.py` | `_own_image_admin` | `—` | not a route: `GET /api/workstation/own-images`, `PUT /api/workstation/own-images/upload`, `POST /api/workstation/own-images/link` and `DELETE /api/workstation/own-images/{image}` ask it — the VM workstation's library of operating-system images an admin gives it, and so which system each person's machine boots (the owner, 2026-12-10: *"For admin controls, admin only."*). The three that change it also ask `request_is_a_person`. The owner's decision, like who may use the workstation at all. Images of your own |
 | `routes/person_network_routes.py` | `everyones_networks` | `GET /api/networks/people` | every person's own networks — names, hosts, ranges, trust — and of a linked vault login only that one is linked, never which item or anything in it. Other people's data: the owner's omni-sight (`D-2026-10-25-04` §5). `B1475` |
 | `routes/label_routes.py` | `admin_catalog` | `GET /api/admin/labels` | the sensitivity-label catalog with every control and where each label's key lives. `B2415` |
 | `routes/label_routes.py` | `admin_add` | `POST /api/admin/labels` | adds a sensitivity label, which decides how every user's chats under it are stored. `B2415` |
@@ -239,7 +240,7 @@ through `from … import require_operator as X`, excluding `core/middleware.py` 
 same question asked to decide what a route *shows*, never whether it answers — is not a
 site: the endpoint list and its models (the retired `power-user` tier) ask it.
 
-derived-operator: direct 65 · Depends 7 · total 72
+derived-operator: direct 66 · Depends 7 · total 73
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -251,6 +252,7 @@ derived-operator: direct 65 · Depends 7 · total 72
 | `routes/auth_routes.py` | `set_features` | `POST /api/auth/features` | the instance's UI feature toggles. Not auth-exempt since `B542`; on this gate since `B543` |
 | `routes/auth_routes.py` | `settings_flag_sources` | `GET /api/auth/settings/flag-sources` | which layer — setting, environment, default — answers each tri-state flag. `B543` |
 | `routes/auth_routes.py` | `settings_ranges` | `GET /api/auth/settings/ranges` | the range each whole-number setting is held to, for the Settings fields that write them. `B1539` |
+| `routes/auth_routes.py` | `settings_limit_sources` | `GET /api/auth/settings/limit-sources` | every instance-wide limit with its effective value and the layer — setting, environment, default — that decided it, for the Limits card. `B2514` |
 | `routes/codex_routes.py` | `_require_cookbook_scope` | `—` | not a route: the helper nine Codex cookbook routes call. It demands the scope from a bearer token and admin from a cookie session, and its docstring is the clearest statement in the tree of why cookbook is gated — host topology, task logs, tmux commands, model-serving controls |
 | `routes/cookbook_routes.py` | `cookbook_tasks_status` | `GET /api/cookbook/tasks/status` | progress of in-flight downloads and serves |
 | `routes/cookbook_routes.py` | `get_cookbook_state` | `GET /api/cookbook/state` | the serve-state file: which models are up, on which hosts |
@@ -362,7 +364,7 @@ The largest file in the fifteen and the one that matters most. Until `B543` (202
 
 The four role routes (`P11-02`) were the first here on `require_admin`, and they are the reason § A's superuser tier moved from 37 to 41 and this file's count from 35 to 39.
 
-routes: 67
+routes: 68
 
 | route | handler | gate | intended |
 |---|---|---|---|
@@ -401,6 +403,7 @@ routes: 67
 | `POST /api/auth/networks/devices/name` | `name_network_device` | `middleware + require_operator` | yes — the operator's (`B683`: an admin, or a person an admin let run the instance), and since `B543` a shared gate says so: the hand-rolled `_get_current_user` + `is_admin` it used is gone from this file. |
 | `GET /api/auth/settings/flag-sources` | `settings_flag_sources` | `middleware + require_operator` | yes — the operator's (`B683`: an admin, or a person an admin let run the instance), and since `B543` a shared gate says so: the hand-rolled `_get_current_user` + `is_admin` it used is gone from this file. |
 | `GET /api/auth/settings/ranges` | `settings_ranges` | `middleware + require_operator` | yes — `B1539`: the bounds of settings only an admin writes; read by the admin's Settings fields. |
+| `GET /api/auth/settings/limit-sources` | `settings_limit_sources` | `middleware + require_operator` | yes — `B2514`: what each limit is now and which layer decided it, which reports the deploy environment as `/settings/flag-sources` does; writing the limits stays `require_admin` (`POST /api/auth/settings`). |
 | `POST /api/auth/settings` | `set_settings` | `middleware + require_admin` | yes — `B542`: exempt for GET only now, so the write that sets every app setting, credentials included, needs a session, and `require_admin` (`B543`) behind it. |
 | `GET /api/auth/integrations` | `list_integrations_route` | `middleware + require_user` | yes — `B1573`: anyone signed in, because a connection is its owner's (`P27-02`) and a member owns them too; the route answers and changes only the caller's own (another's is 404) and the shared (read-only, 403 naming whose), refuses `shared: true` from anyone the server does not call for, and a member's own is called from their workstation, never by the server (`integrations.calls_from_server`). |
 | `GET /api/auth/integrations/presets` | `list_presets` | `exempt` | yes — preset templates with `api_key` stripped in the comprehension; nothing instance-specific. |
@@ -600,11 +603,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **96 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **97 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  96 superuser sites moved. The only way to let someone keep the instance up was to make
+  97 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

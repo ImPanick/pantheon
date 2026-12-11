@@ -54,6 +54,37 @@ change to the others.
 | Linux   | `workstation-vm` | 7040 | `workstation-vm` | `workstation-vm-pairing` | `PANTHEON_WORKSTATION_VM_URL`     |
 | Android | `android-vm`     | 7993 | `android-vm`     | `android-vm-pairing`     | `PANTHEON_ANDROID_URL`            |
 
+## Images of your own
+
+An admin can give the Linux desktop service an operating-system image of
+their own, and choose who runs it. Admins only: the image is uploaded to the
+service (or fetched by Pantheon from a link) and kept there, in
+`own-images/` on its state volume.
+
+- **What it takes.** A live ISO, a raw disk image or a qcow2, up to 128 GiB
+  and the space the volume has free. The service reads the format from the
+  file itself. It refuses anything else, and a qcow2 that points at another
+  file (a backing file or a data file), because that file could be someone
+  else's disk.
+- **How it runs.** A person given an image gets it as their machine. Every
+  start boots it on a fresh throwaway disk: an empty disk beside an ISO, or a
+  copy-on-write layer over a raw or qcow2 image. Every stop throws that disk
+  away. The image itself is never written, and the person's own Pantheon
+  machine is kept, untouched, for when they are moved back.
+- **What reaches it.** Nothing of Pantheon's is inside, so only its screen,
+  keyboard and mouse: the service takes pictures of the screen and types and
+  clicks through QEMU. Commands, files, the browser and the phone say they
+  are not available, and the desktop shows as pictures instead of a live
+  stream. Taking over works as usual.
+- **Its limits.** The admin's memory, processors and running cap apply, and
+  so does the network: *none* is no network, *full* is the internet, and
+  *internet only* is no network either, because nothing inside can hold it.
+  It boots with a BIOS, not UEFI, so an image that only boots with UEFI does
+  not start. A person on the shared machine runs Pantheon's desktop there,
+  whatever image is chosen for them.
+- **Removing an image** powers off every machine running it and puts its
+  people back on Pantheon's desktop first.
+
 ## The Android VM service
 
 `android-vm` runs the native Android host (`workstation/native_android/`) in a

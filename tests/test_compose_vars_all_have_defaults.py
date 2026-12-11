@@ -55,8 +55,15 @@ def test_the_tts_cache_limit_keeps_its_number_in_one_place():
     """`Law 13`. The fix is `${VAR:-}` and not `${VAR:-524288000}` on purpose:
     the number belongs to the code that uses it, and writing it into three
     compose files would be three more places to change it."""
+    # `B2514` moved the number's home to `src/upload_limits.py`, beside the other
+    # byte caps' defaults, so the Limits card can read it without importing the
+    # speech engines. The service reads the name, and carries no copy of its own.
+    home = (_REPO / "src" / "upload_limits.py").read_text(encoding="utf-8")
+    assert "DEFAULT_TTS_CACHE_MAX_BYTES = 500 * 1024 * 1024" in home, (
+        "the TTS default moved; this test names its home")
     service = (_REPO / "services" / "tts" / "tts_service.py").read_text(encoding="utf-8")
-    assert "500 * 1024 * 1024" in service, "the TTS default moved; this test names its home"
+    assert "DEFAULT_TTS_CACHE_MAX_BYTES" in service, "the service no longer reads the one number"
+    assert "500 * 1024 * 1024" not in service, "the service carries a second copy of the number"
     for path in _COMPOSE:
         # Comments stripped: the fix's own comment explains why the number is
         # *not* written here, and a naive substring test fails on the prose

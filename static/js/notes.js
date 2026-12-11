@@ -15,6 +15,11 @@ import { topToolWindowZ, topPortalZ } from './toolWindowZOrder.js';
 import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
 import { chevronIcon, stopIcon } from './icons.js';
 import { getNotes } from './appConfig.js';   // `B1228`
+// `B2490`: a note's text is markdown, written in the documents' Visual
+// editor and shown with the renderer the chat and the documents use.
+import markdownModule from './markdown.js';
+import { tickBox, tickLineOf, lineForBox } from './markdown/taskTicks.js';   // `B2493`
+import { attachNoteEditor, noteBase, draftFromSave, versionWho, versionPreview, sharedLine, sharedSavePayload } from './noteEditor.js';
 import { quietIfUnreached } from './presets.js';   // `B1256` (`B1228`: `getNotes` marks an unreached read itself)
 
 import { scrollBehavior } from './motion.js';
@@ -26,6 +31,10 @@ let _notes = [];
 // `_notes` to [] and the pane said "No notes yet." over it — an empty state
 // that was really a broken one.
 let _notesError = '';
+// `B2492`. Notes other accounts shared with this one, as the server shows an
+// invitee: their words and whose they are. Kept apart from `_notes`, which
+// the badge and the reminders read, so a shared note fires no reminder here.
+let _sharedNotes = [];
 let _editingId = null;
 let _selectedIds = new Set();
 let _activeLabel = null;
@@ -512,6 +521,7 @@ async function _fetchNotes() {
     _notes = data.notes || data || [];
     _notesError = '';
     if (!archived) _activeNotesRead = true;
+    if (!archived) _sharedNotes = await _fetchSharedNotes();
   } catch (e) {
     // `B1256`: offline is the page's news, said once (`presets.js`).
     if (!quietIfUnreached(e, 'Notes')) console.error('Failed to fetch notes:', e);
@@ -522,14 +532,36 @@ async function _fetchNotes() {
   }
 }
 
-async function _saveNote(note) {
+// `B2492`: notes shared with this account. A failure leaves the section out;
+// the person's own notes still show.
+async function _fetchSharedNotes() {
+  try {
+    const res = await fetch(`${API_BASE}/api/notes/shared`, { credentials: 'same-origin' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.notes) ? data.notes : [];
+  } catch {
+    return [];
+  }
+}
+
+async function _saveNote(note, { base = null } = {}) {
   const method = note.id ? 'PUT' : 'POST';
   const url = note.id ? `${API_BASE}/api/notes/${note.id}` : `${API_BASE}/api/notes`;
   const res = await fetch(url, {
     method, credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(note),
+    body: JSON.stringify(base && note.id ? { ...note, base } : note),
   });
+  // `B2490`: the note changed somewhere else since the form opened. The
+  // server saved nothing and sends the newer copy.
+  if (res.status === 409) {
+    const data = await res.json().catch(() => null);
+    const err = new Error('This note changed somewhere else');
+    err.stale = true;
+    err.current = data && data.detail && data.detail.note ? data.detail.note : null;
+    throw err;
+  }
   if (!res.ok) throw new Error('Failed to save note');
   return await res.json();
 }
@@ -615,6 +647,64 @@ function _linkify(s) {
     const href = url.startsWith('www.') ? `https://${url}` : url;
     return `<a href="${_attrEsc(href)}" class="note-link" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${url}</a>` + (url !== m ? m.slice(url.length) : '');
   });
+}
+// `B2490`. A note's text as the reader sees it: markdown, drawn by the
+// renderer the chat and the documents' Preview use (links open in a new tab,
+// raw HTML is cleaned), with `:shortcodes:` left as typed.
+function _noteHtml(s) {
+  return markdownModule.mdToHtml(s || '', { shortcodes: false });
+}
+// `B2493`. A note drawn for someone who can only read it: its task boxes show
+// ticked or not, but are not boxes to press (`chat.js` ticks any drawn box in
+// place, which here would change the page and not the note).
+function _noteHtmlReadOnly(s) {
+  return _noteHtml(s).replace(
+    /<span class="task-check" role="checkbox" tabindex="0" aria-checked="(true|false)" aria-label="Done"><\/span>/g,
+    (_m, done) => `<span class="task-check" role="img" aria-label="${done === 'true' ? 'Done' : 'Not done'}"></span>`);
+}
+// The start of a written note that its card draws.
+function _notePreviewText(note) {
+  const fullText = note.content || '';
+  return fullText.length > 600 ? fullText.slice(0, 600) + '…' : fullText;
+}
+// `B2493`. The owner, 2026-12-09: "Tick boxes in written notes". A box in a
+// written note is a `- [ ]` line of its text; ticking it from the card changes
+// that one character and saves the note, sent with the text it was ticked
+// from so a newer copy elsewhere is not written over (`B2490`).
+async function _tickCardBox(card, box) {
+  const note = card && _notes.find(n => n.id === card.dataset.noteId);
+  const preview = box.closest('.note-content-preview');
+  if (!note || !preview || String(note.id).startsWith('tmp_')) return;
+  const n = [...preview.querySelectorAll('.task-check[role="checkbox"]')].indexOf(box);
+  const shown = _notePreviewText(note);
+  const before = note.content || '';
+  const line = lineForBox(shown, n, _noteHtml);
+  const ticked = line < 0 ? null : tickLineOf(before, shown, line);
+  if (!ticked) {
+    uiModule.showError('This box could not be matched to a line of the note, so it was not ticked. Open the note to change it.');
+    return;
+  }
+  note.content = ticked.text;
+  preview.innerHTML = _noteHtml(_notePreviewText(note));
+  try {
+    const saved = await _saveNote({ id: note.id, content: ticked.text }, { base: { content: before } });
+    if (saved && typeof saved === 'object') Object.assign(note, saved);
+  } catch (err) {
+    const i = _notes.findIndex(x => x.id === note.id);
+    if (err && err.stale) {
+      if (i >= 0 && err.current) _notes[i] = err.current;
+      uiModule.showError('This note changed somewhere else, so the tick was not saved. It shows the newer copy now.');
+    } else {
+      if (i >= 0) _notes[i].content = before;
+      uiModule.showError('The tick could not be saved. Try again in a moment.');
+    }
+    _renderNotes();
+  }
+}
+// The Visual editor in place of a note's textarea (`noteEditor.js`).
+function _attachLiveEditor(textarea) {
+  if (!textarea) return;
+  attachNoteEditor(textarea, { draw: markdownModule.drawLiveBlock });
 }
 function _uid() { return Math.random().toString(36).slice(2, 10); }
 
@@ -2140,11 +2230,11 @@ function _renderNotes() {
       }
       contentHtml += '</div>';
     } else {
-      const fullText = note.content || '';
-      const preview = fullText.length > 600 ? fullText.slice(0, 600) + '…' : fullText;
-      // _linkify already calls _esc internally, so URLs become clickable
-      // anchors (used by e.g. the "remind me to reply" email deep-link).
-      contentHtml = preview ? `<div class="note-content-preview">${_linkify(preview)}</div>` : '';
+      const preview = _notePreviewText(note);
+      // The renderer turns bare URLs into links too (used by e.g. the
+      // "remind me to reply" email deep-link).
+      // `B2490`: drawn as markdown, like the editor shows it.
+      contentHtml = preview ? `<div class="note-content-preview note-md">${_noteHtml(preview)}</div>` : '';
     }
 
     const isBg = _isBgImage(note.color);
@@ -2195,6 +2285,7 @@ function _renderNotes() {
       ${contentHtml}
       ${_hasItems(note) ? `<div class="note-cl-quickadd"><input type="text" class="note-cl-quickadd-input" placeholder="+ Add item" data-note-id="${note.id}" /></div>` : ''}
       ${reminderTagHtml}
+      ${note.shared_count ? `<div class="note-card-shared" title="Shared with ${note.shared_count} ${note.shared_count === 1 ? 'account' : 'accounts'}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Shared with ${note.shared_count}</span></div>` : ''}
       ${noteTags.length ? `<div class="note-card-label">${noteTags.map(t => `<button type="button" class="note-card-label-chip" data-note-label-filter="${_esc(t)}" title="Filter #${_esc(t)}">#${_esc(t)}</button>`).join(' ')}</div>` : ''}
       <div class="note-card-actions">
         <div class="note-card-colors">${colorDots}</div>
@@ -2247,6 +2338,7 @@ function _renderNotes() {
     }
   }
 
+  _renderSharedInto(body);  // `B2492`
   _bindCardEvents(body);
   _animateReflow(prevPositions);
   _applyMasonry(body);
@@ -2269,7 +2361,7 @@ function _applyMasonry(body) {
   if (_masonryObserver) { try { _masonryObserver.disconnect(); } catch {} _masonryObserver = null; }
   if (!isGrid) {
     // Clear any leftover inline spans so list view lays out normally.
-    body.querySelectorAll('.note-card, .notes-labels-bar, .notes-quick-add, .note-form').forEach(c => { c.style.gridRowEnd = ''; });
+    body.querySelectorAll('.note-card, .notes-labels-bar, .notes-quick-add, .note-form, .notes-shared-section').forEach(c => { c.style.gridRowEnd = ''; });
     return;
   }
   const ROW_PX = 4;
@@ -2285,6 +2377,10 @@ function _applyMasonry(body) {
       const shave = isMobileGrid ? 4 : 0;
       quickAdd.style.gridRowEnd = `span ${Math.max(1, spanForHeight(quickAdd.scrollHeight + 10) - shave)}`;
     }
+    body.querySelectorAll('.notes-shared-section').forEach(sec => {
+      sec.style.gridColumn = '1 / -1';
+      sec.style.gridRowEnd = `span ${spanForHeight(sec.scrollHeight + 8)}`;
+    });
     body.querySelectorAll('.note-form').forEach(form => {
       form.style.gridColumn = '1 / -1';
       const isDrawForm = !!form.querySelector('.note-form-type-seg.is-draw');
@@ -2317,7 +2413,7 @@ function _applyMasonry(body) {
       if (fullRowsChanged) recomputeFullRows();
     });
     body.querySelectorAll('.note-card').forEach(c => _masonryObserver.observe(c));
-    body.querySelectorAll('.notes-labels-bar, .notes-quick-add, .note-form').forEach(c => _masonryObserver.observe(c));
+    body.querySelectorAll('.notes-labels-bar, .notes-quick-add, .note-form, .notes-shared-section').forEach(c => _masonryObserver.observe(c));
   }
 }
 
@@ -2490,7 +2586,23 @@ function _bindCardEvents(body) {
   });
   // Click content — edit, or toggle select in select mode
   body.querySelectorAll('.note-content-preview').forEach(el => {
-    el.addEventListener('click', (e) => { e.stopPropagation(); tapToEditOrSelect(el.closest('.note-card')); });
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      // `B2490`: a link in the note opens; it does not open the editor too.
+      if (e.target.closest('a[href]')) return;
+      // `B2493`: a task box ticks, out of select mode.
+      const box = !_selectMode && e.target.closest('.task-check[role="checkbox"]');
+      if (box) { _tickCardBox(el.closest('.note-card'), box); return; }
+      tapToEditOrSelect(el.closest('.note-card'));
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      const box = !_selectMode && e.target.closest?.('.task-check[role="checkbox"]');
+      if (!box) return;
+      e.preventDefault();
+      e.stopPropagation();
+      _tickCardBox(el.closest('.note-card'), box);
+    });
   });
   // Click empty area of checklist preview (not on checkbox/X) — edit
   body.querySelectorAll('.note-checklist-preview').forEach(el => {
@@ -2965,7 +3077,7 @@ function _bindCardEvents(body) {
   if (!_isNotesMobileMode()) {
     body.querySelectorAll('.note-card').forEach(card => {
       card.addEventListener('dragstart', (e) => {
-        if (e.target.closest('.note-checkbox, .note-card-x, .note-card-select, .note-card-pin, .note-card-action, .note-card-color-dot, .note-card-title, .note-card-edit, .note-card-edit-corner, .note-card-done, .note-card-corner-menu, .note-agent-tag, .note-card-label-chip')) {
+        if (e.target.closest('.note-checkbox, .task-check, .note-card-x, .note-card-select, .note-card-pin, .note-card-action, .note-card-color-dot, .note-card-title, .note-card-edit, .note-card-edit-corner, .note-card-done, .note-card-corner-menu, .note-agent-tag, .note-card-label-chip')) {
           e.preventDefault();
           return;
         }
@@ -3037,7 +3149,7 @@ function _bindCardEvents(body) {
     let startX = 0, startY = 0;
     const LONG_PRESS_MS = 350;
     const MOVE_THRESHOLD_PX = 8;
-    const _selectorSkip = '.note-checkbox, .note-card-x, .note-card-select, .note-card-pin, .note-card-action, .note-card-color-dot, .note-card-title, .note-card-edit, .note-card-edit-corner, .note-card-done, .note-card-corner-menu, .note-agent-tag, .note-card-label-chip, input, textarea, button, a';
+    const _selectorSkip = '.note-checkbox, .task-check, .note-card-x, .note-card-select, .note-card-pin, .note-card-action, .note-card-color-dot, .note-card-title, .note-card-edit, .note-card-edit-corner, .note-card-done, .note-card-corner-menu, .note-agent-tag, .note-card-label-chip, input, textarea, button, a';
 
     // Anchor for the finger-follow transform. Recomputed after every swap so
     // the card stays under the finger across reorderings.
@@ -3215,6 +3327,9 @@ function _applyDraftToNote(note, id) {
 
 function _buildForm(note = null) {
   const isEdit = note && note.id;
+  // `B2490`: the note as the list had it when the form opened (not the
+  // draft laid over it), sent with the save so a newer copy is not lost.
+  const _base = isEdit ? noteBase(_notes.find(n => n.id === note.id)) : null;
   const type = note?.note_type || 'note';
   const color = note?.color || '';
   const items = note?.items || [{ id: _uid(), text: '', done: false }];
@@ -3273,6 +3388,12 @@ function _buildForm(note = null) {
       <input type="text" class="note-form-label" value="${_esc(note?.label || '')}" placeholder="#tag1 #tag2" title="Tag(s) — space-separated" />
       <div class="note-form-actions-group">
         ${isEdit ? `
+        <button type="button" class="note-form-text-btn note-form-history-btn note-form-collapsible" title="Earlier versions of this note" aria-expanded="false">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/><polyline points="12 7 12 12 15 14"/></svg><span class="nft-label">History</span>
+        </button>
+        <button type="button" class="note-form-text-btn note-form-share-btn note-form-collapsible" title="Share this note with another account" aria-expanded="false">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg><span class="nft-label">Share</span>
+        </button>
         <button type="button" class="note-form-text-btn note-form-archive-btn note-form-collapsible" title="Archive">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 002 2h12a2 2 0 002-2V8"/><path d="M10 12h4"/></svg><span class="nft-label">Archive</span>
         </button>
@@ -3371,6 +3492,7 @@ function _buildForm(note = null) {
           || (_stashedTodoItems || _stashedGoalItems || []).map(i => i.text).join('\n');
         bodyEl.innerHTML = `<textarea class="note-form-content" placeholder="Take a note..." rows="4">${_esc(text)}</textarea>`;
         _wireHashtag(bodyEl.querySelector('.note-form-content'));
+        _attachLiveEditor(bodyEl.querySelector('.note-form-content'));   // `B2490`
       }
       const focusEl = newType === 'note'
         ? bodyEl.querySelector('.note-form-content')
@@ -3885,6 +4007,9 @@ function _buildForm(note = null) {
   }
   _wireHashtag(form.querySelector('.note-form-title'));
   _wireHashtag(form.querySelector('.note-form-content'));
+  // `B2490`: the note's text in the documents' Visual editor. It loads the
+  // first time; the textarea works until it has, and stays what Save reads.
+  _attachLiveEditor(form.querySelector('.note-form-content'));
   // Pressing Enter in the tag field commits the current word as its own tag
   // and parks the cursor after a trailing space, so the next word becomes a
   // separate tag rather than overwriting the previous one.
@@ -4011,7 +4136,7 @@ function _buildForm(note = null) {
     }
     _renderNotes();
     // Background save
-    _saveNote(payload).then(saved => {
+    _saveNote(payload, { base: _base }).then(saved => {
       if (!isEdit && saved && saved.id) {
         // Replace temp ID with real one from server. AND re-render — the
         // existing card's `data-note-id="tmp_xxx"` is stale after Object.assign
@@ -4022,6 +4147,16 @@ function _buildForm(note = null) {
         _renderNotes();
       }
     }).catch(err => {
+      if (err && err.stale && isEdit) {
+        // `B2490`: refused, not lost. The person's version goes back into the
+        // draft this note's form restores, and the list shows the newer copy.
+        try { localStorage.setItem(_draftKey(note.id), JSON.stringify(draftFromSave(payload))); } catch {}
+        const i = _notes.findIndex(n => n.id === note.id);
+        if (i >= 0 && err.current) _notes[i] = err.current;
+        _renderNotes();
+        uiModule.showError('This note changed somewhere else before you saved, so your save did not go through. Your text is kept: open the note to see it and save again.');
+        return;
+      }
       uiModule.showError('Save failed: ' + err.message);
       _fetchNotes().then(() => _renderNotes());
     });
@@ -4081,11 +4216,356 @@ function _buildForm(note = null) {
     });
   });
 
+  // `B2491`: earlier versions of the note's words, each one put back with a press.
+  if (isEdit) _wireNoteHistory(form, note.id);
+  // `B2492`: share the note with another account by name.
+  if (isEdit) _wireNoteShare(form, note.id);
+
   // Autosave a draft to localStorage on every change so unsaved edits
   // survive connection loss / reload / accidental close.
   _wireDraftAutosave(form, isEdit ? note.id : '__new__');
 
   return form;
+}
+
+// `B2491`. The History control: the note's kept versions (the words each
+// edit replaced, newest first), and Restore on each. The newest one, when the
+// assistant's edit replaced it, reads "Undo", since putting it back undoes
+// that edit. A restore keeps the words it replaces too, so it can be undone.
+function _wireNoteHistory(form, noteId) {
+  const btn = form.querySelector('.note-form-history-btn');
+  if (!btn) return;
+  let panel = null;
+  const close = () => {
+    panel?.remove();
+    panel = null;
+    btn.setAttribute('aria-expanded', 'false');
+  };
+  const when = (iso) => {
+    const d = iso ? new Date(iso) : null;
+    return d && !isNaN(d) ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  };
+  const head = '<div class="note-history-head">Earlier versions</div>';
+  // An empty or failed history is a list's state, so it takes the shared shape.
+  const state = (spec) => {
+    panel.innerHTML = head;
+    const box = document.createElement('div');
+    panel.appendChild(box);
+    uiModule.renderEmptyState(box, { icon: null, ...spec });
+  };
+  const draw = (versions) => {
+    if (!panel) return;
+    if (!versions.length) {
+      state({ kind: 'empty', title: 'None yet', message: "A version is kept when an edit changes this note's words." });
+      return;
+    }
+    panel.innerHTML = `<div class="note-history-head">Earlier versions</div>
+      <ul class="note-history-list">${versions.map((v, i) => `
+        <li class="note-history-row">
+          <div class="note-history-meta"><span class="note-history-who">${_esc(versionWho(v.source))}</span><time datetime="${_attrEscRaw(v.created_at || '')}">${_esc(when(v.created_at))}</time></div>
+          <div class="note-history-preview">${_esc(versionPreview(v))}</div>
+          <button type="button" class="note-form-text-btn note-history-restore" data-vid="${_attrEscRaw(v.id)}" data-label="${i === 0 && v.source === 'agent' ? 'Undo' : 'Restore'}">${i === 0 && v.source === 'agent' ? 'Undo' : 'Restore'}</button>
+        </li>`).join('')}
+      </ul>`;
+  };
+  const restore = async (vid, label) => {
+    const ask = label === 'Undo'
+      ? "Undo the assistant's edit? Its words are kept as a version too."
+      : "Put this version back? The note's current words are kept as a version too.";
+    if (uiModule.styledConfirm) {
+      if (!(await uiModule.styledConfirm(ask, { confirmText: label }))) return;
+    } else if (!confirm(ask)) return;
+    let updated;
+    try {
+      const res = await fetch(`${API_BASE}/api/notes/${noteId}/versions/${encodeURIComponent(vid)}/restore`,
+        { method: 'POST', credentials: 'same-origin' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      updated = await res.json();
+    } catch {
+      uiModule.showError('Could not put that version back');
+      return;
+    }
+    _clearDraft(noteId);
+    const i = _notes.findIndex(n => n.id === noteId);
+    if (i >= 0) _notes[i] = updated;
+    uiModule.showToast(label === 'Undo' ? "The assistant's edit is undone" : 'Version put back');
+    if (form.closest('.note-fullscreen-overlay')) _closeMobileFullscreenEdit({ save: false });
+    _renderNotes();
+  };
+  btn.addEventListener('click', async () => {
+    if (panel) { close(); return; }
+    panel = document.createElement('div');
+    panel.className = 'note-history';
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', 'Earlier versions of this note');
+    form.appendChild(panel);
+    btn.setAttribute('aria-expanded', 'true');
+    panel.addEventListener('click', (e) => {
+      const b = e.target.closest('.note-history-restore');
+      if (b) restore(b.dataset.vid, b.dataset.label);
+    });
+    await load();
+  });
+  async function load() {
+    if (!panel) return;
+    panel.innerHTML = '<p class="note-history-loading">Loading earlier versions\u2026</p>';
+    try {
+      const res = await fetch(`${API_BASE}/api/notes/${noteId}/versions`, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      draw(Array.isArray(data.versions) ? data.versions : []);
+    } catch (err) {
+      if (panel) state({ kind: 'error', title: 'Could not load earlier versions', reason: err?.message, onRetry: load });
+    }
+  }
+}
+
+// `B2492`. The Share control: who the note is shared with (each one's role
+// can be changed or the share taken back), and a name and a role to share it
+// with one more account. The server checks the name and refuses a stranger.
+async function _noteShareCall(url, opts = {}) {
+  const res = await fetch(url, { credentials: 'same-origin', ...opts });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const said = data && typeof data.detail === 'string' ? data.detail : 'The share did not go through.';
+    throw new Error(said);
+  }
+  return data;
+}
+
+function _wireNoteShare(form, noteId) {
+  const btn = form.querySelector('.note-form-share-btn');
+  if (!btn) return;
+  let panel = null;
+  const base = `${API_BASE}/api/notes/${noteId}/shares`;
+  const roleSelect = (cls, role) => `<select class="${cls}" aria-label="What they can do">
+      <option value="viewer"${role === 'viewer' ? ' selected' : ''}>Can read</option>
+      <option value="editor"${role === 'editor' ? ' selected' : ''}>Can edit</option>
+    </select>`;
+  const setCount = (n) => {
+    const i = _notes.findIndex(x => x.id === noteId);
+    if (i >= 0) _notes[i] = { ..._notes[i], shared_count: n };
+  };
+  const draw = (shares) => {
+    if (!panel) return;
+    setCount(shares.length);
+    panel.innerHTML = `<div class="note-history-head">Share this note</div>
+      <div class="note-share-add-row">
+        <input type="text" class="note-share-name" placeholder="Account name" aria-label="Account name" autocomplete="off" />
+        ${roleSelect('note-share-role', 'viewer')}
+        <button type="button" class="note-form-text-btn note-share-add">Share</button>
+      </div>
+      ${shares.length ? `<ul class="note-history-list">${shares.map(sh => `
+        <li class="note-share-row" data-share-id="${_attrEscRaw(sh.id)}">
+          <span class="note-share-who">${_esc(sh.invitee)}</span>
+          ${roleSelect('note-share-row-role', sh.role)}
+          <button type="button" class="note-form-text-btn note-share-remove">Remove</button>
+        </li>`).join('')}</ul>` : ''}`;
+    // Nobody on the list yet is the list's empty state, in the shared shape.
+    if (!shares.length) {
+      const box = document.createElement('div');
+      panel.appendChild(box);
+      uiModule.renderEmptyState(box, {
+        kind: 'empty', icon: null, title: 'Only you can see this note',
+        message: 'An account you share it with can read it, or edit its words.',
+      });
+    }
+  };
+  const load = async () => {
+    try {
+      const data = await _noteShareCall(base);
+      draw(Array.isArray(data?.shares) ? data.shares : []);
+    } catch (e) {
+      if (!panel) return;
+      panel.innerHTML = '<div class="note-history-head">Share this note</div>';
+      const box = document.createElement('div');
+      panel.appendChild(box);
+      uiModule.renderEmptyState(box, {
+        kind: 'error', icon: null, title: 'Could not load who can see this note',
+        reason: e.message, onRetry: load,
+      });
+    }
+  };
+  const put = async (invitee, role) => {
+    await _noteShareCall(base, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invitee, role }),
+    });
+  };
+  btn.addEventListener('click', async () => {
+    if (panel) {
+      panel.remove();
+      panel = null;
+      btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    panel = document.createElement('div');
+    panel.className = 'note-history note-share';
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', 'Share this note');
+    panel.innerHTML = '<p class="note-history-loading">Loading who can see this note\u2026</p>';
+    form.appendChild(panel);
+    btn.setAttribute('aria-expanded', 'true');
+    panel.addEventListener('click', async (e) => {
+      if (e.target.closest('.note-share-add')) {
+        const name = (panel.querySelector('.note-share-name')?.value || '').trim();
+        const role = panel.querySelector('.note-share-role')?.value || 'viewer';
+        if (!name) { panel.querySelector('.note-share-name')?.focus(); return; }
+        try {
+          await put(name, role);
+          uiModule.showToast(`Shared with ${name}`);
+          await load();
+        } catch (err) { uiModule.showError(err.message); }
+        return;
+      }
+      const rm = e.target.closest('.note-share-remove');
+      if (rm) {
+        const row = rm.closest('.note-share-row');
+        const who = row?.querySelector('.note-share-who')?.textContent || 'this account';
+        try {
+          await _noteShareCall(`${API_BASE}/api/notes/${noteId}/shares/${encodeURIComponent(row.dataset.shareId)}`, { method: 'DELETE' });
+          uiModule.showToast(`${who} no longer has this note`);
+          await load();
+        } catch (err) { uiModule.showError(err.message); }
+      }
+    });
+    panel.addEventListener('change', async (e) => {
+      const sel = e.target.closest('.note-share-row-role');
+      if (!sel) return;
+      const who = sel.closest('.note-share-row')?.querySelector('.note-share-who')?.textContent || '';
+      try {
+        await put(who, sel.value);
+        uiModule.showToast(`${who} ${sel.value === 'editor' ? 'can edit' : 'can read'} this note`);
+      } catch (err) { uiModule.showError(err.message); await load(); }
+    });
+    panel.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.closest('.note-share-name')) {
+        e.preventDefault();
+        panel.querySelector('.note-share-add')?.click();
+      }
+    });
+    await load();
+  });
+}
+
+// `B2492`. "Shared with you": notes other accounts shared with this one,
+// after the person's own, in the active view. Each opens in its own dialog,
+// not the note form, because the note is not theirs to pin, tag, remind,
+// archive or delete.
+function _renderSharedInto(body) {
+  if (_showingArchived || _activeFilter || _activeLabel || !_sharedNotes.length) return;
+  const q = _searchQuery;
+  const list = q ? _sharedNotes.filter(n => [n.title, n.content, ...(n.items || []).map(it => it.text)]
+    .some(t => String(t || '').toLowerCase().includes(q))) : _sharedNotes;
+  if (!list.length) return;
+  const sec = document.createElement('section');
+  sec.className = 'notes-shared-section';
+  sec.setAttribute('aria-label', 'Shared with you');
+  sec.innerHTML = `<h3 class="notes-shared-head">Shared with you</h3>
+    <div class="notes-shared-list">${list.map(n => {
+      const preview = Array.isArray(n.items) && n.items.length
+        ? `<ul class="notes-shared-items">${n.items.slice(0, 6).map(it => `<li class="${it.done ? 'done' : ''}">${_esc(it.text)}</li>`).join('')}</ul>`
+        : `<div class="note-content-preview note-md">${_noteHtmlReadOnly(String(n.content || '').slice(0, 400))}</div>`;
+      return `<button type="button" class="notes-shared-card" data-shared-id="${_attrEscRaw(n.id)}">
+        <span class="notes-shared-title">${_esc(n.title || 'Untitled note')}</span>
+        <span class="notes-shared-who">${_esc(sharedLine(n))}</span>
+        ${preview}
+      </button>`;
+    }).join('')}</div>`;
+  body.appendChild(sec);
+  sec.addEventListener('click', (e) => {
+    if (e.target.closest('a[href]')) return;
+    const card = e.target.closest('.notes-shared-card');
+    const n = card && _sharedNotes.find(x => x.id === card.dataset.sharedId);
+    if (n) _openSharedNote(n);
+  });
+}
+
+function _sharedItemsHtml(items, canEdit) {
+  return `<ul class="note-shared-items">${items.map((it, i) => `
+    <li class="note-shared-item">
+      <input type="checkbox" class="note-shared-done" data-idx="${i}" ${it.done ? 'checked' : ''} ${canEdit ? '' : 'disabled'} aria-label="Done" />
+      ${canEdit
+        ? `<input type="text" class="note-shared-text-input" data-idx="${i}" value="${_attrEscRaw(it.text)}" aria-label="Item" />`
+        : `<span class="${it.done ? 'done' : ''}">${_esc(it.text)}</span>`}
+    </li>`).join('')}</ul>`;
+}
+
+function _openSharedNote(note) {
+  const canEdit = note.shared?.role === 'editor';
+  const isList = Array.isArray(note.items) && note.items.length > 0;
+  let opened = note;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal note-shared-modal';
+  overlay.style.zIndex = String(topPortalZ());   // above every open window, under the confirm it may ask
+  overlay.innerHTML = `<div class="modal-content note-shared-dialog" role="dialog" aria-modal="true" aria-labelledby="note-shared-heading">
+    <div class="modal-header"><h4 id="note-shared-heading">${_esc(sharedLine(note))}</h4></div>
+    <div class="modal-body">
+      ${canEdit
+        ? `<input type="text" class="note-shared-title" value="${_attrEscRaw(note.title || '')}" placeholder="Title" aria-label="Title" />`
+        : `<div class="note-shared-title-read">${_esc(note.title || 'Untitled note')}</div>`}
+      ${isList ? _sharedItemsHtml(note.items, canEdit)
+        : (canEdit
+          ? `<textarea class="note-form-content note-shared-text" rows="8" placeholder="Take a note...">${_esc(note.content || '')}</textarea>`
+          : `<div class="note-md note-shared-read">${_noteHtmlReadOnly(note.content || '')}</div>`)}
+      <p class="note-shared-msg" role="status"></p>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="confirm-btn confirm-btn-secondary note-shared-close">Close</button>
+      ${canEdit ? '<button type="button" class="confirm-btn confirm-btn-primary note-shared-save">Save</button>' : ''}
+    </div>
+  </div>`;
+  document.body.appendChild(overlay);
+  const prevFocus = document.activeElement;
+  const ta = overlay.querySelector('.note-shared-text');
+  if (ta) _attachLiveEditor(ta);
+  const msg = overlay.querySelector('.note-shared-msg');
+  let dirty = false;
+  overlay.addEventListener('input', () => { dirty = true; });
+  overlay.addEventListener('change', () => { dirty = true; });
+  const close = async () => {
+    if (canEdit && dirty && uiModule.styledConfirm
+        && !(await uiModule.styledConfirm('Close without saving your changes?', { confirmText: 'Close' }))) return;
+    document.removeEventListener('keydown', onKey, true);
+    overlay.remove();
+    try { prevFocus?.focus?.(); } catch {}
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape' && document.body.contains(overlay)) { e.preventDefault(); e.stopPropagation(); close(); }
+  };
+  document.addEventListener('keydown', onKey, true);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  overlay.querySelector('.note-shared-close').addEventListener('click', close);
+  overlay.querySelector('.note-shared-save')?.addEventListener('click', async () => {
+    const edited = {
+      title: overlay.querySelector('.note-shared-title')?.value ?? '',
+      content: ta ? ta.value : '',
+      items: isList ? [...overlay.querySelectorAll('.note-shared-item')].map((li, i) => ({
+        text: li.querySelector('.note-shared-text-input')?.value ?? (opened.items[i]?.text || ''),
+        done: !!li.querySelector('.note-shared-done')?.checked,
+      })) : [],
+    };
+    const { payload, base } = sharedSavePayload(opened, edited);
+    try {
+      const saved = await _saveNote(payload, { base });
+      const i = _sharedNotes.findIndex(x => x.id === note.id);
+      if (i >= 0) _sharedNotes[i] = saved;
+      dirty = false;
+      uiModule.showToast('Saved');
+      await close();
+      _renderNotes();
+    } catch (err) {
+      if (err.stale && err.current) {
+        // Someone changed it meanwhile. The person's words stay in the
+        // dialog; a second Save writes over the newer copy on purpose.
+        opened = err.current;
+        msg.textContent = 'This note changed since you opened it. Save again to replace that version with yours, or close to keep it.';
+      } else {
+        msg.textContent = 'Could not save. You may no longer have edit access to this note.';
+      }
+    }
+  });
+  (overlay.querySelector('.note-shared-title') || overlay.querySelector('.note-shared-close'))?.focus();
 }
 
 // Legacy goal-typed notes still render through this branch so existing
@@ -5534,8 +6014,8 @@ function _openMobileFullscreenEdit(id, fromCard) {
   const ta = form.querySelector('.note-form-content');
   if (ta && (note.content || '').trim()) {
     const reader = document.createElement('div');
-    reader.className = 'note-form-content-reader';
-    reader.innerHTML = _linkify(note.content || '');
+    reader.className = 'note-form-content-reader note-md';
+    reader.innerHTML = _noteHtml(note.content || '');   // `B2490`
     // `B1576`. The text editor is hidden behind this reading view until it
     // is pressed, so a keyboard has to be able to press it: focusable, and
     // pressed on Enter/Space by `a11y.js`'s delegated activation (a focused
@@ -5544,10 +6024,40 @@ function _openMobileFullscreenEdit(id, fromCard) {
     reader.dataset.a11yActivatable = '1';
     reader.title = 'Edit';
     ta.style.display = 'none';
+    // `B2490`: the Visual editor sits beside the textarea; it waits too.
+    form.classList.add('note-form-reading');
     ta.insertAdjacentElement('beforebegin', reader);
+    // `B2493`: a task box in the reading view ticks in the note's text, like
+    // a keystroke would: the form saves it with the rest when it closes.
+    // The view ticks its own copy of the words, the copy it drew, so box n
+    // is always the n-th box on screen, then hands the result to the text box.
+    let readerText = note.content || '';
+    const tickInReader = (box) => {
+      const n = [...reader.querySelectorAll('.task-check[role="checkbox"]')].indexOf(box);
+      const ticked = tickBox(readerText, n, _noteHtml);
+      if (!ticked) {
+        uiModule.showError('This box could not be matched to a line of the note, so it was not ticked. Edit the note to change it.');
+        return;
+      }
+      readerText = ticked.text;
+      ta.value = readerText;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      reader.innerHTML = _noteHtml(readerText);
+    };
+    reader.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      const box = e.target.closest?.('.task-check[role="checkbox"]');
+      if (!box) return;
+      e.preventDefault();
+      e.stopPropagation();
+      tickInReader(box);
+    }, true);
     reader.addEventListener('click', (e) => {
       if (e.target.closest('a')) return;  // let links open normally
+      const box = e.target.closest('.task-check[role="checkbox"]');
+      if (box) { e.stopPropagation(); tickInReader(box); return; }
       reader.remove();
+      form.classList.remove('note-form-reading');
       ta.style.display = '';
       // Let the browser place the cursor naturally — forcing
       // setSelectionRange right after focus() raced with the underlying

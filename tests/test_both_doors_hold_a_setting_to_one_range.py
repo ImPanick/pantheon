@@ -120,9 +120,12 @@ def test_every_ranged_setting_is_stored_the_same_through_both_doors(monkeypatch,
                 # `P22-17` adds the parked step's card deadline, for the
                 # same reason (`D-2026-10-02-01` §1). `P24-10` adds how many
                 # hired agents may run at once: an agent's own brake.
+                # `B2512` adds the largest image an admin may give the
+                # workstation: admin only (the owner, 2026-12-10).
                 assert key in ("approval_timeout_seconds",
                                "workflow_approval_timeout_seconds",
-                               "agents_max_concurrent"), (key, result)
+                               "agents_max_concurrent",
+                               "workstation_own_image_max_gib"), (key, result)
                 continue
             post({key: value})
             agent_stored = settings.load_settings()[key]

@@ -29,6 +29,7 @@ from src.settings_requests import (
 )
 from src.tool_utils import get_mcp_manager, _parse_tool_args
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
+from src.limit_panel import limit_label  # `B2514`: the Limits card's words, for the refusal
 
 logger = logging.getLogger(__name__)
 
@@ -758,6 +759,12 @@ _SELF_RESTRAINT_KEYS = frozenset({
     # use changes who their work sits beside, which only an admin decides.
     "workstation_vm_placement",
     "workstation_vm_placement_people",
+    # Images of your own (the owner, 2026-12-10: "For admin controls, admin
+    # only."): which operating system a person's machine boots is the
+    # machine the agent itself would be working in, and the cap is how much
+    # of the host's disk one image may take.
+    "workstation_own_image_people",
+    "workstation_own_image_max_gib",
     # `B980`: which certificate is trusted decides who receives the
     # token and every command over `https://`.
     "workstation_tls_pin",
@@ -862,6 +869,11 @@ _SELF_RESTRAINT_WHY = {
         "decides whether new people get a workstation machine of their own or share one",
     "workstation_vm_placement_people":
         "decides who has a workstation machine of their own and who shares one",
+    "workstation_own_image_people":
+        "decides which operating system each person's workstation machine runs, "
+        "which only an admin chooses",
+    "workstation_own_image_max_gib":
+        "is how large an image an admin may give the workstation, out of the host's disk",
 }
 
 # `B553`. Where a person can change each of those — the place the refusal
@@ -871,6 +883,9 @@ _SELF_RESTRAINT_WHY = {
 # control in the Settings page (`P12-07`, which would have added them, was
 # deferred: `D-2026-10-17-02` §5). A signpost to a panel with no such control is
 # worse than either a plain refusal or a working control (`Law 15`).
+# `B2514`: `P12-07` re-opened once a second account existed, and the six auth
+# throttles have controls on the Limits card; the approval deadlines and the
+# workstation's backend still have none.
 #
 # `(Settings section, the control's label, its element id)` where the page has
 # a control — the test holds the id and the label to `static/index.html` and
@@ -899,14 +914,21 @@ _SELF_RESTRAINT_WHERE = {
     "workstation_vm_placement": ("Workstation", "New people's machine", "ws-vm-placement"),
     "workstation_vm_placement_people": (
         "Workstation", "Each person's machine", "ws-vm-placement-people"),
+    "workstation_own_image_people": ("Workstation", "Who runs one", "ws-own-image-people"),
+    "workstation_own_image_max_gib": ("Workstation", "Largest image", "ws-own-image-max"),
     "approval_timeout_seconds": None,
     "workflow_approval_timeout_seconds": None,
-    "auth_login_rate_limit": None,
-    "auth_login_rate_window_seconds": None,
-    "auth_signup_rate_limit": None,
-    "auth_signup_rate_window_seconds": None,
-    "auth_setup_rate_limit": None,
-    "auth_setup_rate_window_seconds": None,
+    # `B2514`. The Limits card in Settings → System has a control for each of
+    # the six throttles now (`P12-07`, re-opened). The words are
+    # `limit_panel`'s, which the card's markup carries beside each control.
+    **{key: ("System", limit_label(key), f"set-limit-{key}") for key in (
+        "auth_login_rate_limit",
+        "auth_login_rate_window_seconds",
+        "auth_signup_rate_limit",
+        "auth_signup_rate_window_seconds",
+        "auth_setup_rate_limit",
+        "auth_setup_rate_window_seconds",
+    )},
 }
 
 
