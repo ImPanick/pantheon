@@ -53,7 +53,8 @@ KEPT_EVENT_KINDS = ("label_audit",)
 #: `FORMER_MEMBER` over a contribution and keeps its words (the owner,
 #: 2026-12-11: *"Nothing they commented on or contributed is deleted"*) and
 #: clears an assignment; the export carries what the person wrote. A rename
-#: moves all of them, with `design_shares.invitee` and `boards.members`.
+#: moves all of them. Shares are grants filed by account id (`B2554`), so a
+#: rename leaves them be and an erase revokes them (`src.access.forget_account`).
 PERSON_REFERENCES = (
     ("board_card_comments", "author", "former", True),
     ("board_cards", "created_by", "former", True),
@@ -106,8 +107,6 @@ def _person_tables():
             out.append((table, "owner"))
         if table.name in ACCOUNT_TABLES and "account" in cols:
             out.append((table, "account"))
-        if table.name == "design_shares" and "invitee" in cols:
-            out.append((table, "invitee"))
         if table.name == "email_account_owner_locks" and "owner_key" in cols:
             out.append((table, "owner_key"))
     return out
@@ -120,52 +119,20 @@ def _reference_columns():
     return [(tables[t], c) for t, c, _, _ in PERSON_REFERENCES if t in tables]
 
 
-def _members_list(raw: Any) -> List[Any]:
-    try:
-        value = json.loads(raw or "[]")
-    except (TypeError, ValueError):
-        return []
-    return value if isinstance(value, list) else []
-
-
-def _is_member_named(entry: Any, keys: List[str]) -> bool:
-    return isinstance(entry, dict) and str(entry.get("name") or "").strip().lower() in keys
-
-
-def _boards_with_member(db, keys: List[str]) -> List[Any]:
-    """Boards whose member list names one of *keys* (`B2550`). The list is
-    JSON, so the database narrows by a quoted substring and each list is read
-    whole: `bobby` is not `bob`."""
-    from sqlalchemy import or_
-    from core.database import Board
-    if not keys:
-        return []
-    like = or_(*[Board.members.ilike(f'%"{k}"%') for k in keys])
-    return [b for b in db.query(Board).filter(like).all()
-            if any(_is_member_named(m, keys) for m in _members_list(b.members))]
-
-
 def rename_references(db, old: str, new: str) -> None:
     """`B2550`. Every column that names *old* on a row filed under someone
     else names *new*, in the caller's transaction: membership, assignment,
-    authorship, the feed's actor, a share's invitee. `move_owner_rows` calls it
-    beside the owner columns, so a rename moves all of them or none."""
+    authorship and the feed's actor. `move_owner_rows` calls it beside the
+    owner columns, so a rename moves all of them or none. Shares need nothing:
+    a grant names the account by id (`B2554`)."""
     from sqlalchemy import func
-    from core.database import Board, DesignShare
     old, new = (old or "").strip().lower(), (new or "").strip().lower()
     if not old or not new or old == new:
         return
-    models = _reference_models()
-    for model, column in models + [(DesignShare, "invitee")]:
+    for model, column in _reference_models():
         attr = getattr(model, column)
         (db.query(model).filter(func.lower(attr) == old)
          .update({column: new}, synchronize_session=False))
-    for board in _boards_with_member(db, [old]):
-        members = _members_list(board.members)
-        for m in members:
-            if _is_member_named(m, [old]):
-                m["name"] = new
-        board.members = json.dumps(members)
 
 
 def _reference_models():
@@ -210,8 +177,6 @@ def name_has_data(username: str, *, app_state: Any = None) -> List[str]:
                 hit = db.execute(select(table.c[column]).where(_match(table, column, keys)).limit(1)).first()
                 if hit is not None and table.name not in found:
                     found.append(table.name)
-            if _boards_with_member(db, keys) and "boards" not in found:
-                found.append("boards")
         finally:
             db.close()
     except Exception as e:  # noqa: BLE001 — unknown is not empty
@@ -449,17 +414,14 @@ def _erase_rows(keys: List[str]) -> Dict[str, int]:
     db = SessionLocal()
     try:
         # `B2550`: what they wrote on someone else's board or design stays,
-        # under "Former member"; what was theirs to do there is nobody's;
-        # their place in someone else's member list goes.
+        # under "Former member"; what was theirs to do there is nobody's.
+        # Their shares go with their account id (`B2554`, `forget_account`).
         for table, column, how, _ in PERSON_REFERENCES:
             if table not in Base.metadata.tables:
                 continue
             t = Base.metadata.tables[table]
             value = FORMER_MEMBER if how == "former" else None
             db.execute(update(t).where(_match(t, column, keys)).values({column: value}))
-        for board in _boards_with_member(db, keys):
-            board.members = json.dumps([m for m in _members_list(board.members)
-                                        if not _is_member_named(m, keys)])
         db.flush()
         cal_ids = select(CalendarCal.id).where(func.lower(CalendarCal.owner).in_(keys))
         n = db.execute(delete(CalendarEvent).where(CalendarEvent.calendar_id.in_(cal_ids))).rowcount or 0
@@ -680,6 +642,7 @@ def export_owner(app_state: Any, username: str, *, auth_manager: Any) -> Dict[st
             _export_account(zf, name, auth_manager, manifest)
             _export_chats(zf, app_state, name, manifest)
             _export_tables(zf, keys, manifest)
+            _export_grants(zf, name, auth_manager, manifest)
             _export_files(zf, app_state, keys, manifest)
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
             zf.writestr("README.txt", _README)
@@ -792,7 +755,7 @@ def _export_tables(zf, keys, manifest):
 
 def _export_contributions(zf, db, keys, manifest):
     """`B2550`. What they wrote on someone else's board or design (their own
-    rows are already out under `owner`), and the boards they belong to."""
+    rows are already out under `owner`)."""
     from sqlalchemy import func, select
     from core.database import Base
     for table, column, _, exported in PERSON_REFERENCES:
@@ -808,14 +771,20 @@ def _export_contributions(zf, db, keys, manifest):
         zf.writestr(f"database/{table}-{column}.json",
                     json.dumps(out, indent=2, ensure_ascii=False, default=str))
         manifest["counts"][f"{table}-{column}"] = len(out)
-    boards = []
-    for board in _boards_with_member(db, keys):
-        role = next((m.get("role") for m in _members_list(board.members) if _is_member_named(m, keys)), None)
-        boards.append({"id": board.id, "key": board.key, "name": board.name,
-                       "owner": board.owner, "role": role})
-    if boards:
-        zf.writestr("database/boards-members.json", json.dumps(boards, indent=2, ensure_ascii=False))
-        manifest["counts"]["boards-members"] = len(boards)
+
+
+def _export_grants(zf, name, auth_manager, manifest):
+    """`B2554`. What they share and what is shared with them: every grant,
+    live or revoked, by the account's id."""
+    from src.access import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, no grants
+        return
+    out = export_for(account_id)
+    if out["given"] or out["received"]:
+        zf.writestr("database/grants.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["grants"] = len(out["given"]) + len(out["received"])
 
 
 def _export_files(zf, app_state, keys, manifest):

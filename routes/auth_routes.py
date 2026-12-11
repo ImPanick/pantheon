@@ -1345,6 +1345,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         ended = forget_account(account_id)
         if ended:
             report.setdefault("erased", {})["group memberships"] = ended
+        # `B2554`: their shares, given and received, are revoked and go.
+        from src.access import forget_account as forget_grants
+        dropped = forget_grants(account_id)
+        if dropped:
+            report.setdefault("erased", {})["shares"] = dropped
         if report["left"]:
             auth_manager.hold_name(username, account_id=account_id, left=report["left"])
         auth_manager.record_deleted_account(username, account_id,

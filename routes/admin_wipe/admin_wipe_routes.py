@@ -22,7 +22,7 @@ from core.database import (
     Memory,
     Note,
     NoteVersion,
-    DesignShare,
+    Grant,
     ScheduledTask,
     TaskRun,
     Document,
@@ -126,8 +126,9 @@ def setup_admin_wipe_routes(session_manager):
             if kind == "notes":
                 count = db.query(Note).count()
                 db.query(NoteVersion).delete()  # `B2491`: their past versions too
-                db.query(DesignShare).filter(DesignShare.kind == "note").delete(
-                    synchronize_session=False)  # `B2492`: and their shares
+                from src import access as grants  # `B2554`: and their shares
+                for row in grants.live(db.query(Grant), Grant).filter(Grant.kind == "note").all():
+                    grants.take_back(db, row, by=None, as_admin=True)
                 db.query(Note).delete()
                 db.commit()
                 return {"status": "deleted", "kind": kind, "count": count}

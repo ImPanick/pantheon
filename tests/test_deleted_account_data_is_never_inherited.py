@@ -61,7 +61,7 @@ def am(monkeypatch, tmp_path):
 
 
 def _seed(db, owner):
-    from core.database import (ChatMessage, DesignShare, Event, Memory, Note,
+    from core.database import (ChatMessage, Event, Memory, Note,
                                Session as DbSession, VaultItem)
     s = db.SessionLocal()
     sid = f"chat-{owner}"
@@ -70,7 +70,6 @@ def _seed(db, owner):
     s.add(Note(id=f"note-{owner}", owner=owner))
     s.add(Memory(id=f"mem-{owner}", text=f"{owner} likes tea", owner=owner))
     s.add(VaultItem(id=f"v-{owner}", account=owner, label="site", sealed="SEALED"))
-    s.add(DesignShare(id=f"share-to-{owner}", kind="design", owner="someone", ref="r", invitee=owner))
     s.add(Event(kind="llm_round", owner=owner))
     s.add(Event(kind="label_audit", owner=owner))
     s.commit()
@@ -186,7 +185,7 @@ def test_data_left_under_a_name_with_no_account_blocks_it(db, am):
 # ── erase ───────────────────────────────────────────────────────────────────
 
 def test_erasing_a_name_takes_everything_of_theirs_and_nothing_else(db):
-    from core.database import (ChatMessage, DesignShare, Event, Memory, Note,
+    from core.database import (ChatMessage, Event, Memory, Note,
                                Session as DbSession, VaultItem)
     from src.account_data import erase_owner, name_has_data
     _seed(db, "alice")
@@ -203,7 +202,9 @@ def test_erasing_a_name_takes_everything_of_theirs_and_nothing_else(db):
         assert _count(db, model, **{col: "bob"}) == 1
     assert _count(db, ChatMessage, session_id="chat-alice") == 0
     assert _count(db, ChatMessage, session_id="chat-bob") == 1
-    assert _count(db, DesignShare, invitee="alice") == 0
+    # Shares are grants filed by account id since `B2554`; the account's
+    # deletion revokes them (`src.access.forget_account`, driven in
+    # `test_a_person_is_followed_onto_other_peoples_boards_and_designs.py`).
     assert _count(db, Event, owner="alice", kind="llm_round") == 0
     assert _count(db, Event, owner="alice", kind="label_audit") == 1
     assert [r["owner"] for r in json.load(open(db.tmp / "memory.json"))] == ["bob"]

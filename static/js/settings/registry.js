@@ -324,6 +324,20 @@ export const SETTINGS_PANELS = Object.freeze([
                'stop', 'concurrent', 'at once', 'runs', 'budget'],
   }),
   definePanel({
+    id: 'access',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg>',
+    label: 'Access review',
+    group: 'administration',
+    adminOnly: true,
+    // `B2554`. Every share on this Pantheon, who it reaches and since when;
+    // an admin ends one now or gives it an end, and downloads the access
+    // audit. `controller` stays 'settings' for the reason `networks` gives:
+    // `settings.js` activates it and lazy-imports `accessReview.js`.
+    keywords: ['access', 'access review', 'review', 'shares', 'shared', 'sharing',
+               'grants', 'permissions', 'who can see', 'revoke', 'expire', 'audit',
+               'csv', 'compliance', 'soc 2'],
+  }),
+  definePanel({
     id: 'workstation',
     icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m7 8 3 2-3 2"/><path d="M12 12h4"/></svg>',
     label: 'Workstation',

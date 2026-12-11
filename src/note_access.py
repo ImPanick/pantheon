@@ -11,19 +11,18 @@ delete are the owner's alone, and so are sharing, changing a share and taking
 one back. The assistant has no way to share a note: `manage_notes` has no
 such action, and it reads only its own person's notes.
 
-The shares are rows of the studio's one sharing table, `design_shares`, with
-`kind` "note" and `ref` the note's id, so an account's export and erase
-already cover them from both sides (`owner` and `invitee`,
-`src/account_data.py`). This module is the one place a route asks who may
-read or change a note: a note that is neither yours nor shared with you is
-*not found*, the same answer as a note that does not exist.
+`B2554`: the shares are grants (`src/access.py`), `kind` "note" and `ref` the
+note's id, filed by account id; an account's export and erase cover them from
+both sides there. This module is the one place a route asks who may read or
+change a note: a note that is neither yours nor shared with you is *not
+found*, the same answer as a note that does not exist.
 """
 
 from __future__ import annotations
 
-from src.owner_ids import owned as _owned, owns as _owns  # `B2551`: account id first
+from src import access as grants  # `B2554`: every share is a grant
+from src.owner_ids import account_id_of, owns as _owns  # `B2551`: account id first
 import json
-import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -51,19 +50,29 @@ class NoteAccess:
 
 def note_access(db, user: Optional[str], note_id: str) -> NoteAccess:
     """The caller's own note, or one shared with them — or 404."""
-    from core.database import DesignShare, Note
+    from core.database import Note
     note = db.query(Note).filter(Note.id == str(note_id)).first()
     if note is None:
         raise AccessRefused(NOT_FOUND, 404)
     if user is None or _owns(note, user):
         return NoteAccess(note, "owner")
-    row = (db.query(DesignShare)
-           .filter(DesignShare.kind == KIND, DesignShare.ref == note.id,
-                   DesignShare.owner == (note.owner or ""), _owned(DesignShare, user, name_column="invitee", id_column="invitee_id"))
-           .first())
-    if row is None:
+    me = account_id_of(user)
+    owner_id = _owner_id(note)
+    role = grants.resolve(db, me, KIND, note.id, owner_id=owner_id)
+    if role is None or role == "owner":
         raise AccessRefused(NOT_FOUND, 404)
-    return NoteAccess(note, row.role if row.role in ROLES else "viewer", row.id)
+    mine = next((g for g in grants.on(db, KIND, note.id, owner_id=owner_id)
+                 if g.principal_kind == "account" and g.principal_id == me), None)
+    return NoteAccess(note, _note_role(role), mine.id if mine else None)
+
+
+def _owner_id(note) -> Optional[str]:
+    return getattr(note, "owner_id", None) or account_id_of(note.owner)
+
+
+def _note_role(role: Optional[str]) -> str:
+    """A note has two roles; a higher grant reads as an editor."""
+    return "editor" if grants.RANK.get(role or "", 0) >= grants.RANK["editor"] else "viewer"
 
 
 def need(access: NoteAccess, at_least: str) -> NoteAccess:
@@ -96,13 +105,12 @@ def _clean_role(raw: Any) -> str:
 
 
 def public_share(row) -> Dict[str, Any]:
-    return {"id": row.id, "invitee": row.invitee, "role": row.role}
+    return {"id": row.id, "invitee": grants.name_of(row.principal_id), "role": _note_role(row.role)}
 
 
 def share_note(db, user: Optional[str], access: NoteAccess, invitee: Any, role: Any) -> Dict[str, Any]:
     """Invite `invitee` by name, or change their role. The owner's only.
     Adds the row; the caller commits."""
-    from core.database import DesignShare
     need(access, "owner")
     if not user:
         raise AccessRefused("Sign in to share a note.", 403)
@@ -115,57 +123,34 @@ def share_note(db, user: Optional[str], access: NoteAccess, invitee: Any, role: 
         raise AccessRefused(f"There is no account named “{name[:60]}” on this Pantheon.", 404)
     role = _clean_role(role)
     note = access.note
-    q = db.query(DesignShare).filter(DesignShare.kind == KIND, DesignShare.owner == user,
-                                     DesignShare.ref == note.id)
-    row = q.filter(DesignShare.invitee == name).first()
-    if row is None:
-        if q.count() >= SHARES_MAX:
-            raise AccessRefused(f"One note is shared with at most {SHARES_MAX} accounts.")
-        row = DesignShare(id=uuid.uuid4().hex, kind=KIND, owner=user, project="", ref=note.id,
-                          invitee=name)
-        db.add(row)
-        # Sessions here do not autoflush, so a second share in the same
-        # session would not find this row and would insert a duplicate.
-        db.flush()
-    row.role = role
-    row.name = (note.title or "Untitled note")[:120]
+    try:
+        row = grants.give(db, kind=KIND, ref=note.id, owner_id=_owner_id(note),
+                          principal_id=account_id_of(name), role=role, by=user,
+                          label=(note.title or "Untitled note")[:120], cap=SHARES_MAX)
+    except grants.GrantRefused as e:
+        raise AccessRefused(e.sentence, e.status)
     return public_share(row)
 
 
 def note_shares(db, access: NoteAccess) -> List[Dict[str, Any]]:
-    from core.database import DesignShare
     need(access, "owner")
-    rows = (db.query(DesignShare)
-            .filter(DesignShare.kind == KIND, DesignShare.owner == (access.note.owner or ""),
-                    DesignShare.ref == access.note.id)
-            .order_by(DesignShare.invitee).all())
-    return [public_share(r) for r in rows]
+    rows = [public_share(r) for r in grants.on(db, KIND, access.note.id, owner_id=_owner_id(access.note))]
+    return sorted(rows, key=lambda r: r["invitee"] or "")
 
 
 def unshare_note(db, access: NoteAccess, share_id: str) -> None:
     """The owner takes a share of this note back. Adds the delete; the
     caller commits."""
-    from core.database import DesignShare
     need(access, "owner")
-    row = (db.query(DesignShare)
-           .filter(DesignShare.id == str(share_id), DesignShare.kind == KIND,
-                   DesignShare.ref == access.note.id, DesignShare.owner == (access.note.owner or ""))
-           .first())
-    if row is None:
+    row = grants.live_grant(db, share_id)
+    if row is None or row.kind != KIND or row.ref != access.note.id or row.owner_id != _owner_id(access.note):
         raise AccessRefused("There is no such share of this note.", 404)
-    db.delete(row)
+    grants.take_back(db, row, by=access.note.owner)
 
 
 def share_counts(db, owner: Optional[str]) -> Dict[str, int]:
     """How many accounts each of `owner`'s notes is shared with."""
-    from sqlalchemy import func
-    from core.database import DesignShare
-    if not owner:
-        return {}
-    rows = (db.query(DesignShare.ref, func.count(DesignShare.id))
-            .filter(DesignShare.kind == KIND, DesignShare.owner == owner)
-            .group_by(DesignShare.ref).all())
-    return {ref: n for ref, n in rows}
+    return grants.counts(db, KIND, account_id_of(owner)) if owner else {}
 
 
 def shared_note_dict(note, role: str, share_id: Optional[str]) -> Dict[str, Any]:
@@ -195,11 +180,13 @@ def shared_note_dict(note, role: str, share_id: Optional[str]) -> Dict[str, Any]
 def notes_shared_with(db, user: Optional[str]) -> List[Dict[str, Any]]:
     """*Shared with you*: every note someone shared with the caller, not
     archived, newest change first."""
-    from core.database import DesignShare, Note
+    from core.database import Note
     if not user:
         return []
-    rows = db.query(DesignShare).filter(DesignShare.kind == KIND, _owned(DesignShare, user, name_column="invitee", id_column="invitee_id")).all()
-    by_id = {r.ref: r for r in rows}
+    me = account_id_of(user)
+    by_id: Dict[str, Any] = {}
+    for r in grants.reaching(db, me, (KIND,)):
+        by_id.setdefault(r.ref, r)
     if not by_id:
         return []
     notes = (db.query(Note)
@@ -208,14 +195,15 @@ def notes_shared_with(db, user: Optional[str]) -> List[Dict[str, Any]]:
     out = []
     for n in notes:
         r = by_id[n.id]
-        if n.owner != r.owner:
+        if _owner_id(n) != r.owner_id:
             continue
-        out.append(shared_note_dict(n, r.role if r.role in ROLES else "viewer", r.id))
+        role = grants.resolve(db, me, KIND, n.id, owner_id=r.owner_id)
+        out.append(shared_note_dict(n, _note_role(role), r.id))
     return out
 
 
 def drop_note_shares(db, note_id: str) -> None:
-    """Delete a note's shares; called wherever the note itself is deleted."""
-    from core.database import DesignShare
-    db.query(DesignShare).filter(DesignShare.kind == KIND, DesignShare.ref == str(note_id)).delete(
-        synchronize_session=False)
+    """Revoke a note's shares; called wherever the note itself is deleted."""
+    from core.database import Grant
+    for row in grants.live(db.query(Grant), Grant).filter(Grant.kind == KIND, Grant.ref == str(note_id)).all():
+        grants.take_back(db, row, by=None)

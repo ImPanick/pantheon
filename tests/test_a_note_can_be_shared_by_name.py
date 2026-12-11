@@ -4,8 +4,8 @@
 The owner invites an account as a viewer (reads the note) or an editor
 (changes its title, text and checklist). The note stays the owner's: its pin,
 colour, tags, reminder, archive and delete are theirs, and so is sharing.
-Shares are `design_shares` rows of kind "note" (`src/note_access.py`), so an
-account's export and erase cover them from both sides. The assistant has no
+Since `B2554` a share is a grant of kind "note" (`src/access.py`), filed by
+account id, so an account's export and erase cover it from both sides. The assistant has no
 way to share: `manage_notes` has no such action and `app_api` refuses every
 write under `/api/notes`.
 
@@ -107,13 +107,14 @@ def test_deleting_and_sharing_are_the_owners():
 def test_every_delete_of_a_note_takes_its_shares():
     assert re.search(r"drop_note_shares\(db, note\.id\).*\n\s*db\.delete\(note\)", TOOL)
     assert re.search(r"drop_note_shares\(db, note\.id\)\n\s*db\.delete\(note\)", CAL)
-    assert 'db.query(DesignShare).filter(DesignShare.kind == "note").delete(' in WIPE
+    assert 'grants.live(db.query(Grant), Grant).filter(Grant.kind == "note")' in WIPE
+    assert "grants.take_back(db, row, by=None, as_admin=True)" in WIPE
 
 
 def test_the_assistant_cannot_share_a_note():
     enum = re.search(r'"name": "manage_notes".*?"enum": \[([^\]]*)\]', SCHEMAS, re.S).group(1)
     assert "share" not in enum
-    assert "DesignShare" not in TOOL and "share_note" not in TOOL
+    assert "grants.give" not in TOOL and "share_note" not in TOOL
     for method in ("POST", "DELETE"):
         assert f'("{method}", "/api/notes"),' in re.sub(r" +", " ", SYSTEM), \
             f"app_api refuses every {method} under /api/notes, the share routes included"
@@ -121,29 +122,31 @@ def test_the_assistant_cannot_share_a_note():
 
 def test_the_studio_lists_and_takes_back_only_its_own_kinds():
     shared_with = DESIGN[DESIGN.index("def shared_with("):DESIGN.index("def public_share(")]
-    assert "DesignShare.kind.in_(KINDS)" in shared_with
+    assert "grants.reaching(db, me, KINDS)" in shared_with
     revoke = DESIGN[DESIGN.index("def revoke("):DESIGN.index("def shared_with(")]
-    assert "DesignShare.kind.in_(KINDS)" in revoke
+    assert "row.kind not in KINDS" in revoke
 
 
 def test_account_export_and_erase_cover_both_sides_of_a_share():
-    person = ACCOUNT[ACCOUNT.index("def _person_tables("):ACCOUNT.index("def _match(")]
-    assert '"owner" in cols' in person
-    assert 'table.name == "design_shares" and "invitee" in cols' in person
+    assert "_export_grants(zf, name, auth_manager, manifest)" in ACCOUNT
+    routes = (ROOT / "routes/auth_routes.py").read_text(encoding="utf-8")
+    assert "dropped = forget_grants(account_id)" in routes
 
 
 # ── the store, driven ───────────────────────────────────────────────────────
 
-def _world(monkeypatch):
+def _world(monkeypatch, tmp_path):
+    """A fresh store with three real accounts: a share names an account by id."""
     pytest.importorskip("sqlalchemy")
     from src.agents import evals as E
     import src.note_access as NA
-    monkeypatch.setattr(NA, "account_exists", lambda name: name in {"ann", "bo", "cy"})
+    from tests.helpers.signed_in import signed_in
+    signed_in(monkeypatch, tmp_path / "auth", admin="ann", members=("bob", "cyd"))
     return E, NA
 
 
-def test_a_share_opens_the_note_to_its_invitee_only(monkeypatch):
-    E, NA = _world(monkeypatch)
+def test_a_share_opens_the_note_to_its_invitee_only(monkeypatch, tmp_path):
+    E, NA = _world(monkeypatch, tmp_path)
     from core.database import Note
     from src.design_access import shared_with
     with E.isolated() as (factory, _data):
@@ -153,44 +156,46 @@ def test_a_share_opens_the_note_to_its_invitee_only(monkeypatch):
         db.commit()
         mine = NA.note_access(db, "ann", nid)
         with pytest.raises(AccessRefused) as e:
-            NA.note_access(db, "bo", nid)
+            NA.note_access(db, "bob", nid)
         assert e.value.status == 404, "not shared: not found"
         with pytest.raises(AccessRefused):
             NA.share_note(db, "ann", mine, "nobody", "viewer")
         with pytest.raises(AccessRefused):
-            NA.share_note(db, "ann", mine, "bo", "commenter")
-        NA.share_note(db, "ann", mine, "bo", "viewer")
-        NA.share_note(db, "ann", mine, "bo", "editor")  # a second share changes the role
+            NA.share_note(db, "ann", mine, "bob", "commenter")
+        NA.share_note(db, "ann", mine, "bob", "viewer")
+        NA.share_note(db, "ann", mine, "bob", "editor")  # a second share changes the role
         db.commit()
-        bo = NA.note_access(db, "bo", nid)
+        bo = NA.note_access(db, "bob", nid)
         assert bo.role == "editor" and not bo.mine
         with pytest.raises(AccessRefused):
-            NA.note_access(db, "cy", nid)
+            NA.note_access(db, "cyd", nid)
         with pytest.raises(AccessRefused):
-            NA.share_note(db, "bo", bo, "cy", "viewer")
-        listed = NA.notes_shared_with(db, "bo")
+            NA.share_note(db, "bob", bo, "cyd", "viewer")
+        listed = NA.notes_shared_with(db, "bob")
         assert [n["id"] for n in listed] == [nid] and listed[0]["shared"]["owner"] == "ann"
         assert NA.share_counts(db, "ann") == {nid: 1}
-        assert shared_with(db, "bo") == {"designs": [], "systems": []}, "not a design system"
+        assert shared_with(db, "bob") == {"designs": [], "systems": []}, "not a design system"
         (only,) = NA.note_shares(db, mine)
         NA.unshare_note(db, mine, only["id"])
         db.commit()
         with pytest.raises(AccessRefused):
-            NA.note_access(db, "bo", nid)
+            NA.note_access(db, "bob", nid)
         db.close()
 
 
-def test_deleting_a_note_takes_its_shares(monkeypatch):
-    E, NA = _world(monkeypatch)
-    from core.database import DesignShare, Note
+def test_deleting_a_note_takes_its_shares(monkeypatch, tmp_path):
+    E, NA = _world(monkeypatch, tmp_path)
+    from core.database import Note
+    from src import access
+    from src.owner_ids import account_id_of
     with E.isolated() as (factory, _data):
         db = factory()
         nid = str(uuid.uuid4())
         db.add(Note(id=nid, owner="ann", title="Trip"))
         db.commit()
-        NA.share_note(db, "ann", NA.note_access(db, "ann", nid), "bo", "viewer")
+        NA.share_note(db, "ann", NA.note_access(db, "ann", nid), "bob", "viewer")
         db.commit()
         NA.drop_note_shares(db, nid)
         db.commit()
-        assert db.query(DesignShare).filter(DesignShare.ref == nid).count() == 0
+        assert access.on(db, "note", nid, owner_id=account_id_of("ann")) == [], "every share revoked"
         db.close()

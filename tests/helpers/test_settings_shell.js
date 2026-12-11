@@ -295,6 +295,8 @@ function buildFixture(document) {
     'networks',
     // `P24-15`, 2026-10-23. Settings → Agents: the two brakes on hired agents.
     'agents',
+    // `B2554`, 2026-12-11. Settings → Access review: every share, an admin's.
+    'access',
     // `P20-02`, 2026-09-30. The Workstation panel: in the Admin group, visible
     // to a non-admin who may use it (their status and their reset).
     'workstation',
@@ -431,6 +433,7 @@ function moduleSource(relativePath) {
       'embeddings',
       'networks',   // `P9-02` — see the fixture list above
       'agents',     // `P24-15` — see the fixture list above
+      'access',     // `B2554` — see the fixture list above
       'workstation', // `P20-02` — see the fixture list above
       'system',
     ].join(','),
@@ -466,7 +469,7 @@ function moduleSource(relativePath) {
     // admin-only route. Integrations is still admin-controlled and not hidden.
     ['tools', 'users', 'embeddings', 'networks', 'system',
       'services', 'added-models', 'ai', 'voice', 'search', 'reminders',
-      'forge'].every(id => context.isAdminOnlySettingsTab(id))
+      'forge', 'access'].every(id => context.isAdminOnlySettingsTab(id))
       && ['integrations', 'workstation', 'appearance', 'account']
         .every(id => !context.isAdminOnlySettingsTab(id)),
   );

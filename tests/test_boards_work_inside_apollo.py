@@ -60,7 +60,8 @@ def test_a_board_has_the_six_columns_and_a_short_key(boards_db):
     assert again.key != b.key
 
 
-def test_a_board_is_its_owners_and_shared_only_with_its_members(boards_db):
+def test_a_board_is_its_owners_and_shared_only_with_its_members(boards_db, monkeypatch, tmp_path):
+    signed_in(monkeypatch, tmp_path / "auth")  # `B2554`: a member is an account
     db = boards_db()
     b = _board(db)
     bob = S.Actor(MEMBER)
