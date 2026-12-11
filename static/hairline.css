@@ -149,6 +149,9 @@ html.cockpit[data-ck-finish="hairline"] #styled-confirm-overlay { -webkit-backdr
 html.cockpit[data-ck-finish="hairline"] .tour-halo { border-radius: 8px !important; }
 html.cockpit[data-ck-finish="hairline"] :is(.tour-hint, #tour-tooltip) { -webkit-backdrop-filter: none; backdrop-filter: none; border-radius: 8px !important; }
 html.cockpit[data-ck-finish="hairline"] .tour-nav button { border-radius: 6px !important; }
+html.cockpit[data-ck-finish="hairline"] .apollo-orb-bubble { border-radius: 8px; }
+html.cockpit[data-ck-finish="hairline"] .apollo-orb-bubble-step { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .apollo-orb-bubble-x { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] :is(.modal-minimize-btn, .minimize-btn)::before { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] #memory-modal .memory-skills-door { border-radius: 6px !important; }
 html.cockpit[data-ck-finish="hairline"] :is(.modal-content, .notes-pane, .research-pane) select[multiple] { border-radius: 6px !important; }
@@ -274,6 +277,7 @@ html.cockpit[data-ck-finish="hairline"] .apo-chat-ask .apo-need { border-radius:
 html.cockpit[data-ck-finish="hairline"] .apo-space-menu { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .apo-chip { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .apollo-orb-say { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .apollo-orb-bubble { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .cde-presence-chip { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .cde-btn { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .cde-hit-n { border-radius: 6px; }
@@ -478,6 +482,9 @@ html.cockpit[data-ck-finish="hairline"] .apollo-orb-spot {
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--ck-hue) 22%, transparent);
 }
 html.cockpit[data-ck-finish="hairline"] .apollo-orb-say { border-color: var(--ck-edge); box-shadow: var(--ck-lift-2); }
+html.cockpit[data-ck-finish="hairline"] .apollo-orb-bubble { border-radius: 6px; box-shadow: var(--ck-lift-2); }
+html.cockpit[data-ck-finish="hairline"] :is(.apollo-orb-bubble-step, .apollo-orb-bubble-x) { border-radius: 4px; }
+html.cockpit[data-ck-finish="hairline"] .apollo-orb-bubble-done { border-color: var(--ck-hue); color: var(--ck-hue); }
 
 /* chat tags (`B2405`): hairline chips, the accent marking what is picked */
 html.cockpit[data-ck-finish="hairline"] :is(.session-tag-chip, .session-tag-filter-btn, .session-tag-action) { border-radius: 4px !important; box-shadow: none !important; }

@@ -554,6 +554,21 @@ def setup_apollo_routes() -> APIRouter:
         return await _call(lambda db: {"approvals": chat.waiting_approvals(
             db, owner, space=_view(db, owner, space))})
 
+    @router.get("/attention")
+    async def attention_tour(request: Request, space: Optional[str] = None, reach: Optional[str] = None):
+        """What needs the person most right now, most pressing first: the
+        stops the orb walks them through when they ask (`attention.tour`).
+        `space` is where the person is; `reach` is the view the pane's
+        lists are read in (`here`, the default, or `all`)."""
+        owner = _owner(request)
+        from src.apollo import attention
+
+        def read(db):
+            here = spaces.resolve(db, owner, space)
+            view = spaces.ALL if reach == spaces.ALL else here
+            return attention.tour(db, owner, view, here=here)
+        return await _call(read)
+
     @router.get("/notebook")
     async def list_notes(request: Request, kind: Optional[str] = None, state: Optional[str] = None,
                          space: Optional[str] = None):

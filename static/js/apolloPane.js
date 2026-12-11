@@ -230,6 +230,7 @@ function _answerBox(task, after) {
 
 function _approvalRow(a) {
   const row = _el('div', 'apo-need apo-approval');
+  row.dataset.approvalId = a.approval_id;   // the orb's attention tour finds it by it
   row.appendChild(_btn('apo-link apo-need-t', a.title, () => _openTask(a.task_id)));
   // Who asks, to do what, and the exact thing: nobody answers a card blind.
   const w = approvalWords(a);
@@ -257,6 +258,7 @@ function _approvalRow(a) {
 
 function _offerRow(o) {
   const row = _el('div', 'apo-need apo-offer');
+  row.dataset.trustId = o.id;   // the orb's attention tour finds it by it
   row.appendChild(_el('p', 'apo-q', o.words));
   const acts = _el('div', 'apo-acts');
   const answer = (yes) => async () => {
@@ -313,6 +315,7 @@ function _needsSection(list, approvals = [], locked = [], offers = []) {
   // is stays behind the airgap until they go in.
   for (const sp of locked) {
     const row = _el('div', 'apo-need apo-need-locked');
+    row.dataset.spaceId = sp.id;   // the orb's attention tour finds it by it
     row.appendChild(_el('p', 'apo-q', M.lockedLine(sp)));
     row.appendChild(_btn('apo-small', 'Go there', () => Sp.switchTo(sp.id), `Go to ${sp.name}`));
     s.appendChild(row);
@@ -642,6 +645,7 @@ function _loopsSection(notes) {
   const list = _el('ul', 'apo-list');
   for (const n of open) {
     const li = _el('li', 'apo-loop');
+    li.dataset.noteId = n.id;   // the orb's attention tour finds it by it
     li.appendChild(_el('span', 'apo-loop-t', n.text));
     const acts = _el('span', 'apo-acts');
     const set = (state, said) => async () => {
@@ -1506,3 +1510,19 @@ export function closeApolloPane() {
 }
 
 export function isApolloPaneOpen() { return !!_win; }
+
+/** Open the pane on its main view, where Needs you and Open loops are: the
+ *  orb's attention tour points at their rows. */
+export function openApolloPaneMain() {
+  if (_view !== 'main') {
+    _view = 'main';
+    _taskId = '';
+    _editing = '';
+    _deleting = '';
+    _dropChat();
+  }
+  return openApolloPane();
+}
+
+/** Which view the pane's lists are read in: 'here' or 'all'. */
+export function paneReach() { return _reach; }
