@@ -37,7 +37,7 @@ for name in ("cy", "dee"):
 admin, bob, cy, dee = client(ADMIN), client(MEMBER), client("cy"), client("dee")
 
 # Who may make one.
-RESULT["bob_may"] = bob.get("/api/groups/can-create").json()
+RESULT["bob_may"] = {"can_create": bob.get("/api/groups").json()["can_create"]}
 RESULT["bob_refused"] = [bob.post("/api/groups", json={"name": "Ops"}).status_code,
                          bob.post("/api/groups", json={"name": "Ops"}).json().get("detail")]
 assert _auth.set_privileges(MEMBER, {"can_create_groups": True})

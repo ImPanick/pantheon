@@ -84,11 +84,11 @@ def _clean_description(raw: Any) -> Optional[str]:
 
 
 def may_create(auth, user: str) -> bool:
-    """Admins, and anyone whose privileges say `can_create_groups`."""
+    """Anyone whose privileges say `can_create_groups`. An admin's privileges
+    grant every `can_*` key (`B532`), so admins are among them without a
+    separate admin question here (the auth map's rule C)."""
     if not user:
         return False
-    if auth.is_admin(user):
-        return True
     try:
         return bool(auth.get_privileges(user).get("can_create_groups"))
     except Exception:  # noqa: BLE001 — no privileges read is no
@@ -110,12 +110,13 @@ def _current(db, group_id: str):
             .filter(GroupMember.group_id == group_id, GroupMember.left_at.is_(None)).all())
 
 
-def _group_for(db, auth, user: str, group_id: str):
+def _group_for(db, auth, user: str, group_id: str, as_admin: bool = False):
     """The group and the asker's place in it; 404 to anyone who is neither a
-    member nor an admin, so a group says nothing to outsiders."""
+    member nor an admin, so a group says nothing to outsiders. `as_admin` is
+    the route's answer from `require_admin`; nothing here asks it again."""
     from core.database import Group
     group = db.query(Group).filter(Group.id == str(group_id or "")).first()
-    is_admin = auth.is_admin(user)
+    is_admin = bool(as_admin)
     mine = _membership(db, group.id, auth.account_id(user)) if group else None
     if group is None or (mine is None and not is_admin):
         raise GroupRefused(404, "No such group.")
@@ -158,12 +159,12 @@ def create(auth, user: str, name: Any, description: Any = None) -> Dict[str, Any
 
 
 def update(auth, user: str, group_id: str, *, name: Any = None, description: Any = None,
-           archived: Optional[bool] = None) -> Dict[str, Any]:
+           archived: Optional[bool] = None, as_admin: bool = False) -> Dict[str, Any]:
     """Rename, describe, archive or restore. Owners and admins."""
     from core.database import utcnow_naive
     db = _db()
     try:
-        group, mine, is_admin = _group_for(db, auth, user, group_id)
+        group, mine, is_admin = _group_for(db, auth, user, group_id, as_admin)
         if not is_admin and (mine is None or mine.role != "owner"):
             raise GroupRefused(403, "Only the group's owners can change it.")
         as_admin = is_admin and (mine is None or mine.role != "owner")
@@ -195,7 +196,8 @@ def update(auth, user: str, group_id: str, *, name: Any = None, description: Any
         db.close()
 
 
-def add_member(auth, user: str, group_id: str, username: str, role: str = "member") -> Dict[str, Any]:
+def add_member(auth, user: str, group_id: str, username: str, role: str = "member", *,
+               as_admin: bool = False) -> Dict[str, Any]:
     """Add a person. Managers and above; only owners and admins add owners or
     managers. Someone who left comes back with their old row reopened."""
     from core.database import GroupMember, utcnow_naive
@@ -204,7 +206,7 @@ def add_member(auth, user: str, group_id: str, username: str, role: str = "membe
         raise GroupRefused(400, "A group role is owner, manager or member.")
     db = _db()
     try:
-        group, mine, is_admin = _group_for(db, auth, user, group_id)
+        group, mine, is_admin = _group_for(db, auth, user, group_id, as_admin)
         if group.archived_at is not None:
             raise GroupRefused(409, "This group is archived. Restore it to add people.")
         my_role = "owner" if is_admin else (mine.role if mine else None)
@@ -233,13 +235,14 @@ def add_member(auth, user: str, group_id: str, username: str, role: str = "membe
         db.close()
 
 
-def set_role(auth, user: str, group_id: str, username: str, role: str) -> Dict[str, Any]:
+def set_role(auth, user: str, group_id: str, username: str, role: str, *,
+             as_admin: bool = False) -> Dict[str, Any]:
     """Change a member's role. Owners and admins; a group keeps an owner."""
     if role not in ROLES:
         raise GroupRefused(400, "A group role is owner, manager or member.")
     db = _db()
     try:
-        group, mine, is_admin = _group_for(db, auth, user, group_id)
+        group, mine, is_admin = _group_for(db, auth, user, group_id, as_admin)
         if not is_admin and (mine is None or mine.role != "owner"):
             raise GroupRefused(403, "Only the group's owners can change someone's role.")
         name = (username or "").strip().lower()
@@ -263,14 +266,15 @@ def _owners(db, group_id: str) -> int:
     return sum(1 for m in _current(db, group_id) if m.role == "owner")
 
 
-def remove_member(auth, user: str, group_id: str, username: str) -> Dict[str, Any]:
+def remove_member(auth, user: str, group_id: str, username: str, *,
+                  as_admin: bool = False) -> Dict[str, Any]:
     """Take someone out, or leave. Anyone may leave; managers remove members;
     owners and admins remove anyone. The last owner can't go while others
     stay; a group its last member leaves is archived."""
     from core.database import utcnow_naive
     db = _db()
     try:
-        group, mine, is_admin = _group_for(db, auth, user, group_id)
+        group, mine, is_admin = _group_for(db, auth, user, group_id, as_admin)
         name = (username or "").strip().lower()
         their_id = auth.account_id(name)
         row = _membership(db, group.id, their_id)
@@ -297,7 +301,7 @@ def remove_member(auth, user: str, group_id: str, username: str) -> Dict[str, An
                detail={"role": row.role, **({"as_admin": True} if is_admin and mine is None and not leaving else {})})
         if archived:
             _audit("group_archive", auth, user, group, detail={"why": "empty"})
-        return view(auth, user, group.id) if (is_admin or not leaving) else {"left": True, "id": group.id}
+        return view(auth, user, group.id, as_admin=as_admin) if (is_admin or not leaving) else {"left": True, "id": group.id}
     finally:
         db.close()
 
@@ -321,12 +325,12 @@ def _summary(group, role: Optional[str], count: int) -> Dict[str, Any]:
             "created_at": group.created_at.isoformat() + "Z" if group.created_at else None}
 
 
-def view(auth, user: str, group_id: str) -> Dict[str, Any]:
+def view(auth, user: str, group_id: str, *, as_admin: bool = False) -> Dict[str, Any]:
     """A group page: the group, everyone in it now, and everyone who was."""
     from core.database import GroupMember
     db = _db()
     try:
-        group, mine, is_admin = _group_for(db, auth, user, group_id)
+        group, mine, is_admin = _group_for(db, auth, user, group_id, as_admin)
         rows = (db.query(GroupMember).filter(GroupMember.group_id == group.id)
                 .order_by(GroupMember.joined_at.asc()).all())
         current, past = [], []
@@ -347,7 +351,8 @@ def view(auth, user: str, group_id: str) -> Dict[str, Any]:
         db.close()
 
 
-def list_for(auth, user: str, *, everything: bool = False) -> List[Dict[str, Any]]:
+def list_for(auth, user: str, *, everything: bool = False,
+             as_admin: bool = False) -> List[Dict[str, Any]]:
     """The groups *user* is in, newest first; with *everything*, an admin's
     view of every group on the install."""
     from sqlalchemy import func
@@ -360,7 +365,7 @@ def list_for(auth, user: str, *, everything: bool = False) -> List[Dict[str, Any
         mine = {m.group_id: m.role for m in db.query(GroupMember)
                 .filter(GroupMember.account_id == (me or ""), GroupMember.left_at.is_(None)).all()}
         q = db.query(Group)
-        if not (everything and auth.is_admin(user)):
+        if not (everything and as_admin):
             q = q.filter(Group.id.in_(list(mine) or [""]))
         groups = q.order_by(Group.archived_at.isnot(None), func.lower(Group.name)).all()
         return [_summary(g, mine.get(g.id), int(counts.get(g.id, 0))) for g in groups]
