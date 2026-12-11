@@ -81,8 +81,12 @@ BARRED_EFFECTS = frozenset({"admin_change"})
 # library ships `clarify-the-goal`, `design-a-web-interface`,
 # `build-a-web-page`, `test-a-web-page`, `qa-a-change` and the rest, which
 # `use_skill` reaches (read-only) and no lead was offered.
+# `DR-4` (the owner, 2026-12-10): a lead researches outside sources itself
+# "without talking to the user about the task if it can source the info
+# itself", for design inspiration and the like.
 INTENT_STEP = ("First learn what the person wants: read the goal, its brief and any project it names, "
-               "research the subject, and put the intent and what done looks like in your plan.")
+               "research the subject (fleet research, or web_search; ask only what no source can "
+               "tell you), and put the intent and what done looks like in your plan.")
 SKILLS_STEP = ("For each kind of work (design, building, testing, deploying), open its skill with "
                "use_skill and follow it; test what you build before you report it.")
 OPEN_STEPS = (INTENT_STEP, SKILLS_STEP)

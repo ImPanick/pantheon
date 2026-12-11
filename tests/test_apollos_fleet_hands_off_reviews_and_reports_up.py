@@ -313,7 +313,7 @@ def test_the_tool_finds_its_task_from_the_run_never_from_the_arguments(db, apoll
     refused, _ = fleet_tool.run_sync(ADA, "nowhere", None, {"action": "roster"})
     assert refused == {"error": fleet_tool.NOT_A_LEAD, "exit_code": 1}
     bad, _ = fleet_tool.run_sync(ADA, "s-1", None, {"action": "fire"})
-    assert bad["error"] == "The fleet's actions are roster, delegate, ask, escalate, propose_agent."
+    assert bad["error"] == "The fleet's actions are roster, delegate, ask, escalate, propose_agent, research."
 
 
 def test_the_roster_action_leaves_the_asker_out(db, monkeypatch):
@@ -344,7 +344,9 @@ def test_the_tool_is_registered_everywhere_a_tool_must_be():
     # asking the person, puts it on their own board and sends nothing out.
     assert effects == {"roster": {"read_public"}, "delegate": {"user_interaction"},
                        "ask": {"user_interaction"}, "escalate": {"user_interaction"},
-                       "propose_agent": {"write_private"}}
+                       "propose_agent": {"write_private"},
+                       # `DR-4`: a lead's own Deep Research run reads the web as web_search does.
+                       "research": {"brokered_network_read"}}
 
 
 def test_a_hand_off_never_stops_on_a_card_and_never_arms_the_gate():
@@ -361,7 +363,7 @@ def test_a_hand_off_never_stops_on_a_card_and_never_arms_the_gate():
     # An action the table doesn't name keeps the tool's whole reach (fail high).
     unknown = capabilities_for_action("fleet", '{"action": "launch"}')
     assert set(unknown.effects) & set(POST_EXTERNAL_BLOCKED_EFFECTS)
-    assert set(ACTIONS) == {"roster", "delegate", "ask", "escalate", "propose_agent"}
+    assert set(ACTIONS) == {"roster", "delegate", "ask", "escalate", "propose_agent", "research"}
 
 
 def test_a_delegates_brief_is_another_agents_words_and_arms_its_gate(db, monkeypatch):

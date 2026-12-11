@@ -246,7 +246,7 @@ def test_apollos_pane_lists_the_researchers_on_a_run():
                           capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     rows = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert rows[0] == {"id": "rp-1", "query": "Best GPU for local models",
+    assert rows[0] == {"id": "rp-1", "query": "Best GPU for local models", "by": "you",
                        "line": "Round 2, searching · 14 sources · 2 researchers",
                        "workers": ["1. searching, 3 found: What does it cost?", "2. done: How fast is it?"]}
     assert rows[1]["line"] == "Writing the report · One researcher" and rows[1]["workers"] == []

@@ -464,18 +464,20 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "fleet",
-            "description": "Your team, while you lead one of the person's Apollo tasks: find saved agents that fit a need, hand a sub-task to one or to a teammate written for the job, ask a single question, put a decision only the person can make to them, or propose a saved agent for an admin to approve when the job will come up again. A delegate gets no more tools than you hold. Its report comes back to you as a new run.",
+            "description": "Your team, while you lead one of the person's Apollo tasks: find saved agents that fit a need, hand a sub-task to one or to a teammate written for the job, ask a single question, put a decision only the person can make to them, or propose a saved agent for an admin to approve when the job will come up again. research runs a web Deep Research run for ideas or outside facts you can find yourself instead of asking the person. A delegate gets no more tools than you hold. Its report comes back to you as a new run.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["roster", "delegate", "ask", "escalate", "propose_agent"], "description": "What to do"},
+                    "action": {"type": "string", "enum": ["roster", "delegate", "ask", "escalate", "propose_agent", "research"], "description": "What to do"},
                     "need": {"type": "string", "description": "roster: the kind of help you need, in a few words; propose_agent: the job the missing agent would do"},
                     "why": {"type": "string", "description": "propose_agent: why no agent in the roster fits it"},
                     "agent": {"type": "string", "description": "delegate/ask: a saved agent's id from roster; leave out and a teammate is written for the job"},
                     "lead": {"type": "object", "description": "delegate/ask with no agent: the teammate to write for the job", "properties": {"name": {"type": "string", "description": "a short name for the teammate (Cert renewer)"}, "role": {"type": "string", "description": "what it does, in a line"}, "steps": {"type": "array", "items": {"type": "string"}, "description": "how it should work, a line each"}, "tools": {"type": "array", "items": {"type": "string"}, "description": "tool names it needs; read and search tools by default, and anything that changes things asks the person first"}}},
                     "brief": {"type": "string", "description": "delegate: what done looks like and what the agent needs to know"},
                     "review_by": {"type": "string", "description": "delegate: an agent id to review the work, or person to have the person check it; leave out for no review"},
-                    "question": {"type": "string", "description": "ask: the one question; escalate: the decision or yes only the person can give"},
+                    "question": {"type": "string", "description": "ask: the one question; escalate: the decision or yes only the person can give; research: what to find out"},
+                    "sites": {"type": "array", "items": {"type": "string"}, "description": "research: only these sites"},
+                    "minutes": {"type": "integer", "minimum": 1, "maximum": 10, "description": "research: time limit (5)"},
                     "kind": {"type": "string", "enum": ["needs_info", "destructive", "design_shift"]}
                 },
                 "required": ["action"]

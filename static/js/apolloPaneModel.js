@@ -440,7 +440,9 @@ export function researchRows(active, { limit = 4 } = {}) {
     return {
       id: String((r && r.session_id) || ''),
       query: String((r && r.query) || 'Research'),
-      line: [phase, sources, lead].filter(Boolean).join(' · '),
+      // `DR-4`. A run a lead started for itself, apart from the person's own.
+      by: r && r.by === 'apollo' ? 'apollo' : 'you',
+      line: [r && r.by === 'apollo' ? "Apollo's" : '', phase, sources, lead].filter(Boolean).join(' · '),
       workers: team.length > 1 ? team.map((w) => {
         const focus = Array.isArray(w.focus) && w.focus.length ? String(w.focus[0]) : '';
         const found = Number(w.found) > 0 ? `, ${Number(w.found)} found` : '';

@@ -97,6 +97,9 @@ def initialize_managers(base_dir: str, rag_manager=None) -> Dict[str, Any]:
     # Initialize processors
     chat_processor = ChatProcessor(memory_manager, personal_docs_manager, memory_vector=memory_vector, skills_manager=skills_manager)
     research_handler = ResearchHandler()
+    # `DR-4`. An Apollo lead's own research joins this handler's list.
+    from src.research_handler import set_live as _set_live_research
+    _set_live_research(research_handler)
     
     # Initialize chat handler with all dependencies
     chat_handler = ChatHandler(

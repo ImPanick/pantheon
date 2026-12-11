@@ -220,6 +220,19 @@ class ResearchHandler:
                 changed += 1
         return changed
 
+    def track(self, session_id: str, entry: dict) -> None:
+        """`DR-4`. Show a run that someone else drives, such as an Apollo
+        lead's own research (`src/apollo/research.py`), in the research panel
+        and Apollo's pane, and let the person stop it there. The entry has the
+        same keys a panel run's has; its id is held to the same pattern."""
+        if not _RESEARCH_SESSION_ID_RE.fullmatch(str(session_id or "")):
+            raise ValueError(f"not a research session id: {session_id!r}")
+        self._active_tasks[session_id] = entry
+
+    def forget(self, session_id: str) -> None:
+        """`DR-4`. Drop a tracked run that saves nothing to disk."""
+        self._active_tasks.pop(session_id, None)
+
     def start_research(
         self,
         session_id: str,
@@ -1014,3 +1027,22 @@ Try the web search toggle for simpler queries, or fix the research engine for co
 - Search config endpoint: `/api/search/config`
 - Test basic search toggle with a simple query first
 """
+
+
+# `DR-4`. The app's one research handler, for code that has no route or chat
+# handler to be given it (an Apollo lead's own research, `src/apollo/research.py`):
+# its runs must be in the same list the research panel reads. `app_initializer`
+# sets it at boot; outside the app (a script, a test) one is made on first use.
+_live: Optional["ResearchHandler"] = None
+
+
+def set_live(handler: "ResearchHandler") -> None:
+    global _live
+    _live = handler
+
+
+def live() -> "ResearchHandler":
+    global _live
+    if _live is None:
+        _live = ResearchHandler()
+    return _live

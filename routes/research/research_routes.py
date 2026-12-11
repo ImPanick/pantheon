@@ -295,6 +295,8 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                     "status": "running",
                     "progress": entry.get("progress", {}),
                     "started_at": entry.get("started_at", 0),
+                    # `DR-4`. An Apollo lead's own research says so.
+                    "by": entry.get("by") or "you",
                 })
         return {"active": active}
 

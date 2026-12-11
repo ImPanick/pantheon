@@ -85,7 +85,9 @@ async function _reconnectActive(options = {}) {
       for (const task of (data.active || [])) {
         if (_jobs.some(j => j.id === task.session_id)) continue;
         const job = {
-          id: task.session_id, query: task.query, status: 'running',
+          // `DR-4`. An Apollo lead's own research says whose it is.
+          id: task.session_id, query: task.by === 'apollo' ? `Apollo: ${task.query}` : task.query,
+          status: 'running', by: task.by || 'you',
           progress: task.progress || {},
           startedAt: task.started_at ? task.started_at * 1000 : Date.now(),
           elapsed: task.started_at ? Date.now() - task.started_at * 1000 : 0,

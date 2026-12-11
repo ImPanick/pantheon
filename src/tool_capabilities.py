@@ -1243,6 +1243,14 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
         "ask": _capabilities(ToolEffect.USER_INTERACTION),
         "escalate": _capabilities(ToolEffect.USER_INTERACTION),
         "propose_agent": _capabilities(ToolEffect.WRITE_PRIVATE),
+        # `DR-4`. A Deep Research run on the public web, read as `web_search`
+        # is: the lead's questions go to the search engines in the person's
+        # own chain, the pages come back as outside content, and nothing is
+        # saved to the person's library. So a lead looks things up without
+        # asking, as the owner asked (2026-12-10), and a ceiling or table that
+        # holds web reads to `ask` or `never` holds this too.
+        "research": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                                  result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
     }),
     # `code-ide` P20 (`B2434`): only `run_tests` runs anything.
     "code": MappingProxyType({

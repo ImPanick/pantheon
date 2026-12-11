@@ -16,6 +16,11 @@ from the arguments, so an agent can't reach another task or another person.
               (kind: needs_info, destructive or design_shift)
   propose_agent — no agent fits: {need, why}. It's drafted, proven and
               waits for an admin (`src/apollo/gaps.py`); this run carries on.
+  research  — `DR-4`: a Deep Research run on the public web, for ideas,
+              references and outside facts the lead can find for itself
+              rather than ask the person: {question, sites?, minutes?}. It
+              runs inside this run and hands back its claims and pages
+              (`src/apollo/research.py`).
 """
 from __future__ import annotations
 
@@ -30,8 +35,8 @@ from src.apollo.tool import parse
 
 logger = logging.getLogger(__name__)
 
-ACTIONS = ("roster", "delegate", "ask", "escalate", "propose_agent")
-READ_ACTIONS = frozenset({"roster"})
+ACTIONS = ("roster", "delegate", "ask", "escalate", "propose_agent", "research")
+READ_ACTIONS = frozenset({"roster", "research"})
 WRITE_ACTIONS = frozenset(ACTIONS) - READ_ACTIONS
 NOT_A_LEAD = "The fleet is for an agent leading one of the person's Apollo tasks, and this run isn't one."
 
@@ -126,8 +131,13 @@ async def fleet(content: Any, ctx: Optional[Dict[str, Any]] = None) -> Dict[str,
     owner = ctx.get("owner")
     if not owner:
         return {"error": NOT_A_LEAD, "exit_code": 1}
+    args = parse(content)
+    if str(args.get("action") or "").strip().lower() == "research":
+        # `DR-4`. Minutes long, so it runs here, off the database thread.
+        from src.apollo.research import research
+        return await research(owner, ctx.get("session_id"), args)
     result, runs_to_start = await asyncio.to_thread(run_sync, owner, ctx.get("session_id"),
-                                                    ctx.get("agent_id"), parse(content))
+                                                    ctx.get("agent_id"), args)
     build = result.pop("build", None)
     if build:
         from src.apollo import gaps as G

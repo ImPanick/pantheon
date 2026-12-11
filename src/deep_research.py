@@ -331,7 +331,11 @@ class DeepResearcher:
         academic_sources: Optional[List[str]] = None,
         parallel: Optional[str] = "off",
         parallel_token_cap: Optional[int] = None,
+        count_tokens: bool = False,
     ):
+        # Count every paid token, team or not, for a caller that
+        # charges the run to a budget (an Apollo lead's research).
+        self.count_tokens = bool(count_tokens)
         self.llm_endpoint = llm_endpoint
         self.llm_model = llm_model
         self.llm_headers = llm_headers
@@ -950,9 +954,11 @@ class DeepResearcher:
     async def _start_meter(self) -> None:
         """Count this run's tokens when it is on an API-billed model and may
         run a team: the count stops the team at the cap. A local model counts
-        nothing and is never capped."""
+        nothing and is never capped. A caller that charges the run to a budget
+        (`count_tokens`: an Apollo lead's research) has it counted with no team too; the cap only
+        ever stops a team."""
         mode, _n = research_workers.parse(getattr(self, "parallel", "off"))
-        if mode == "off":
+        if mode == "off" and not getattr(self, "count_tokens", False):
             self._meter = research_workers.TokenMeter(False, 0)
             return
         billed = await asyncio.to_thread(research_workers.billed, self.llm_endpoint)
