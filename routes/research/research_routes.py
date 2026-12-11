@@ -511,7 +511,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
             json_path.unlink()
             deleted = True
         # `DR-7`. A stopped run's saved state goes with it, its owner's only.
-        if research_handler.load_checkpoint(session_id, user) is not None:
+        if isinstance(research_handler.load_checkpoint(session_id, user), dict):
             research_handler.drop_checkpoint(session_id)
             deleted = True
         return {"deleted": deleted}
