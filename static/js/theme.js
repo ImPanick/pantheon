@@ -904,6 +904,44 @@ export function applyFontDensity(font, density) {
   if (d !== 'comfortable') document.documentElement.classList.add('density-' + d);
 }
 
+// `B2519`. The face replies are read in and the face code is set in, kept in
+// this browser as Text size is. Each is a class on <html> that cockpit.css
+// turns into `--ck-font-reply` / `--ck-font-mono`; the defaults add none.
+const REPLY_FONT_KEY = 'pantheon-reply-font';
+const CODE_FONT_KEY = 'pantheon-code-font';
+const REPLY_FONTS = ['app', 'inter', 'reading'];
+const CODE_FONTS = ['geist-mono', 'fira', 'system'];
+
+function _pickClass(prefix, values, value, fallback) {
+  const v = values.includes(value) ? value : fallback;
+  const cls = document.documentElement.classList;
+  values.forEach((name) => cls.remove(prefix + name));
+  if (v !== fallback) cls.add(prefix + v);
+  return v;
+}
+
+export function applyReplyFont(font) {
+  return _pickClass('reply-font-', REPLY_FONTS, font, 'app');
+}
+
+export function applyCodeFont(font) {
+  return _pickClass('code-font-', CODE_FONTS, font, 'geist-mono');
+}
+
+function _wireStoredSelect(id, key, apply, fallback) {
+  const el = document.getElementById(id);
+  let stored = fallback;
+  try { stored = localStorage.getItem(key) || fallback; } catch (e) {}
+  const value = apply(stored);
+  if (!el) return;
+  const fresh = el.cloneNode(true); el.parentNode.replaceChild(fresh, el);
+  fresh.value = value;
+  fresh.addEventListener('change', () => {
+    const v = apply(fresh.value);
+    try { localStorage.setItem(key, v); } catch (e) {}
+  });
+}
+
 // UI text-size scale (accessibility). Global and independent of the active
 // theme, so the chosen size persists across theme switches. Stored as a plain
 // percentage string ('100' | '110' | '125' | '150').
@@ -1758,6 +1796,8 @@ export function initThemeUI() {
       try { localStorage.setItem(UI_SCALE_KEY, nts.value); } catch (e) {}
     });
   }
+  _wireStoredSelect('theme-reply-font-select', REPLY_FONT_KEY, applyReplyFont, 'app');
+  _wireStoredSelect('theme-code-font-select', CODE_FONT_KEY, applyCodeFont, 'geist-mono');
   if (patternSelect) {
     const np = patternSelect.cloneNode(true); patternSelect.parentNode.replaceChild(np, patternSelect);
     np.value = _initPattern;

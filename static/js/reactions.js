@@ -11,8 +11,9 @@
 //     hidden marker; the server sends a `reaction` event (chat.js) and saves it
 //     on the person's message. It shows as a small badge on the bubble's corner.
 //
-// Emoji are drawn as the product's own monochrome line glyphs (svgifyEmoji),
-// never colour, so a reaction reads as part of the cockpit, not a sticker.
+// `B2518`. Emoji are drawn the way Appearance asks for every emoji in the
+// chat (svgifyEmoji): the system's own colour emoji by default, the line icons
+// with Line-icon Emojis on.
 
 import uiModule from './ui.js';
 import { svgifyEmoji } from './markdown.js';

@@ -107,6 +107,9 @@ html.cockpit {
   --ck-font-ui: var(--font-family, "Geist"), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --ck-font-display: "Instrument Serif", "Iowan Old Style", Georgia, serif;
   --ck-font-mono: "Geist Mono", "Fira Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* `B2519`. The face a conversation is read in: the app's own unless Font &
+     Layout's Reply font picks another (theme.js `applyReplyFont`). */
+  --ck-font-reply: var(--ck-font-ui);
 
   --ck-ease: cubic-bezier(.22,.9,.24,1);
   --ck-spring: cubic-bezier(.34,1.4,.5,1);
@@ -550,7 +553,10 @@ html.cockpit .chat-auto-approve-badge {
 
 /* transcript */
 html.cockpit .chat-history {
-  --chat-max: 760px;
+  /* `B2519`. The column, and the measure a reply's prose keeps inside it: code,
+     tables, charts and diagrams take the column, sentences stay readable. */
+  --chat-max: 820px;
+  --ck-measure: 72ch;
   padding-top: 24px; margin-bottom: 0 !important;
   padding-left: max(20px, calc((100% - var(--chat-max)) / 2)) !important;
   padding-right: max(20px, calc((100% - var(--chat-max)) / 2)) !important;
@@ -559,6 +565,11 @@ html.cockpit .chat-history {
   scrollbar-width: thin;
 }
 html.cockpit .chat-container.welcome-active .chat-history { flex: 0 0 auto; min-height: 0; padding: 0; }
+/* `B2519`. Fullwidth Chat (Appearance). style.css's own rule sets the padding,
+   at this rule's specificity and also !important, and this sheet loads later,
+   so in the cockpit the switch did nothing. It widens the column instead,
+   which the padding above is drawn from, and lets the prose run longer. */
+html.cockpit body.fullwidth-chat .chat-history { --chat-max: 1320px; --ck-measure: 96ch; }
 html.cockpit .welcome-scenery { display: none !important; }
 
 /* ───────────────────────── the conversation ───────────────────────── */
@@ -574,7 +585,7 @@ html.cockpit .msg-user {
 html.cockpit .msg-user > .role { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 html.cockpit .msg-user .body, html.cockpit .msg-user .body p { margin: 0; line-height: 1.5; }
 html.cockpit .msg-ai {
-  width: 100% !important; max-width: 66ch !important; margin: 0 0 18px !important; padding: 0 !important;
+  width: 100% !important; max-width: none !important; margin: 0 0 18px !important; padding: 0 !important;
   background: transparent !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; overflow: visible;
 }
 /* The name keeps its own legible hue (chatRenderer `applyModelColor`, `B1084`). */
@@ -585,6 +596,18 @@ html.cockpit .msg-ai > .role .role-provider-logo { width: 16px; height: 16px; di
 html.cockpit .msg .role-timestamp { font: 400 12px/1 var(--ck-font-ui) !important; color: var(--ck-text-3) !important; opacity: 1 !important; }
 html.cockpit .msg-ai.msg-continuation > .role { display: none; }
 html.cockpit .msg-ai .body { font-size: 15px; line-height: 1.65; color: var(--ck-text); }
+html.cockpit .msg-ai .body > :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6) { max-width: var(--ck-measure); }
+html.cockpit :is(.msg-ai, .msg-user) .body { font-family: var(--ck-font-reply); }
+/* `B2519`. Font & Layout's Reply font and Code font (theme.js). The reading
+   serif is the system's own: Iowan Old Style or Charter on Apple, Sitka Text
+   or Cambria on Windows, Georgia anywhere; nothing is downloaded for it. */
+html.cockpit.reply-font-inter { --ck-font-reply: 'Inter', ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+html.cockpit.reply-font-reading {
+  --ck-font-reply: "Iowan Old Style", "Charter", "Sitka Text", Cambria, Georgia, "Noto Serif", serif;
+}
+html.cockpit.reply-font-reading .msg-ai .body { font-size: 16px; line-height: 1.6; }
+html.cockpit.code-font-fira { --ck-font-mono: 'Fira Code', "Geist Mono", ui-monospace, monospace; }
+html.cockpit.code-font-system { --ck-font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
 html.cockpit .msg-ai .body p { margin: 0 0 11px; }
 html.cockpit .msg-ai .body > :last-child { margin-bottom: 0; }
 html.cockpit .msg .body :not(pre) > code {
@@ -646,7 +669,8 @@ html.cockpit .msg-user .msg-footer:has(.msg-metrics) { position: static; }
 /* `B1736`. Reactions. The person's sits under a reply as a quiet pill that
    stays when the actions fade; the model's is a small glass badge hung on the
    bubble's lower-left corner, its glyph lit in the accent, because a lit lamp
-   means something. Glyphs are the product's monochrome line emoji. */
+   means something. Glyphs are the system's own emoji (`B2518`), or the line
+   icons with Line-icon Emojis on. */
 html.cockpit .msg-react-btn svg { display: block; }
 html.cockpit .msg-reaction-pill {
   display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 0; padding: 3px 10px 3px 8px; height: 26px;
@@ -658,7 +682,7 @@ html.cockpit .msg-reaction-pill:hover { background: var(--ck-tint-2); color: var
 html.cockpit .msg-reaction-pill:active { transform: scale(.96); }
 html.cockpit .msg-reaction-pill:focus-visible { outline: 2px solid var(--ck-accent-line); outline-offset: 2px; }
 html.cockpit .msg-reaction-glyph { display: inline-grid; place-items: center; font-size: 15px; color: var(--ck-text); }
-html.cockpit .msg-reaction-glyph .emoji { margin: 0; vertical-align: 0; }
+html.cockpit .msg-reaction-glyph .emoji, html.cockpit .msg-reaction-glyph .emoji-sys { margin: 0; vertical-align: 0; font-size: 1em; }
 html.cockpit .msg-reaction-pill + .msg-footer { margin-top: 2px; }
 html.cockpit .msg-user { position: relative; }
 html.cockpit .msg-reaction-badge {
@@ -667,7 +691,7 @@ html.cockpit .msg-reaction-badge {
   background: linear-gradient(135deg, var(--ck-sheen-hi) 0%, transparent 55%), var(--ck-glass-strong);
   border: 1px solid var(--ck-edge); box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 0 0 3px var(--ck-accent-wash), 0 6px 14px -8px var(--ck-shade-deep);
 }
-html.cockpit .msg-reaction-badge .emoji { margin: 0; vertical-align: 0; }
+html.cockpit .msg-reaction-badge .emoji, html.cockpit .msg-reaction-badge .emoji-sys { margin: 0; vertical-align: 0; font-size: 1em; }
 .reaction-palette {
   position: fixed; z-index: var(--ck-z-float, 1001); display: flex; gap: 2px; padding: 4px !important; border-radius: 999px !important;
   animation: ck-pop-in var(--ck-t-slow) var(--ck-spring) backwards; transform-origin: bottom center;
@@ -678,7 +702,7 @@ html.cockpit .msg-reaction-badge .emoji { margin: 0; vertical-align: 0; }
   transition: background var(--ck-t-fast) var(--ck-ease), color var(--ck-t-fast) var(--ck-ease), transform var(--ck-t) var(--ck-spring);
   animation: ck-reaction-rise var(--ck-t-slow) var(--ck-spring) backwards; animation-delay: calc(var(--i, 0) * 22ms);
 }
-.reaction-option .emoji { margin: 0; vertical-align: 0; }
+.reaction-option .emoji, .reaction-option .emoji-sys { margin: 0; vertical-align: 0; font-size: 1em; }
 .reaction-option:hover, .reaction-option:focus-visible { background: var(--ck-tint); color: var(--ck-text); transform: translateY(-2px) scale(1.12); outline: none; }
 .reaction-option.is-picked { background: var(--ck-accent-wash); color: var(--ck-accent-2); box-shadow: inset 0 0 0 1px var(--ck-accent-line); }
 .reaction-popping { animation: ck-reaction-pop 420ms var(--ck-spring); }
@@ -706,7 +730,7 @@ html.cockpit .thinking-indicator, html.cockpit .thinking-dots { color: var(--ck-
 
 /* the agent's steps: one quiet list, a lamp per step */
 html.cockpit .agent-thread {
-  margin: 0 0 14px !important; padding: 6px !important; max-width: 66ch !important; width: 100%;
+  margin: 0 0 14px !important; padding: 6px !important; max-width: var(--ck-measure) !important; width: 100%;
   border-radius: var(--ck-r-m); background: var(--ck-glass-soft); border: 1px solid var(--ck-edge-lo);
   display: flex; flex-direction: column; gap: 2px; animation: ck-in 500ms var(--ck-ease) backwards;
 }

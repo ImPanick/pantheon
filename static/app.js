@@ -2920,7 +2920,12 @@ function initializeEventListeners() {
       el.setAttribute('draggable', dragEnabled ? 'true' : 'false');
     });
     // Text-only emojis toggle. Default is OFF so model-emitted shortcodes
-    // like `:blush:` render through the normal monochrome emoji path.
+    // like `:blush:` render through the normal emoji path.
+    // `B2518`: line-icon emojis (off by default: the system's own emoji),
+    // applied before text-only so the chat in view is redrawn the new way.
+    document.body.classList.toggle('line-emojis', state['line-emojis'] === true);
+    const _chatHistory = document.getElementById('chat-history');
+    if (_chatHistory) markdownModule.restyleEmoji(_chatHistory);
     applyTextEmojis(state['text-emojis'] === true);
     // Hide thinking sections toggle (show-thinking: checked=show, unchecked=hide)
     document.body.classList.toggle('hide-thinking', state['show-thinking'] === false);
@@ -3088,7 +3093,13 @@ function initializeEventListeners() {
   /** Walk all text nodes inside an element and replace emojis with text descriptions */
   function deEmojify(root) {
     if (!root || !root.querySelectorAll) return;
-    // Monochrome SVG spans from svgifyEmoji — Unicode lives in aria-label only
+    // `B2518`: a system emoji's span goes too, so its spelled-out name is set
+    // in the text's own font, not the emoji face.
+    root.querySelectorAll('.emoji-sys').forEach((span) => {
+      if (span.closest(_DEOJ_SKIP)) return;
+      span.replaceWith(document.createTextNode(emojiToText(span.textContent || '')));
+    });
+    // Line-icon spans from svgifyEmoji — Unicode lives in aria-label only
     root.querySelectorAll('.emoji[aria-label]').forEach((span) => {
       if (span.closest(_DEOJ_SKIP)) return;
       const label = span.getAttribute('aria-label') || '';
