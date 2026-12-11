@@ -316,3 +316,74 @@ def test_a_charged_run_counts_paid_tokens_with_no_team_and_a_plain_one_does_not(
     r = DeepResearcher(llm_endpoint=LOCAL, llm_model="m", parallel="off", count_tokens=True)
     asyncio.run(r._start_meter())
     assert r._meter.billed is False
+
+
+def test_end_to_end_a_lead_gets_cited_claims_from_a_team_run(monkeypatch):
+    """Every phase in one run, only the model, the search engine and the pages
+    faked: a team of researchers (`DR-3`) reads the pages it picked (`DR-2`)
+    into one ledger, the report is written from it with only read pages
+    linked (`DR-1`), and the lead gets the claims and the goal the tokens."""
+    import re
+    import sys
+    import types
+    import src.deep_research as dr
+    import src.research_workers as rw
+    pages = {f"https://s{i}.example/p": f"Intro. Bento grids appear on {20 + i} percent of dashboards at site {i}. "
+             f"Dark themes ship by default on {i + 1} of ten. " * 2 for i in range(4)}
+    fake = types.ModuleType("src.search")
+    fake.fetch_webpage_content = lambda url, t: {"success": True, "content": pages[url], "title": url.split("/")[2]}
+
+    class Run(dr.DeepResearcher):
+        async def _search(self, q):
+            return [{"url": u, "title": u.split("/")[2]} for u in pages]
+
+        async def _llm(self, messages, temperature=0.3, max_tokens=4096, timeout=60, thinking=None):
+            self._meter.add(messages, "x")
+            p = messages[0]["content"]
+            if "research strategist" in p:
+                return json.dumps({"sub_questions": ["Layouts?", "Themes?", "Density?"]})
+            if "planning web searches" in p:
+                return json.dumps(["dashboard layouts", "dashboard themes"])
+            if "Extract relevant information" in p:
+                page = messages[1]["content"]
+                m = re.search(r"Bento grids appear on \d+ percent of dashboards at site \d+", page)
+                c = re.search(r"Dark themes ship by default on \d+ of ten", page)
+                return json.dumps({"rational": "r", "evidence": "e", "summary": "s", "claims": [
+                    {"claim": m.group(0), "quote": m.group(0), "sq": 1},
+                    {"claim": c.group(0), "quote": c.group(0), "sq": 2}]})
+            if "writing one section" in p:
+                ids = re.findall(r"\[(E\d+)\]", p)
+                return " ".join(f"A fact [{i}]." for i in dict.fromkeys(ids))
+            if "sections of a research report" in p:
+                return json.dumps({"title": "Dashboards", "summary": "Grids [E1].", "conclusion": "Dark [E2]."})
+            if "Check each sentence" in p:
+                return "[]"
+            return "NO"
+
+    monkeypatch.setattr(dr, "DeepResearcher", Run)
+    monkeypatch.setattr(rw, "free_agent_slots", lambda: 8)
+    monkeypatch.setattr(rw, "is_local", lambda ep: False)
+    monkeypatch.setattr(rw, "billed", lambda ep: True)
+    monkeypatch.setattr(R, "where", lambda owner, sid: {"task_id": "t-e2e", "title": "Goal", "url": PAID,
+                                                        "model": "m", "headers": {}})
+    charged = []
+    monkeypatch.setattr(R, "charge", lambda task_id, tokens, url: charged.append(tokens))
+    import src.settings as settings
+    real = settings.get_setting
+    monkeypatch.setattr(settings, "get_setting",
+                        lambda k, d=None: "3" if k == "research_parallel"
+                        else (False if k in ("research_semantic_rerank", "research_search_fanout") else real(k, d)))
+    monkeypatch.setitem(sys.modules, "src.search", fake)
+    try:
+        out = asyncio.run(R.research(ADA, "s-1", {"question": "modern dashboard design", "minutes": 1}))
+    finally:
+        for k in [k for k, e in research_handler._active_tasks.items() if e.get("apollo_task") == "t-e2e"]:
+            research_handler.forget(k)
+    said = out["output"]
+    assert out["exit_code"] == 0, out
+    assert "8 claims from 4 pages" in said
+    assert '"Bento grids appear on 20 percent of dashboards at site 0"' in said
+    assert "## References" in said
+    linked = set(re.findall(r"\]\((https://[^)]+)\)", said))
+    assert linked and linked <= set(pages)
+    assert charged and charged[0] > 0
