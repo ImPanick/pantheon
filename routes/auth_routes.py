@@ -1333,6 +1333,13 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         """`B2450`. Erase what a just-deleted account owned, hold its name
         while anything is left, and write down that it happened."""
         report = erase_owner(app_state, [username], workstation_owner=username)
+        # `B2553`: their group memberships end, and a group they alone ran
+        # is handed to its longest-standing member; the rows stay, so each
+        # group page shows "Former member".
+        from src.groups import forget_account
+        ended = forget_account(account_id)
+        if ended:
+            report.setdefault("erased", {})["group memberships"] = ended
         if report["left"]:
             auth_manager.hold_name(username, account_id=account_id, left=report["left"])
         auth_manager.record_deleted_account(username, account_id,

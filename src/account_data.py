@@ -692,7 +692,8 @@ def export_owner(app_state: Any, username: str, *, auth_manager: Any) -> Dict[st
 
 _README = """This is everything Pantheon holds that belongs to you.
 
-account.json   your account: name, permanent id, profile, role and privileges
+account.json   your account: name, permanent id, profile, role, privileges
+               and the groups you are or were in
 chats/         every chat, one JSON file each, with reasoning and tool calls
 database/      every other record filed under you, one JSON file per kind
 files/         your uploads, personal knowledge files, skills, research
@@ -718,6 +719,9 @@ def _export_account(zf, name, auth_manager, manifest):
         "profile": auth_manager.get_profile(name) if hasattr(auth_manager, "get_profile") else {},
         "two_factor": bool(auth_manager.totp_enabled(name)) if hasattr(auth_manager, "totp_enabled") else False,
     }
+    # `B2553`: every group they are or were in, with their role and dates.
+    from src.groups import export_for
+    account["groups"] = export_for(row.get("id"))
     zf.writestr("account.json", json.dumps(account, indent=2, ensure_ascii=False, default=str))
     manifest["left_out"].append("password hash, two-factor secret and backup codes")
 

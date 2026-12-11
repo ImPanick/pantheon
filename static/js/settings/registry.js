@@ -212,6 +212,18 @@ export const SETTINGS_PANELS = Object.freeze([
     keywords: ['account', 'password', 'logout'],
   }),
   definePanel({
+    id: 'groups',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M15 20v-1a4.5 4.5 0 0 1 6-4.2"/></svg>',
+    label: 'Groups',
+    group: 'account',
+    // `B2553`. The groups of people each person is in, and every group for an
+    // admin: make one, add people, set roles, leave. Agent "Teams" are a
+    // different thing and keep their own name. `settings.js` lazy-imports
+    // `groups.js`.
+    keywords: ['groups', 'group', 'people', 'members', 'colleagues', 'department',
+               'unit', 'collaboration', 'share with', 'owner', 'manager'],
+  }),
+  definePanel({
     id: 'git',
     icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10"/><path d="M18 11c0 4-6 3-11.4 6.4"/></svg>',
     label: 'Git',

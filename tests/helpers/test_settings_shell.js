@@ -275,6 +275,9 @@ function buildFixture(document) {
     // cache mode and the entries it keeps for them (the Cache page).
     'reasoning-cache',
     'account',
+    // `B2553`, 2026-12-11. Settings → Groups: the groups of people each
+    // person is in, and every group for an admin.
+    'groups',
     // `P25-02`, 2026-10-24. Settings → Git: everyone's own identity and tokens.
     'git',
     // `P27-03`, 2026-10-24. Settings → Vault: everyone's own logins.
@@ -419,6 +422,7 @@ function moduleSource(relativePath) {
       'conversation', // `B1730` — see the fixture list above
       'reasoning-cache', // `B2242` — see the fixture list above
       'account',
+      'groups',     // `B2553` — see the fixture list above
       'git',        // `P25-02` — see the fixture list above
       'vault',      // `P27-03` — see the fixture list above
       'my-networks', // `B1475` — see the fixture list above
