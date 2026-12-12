@@ -2992,6 +2992,8 @@ function _commands() {
     ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
     ['Open project…', '', () => _pickProject()],
     ['Share this project…', '', () => _shareProject()],   // `B2564`
+    ['Ask someone to review…', '', () => _askReview()],   // `B2566`
+    ['Review requests…', '', () => _reviewRequests()],   // `B2566`
     ['Switch project…', 'Ctrl+Alt+O', () => _switchProject()],
     ['Close project (back to all projects)', '', () => _closeProject()],
     ['Reveal in tree', 'Ctrl+Alt+R', () => revealInTree()],
@@ -4555,6 +4557,124 @@ async function _shareProject() {
     roles: ['viewer', 'editor'],
     roleWords: { viewer: 'Can read', editor: 'Can edit' },
   });
+}
+
+// ── review requests between people (`B2566`, plan phase 8) ─────────────────
+
+const REVIEW_NEEDS_SHARE = 'Review requests are for shared projects. Share this project first, with the person you want to ask.';
+const REVIEW_STATE_WORDS = { open: 'waiting', approved: 'approved', changes: 'changes asked', withdrawn: 'withdrawn' };
+
+/** Ask someone who can open the shared project to look at the changed files. */
+async function _askReview() {
+  if (!_project) return _pickProject();
+  await _readProjects().catch(() => []);
+  const s = _sharedOf(_project);
+  if (!s) { _status(REVIEW_NEEDS_SHARE, 'warn'); return; }
+  if (s.role === 'viewer') { _status(READ_ONLY_WORDS, 'warn'); return; }
+  let changed = [];
+  try {
+    const st = await _api(`/api/code/git/status?project=${_q(_project)}`);
+    changed = (st.files || []).map((f) => f.path);
+  } catch { /* no repository: the open files stand in */ }
+  if (!changed.length) changed = [..._docs.keys()].filter((p) => _docs.get(p)?.kind === 'text');
+  if (!changed.length) { _status('Nothing to review yet: change or open a file first.', 'warn'); return; }
+  const list = _el('fieldset', 'cde-review-files');
+  list.appendChild(_el('legend', 'cde-field-l', 'Files to review'));
+  const boxes = changed.slice(0, 200).map((path) => {
+    const l = _el('label', 'cde-check');
+    const box = _el('input');
+    box.type = 'checkbox';
+    box.checked = true;
+    box.value = path;
+    l.appendChild(box);
+    l.appendChild(_el('span', '', path));
+    list.appendChild(l);
+    return box;
+  });
+  const got = await _dialog({
+    title: `Ask for a review of ${s.name}`,
+    text: 'They hear of it in their inbox and answer here: approve, or ask for changes.',
+    fields: [
+      { name: 'reviewer', label: 'Their user name', placeholder: 'someone you share this project with' },
+      { name: 'note', label: 'A note for them (optional)', placeholder: 'What to look at' },
+    ],
+    node: list,
+    buttons: [{ id: 'ask', label: 'Ask', primary: true }, { id: 'cancel', label: 'Cancel' }],
+    wide: true,
+  });
+  if (!got || got.button !== 'ask') return;
+  const files = boxes.filter((b) => b.checked).map((b) => b.value);
+  try {
+    await _api('/api/code/reviews', { method: 'POST', body: { project: s.path, reviewer: got.values.reviewer, files, note: got.values.note } });
+    _status(`Asked ${got.values.reviewer.trim()} to review ${files.length === 1 ? files[0] : `${files.length} files`}.`);
+  } catch (e) {
+    _status(e.message, 'error');
+  }
+}
+
+/** The requests the person asked or was asked in this project, and their answers. */
+async function _reviewRequests() {
+  if (!_project) return _pickProject();
+  await _readProjects().catch(() => []);
+  const s = _sharedOf(_project);
+  if (!s) { _status(REVIEW_NEEDS_SHARE, 'warn'); return; }
+  let reviews;
+  try {
+    reviews = (await _api(`/api/code/reviews?project=${_q(s.path)}`)).reviews || [];
+  } catch (e) {
+    _status(e.message, 'error');
+    return;
+  }
+  if (!reviews.length) { _status('No review requests in this project yet.'); return; }
+  const source = async (q) => {
+    const needle = q.toLowerCase();
+    return reviews
+      .filter((r) => !needle || `${r.by} ${r.reviewer} ${r.files.join(' ')} ${r.note}`.toLowerCase().includes(needle))
+      .map((r) => ({
+        label: r.for_me ? `${r.by} asks you: ${r.files.length === 1 ? r.files[0] : `${r.files.length} files`}` : `You asked ${r.reviewer}: ${r.files.length === 1 ? r.files[0] : `${r.files.length} files`}`,
+        detail: `${REVIEW_STATE_WORDS[r.state] || r.state}${r.note ? `. ${r.note}` : ''}${r.answer ? `. Answer: ${r.answer}` : ''}`,
+        run: () => _reviewOne(r, s),
+      }));
+  };
+  return _palette('', source, 'Review requests: type to filter');
+}
+
+async function _reviewOne(r, s) {
+  const buttons = [];
+  if (r.for_me && r.state === 'open') {
+    buttons.push({ id: 'approve', label: 'Approve', primary: true }, { id: 'changes', label: 'Ask for changes' });
+  }
+  if (r.mine && r.state === 'open') buttons.push({ id: 'withdraw', label: 'Withdraw' });
+  if (r.files.length) buttons.push({ id: 'open', label: r.files.length === 1 ? 'Open the file' : 'Open the files' });
+  buttons.push({ id: 'cancel', label: 'Close' });
+  const words = [
+    r.for_me ? `${r.by} asked you to review this.` : `You asked ${r.reviewer} to review this.`,
+    r.note ? `Note: ${r.note}` : '',
+    r.state !== 'open' ? `It is ${REVIEW_STATE_WORDS[r.state] || r.state}.${r.answer ? ` ${r.answer}` : ''}` : '',
+  ].filter(Boolean).join(' ');
+  const answering = r.for_me && r.state === 'open';
+  const got = await _dialog({
+    title: r.files.length === 1 ? `Review of ${r.files[0]}` : `Review of ${r.files.length} files`,
+    text: words,
+    fields: answering ? [{ name: 'text', label: 'Your answer (needed to ask for changes)', placeholder: 'What to change, or a word of thanks' }] : [],
+    node: _el('p', 'cde-dialog-s', r.files.join(', ')),
+    buttons,
+  });
+  if (!got || got.button === 'cancel') return;
+  try {
+    if (got.button === 'approve' || got.button === 'changes') {
+      await _api(`/api/code/reviews/${encodeURIComponent(r.id)}/answer`, { method: 'POST', body: { verdict: got.button === 'approve' ? 'approve' : 'changes', text: got.values.text } });
+      _status(got.button === 'approve' ? `Approved. ${r.by} hears of it in their inbox.` : `Asked ${r.by} for changes.`);
+    } else if (got.button === 'withdraw') {
+      await _api(`/api/code/reviews/${encodeURIComponent(r.id)}/withdraw`, { method: 'POST' });
+      _status('Withdrawn.');
+    } else if (got.button === 'open') {
+      if (_project !== s.path) await _setProject(s.path);
+      for (const f of r.files.slice(0, 10)) await _open(f);
+    }
+  } catch (e) {
+    _status(e.message, 'error');
+  }
 }
 
 function _readProjects() {

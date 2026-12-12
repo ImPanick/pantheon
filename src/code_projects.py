@@ -254,6 +254,40 @@ def unshare(db, user: Optional[str], project_id: str, share_id: str) -> None:
     grants.take_back(db, g, by=user)
 
 
+def forget_account(account_id: Optional[str]) -> int:
+    """`B2566`. An erased account's shared projects stop being shared: their
+    rows go (the grants on them went with `access.forget_account`), so no
+    one reaches the folder through Pantheon and nothing names the person.
+    The folder stays in the workstation, as their own projects folder does.
+    Answers how many."""
+    from core.database import CodeProject, SessionLocal
+    if not account_id:
+        return 0
+    db = SessionLocal()
+    try:
+        n = db.query(CodeProject).filter(CodeProject.owner_id == account_id).delete()
+        db.commit()
+        return n
+    finally:
+        db.close()
+
+
+def export_for(account_id: Optional[str]) -> List[Dict[str, Any]]:
+    """`B2566`. For a person's own export: the projects they shared, where
+    each is, and where it came from."""
+    from core.database import CodeProject, SessionLocal
+    if not account_id:
+        return []
+    db = SessionLocal()
+    try:
+        return [{"id": r.id, "name": r.name, "path": r.path, "moved_from": r.moved_from,
+                 "at": r.created_at.isoformat() + "Z" if r.created_at else None}
+                for r in db.query(CodeProject).filter(CodeProject.owner_id == account_id)
+                .order_by(CodeProject.created_at).all()]
+    finally:
+        db.close()
+
+
 # ── making a project shared ─────────────────────────────────────────────────
 
 def _move_script(src: str, dst: str, group: str) -> str:

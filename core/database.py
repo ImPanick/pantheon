@@ -3068,6 +3068,27 @@ class CodeProject(Base):
     created_at = Column(DateTime, nullable=False, default=utcnow_naive)
 
 
+class CodeReviewRequest(Base):
+    """`B2566`. Team collaboration plan, phase 8: one person asking another to
+    review their change in a shared Code project (`src/code_reviews.py`).
+    `files` is a JSON list of the project's paths; `state` is `open`,
+    `approved`, `changes` or `withdrawn`. Both people are account ids, so a
+    rename moves nothing and an erased person shows as "Former member"; what
+    either wrote stays. New table, so `create_all` is its whole migration."""
+    __tablename__ = "code_review_requests"
+
+    id           = Column(String(36), primary_key=True)
+    project_id   = Column(String(36), nullable=False, index=True)
+    requester_id = Column(String(36), nullable=False, index=True)
+    reviewer_id  = Column(String(36), nullable=False, index=True)
+    files        = Column(Text, nullable=False, default="[]")
+    note         = Column(Text, nullable=False, default="")
+    state        = Column(String(16), nullable=False, default="open")
+    answer       = Column(Text, nullable=False, default="")
+    created_at   = Column(DateTime, nullable=False, default=utcnow_naive)
+    answered_at  = Column(DateTime, nullable=True)
+
+
 class Grant(Base):
     """`B2554`. Team collaboration plan, phase 3: who may reach one shared
     thing, and as what. The one table behind every share (`src/access.py`):

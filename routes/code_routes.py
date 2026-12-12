@@ -176,6 +176,12 @@ and by agents, speaking `@codemirror/collab`'s protocol. Each takes
   refused a push or a save. `GET /presence` names the people with a file
   of the project open (`people`).
 
+Review requests between people (`B2566`, `src/code_reviews.py`):
+  GET  /api/code/reviews?project=   the requests the caller asked or was asked.
+  POST /api/code/reviews            `{project, reviewer, files, note}`.
+  POST /api/code/reviews/{id}/answer    `{verdict: approve | changes, text}`.
+  POST /api/code/reviews/{id}/withdraw  the asker takes back an open one.
+
 Accept or deny what an agent wrote (`code-ide` P14, `B2334`,
 `src/code_pending.py`): each file an agent changed has a base, the text as the
 person last accepted it, and the editor shows the difference hunk by hunk.
@@ -745,6 +751,46 @@ def setup_code_routes() -> APIRouter:
         _share_run(user, lambda db: CPJ.unshare(db, user, project_id, share_id))
         _vetted.clear()
         return {"shares": _share_run(user, lambda db: CPJ.shares(db, user, project_id))}
+
+    # ── review requests between people (`B2566`, plan phase 8) ─────────────
+
+    def _review_run(work):
+        from src.design_access import AccessRefused
+        try:
+            return work()
+        except AccessRefused as e:
+            raise HTTPException(e.status, e.sentence)
+
+    @router.get("/reviews")
+    async def code_reviews(request: Request, project: str = ""):
+        """The review requests in a shared project that the caller asked for
+        or was asked, newest first."""
+        from src import code_reviews as CR
+        user = require_user(request)
+        return {"reviews": _review_run(lambda: CR.listed(user, project))}
+
+    @router.post("/reviews")
+    async def code_review_ask(request: Request):
+        """Ask someone who can open the shared project to review files:
+        `{project, reviewer, files, note}`. They hear of it in their inbox."""
+        from src import code_reviews as CR
+        user = require_user(request)
+        body = await _json(request)
+        return _review_run(lambda: CR.ask(user, body.get("project"), body))
+
+    @router.post("/reviews/{request_id}/answer")
+    async def code_review_answer(request: Request, request_id: str):
+        """The reviewer answers: `{verdict: approve | changes, text}`."""
+        from src import code_reviews as CR
+        user = require_user(request)
+        body = await _json(request)
+        return _review_run(lambda: CR.answer(user, request_id, body))
+
+    @router.post("/reviews/{request_id}/withdraw")
+    async def code_review_withdraw(request: Request, request_id: str):
+        from src import code_reviews as CR
+        user = require_user(request)
+        return _review_run(lambda: CR.withdraw(user, request_id))
 
     @router.post("/project/notes")
     async def code_project_notes(request: Request):
