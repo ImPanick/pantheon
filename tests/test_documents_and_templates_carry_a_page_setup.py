@@ -299,7 +299,7 @@ def test_the_editor_offers_page_setup_and_templates_carry_it():
     assert "shared.role === 'editor'" in doc
     assert "pageLayout.printCss(layout" in doc and "layout: docs.get(activeDocId)?.layout" in doc
     assert "layout: doc.layout || null" in doc
-    assert re.search(r"provenance: 'authored_here', layout \}", doc)
+    assert re.search(r"provenance: 'authored_here', layout(, template_id)? \}", doc)
     dialog = (ROOT / "static" / "js" / "pageSetupDialog.js").read_text()
     for words in ("Paper", "Orientation", "Margins (mm)", "Header", "Footer", "Different first page",
                   "Page numbers", "Use the defaults"):

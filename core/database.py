@@ -967,6 +967,12 @@ class Document(TimestampMixin, Base):
     # `B2558`. The page: paper, margins, header and footer, page numbers, as
     # JSON (`src/page_layout.py`). NULL is the locale's paper and nothing else.
     layout          = Column(Text, nullable=True)
+    # `B2559`. The template (and its version) a document was made from, and
+    # the parts of the page that template locks (`["header", "footer",
+    # "layout"]`, JSON), which its page setup then keeps.
+    template_id      = Column(String, nullable=True)
+    template_version = Column(Integer, nullable=True)
+    locked_parts     = Column(Text, nullable=True)
     tidy_verdict    = Column(String, nullable=True)        # "keep", "junk", or None (not yet reviewed)
     # Provenance: if this document was created by opening an email attachment,
     # these point back to the source email so the "Sign and reply" flow can
@@ -1066,10 +1072,62 @@ class DocumentTemplate(TimestampMixin, Base):
     content     = Column(Text, nullable=False, default="")
     use_count   = Column(Integer, nullable=False, default=0)
     layout      = Column(Text, nullable=True)   # `B2558`: the page every copy starts with (src/page_layout.py)
+    # `B2559`, team collaboration phase 6b. Who a template is for
+    # (`src/template_access.py`): "personal" (its owner's, shared through
+    # grants), "group" (owned by `group_id`, no `owner`) or "everyone" (owned
+    # by the install, no `owner`). A published copy names the personal
+    # original it came from and who published it (an account id, read as
+    # "Former member" once that account is gone); it is not erased with them.
+    scope           = Column(String(16), nullable=False, default="personal")
+    group_id        = Column(String(36), nullable=True, index=True)
+    source_id       = Column(String, nullable=True)
+    published_by_id = Column(String(36), nullable=True)
+    version         = Column(Integer, nullable=False, default=1)
+    locked          = Column(Text, nullable=True)        # JSON: parts of the page copies keep
+    withdrawn_at    = Column(DateTime, nullable=True)
 
     __table_args__ = (
         Index("ix_document_templates_owner_name", "owner", "name", unique=True),
     )
+
+
+class DocumentTemplateVersion(Base):
+    """`B2559`. Each saved version of a template, so a document made from
+    version 3 can be read against it after version 4. The versions go with
+    their template, as when its owner's account is erased. New table:
+    `create_all` is its migration."""
+    __tablename__ = "document_template_versions"
+
+    id          = Column(String(64), primary_key=True)
+    template_id = Column(String, ForeignKey("document_templates.id", ondelete="CASCADE"), nullable=False, index=True)
+    version     = Column(Integer, nullable=False)
+    name        = Column(String, nullable=False)
+    content     = Column(Text, nullable=False, default="")
+    layout      = Column(Text, nullable=True)
+    locked      = Column(Text, nullable=True)
+    saved_by_id = Column(String(36), nullable=True)
+    saved_at    = Column(DateTime, nullable=False, default=utcnow_naive)
+
+    __table_args__ = (Index("ix_document_template_versions_item", "template_id", "version", unique=True),)
+
+
+class BrandKit(Base):
+    """`B2559`. A group's, or the install's (`group_id` NULL), look for
+    letterheads: a name, a logo (an upload, shared with the group or with
+    everyone through a grant of kind "file"), colours, fonts and an address
+    block (`src/brand_kits.py`). New table: `create_all` is its migration."""
+    __tablename__ = "brand_kits"
+
+    id            = Column(String(64), primary_key=True)
+    group_id      = Column(String(36), nullable=True, unique=True)
+    name          = Column(String(120), nullable=False, default="")
+    logo          = Column(String(255), nullable=True)
+    logo_owner_id = Column(String(36), nullable=True)
+    colors        = Column(Text, nullable=True)
+    fonts         = Column(Text, nullable=True)
+    address       = Column(Text, nullable=True)
+    updated_by_id = Column(String(36), nullable=True)
+    updated_at    = Column(DateTime, nullable=False, default=utcnow_naive)
 
 
 class DocumentComment(TimestampMixin, Base):
@@ -5325,6 +5383,7 @@ def init_db():
     _migrate_add_collab_board_columns()          # `B2556`
     _migrate_add_collab_document_columns()       # `B2557`
     _migrate_add_page_layout_columns()           # `B2558`
+    _migrate_add_template_scope_columns()        # `B2559`
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -5611,6 +5670,33 @@ def _migrate_add_page_layout_columns(bind=None):
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN layout TEXT"))
     except Exception as e:
         logging.getLogger(__name__).warning("page layout columns migration failed: %s", e)
+
+
+def _migrate_add_template_scope_columns(bind=None):
+    """`B2559`. Who a template is for, its versions and locks, and which
+    template a document came from (team collaboration phase 6b). Every
+    template already kept is its owner's ("personal", version 1); every
+    document already kept came from no template. Idempotent."""
+    bind = bind or engine
+    wanted = {
+        "document_templates": (("scope", "VARCHAR(16) NOT NULL DEFAULT 'personal'"), ("group_id", "VARCHAR(36)"),
+                               ("source_id", "VARCHAR"), ("published_by_id", "VARCHAR(36)"),
+                               ("version", "INTEGER NOT NULL DEFAULT 1"), ("locked", "TEXT"),
+                               ("withdrawn_at", "DATETIME")),
+        "documents": (("template_id", "VARCHAR"), ("template_version", "INTEGER"), ("locked_parts", "TEXT")),
+    }
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, kind in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("template scope columns migration failed: %s", e)
 
 
 #: `B2411`. The labels a new install starts with (plan section 3, Dec 3

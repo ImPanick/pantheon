@@ -44,9 +44,11 @@ function _area(value, placeholder) {
   return t;
 }
 
-/** The layout the dialog's controls say, as `src/page_layout.py` reads it. */
-export function layoutFrom(c) {
+/** The layout the dialog's controls say, as `src/page_layout.py` reads it.
+ *  A brand kit's look (`style`, `B2559`) has no control here and is kept. */
+export function layoutFrom(c, base = null) {
   return {
+    ...(base && base.style ? { style: base.style } : {}),
     size: c.size.value,
     orientation: c.orientation.value,
     margins: Object.fromEntries(Object.entries(c.margins).map(([side, i]) => [side, Number(i.value)])),
@@ -67,8 +69,18 @@ export function layoutFrom(c) {
  *   title   the dialog's heading
  *   save    `async (layout | null) => void`; throws an Error whose message
  *           is shown. Null clears the setup back to the defaults.
+ *   locked  `B2559`: the parts a document's template keeps as they are
+ *           (`header`, `footer`, `layout`), shown and not offered to change
  */
-export function openPageSetup({ layout = null, title = 'Page setup', save } = {}) {
+export const LOCK_WORDS = { header: 'header', footer: 'footer', layout: 'paper, margins and page numbers' };
+
+/** The sentence under the heading when a template locks parts of the page. */
+export function lockedSentence(locked) {
+  const words = (locked || []).map((p) => LOCK_WORDS[p]).filter(Boolean);
+  return words.length ? `The template this document was made from keeps its ${words.join(' and ')} as they are.` : '';
+}
+
+export function openPageSetup({ layout = null, title = 'Page setup', save, locked = [] } = {}) {
   const L = layout || {};
   const m = L.margins || {};
   const dlg = _el('dialog', 'share-dlg page-dlg');
@@ -83,6 +95,7 @@ export function openPageSetup({ layout = null, title = 'Page setup', save } = {}
   dlg.appendChild(head);
   dlg.appendChild(_el('p', 'share-dlg-lead',
     'Print as PDF and Export as Word use this. A header or footer can hold a picture, such as a logo, and template fields.'));
+  if (lockedSentence(locked)) dlg.appendChild(_el('p', 'share-dlg-lead page-dlg-locked', lockedSentence(locked)));
 
   const form = _el('form', 'page-dlg-form');
   const c = {
@@ -142,6 +155,14 @@ export function openPageSetup({ layout = null, title = 'Page setup', save } = {}
   const actions = _el('div', 'page-dlg-actions');
   const reset = _el('button', 'share-dlg-remove', 'Use the defaults');
   reset.type = 'button';
+  // `B2559`. What the template keeps stays readable and is not offered.
+  const keeps = new Set(locked || []);
+  const off = [];
+  if (keeps.has('header')) off.push(c.header, c.firstHeader);
+  if (keeps.has('footer')) off.push(c.footer, c.firstFooter);
+  if (keeps.has('layout')) off.push(c.size, c.orientation, ...Object.values(c.margins), c.differentFirst, c.pageNumbers, c.numberAt);
+  for (const control of off) control.disabled = true;
+  if (keeps.size) reset.hidden = true;
   const go = _el('button', 'share-dlg-go', 'Save');
   go.type = 'submit';
   actions.append(reset, go);
@@ -156,7 +177,7 @@ export function openPageSetup({ layout = null, title = 'Page setup', save } = {}
       dlg.close();
     } catch (err) { say(err); } finally { go.disabled = reset.disabled = false; }
   };
-  form.addEventListener('submit', (ev) => { ev.preventDefault(); run(layoutFrom(c)); });
+  form.addEventListener('submit', (ev) => { ev.preventDefault(); run(layoutFrom(c, L)); });
   reset.addEventListener('click', () => run(null));
 
   dlg.addEventListener('close', () => dlg.remove());
@@ -166,4 +187,4 @@ export function openPageSetup({ layout = null, title = 'Page setup', save } = {}
   return dlg;
 }
 
-export default { openPageSetup, layoutFrom };
+export default { openPageSetup, layoutFrom, lockedSentence };

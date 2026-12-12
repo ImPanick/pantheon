@@ -51,9 +51,11 @@ function _button(label, onClick) {
 
 /** The words of one share, as a line a person reads. */
 export function describe(g) {
+  // `B2559`: a brand kit's logo can be shared with everyone here.
   const to = g.to_kind === 'group'
     ? `the group ${g.to} (${g.people} ${g.people === 1 ? 'person' : 'people'})`
-    : g.to;
+    : g.to_kind === 'install' ? `everyone here (${g.people} ${g.people === 1 ? 'person' : 'people'})`
+      : g.to;
   const until = g.expires ? `, until ${_day(g.expires)}` : '';
   const by = g.by && g.by !== g.owner ? `, shared by ${g.by}` : '';
   return `${g.owner}'s ${g.kind_words} “${g.item}” → ${to}, ${ROLE_WORDS[g.role] || g.role}, `

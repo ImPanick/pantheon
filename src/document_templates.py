@@ -9,7 +9,10 @@ A template is a document's text with fields in it:
   * `{{Client name}}` — a field; each new copy asks for its words;
   * `{{Due date|in 30 days}}` — a field with the words it takes when left
     blank;
-  * `{{today}}` — filled with the writer's own date, never asked for.
+  * `{{today}}` — filled with the writer's own date, never asked for;
+  * `{{brand.logo}}`, `{{brand.name}}`, `{{brand.address}}` (`B2559`) —
+    filled from the brand kit the copy is made with (`src/brand_kits.py`),
+    never asked for and never typed over: the kit is the one source.
 
 The same name twice is one field, asked once and filled everywhere. A field
 inside a fenced code block is code (Jinja, Handlebars and Mustache all use
@@ -32,7 +35,10 @@ MAX_VALUE = 20_000
 # The field's name: anything but braces, a bar or a line break, 1-60
 # characters. Its default: anything but braces or a line break.
 FIELD = re.compile(r"\{\{\s*([^{}|\n]{1,60}?)\s*(?:\|([^{}\n]{0,200}))?\}\}")
-BUILT_IN = {"today"}
+BUILT_IN = {"today", "brand.logo", "brand.name", "brand.address"}
+#: The built-in fields a writer's answer may stand in for. A brand field takes
+#: only the kit's words, so a copy of a group's letterhead keeps its branding.
+_TYPED_OVER = {"today"}
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
@@ -90,9 +96,11 @@ def fields_in(content: str) -> List[Dict[str, object]]:
     return list(seen.values())
 
 
-def fill(content: str, values: Dict[str, str], *, today: str = "") -> str:
+def fill(content: str, values: Dict[str, str], *, today: str = "",
+         built: Optional[Dict[str, str]] = None) -> str:
     """The template's text with every field filled: the writer's words, else
-    the field's default, else nothing. `{{today}}` takes `today`."""
+    the field's default, else nothing. `{{today}}` takes `today`; a brand
+    field takes `built` (`B2559`), else its default."""
     given = {_key(k): str(v) for k, v in (values or {}).items() if isinstance(k, str)}
     for k, v in given.items():
         if len(v) > MAX_VALUE:
@@ -103,8 +111,10 @@ def fill(content: str, values: Dict[str, str], *, today: str = "") -> str:
     last = 0
     for m in _matches(text):
         key = _key(m.group(1))
-        if key in BUILT_IN and not given.get(key):
+        if key == "today" and not given.get(key):
             word = today
+        elif key in BUILT_IN and key not in _TYPED_OVER:
+            word = str((built or {}).get(key) or defaults.get(key, "") or "")
         else:
             word = given.get(key, "") or str(defaults.get(key, "") or "")
         out.append(text[last:m.start()])
@@ -114,13 +124,14 @@ def fill(content: str, values: Dict[str, str], *, today: str = "") -> str:
     return "".join(out)
 
 
-def title_for(name: str, content: str, values: Dict[str, str], *, today: str = "") -> str:
+def title_for(name: str, content: str, values: Dict[str, str], *, today: str = "",
+              built: Optional[Dict[str, str]] = None) -> str:
     """The new document's title: what was typed for a `Title` field, else the
     template's name, filled the same way (a name may hold fields too)."""
     for k, v in (values or {}).items():
         if isinstance(k, str) and _key(k) == "title" and str(v).strip():
             return " ".join(str(v).split())[:200]
-    return " ".join(fill(name, values, today=today).split())[:200] or "Untitled"
+    return " ".join(fill(name, values, today=today, built=built).split())[:200] or "Untitled"
 
 
 def clean_name(name: object) -> str:

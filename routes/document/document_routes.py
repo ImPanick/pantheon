@@ -16,7 +16,6 @@ from core.database import Session as DbSession
 from src.auth_helpers import get_current_user
 from src.chat_helpers import CHAT_GONE   # `B1216`
 from src.session_search import escape_like_pattern   # `B1995`, as the chat and Gallery searches (`B2004`)
-from src.upload_handler import reserve_upload_references
 # `P21-03`: one answer to "what is this file called" for every door.
 from src.file_names import (
     attachment_disposition, display_name, document_title, split_extension, upload_display_name,
@@ -132,6 +131,24 @@ def _document_updated(doc) -> None:
         logger.debug("document_updated event dispatch failed", exc_info=True)
 
 
+def _made_from(db, user: Optional[str], template_id: Optional[str]) -> Dict[str, Any]:
+    """`B2559`. The template a new document was filled from, as the columns
+    that record it: its id, its version now and the parts it locks. A template
+    this person cannot use is *not found*."""
+    if not template_id:
+        return {}
+    import json as _json
+    from src import template_access as ta
+    from src.auth_manager_access import shared_auth_manager
+    try:
+        t, _role = ta.find(db, shared_auth_manager(), user, template_id, "viewer")
+    except ta.TemplateRefused as e:
+        raise HTTPException(e.status, e.sentence)
+    locked = ta.locked_of(t)
+    return {"template_id": t.id, "template_version": t.version or 1,
+            "locked_parts": _json.dumps(locked) if locked else None}
+
+
 def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
     # `H05` — the `document_editor` flag. The UI hid two launchers; the routes
     # answered regardless, and so did the document tools.
@@ -142,7 +159,12 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                                                              label="The document editor"))])
 
     def _reserve_document_uploads(user: Optional[str], content: str) -> None:
-        missing_id = reserve_upload_references(upload_handler, user, content)
+        # `B2559`. A picture someone shared with this person through a grant
+        # (a brand kit's logo) is theirs to show too; it is reserved for its
+        # owner (`brand_kits.reserve_for_copy`).
+        from src import brand_kits
+        from src.auth_manager_access import shared_auth_manager
+        missing_id = brand_kits.reserve_for_copy(upload_handler, shared_auth_manager(), user, content)
         if missing_id:
             raise HTTPException(
                 409,
@@ -206,6 +228,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 raise HTTPException(400, str(e))
             for region in page_layout.regions(layout):
                 _reserve_document_uploads(user, region)
+            made_from = _made_from(db, user, req.template_id)
 
             # Reply drafts are keyed to the source email. If a UI/tool path tries
             # to create a second draft for the same email in the same chat,
@@ -277,6 +300,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 # that says nothing gets `derived` (`resolve_created`).
                 provenance=resolve_created(req.provenance, source_name=source_name),
                 layout=page_layout.dumps(layout),
+                **made_from,
             )
             ver = DocumentVersion(
                 id=ver_id,
@@ -815,8 +839,16 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             access = _open_doc(db, user, doc_id, "editor")
             try:
                 layout = page_layout.clean(req.layout)
+                locked = page_layout.clean_parts(getattr(access.doc, "locked_parts", None))
             except page_layout.LayoutError as e:
                 raise HTTPException(400, str(e))
+            # `B2559`. A copy of a published template keeps the parts of the
+            # page that template locks, whoever edits it.
+            changed = page_layout.locked_changes(page_layout.loads(access.doc.layout), layout, locked)
+            if changed:
+                words = {"header": "header", "footer": "footer", "layout": "paper, margins and page numbers"}
+                raise HTTPException(403, "The template this document was made from keeps its "
+                                         + " and ".join(words[p] for p in changed) + " as they are.")
             before = "\n".join(page_layout.regions(page_layout.loads(access.doc.layout)))
             after = "\n".join(page_layout.regions(layout))
             if access.mine:
@@ -2394,7 +2426,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
     register_document_folder_routes(router)
     # `B2485`. Templates, on the same router and gate.
     from routes.document.document_template_routes import register_document_template_routes
-    register_document_template_routes(router)
+    register_document_template_routes(router, upload_handler)
     # `B2488`: comments pinned to words in a document.
     from routes.document.document_comment_routes import register_document_comment_routes
     register_document_comment_routes(router)
