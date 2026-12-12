@@ -770,7 +770,9 @@ _TOOL_NAME_MAP = {
     "execute": "bash",
     "run": "bash",
     "python": "python",
-    "code": "python",
+    # No `"code": "python"`: `code` is the Code drive's own registered tool
+    # (`src/code_drive.py`), and the alias sent every call of it, native or
+    # JSON, to `python` with no source, so the model could never open a project.
     "search": "web_search",
     "web_search": "web_search",
     "websearch": "web_search",

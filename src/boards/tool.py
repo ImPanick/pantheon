@@ -58,10 +58,10 @@ def parse(content: Any) -> Dict[str, Any]:
     if not isinstance(args, dict):
         raise BoardRefused("Send the board an object with an action.")
     action = str(args.get("action") or "boards").strip().lower()
-    args["action"] = {"show": "get", "view": "get", "create": "add", "new": "add",
-                      "edit": "update", "boards_list": "boards", "create_board": "new_board",
-                      "notes": "note", "check": "tick", "sync_issues": "issues",
-                      "import_issues": "issues"}.get(action, action)
+    # The spellings live with the capability gate (`Law 7`), so the action it
+    # classifies is the action run here.
+    from src.tool_capabilities import _ACTION_ALIASES
+    args["action"] = dict(_ACTION_ALIASES.get("board", {})).get(action, action)
     if args["action"] not in ACTIONS:
         raise BoardRefused("The board's actions are: " + ", ".join(ACTIONS) + ".")
     return args
@@ -238,6 +238,11 @@ def _do(db, actor: S.Actor, args: Dict[str, Any], auth_manager: Any = None) -> T
     if a == "update":
         fields = {k: v for k, v in (args.get("fields") or {}).items()} if isinstance(args.get("fields"), dict) \
             else {k: v for k, v in args.items() if k in S.EDIT_FIELDS}
+        if not fields:
+            # An update that names nothing a card has used to answer "Updated."
+            # and change nothing, so the model believed it had moved the work on.
+            raise BoardRefused("Nothing to change. A card's fields are: "
+                               + ", ".join(sorted(S.EDIT_FIELDS)) + ".")
         card = S.update_card(db, actor, card_ref, fields)
         return "Updated.\n" + _card_text(S.card_view(db, actor, card.id)), None
     if a in ("plan", "note"):

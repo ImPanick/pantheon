@@ -1007,10 +1007,16 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                  "checkout": "branch", "switch": "branch", "ci": "commit",
                                  "fetch": "pull", "publish": "push", "pr": "pull_request",
                                  "merge_request": "pull_request", "mr": "pull_request"}),
+        # The spellings `src/boards/tool.parse` accepts, so the action the
+        # gate classifies is the action the board runs (`show` is a read).
+        "board": MappingProxyType({"show": "get", "view": "get", "create": "add", "new": "add",
+                                   "edit": "update", "boards_list": "boards",
+                                   "create_board": "new_board", "notes": "note", "check": "tick",
+                                   "sync_issues": "issues", "import_issues": "issues"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
         "ledger_table": MappingProxyType(
             {"create": "add", "new": "add", "post": "add", "record": "add",
-             "remove": "delete", "void": "delete",
+             "remove": "delete", "void": "update",
              "total": "sum", "totals": "sum", "summary": "sum", "summarise": "sum", "summarize": "sum",
              "query": "list", "search": "list", "find": "list", "show": "list",
              "bulk_add": "import", "import_rows": "import"}
