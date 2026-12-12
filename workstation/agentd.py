@@ -329,6 +329,21 @@ OWN_IMAGES_NOT_HERE = ("This workstation runs one system it was built with: only
                        "workstation can boot an image an admin gives it.")
 
 
+def check_shared_projects(value: object) -> Dict[str, List[str]]:
+    """`B2564`. `config`'s `shared_projects`, checked: `{slug: [account, ...]}`."""
+    words = "“shared_projects” is {project folder: [workstation account, ...]}."
+    if not isinstance(value, dict) or len(value) > P.SHARED_PROJECTS_MAX:
+        raise WorkstationError("bad_request", words)
+    out: Dict[str, List[str]] = {}
+    for slug, accounts in value.items():
+        if (not isinstance(slug, str) or not P.SHARED_PROJECT_RE.match(slug)
+                or not isinstance(accounts, list) or len(accounts) > P.SHARED_EDITORS_MAX
+                or not all(isinstance(a, str) and P.ACCOUNT_RE.match(a) for a in accounts)):
+            raise WorkstationError("bad_request", words)
+        out[slug] = list(dict.fromkeys(accounts))
+    return out
+
+
 def check_placement(value: object) -> Tuple[str, Dict[str, str]]:
     """`config`'s `placement`, checked: `(default, {account: placement})`, or
     `400` with a sentence (`protocol.ROUTES["config"]`)."""
@@ -372,9 +387,55 @@ class System:
         # the group Pantheon itself runs as), so Pantheon can read and write
         # what each person builds and nobody else in the workstation can.
         self.projects_gid: Optional[int] = None
+        # `B2564`. Every shared Code project here and the accounts that edit
+        # it (`protocol.SHARED_PROJECTS_DIR`), pushed with `config`.
+        self.shared_projects: Dict[str, Tuple[str, ...]] = {}
 
     def set_admins(self, accounts: Iterable[str]) -> None:
         self.admin_accounts = frozenset(accounts)
+
+    def set_shared_projects(self, projects: Dict[str, Iterable[str]]) -> None:
+        """`B2564`. The whole map, then each folder made ready."""
+        self.shared_projects = {slug: tuple(dict.fromkeys(accounts))
+                                for slug, accounts in projects.items()}
+        self.make_shared_dirs()
+
+    def shared_root(self) -> Optional[Path]:
+        """`B2564`. The folder every shared project is in, under the projects
+        root — or None with nothing mounted, or when it is a link."""
+        root = self.projects_root()
+        if not root.is_dir():
+            return None
+        folder = root / P.SHARED_PROJECTS_DIR
+        return None if folder.is_symlink() else folder
+
+    def shared_dirs(self, account: str) -> List[Path]:
+        """`B2564`. The shared projects this account edits, each while it is a
+        real directory: never a link, which would admit wherever it points."""
+        root = self.shared_root()
+        if root is None or not root.is_dir():
+            return []
+        out = []
+        for slug, accounts in sorted(self.shared_projects.items()):
+            folder = root / slug
+            if account in accounts and folder.is_dir() and not folder.is_symlink():
+                out.append(Path(os.path.realpath(folder)))
+        return out
+
+    def make_shared_dirs(self) -> None:
+        """`B2564`. The shared root and each project's folder, made once
+        (`UbuntuSystem` overrides this with the groups and the ownership)."""
+        root = self.shared_root()
+        if root is None:
+            return
+        try:
+            root.mkdir(exist_ok=True)
+            for slug in self.shared_projects:
+                folder = root / slug
+                if not os.path.lexists(folder):
+                    folder.mkdir()
+        except OSError as e:
+            logger.warning("shared projects folder %s not made: %s", root, e)
 
     def project_dirs(self, account: str) -> List[Path]:
         """`B1424`. The account's own folder under each shared root that is
@@ -814,6 +875,8 @@ class Workstation:
         return {"sudo": self.system.sudo, "network": self.system.network,
                 "screen": [P.SCREEN_WIDTH, P.SCREEN_HEIGHT],
                 "admins": sorted(self.system.admin_accounts),  # `B1424`
+                "shared_projects": {s: sorted(a) for s, a in  # `B2564`
+                                    sorted(self.system.shared_projects.items())},
                 # `B1642`: where each person's projects folder is here, and
                 # whether anything is mounted there.
                 "projects_root": str(root), "projects_mounted": root.is_dir(),
@@ -865,6 +928,9 @@ class Workstation:
                     or not all(isinstance(a, str) and P.ACCOUNT_RE.match(a) for a in admins)):
                 raise WorkstationError("bad_request", "“admins” is a list of workstation accounts.")
             self.system.set_admins(admins)
+        # `B2564`: every shared Code project and who edits it.
+        if "shared_projects" in body:
+            self.system.set_shared_projects(check_shared_projects(body["shared_projects"]))
         # Placement: where each person's VM machine is (`protocol.PLACEMENTS`).
         if "placement" in body:
             if not self.system.placement_report():
@@ -898,6 +964,8 @@ class Workstation:
     def ensure(self, account: str) -> Dict:
         made = self.system.ensure(account)
         projects = self.system.make_project_dirs(account)  # `B1424`
+        if any(account in a for a in self.system.shared_projects.values()):
+            self.system.make_shared_dirs()   # `B2564`: their groups, now they are here
         display = self.system.wake(account) or made.get("display")
         return {"account": account, "home": made["home"], "display": display,
                 "created": bool(made.get("created")), "sudo": self.system.sudo,
@@ -1303,7 +1371,8 @@ class Workstation:
                 projects = [Path(os.path.realpath(root)) for root in self.system.shared_roots
                             if Path(root).is_dir()]
             else:
-                projects = self.system.project_dirs(account)
+                # `B2564`: and each shared project they edit.
+                projects = self.system.project_dirs(account) + self.system.shared_dirs(account)
             allowed = [home_real] + projects
             if not any(real == root or root in real.parents for root in allowed):
                 shared = [str(r) for r in projects]
@@ -1346,7 +1415,7 @@ class Workstation:
         # `/tmp`); Pantheon says why (`workstation_tools.no_projects_sentence`).
         # `B1684`: by the one rule `account` reports it by.
         env[P.PROJECTS_ENV] = str(self.system.projects_env(account))
-        env = {**env, **env_in}
+        env = self._shared_git({**env, **env_in}, account)
         with self.system.acting_as(account):
             cwd = self.resolve(account, body.get("cwd"))
             if not cwd.is_dir():
@@ -1526,6 +1595,27 @@ class Workstation:
                 break
         return {"path": str(root), "entries": entries, "truncated": truncated}
 
+    def _shared_git(self, env: Dict[str, str], account: str) -> Dict[str, str]:
+        """`B2564`. A shared project's folder belongs to no one of its editors,
+        so git would call each repository in it of dubious ownership. Each
+        shared project the account edits is named `safe.directory`, after any
+        entries the caller set, through git's environment configuration."""
+        dirs = self.system.shared_dirs(account)
+        if not dirs:
+            return env
+        env = dict(env)
+        try:
+            n = int(env.get("GIT_CONFIG_COUNT") or 0)
+        except ValueError:
+            n = 0
+        for folder in dirs:
+            for value in (str(folder), f"{folder}/*"):
+                env[f"GIT_CONFIG_KEY_{n}"] = "safe.directory"
+                env[f"GIT_CONFIG_VALUE_{n}"] = value
+                n += 1
+        env["GIT_CONFIG_COUNT"] = str(n)
+        return env
+
     # -- the Code surface (`code-ide` P1) ----------------------------------------
 
     def _proc_prepare(self, account: str, raw_cwd: Optional[str]):
@@ -1534,6 +1624,7 @@ class Workstation:
         self._ready(account)
         prefix, env = self.system.run_as(account)
         env[P.PROJECTS_ENV] = str(self.system.projects_env(account))
+        env = self._shared_git(env, account)
         with self.system.acting_as(account):
             cwd = self.resolve(account, raw_cwd)
             if not cwd.is_dir():

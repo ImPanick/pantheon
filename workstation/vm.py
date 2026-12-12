@@ -1616,6 +1616,26 @@ class Fleet(System):
                                          "accounts": self.shared_accounts()},
                               "shared_sudo": False}}
 
+    def _shared_body(self) -> Dict[str, List[str]]:
+        return {slug: list(accounts) for slug, accounts in sorted(self.shared_projects.items())}
+
+    def make_shared_dirs(self) -> None:
+        """`B2564`. Nothing on this host: the shared machine, which has the whole
+        projects root, makes each folder and its group (`set_shared_projects`).
+        A machine of one person's own has only their own folder, so a shared
+        project is reached from the shared machine and not from one of those."""
+
+    def set_shared_projects(self, projects) -> None:
+        """`B2564`. Kept here for `health`, and told to the shared machine."""
+        super().set_shared_projects(projects)
+        m = self.machine_for(P.SHARED_MACHINE)
+        if m.running():
+            try:
+                self._call(m, "config", body={"shared_projects": self._shared_body()})
+            except WorkstationError as e:
+                logger.warning("could not tell the shared machine the shared projects: %s",
+                               e.message)
+
     def set_admins(self, accounts) -> None:
         """`B1424`, and on the shared machine too: who reaches every person's
         projects folder there (a machine of one person's own has only theirs)."""
@@ -1927,7 +1947,9 @@ class Fleet(System):
             # A machine that just booted knows only what its disk remembers.
             # The shared machine: sudo off, always (placement), and who the
             # admins are, since everyone's projects folder is in it.
-            settings = ({"sudo": False, "admins": sorted(self.admin_accounts)} if shared
+            # `B2564`: and every shared Code project, which is in it too.
+            settings = ({"sudo": False, "admins": sorted(self.admin_accounts),
+                         "shared_projects": self._shared_body()} if shared
                         else {"sudo": self.sudo})
             try:
                 self._call(m, "config", body=settings)

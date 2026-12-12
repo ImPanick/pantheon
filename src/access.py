@@ -54,7 +54,12 @@ KINDS = ("design", "system", "note", "board", "document", "research", "workflow"
          # `B2559`, phase 6b: a person's document template shared with people
          # or groups, and an upload a brand kit shows (its logo), shared with
          # the kit's group or with everyone.
-         "template", "file")
+         "template", "file",
+         # `B2561`, phase 7: a read-only copy of a chat; `B2562`, the chat
+         # itself, to read as it goes or to send to.
+         "snapshot", "chat",
+         # `B2564`, phase 8: a Code project, to read or to edit.
+         "project")
 ROLES = ("viewer", "commenter", "editor", "manager")
 RANK = {"viewer": 1, "commenter": 2, "editor": 3, "manager": 4, "owner": 5}
 #: `B2559`. "install" is everyone with an account here; its id is `EVERYONE`.
@@ -64,11 +69,14 @@ KIND_WORDS = {"design": "design", "system": "design system", "note": "note", "bo
               # `B2557`, phase 6: documents, research reports, and workflows
               # published to a group.
               "document": "document", "research": "research report", "workflow": "workflow",
-              "template": "template", "file": "file"}
+              "template": "template", "file": "file", "snapshot": "chat",
+              "chat": "chat", "project": "Code project"}
 #: Where a share's notification opens the thing (`static/js/inbox.js` takes
 #: only `#/…` links).
 LINKS = {"board": "#/boards/{ref}", "document": "#/documents/{ref}", "research": "#/research/{ref}",
-         "workflow": "#/workflows/published", "template": "#/documents"}
+         "workflow": "#/workflows/published", "template": "#/documents",
+         "snapshot": "#/chats/shared/{ref}", "chat": "#/chats/live/{ref}",
+         "project": "#/code"}
 #: A board called its manager an admin before this phase; the board still does.
 BOARD_ROLE = {"admin": "manager"}
 
@@ -342,6 +350,10 @@ def take_back(db, row, *, by: Optional[str], as_admin: bool = False, auth: Any =
     auth = _auth(auth)
     row.revoked_at = _now()
     _audit(db, auth, "revoke", row, by=by, detail={"role": row.role, **({"as_admin": True} if as_admin else {})})
+    if row.kind == "chat":
+        # `B2563`: the key to a labeled chat wrapped for them goes too.
+        from src.chat_participants import after_revoke
+        after_revoke(db, row)
 
 
 def take_back_all(db, kind: str, ref: Any, *, owner_id: Optional[str], scope: str = "",

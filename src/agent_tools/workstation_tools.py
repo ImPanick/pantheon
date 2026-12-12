@@ -1560,7 +1560,23 @@ def own_reach(home: str, daemon: Optional[Dict], account: str) -> Tuple[str, ...
     root every person's folder is in. `vet_workspace` and `git`'s place
     (`git_tools._Place`) ask this one question."""
     projects, mounted = projects_folder(daemon, account)
-    return (home,) + ((projects,) if projects is not None and mounted else ())
+    return ((home,) + ((projects,) if projects is not None and mounted else ())
+            + shared_folders(daemon, account))
+
+
+def shared_folders(daemon: Optional[Dict], account: str) -> Tuple[str, ...]:
+    """`B2564`. The shared Code projects this account edits, as the daemon
+    names them (`health`'s `shared_projects`, under `projects_root`): the
+    jail admits each beside the home (`agentd.Station.resolve`)."""
+    root = (daemon or {}).get("projects_root")
+    shared = (daemon or {}).get("shared_projects")
+    if not isinstance(root, str) or not root.startswith("/") or not isinstance(shared, dict) \
+            or (daemon or {}).get("projects_mounted") is not True:
+        return ()
+    return tuple(posixpath.join(root, P.SHARED_PROJECTS_DIR, slug)
+                 for slug, accounts in sorted(shared.items())
+                 if isinstance(accounts, list) and account in accounts
+                 and P.SHARED_PROJECT_RE.match(str(slug)))
 
 
 def no_projects_sentence(folder: str) -> str:

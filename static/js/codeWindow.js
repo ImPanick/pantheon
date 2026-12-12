@@ -708,6 +708,15 @@ function _emptyHost(g) {
   // `code-ide` P18: with no project and nothing recent, the middle of the page
   // was one line and a button; it lists the folders the workstation already
   // holds, so the first project is a press away.
+  // `B2564`: the projects shared with the person, and their own they shared.
+  if (!_project) {
+    const shared = _el('div', 'cde-welcome-found');
+    box.appendChild(shared);
+    _readProjects().then(() => {
+      const paths = _sharedProjects.map((s) => s.path).filter((p) => !recent.includes(p));
+      if (paths.length && shared.isConnected) shared.replaceWith(_projectList('Shared projects', paths, _sharedNames()));
+    }).catch(() => { /* the folders below still open */ });
+  }
   if (!_project && recent.length < 8) {
     const slot = _el('div', 'cde-welcome-found');
     box.appendChild(slot);
@@ -777,16 +786,17 @@ async function _realProject(project, path = '') {
 }
 
 /** A welcome page list of projects to open, under its heading. */
-function _projectList(heading, paths) {
+function _projectList(heading, paths, names = null) {
   const wrap = _el('div', 'cde-welcome-list');
   wrap.appendChild(_el('p', 'cde-welcome-h', heading));
   const ul = _el('ul', 'cde-welcome-recent');
   for (const p of paths) {
     const li = _el('li');
     const b = _btn('', () => _setProject(p), 'cde-welcome-proj');
-    b.appendChild(_el('span', 'cde-welcome-name', _base(p)));
+    const name = (names && names.get(p)) || _base(p);   // `B2564`: a shared project by its own name
+    b.appendChild(_el('span', 'cde-welcome-name', name));
     b.appendChild(_el('span', 'cde-welcome-path', p));
-    b.setAttribute('aria-label', `Open ${_base(p)}, ${p}`);
+    b.setAttribute('aria-label', `Open ${name}, ${p}`);
     li.appendChild(b);
     ul.appendChild(li);
   }
@@ -1137,6 +1147,7 @@ async function _open(path, gi = _focus) {
 
 async function _save(doc) {
   if (!doc || doc.kind !== 'text') return false;
+  if (_readsOnly()) { _status(READ_ONLY_WORDS, 'warn'); return false; }   // `B2564`
   if (!_textState(doc)) return false;
   // `B2337`: format on save, by the file's language server, before it is written.
   if (_settings.format_on_save) await _formatForSave(doc);
@@ -2979,6 +2990,7 @@ function _commands() {
     ['Split the editor / join', 'Ctrl+\\', () => _split()],
     ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
     ['Open project…', '', () => _pickProject()],
+    ['Share this project…', '', () => _shareProject()],   // `B2564`
     ['Switch project…', 'Ctrl+Alt+O', () => _switchProject()],
     ['Close project (back to all projects)', '', () => _closeProject()],
     ['Reveal in tree', 'Ctrl+Alt+R', () => revealInTree()],
@@ -3860,6 +3872,8 @@ async function _setProject(path) {
   // keeps one entry for one folder however it was reached.
   _projectRoot = (top && typeof top.project === 'string' && top.project) || path;
   if (_term) _term.setProject(path, _projectRoot);
+  // `B2564`: a shared project the person may only read says so.
+  _readProjects().then(() => { if (gen === _gen && _readsOnly()) _status(READ_ONLY_WORDS, 'warn'); }).catch(() => {});
   // `code-ide` P27 (`B2444`): the project gets AGENTS.md and notes.md, kept
   // out of git, where it has none; the tree shows them once they're made.
   _api('/api/code/project/notes', { method: 'POST', body: { project: path } }).then((got) => {
@@ -4494,8 +4508,72 @@ export async function revealInTree(path = '') {
 // switcher shows these at once and reads the list again behind them.
 let _knownProjects = null;
 
+// ── shared projects (`B2564`, team collaboration plan phase 8) ──────────────
+
+/** The shared projects the person owns or can open: `{id, name, path, role, owner}`. */
+let _sharedProjects = [];
+const READ_ONLY_WORDS = 'You can read this project, and only the people who edit it change it. Its owner can make you an editor.';
+
+function _sharedOf(path) {
+  const p = String(path || '');
+  return _sharedProjects.find((s) => p === s.path || p.startsWith(`${s.path}/`)) || null;
+}
+
+function _sharedNames() {
+  return new Map(_sharedProjects.map((s) => [s.path, s.name]));
+}
+
+function _readsOnly() {
+  const s = _sharedOf(_project);
+  return !!(s && s.role === 'viewer');
+}
+
+/** Share the open project: the first time, it moves to a shared folder of its
+ *  own (the person is asked first); then the share dialog. */
+async function _shareProject() {
+  if (!_project) return _pickProject();
+  await _readProjects().catch(() => []);
+  let s = _sharedOf(_project);
+  if (s && s.role !== 'owner') { _status(`${s.owner} shares this project; only they share it on.`, 'warn'); return; }
+  if (!s) {
+    const got = await _dialog({
+      title: `Share ${_base(_project)}?`,
+      text: 'Sharing moves this project out of your own projects folder into a shared folder of its own, where the people you share it with work on it from their own workstations. Its files, history and settings move with it.',
+      buttons: [{ id: 'move', label: 'Move and share', primary: true }, { id: 'cancel', label: 'Cancel' }],
+    });
+    if (!got || got.button !== 'move') return;
+    if (!(await _mayLeave())) return;
+    _status(`Moving ${_base(_project)} to a shared folder…`);
+    let moved;
+    try {
+      moved = await _api('/api/code/projects/share', { method: 'POST', body: { project: _project } });
+    } catch (e) {
+      _status(e.message, 'error');
+      return;
+    }
+    await _readProjects().catch(() => []);
+    _project = '';
+    await _setProject(moved.path);
+    if (moved.partly) _status('Some files were not yours to give to the shared folder\'s group; the people you share with may not change those.', 'warn');
+    s = _sharedOf(moved.path) || { id: moved.id, name: moved.name, path: moved.path, role: 'owner' };
+  }
+  const { openShareDialog } = await import('./shareDialog.js');
+  openShareDialog({
+    url: `/api/code/projects/${encodeURIComponent(s.id)}/shares`,
+    oneUrl: (id) => `/api/code/projects/${encodeURIComponent(s.id)}/shares/${encodeURIComponent(id)}`,
+    title: `Share “${s.name}” with people`,
+    lead: 'An editor works on it from their own workstation, as themselves: their own terminal, agents and commits. A viewer reads it.',
+    roles: ['viewer', 'editor'],
+    roleWords: { viewer: 'Can read', editor: 'Can edit' },
+  });
+}
+
 function _readProjects() {
-  return _api('/api/code/projects').then((got) => { _knownProjects = got.projects || []; return _knownProjects; });
+  return _api('/api/code/projects').then((got) => {
+    _knownProjects = got.projects || [];
+    _sharedProjects = Array.isArray(got.shared) ? got.shared : [];   // `B2564`
+    return _knownProjects;
+  });
 }
 
 async function _switchProject() {
