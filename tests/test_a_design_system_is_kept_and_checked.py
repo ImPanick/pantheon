@@ -44,7 +44,8 @@ def db(tmp_path, monkeypatch):
                            poolclass=NullPool)
     # `P26-09`: the routes read the studio's sharing table too (a system that
     # is not yours is looked for among those shared with you).
-    cdb.Base.metadata.create_all(engine, tables=[cdb.DesignSystem.__table__, cdb.DesignShare.__table__,
+    cdb.Base.metadata.create_all(engine, tables=[cdb.DesignSystem.__table__, cdb.Grant.__table__, cdb.Group.__table__,
+                                                 cdb.GroupMember.__table__, cdb.Event.__table__,
                                                  cdb.DesignNote.__table__])
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(cdb, "SessionLocal", factory)

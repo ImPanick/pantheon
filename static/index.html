@@ -4740,6 +4740,25 @@
           </div>
         </div>
 
+        <!-- ═══ ACCESS REVIEW TAB (`B2554`) ═══
+             Every share on this Pantheon: what, whose, to whom, the role,
+             since and until. An admin ends one or gives it an end. Drawn by
+             `static/js/accessReview.js` from `/api/admin/access`. -->
+        <div data-settings-panel="access" class="hidden">
+          <div class="admin-card">
+            <h2><svg style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg> Access review</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
+              Everything shared on this Pantheon and who it reaches. A share to a group reaches everyone in it. Ending one here, or giving it an end, is kept in the access log under your name.
+            </div>
+            <div class="settings-row" style="gap:8px;margin-bottom:8px;">
+              <input type="search" id="access-filter" class="settings-select" placeholder="Filter by person, group or item" style="flex:1 1 auto;" autocomplete="off">
+              <a class="memory-toolbar-btn" href="/api/admin/access/audit.csv" download>Download access log (CSV)</a>
+            </div>
+            <div id="access-list" class="settings-col"></div>
+            <div id="access-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+        </div>
+
         <!-- ═══ WORKSTATION TAB (`P20-02`) ═══
              The Ubuntu machine the agents work in (`D-2026-09-30-03`). Two
              cards and two audiences: the first is for anyone signed in — is it

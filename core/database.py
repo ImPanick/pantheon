@@ -2884,6 +2884,38 @@ class GroupMember(Base):
     __table_args__ = (UniqueConstraint("group_id", "account_id", name="uq_group_members_group_account"),)
 
 
+class Grant(Base):
+    """`B2554`. Team collaboration plan, phase 3: who may reach one shared
+    thing, and as what. The one table behind every share (`src/access.py`):
+    a design (`kind` "design", `ref` its slug, `scope` its owner's project),
+    a design system ("system", its id), a note ("note", its id) or a board
+    ("board", its id). Owner and principal are account ids, never names, so a
+    rename moves nothing; `principal_kind` is "account" or "group". `role` is
+    `viewer`, `commenter`, `editor` or `manager` (the owner holds no row: the
+    resource says whose it is). A grant past `expires_at` or with `revoked_at`
+    set counts for nothing and is kept, so the access review can say when it
+    stopped. New table, so `create_all` is its whole migration; the shares it
+    replaces are moved in by `src.access.move_old_shares` at start."""
+    __tablename__ = "grants"
+
+    id             = Column(String(64), primary_key=True)
+    kind           = Column(String(16), nullable=False, index=True)
+    ref            = Column(String(255), nullable=False)
+    scope          = Column(Text, nullable=False, default="")
+    owner_id       = Column(String(36), nullable=False, index=True)
+    principal_kind = Column(String(8), nullable=False, default="account")
+    principal_id   = Column(String(36), nullable=False, index=True)
+    role           = Column(String(16), nullable=False, default="viewer")
+    label          = Column(String(200), nullable=False, default="")
+    granted_by_id  = Column(String(36), nullable=True)
+    created_at     = Column(DateTime, nullable=False, default=utcnow_naive)
+    updated_at     = Column(DateTime, nullable=False, default=utcnow_naive)
+    expires_at     = Column(DateTime, nullable=True)
+    revoked_at     = Column(DateTime, nullable=True)
+
+    __table_args__ = (Index("ix_grants_item", "kind", "ref", "owner_id"),)
+
+
 # ── Pantheon Boards (`B2465`) ─────────────────────────────────────────────────
 # The Kanban that people, Apollo and agents work from
 # (`/mnt/project-files/pantheon/kanban/plan.md`; `src/boards/`). A board has no

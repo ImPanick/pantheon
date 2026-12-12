@@ -57,10 +57,13 @@ def world(tmp_path, monkeypatch):
     import src.workstation_access as wa
     engine = create_engine(f"sqlite:///{tmp_path / 'p.db'}", connect_args={"check_same_thread": False},
                            poolclass=NullPool)
-    cdb.Base.metadata.create_all(engine, tables=[cdb.DesignSystem.__table__, cdb.DesignShare.__table__,
+    cdb.Base.metadata.create_all(engine, tables=[cdb.DesignSystem.__table__, cdb.Grant.__table__, cdb.Group.__table__,
+                                                 cdb.GroupMember.__table__, cdb.Event.__table__,
                                                  cdb.DesignNote.__table__, cdb.GitIdentity.__table__,
                                                  cdb.GitCredential.__table__])
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    from tests.helpers.signed_in import signed_in  # `B2554`: a share names an account by id
+    signed_in(monkeypatch, tmp_path / "auth", admin='alice', members=('bob',))
     monkeypatch.setattr(cdb, "SessionLocal", factory)
     monkeypatch.setattr(R, "SessionLocal", factory)
     monkeypatch.setattr(R, "get_current_user", lambda request: request.headers.get("x-user"))

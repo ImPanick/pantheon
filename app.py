@@ -369,6 +369,10 @@ register_shared_auth_manager(auth_manager)
 # `B2551`: rows filed under a name that is an account are given its id.
 from src.owner_ids import backfill_at_start as _owner_ids_backfill
 _owner_ids_backfill(auth_manager)
+# `B2554`: design and note shares and board members move onto grants, once;
+# the old rows are kept in data/retired first (`python -m src.access --restore`).
+from src.access import move_old_shares_at_start as _move_old_shares
+_move_old_shares(auth_manager)
 # `P11-02`. The one line `P12-01` left this registry waiting for: from here on
 # `settings.resolve_limit` consults the caller's role profile before the
 # instance setting, the environment and the built-in default — for every byte
@@ -1150,6 +1154,9 @@ app.include_router(setup_people_routes(auth_manager))
 # `B2553`: groups of people.
 from routes.group_routes import setup_group_routes
 app.include_router(setup_group_routes(auth_manager))
+# `B2554`: Admin > Access review, every share on this Pantheon.
+from routes.access_routes import setup_access_routes
+app.include_router(setup_access_routes(auth_manager))
 
 
 @app.post("/api/activity/heartbeat")

@@ -1366,12 +1366,14 @@ def prune_label_audit(*, budget_seconds: float = _PRUNE_BUDGET_SECONDS,
 # the label audit's default; the general retention window never reaches it.
 # The row's `owner` column stays empty on purpose: erasing an account erases
 # what is filed under its name, and a record of who changed access is kept
-# through that, as an audit log may be (GDPR Art. 17(3)(b)).
+# through that, as an audit log may be (GDPR Art. 17(3)(b)). `B2554` adds the
+# grants: every share given, changed, given an end date or taken back.
 
 ACCESS_AUDIT_KIND = "access_audit"
 ACCESS_AUDIT_ACTIONS = (
     "group_create", "group_rename", "group_archive", "group_restore",
     "group_join", "group_leave", "group_remove", "group_role",
+    "grant", "grant_role", "grant_expiry", "revoke",  # `B2554`
 )
 ACCESS_AUDIT_DAYS = 2190
 _access_audit_lock = threading.Lock()

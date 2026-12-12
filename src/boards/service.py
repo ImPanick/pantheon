@@ -16,12 +16,15 @@ says (the plan's guardrails):
 
 Another person's board is "not found", never "forbidden", as Apollo's tasks
 are, so whether it exists isn't told either. A board shared with a person
-(`Board.members`) answers them as a viewer, an editor or an admin.
+answers them as a viewer, an editor or an admin: since `B2554` a share is a
+grant (`src/access.py`, kind "board"), and a board's "admin" is a grant's
+"manager".
 """
 
 from __future__ import annotations
 
-from src.owner_ids import owned as _owned, owns as _owns  # `B2551`: account id first
+from src import access as grants  # `B2554`: a board's members are grants
+from src.owner_ids import account_id_of, owned as _owned, owns as _owns  # `B2551`: account id first
 import json
 import re
 import uuid
@@ -195,11 +198,32 @@ def _key_from(name: str) -> str:
 
 # ── access ───────────────────────────────────────────────────────────────────
 
+#: A grant's role as a board says it, and back.
+_BOARD_ROLE = {"viewer": "viewer", "commenter": "viewer", "editor": "editor", "manager": "admin"}
+_GRANT_ROLE = {"viewer": "viewer", "editor": "editor", "admin": "manager"}
+
+
+def _board_owner_id(board) -> Optional[str]:
+    return getattr(board, "owner_id", None) or account_id_of(board.owner)
+
+
+def _session(board):
+    from sqlalchemy.orm import object_session
+    return object_session(board)
+
+
+def _grants_on(board) -> List[Any]:
+    db = _session(board)
+    return grants.on(db, "board", board.id, owner_id=_board_owner_id(board)) if db is not None else []
+
+
 def members_of(board) -> List[Dict[str, str]]:
+    """The people the board is shared with, by name, in the order they came."""
     out = []
-    for m in _json_list(getattr(board, "members", None)):
-        if isinstance(m, dict) and m.get("name") and m.get("role") in ROLES:
-            out.append({"name": str(m["name"]), "role": str(m["role"])})
+    for g in _grants_on(board):
+        name = grants.name_of(g.principal_id) if g.principal_kind == "account" else None
+        if name:
+            out.append({"name": name, "role": _BOARD_ROLE.get(g.role, "viewer")})
     return out
 
 
@@ -208,10 +232,11 @@ def role_of(board, person: str) -> Optional[str]:
         return None
     if _owns(board, person):
         return "owner"
-    for m in members_of(board):
-        if m["name"] == person:
-            return m["role"]
-    return None
+    db = _session(board)
+    if db is None:
+        return None
+    role = grants.resolve(db, account_id_of(person), "board", board.id, owner_id=_board_owner_id(board))
+    return None if role in (None, "owner") else _BOARD_ROLE.get(role)
 
 
 _RANK = {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
@@ -238,9 +263,9 @@ def boards_for(db, person: str, *, include_archived: bool = False) -> List[Any]:
     if not include_archived:
         q = q.filter(Board.archived == False)  # noqa: E712
     own = q.filter(_owned(Board, person)).order_by(Board.created_at).all()
-    shared = [b for b in q.filter(Board.owner != person,
-                                  Board.members.like(f'%"{person}"%')).order_by(Board.created_at).all()
-              if role_of(b, person)]
+    refs = {g.ref for g in grants.reaching(db, account_id_of(person), ("board",))}
+    shared = [b for b in q.filter(Board.id.in_(list(refs))).order_by(Board.created_at).all()
+              if b not in own and role_of(b, person)] if refs else []
     return own + shared
 
 
@@ -399,13 +424,37 @@ def update_board(db, actor: Actor, board_id: Any, fields: Dict[str, Any]):
     if "budget_tokens" in fields:
         board.budget_tokens = changed["budget_tokens"] = _budget(fields["budget_tokens"])
     if "members" in fields:
-        board.members = json.dumps(_members(fields["members"], board.owner))
+        _set_members(db, actor, board, _members(fields["members"], board.owner))
         changed["members"] = [m["name"] for m in members_of(board)]
     if "archived" in fields:
         board.archived = changed["archived"] = bool(fields["archived"])
     board.updated_at = utcnow_naive()
     record(db, board, None, "board_changed", actor, **changed)
     return board
+
+
+def _set_members(db, actor: Actor, board, wanted: List[Dict[str, str]]) -> None:
+    """Make the board's grants match `wanted`: give or change each, revoke the
+    rest. A member is an account; a name with none is refused."""
+    owner_id = _board_owner_id(board)
+    ids = {}
+    for m in wanted:
+        ids[m["name"]] = account_id_of(m["name"])
+        if not ids[m["name"]]:
+            raise BoardRefused(f"There is no account named “{m['name'][:60]}” on this Pantheon.")
+    keep = set()
+    for m in wanted:
+        try:
+            row = grants.give(db, kind="board", ref=board.id, owner_id=owner_id, principal_id=ids[m["name"]],
+                              role=_GRANT_ROLE[m["role"]], by=actor.person, label=board.name,
+                              cap=MEMBERS_MAX)
+        except grants.GrantRefused as e:
+            raise BoardRefused(e.sentence, e.status)
+        keep.add(row.id)
+    for g in grants.on(db, "board", board.id, owner_id=owner_id):
+        if g.principal_kind == "account" and g.id not in keep:
+            grants.take_back(db, g, by=actor.person)
+    db.flush()
 
 
 def _members(value: Any, owner: str) -> List[Dict[str, str]]:
