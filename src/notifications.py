@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 KINDS = ("mention", "share", "assigned", "comment")
 KIND_WORDS = {"mention": "Mentions", "share": "Shares", "assigned": "Cards handed to you",
-              "comment": "Comments on cards you watch"}   # the last two `B2556`
+              "comment": "Comments on cards you watch and on your documents"}   # the last two `B2556`; `B2557`
 INBOX_MAX = 100
 #: Read rows older than this go; unread ones stay until they are read.
 KEEP_READ_DAYS = 90

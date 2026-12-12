@@ -2371,7 +2371,8 @@ export async function loadSessions() {
     // `code-ide` P12: on the Code page (`#/code…`, `codePage.js`) the last
     // chat is restored behind the page, as on a reload of any other window.
     const _onCodePage = /^\/(code|boards)(\/|$)/.test(hashId);   // and Boards (`boardsPage.js`)
-    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage) {
+    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage
+        || /^\/(documents|research|workflows)\//.test(hashId)) {   // `B2557`: an inbox link to something shared
       hashId = '';
     }
     const _isFirstLoad = !sessionStorage.getItem('pan-session-active');
@@ -3351,6 +3352,10 @@ function _onHashChange() {
   const hashId = window.location.hash.replace('#', '');
   if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId)) return;
   if (/^\/(code|boards)(\/|$)/.test(hashId)) return;   // the Code and Boards pages route themselves (`codePage.js`, `boardsPage.js`)
+  // `B2557`: the inbox's links to a shared document, research report or the
+  // workflows published to your groups open where they live (`document.js`,
+  // `documentLibrary.js`, `workflows.js`), and are no chat id.
+  if (/^\/(documents|research|workflows)\//.test(hashId)) return;
   if (!hashId) {
     // `B1240`. Back (or Forward) onto an entry the back stack wrote with no
     // chat in it: the welcome screen the first chat was opened from. Only

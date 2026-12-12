@@ -416,6 +416,84 @@ def setup_workflow_routes(task_scheduler) -> APIRouter:
         finally:
             db.close()
 
+    # ── `B2557`: published to a group (`src/workflow_publish.py`) ────────────
+
+    @router.get("/published")
+    @_answers
+    def list_published(request: Request):
+        """*Published to your groups*: what members of the caller's groups
+        published there, each to take a copy of."""
+        from src import workflow_publish
+        db = SessionLocal()
+        try:
+            return {"published": workflow_publish.published_for(db, _owner(request))}
+        finally:
+            db.close()
+
+    @router.post("/published/{share_id}/copy")
+    @_answers
+    async def copy_published(request: Request, share_id: str):
+        """A copy of a published workflow, the caller's own: switched off,
+        every step to check, nothing secret carried (`import_file`'s rules).
+        `tz` as for a new workflow."""
+        from src import workflow_publish
+        user = _owner(request)
+        body = await _body(request)
+
+        def _db_work():
+            db = SessionLocal()
+            try:
+                made = workflow_publish.take_copy(db, user, share_id, tz=body.get("tz"))
+                return {"workflow": doc(db, made.wf, made.trigger), "notes": made.notes,
+                        "missing": made.missing, "destinations": made.destinations}
+            finally:
+                db.close()
+        return await asyncio.to_thread(_db_work)
+
+    @router.get("/{workflow_id}/publish")
+    @_answers
+    def list_publications(request: Request, workflow_id: str):
+        from src import workflow_publish
+        db = SessionLocal()
+        try:
+            wf = store.owned_workflow(db, workflow_id, _owner(request))
+            return {"shares": workflow_publish.published_to(db, wf)}
+        finally:
+            db.close()
+
+    @router.post("/{workflow_id}/publish")
+    @_answers
+    async def publish_workflow(request: Request, workflow_id: str):
+        """Publish the caller's workflow to a group they are in: `{group}`."""
+        from src import workflow_publish
+        user = _owner(request)
+        body = await _body(request)
+
+        def _db_work():
+            db = SessionLocal()
+            try:
+                wf = store.owned_workflow(db, workflow_id, user)
+                out = workflow_publish.publish(db, user, wf, body.get("group"))
+                db.commit()
+                return {"shares": out}
+            finally:
+                db.close()
+        return await asyncio.to_thread(_db_work)
+
+    @router.delete("/{workflow_id}/publish/{share_id}")
+    @_answers
+    def unpublish_workflow(request: Request, workflow_id: str, share_id: str):
+        from src import workflow_publish
+        user = _owner(request)
+        db = SessionLocal()
+        try:
+            wf = store.owned_workflow(db, workflow_id, user)
+            workflow_publish.unpublish(db, user, wf, share_id)
+            db.commit()
+            return {"shares": workflow_publish.published_to(db, wf)}
+        finally:
+            db.close()
+
     # ── 3: one workflow ──────────────────────────────────────────────────────
 
     @router.get("/{workflow_id}")
@@ -543,9 +621,14 @@ def setup_workflow_routes(task_scheduler) -> APIRouter:
     def delete_workflow(request: Request, workflow_id: str):
         db = SessionLocal()
         try:
-            wf = store.owned_workflow(db, workflow_id, _owner(request))
+            user = _owner(request)
+            wf = store.owned_workflow(db, workflow_id, user)
             trigger = store.trigger_of(db, wf)
             running = trigger is not None and store.is_running(db, task_scheduler, trigger.id)
+            # `B2557`: a deleted workflow is published nowhere; committed with
+            # the delete, and not at all when the delete is refused.
+            from src.workflow_publish import gone
+            gone(db, wf, user)
             notes = store.delete_workflow(db, wf, trigger, running=running)
             return {"ok": True, "notes": notes}
         finally:

@@ -926,6 +926,30 @@ _RELATIVE_IMPORT = re.compile(
     r"""^\s*(?:import|export)\s[^'"]*['"](\.{1,2}\/[^'"?]+)""", re.M)
 
 
+def _copy_one_level_up(directory: Path, js_root: Path, real: Path, seen: set, queue: list) -> None:
+    """`B2557`. A module in a folder of `static/js/` (`workbench/`) that
+    imports one beside that folder (`../shareDialog.js`) reaches it in a
+    sandbox laid out as `static/js` is: the sandbox is a folder of the same
+    name, so the module goes one level up, beside it. Anything further out,
+    or a sandbox laid out otherwise, is left to fail as before; a file the
+    test already put there is kept."""
+    if directory.name != js_root.name or not real.is_file():
+        return
+    try:
+        rel = real.relative_to(js_root.parent).as_posix()
+    except ValueError:
+        return
+    key = "../" + rel
+    if key in seen:
+        return
+    seen.add(key)
+    target = directory.parent / rel
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(real, target)
+    queue.append(real)
+
+
 def _copy_unstubbed_imports(directory: Path, source: Path, stubs: dict) -> None:
     """Copy any local module the source imports that has no stub.
 
@@ -957,6 +981,7 @@ def _copy_unstubbed_imports(directory: Path, source: Path, stubs: dict) -> None:
             try:
                 rel = (current.resolve().parent / spec).resolve().relative_to(js_root).as_posix()
             except ValueError:
+                _copy_one_level_up(directory, js_root, (current.resolve().parent / spec).resolve(), seen, queue)
                 continue
             if rel in stubs or rel in seen:
                 continue

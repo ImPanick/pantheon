@@ -1003,6 +1003,10 @@ class DocumentVersion(Base):
     summary        = Column(String, nullable=True)     # Edit description
     source         = Column(String, default="ai")      # "ai" or "user"
     created_at     = Column(DateTime, default=utcnow_naive)
+    # `B2557`. Whose save this was, by account id, now that an editor the
+    # document is shared with saves it too. NULL on a version from before
+    # team collaboration phase 6, which was its owner's.
+    author_id      = Column(String(36), nullable=True)
 
     document = relationship("Document", back_populates="versions")
 
@@ -1087,6 +1091,12 @@ class DocumentComment(TimestampMixin, Base):
     position    = Column(Integer, nullable=False, default=0)
     body        = Column(Text, nullable=False, default="")
     resolved    = Column(Boolean, nullable=False, default=False)
+    # `B2557`. `owner` is the document's owner; `author` is who wrote the
+    # comment, by name, as a card comment's is (an erased account's words
+    # stay, under "Former member", `src/account_data.py`). A reply names the
+    # comment it answers in `reply_to` and has no words of its own to point at.
+    author      = Column(String, nullable=True)
+    reply_to    = Column(String, nullable=True)
 
 
 class DocumentPlan(Base):
@@ -5309,6 +5319,7 @@ def init_db():
     _migrate_add_owner_ids()                     # `B2551`, before any read
     _migrate_add_apollo_keep_going_columns()
     _migrate_add_collab_board_columns()          # `B2556`
+    _migrate_add_collab_document_columns()       # `B2557`
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -5553,6 +5564,31 @@ def _migrate_add_collab_board_columns(bind=None):
                         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
     except Exception as e:
         logging.getLogger(__name__).warning("board and group budget columns migration failed: %s", e)
+
+
+def _migrate_add_collab_document_columns(bind=None):
+    """`B2557`. Who saved a document version (`document_versions.author_id`),
+    and who wrote a comment and which one it answers
+    (`document_comments.author`, `reply_to`), team collaboration phase 6.
+    Every comment before this was its document owner's, so an old comment's
+    author is its `owner`. Nullable and idempotent, as `B2556`'s."""
+    bind = bind or engine
+    wanted = {"document_versions": (("author_id", "VARCHAR(36)"),),
+              "document_comments": (("author", "VARCHAR"), ("reply_to", "VARCHAR"))}
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, ddl in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+            if "document_comments" in tables:
+                conn.execute(text("UPDATE document_comments SET author = owner WHERE author IS NULL"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("document collaboration columns migration failed: %s", e)
 
 
 #: `B2411`. The labels a new install starts with (plan section 3, Dec 3

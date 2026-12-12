@@ -117,7 +117,7 @@ const noop = () => {};
 const _closeNotesForDocumentOpen = noop, _hideLoadingOverlay = noop, _showLoadingOverlay = noop,
   exitDiffMode = noop, clearSelection = noop, syncHighlighting = noop, attemptAutoDetect = noop,
   toggleCsvPreview = noop, exitHtmlPreview = noop, _setMarkdownPreviewActive = noop,
-  _showEmailFields = noop, _hideEmailFields = noop, renderTabs = noop, _syncHeaderActions = noop,
+  _showEmailFields = noop, _hideEmailFields = noop, renderTabs = noop, _syncHeaderActions = noop, _applySharedMode = noop,
   _restoreSuggestionsFromStorage = noop, _syncDocIndicator = noop, _persistEmailLocalDraftSoon = noop,
   _syncStreamDocChrome = noop, _buildEmailContent = noop;
 const _releaseHelperChat = async () => {};

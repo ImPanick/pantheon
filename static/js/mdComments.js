@@ -74,6 +74,9 @@ export function commentsApi(apiBase, docId, fetchFn = (...a) => fetch(...a)) {
       .then(_json).then((j) => j.comments || []),
     create: (anchor, body) => fetchFn(`${apiBase}/api/document/${doc}/comments`, json('POST', { ...anchor, body }))
       .then(_json),
+    // `B2557`: an answer under a comment, in its thread.
+    reply: (replyTo, body) => fetchFn(`${apiBase}/api/document/${doc}/comments`, json('POST', { reply_to: replyTo, body }))
+      .then(_json),
     update: (id, patch) => fetchFn(`${apiBase}/api/document/${doc}/comments/${encodeURIComponent(id)}`, json('PATCH', patch))
       .then(_json),
     remove: (id) => fetchFn(`${apiBase}/api/document/${doc}/comments/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'same-origin' })

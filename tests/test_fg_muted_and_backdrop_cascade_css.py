@@ -506,11 +506,16 @@ def test_the_three_populations_hold_at_their_counts():
     # 943 -> 946, 935 -> 938 bare: the inbox (`B2555`), three `color:` rungs
     # mixed toward `--fg`: the empty inbox's line, a notification's text and
     # its time. Text, secondary on purpose.
-    assert len(uses) == 946, f"expected 946 uses of --fg-muted, found {len(uses)}"
+    # 946 -> 954, 938 -> 946 bare: sharing (`B2557`), eight `color:` rungs
+    # mixed toward `--fg`: a comment's author once they left, a shared
+    # document's badge, the share dialog's lead, role and remove lines, the
+    # Library's Shared with you heading and line, and the published workflows'
+    # heading. Text, secondary on purpose.
+    assert len(uses) == 954, f"expected 954 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 938, (
-        f"expected 938 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 946, (
+        f"expected 946 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -595,7 +600,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 919 -> 920: More instance settings' message line (above).
     # 920 -> 924: the orb's attention bubble's four (above).
     # 924 -> 927: the inbox's three (above).
-    assert tally == {"color": 927, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 927 -> 935: sharing's eight (above).
+    assert tally == {"color": 935, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():

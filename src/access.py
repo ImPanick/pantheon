@@ -50,11 +50,18 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("design", "system", "note", "board")
+KINDS = ("design", "system", "note", "board", "document", "research", "workflow")
 ROLES = ("viewer", "commenter", "editor", "manager")
 RANK = {"viewer": 1, "commenter": 2, "editor": 3, "manager": 4, "owner": 5}
 PRINCIPALS = ("account", "group")
-KIND_WORDS = {"design": "design", "system": "design system", "note": "note", "board": "board"}
+KIND_WORDS = {"design": "design", "system": "design system", "note": "note", "board": "board",
+              # `B2557`, phase 6: documents, research reports, and workflows
+              # published to a group.
+              "document": "document", "research": "research report", "workflow": "workflow"}
+#: Where a share's notification opens the thing (`static/js/inbox.js` takes
+#: only `#/…` links).
+LINKS = {"board": "#/boards/{ref}", "document": "#/documents/{ref}", "research": "#/research/{ref}",
+         "workflow": "#/workflows/published"}
 #: A board called its manager an admin before this phase; the board still does.
 BOARD_ROLE = {"admin": "manager"}
 
@@ -267,10 +274,50 @@ def _tell(db, auth, row, by: Optional[str]) -> None:
     what = KIND_WORDS.get(row.kind, row.kind)
     to = "you" if row.principal_kind == "account" else f"your group {_who(auth, 'group', row.principal_id) or ''}".strip()
     article = "an" if row.role[0] in "aeiou" else "a"
+    said = (f"{by or 'Someone'} published the workflow {row.label} to {to}" if row.kind == "workflow"
+            else f"{by or 'Someone'} shared the {what} {row.label} with {to} as {article} {row.role}")
     notifications.queue(db, who, kind="share", actor_id=auth.account_id(by) if by else None,
-                        title=f"{by or 'Someone'} shared the {what} {row.label} with {to} as {article} {row.role}"[:200],
-                        link=f"#/boards/{row.ref}" if row.kind == "board" else "",
+                        title=said[:200],
+                        link=LINKS[row.kind].format(ref=row.ref) if row.kind in LINKS else "",
                         subject=f"{row.kind}:{row.ref}")
+
+
+def principal_of(sharer: Optional[str], body: Any) -> Tuple[str, str]:
+    """`B2557`. Who a share names, as `(principal_kind, principal_id)`:
+    `{"name": username}` for a person with an account here, `{"group": id}`
+    for a group the sharer is in now. Anyone else's group is *not found*, as a
+    group is to outsiders. The surfaces of phase 6 share through this."""
+    from src.groups import groups_of
+    from src.owner_ids import account_id_of
+    body = body if isinstance(body, dict) else {}
+    if body.get("group"):
+        gid = str(body.get("group"))[:64]
+        if gid not in groups_of(account_id_of(sharer) if sharer else None):
+            raise GrantRefused("That isn't a group you're in.", 404)
+        return "group", gid
+    name = str(body.get("name") or "").strip().lower()[:120]
+    if not name:
+        raise GrantRefused("Name a person or pick a group to share with.")
+    if sharer and name == sharer.lower():
+        raise GrantRefused("It is yours already.")
+    account_id = account_id_of(name)
+    if not account_id:
+        raise GrantRefused(f"There is no account named “{name[:60]}” on this Pantheon.", 404)
+    return "account", account_id
+
+
+def shares_on(db, kind: str, ref: Any, *, owner_id: Optional[str], auth: Any = None) -> List[Dict[str, Any]]:
+    """`B2557`. The live shares of one thing as its owner sees them: a person
+    by name, a group by id and name, each with its role."""
+    auth = _auth(auth)
+    out: List[Dict[str, Any]] = []
+    for g in on(db, kind, ref, owner_id=owner_id):
+        name = _who(auth, g.principal_kind, g.principal_id)
+        if g.principal_kind == "group":
+            out.append({"id": g.id, "group": g.principal_id, "name": name or "A group", "role": g.role})
+        else:
+            out.append({"id": g.id, "name": name, "role": g.role})
+    return out
 
 
 def take_back(db, row, *, by: Optional[str], as_admin: bool = False, auth: Any = None) -> None:

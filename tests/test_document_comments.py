@@ -12,8 +12,9 @@ What is pinned, and why each is a defect if it breaks:
   * open comments come first, in the order their words come in the document;
   * a comment finds its words again after the text moves: the copy with the
     same words before it, then the nearest copy; and says when they are gone;
-  * every comment is reached through a document its caller owns, reads go
-    through the reader check and changes through the writer's;
+  * every comment is reached through the document check (`B2557`: its
+    owner and the people it is shared with), reads go through the reader
+    check and changes through the writer's;
   * comments go with their document: the foreign key cascades, and both
     wipes that clear a document's versions clear its comments;
   * comments never enter the document's text, so no export or template or
@@ -81,21 +82,23 @@ def test_open_comments_come_first_in_document_order():
     assert [r.position for r in dc.ordered(rows, include_resolved=False)] == [5, 30]
 
 
-def test_every_comment_is_on_a_document_its_caller_owns():
-    assert "_verify_doc_owner(db, doc, owner)" in _fn(ROUTES, "_owned_doc")
-    assert "_owned_doc(db, owner, doc_id)" in _fn(ROUTES, "_own")
-    assert "DocumentComment.document_id == doc_id" in _fn(ROUTES, "_own")
-    for name in ("_list", "_create"):
-        assert "_owned_doc(db, owner, doc_id)" in _fn(ROUTES, name), name
+def test_every_comment_is_reached_through_the_document_check():
+    """`B2557`: a document's comments are its owner's and the people it is
+    shared with; `src/document_access.py` says who may do what."""
+    assert "da.document_access(db, user, doc_id, at_least)" in _fn(ROUTES, "_run")
+    assert '_run(user, doc_id, "viewer"' in _fn(ROUTES, "_list")
+    assert '_run(user, doc_id, "commenter", work)' in _fn(ROUTES, "_create")
     for name in ("_update", "_delete"):
-        assert "_own(db, owner, doc_id, comment_id)" in _fn(ROUTES, name), name
-    assert ROUTES.count("_reader(request)") == 1
-    assert ROUTES.count("_writer(request)") == 3
+        assert '_run(user, doc_id, "viewer", work' in _fn(ROUTES, name), name
+    for name in ("_shares", "_share", "_unshare"):
+        assert '_run(user, doc_id, "owner"' in _fn(ROUTES, name), name
+    assert ROUTES.count("_reader(request)") == 3
+    assert ROUTES.count("_writer(request)") == 5
     assert "register_document_comment_routes(router)" in DOC_ROUTES
     # A failed save says so in words, and keeps the exception in the log.
-    create = _fn(ROUTES, "_create")
-    assert 'HTTPException(500, "Could not keep the comment. Try again.")' in create
-    assert "{e}" not in create.split("logger.warning")[0]
+    run = _fn(ROUTES, "_run")
+    assert 'HTTPException(500, "That didn\'t save. Try again.")' in run
+    assert "{e}" not in run.split("logger.warning")[0]
 
 
 def test_comments_go_with_their_document():

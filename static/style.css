@@ -18240,6 +18240,93 @@ mark.doc-find-mark.current {
 .md-comment-act:hover, .md-comments-toggle:hover { color: var(--fg); text-decoration: underline; }
 .md-comment-delete:hover { color: var(--red); }
 .md-comments-toggle { display: block; margin: 6px 6px 2px; }
+/* `B2557`: who wrote each comment, and a thread's replies under it */
+.md-comment-thread + .md-comment-thread { margin-top: 4px; }
+.md-comment-by { font-size: 11.5px; font-weight: 600; color: var(--fg); margin-top: 2px; }
+.md-comment-by.is-left { font-weight: 400; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.md-comment.is-reply { margin: 2px 0 0 14px; padding-left: 8px; border-left: 2px solid var(--border); border-radius: 0; }
+.md-comment-reply { border-bottom: none; margin: 4px 0 0; padding: 0; }
+
+/* `B2557`: a shared document says whose it is */
+.doc-shared-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40%;
+}
+
+/* `B2557`: the share dialog (documents, research reports, workflows) */
+.share-dlg {
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(80dvh, 640px);
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow-ink-1);
+  overflow-y: auto;
+}
+.share-dlg::backdrop { background: rgba(0, 0, 0, 0.35); }
+.share-dlg-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.share-dlg-t { margin: 0; flex: 1 1 auto; font-size: 16px; overflow-wrap: anywhere; }
+.share-dlg-x { border: none; background: none; color: var(--fg); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px; }
+.share-dlg-lead { margin: 0 0 10px; font-size: 12.5px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.share-dlg-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.share-dlg-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.share-dlg-who { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.share-dlg-role, .share-dlg-none { font-size: 12px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.share-dlg-remove { border: none; background: none; font-size: 12px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); cursor: pointer; }
+.share-dlg-remove:hover { color: var(--red); text-decoration: underline; }
+.share-dlg-add { display: flex; flex-wrap: wrap; gap: 6px; }
+.share-dlg-add input, .share-dlg-add select {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.share-dlg-go {
+  padding: 6px 14px;
+  border: none;
+  border-radius: 6px;
+  background: var(--accent-primary, var(--red, #4a9eff));
+  color: var(--on-accent, #fff);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.share-dlg-go:disabled { cursor: progress; }
+.share-dlg-problem { margin: 8px 0 0; font-size: 12.5px; color: var(--red); }
+
+/* `B2557`: Shared with you, in the Library */
+.doclib-shared { margin: 4px 0 10px; }
+.doclib-shared-h { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.doclib-shared-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.doclib-shared-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%;
+  padding: 6px 8px; border: 1px solid transparent; border-radius: 8px;
+  background: none; color: var(--fg); text-align: left; cursor: pointer;
+}
+.doclib-shared-item:hover, .doclib-shared-item.is-focus { border-color: var(--border-control, var(--border)); }
+.doclib-shared-t { font-size: 13px; overflow-wrap: anywhere; }
+.doclib-shared-s { font-size: 11.5px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+
+/* `B2557`: workflows published to the person's groups, on the shelf */
+.wf-published { margin-top: 10px; }
+.wf-published-head { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.wf-published-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wf-published-row { display: flex; flex-direction: column; gap: 2px; }
+.wf-published-copy { align-self: flex-start; font-size: 12px; }
 
 
 /* `B2485`: the template picker and its fill form */
