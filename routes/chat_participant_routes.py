@@ -134,6 +134,7 @@ def setup_chat_participant_routes(session_manager) -> APIRouter:
                 return out
             if await request.is_disconnected():
                 return out
-            await asyncio.sleep(1.0)
+            from src.jitter import sleep_jittered
+            await sleep_jittered(1.0)
 
     return router
