@@ -209,7 +209,7 @@ def _verdict(guard: Optional[RouteGuard], url: Optional[str]):
     # notice
     provider = provider_of(url)
     from src.chat_disclosures import acknowledged, notice_sentence
-    if guard.session_id and acknowledged(guard.session_id, provider):
+    if guard.session_id and acknowledged(guard.session_id, provider, person=guard.owner):
         return None, None
     from src.model_context import endpoint_baa_on_file
     notice = {

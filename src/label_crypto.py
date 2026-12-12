@@ -30,6 +30,13 @@ must see through it (an upload or image still in use) call `open_columns`.
 Deleting a chat's data key (`shred`) is a crypto-shred: every copy of its
 messages, backups included, stops opening.
 
+`B2563`. Someone the chat's owner brings into a labeled chat gets their own
+copy of its data key, wrapped by each of *their* label keys in turn
+(`chat_participant_keys`, `wrap_for_participant`). A read or write made on
+their behalf (`reading_as`) opens the chat through that copy alone: no copy,
+nothing opens. Taking them out of the chat deletes it (`drop_participant_keys`)
+and `shred` deletes every copy with the chat's own key.
+
 Unwrapped keys are cached in this process for a few minutes, keyed by the
 wrapped bytes they came from. Keys are never logged and never written to an
 event.
@@ -43,6 +50,8 @@ import os
 import threading
 import time
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -336,33 +345,152 @@ def _unwrap_chat_key(conn, session_id: str, owner: Optional[str], label_set: str
     if key_set != label_set:
         raise LabelKeyMissing("this chat's key was made for another label set")
     who = owner or ""
+    return _cached(wrapped, f"chat|{session_id}|{label_set}|{who}",
+                   lambda: _peel(conn, wrapped, label_set, who, "this chat's owner",
+                                 lambda label: _chat_key_aad(session_id, label_set, label)))
 
-    def opener():
-        blob = _unb64(wrapped)
-        for label in reversed(parse_set(label_set)):
-            lrow = conn.execute(text(
-                "SELECT wrapped_key, kek_id FROM label_keys WHERE owner = :o AND label = :l"),
-                {"o": who, "l": label}).first()
-            if lrow is None:
-                raise LabelKeyMissing(f"the {label} key for this chat's owner is missing")
-            cat = conn.execute(text(
-                "SELECT kek_ref FROM sensitivity_labels WHERE key = :l"), {"l": label}).first()
-            lk = _open_label_key(lrow[0], lrow[1], who, label, cat[0] if cat else None)
-            try:
-                blob = _decrypt(lk, blob, _chat_key_aad(session_id, label_set, label))
-            except Exception:
-                raise LabelKeyMissing("this chat's key does not open with its label keys") from None
-        return blob
-    return _cached(wrapped, f"chat|{session_id}|{label_set}|{who}", opener)
+
+def _peel(conn, wrapped: str, label_set: str, who: str, whose: str, aad_of) -> bytes:
+    """Open a data key wrapped by *who*'s label keys, last layer first."""
+    from sqlalchemy import text
+    blob = _unb64(wrapped)
+    for label in reversed(parse_set(label_set)):
+        lrow = conn.execute(text(
+            "SELECT wrapped_key, kek_id FROM label_keys WHERE owner = :o AND label = :l"),
+            {"o": who, "l": label}).first()
+        if lrow is None:
+            raise LabelKeyMissing(f"the {label} key for {whose} is missing")
+        cat = conn.execute(text(
+            "SELECT kek_ref FROM sensitivity_labels WHERE key = :l"), {"l": label}).first()
+        lk = _open_label_key(lrow[0], lrow[1], who, label, cat[0] if cat else None)
+        try:
+            blob = _decrypt(lk, blob, aad_of(label))
+        except Exception:
+            raise LabelKeyMissing("this chat's key does not open with its label keys") from None
+    return blob
 
 
 def shred(db, session_id: str) -> bool:
     """Destroy *session_id*'s data key. Every sealed copy of the chat, in the
-    database or in a backup, stops opening."""
+    database or in a backup, stops opening. `B2563`: so does every copy of
+    the key wrapped for someone in the chat."""
     from core.database import ChatDataKey
     n = db.query(ChatDataKey).filter(ChatDataKey.session_id == session_id).delete(
         synchronize_session=False)
+    drop_participant_keys(db, session_id)
     return bool(n)
+
+
+# ── The key wrapped for each person in a chat (`B2563`) ─────────────────────
+
+#: The person a read or write is made for, when it is not the chat's owner:
+#: their account id. Set with `reading_as`.
+_READER: ContextVar[Optional[str]] = ContextVar("pantheon_label_reader", default=None)
+
+
+def participant_owner(account_id: str) -> str:
+    """Whose label keys wrap a person's copy: their permanent account id, so
+    a rename leaves the copy opening (`label_keys.owner`)."""
+    return f"id:{account_id}"
+
+
+@contextmanager
+def reading_as(account_id: Optional[str]):
+    """Open labeled chats, in this block, as *account_id*: through the copy of
+    each chat's key wrapped for them, or not at all. Their own chats still
+    open with their own keys."""
+    token = _READER.set(account_id or None)
+    try:
+        yield
+    finally:
+        _READER.reset(token)
+
+
+def _participant_key_aad(session_id: str, label_set: str, label: str, account_id: str) -> str:
+    return f"pantheon-chat-key|{session_id}|{label_set}|{label}|for:{account_id}"
+
+
+def wrap_for_participant(db, session_id: str, account_id: str) -> bool:
+    """Wrap *session_id*'s data key for *account_id*, by each of their label
+    keys in the set's order, and store the copy. Answers False for a chat with
+    no labels. Raises `LabelKeyMissing` when the chat's key or a label is not
+    available here."""
+    from core.database import ChatParticipantKey, utcnow_naive
+    from src.label_policy import rows_for
+    token = _READER.set(None)   # the owner's key opens the one being wrapped
+    try:
+        label_set, data_key = chat_key_for(db, session_id)
+    finally:
+        _READER.reset(token)
+    if not label_set:
+        return False
+    keys = parse_set(label_set)
+    rows = {r.key: r for r in rows_for(db, keys)}
+    if any(k not in rows for k in keys):
+        raise LabelKeyMissing("a label of this chat is no longer in the catalog")
+    who = participant_owner(account_id)
+    blob = data_key
+    for k in keys:
+        lk = ensure_label_key(db, who, rows[k])
+        blob = _encrypt(lk, blob, _participant_key_aad(session_id, label_set, k, account_id))
+    db.merge(ChatParticipantKey(session_id=session_id, account_id=account_id, label_set=label_set,
+                                wrapped_key=_b64(blob), created_at=utcnow_naive()))
+    db.flush()
+    return True
+
+
+def drop_participant_keys(db, session_id: str, account_ids=None) -> int:
+    """Delete the copies of *session_id*'s key wrapped for *account_ids* (for
+    everyone in it when None). Answers how many went."""
+    from core.database import ChatParticipantKey
+    q = db.query(ChatParticipantKey).filter(ChatParticipantKey.session_id == session_id)
+    if account_ids is not None:
+        ids = [a for a in account_ids if a]
+        if not ids:
+            return 0
+        q = q.filter(ChatParticipantKey.account_id.in_(ids))
+    n = q.delete(synchronize_session=False)
+    forget_session_memo(db, session_id)
+    return int(n or 0)
+
+
+def participant_key_holders(db, session_id: str) -> list:
+    """Who holds a copy of *session_id*'s key."""
+    from core.database import ChatParticipantKey
+    return [a for (a,) in db.query(ChatParticipantKey.account_id)
+            .filter(ChatParticipantKey.session_id == session_id).all()]
+
+
+def forget_participant(db, account_id: Optional[str]) -> int:
+    """An erased account: every copy of a chat's key wrapped for it, and the
+    label keys that wrapped them, go. Answers how many copies."""
+    from core.database import ChatParticipantKey, LabelKey
+    if not account_id:
+        return 0
+    n = db.query(ChatParticipantKey).filter(ChatParticipantKey.account_id == account_id).delete(
+        synchronize_session=False)
+    db.query(LabelKey).filter(LabelKey.owner == participant_owner(account_id)).delete(
+        synchronize_session=False)
+    return int(n or 0)
+
+
+def _unwrap_participant_key(conn, session_id: str, account_id: str, label_set: str) -> bytes:
+    """Open *session_id*'s data key through the copy wrapped for
+    *account_id*. Raises `LabelKeyMissing` when there is none."""
+    from sqlalchemy import text
+    row = conn.execute(text(
+        "SELECT wrapped_key, label_set FROM chat_participant_keys "
+        "WHERE session_id = :sid AND account_id = :a"), {"sid": session_id, "a": account_id}).first()
+    if row is None:
+        raise LabelKeyMissing("this chat's key was not shared with you")
+    wrapped, key_set = row[0], row[1]
+    if key_set != label_set:
+        raise LabelKeyMissing("this chat's key was shared with you for another label set")
+    who = participant_owner(account_id)
+    return _cached(wrapped, f"chat|{session_id}|{label_set}|for:{account_id}",
+                   lambda: _peel(conn, wrapped, label_set, who, "you",
+                                 lambda label: _participant_key_aad(session_id, label_set, label,
+                                                                    account_id)))
 
 
 def rewrap_for_app_key(db) -> Dict[str, int]:
@@ -472,32 +600,47 @@ def forget_session_memo(orm_session, session_id: Optional[str] = None) -> None:
         memo.clear()
     else:
         memo.pop(session_id, None)
+        for key in [k for k in memo if isinstance(k, tuple) and k[0] == session_id]:
+            memo.pop(key, None)   # `B2563`: what it knew as each reader
 
 
 def _chat_state(conn, orm_session, session_id: str):
     """``(label_set, data_key, error)`` for *session_id*: label_set None for an
     unlabeled chat, error set when its key cannot be opened."""
     memo = _memo(orm_session)
-    if session_id in memo:
-        return memo[session_id]
+    reader = _READER.get()   # `B2563`
+    memo_key = (session_id, reader) if reader else session_id
+    if memo_key in memo:
+        return memo[memo_key]
     from sqlalchemy import text
     # `B2427`. A message row written in a compartment arrives on the
     # compartment's connection; the chat's row and its keys are in the main
     # database, read in the same transaction so a key made a moment ago is seen.
     from core.label_stores import main_connection
     conn = main_connection(conn, orm_session)
-    row = conn.execute(text("SELECT owner, label_set FROM sessions WHERE id = :sid"),
+    row = conn.execute(text("SELECT owner, label_set, owner_id FROM sessions WHERE id = :sid"),
                        {"sid": session_id}).first()
     if row is None or not row[1]:
         state = (None, None, None)
     else:
         try:
-            state = (row[1], _unwrap_chat_key(conn, session_id, row[0], row[1]), None)
+            if reader and not _is_owner(row[0], row[2], reader):
+                key = _unwrap_participant_key(conn, session_id, reader, row[1])
+            else:
+                key = _unwrap_chat_key(conn, session_id, row[0], row[1])
+            state = (row[1], key, None)
         except LabelKeyMissing as e:
             state = (row[1], None, str(e))
     if orm_session is not None:
-        memo[session_id] = state
+        memo[memo_key] = state
     return state
+
+
+def _is_owner(owner: Optional[str], owner_id: Optional[str], account_id: str) -> bool:
+    if owner_id:
+        return owner_id == account_id
+    from src.owner_ids import account_id_of
+    return bool(owner) and account_id_of(owner) == account_id
 
 
 class _SealSpec:
