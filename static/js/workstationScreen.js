@@ -1290,6 +1290,7 @@ function _build() {
   // `B1725`: Computer Use, as a real switch.
   const cu = _el('button', 'ctl-switch ctl-tip wsv-cu');
   cu.type = 'button';
+  cu.setAttribute('data-tip-wrap', '');   // its tooltip is a sentence: 240px, wrapped
   cu.setAttribute('role', 'switch');
   cu.setAttribute('aria-checked', 'false');
   cu.innerHTML = '<span class="ctl-switch-track" aria-hidden="true"></span>';
