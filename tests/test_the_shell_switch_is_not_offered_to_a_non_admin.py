@@ -293,4 +293,6 @@ def test_users_offers_no_shell_switch_and_says_where_the_shell_is(auth, tmp_path
             # `B683`: the operator tier's grant, last so nothing above moves.
             "can_run_instance",
             # `B2102`: mail servers on this network, after it for the same reason.
-            "can_reach_private_mail"]
+            "can_reach_private_mail",
+            # `B2553`: making groups of people, last for the same reason.
+            "can_create_groups"]

@@ -3767,10 +3767,14 @@
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M17 11h4M19 9v4"/></svg>Profiles and the people directory</h2>
             <div class="admin-toggle-row">
               <div>
-                <div class="admin-toggle-label" id="adm-profileDirectoryLabel">Everyone can find each other</div>
-                <div class="admin-toggle-sub" id="adm-profileDirectorySub">On: anyone signed in can search for people by name, title or team when adding them to a board, a design or a note, and sees only what each person shows them. Off: only admins can search; everyone else types a username.</div>
+                <div class="admin-toggle-label" id="adm-profileDirectoryLabel">Who can find each other</div>
+                <div class="admin-toggle-sub" id="adm-profileDirectorySub">Searching for people by name, title or team when adding them to a board, a design or a note. Each person sees only what the other shows them. Admins can always search everyone; when it is off, everyone else types a username.</div>
               </div>
-              <label class="admin-switch"><input type="checkbox" id="adm-profileDirectory" aria-labelledby="adm-profileDirectoryLabel" aria-describedby="adm-profileDirectorySub"><span class="admin-slider"></span></label>
+              <select id="adm-profileDirectory" aria-labelledby="adm-profileDirectoryLabel" aria-describedby="adm-profileDirectorySub">
+                <option value="install">Everyone on this Pantheon</option>
+                <option value="groups">Only people who share a group</option>
+                <option value="off">Off</option>
+              </select>
             </div>
             <div class="admin-toggle-label" style="margin-top:10px;">Every profile must have</div>
             <div id="adm-profileRequired" style="margin:4px 0 0 2px;"></div>
@@ -4540,6 +4544,49 @@
             </div>
             <div class="admin-toggle-sub">A token is used for that host only, for one git command at a time, and is never shown again. Give it only the repository scopes you want the agent to have: a push is asked about like any other action — on the default setting, once something from outside has been read in that chat.</div>
             <div id="git-settings-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+        </div>
+
+        <!-- ═══ GROUPS TAB (`B2553`) ═══
+             The groups of people this person is in (every group for an
+             admin): make one, open it, add people, set roles, leave. Drawn by
+             `static/js/groups.js` from `/api/groups`. -->
+        <div data-settings-panel="groups" class="hidden">
+          <div class="admin-card">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M15 20v-1a4.5 4.5 0 0 1 6-4.2"/></svg>Groups</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
+              People who work together. A group's owners rename it and set roles, its managers add and remove people, and anyone can leave. Only the people in a group, and admins, can see it. Every change is kept in the access log.
+            </div>
+            <label class="settings-row" id="groups-all-row" style="gap:6px;" hidden><input type="checkbox" id="groups-all"> Show every group on this Pantheon</label>
+            <div id="groups-list" class="settings-col"></div>
+            <div class="settings-row" id="groups-new" style="margin-top:10px;gap:8px;" hidden>
+              <input type="text" id="groups-new-name" class="settings-select" placeholder="New group's name" maxlength="80" style="flex:1 1 auto;" autocomplete="off">
+              <button type="button" id="groups-new-go" class="memory-toolbar-btn">Make group</button>
+            </div>
+            <div id="groups-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+          <div class="admin-card" id="groups-page" hidden>
+            <h2 id="groups-page-name"></h2>
+            <div id="groups-page-description" class="admin-toggle-sub" style="margin-bottom:8px;"></div>
+            <div class="settings-row" id="groups-page-edit" style="gap:8px;margin-bottom:8px;" hidden>
+              <input type="text" id="groups-page-rename" class="settings-select" maxlength="80" aria-label="Group name" style="flex:1 1 auto;" autocomplete="off">
+              <button type="button" id="groups-page-rename-go" class="memory-toolbar-btn">Rename</button>
+              <button type="button" id="groups-page-archive" class="memory-toolbar-btn"></button>
+            </div>
+            <div id="groups-page-people" class="settings-col"></div>
+            <div class="settings-row" id="groups-page-add" style="margin-top:10px;gap:8px;" hidden>
+              <input type="text" id="groups-page-add-name" class="settings-select" placeholder="Name or username" aria-label="Person to add" style="flex:1 1 auto;" autocomplete="off" spellcheck="false">
+              <select id="groups-page-add-role" class="settings-select" aria-label="Their role">
+                <option value="member">Member</option>
+                <option value="manager">Manager</option>
+                <option value="owner">Owner</option>
+              </select>
+              <button type="button" id="groups-page-add-go" class="memory-toolbar-btn">Add</button>
+            </div>
+            <div id="groups-page-past" class="admin-toggle-sub" style="margin-top:10px;" hidden></div>
+            <div class="settings-row" style="margin-top:10px;">
+              <button type="button" id="groups-page-leave" class="memory-toolbar-btn" hidden>Leave this group</button>
+            </div>
           </div>
         </div>
 

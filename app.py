@@ -1147,6 +1147,9 @@ app.include_router(auth_router)
 # `B2552`: the people directory the pickers ask.
 from routes.people_routes import setup_people_routes
 app.include_router(setup_people_routes(auth_manager))
+# `B2553`: groups of people.
+from routes.group_routes import setup_group_routes
+app.include_router(setup_group_routes(auth_manager))
 
 
 @app.post("/api/activity/heartbeat")

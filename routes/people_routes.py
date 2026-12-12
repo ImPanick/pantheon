@@ -7,8 +7,9 @@ Team collaboration plan, phase 1. The pickers that add a person to a board,
 a design or a note ask here, so people are found by name, title or team rather
 than by a username typed from memory. Each person comes back with only the
 fields their own visibility shows the asker (`src/profiles.card`). An admin can
-turn the directory off; then it answers only admins, and the pickers take a
-typed username as before.
+narrow the directory to the people each asker shares a group with (`B2553`),
+or turn it off; then it answers only admins, and the pickers take a typed
+username as before.
 """
 from __future__ import annotations
 

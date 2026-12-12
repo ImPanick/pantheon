@@ -10,8 +10,7 @@ field carries its own visibility, which its person chooses within the widest
 an admin allows, so nothing is shown further than both agree.
 
 * **Visibility**, widest to narrowest: everyone on this Pantheon, people who
-  share a group with them (Groups arrive in phase 2; until then that is
-  nobody but the person and the admins), admins, only the person.
+  share a group with them (`src/groups`, `B2553`), admins, only the person.
 * **Required**: an admin may require first and last name, work email and job
   title. A required field can't be cleared; one left empty is listed so the
   Account tab can ask for it.
@@ -21,8 +20,8 @@ an admin allows, so nothing is shown further than both agree.
   health field, so a profile is never special-category data (GDPR Art. 9).
 
 The directory (`GET /api/people`, `routes/people_routes.py`) returns each
-person with only what the asker may see, and is a whole-install list unless an
-admin turns it off.
+person with only what the asker may see. An admin chooses whether it lists the
+whole install, only the people each asker shares a group with, or nobody.
 """
 
 from __future__ import annotations
@@ -61,7 +60,7 @@ REQUIRABLE = ("first_name", "last_name", "email", "title")
 #: What an organization's sign-in may fill, and lock.
 FROM_SIGN_IN = ("first_name", "last_name", "email")
 
-DIRECTORY = ("install", "off")
+DIRECTORY = ("install", "groups", "off")
 DEFAULT_POLICY: Dict[str, Any] = {"required": [], "widest": {}, "directory": "install"}
 
 
@@ -90,7 +89,8 @@ def clean_policy(raw: Any) -> Dict[str, Any]:
             raise ValueError("A visibility is everyone, groups, admins or me.")
     directory = raw.get("directory", "install")
     if directory not in DIRECTORY:
-        raise ValueError("The directory is install (everyone signed in) or off.")
+        raise ValueError("The directory is install (everyone signed in), groups "
+                         "(people who share a group) or off.")
     return {"required": [f for f in REQUIRABLE if f in required],
             "widest": {f: widest[f] for f in VISIBLE_BY_CHOICE if f in widest and widest[f] != "everyone"},
             "directory": directory}
@@ -133,20 +133,41 @@ def effective_visibility(stored: Dict[str, Any], policy: Dict[str, Any]) -> Dict
 
 
 def shares_group(viewer: str, person: str) -> bool:
-    """Whether two people are in a group together. Groups are phase 2 of the
-    plan; until they exist nobody shares one, so "People in my groups" reaches
-    only the person and the admins."""
-    return False
+    """Whether two people are in an unarchived group together now (`B2553`)."""
+    from src.auth_manager_access import shared_auth_manager
+    from src.groups import share_a_group
+    try:
+        auth = shared_auth_manager()
+        return share_a_group(auth.account_id(viewer), auth.account_id(person))
+    except Exception:  # noqa: BLE001 — unknown is not shared
+        return False
 
 
-def may_see(level: str, *, viewer: str, person: str, viewer_is_admin: bool) -> bool:
-    """Whether *viewer* may read a field at *level* on *person*'s profile."""
+def groupmates(viewer: str) -> set:
+    """The usernames of everyone who shares an unarchived group with *viewer*
+    now, the viewer included: one read for a whole directory page."""
+    from src.auth_manager_access import shared_auth_manager
+    from src.groups import mates_of
+    try:
+        auth = shared_auth_manager()
+        names = {auth.username_for_id(i) for i in mates_of(auth.account_id(viewer))}
+    except Exception:  # noqa: BLE001
+        names = set()
+    return {n for n in names if n} | ({viewer} if viewer else set())
+
+
+def may_see(level: str, *, viewer: str, person: str, viewer_is_admin: bool,
+            mates: Optional[set] = None) -> bool:
+    """Whether *viewer* may read a field at *level* on *person*'s profile.
+    *mates* is `groupmates(viewer)` when the caller already has it."""
     if viewer and viewer == person:
         return True
     if level == "everyone":
         return True
     if level == "groups":
-        return viewer_is_admin or shares_group(viewer, person)
+        if viewer_is_admin:
+            return True
+        return person in mates if mates is not None else shares_group(viewer, person)
     if level == "admins":
         return viewer_is_admin
     return False
@@ -182,7 +203,7 @@ def from_sign_in(claims: Dict[str, Any], kind: str) -> Dict[str, str]:
 
 
 def card(username: str, row: Dict[str, Any], *, viewer: str, viewer_is_admin: bool,
-         policy: Dict[str, Any]) -> Dict[str, Any]:
+         policy: Dict[str, Any], mates: Optional[set] = None) -> Dict[str, Any]:
     """One person as *viewer* may see them: the username and display name
     always, every other field only where its visibility allows, and the
     account id for an admin."""
@@ -191,7 +212,8 @@ def card(username: str, row: Dict[str, Any], *, viewer: str, viewer_is_admin: bo
     out: Dict[str, Any] = {"username": username,
                            "display_name": str(stored.get("display_name") or "")}
     for field in VISIBLE_BY_CHOICE:
-        if not may_see(vis[field], viewer=viewer, person=username, viewer_is_admin=viewer_is_admin):
+        if not may_see(vis[field], viewer=viewer, person=username,
+                       viewer_is_admin=viewer_is_admin, mates=mates):
             continue
         if field == "avatar":
             out["has_avatar"] = bool(stored.get("avatar"))
@@ -213,9 +235,14 @@ def directory(users: Dict[str, Any], *, viewer: str, viewer_is_admin: bool,
     matching every word of *query* in what the viewer may see; by display
     name, then username."""
     words = [w for w in (query or "").lower().split() if w]
+    mates = None if viewer_is_admin else groupmates(viewer)
+    # `B2553`: a directory set to "groups" lists only the people each asker
+    # shares a group with; admins still see everyone.
+    only_mates = policy.get("directory") == "groups" and not viewer_is_admin
     people: Iterable = (
-        card(name, row, viewer=viewer, viewer_is_admin=viewer_is_admin, policy=policy)
-        for name, row in (users or {}).items() if isinstance(row, dict))
+        card(name, row, viewer=viewer, viewer_is_admin=viewer_is_admin, policy=policy, mates=mates)
+        for name, row in (users or {}).items()
+        if isinstance(row, dict) and (not only_mates or name in mates))
     found = [p for p in people if not words or _matches(p, words)]
     found.sort(key=lambda p: ((p.get("display_name") or p["username"]).lower(), p["username"]))
     return found[:max(1, min(int(limit or 50), 200))]

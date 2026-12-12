@@ -78,6 +78,11 @@ DEFAULT_PRIVILEGES = {
     # Pantheon box and the LAN were open. Link-local and cloud metadata stay
     # refused either way (`src/mail_reach.py`).
     "can_reach_private_mail": False,
+    # `B2553`. May this person make a group of people (team collaboration
+    # plan, phase 2; the owner, 2026-12-11: admins, plus any role given it).
+    # Off for everyone but admins until granted per person or by a role. A
+    # member of a group is added by its owners or managers either way.
+    "can_create_groups": False,
     "max_messages_per_day": 0,
     "allowed_models": [],
     "allowed_models_restricted": False,

@@ -2844,6 +2844,46 @@ class ApolloRhythm(Base):
     last_spoke_at   = Column(DateTime, nullable=True)
 
 
+# ── Groups (`B2553`) ──────────────────────────────────────────────────────────
+# People working together (team collaboration plan, phase 2). Agent "Teams"
+# keep that name (`src/agents/`); people form Groups. Members are kept by
+# account id (`B2450`), never by name, so a rename changes nothing here and a
+# new account with an old name is in no group. A member who leaves keeps their
+# row with `left_at` set, so the group's history still names them (grayed);
+# an erased account's row reads "Former member". New tables, so `create_all`
+# is their whole migration. The rules are `src/groups.py`.
+
+
+class Group(TimestampMixin, Base):
+    """One group. `name` is unique among groups that are not archived, in any
+    case. `created_by_id` is the account that made it, kept for the record;
+    who runs it is its members' roles."""
+    __tablename__ = "groups"
+
+    id            = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    name          = Column(String(80), nullable=False)
+    description   = Column(Text, nullable=True)
+    created_by_id = Column(String(36), nullable=True)
+    archived_at   = Column(DateTime, nullable=True)
+
+
+class GroupMember(Base):
+    """A person in a group. `role` is `owner` (runs it, at least one while it
+    is open), `manager` (adds and removes members) or `member`. `left_at` set
+    means they are no longer in it."""
+    __tablename__ = "group_members"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    group_id   = Column(String(36), ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(String(36), nullable=False, index=True)
+    role       = Column(String(16), nullable=False, default="member")
+    joined_at  = Column(DateTime, nullable=False, default=utcnow_naive)
+    left_at    = Column(DateTime, nullable=True)
+    added_by_id = Column(String(36), nullable=True)
+
+    __table_args__ = (UniqueConstraint("group_id", "account_id", name="uq_group_members_group_account"),)
+
+
 # ── Pantheon Boards (`B2465`) ─────────────────────────────────────────────────
 # The Kanban that people, Apollo and agents work from
 # (`/mnt/project-files/pantheon/kanban/plan.md`; `src/boards/`). A board has no

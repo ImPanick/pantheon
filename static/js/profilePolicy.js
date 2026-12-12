@@ -3,7 +3,7 @@
 //
 // Settings > Users: which profile fields every person must fill in, the
 // widest each field may be shown (a person can choose narrower, never wider),
-// and whether the people directory is on. `GET`/`PUT /api/auth/profile-policy`
+// and who the people directory lists. `GET`/`PUT /api/auth/profile-policy`
 // (`routes/auth_routes.py`, admins only); the rules themselves are in
 // `src/profiles.py`. Built with DOM calls: labels come from the server.
 
@@ -60,7 +60,7 @@ function _draw(data) {
     }
   }
   const dir = $('adm-profileDirectory');
-  if (dir) dir.checked = data.directory !== 'off';
+  if (dir) dir.value = ['install', 'groups', 'off'].includes(data.directory) ? data.directory : 'install';
 }
 
 /** Read the rules into the card. */
@@ -85,7 +85,7 @@ export async function saveProfilePolicy() {
     .filter((b) => b.checked).map((b) => b.dataset.field);
   const widest = {};
   for (const sel of $('adm-profileWidest')?.querySelectorAll('select') || []) widest[sel.dataset.field] = sel.value;
-  const body = { required, widest, directory: $('adm-profileDirectory')?.checked === false ? 'off' : 'install' };
+  const body = { required, widest, directory: $('adm-profileDirectory')?.value || 'install' };
   let res, data;
   try {
     res = await fetch('/api/auth/profile-policy', {
