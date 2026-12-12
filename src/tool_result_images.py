@@ -98,10 +98,12 @@ OLDER_IMAGE_PLACEHOLDER = (
     "screenshot if you need to see the screen again.]"
 )
 NO_VISION_SENTENCE = (
-    "The picture is not shown: this model cannot see images, so it cannot see the screen. "
-    "Work from text instead — `bash` and `python` for commands and their output, "
-    "`read_file` and `ls` for files (they run on the workstation when it is on) — or ask "
-    "the person to switch to a model that can see images."
+    "The picture is not shown: this model cannot see images. The screen is still there in "
+    "words: the tool's own result above lists its numbered marks (each control's role, name "
+    "and place; act on one by its mark number), and for a web page `agent_browser`'s `read` action "
+    "gives the page's text and every element. Work from those, and "
+    "from `bash`, `python`, `read_file` and `ls` for commands and files (they run on the "
+    "workstation when it is on), or ask the person to switch to a model that can see images."
 )
 
 # The card's image must pass `safeToolScreenshotSrc` in the browser, which

@@ -270,6 +270,18 @@ export function createCodeChat(opts) {
   let _chain = { on: false, runs: 0, idle: 0, base: '' };
   let _continuing = false;  // the message going out is the chain's own
   let _stopAsked = false;   // the person pressed Stop during this chain
+  // `B2540`: a Stop asked for during this run, before or after its stream
+  // started; a Steer that stopped the run to send a waiting message now; and a
+  // queue that a Stop, or an edit in progress, holds for the person.
+  let _stopPending = false;
+  let _steerAfterStop = false;
+  let _queueHeld = false;
+  let _editingAt = -1;
+  let _editDraft = '';      // the words in the edit box, kept across a repaint
+  let _repainting = false;
+  let _suggested = null;    // `B2541`: { sid, after, text }, the model's step for the newest reply
+  let _drainOwed = false;
+  let _nextAsk = 0;         // `B2541`: the newest next-step request, so an older answer is dropped
   let _lastEnd = null;      // what the newest run's stream ended with
   let _ctx = null;          // M.contextOf(the chat's context)
   let _compactFloor = 0;    // tokens a compaction found too little to cut at
@@ -686,6 +698,7 @@ export function createCodeChat(opts) {
     if (!into) log.appendChild(live);
     words.textContent = resume ? 'Picking the run back up…' : 'Working…';
     log.scrollTop = log.scrollHeight;
+    _runId = '';   // `B2540`: a Stop before this run answers must not aim at the last one
     let res;
     try {
       res = resume
@@ -714,6 +727,9 @@ export function createCodeChat(opts) {
     }
     end.ok = true;
     _runId = res.headers.get('X-Pantheon-Run-Id') || '';
+    // `B2540`: Stop was pressed before the run existed (compacting, the
+    // checkpoint, the request on its way): it is stopped as it starts.
+    if (_stopPending) _postStop();
     let text = '';
     let approval = null;
     let raw = null;
@@ -829,20 +845,99 @@ export function createCodeChat(opts) {
   function _setBusy(on) {
     _busy = on;
     stopBtn.hidden = !on;
+    stopBtn.disabled = false;
+    stopBtn.textContent = 'Stop';
     sendBtn.textContent = on ? 'Queue' : 'Send';
     node.classList.toggle('cde-chat-busy', on);
     _tell();
+    _paintQueue();   // Steer while a run works, Send now when none does
   }
 
+  /** `B2540`: each waiting message is its place, its words, and Steer (Send
+   *  now when nothing runs), Edit and Delete. */
   function _paintQueue() {
+    _repainting = true;   // a box taken off the page is not an edit finished
     queued.textContent = '';
+    _repainting = false;
     queued.hidden = !_queue.length;
+    queued.setAttribute('aria-label', 'Messages waiting to send');
     _queue.forEach((q, i) => {
       const r = _el('div', 'cde-chat-q');
-      r.appendChild(_el('span', 'cde-chat-q-t', `Next: ${queueLabel(q)}`));
-      r.appendChild(opts.ibtn('x', 'Take it out of the queue', () => { _queue.splice(i, 1); _paintQueue(); }));
+      r.dataset.at = String(i);
+      r.appendChild(_el('span', 'cde-chat-q-n', `${i + 1}.`));
+      if (i === _editingAt) {
+        const box = _el('textarea', 'cde-chat-q-edit');
+        box.rows = 2;
+        box.value = _editDraft;
+        box.addEventListener('input', () => { _editDraft = box.value; });
+        box.setAttribute('aria-label', `Edit waiting message ${i + 1}`);
+        const done = (keep) => {
+          if (_editingAt !== i) return;
+          _editingAt = -1;
+          if (keep) _queue = M.queueEdit(_queue, i, _editDraft);
+          _paintQueue();
+          _drainIfOwed();
+        };
+        box.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); done(true); }
+          else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+        });
+        box.addEventListener('blur', () => { if (!_repainting) done(true); });
+        r.appendChild(box);
+        r.appendChild(opts.btn('Save', () => done(true), 'cde-chat-q-act'));
+        queued.appendChild(r);
+        requestAnimationFrame(() => { box.focus(); box.setSelectionRange(box.value.length, box.value.length); });
+        return;
+      }
+      const t = _el('span', 'cde-chat-q-t', i === 0 ? `Next: ${queueLabel(q)}` : queueLabel(q));
+      t.title = q;
+      r.appendChild(t);
+      const go = opts.btn(_busy ? 'Steer' : 'Send now', () => _steerQueued(i), 'cde-chat-q-act cde-chat-q-steer');
+      go.title = _busy
+        ? 'Stop the step the agent is on and send this message now'
+        : 'Send this message now';
+      r.appendChild(go);
+      r.appendChild(opts.btn('Edit', () => { _editingAt = i; _editDraft = q; _paintQueue(); }, 'cde-chat-q-act'));
+      r.appendChild(opts.ibtn('trash', `Delete waiting message ${i + 1}`, () => {
+        if (_editingAt > i) _editingAt -= 1;
+        _queue = M.queueTake(_queue, i).queue;
+        _paintQueue();
+      }, 'cde-chat-q-del'));
       queued.appendChild(r);
     });
+  }
+
+  /** `B2540`: a waiting message, now. With nothing running it is sent; with a
+   *  run working, the run is stopped where it is (what it did so far is
+   *  kept) and this message goes next. */
+  async function _steerQueued(i) {
+    const text = _queue[i];
+    if (text == null) return;
+    if (!_busy) {
+      _queue = M.queueTake(_queue, i).queue;
+      _queueHeld = false;
+      _paintQueue();
+      await _send(text);
+      return;
+    }
+    _queue = M.queueFirst(_queue, i);
+    _paintQueue();
+    _steerAfterStop = true;
+    _stopPending = true;
+    stopBtn.disabled = true;
+    stopBtn.textContent = 'Stopping…';
+    _say(`Stopping the current step to send this now: ${queueLabel(_queue[0])}`, 'cde-chat-steered');
+    await _postStop();
+  }
+
+  /** `B2540`: what a run that ended during an edit would have sent. */
+  function _drainIfOwed() {
+    if (!_drainOwed || _editingAt !== -1 || _busy || !_queue.length || ask.firstChild) return;
+    _drainOwed = false;
+    const next = _queue[0];
+    _queue = _queue.slice(1);
+    _paintQueue();
+    _send(next);
   }
 
   async function _steer(words) {
@@ -897,6 +992,7 @@ export function createCodeChat(opts) {
 
   async function _send(text, sent) {
     const intent = sent ? { kind: 'message', text } : M.intentOf(text);
+    if (!_busy) _queueHeld = false;   // `B2540`: the person is sending again
     if (intent.kind === 'shell') {
       const ok = await opts.runInTerminal(intent.command);
       if (!ok) opts.status('No terminal could start for that command.', 'error');
@@ -960,6 +1056,8 @@ export function createCodeChat(opts) {
       if (!_byReview && !own) { _reviewBase = _chain.base || _lastMark; _askText = intent.text; _rounds = 0; }
       _byReview = false;
       const message = await _expand(sent || intent.text);
+      // `B2540`: Stop was pressed while the message was being got ready.
+      if (_stopPending) { _say('Stopped before the message went out.', 'cde-chat-chain-end'); return; }
       _turns.push({ role: 'user', text: intent.text, n });
       _drawAll();
       const approval = await _stream(_form({ message }));
@@ -972,21 +1070,37 @@ export function createCodeChat(opts) {
   }
 
   async function _afterRun() {
+    // `B2540`: a Stop is the person's word that the work stops. Nothing
+    // waiting goes out behind it, no chain sends it on and no review starts;
+    // a Steer's Stop sends the one message it was for.
+    const stopped = _stopPending && !_steerAfterStop;
+    const steered = _steerAfterStop;
+    _stopPending = false;
+    _steerAfterStop = false;
     _setBusy(false);
     kids.refresh();
     await _reload();
     opts.filesChanged();
     const step = _stepOf(_turns);
-    if (_chain.on && await _keepGoing(step)) return;
-    _paintNext(step);
+    if (!steered && _chain.on && await _keepGoing(step)) return;
+    _paintNext(step, { ask: !stopped });
     _paintGate();
     const changed = await _showChanges();
-    if (changed && _autoReview && !ask.firstChild && !_queue.length) await _startReview();
-    if (_queue.length && !ask.firstChild) {
-      const next = _queue.shift();
-      _paintQueue();
-      await _send(next);
+    if (stopped) {
+      _queueHeld = _queue.length > 0;
+      _say(_queue.length
+        ? `Stopped. ${_queue.length === 1 ? 'Your waiting message stays' : `Your ${_queue.length} waiting messages stay`} below: Send now, Edit or Delete.`
+        : 'Stopped.', 'cde-chat-chain-end');
+      return;
     }
+    if (changed && _autoReview && !ask.firstChild && !_queue.length) await _startReview();
+    const plan = M.afterRunQueue({ queued: _queue.length, stopped: _queueHeld, asked: !!ask.firstChild, steered });
+    if (plan.send === -1) return;
+    if (_editingAt !== -1) { _drainOwed = true; return; }
+    const next = _queue[plan.send];
+    _queue = M.queueTake(_queue, plan.send).queue;
+    _paintQueue();
+    await _send(next);
   }
 
   // `code-ide` P26 (`B2440`): the files the last message changed, and which
@@ -1075,19 +1189,58 @@ export function createCodeChat(opts) {
   async function stop() {
     if (outside.active()) { await outside.cancel(); return; }
     _stopAsked = true;   // `B2435`: and no chain sends the run on
-    if (!_busy || !_sid) return;
+    if (!_busy) return;
+    // `B2540`: the Stop holds until the run ends, whenever it was pressed:
+    // before the run exists it is stopped as it starts (`_streamOnce`), and
+    // nothing waiting in the queue goes out behind it (`_afterRun`).
+    _stopPending = true;
+    _steerAfterStop = false;
+    stopBtn.disabled = true;
+    stopBtn.textContent = 'Stopping…';
+    await _postStop();
+  }
+
+  /** `B2540`: cancel the run in flight, which cancels its model call and any
+   *  tool it is running (a workstation command is killed with its process
+   *  group). Without the run's id there is nothing to aim at yet. */
+  async function _postStop() {
+    if (!_sid || !_runId) return false;
     try {
-      await fetch(`/api/chat/stop/${encodeURIComponent(_sid)}`, {
+      const res = await fetch(`/api/chat/stop/${encodeURIComponent(_sid)}`, {
         method: 'POST', credentials: 'same-origin',
-        headers: _runId ? { 'X-Pantheon-Run-Id': _runId } : {},
+        headers: { 'X-Pantheon-Run-Id': _runId },
       });
-    } catch (_) { /* the stream ends when the run does */ }
+      const out = res.ok ? await res.json().catch(() => ({})) : {};
+      return !!(out && out.stopped);
+    } catch (_) { return false; /* the stream ends when the run does */ }
   }
 
   /* ── `B2435` · the next step, until done, and the context ── */
 
   /** Offer the agent's recommended next step under the box, or none. */
-  function _paintNext(step) {
+  function _paintNext(step, { ask: askModel = false } = {}) {
+    const ticket = ++_nextAsk;
+    _showNext(step);
+    // `B2541`: a reply that names no next step gets one from the chat's own
+    // model, as the main chat's box does (`POST /api/chat/next-step`): asked
+    // once, when a run ends, and kept for that reply.
+    if (!M.wantsNextStep({ step, busy: _busy, asked: !!ask.firstChild, turns: _turns }) || !_sid) return;
+    const after = _replyOf(_turns);
+    if (_suggested && _suggested.sid === _sid && _suggested.after === after) {
+      _showNext({ text: _suggested.text, done: false });
+      return;
+    }
+    if (!askModel) return;
+    const sid = _sid;
+    opts.api('/api/chat/next-step', { method: 'POST', body: { session_id: sid } }).then((got) => {
+      const text = String((got && got.suggestion) || '').trim();
+      if (!text || ticket !== _nextAsk || sid !== _sid || _busy) return;
+      _suggested = { sid, after, text };
+      _showNext({ text, done: false });
+    }).catch(() => { /* no suggestion: the box keeps its own hint */ });
+  }
+
+  function _showNext(step) {
     _next = step && !step.done && step.text ? step : null;
     nextRow.hidden = !_next;
     nextText.textContent = _next ? _next.text : '';
@@ -1151,7 +1304,7 @@ export function createCodeChat(opts) {
     });
     if (!verdict.go) {
       _chain.on = false;
-      _paintNext(step);
+      _paintNext(step, { ask: !_stopAsked });
       const runs = _chain.runs;
       // `B2446`: a finished plan stops the chain and waits for the person.
       if (verdict.planned) {

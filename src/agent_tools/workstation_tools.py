@@ -1574,7 +1574,60 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
         desc = result.get("output") or result.get("error") or "edit_file"
     if said:
         sp.add_note(result, said)
+    if session_id and tool in _LOOKS_AT_FILES:
+        running = await asyncio.to_thread(_still_running_note, session_id)
+        if running:
+            sp.add_note(result, running)
+    if tool == "bash" and _IMAGE_BUILD.search(str(content or "")):
+        sp.add_note(result, IMAGE_MODES_NOTE)
     return desc, _where(result, account)
+
+
+#: `B2543`: a command that builds a container image.
+_IMAGE_BUILD = re.compile(r"\b(?:docker|podman|nerdctl)\s+(?:buildx\s+)?build\b"
+                          r"|\b(?:docker[\s-]compose|podman-compose)\b[^\n]*\b(?:build|up\b[^\n]*--build)\b")
+
+#: `B2543`. The owner's agent, 2026-12-12: its nginx image answered 403,
+#: because the files it copied in were `rw-rw----` and nginx runs as another
+#: user. That mode is the workstation's on purpose (`ubuntu.py`, `B1424`: what
+#: an account makes is its own and its group's), so the agent is told what to
+#: put in the Dockerfile, when it builds an image.
+IMAGE_MODES_NOTE = (
+    "Files made in this workstation are readable by their owner and group only (rw-rw----). "
+    "An image that serves or runs them as another user (nginx, www-data, node) cannot read them "
+    "as copied: in the Dockerfile, after the COPY, add `RUN chmod -R a+rX <the folder it "
+    "copied to>` (files readable, folders enterable), or `--chown` the copy to that user.")
+
+
+#: `B2542`: the tools with which an agent looks at what a job is writing.
+_LOOKS_AT_FILES = frozenset({"bash", "python", "read_file", "ls", "glob", "grep"})
+
+
+def _still_running_note(session_id: str) -> str:
+    """`B2542`. The owner's agent, 2026-12-12, started `npm install` in the
+    background, read `node_modules` while it was still being written, found
+    `jest-cli` with files missing and one "cut off at line 18", called the npm
+    cache corrupt and installed jest again, twice. Measured: a finished
+    `npm install jest@29` in a workstation gives a whole, working `jest-cli`
+    (29.7.0), whose `build/index.js` is 19 lines and 374 bytes. Nothing was
+    cut; the install was not done. So while a job this chat started is still
+    running, what the agent looks at says so, and says the result comes to it
+    when the job ends."""
+    try:
+        from src import bg_jobs
+        running = [r for r in bg_jobs.list_for_session(session_id)
+                   if r.get("status") == "running" and r.get("where") == bg_jobs.WORKSTATION]
+    except Exception:  # noqa: BLE001 — a note, never a failure of the tool it rides on
+        return ""
+    if not running:
+        return ""
+    names = "; ".join(f"`{(str(r.get('command') or '').strip().splitlines() or [''])[0][:80]}` (job {r.get('id')})"
+                      for r in running[:3])
+    more = f" and {len(running) - 3} more" if len(running) > 3 else ""
+    return (f"Still running in the background: {names}{more}. Files a running job is writing, "
+            "such as the packages an install is unpacking, can look missing or cut short until it "
+            "ends, so do not judge them, delete them or start the job again yet. Its full result "
+            "comes to you when it finishes.")
 
 
 # ── the workspace, with the workstation on (`B968`) ──────────────────────────

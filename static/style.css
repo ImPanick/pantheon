@@ -53955,8 +53955,12 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-hit-text { white-space: pre; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono, monospace); }
 .cde-hit-text mark { background: color-mix(in oklab, var(--color-warning) 35%, transparent); color: inherit; border-radius: 2px; }
 
-.cde-groups { display: grid; grid-template-columns: 1fr; min-width: 0; min-height: 0; }
-.cde-groups.cde-split { grid-template-columns: 1fr 1fr; }
+/* `B2529`: one row the height of the pane, and columns that never grow past
+   their half, so a tall welcome page or a long line cannot push a side's tabs
+   off the top or the other side off the edge. */
+.cde-groups { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
+.cde-groups.cde-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.cde-side-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; }
 .cde-groups.cde-split .cde-group + .cde-group { border-left: 1px solid var(--ctl-edge); }
 .cde-group { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .cde-tabs {
@@ -54001,6 +54005,8 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cm-line:first-child .cde-peer-name { bottom: auto; top: 100%; border-radius: 0 3px 3px 3px; }
 .cde-tab-act { margin-left: auto; align-self: center; }
 .cde-tab-act + .cde-tab-act { margin-left: 0; }
+/* `B2529`: closing a side stays in reach however many tabs it has. */
+.cde-group-close { position: sticky; right: 0; flex: 0 0 auto; background: var(--ctl-tint); box-shadow: -6px 0 6px -4px var(--ctl-tint); }
 .cde-tab-save { color: var(--ctl-text-2); }
 .cde-tab-save.is-dirty { color: var(--ctl-accent); }
 .cde-host { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--hl-bg, var(--panel)); }
@@ -54313,6 +54319,11 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat-changed { flex: 1 1 auto; color: var(--ctl-text-2); }
 .cde-chat-q { display: flex; align-items: center; gap: 4px; width: 100%; }
 .cde-chat-q-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ctl-text-2); }
+/* `B2540`: each waiting message's place, then Steer, Edit and Delete beside it. */
+.cde-chat-q-n { flex: 0 0 auto; min-width: 2ch; color: var(--ctl-text-3); font-variant-numeric: tabular-nums; }
+.cde-chat-q-act { flex: 0 0 auto; padding: 2px 8px; font-size: 12px; }
+.cde-chat-q-del { flex: 0 0 auto; }
+.cde-chat-q-edit { flex: 1 1 auto; min-width: 0; resize: vertical; font: inherit; color: var(--ctl-text); background: var(--ctl-tint); border: 1px solid var(--ctl-edge); border-radius: 6px; padding: 4px 6px; }
 .cde-chat-form { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-top: 1px solid var(--ctl-edge); }
 .cde-chat-input { resize: vertical; min-height: 64px; max-height: 40vh; font: inherit; font-size: 13px; }
 .cde-chat-row { display: flex; align-items: center; gap: 6px; }
