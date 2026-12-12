@@ -90,6 +90,8 @@ _STUBS = {
     "toolWindowZOrder.js": (
         "export function nextToolWindowZ(){ return 1; }\n"
         "export function toolWindowZ(){ return NaN; }\n"
+        # `B2570`: the workstation's watched banner sits at the live top.
+        "export function topPortalZ(){ return 10001; }\n"
     ),
 }
 

@@ -48373,6 +48373,39 @@ body.settings-sidebar-resize-active {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent);
 }
 .wsv-who { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+/* `B2570`. The pair panel in the screen window (`workstationPair.js`), and
+   the banner on every page while someone else looks at one's screen: in the
+   top tier, so no window covers it. */
+.wsp-panel { padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.wsp-panel[hidden] { display: none; }
+.wsp-title { margin: 0 0 4px; font-size: 13px; }
+.wsp-help { margin: 0 0 6px; color: var(--fg); opacity: 0.85; }
+.wsp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+.wsp-line { flex: 1; min-width: 0; }
+.wsp-pick {
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.wsp-say { margin: 4px 0 0; min-height: 1em; }
+.ws-watched-banner {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(90vw, 640px);
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--fg);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-warning, #f0ad4e) 18%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--color-warning, #f0ad4e) 55%, transparent);
+  pointer-events: none;
+}
+.ws-watched-banner[hidden] { display: none; }
 .wsv-who[hidden] { display: none; }
 .wsv-who-select {
   font: inherit;

@@ -104,6 +104,22 @@ stream:
                                  `?person=` and only for an admin, someone
                                  else's as `watch`, which never drives.
 
+`B2570` — the pair view (`src/workstation_pairs.py`). The owner of a screen
+invites someone in a group with them; once that person joins they pass
+`?person=<owner>` to the screen, control, desktop and activity routes and the
+stream as an admin does, and while the owner hands them control, to POST
+/input and POST /control too, and their stream is `person`. An admin's watch is
+an access-audit row, and the watched person's page shows a banner:
+
+  GET    /api/workstation/pair      the caller's pairs, either side, and the
+                                    group mates they may invite.
+  POST   /api/workstation/pair      `{person}`: invite them to watch.
+  POST   /api/workstation/pair/{id}/join | /decline   the guest's answer.
+  POST   /api/workstation/pair/{id}/control  `{control}`: the owner hands
+                                    the mouse and keyboard over, or back.
+  DELETE /api/workstation/pair/{id}  either ends it.
+  GET    /api/workstation/watchers  who is looking at the caller's screen now.
+
 `D-2026-11-01-01` — the browser on a screen of its own. The browser the agent
 drives runs alone on a second display of the person's (the workstation's, or
 Pantheon's own where there is none), streamed through the same client:
@@ -282,8 +298,30 @@ async def _body(request: Request) -> Dict[str, Any]:
     return body
 
 
+#: `B2570`. The live views this copy relays for pair guests, by pair id, as
+#: `(loop, websocket)`: closed when the owner takes control back or the pair
+#: ends, here or on another copy (`src.workstation_pairs.cut`).
+_guest_views: Dict[str, set] = {}
+
+
+def _cut_guest_views(pair_id: str) -> None:
+    for loop, ws in list(_guest_views.pop(pair_id, set())):
+        try:
+            loop.call_soon_threadsafe(
+                lambda w=ws: asyncio.ensure_future(
+                    _close_quietly(w, 4403, "The screen's owner ended this view.")))
+        except RuntimeError:  # that loop is closed: the view went with it
+            pass
+
+
+def _pair_error(e: Exception) -> HTTPException:
+    return HTTPException(getattr(e, "status", 400), getattr(e, "sentence", str(e)))
+
+
 def setup_workstation_routes() -> APIRouter:
     router = APIRouter(prefix="/api/workstation", tags=["workstation"])
+    from src import workstation_pairs as _pairs
+    _pairs.on_cut(_cut_guest_views)
 
     def _auth_manager(request: Request):
         return getattr(request.app.state, "auth_manager", None)
@@ -692,33 +730,66 @@ def setup_workstation_routes() -> APIRouter:
             raise _http_error(e)
         return client, account
 
-    def _watched(request: Request, person: str):
-        """`B1424`. `(client, account)` for the screen being watched: the
-        caller's own, or — for an admin, and only to watch — another person's.
-        Nobody else may name a person here; an admin may not type, take over or
-        reset for them (those routes take no `person`)."""
-        person = (person or "").strip()
-        if not person:
-            return _mine(request)
-        require_admin(request)
+    def _users(request: Request):
         manager = _auth_manager(request)
         if manager is None:
             from src.auth_manager_access import shared_auth_manager
             manager = shared_auth_manager()
-        users = getattr(manager, "users", {}) or {}
+        return manager
+
+    def _looking(request: Request, person: str):
+        """`(client, account, pair)` for the screen being looked at: the
+        caller's own (`pair` None); another person's who let the caller in
+        as a pair guest (`B2570`, `pair` that pair); or, for an admin, and
+        only to watch, anyone's (`B1424`), each such watch a row of the
+        access audit and a banner on that person's page (`B2570`)."""
+        from src import workstation_pairs as pairs
+        person = (person or "").strip()
+        if not person:
+            client, account = _mine(request)
+            return client, account, None
+        caller = require_user(request)
         name = person.lower()
-        if name not in users:
-            raise HTTPException(404, f"There is no person called {person}.")
+        if name == caller:
+            client, account = _mine(request)
+            return client, account, None
+        manager = _users(request)
+        users = getattr(manager, "users", {}) or {}
+        pair = pairs.access(manager, caller, name) if name in users else None
+        if pair is None:
+            require_admin(request)
+            if name not in users:
+                raise HTTPException(404, f"There is no person called {person}.")
         try:
-            return wa.workstation_for(name, auth_manager=manager)
+            client, account = wa.workstation_for(name, auth_manager=manager)
         except WorkstationError as e:
             raise _http_error(e)
+        pairs.seen(manager, name, caller, "pair" if pair else "admin")
+        return client, account, pair
+
+    def _watched(request: Request, person: str):
+        """`B1424`. `(client, account)` for the screen being watched: the
+        caller's own, a pair guest's host's (`B2570`), or — for an admin, and
+        only to watch — another person's. An admin may not type, take over or
+        reset for them (those routes take a `person` only for a pair guest
+        the owner handed control, `_driving`)."""
+        client, account, _pair = _looking(request, person)
+        return client, account
+
+    def _driving(request: Request, person: str):
+        """`B2570`. `(client, account)` of the screen whose owner handed the
+        caller its mouse and keyboard for this pair session; refused
+        otherwise, an admin included."""
+        client, account, pair = _looking(request, person)
+        if pair is None or not pair["control"]:
+            raise HTTPException(403, "Only the screen's owner can hand you its mouse and keyboard.")
+        return client, account
 
     @router.get("/screen")
     async def workstation_screen(request: Request, if_none_match: str = "", person: str = ""):
         """The caller's own screen, one frame; `304` when it has not changed.
         An admin may pass `person` to watch someone else's (`B1424`)."""
-        client, account = _watched(request, person)
+        client, account = await asyncio.to_thread(_watched, request, person)   # `B1223`
         try:
             shot = await client.screenshot(account, fmt=FRAME_FORMAT,
                                            if_none_match=if_none_match or None)
@@ -730,9 +801,11 @@ def setup_workstation_routes() -> APIRouter:
         return JSONResponse(frame, headers=_NO_STORE)
 
     @router.post("/input")
-    async def workstation_input(request: Request):
-        """The person's own mouse and keyboard, on their own display."""
-        client, account = _mine(request)
+    async def workstation_input(request: Request, person: str = ""):
+        """The person's own mouse and keyboard, on their own display — or, as
+        a pair guest the owner handed control, on theirs (`B2570`)."""
+        client, account = (await asyncio.to_thread(_driving, request, person)   # `B1223`
+                           if (person or "").strip() else _mine(request))
         body = await _body(request)
         action = body.get("action")
         if action not in P.INPUT_ACTIONS:
@@ -748,7 +821,8 @@ def setup_workstation_routes() -> APIRouter:
     async def workstation_holder(request: Request, person: str = ""):
         """Who has the mouse and keyboard right now — on the caller's screen,
         or on the one an admin is watching (`B1424`)."""
-        client, account = _watched(request, person) if (person or "").strip() else _control_target(request)
+        client, account = (await asyncio.to_thread(_watched, request, person)   # `B1223`
+                           if (person or "").strip() else _control_target(request))
         try:
             made = await client.ensure(account)
         except WorkstationError as e:
@@ -756,9 +830,11 @@ def setup_workstation_routes() -> APIRouter:
         return _holder_answer(made.get("holder"))
 
     @router.post("/control")
-    async def workstation_control(request: Request):
-        """Take over (`person`) or hand back (`agent`) the caller's own screen."""
-        client, account = _control_target(request)
+    async def workstation_control(request: Request, person: str = ""):
+        """Take over (`person`) or hand back (`agent`) the caller's own screen,
+        or, as a pair guest the owner handed control, theirs (`B2570`)."""
+        client, account = (await asyncio.to_thread(_driving, request, person)   # `B1223`
+                           if (person or "").strip() else _control_target(request))
         holder = (await _body(request)).get("holder")
         if holder not in P.HOLDERS:
             raise HTTPException(400, "“holder” is “person” (take over) or “agent” (hand back).")
@@ -777,14 +853,16 @@ def setup_workstation_routes() -> APIRouter:
         """Whether the caller's screen streams, and the page that shows it —
         or, for an admin, the screen of the `person` they watch (`B1424`)."""
         from src import desktop_client
-        client, account = _watched(request, person)
+        client, account, pair = await asyncio.to_thread(_looking, request, person)   # `B1223`
         try:
             answer = await client.desktop(account)
         except WorkstationError as e:
             raise _http_error(e)
         kind = answer.get("kind") if answer.get("kind") in P.DESKTOP_KINDS else None
         out: Dict[str, Any] = {"kind": kind, **_holder_answer(answer.get("holder")),
-                               "watching": bool((person or "").strip())}
+                               "watching": bool((person or "").strip()),
+                               # `B2570`: a pair guest the owner handed control drives.
+                               "control": bool(pair and pair["control"])}
         if kind and not desktop_client.available():
             kind = out["kind"] = None
             out["why"] = desktop_client.UNAVAILABLE_SENTENCE
@@ -802,7 +880,7 @@ def setup_workstation_routes() -> APIRouter:
         screen window's hand: `src/desktop_activity.py`. Read from Pantheon's
         own memory, so it asks nothing of the workstation."""
         from src import desktop_activity
-        _client, account = _watched(request, person)
+        _client, account = await asyncio.to_thread(_watched, request, person)   # `B1223`
         return JSONResponse(desktop_activity.since(account, max(0, int(since or 0))),
                             headers=_NO_STORE)
 
@@ -838,25 +916,99 @@ def setup_workstation_routes() -> APIRouter:
             await websocket.close(code=4401)
             return
         try:
-            client, account = _watched(websocket, person)  # type: ignore[arg-type]
+            client, account, pair = await asyncio.to_thread(  # `B1223`: off the loop
+                _looking, websocket, person)  # type: ignore[arg-type]
         except HTTPException as e:
             await websocket.close(code=4403, reason=_close_reason(str(e.detail)))
             return
         if P.DESKTOP_SUBPROTOCOL not in (websocket.scope.get("subprotocols") or []):
             await websocket.close(code=1002)
             return
-        viewer = "watch" if (person or "").strip() else "person"
+        # `B2570`: a pair guest the owner handed control drives as the owner.
+        viewer = "watch" if (person or "").strip() and not (pair and pair["control"]) else "person"
         try:
             async with client.desktop_stream(account, viewer) as upstream:
                 await websocket.accept(subprotocol=P.DESKTOP_SUBPROTOCOL)
                 logger.info("workstation desktop of %s: %s viewer connected", account, viewer)
-                await _relay(websocket, upstream)
+                if pair:
+                    _guest_views.setdefault(pair["id"], set()).add(
+                        (asyncio.get_running_loop(), websocket))
+                try:
+                    await _relay(websocket, upstream)
+                finally:
+                    if pair:
+                        _guest_views.get(pair["id"], set()).discard(
+                            (asyncio.get_running_loop(), websocket))
         except WorkstationError as e:
             logger.info("workstation desktop of %s: %s", account, e.message)
             await _close_quietly(websocket, 1011, e.message)
             return
         await _close_quietly(websocket, 1000, "")
         logger.info("workstation desktop of %s: %s viewer gone", account, viewer)
+
+    # ── `B2570`: the pair view, and who is looking ─────────────────────────────
+
+    @router.get("/pair")
+    async def workstation_pairs(request: Request):
+        """The caller's pairs: the guests of their own screen, the screens
+        they were invited to, and the group mates they may invite."""
+        mine = await asyncio.to_thread(_pairs.list_for, _users(request), require_user(request))
+        return JSONResponse(mine,
+                            headers=_NO_STORE)
+
+    @router.post("/pair")
+    async def workstation_pair_invite(request: Request):
+        """Invite someone in a group with the caller to watch their screen."""
+        body = await _body(request)
+        try:
+            return await asyncio.to_thread(_pairs.invite, _users(request), require_user(request),
+                                           body.get("person"))
+        except _pairs.PairRefused as e:
+            raise _pair_error(e)
+
+    @router.post("/pair/{pair_id}/join")
+    async def workstation_pair_join(request: Request, pair_id: str):
+        """The guest's consent: they join the screen they were invited to."""
+        try:
+            return await asyncio.to_thread(_pairs.answer, _users(request), require_user(request),
+                                           pair_id, True)
+        except _pairs.PairRefused as e:
+            raise _pair_error(e)
+
+    @router.post("/pair/{pair_id}/decline")
+    async def workstation_pair_decline(request: Request, pair_id: str):
+        try:
+            return await asyncio.to_thread(_pairs.answer, _users(request), require_user(request),
+                                           pair_id, False)
+        except _pairs.PairRefused as e:
+            raise _pair_error(e)
+
+    @router.post("/pair/{pair_id}/control")
+    async def workstation_pair_control(request: Request, pair_id: str):
+        """The owner hands the guest the mouse and keyboard (`control` true)
+        for this session, or takes them back."""
+        body = await _body(request)
+        try:
+            return await asyncio.to_thread(_pairs.hand_control, _users(request),
+                                           require_user(request), pair_id, bool(body.get("control")))
+        except _pairs.PairRefused as e:
+            raise _pair_error(e)
+
+    @router.delete("/pair/{pair_id}")
+    async def workstation_pair_end(request: Request, pair_id: str):
+        """Either of them ends the pair; the guest's live view closes."""
+        try:
+            return await asyncio.to_thread(_pairs.end, _users(request), require_user(request), pair_id)
+        except _pairs.PairRefused as e:
+            raise _pair_error(e)
+
+    @router.get("/watchers")
+    async def workstation_watchers(request: Request):
+        """Who is looking at the caller's own screen now: an admin, or a pair
+        guest, by name — the banner on their page."""
+        who = await asyncio.to_thread(_pairs.watchers, _users(request), require_user(request))
+        return JSONResponse({"watchers": who},
+                            headers=_NO_STORE)
 
     # ── `P25-06`: the agent browser's window ───────────────────────────────────
 

@@ -60,6 +60,7 @@ import {
   changeStartingPoint, confirmAndResetMine, confirmAndRestartMine, readComputerUse,
   setComputerUse,
 } from './workstation.js';
+import { mountPairPanel, onPairs, pairWith, pairs, readPairs } from './workstationPair.js';
 
 export const MODAL_ID = 'workstation-screen-modal';
 
@@ -101,6 +102,7 @@ const GLYPHS = {
   hand: '<path d="M8.5 12.5V6.8a1.3 1.3 0 0 1 2.6 0V11M11.1 10.6V5.4a1.3 1.3 0 0 1 2.6 0v5.2M13.7 10.6V6.9a1.3 1.3 0 0 1 2.6 0v6.6a6 6 0 0 1-6 6h-.5a5 5 0 0 1-3.9-1.9l-2.4-3a1.4 1.4 0 0 1 2.1-1.8l1.3 1.4"/>',
   giveback: '<path d="M9 7.5L4.5 12 9 16.5"/><path d="M4.8 12h9.7a5 5 0 0 1 0 10"/>',
   agent: '<path d="M12 3.5l7.5 4.2v8.6L12 20.5l-7.5-4.2V7.7z"/><path d="M12 12l7.5-4.3M12 12v8.5M12 12L4.5 7.7"/>',
+  pair: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M15.5 14.6a4.6 4.6 0 0 1 5 4.9"/>',
 };
 function _glyph(name) {
   return '<svg class="ctl-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '
@@ -114,6 +116,9 @@ const HINT = {
   holding: 'Click the picture, then type: your keys go to the workstation.',
   typing: 'Your keys go to the workstation. Shift+Esc gives the keyboard back to this page.',
   other: "You are watching another person's screen. Only they can take it over or reset it.",
+  // `B2570`: a pair guest.
+  pair: 'You are watching at their invitation. They can hand you the mouse and keyboard.',
+  pairControl: 'They handed you the mouse and keyboard. Take over to use them; they can take them back at any time.',
   live: 'Click the desktop, then type: your keys go to the workstation. Click outside it to give the keyboard back to this page.',
 };
 
@@ -269,6 +274,13 @@ let _clicks = null;       // { point, cx, cy, count, timer }
 // `B1424`. Whose screen this window shows: '' is the caller's own; a name is
 // another person's, which only an admin can pick, and only to watch.
 let _watching = '';
+// `B2570`. Whether the people picker holds the admin's list (anyone) or only
+// the screens the caller was let into as a pair guest; the pair panel.
+let _isAdmin = false;
+let _pairPanel = null;
+let _pairTimer = null;
+let _offPairs = null;
+const PAIRS_MS = 10000;
 // `D-2026-10-31-01`. The live desktop.
 let _live = '';           // the client page the server offered for this screen, or '' (pictures)
 let _frame = null;        // the stage's <iframe> while it is up
@@ -360,8 +372,9 @@ function _render() {
   _win.status.dataset.state = up ? 'up' : (_state === 'checking' ? 'checking' : _state);
   const holding = _holding();
   // Another person's screen is watched, never driven: no take over, no hand
-  // back, no reset — those are theirs (`B1424`).
-  _hidden(_win.take, !up || _holder !== 'agent' || !!_watching);
+  // back, no reset — those are theirs (`B1424`) — unless they handed this
+  // pair guest the mouse and keyboard (`B2570`).
+  _hidden(_win.take, !up || _holder !== 'agent' || (!!_watching && !_mayDrive()));
   _hidden(_win.give, !holding);
   _hidden(_win.reset, !up || !!_watching);
   // `B1725`, `B1733`: this person's own switch and starting point — never
@@ -416,7 +429,10 @@ function _render() {
   _hidden(_win.copy, !_clip || !!_watching);
   let hint = '';
   if (up && _holder === 'agent') hint = HINT.watching;
-  if (up && _watching) hint = `${HINT.other} (${_watching})`;
+  if (up && _watching) {
+    hint = !pairWith(_watching) ? `${HINT.other} (${_watching})`
+      : `${_mayDrive() ? HINT.pairControl : HINT.pair} (${_watching})`;
+  }
   if (holding && _live) hint = HINT.live;
   else if (holding) hint = (document.activeElement === _win.screen) ? HINT.typing : HINT.holding;
   _win.hint.textContent = hint;
@@ -878,7 +894,7 @@ export async function pasteToDesktop() {
 function _send(body) {
   _sendChain = _sendChain.then(async () => {
     try {
-      const res = await _post('/api/workstation/input', body);
+      const res = await _post(`/api/workstation/input${_whose()}`, body);
       if (!res.ok) _sayError(await _detail(res));
       else _cleared();
     } catch (e) {
@@ -916,10 +932,17 @@ function _flushClicks() {
   _send({ action, x: c.point.x, y: c.point.y });
 }
 
+/** `B2570`. Whether the owner of the screen watched handed this pair guest
+ *  its mouse and keyboard. */
+function _mayDrive() {
+  const pair = _watching ? pairWith(_watching) : null;
+  return !!(pair && pair.control);
+}
+
 function _holding() {
   // Watching someone else, their holding the screen is theirs, never ours:
-  // nothing typed here may reach any screen.
-  return !_watching && _state === 'up' && _holder === 'person';
+  // nothing typed here may reach any screen — unless they handed it over.
+  return (!_watching || _mayDrive()) && _state === 'up' && _holder === 'person';
 }
 
 /** `?person=` for the screen being watched, joined to the other parameters. */
@@ -1042,7 +1065,7 @@ function _onPaste(ev) {
 
 async function _control(holder) {
   try {
-    const res = await _post('/api/workstation/control', { holder });
+    const res = await _post(`/api/workstation/control${_whose()}`, { holder });
     if (!res.ok) {
       _sayError(await _detail(res));
       return false;
@@ -1402,8 +1425,20 @@ function _build() {
   note.hidden = true;
   note.setAttribute('aria-live', 'polite');
 
+  // `B2570`. Work together: invite someone to watch, hand them control.
+  const pairBox = _el('section', 'wsp-panel');
+  pairBox.setAttribute('aria-label', 'Work together on this screen');
+  pairBox.hidden = true;
+  const pairToggle = _iconButton('wsv-pair', 'pair', 'Work together: invite someone to watch your screen', () => {
+    pairBox.hidden = !pairBox.hidden;
+    pairToggle.setAttribute('aria-expanded', pairBox.hidden ? 'false' : 'true');
+  });
+  pairToggle.setAttribute('aria-expanded', 'false');
+  actions.insertBefore(pairToggle, moreWrap);
+
   content.appendChild(header);
   content.appendChild(bar);
+  content.appendChild(pairBox);
   content.appendChild(stage);
   content.appendChild(hint);
   content.appendChild(note);
@@ -1426,7 +1461,7 @@ function _build() {
 
   return { modal, content, header, status, statusText, take, give, reset, save, cu, paste, copy,
     hold, thumb, agentSide, youSide, more, menu, moreWrap,
-    stage, screen, img, empty, hint, note, whoLabel, who, agent, hand, caption };
+    stage, screen, img, empty, hint, note, whoLabel, who, agent, hand, caption, pairBox, pairToggle };
 }
 
 /** Everything the window started, stopped; the screen handed back if this
@@ -1442,9 +1477,13 @@ function _teardown() {
   _clicks = null;
   _wheel = null;
   _press = null;
-  if (_holder === 'person') {
-    _post('/api/workstation/control', { holder: 'agent' }, { keepalive: true }).catch(() => {});
+  if (_holder === 'person' && (!_watching || _mayDrive())) {
+    _post(`/api/workstation/control${_whose()}`, { holder: 'agent' }, { keepalive: true }).catch(() => {});
   }
+  if (_pairTimer) { clearTimeout(_pairTimer); _pairTimer = null; }
+  if (_offPairs) { _offPairs(); _offPairs = null; }
+  if (_pairPanel) { _pairPanel.unmount(); _pairPanel = null; }
+  _isAdmin = false;
   _dropFrame();
   _live = '';
   _why = '';
@@ -1504,6 +1543,7 @@ export function openWorkstationScreen({ focus = false } = {}) {
     _kick(0);
     _askDesktop();
     _offerPeople();
+    _offerPairs();       // `B2570`
     _askComputerUse();   // `B1725`
     _scheduleActivity(0);   // `B1754`
   }
@@ -1539,7 +1579,56 @@ async function _offerPeople() {
     opt.textContent = name;
     win.who.appendChild(opt);
   }
-  win.whoLabel.hidden = names.length === 0;
+  _isAdmin = true;
+  _pairOptions(win);
+}
+
+/**
+ * `B2570`. The pair panel, and the screens the caller was let into as a pair
+ * guest in the picker. Read again every `PAIRS_MS` while the window is open:
+ * the owner may hand control over, take it back, or end the pair, and a
+ * screen no longer theirs to watch is left for their own.
+ */
+function _offerPairs() {
+  const win = _win;
+  if (!win) return;
+  _pairPanel = mountPairPanel(win.pairBox, (owner) => { watchPerson(owner); });
+  let drove = _mayDrive();
+  _offPairs = onPairs(() => {
+    if (_win !== win) return;
+    _pairOptions(win);
+    if (_watching && !_isAdmin && !pairWith(_watching)) { watchPerson(''); return; }
+    // Handed control, or had it taken back: the live view is asked for again,
+    // as the viewer that drives or the one that only watches.
+    const drives = _mayDrive();
+    if (_watching && drives !== drove) { _dropFrame(); _live = ''; _askDesktop(); }
+    drove = drives;
+    _render();
+  });
+  const again = () => {
+    _pairTimer = setTimeout(async () => {
+      if (_win !== win) return;
+      if (!document.hidden) await readPairs();
+      again();
+    }, PAIRS_MS);
+  };
+  again();
+}
+
+function _pairOptions(win) {
+  for (const o of Array.from(win.who.querySelectorAll('option[data-pair]'))) o.remove();
+  if (!_isAdmin) {
+    for (const p of (pairs() || {}).theirs || []) {
+      if (p.state !== 'joined') continue;
+      const opt = document.createElement('option');
+      opt.value = p.owner;
+      opt.dataset.pair = p.id;
+      opt.textContent = `${p.owner_display || p.owner} (invited you)`;
+      win.who.appendChild(opt);
+    }
+  }
+  if (win.who.value !== _watching) win.who.value = _watching;
+  win.whoLabel.hidden = win.who.options.length <= 1;
 }
 
 /** Watch `name`'s screen ('' for one's own). Starts from nothing: their
@@ -1547,7 +1636,7 @@ async function _offerPeople() {
 export function watchPerson(name) {
   const next = String(name || '');
   if (next === _watching) return;
-  if (!_watching && _holder === 'person') handBack();
+  if ((!_watching || _mayDrive()) && _holder === 'person') handBack();
   _watching = next;
   _digest = '';
   _holder = null;
@@ -1614,8 +1703,8 @@ if (typeof window !== 'undefined' && window && typeof window.addEventListener ==
   // A person who leaves the page while holding the screen cannot hand it
   // back; the page does, on the way out.
   window.addEventListener('pagehide', () => {
-    if (_win && _holder === 'person') {
-      _post('/api/workstation/control', { holder: 'agent' }, { keepalive: true }).catch(() => {});
+    if (_win && _holder === 'person' && (!_watching || _mayDrive())) {
+      _post(`/api/workstation/control${_whose()}`, { holder: 'agent' }, { keepalive: true }).catch(() => {});
     }
   });
   window.addEventListener('message', _onMessage);

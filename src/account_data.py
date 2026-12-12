@@ -864,7 +864,7 @@ def _export_chats_joined(zf, name, auth_manager, manifest):
 def _export_code_projects(zf, name, auth_manager, manifest):
     """`B2566`. The Code projects they shared, and every review they asked
     for or were asked; `B2567`, the Apollo goals handed to them; `B2568`,
-    what they offered a group's library."""
+    what they offered a group's library; `B2570`, their workstation pairs."""
     from src.code_projects import export_for as projects_for
     from src.code_reviews import export_for as reviews_for
     try:
@@ -878,6 +878,11 @@ def _export_code_projects(zf, name, auth_manager, manifest):
         zf.writestr("database/group_library_offers.json",
                     json.dumps(offered, indent=2, ensure_ascii=False, default=str))
         manifest["counts"]["group_library_offers"] = len(offered)
+    from src.workstation_pairs import export_for as pairs_for   # `B2570`
+    pairs = pairs_for(account_id)
+    if pairs:
+        zf.writestr("database/workstation_pairs.json", json.dumps(pairs, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["workstation_pairs"] = len(pairs)
     from src.apollo.group_spaces import export_for as handed_for   # `B2567`
     handed = handed_for(account_id)
     if handed:

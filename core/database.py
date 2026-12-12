@@ -3117,6 +3117,44 @@ class CodeReviewRequest(Base):
     answered_at  = Column(DateTime, nullable=True)
 
 
+class WorkstationPair(Base):
+    """`B2570`. Team collaboration plan, phase 10: a pair view. The owner of a
+    workstation invited someone in a group with them to watch their screen;
+    the guest joins or declines, and while joined the owner may hand them the
+    mouse and keyboard (`control`) and take it back (`src/workstation_pairs.py`).
+    `state` is `invited`, `joined`, `declined` or `ended`. Ids are permanent
+    account ids. A new table (`create_all` is its migration)."""
+    __tablename__ = "workstation_pairs"
+
+    id            = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    owner_id      = Column(String(36), nullable=False, index=True)
+    guest_id      = Column(String(36), nullable=False, index=True)
+    group_id      = Column(String(36), nullable=True)
+    state         = Column(String(16), nullable=False, default="invited", index=True)
+    control       = Column(Boolean, nullable=False, default=False)
+    invited_at    = Column(DateTime, nullable=False, default=utcnow_naive)
+    joined_at     = Column(DateTime, nullable=True)
+    control_since = Column(DateTime, nullable=True)
+    ended_at      = Column(DateTime, nullable=True)
+
+
+class WorkstationWatch(Base):
+    """`B2570`. Who is looking at a workstation screen not their own, for the
+    banner its owner sees: an admin watching (`kind` `admin`, audited as each
+    watch starts) or a pair guest (`pair`). `last_seen` moves while they look;
+    a mark older than `src.workstation_pairs.LAPSE_S` is nobody looking. One
+    row per (screen, watcher, kind). A new table."""
+    __tablename__ = "workstation_watches"
+    __table_args__ = (UniqueConstraint("account_id", "watcher_id", "kind", name="uq_workstation_watch"),)
+
+    id          = Column(Integer, primary_key=True, autoincrement=True)
+    account_id  = Column(String(36), nullable=False, index=True)
+    watcher_id  = Column(String(36), nullable=False, index=True)
+    kind        = Column(String(8), nullable=False)
+    first_seen  = Column(DateTime, nullable=False, default=utcnow_naive)
+    last_seen   = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
 class Grant(Base):
     """`B2554`. Team collaboration plan, phase 3: who may reach one shared
     thing, and as what. The one table behind every share (`src/access.py`):
