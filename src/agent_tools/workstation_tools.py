@@ -1237,10 +1237,11 @@ async def _held_by_another(st: "_Station", tool: str, content: Any,
     except WorkstationError:
         return None   # the tool itself says the workstation is not there
     full = [_absolute(home, r, st.workspace) for r in raw]
-    got = code_claims.take(st.account, full, session_id)
+    got = await asyncio.to_thread(code_claims.take, st.account, full, session_id)   # `B1223`
     if not got:
         return None
-    return code_claims.refusal(tool, await st.shown(raw[full.index(got["path"])]))
+    return code_claims.refusal(tool, await st.shown(raw[full.index(got["path"])]),
+                               theirs=bool(got.get("theirs")))
 
 
 # ── the entry point ───────────────────────────────────────────────────────────

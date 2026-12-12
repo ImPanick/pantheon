@@ -171,6 +171,11 @@ and by agents, speaking `@codemirror/collab`'s protocol. Each takes
   POST /api/code/live/save     write the document to disk now.
   POST /api/code/live/leave    this editor closed the file.
 
+  In a shared project (`B2565`) every editor meets in one document per
+  file, keyed by the project; a viewer joins, pulls and leaves, and is
+  refused a push or a save. `GET /presence` names the people with a file
+  of the project open (`people`).
+
 Accept or deny what an agent wrote (`code-ide` P14, `B2334`,
 `src/code_pending.py`): each file an agent changed has a base, the text as the
 person last accepted it, and the editor shows the difference hunk by hunk.
@@ -1243,7 +1248,10 @@ def setup_code_routes() -> APIRouter:
                 return CP.strip(db, owner, place.root, writes=writes, acp=acp, now=time.time())
             finally:
                 db.close()
-        return {"project": place.root, **(await asyncio.to_thread(_strip))}
+        # `B2565`: the people with a file of it open, beside the agents.
+        room = f"project:{place.shared['id']}" if place.shared is not None else place.account
+        people = [{**p, "you": p["name"] == owner} for p in LV.people_in(room, place.root)]
+        return {"project": place.root, **(await asyncio.to_thread(_strip)), "people": people}
 
     @router.get("/focus")
     async def code_focus_latest(request: Request, since: int = 0):
@@ -2044,12 +2052,28 @@ def setup_code_routes() -> APIRouter:
 
     # ── live editing together (`code-ide` P13, `B2333`, `src/code_live.py`) ──
 
-    async def _live_place(request: Request, body: Dict[str, Any]):
+    async def _live_place(request: Request, body: Dict[str, Any], *, read: bool = False):
+        """The place, the file, the caller, and the room its live document is
+        keyed by: the caller's account, or a shared project's `project:<id>`
+        (`B2565`), where a viewer comes only for what `read` allows."""
         rel = _rel(body.get("path"))
         if not rel:
             raise HTTPException(400, "Name the file.")
-        place = await _place(request, body.get("project"))
-        return place, place.path(rel), require_user(request)
+        place = await _place(request, body.get("project"), read=read)
+        room = f"project:{place.shared['id']}" if place.shared is not None else place.account
+        return place, place.path(rel), require_user(request), room
+
+    def _owners_station(request: Request, place: "_Place"):
+        """`B2565`: a shared project's documents are read and written as its
+        owner, so a share taken back mid-edit leaves them working."""
+        from src.workstation_access import workstation_for
+        if place.shared is None or place.role == "viewer":
+            return place.client, place.account   # a viewer's place is the owner's already
+        auth = getattr(getattr(request.app, "state", None), "auth_manager", None)
+        try:
+            return workstation_for(place.shared["owner"], auth_manager=auth)
+        except WorkstationError as e:
+            raise _http(e)
 
     def _live_http(e: "LV.LiveError") -> HTTPException:
         return HTTPException(e.status, e.message)
@@ -2057,10 +2081,11 @@ def setup_code_routes() -> APIRouter:
     @router.post("/live/join")
     async def code_live_join(request: Request):
         body = await _json(request)
-        place, full, owner = await _live_place(request, body)
+        place, full, owner, room = await _live_place(request, body, read=True)
         await place.real(_rel(body.get("path")), full)   # `B2433`
+        client, account = _owners_station(request, place)
         try:
-            return await LV.join(place.client, place.account, full, user=owner, name=owner,
+            return await LV.join(client, account, full, user=owner, name=owner, room=room,
                                  client_id=body.get("client"), autosave=body.get("autosave"))
         except LV.LiveError as e:
             raise _live_http(e)
@@ -2070,9 +2095,9 @@ def setup_code_routes() -> APIRouter:
     @router.post("/live/push")
     async def code_live_push(request: Request):
         body = await _json(request)
-        place, full, owner = await _live_place(request, body)
+        place, full, owner, room = await _live_place(request, body)
         try:
-            return await LV.push(place.account, full, user=owner, client_id=body.get("client"),
+            return await LV.push(room, full, user=owner, client_id=body.get("client"),
                                  version=body.get("version"), updates=body.get("updates"),
                                  sel=body.get("sel"), autosave=body.get("autosave"))
         except LV.LiveError as e:
@@ -2081,13 +2106,13 @@ def setup_code_routes() -> APIRouter:
     @router.post("/live/pull")
     async def code_live_pull(request: Request):
         body = await _json(request)
-        place, full, owner = await _live_place(request, body)
+        place, full, owner, room = await _live_place(request, body, read=True)
         try:
             wait_s = max(0.0, min(float(body.get("wait_ms") or 0) / 1000.0, LV.PULL_WAIT_MAX_S))
         except (TypeError, ValueError):
             raise HTTPException(400, "“wait_ms” is how long to wait, in milliseconds.")
         try:
-            return await LV.pull(place.account, full, user=owner, client_id=body.get("client"),
+            return await LV.pull(room, full, user=owner, client_id=body.get("client"),
                                  version=body.get("version"), wait_s=wait_s, sel=body.get("sel"),
                                  seen_peers=body.get("peers_sig"))
         except LV.LiveError as e:
@@ -2098,10 +2123,10 @@ def setup_code_routes() -> APIRouter:
     @router.post("/live/save")
     async def code_live_save(request: Request):
         body = await _json(request)
-        place, full, owner = await _live_place(request, body)
+        place, full, owner, room = await _live_place(request, body)
         await place.real(_rel(body.get("path")), full)   # `B2433`
         try:
-            return await LV.save(place.account, full, user=owner, client_id=body.get("client"))
+            return await LV.save(room, full, user=owner, client_id=body.get("client"))
         except LV.LiveError as e:
             raise _live_http(e)
         except WorkstationError as e:
@@ -2110,10 +2135,11 @@ def setup_code_routes() -> APIRouter:
     @router.post("/live/leave")
     async def code_live_leave(request: Request):
         body = await _json(request)
-        place, full, owner = await _live_place(request, body)
+        place, full, owner, room = await _live_place(request, body, read=True)
         try:
-            return await LV.leave(place.account, full, user=owner, client_id=body.get("client"),
-                                  save=body.get("save", True))
+            # A viewer's leaving never writes what an editor chose not to save.
+            return await LV.leave(room, full, user=owner, client_id=body.get("client"),
+                                  save=body.get("save", True) if place.role != "viewer" else False)
         except LV.LiveError as e:
             raise _live_http(e)
         except WorkstationError as e:

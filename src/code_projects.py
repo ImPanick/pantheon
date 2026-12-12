@@ -152,6 +152,38 @@ def daemon_map(db=None) -> Dict[str, List[str]]:
             db.close()
 
 
+def room_of(path: Any) -> Optional[str]:
+    """`B2565`. Where people meet over a path: `project:<id>` when it is in a
+    shared project, so every editor of it reaches one live document and one
+    hold on each file; None for anyone's own project (keyed by their account,
+    as before). Cheap for a path that isn't one: no database unless the path
+    names a shared folder."""
+    from core.database import SessionLocal
+    if not isinstance(path, str) or f"/{_protocol().SHARED_PROJECTS_DIR}/" not in path:
+        return None
+    db = SessionLocal()
+    try:
+        row = find_by_path(db, path)
+        return f"project:{row.id}" if row is not None else None
+    finally:
+        db.close()
+
+
+def rooms_of(account: Optional[str]) -> List[str]:
+    """`B2565`. The rooms of the shared projects a workstation account edits:
+    what an agent of theirs holds and merges into, beside their own."""
+    from core.database import CodeProject, SessionLocal
+    if not account:
+        return []
+    db = SessionLocal()
+    try:
+        ids = {r.slug: r.id for r in db.query(CodeProject.slug, CodeProject.id).all()}
+        return [f"project:{ids[slug]}" for slug, accounts in daemon_map(db).items()
+                if account in accounts and slug in ids]
+    finally:
+        db.close()
+
+
 def wanted() -> Dict[str, List[str]]:
     """`daemon_map`, or nothing when the database can't say: a workstation
     keeps the map it has rather than lose every shared project."""

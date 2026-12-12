@@ -844,12 +844,14 @@ function _edFor(doc, gi) {
   }
   const built = E.buildExtensions(_cm, _settings, lang.extension, {
     doc: sized,
-    label: `Editing ${doc.path}`,
+    label: `${_readsOnly() ? 'Reading' : 'Editing'} ${doc.path}`,
     onChange: (u) => _changed(doc, gi, u),
     onSave: () => _save(doc),
     onBlur: () => { if (_settings.autosave === 'focus' && _dirty(doc)) _save(doc); },
     extra: [
       ...(_lspFor(doc.path) ? LS.lspExtensions(_cm, _lspBridge(doc)) : []),
+      // `B2565`: a viewer of a shared project reads it as the others type.
+      ...(_readsOnly() ? [_cm.state.EditorState.readOnly.of(true)] : []),
       // `code-ide` P13: the others in the file, and where this person is.
       LV.peersField(_cm).field,
       _cm.view.EditorView.updateListener.of((u) => {

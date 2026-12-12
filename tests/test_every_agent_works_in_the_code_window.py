@@ -271,7 +271,7 @@ def _client(monkeypatch):
         if project != PROJECT:
             from fastapi import HTTPException
             raise HTTPException(400, "Open a project first.")
-        return SimpleNamespace(client=None, account=who["user"], root=PROJECT)
+        return SimpleNamespace(client=None, account=who["user"], root=PROJECT, shared=None, role="owner")
 
     async def call(p, fn, *args, **kwargs):
         if fn is C.recent_writes:
