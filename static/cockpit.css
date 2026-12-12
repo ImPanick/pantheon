@@ -3273,6 +3273,8 @@ html.cockpit .ck-pane.is-focus > .ck-pane-h > svg:first-child { color: var(--ck-
 @container ckworkspace (max-width: 700px) {
   html.cockpit .ck-switch .ck-surf:not(.is-focus) .tx { display: none; }
 }
+/* the same, whenever the names don't fit beside the layouts (`fitTabs` in cockpitWorkspace.js) */
+html.cockpit .ck-switch.is-tight .ck-surf:not(.is-focus) .tx { display: none; }
 @container ckworkspace (max-width: 740px) {
   html.cockpit .ck-switch { justify-self: start; max-width: 100%; }
 }
@@ -3451,8 +3453,8 @@ html.cockpit.apollo-view .apo-deck.rail-out {
   html.cockpit.apollo-view .apo-bar > .apo-bar-space { order: 5; flex: 0 1 auto; }
   html.cockpit.apollo-view .apo-bar > .apo-bar-grow { order: 6; }
   html.cockpit.apollo-view .apo-bar > .apo-bar-btn { order: 7; flex: none; }
-  /* The space menu opens from the left edge it now sits on, inside the page. */
-  html.cockpit.apollo-view .apo-bar .apo-space-menu { left: 0; right: auto; max-width: calc(100cqw - 36px); }
+  /* The space menu stays inside the page (`floatPlace.js` places it). */
+  html.cockpit.apollo-view .apo-bar .apo-space-menu { max-width: calc(100cqw - 36px); }
   /* On a phone the top bar keeps 52px clear for the hamburger, which only its
      first row sits beside: the second row runs to the bar's own edge. */
   @media (max-width: 768px) {

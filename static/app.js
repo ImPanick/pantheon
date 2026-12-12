@@ -60,6 +60,7 @@ import { initTurnSheet } from './js/turnSheet.js';
 import './js/workstationScreen.js';
 import './js/browserWindow.js';   // `P25-06`: the agent browser's doors
 import './js/phoneWindow.js';     // `B1751`: the phone's doors
+import { bindFloat } from './js/floatPlace.js';   // menus, popovers and tooltips kept on screen and above the panes
 // `P25-07`. The agent browser's emergency stop also stops the reply on screen —
 // the Stop button's own path, asked for by event so the window needs no copy
 // of the chat module.
@@ -494,6 +495,10 @@ function initializeEventListeners() {
 
   const exportMenu = el('export-dropdown-menu');
   if (exportDlBtn && exportMenu) {
+    // Lifted above the tool windows while open (it used to open under them),
+    // right-aligned under the ⋯ as before and kept inside the page
+    // (`floatPlace.js`).
+    bindFloat(exportDlBtn, exportMenu, { gap: 4, align: 'end' });
     exportDlBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (exportMenu.classList.contains('open')) {
@@ -2300,6 +2305,9 @@ function initializeEventListeners() {
     const plusBtn = el('overflow-plus-btn');
     const menu = el('overflow-menu');
     if (!plusBtn || !menu) return;
+    // Lifted above the tool windows while open (it opened under them); it
+    // keeps the place `positionMenu` gives it (`floatPlace.js`, lift only).
+    bindFloat(plusBtn, menu, { place: false });
 
     // `.chat-input-bar` has `container-type: inline-size`, which makes it the
     // containing block for `position: fixed` descendants — so this menu gets
@@ -2467,6 +2475,23 @@ function initializeEventListeners() {
   // Shell, the model picker and the context wheel keep every side effect they
   // already have, and the sheet keeps no state of its own (`Law 7`).
   try { initTurnSheet(document); } catch (e) { console.warn('turn sheet init failed:', e); }
+
+  // The composer's other menus, lifted above the tool windows and floating
+  // surfaces that used to cover them, and kept inside the page
+  // (`floatPlace.js`): the model picker 16px above its chip, the effort and
+  // approval menus 16px above the whole composer, right-aligned, where their
+  // stylesheet hung them.
+  (function floatComposerMenus() {
+    const pickWrap = el('model-picker-wrap');
+    const pickMenu = el('model-picker-menu');
+    if (pickWrap && pickMenu) bindFloat(pickWrap, pickMenu, { side: 'top', align: 'end', gap: 16 });
+    ['reasoning-effort-menu', 'approval-mode-menu'].forEach((id) => {
+      const menu = el(id);
+      if (!menu) return;
+      const bar = () => menu.closest('.chat-input-bar') || menu.parentElement;
+      bindFloat(bar, menu, { side: 'top', align: 'end', gap: 16 });
+    });
+  })();
 
   // ── Auto-collapse toolbar buttons into overflow when space is tight ──
   (function initToolbarOverflow() {
