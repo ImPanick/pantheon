@@ -789,7 +789,9 @@ def setup_code_routes() -> APIRouter:
         place = await _place(request, project)
         await _one_project(place)
         tmp = tempfile.mkdtemp(prefix="pantheon-export-")
-        tgz, out = os.path.join(tmp, "packed.tar.gz"), os.path.join(tmp, "project." + fmt)
+        # The files on the server have fixed names: the chosen format only
+        # names the download, never a path here.
+        tgz, out = os.path.join(tmp, "packed.tar.gz"), os.path.join(tmp, "packed.out")
         try:
             home = await _home_path(place.client, place.account)
             with open(tgz, "wb") as sink:
