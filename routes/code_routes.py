@@ -155,6 +155,10 @@ Code as its own page (`code-ide` P12, `B2332`, `static/js/codePage.js`):
                                and sizes. Removes nothing.
   POST /api/code/project/cleanup the folders the person ticked, removed only
                                when a fresh scan still offers them.
+  POST /api/code/project/import `B2545`: an uploaded .zip or tarball, checked and
+                               repacked here, unpacked into a new project.
+  GET  /api/code/project/export `B2545`: the project as .zip, .tar.gz, .tar.xz
+                               or .tar to download.
 
 Live editing together (`code-ide` P13, `B2333`, `src/code_live.py`): one
 shared document per open file, held here, edited by every editor of the file
@@ -222,13 +226,15 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 import posixpath
 import re
 import shlex
+import shutil
 import time
 from typing import Any, Dict, Optional, Tuple
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from src.auth_helpers import require_user
 from src import code_live as LV
@@ -853,6 +859,103 @@ def setup_code_routes() -> APIRouter:
             raise _http(e)
         except CC.CleanupError as e:
             raise HTTPException(400, str(e))
+
+    @router.post("/project/import")
+    async def code_project_import(request: Request, file: UploadFile = File(...),
+                                  name: str = Form(""), root: str = Form("")):
+        """`B2545`: an archive the person uploads (.zip or a tarball) becomes
+        a new project in their projects folder. It is checked and written
+        again as a plain tar of safe members here (`src/code_archive.py`
+        `repack`), and only that is unpacked in the workstation. Answers the
+        new project's path, what came in and what was left out with why."""
+        import tempfile
+        from src import code_archive as CA
+        from src.agent_tools.workstation_tools import _home_path, project_roots, vet_workspace
+        from src.workstation_access import sync_config
+        owner = require_user(request)
+        client, account = await _station(request)
+        try:
+            await sync_config(client)
+            home = await _home_path(client, account)
+            daemon = await client.health()
+        except WorkstationError as e:
+            raise _http(e)
+        roots = project_roots(daemon, account, home)
+        where = (root or "").strip() or roots[0]
+        if where not in roots:
+            raise HTTPException(400, "A project is imported into one of your projects folders.")
+        with tempfile.TemporaryDirectory(prefix="pantheon-import-") as tmp:
+            up = os.path.join(tmp, "upload")
+            got = 0
+            with open(up, "wb") as fh:
+                while True:
+                    chunk = await file.read(1 << 20)
+                    if not chunk:
+                        break
+                    got += len(chunk)
+                    if got > CA.MAX_ARCHIVE_BYTES:
+                        raise HTTPException(413, f"The archive is over {CA.MAX_ARCHIVE_BYTES >> 20:,} MB.")
+                    fh.write(chunk)
+            out = os.path.join(tmp, "safe.tar")
+            try:
+                with open(out, "wb") as sink:
+                    packed = await asyncio.to_thread(CA.repack, up, sink, filename=file.filename or "",
+                                                     archive_bytes=got)
+                label = (CA.project_name(name) or CA.project_name(packed.top)
+                         or CA.project_name(file.filename or "") or "imported-project")
+                dest = await CA.import_into(client, account, where, out, name=label)
+            except CA.ArchiveError as e:
+                raise HTTPException(e.status, e.message)
+            except WorkstationError as e:
+                raise _http(e)
+        try:
+            opened = await vet_workspace(owner, dest)
+        except WorkstationError as e:
+            raise _http(e)
+        if opened is None:
+            raise HTTPException(500, "The project was unpacked but could not be opened.")
+        dest = opened
+        return {"project": dest, "name": posixpath.basename(dest), "top": packed.top,
+                **packed.summary()}
+
+    @router.get("/project/export")
+    async def code_project_export(request: Request, project: str = "", format: str = "zip",
+                                  deps: bool = False):
+        """`B2545`: the project as one archive to download: `.zip` (the
+        default), `.tar.gz`, `.tar.xz` or `.tar`, its folder the archive's top.
+        Dependency and cache folders stay out unless `deps` asks for them."""
+        import tempfile
+        from fastapi.responses import FileResponse
+        from starlette.background import BackgroundTask
+        from src import code_archive as CA
+        from src.agent_tools.workstation_tools import _home_path
+        try:
+            fmt = CA.export_format(format)
+        except CA.ArchiveError as e:
+            raise HTTPException(e.status, e.message)
+        place = await _place(request, project)
+        await _one_project(place)
+        tmp = tempfile.mkdtemp(prefix="pantheon-export-")
+        # The files on the server have fixed names: the chosen format only
+        # names the download, never a path here.
+        tgz, out = os.path.join(tmp, "packed.tar.gz"), os.path.join(tmp, "packed.out")
+        try:
+            home = await _home_path(place.client, place.account)
+            with open(tgz, "wb") as sink:
+                await CA.export_from(place.client, place.account, home, place.root, sink, deps=bool(deps))
+            with open(tgz, "rb") as src, open(out, "wb") as sink:
+                await asyncio.to_thread(CA.convert, src, sink, fmt)
+        except BaseException as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            if isinstance(e, CA.ArchiveError):
+                raise HTTPException(e.status, e.message)
+            if isinstance(e, WorkstationError):
+                raise _http(e)
+            raise
+        os.unlink(tgz)
+        name = posixpath.basename(place.root.rstrip("/")) or "project"
+        return FileResponse(out, media_type=CA.media_type(fmt), filename=f"{name}.{fmt}",
+                            background=BackgroundTask(shutil.rmtree, tmp, ignore_errors=True))
 
     @router.post("/from-chat")
     async def code_from_chat(request: Request):
