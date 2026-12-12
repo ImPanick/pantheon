@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from core.database import Document, DocumentVersion
 from core.database import Session as DbSession
+from src import page_layout
 from src.upload_handler import UploadHandler
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,9 @@ class DocumentCreate(BaseModel):
     # `imported` or `derived`. Optional; `document_provenance.resolve_created`
     # decides, and a file's name always means `imported`.
     provenance: Optional[str] = None
+    # `B2558`. The page (`src/page_layout.py`): a template's copy starts with
+    # its template's. None: the locale's paper and nothing else.
+    layout: Optional[Dict[str, Any]] = None
 
 class DocumentUpdate(BaseModel):
     content: str
@@ -48,6 +52,10 @@ class DocumentUpdate(BaseModel):
     # (`409`), so two people editing a shared document never quietly write
     # over each other; the editor keeps its own words. None: no check.
     base: Optional[str] = None
+
+class LayoutUpdate(BaseModel):
+    # `B2558`. The whole page setup, or None to go back to no layout.
+    layout: Optional[Dict[str, Any]] = None
 
 class DocumentPatch(BaseModel):
     title: Optional[str] = None
@@ -82,6 +90,8 @@ def _doc_to_dict(doc: Document) -> Dict[str, Any]:
         # `B1325`. How its text was made; NULL (older than the column) is
         # read as `imported`.
         "provenance":              getattr(doc, "provenance", None),
+        # `B2558`. The page: paper, margins, header and footer, page numbers.
+        "layout":                  page_layout.loads(getattr(doc, "layout", None)),
     }
     # `P23-08` (DOCS-M-6). On a document made from a PDF only: whether its
     # pages can be drawn here (`render-pages`), so the editor shows the text

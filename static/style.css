@@ -18307,6 +18307,32 @@ mark.doc-find-mark.current {
 }
 .share-dlg-go:disabled { cursor: progress; }
 .share-dlg-problem { margin: 8px 0 0; font-size: 12.5px; color: var(--red); }
+/* `B2558`: page setup for a document (`pageSetupDialog.js`). It wears the
+   share dialog's frame, header and buttons; these are its own fields. */
+.page-dlg { width: min(520px, calc(100vw - 32px)); max-height: min(88dvh, 760px); }
+.page-dlg-form { display: flex; flex-direction: column; gap: 10px; }
+.page-dlg-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.page-dlg-row > .page-dlg-field { flex: 1 1 160px; }
+.page-dlg-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.page-dlg-label { font-size: 12px; font-weight: 600; color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted)); }
+.page-dlg-input {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.page-dlg-area { resize: vertical; min-height: 44px; font-family: var(--font-mono, monospace); font-size: 12.5px; }
+.page-dlg-margins { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 8px 10px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.page-dlg-margins legend { padding: 0 4px; }
+.page-dlg-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.page-dlg-first { display: flex; flex-direction: column; gap: 10px; padding-left: 12px; border-left: 2px solid var(--border); }
+.page-dlg-first[hidden] { display: none; }
+.page-dlg-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+@media (max-width: 480px) { .page-dlg-margins { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* `B2557`: Shared with you, in the Library */
 .doclib-shared { margin: 4px 0 10px; }

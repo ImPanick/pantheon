@@ -19,6 +19,8 @@ import mdOutline from './mdOutline.js';   // `B2487`: the outline menu
 import mdComments from './mdComments.js';   // `B2488`: comments on the words
 import { offerMentions } from './mentions.js';   // `B2557`: "@name" in a comment
 import { openShareDialog } from './shareDialog.js';   // `B2557`: sharing a document
+import { openPageSetup } from './pageSetupDialog.js';   // `B2558`: paper, header, footer
+import pageLayout from './pageLayout.js';   // `B2558`: the printed page
 import codeRunnerModule from './codeRunner.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
@@ -7754,18 +7756,19 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       language: document.getElementById('doc-language-select')?.value || d?.language || 'markdown',
       title: d?.title || '',
       templateName: _templateOf.get(activeDocId) || '',
+      layout: d?.layout || null,   // `B2558`
     });
   }
 
-  /** Store `{title, content, language}` as a new document and open it. */
-  async function _openAsNewDocument({ title, content, language }, templateName = '') {
+  /** Store `{title, content, language, layout}` as a new document and open it. */
+  async function _openAsNewDocument({ title, content, language, layout = null }, templateName = '') {
     const sid = sessionModule?.getCurrentSessionId?.() || null;
     try {
       const res = await fetch(`${API_BASE}/api/document`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ session_id: sid, title: title || '', content: content || '', language: language || 'markdown', provenance: 'authored_here' }),
+        body: JSON.stringify({ session_id: sid, title: title || '', content: content || '', language: language || 'markdown', provenance: 'authored_here', layout }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const created = await res.json();
@@ -7786,7 +7789,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       ui: uiModule,
       zIndex: topPortalZ(),
       onCreate: (made) => _openAsNewDocument(made),
-      onEdit: ({ name, content, language }) => _openAsNewDocument({ title: name, content, language }, name),
+      onEdit: ({ name, content, language, layout }) => _openAsNewDocument({ title: name, content, language, layout }, name),
     });
   }
 
@@ -8715,6 +8718,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       shared: doc.shared || null,
       shareCount: doc.share_count || 0,
       base: doc.current_content ?? doc.content ?? '',
+      // `B2558`: the page setup both exports read.
+      layout: doc.layout || null,
     });
   }
 
@@ -8732,6 +8737,28 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       lead: 'They find it under Shared with you in their Library. Editors change the text; the pictures and the PDF it came from stay yours.',
       roles: ['viewer', 'commenter', 'editor'],
       onChange: (shares) => { doc.shareCount = shares.length; },
+    });
+  }
+
+  /** `B2558`. Page setup for the active document: the owner and its editors
+   *  set the paper, margins, header, footer and page numbers. */
+  function _openPageSetup() {
+    const doc = docs.get(activeDocId);
+    if (!doc || String(doc.id).startsWith('_')) return;
+    openPageSetup({
+      layout: doc.layout,
+      title: `Page setup for “${doc.title || 'Untitled'}”`,
+      save: async (layout) => {
+        const res = await fetch(`${API_BASE}/api/document/${encodeURIComponent(doc.id)}/layout`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ layout }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(typeof j.detail === 'string' ? j.detail : `That didn't work (${res.status}).`);
+        doc.layout = j.layout || null;
+        if (uiModule) uiModule.showToast(doc.layout ? 'Page setup saved' : 'Page setup back to the defaults');
+      },
     });
   }
 
@@ -11075,6 +11102,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     options.push({ label: 'Import from library', fn: () => openLibrary() });
     options.push({ label: 'Import from device', fn: () => _importFromDevice(), _divider: true });
     if (isForm) options.push({ label: 'Filled PDF (.pdf)', fn: _downloadFilledPdf });
+    // `B2558`: a viewer or commenter of a shared document reads its setup
+    // through the exports but does not change it.
+    const canSetUp = !docs.get(activeDocId)?.shared || docs.get(activeDocId).shared.role === 'editor';
+    if (canSetUp) options.push({ label: 'Page setup\u2026', fn: _openPageSetup });
     options.push(
       { label: 'Export Markdown', fn: exportDocument },
       { label: 'Print as PDF', fn: exportAsPdf },
@@ -11170,8 +11201,11 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     await markdownModule.renderMath(container);
     const head = container.querySelector('.katex')
       ? `<link rel="stylesheet" href="${markdownModule.KATEX_CSS}">` : '';
+    // `B2558`: the document's page setup, or the old 14 mm page.
+    const layout = docs.get(activeDocId)?.layout || null;
     const page = _exportHtmlDocument(container.innerHTML, {
-      head: head + '<style>@page{margin:14mm}@media print{body{margin:0 auto!important}'
+      head: head + '<style>' + pageLayout.printCss(layout, { locale: navigator.language || '' })
+        + '@media print{body{margin:0 auto!important' + (layout ? ';max-width:none!important;padding:0!important' : '') + '}'
         + '.code-block-header button,.copy-btn{display:none!important}}</style>',
     });
     if (await printHtmlInFrame(page, { id: 'doc-print-frame', title: _getExportBaseName() })) return;
@@ -12238,6 +12272,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         locale: navigator.language || '',
         code: prose ? '' : lang,
         loadImage: _docxImage,
+        layout: docs.get(activeDocId)?.layout || null,   // `B2558`
       });
     } catch (e) {
       console.error('Word export failed:', e);

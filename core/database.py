@@ -964,6 +964,9 @@ class Document(TimestampMixin, Base):
     # Library + search. Owning the row directly is robust against that.
     owner           = Column(String, nullable=True, index=True)
     owner_id        = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
+    # `B2558`. The page: paper, margins, header and footer, page numbers, as
+    # JSON (`src/page_layout.py`). NULL is the locale's paper and nothing else.
+    layout          = Column(Text, nullable=True)
     tidy_verdict    = Column(String, nullable=True)        # "keep", "junk", or None (not yet reviewed)
     # Provenance: if this document was created by opening an email attachment,
     # these point back to the source email so the "Sign and reply" flow can
@@ -1062,6 +1065,7 @@ class DocumentTemplate(TimestampMixin, Base):
     language    = Column(String, nullable=True)
     content     = Column(Text, nullable=False, default="")
     use_count   = Column(Integer, nullable=False, default=0)
+    layout      = Column(Text, nullable=True)   # `B2558`: the page every copy starts with (src/page_layout.py)
 
     __table_args__ = (
         Index("ix_document_templates_owner_name", "owner", "name", unique=True),
@@ -5320,6 +5324,7 @@ def init_db():
     _migrate_add_apollo_keep_going_columns()
     _migrate_add_collab_board_columns()          # `B2556`
     _migrate_add_collab_document_columns()       # `B2557`
+    _migrate_add_page_layout_columns()           # `B2558`
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -5589,6 +5594,23 @@ def _migrate_add_collab_document_columns(bind=None):
                 conn.execute(text("UPDATE document_comments SET author = owner WHERE author IS NULL"))
     except Exception as e:
         logging.getLogger(__name__).warning("document collaboration columns migration failed: %s", e)
+
+
+def _migrate_add_page_layout_columns(bind=None):
+    """`B2558`. A document's and a template's page (`layout`), team
+    collaboration phase 6b. Nullable, and NULL is how every page looked
+    before; idempotent, as `B2557`'s."""
+    bind = bind or engine
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table in ("documents", "document_templates"):
+                if table not in tables:
+                    continue
+                if "layout" not in {c["name"] for c in inspect(conn).get_columns(table)}:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN layout TEXT"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("page layout columns migration failed: %s", e)
 
 
 #: `B2411`. The labels a new install starts with (plan section 3, Dec 3
