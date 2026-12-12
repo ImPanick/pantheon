@@ -646,6 +646,7 @@ def export_owner(app_state: Any, username: str, *, auth_manager: Any) -> Dict[st
             _export_grants(zf, name, auth_manager, manifest)
             _export_notifications(zf, name, auth_manager, manifest)
             _export_board_collab(zf, name, auth_manager, manifest)
+            _export_template_numbers(zf, name, auth_manager, manifest)
             _export_files(zf, app_state, keys, manifest)
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
             zf.writestr("README.txt", _README)
@@ -816,6 +817,19 @@ def _export_board_collab(zf, name, auth_manager, manifest):
     zf.writestr("database/group_spend.json", json.dumps(spent, indent=2, ensure_ascii=False, default=str))
     manifest["counts"]["board_watching"] = len(watching)
     manifest["counts"]["group_spend"] = len(spent)
+
+
+def _export_template_numbers(zf, name, auth_manager, manifest):
+    """`B2560`. Every invoice or other series number they took."""
+    from src.template_numbers import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, no numbers
+        return
+    out = export_for(account_id)
+    if out:
+        zf.writestr("database/template_numbers.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["template_numbers"] = len(out)
 
 
 def _export_files(zf, app_state, keys, manifest):

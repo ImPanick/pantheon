@@ -66,6 +66,7 @@ console.log(JSON.stringify({
   secFence: sec(at('# not a heading')),
   secIntro: sec(at('Intro')),
   ribbonMd: R.RIBBON_GROUPS.flatMap((g) => g.items.map((i) => i.md).filter(Boolean)).concat(R.STYLES.map((s) => s[0])),
+  snippets: Object.keys(S.TEMPLATE_SNIPPETS),
   commands: S.SLASH_COMMANDS.map((c) => ({ id: c.id, md: c.md || '', assist: c.assist || '', open: c.open || '', insert: c.insert || '' })),
 }));
 """ % json.dumps(DOC)
@@ -118,8 +119,9 @@ def test_every_command_reaches_code_that_runs_it(got):
             assert c["assist"] in da.ACTIONS, c
         elif c["insert"]:
             # `B2485`: a template field, run by `_insertTemplateField`
-            # (pinned in `test_document_templates.py`).
-            assert c["insert"] == "field", c
+            # (pinned in `test_document_templates.py`); `B2560`: the other
+            # template pieces, by `_insertTemplateSnippet`.
+            assert c["insert"] == "field" or c["insert"] in got["snippets"], c
         else:
             assert c["open"] == "assist", c
     assert "startsWith('table:')" in DOC_JS

@@ -18399,6 +18399,17 @@ textarea.brand-kit-input { resize: vertical; font: inherit; }
 .brand-kit-logo { max-width: 160px; max-height: 64px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; padding: 4px; background: #fff; }
 .brand-kit-logo[hidden] { display: none; }
 .brand-kit-file { font-size: 12px; }
+/* `B2560`: line items and totals on the fill screen. */
+.doc-templates-items-wrap { overflow-x: auto; }
+.doc-templates-items { width: 100%; border-collapse: collapse; font-size: 12px; }
+.doc-templates-items th { text-align: left; font-weight: 600; padding: 2px 4px; color: var(--fg); }
+.doc-templates-items td { padding: 2px 4px; vertical-align: middle; }
+.doc-templates-input.is-cell { min-width: 72px; padding: 5px 7px; }
+.doc-templates-worked { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.doc-templates-add { align-self: flex-start; margin-top: 4px; }
+.doc-templates-remove { padding: 2px 8px; }
+.doc-templates-totals { margin: 10px 0 0; font-size: 13px; font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
+.doc-templates-totals:empty { display: none; }
 @media (max-width: 600px) {
   .doc-templates-row .doc-templates-actions { max-width: none; justify-content: flex-start; }
   .brand-kit-field { grid-template-columns: 1fr; }

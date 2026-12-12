@@ -7731,6 +7731,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       _runAssist(cmd.assist);
     } else if (cmd.insert === 'field') {
       _insertTemplateField(ta, from);
+    } else if (cmd.insert) {
+      _insertTemplateSnippet(ta, from, cmd.insert);   // `B2560`
     }
   }
 
@@ -7746,6 +7748,20 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   function _insertTemplateField(ta, at) {
     _replaceRange(ta, at, at, '{{Field}}');
     try { ta.setSelectionRange(at + 2, at + 7); } catch (_) {}
+  }
+
+  /** `B2560`. An invoice number, line items with totals, or a signature
+   *  line (`mdSlash.TEMPLATE_SNIPPETS`); a block starts on its own line. */
+  function _insertTemplateSnippet(ta, at, which) {
+    const snip = mdSlash.TEMPLATE_SNIPPETS[which];
+    if (!snip) return;
+    const lead = snip.block && at > 0 && ta.value[at - 1] !== '\n' ? '\n\n' : '';
+    _replaceRange(ta, at, at, lead + snip.text);
+    const start = at + lead.length;
+    try {
+      if (snip.select) ta.setSelectionRange(start + snip.select[0], start + snip.select[1]);
+      else ta.setSelectionRange(start + snip.text.length, start + snip.text.length);
+    } catch (_) {}
   }
 
   function _saveAsTemplate() {

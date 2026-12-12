@@ -22,7 +22,10 @@ them and commit once.
   * `POST /api/document-templates/{id}/fill` — the template filled with the
     writer's answers and its brand kit, as `{title, content, language,
     layout, template_id}`. The editor stores it through `POST /api/document`,
-    the one door a new document comes in by;
+    the one door a new document comes in by. `B2560`: with `rows` for line
+    items and `shown` for dates; it answers the worked-out totals and the
+    numbers its series gave, and with `preview` takes no number and makes
+    nothing, so the fill screen can show the totals as they are typed;
   * `POST /api/document-templates/{id}/publish` `{scope, group, locked}` — a
     copy of the owner's template for a group or for everyone;
   * `POST /api/document-templates/{id}/copy` — the template as the caller's
@@ -39,6 +42,7 @@ exist.
 
 import asyncio
 import uuid
+from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -47,6 +51,7 @@ from pydantic import BaseModel
 from core.database import SessionLocal, DocumentTemplate, DocumentTemplateVersion
 from routes.document.document_folder_routes import _reader, _writer
 from src import access, brand_kits, page_layout   # `B2558`, `B2559`
+from src import template_numbers   # `B2560`
 from src import document_templates as dt
 from src import template_access as ta
 from src.auth_manager_access import shared_auth_manager
@@ -79,6 +84,13 @@ class TemplateFill(BaseModel):
     # The writer's own date, as their device shows it: the server's clock may
     # be on another day in another time zone.
     today: str = ""
+    # `B2560`. Each line item's rows, by its name (`Items`); a date field's
+    # day as the writer's device writes it, beside the ISO date in `values`;
+    # and `preview`, which works the totals out without making anything or
+    # taking a number.
+    rows: Dict[str, List[Dict[str, str]]] = {}
+    shown: Dict[str, str] = {}
+    preview: bool = False
 
 
 class TemplatePublish(BaseModel):
@@ -176,6 +188,10 @@ def _get(user: str, template_id: str) -> Dict[str, Any]:
         out = _summary(db, auth, t, role, ta.group_names(db, [t.group_id]), with_content=True)
         if ta.RANK[role] >= ta.RANK["editor"]:
             out["versions"] = ta.versions(db, auth, t)
+            # `B2560`. The numbers its series gave, and the next.
+            series = dt.series_in([t.name or "", t.content or "", *page_layout.regions(page_layout.loads(t.layout))])
+            if series:
+                out["numbers"] = template_numbers.given(db, auth, template_numbers.scope_of(auth, t), series)
         return out
     return _run(work)
 
@@ -237,6 +253,16 @@ def _delete(user: str, template_id: str) -> Dict[str, Any]:
     return _run(work, write=True)
 
 
+def _me(auth, user: str) -> Dict[str, str]:
+    """`B2560`. `{{me.name}}`, `{{me.title}}`, `{{me.email}}` and
+    `{{me.department}}`: the writer's own profile, as they keep it."""
+    p = auth.get_profile(user) if auth is not None else {}
+    name = (p.get("display_name") or " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x)
+            or user)
+    return {"me.name": name, "me.title": p.get("title") or "", "me.email": p.get("email") or "",
+            "me.department": p.get("department") or ""}
+
+
 def _fill(user: str, template_id: str, req: TemplateFill) -> Dict[str, Any]:
     def work(db, auth):
         t, _role = ta.find(db, auth, user, template_id)
@@ -244,28 +270,51 @@ def _fill(user: str, template_id: str, req: TemplateFill) -> Dict[str, Any]:
         # `B2559`. The brand kit the copy is made with: its group's, else
         # this install's. A template that uses it takes its look too.
         kit = brand_kits.kits_for_fill(db, t)
-        built = brand_kits.built(kit)
+        built = {**brand_kits.built(kit), **_me(auth, user)}
+        layout = page_layout.loads(t.layout)
+        texts = [t.name or "", t.content or "", *page_layout.regions(layout)]
+        # `B2560`. Each numbered series gives its next number: taken for a
+        # document made, only looked at for a preview.
+        scope_key = template_numbers.scope_of(auth, t)
+        series = dt.series_in(texts)
+        numbers = {s: (template_numbers.peek if req.preview else template_numbers.take)(db, scope_key, s)
+                   for s in series}
         try:
-            content = dt.fill(t.content or "", req.values, today=today, built=built)
-            title = dt.title_for(t.name, t.content or "", req.values, today=today, built=built)
-            # `B2558`. The header and footer take the same answers; a field
-            # only they hold has its default from them.
-            layout = page_layout.loads(t.layout)
-            fields = dt.fields_in(_whole(t.content or "", layout))
-            defaults = {f["name"]: f["default"] for f in fields if f["default"]}
-            values = {**defaults, **{k: v for k, v in (req.values or {}).items() if v}}
-            layout = page_layout.map_regions(layout, lambda text: dt.fill(text, values, today=today, built=built))
+            # One working-out for the name, the text, the header and the
+            # footer (`B2558`): a total in the footer is the text's total.
+            filled = dt.resolve(texts, req.values, today=today, built=built, rows=req.rows,
+                                shown=req.shown, numbers=numbers, year=datetime.now().year,
+                                check_required=not req.preview)
+            content = dt.render(t.content or "", filled)
+            title = dt.title_for(t.name, t.content or "", req.values, filled=filled)
+            layout = page_layout.map_regions(layout, lambda text: dt.render(text, filled))
             look = brand_kits.style(kit)
-            if look and any(str(f["name"]).lower().startswith("brand.") for f in fields):
+            if look and any(str(k).startswith(("brand.", "group.")) for k in filled.specs):
                 own = (layout or {}).get("style") or {}
                 layout = page_layout.clean({**(layout or {}), "style": {**look, **own}})
         except (dt.TemplateError, page_layout.LayoutError) as e:
             raise HTTPException(400, str(e))
+        shown = dt.numbers_given(texts, filled)
+        out = {"title": title, "content": content, "language": t.language or "markdown",
+               "layout": layout, "template_id": t.id, "template_version": t.version or 1,
+               "locked": ta.locked_of(t), "computed": filled.computed(), "row_computed": filled.row_values(),
+               "numbers": shown}
+        if req.preview:
+            out["preview"] = True
+            return out
+        for s in series:
+            template_numbers.log(db, scope_key, s, numbers[s], shown.get(s) or str(numbers[s]),
+                                 template=t, account_id=_account_id(auth, user))
         t.use_count = (t.use_count or 0) + 1
-        return {"title": title, "content": content, "language": t.language or "markdown",
-                "layout": layout, "template_id": t.id, "template_version": t.version or 1,
-                "locked": ta.locked_of(t)}
-    return _run(work, write=True)
+        return out
+    return _run(work, write=not req.preview)
+
+
+def _account_id(auth, user: str) -> Optional[str]:
+    try:
+        return auth.account_id(user)
+    except Exception:  # noqa: BLE001 — an account with no id yet
+        return None
 
 
 def _publish(user: str, template_id: str, req: TemplatePublish) -> Dict[str, Any]:

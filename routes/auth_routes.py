@@ -1363,6 +1363,12 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         stopped = forget_watching(account_id)
         if stopped:
             report.setdefault("erased", {})["board_watching"] = stopped
+        # `B2560`: their own numbered series go with their templates; the
+        # numbers they took in a group's or everyone's stay, as a ledger does.
+        from src.template_numbers import forget_account as forget_series
+        numbers = forget_series(account_id)
+        if numbers:
+            report.setdefault("erased", {})["template_numbers"] = numbers
         if report["left"]:
             auth_manager.hold_name(username, account_id=account_id, left=report["left"])
         auth_manager.record_deleted_account(username, account_id,

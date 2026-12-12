@@ -61,7 +61,8 @@ def test_the_same_field_is_asked_once_and_filled_everywhere():
 
 def test_a_later_default_fills_a_field_that_first_had_none():
     fields = dt.fields_in("{{Rate}} then {{Rate|$90}}")
-    assert fields == [{"name": "Rate", "default": "$90", "built_in": False}]
+    assert [{k: f[k] for k in ("name", "default", "built_in", "type")} for f in fields] == \
+        [{"name": "Rate", "default": "$90", "built_in": False, "type": "text"}]   # `B2560`: and its type
     assert dt.fill("{{Rate}} then {{Rate|$90}}", {}) == "$90 then $90"
 
 

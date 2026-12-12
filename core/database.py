@@ -1130,6 +1130,40 @@ class BrandKit(Base):
     updated_at    = Column(DateTime, nullable=False, default=utcnow_naive)
 
 
+class TemplateCounter(Base):
+    """`B2560`. The last number given in each numbered series
+    (`{{seq:invoice}}`) of a scope: a person's (`person:<account id>`), a
+    group's (`group:<id>`) or the install's (`install`). It only goes up, so a
+    number is never given twice or taken back (`src/template_numbers.py`).
+    New table: `create_all` is its migration."""
+    __tablename__ = "template_counters"
+
+    scope_key  = Column(String(64), primary_key=True)
+    series     = Column(String(40), primary_key=True)
+    last       = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
+class TemplateNumber(Base):
+    """`B2560`. Each number a series gave: which, as written (`INV-2026-0042`),
+    from which template and version, to whom (an account id, read as "Former
+    member" once that account is gone) and when. A number is in it once.
+    New table: `create_all` is its migration."""
+    __tablename__ = "template_numbers"
+
+    id               = Column(String(64), primary_key=True)
+    scope_key        = Column(String(64), nullable=False)
+    series           = Column(String(40), nullable=False)
+    number           = Column(Integer, nullable=False)
+    text             = Column(String(120), nullable=False, default="")
+    template_id      = Column(String, nullable=True, index=True)
+    template_version = Column(Integer, nullable=True)
+    taken_by_id      = Column(String(36), nullable=True, index=True)
+    taken_at         = Column(DateTime, nullable=False, default=utcnow_naive)
+
+    __table_args__ = (Index("ix_template_numbers_series_number", "scope_key", "series", "number", unique=True),)
+
+
 class DocumentComment(TimestampMixin, Base):
     """`B2488` — a remark pinned to words in a document.
 

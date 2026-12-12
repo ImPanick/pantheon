@@ -16,8 +16,16 @@
 // everyone's. Who may share, publish, lock, change or withdraw one is the
 // server's rule (`src/template_access.py`); the buttons here only offer what
 // the caller's role allows, and a refusal is shown in its own words.
+//
+// `B2560`. A field says what it takes (a date, a number, money, one of a few
+// choices, a person, a contact), may be required, and a table row of
+// `Items.…` fields is a line item the writer adds rows to. The fill screen
+// draws each as its own control and asks the server (`preview`) for the
+// totals as they are typed: the sums are worked out in one place, on the
+// server (`src/template_fields.py`), never again here.
 
 import { openShareDialog } from './shareDialog.js';
+import { findPeople, personLabel } from './peoplePicker.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -102,14 +110,109 @@ export function actionsFor(t, { publishTo = [], everyone = false } = {}) {
   }
   if (!own) acts.push('copy');
   if (!personal && edits) acts.push('locks', 'withdraw');
+  else if (edits && (t.fields || []).some((f) => f.type === 'seq')) acts.push('numbers');   // `B2560`
   if (own && personal) acts.push('delete');
   return acts;
 }
 
 const ACT_WORDS = {
   use: 'Use', edit: 'Edit', share: 'Share', publish: 'Publish…', copy: 'Copy to mine',
-  locks: 'Locks and versions', withdraw: 'Withdraw', delete: 'Delete',
+  locks: 'Locks and versions', withdraw: 'Withdraw', delete: 'Delete', numbers: 'Numbers given',
 };
+
+// ── `B2560`: the fill screen ──
+
+/** What the fill screen asks for: the plain fields, each line item (its
+ *  columns and its worked-out cells), the totals and the numbered series. */
+export function fillPlan(fields) {
+  const plan = { single: [], groups: [], totals: [], series: [] };
+  const groups = new Map();
+  for (const f of fields || []) {
+    if (f.type === 'seq') { plan.series.push(f.series); continue; }
+    if (f.rows) {
+      if (!groups.has(f.rows)) {
+        groups.set(f.rows, { key: f.rows, name: String(f.name).split('.')[0].trim(), columns: [], worked: [] });
+      }
+      const g = groups.get(f.rows);
+      (f.kind === 'computed' ? g.worked : g.columns).push(f);
+    } else if (f.kind === 'computed') {
+      plan.totals.push(f.name);
+    } else if (!f.built_in) {
+      plan.single.push(f);
+    }
+  }
+  plan.groups = [...groups.values()];
+  return plan;
+}
+
+/** A line item's column heading: its name after the dot. */
+export function columnName(f) {
+  return String(f.name).split('.').slice(1).join('.').trim() || String(f.name);
+}
+
+/** A field's label: its name, its currency, and a star when it is required. */
+export function labelFor(f, name = f.name) {
+  return `${name}${f.type === 'currency' && f.currency ? ` (${f.currency})` : ''}${f.required ? ' *' : ''}`;
+}
+
+const LONG = /\b(body|summary|notes?|description|details|paragraph|message|text)\b/i;
+
+/** One field's input, as HTML. A line item's cells are one line each. */
+export function controlHtml(f, id, { inRow = false, label = '' } = {}) {
+  const req = f.required ? ' required aria-required="true"' : '';
+  const named = label ? ` aria-label="${esc(label)}"` : '';
+  const cls = `doc-templates-input${inRow ? ' is-cell' : ''}`;
+  const ph = esc(f.default || '');
+  const data = ` data-field="${esc(f.name)}"`;
+  if (f.type === 'date') {
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(f.default || '') ? f.default : '';
+    return `<input id="${id}" type="date" class="${cls}" value="${esc(iso)}"${req}${named}${data}>`;
+  }
+  if (f.type === 'number' || f.type === 'currency') {
+    return `<input id="${id}" type="text" inputmode="decimal" class="${cls}" placeholder="${ph}"${req}${named}${data}>`;
+  }
+  if (f.type === 'choice') {
+    const first = f.default ? '' : `<option value="">Choose…</option>`;
+    return `<select id="${id}" class="${cls}"${req}${named}${data}>${first}` +
+      (f.choices || []).map((c) => `<option${c === f.default ? ' selected' : ''}>${esc(c)}</option>`).join('') + '</select>';
+  }
+  const kind = f.type === 'person' || f.type === 'contact' ? ` data-pick="${f.type}" autocomplete="off"` : '';
+  if (!inRow && f.type === 'text' && LONG.test(f.name)) {
+    return `<textarea id="${id}" class="${cls}" rows="3" placeholder="${ph}"${req}${named}${data}></textarea>`;
+  }
+  return `<input id="${id}" type="text" class="${cls}" placeholder="${ph}"${req}${named}${data}${kind}>`;
+}
+
+/** A day as the writer's device writes it, for a date field's ISO day. */
+export function dayText(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return '';
+  return todayText(new Date(`${iso}T00:00:00`));
+}
+
+/** A contact's parts for the fields named after its field: picking a
+ *  client fills `{{Client.address}}`, `{{Client.email}}`, `{{Client.phone}}`. */
+export function contactParts(plan, contactName, contact) {
+  const out = {};
+  const head = String(contactName).trim().toLowerCase();
+  const parts = { address: contact?.address || '', email: (contact?.emails || [])[0] || '', phone: (contact?.phones || [])[0] || '' };
+  for (const f of plan.single) {
+    const [before, ...after] = String(f.name).split('.');
+    const part = after.join('.').trim().toLowerCase();
+    if (before.trim().toLowerCase() === head && parts[part]) out[f.name] = parts[part];
+  }
+  return out;
+}
+
+/** The totals line under the fields, from the server's preview. */
+export function totalsLine(answer, plan) {
+  const bits = (plan?.totals || []).map((n) => `${n} ${answer?.computed?.[n] ?? ''}`.trim());
+  const numbers = Object.values(answer?.numbers || {}).filter(Boolean);
+  const line = bits.join(' · ');
+  if (!numbers.length) return line;
+  const said = `${numbers.length === 1 ? 'Number' : 'Numbers'} ${numbers.join(', ')} ${numbers.length === 1 ? 'is' : 'are'} given when you create the document.`;
+  return line ? `${line}. ${said}` : said;
+}
+
 
 async function _newVersion({ apiBase, ui, template, content, language, layout }) {
   const ok = await ui.styledConfirm(
@@ -278,6 +381,7 @@ export function openTemplates({ apiBase, ui, onCreate, onEdit, zIndex }) {
     }));
     on('publish', () => showPublish(t, ctx));
     on('locks', () => showLocks(t));
+    on('numbers', () => showNumbers(t));
     on('copy', async () => {
       const made = await call(`${apiBase}/api/document-templates/${encodeURIComponent(t.id)}/copy`, { method: 'POST' });
       ui?.showToast?.(`“${made.name}” is now in your templates.`);
@@ -359,6 +463,7 @@ export function openTemplates({ apiBase, ui, onCreate, onEdit, zIndex }) {
         '<fieldset class="doc-templates-locks"><legend class="doc-templates-label">Documents made from it keep</legend>' +
           lockBoxes(full.locked || []) + '</fieldset>' +
         (history ? `<h5 class="doc-templates-section">Versions</h5><ul class="doc-templates-versions">${history}</ul>` : '') +
+        numbersHtml(full.numbers) +
         footer('Save locks') +
       '</form>';
     const form = body.querySelector('form');
@@ -375,42 +480,139 @@ export function openTemplates({ apiBase, ui, onCreate, onEdit, zIndex }) {
   };
 
   const showFill = (t) => {
-    const asked = t.fields.filter((f) => !f.built_in);
+    const plan = fillPlan(t.fields);
     title.textContent = t.name;
     body.innerHTML = '<form class="doc-templates-form"></form>';
     const form = body.querySelector('form');
-    if (!asked.length) {
+    if (!plan.single.length && !plan.groups.length) {
       form.insertAdjacentHTML('beforeend', '<p class="doc-templates-note">This template has no fields to fill.</p>');
     }
-    asked.forEach((f, i) => {
+    plan.single.forEach((f, i) => {
       const id = `doc-tpl-field-${i}`;
-      const long = /\b(body|summary|notes?|description|details|paragraph|message|text)\b/i.test(f.name);
       form.insertAdjacentHTML('beforeend',
-        `<label class="doc-templates-label" for="${id}">${esc(f.name)}</label>` +
-        (long
-          ? `<textarea id="${id}" class="doc-templates-input" rows="3" placeholder="${esc(f.default)}"></textarea>`
-          : `<input id="${id}" type="text" class="doc-templates-input" placeholder="${esc(f.default)}">`));
+        `<label class="doc-templates-label" for="${id}">${esc(labelFor(f))}</label>` + controlHtml(f, id));
     });
+    // Line items: a table the writer adds rows to.
+    plan.groups.forEach((g, gi) => {
+      form.insertAdjacentHTML('beforeend',
+        `<div class="doc-templates-label">${esc(g.name)}</div>` +
+        `<div class="doc-templates-items-wrap"><table class="doc-templates-items" data-group="${esc(g.key)}"><thead><tr>` +
+          g.columns.map((f) => `<th scope="col">${esc(labelFor(f, columnName(f)))}</th>`).join('') +
+          g.worked.map((f) => `<th scope="col">${esc(columnName(f))}</th>`).join('') +
+          '<th scope="col"><span class="a11y-visually-hidden">Remove</span></th></tr></thead><tbody></tbody></table></div>' +
+        `<button type="button" class="doc-templates-btn doc-templates-add" data-add="${gi}">Add a row</button>`);
+    });
+    const addRow = (gi) => {
+      const g = plan.groups[gi];
+      const tbody = form.querySelectorAll('.doc-templates-items tbody')[gi];
+      const n = tbody.children.length + 1;
+      const tr = document.createElement('tr');
+      tr.innerHTML =
+        g.columns.map((f, ci) => `<td>${controlHtml(f, `doc-tpl-row-${gi}-${n}-${ci}`, { inRow: true, label: `${columnName(f)}, row ${n}` })}</td>`).join('') +
+        g.worked.map((f) => `<td><output class="doc-templates-worked" data-worked="${esc(f.name)}"></output></td>`).join('') +
+        `<td><button type="button" class="doc-templates-btn doc-templates-remove" aria-label="Remove row ${n}">×</button></td>`;
+      tr.querySelector('.doc-templates-remove').addEventListener('click', () => { tr.remove(); later(); });
+      tbody.appendChild(tr);
+      wirePicks(tr);
+    };
+    form.insertAdjacentHTML('beforeend', '<p class="doc-templates-totals" aria-live="polite"></p>');
     form.insertAdjacentHTML('beforeend',
       '<div class="doc-templates-actions doc-templates-footer">' +
         '<button type="button" class="doc-templates-btn" data-act="back">Back</button>' +
         '<button type="submit" class="doc-templates-btn is-primary">Create document</button>' +
       '</div>');
+
+    const answers = () => {
+      const values = {}, shown = {}, rows = {};
+      form.querySelectorAll(':scope > [data-field]').forEach((el) => {
+        const f = plan.single.find((x) => x.name === el.dataset.field);
+        values[el.dataset.field] = el.value;
+        if (f?.type === 'date' && el.value) shown[el.dataset.field] = dayText(el.value);
+      });
+      plan.groups.forEach((g, gi) => {
+        rows[g.name] = [...form.querySelectorAll('.doc-templates-items tbody')[gi].children].map((tr) => {
+          const row = {};
+          tr.querySelectorAll('[data-field]').forEach((el) => { row[el.dataset.field] = el.value; });
+          return row;
+        });
+      });
+      return { values, shown, rows };
+    };
+    const post = (extra) => fetch(`${apiBase}/api/document-templates/${encodeURIComponent(t.id)}/fill`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...answers(), today: todayText(), ...extra }),
+    }).then(_json);
+
+    // The totals, worked out by the server as the writer types.
+    const totals = form.querySelector('.doc-templates-totals');
+    let timer = null, asked = 0;
+    const preview = async () => {
+      if (!plan.totals.length && !plan.series.length && !plan.groups.some((g) => g.worked.length)) return;
+      const mine = ++asked;
+      try {
+        const got = await post({ preview: true });
+        if (mine !== asked) return;
+        totals.textContent = totalsLine(got, plan);
+        plan.groups.forEach((g, gi) => {
+          const worked = got.row_computed?.[g.key] || [];
+          [...form.querySelectorAll('.doc-templates-items tbody')[gi].children].forEach((tr, ri) => {
+            tr.querySelectorAll('[data-worked]').forEach((out) => { out.textContent = worked[ri]?.[out.dataset.worked] ?? ''; });
+          });
+        });
+      } catch (e) {
+        if (mine === asked) totals.textContent = e.message;
+      }
+    };
+    const later = () => { clearTimeout(timer); timer = setTimeout(preview, 300); };
+    form.addEventListener('input', later);
+    form.addEventListener('change', later);
+
+    // A person from the directory, a client from Contacts.
+    const wirePicks = (root) => {
+      root.querySelectorAll('[data-pick]').forEach((input) => {
+        const list = document.createElement('datalist');
+        list.id = `${input.id}-list`;
+        input.after(list);
+        input.setAttribute('list', list.id);
+        let found = [], off = false;
+        const look = async () => {
+          const q = input.value.trim();
+          if (input.dataset.pick === 'person') {
+            found = (await findPeople(q)).map((p) => ({ name: personLabel(p).split(' · ')[0] || p.username }));
+          } else if (!off && q) {
+            const res = await fetch(`${apiBase}/api/contacts/search?q=${encodeURIComponent(q)}`, { credentials: 'same-origin' }).catch(() => null);
+            if (res && (res.status === 401 || res.status === 403)) off = true;   // Contacts are an admin's
+            found = res?.ok ? ((await res.json().catch(() => ({}))).results || []) : [];
+          }
+          list.replaceChildren(...found.map((c) => Object.assign(document.createElement('option'), { value: c.name })));
+        };
+        input.addEventListener('focus', look);
+        input.addEventListener('input', () => { clearTimeout(input._look); input._look = setTimeout(look, 200); });
+        input.addEventListener('change', () => {
+          if (input.dataset.pick !== 'contact') return;
+          const contact = found.find((c) => c.name === input.value);
+          if (!contact) return;
+          for (const [name, value] of Object.entries(contactParts(plan, input.dataset.field, contact))) {
+            const el = [...form.querySelectorAll(':scope > [data-field]')].find((x) => x.dataset.field === name);
+            if (el && !el.value) el.value = value;
+          }
+        });
+      });
+    };
+    wirePicks(form);
+    plan.groups.forEach((_, gi) => addRow(gi));
+    form.querySelectorAll('[data-add]').forEach((btn) => btn.addEventListener('click', () => { addRow(Number(btn.dataset.add)); later(); }));
     form.querySelector('[data-act="back"]').addEventListener('click', showList);
     form.querySelector('.doc-templates-input')?.focus();
+    preview();
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      const values = {};
-      asked.forEach((f, i) => { values[f.name] = form.querySelector(`#doc-tpl-field-${i}`).value; });
       const btn = form.querySelector('[type="submit"]');
       btn.disabled = true;
       try {
-        const made = await fetch(`${apiBase}/api/document-templates/${encodeURIComponent(t.id)}/fill`, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ values, today: todayText() }),
-        }).then(_json);
+        const made = await post({});
         close();
         onCreate?.(made);
       } catch (e) {
@@ -420,8 +622,25 @@ export function openTemplates({ apiBase, ui, onCreate, onEdit, zIndex }) {
     });
   };
 
+  // `B2560`. The numbers a template's series gave, and the next.
+  const numbersHtml = (numbers) => (numbers || []).map((n) =>
+    `<h5 class="doc-templates-section">Numbers given: ${esc(n.series)} (next ${n.next})</h5>` +
+    (n.recent.length
+      ? `<ul class="doc-templates-versions">${n.recent.map((r) => `<li>${esc(r.text || r.number)}${r.by ? ` by ${esc(r.by)}` : ''}${r.at ? `, ${esc(new Date(r.at).toLocaleString())}` : ''}</li>`).join('')}</ul>`
+      : '<p class="doc-templates-note">None yet.</p>')).join('');
+
+  const showNumbers = async (t) => {
+    title.textContent = t.name;
+    body.innerHTML = '<p class="doc-templates-note">Loading…</p>';
+    let full;
+    try { full = await call(one(t)); } catch (e) { body.innerHTML = `<p class="doc-templates-note">${esc(e.message)}</p>`; return; }
+    body.innerHTML = numbersHtml(full.numbers) +
+      '<div class="doc-templates-actions doc-templates-footer"><button type="button" class="doc-templates-btn" data-act="back">Back</button></div>';
+    body.querySelector('[data-act="back"]').addEventListener('click', showList);
+  };
+
   showList();
   return close;
 }
 
-export default { saveAsTemplate, openTemplates, todayText, sectionsOf, metaLine, actionsFor };
+export default { saveAsTemplate, openTemplates, todayText, sectionsOf, metaLine, actionsFor, fillPlan, controlHtml, totalsLine };
