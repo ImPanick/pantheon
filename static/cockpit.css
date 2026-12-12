@@ -4102,6 +4102,14 @@ html.cockpit .bd-ring.is-working { --bd-r: var(--ck-accent); }
 html.cockpit .bd-ring.is-busy svg { animation: bd-ring-turn 1.8s linear infinite; }
 @keyframes bd-ring-turn { to { transform: rotate(360deg); } }
 html.cockpit .bd-card-top > .bd-card-ring { width: 16px; height: 16px; }
+/* While a card is dragged, the board holds still: Chrome redraws the page for
+   every dragover, and a pulsing lamp (its glow is painted, not composited), a
+   turning ring or an easing card under the pointer made each of those redraws
+   a full one. The lamps and rings pause where they are and resume on drop;
+   the dragged card keeps its tilt. After the lamp and ring rules, so the pause
+   wins over their `animation` shorthand. */
+html.cockpit .bd-view.is-dragging .bd-lamp-dot, html.cockpit .bd-view.is-dragging .bd-ring svg { animation-play-state: paused; }
+html.cockpit .bd-view.is-dragging .bd-card:not(.is-dragging), html.cockpit .bd-view.is-dragging .bd-cards { transition: none; }
 
 /* the list: one row a card, as Claude Duet's own task list reads */
 html.cockpit .bd-list {
