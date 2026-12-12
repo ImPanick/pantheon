@@ -195,6 +195,31 @@ export function createWorkflowApi({ fetch } = {}) {
     duplicateWorkflow(id) {
       return call('POST', `/api/workflows/${enc(id)}/duplicate`);
     },
+    /** `B2557`. *Published to your groups*: each workflow a member of one
+     *  of the caller's groups published there.
+     *  → `{ published: [{ id, workflow_id, name, owner, group, updated_at }] }` */
+    listPublished() {
+      return call('GET', `/api/workflows/published`);
+    },
+    /** `B2557`. A copy of a published workflow, the caller's own: switched
+     *  off, every step to check, nothing secret carried (the file's rules).
+     *  → `{ workflow, notes, missing, destinations }` */
+    copyPublished(shareId, { tz } = {}) {
+      return call('POST', `/api/workflows/published/${enc(shareId)}/copy`, given({ tz }));
+    },
+    /** `B2557`. The groups the caller published this workflow to.
+     *  → `{ shares: [{ id, group, name, role }] }` */
+    listPublications(id) {
+      return call('GET', `/api/workflows/${enc(id)}/publish`);
+    },
+    /** `B2557`. Publish to one of the caller's groups. → `{ shares }` */
+    publishWorkflow(id, group) {
+      return call('POST', `/api/workflows/${enc(id)}/publish`, { group });
+    },
+    /** `B2557`. Take it back from a group. → `{ shares }` */
+    unpublishWorkflow(id, shareId) {
+      return call('DELETE', `/api/workflows/${enc(id)}/publish/${enc(shareId)}`);
+    },
     /** → `{ versions: [{ version, name, saved_at, source, step_count, current }] }` */
     listVersions(id) {
       return call('GET', `/api/workflows/${enc(id)}/versions`);

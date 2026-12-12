@@ -1,41 +1,47 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2488` — comments on a document.
+"""`B2488` — comments on a document; `B2557` — and who it is shared with.
 
 Registered onto the document router by `setup_document_routes`, behind the
-same `document_editor` gate as every other document route. Every comment
-belongs to a document its caller owns (`_verify_doc_owner`), so a person
-reads and writes comments only on their own documents. The rules for a
-comment's text live in `src/document_comments.py`.
+same `document_editor` gate as every other document route. Who may read or
+write what is `src/document_access.py`'s answer (team collaboration plan,
+phase 6): a document that is neither the caller's nor shared with them is
+*not found*. A viewer reads the comments, a commenter also writes and
+replies, an editor also resolves any thread; a comment's words are its
+author's to change, and its author's or the owner's to delete.
 
-  * `GET    /api/document/{doc_id}/comments` — open comments first, then the
-    resolved ones;
-  * `POST   /api/document/{doc_id}/comments` — `{quote, prefix, position, body}`;
+  * `GET    /api/document/{doc_id}/comments` — open threads first, then the
+    resolved ones, each thread's replies after it;
+  * `POST   /api/document/{doc_id}/comments` — `{quote, prefix, position, body}`,
+    or `{reply_to, body}` for a reply;
   * `PATCH  /api/document/{doc_id}/comments/{comment_id}` — a new `body`,
     `resolved`, or a new anchor once the editor has found the words again;
-  * `DELETE /api/document/{doc_id}/comments/{comment_id}`.
+  * `DELETE /api/document/{doc_id}/comments/{comment_id}`;
+  * `GET    /api/document/{doc_id}/shares`, `POST` `{name|group, role}`,
+    `DELETE /api/document/{doc_id}/shares/{share_id}` — the owner's;
+  * `GET    /api/documents/shared/with-me` — *Shared with you*.
 """
 
 import asyncio
 import logging
-import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from core.database import SessionLocal, Document, DocumentComment
+from core.database import SessionLocal
 from routes.document.document_folder_routes import _reader, _writer
-from routes.document.document_helpers import _verify_doc_owner
-from src import document_comments as dc
+from src import document_access as da
+from src.design_access import AccessRefused
 
 logger = logging.getLogger(__name__)
 
 
 class CommentCreate(BaseModel):
-    quote: str
+    quote: str = ""
     prefix: str = ""
     position: int = 0
     body: str
+    reply_to: Optional[str] = None
 
 
 class CommentUpdate(BaseModel):
@@ -46,89 +52,87 @@ class CommentUpdate(BaseModel):
     position: Optional[int] = None
 
 
-def _owned_doc(db, owner: str, doc_id: str) -> Document:
-    doc = db.query(Document).filter(Document.id == doc_id).first()
-    if not doc:
-        raise HTTPException(404, "Document not found")
-    _verify_doc_owner(db, doc, owner)
-    return doc
+class ShareBody(BaseModel):
+    name: Optional[str] = None
+    group: Optional[str] = None
+    role: str = "viewer"
 
 
-def _own(db, owner: str, doc_id: str, comment_id: str) -> DocumentComment:
-    _owned_doc(db, owner, doc_id)
-    c = (db.query(DocumentComment)
-         .filter(DocumentComment.id == comment_id, DocumentComment.document_id == doc_id)
-         .first())
-    if not c:
-        raise HTTPException(404, "Comment not found")
-    return c
-
-
-def _list(owner: str, doc_id: str) -> Dict[str, Any]:
+def _run(user: str, doc_id: str, at_least: str, work: Callable[[Any, Any], Any], *, write: bool = False) -> Any:
+    """Open the document for `user` at `at_least`, do `work`, and commit when
+    it writes. A refusal is its own status and sentence."""
     db = SessionLocal()
     try:
-        _owned_doc(db, owner, doc_id)
-        rows = db.query(DocumentComment).filter(DocumentComment.document_id == doc_id).all()
-        return {"comments": [dc.summary(c) for c in dc.ordered(rows)]}
-    finally:
-        db.close()
-
-
-def _create(owner: str, doc_id: str, req: CommentCreate) -> Dict[str, Any]:
-    try:
-        body = dc.clean_body(req.body)
-        anchor = dc.clean_anchor(req.quote, req.prefix, req.position)
-    except dc.CommentError as e:
-        raise HTTPException(400, str(e))
-    db = SessionLocal()
-    try:
-        _owned_doc(db, owner, doc_id)
-        c = DocumentComment(id=str(uuid.uuid4()), document_id=doc_id, owner=owner,
-                            body=body, resolved=False, **anchor)
-        db.add(c)
-        db.commit()
-        db.refresh(c)
-        return dc.summary(c)
+        access = da.document_access(db, user, doc_id, at_least)
+        out = work(db, access)
+        if write:
+            db.commit()
+        return out
+    except AccessRefused as e:
+        db.rollback()
+        raise HTTPException(e.status, e.sentence)
     except HTTPException:
         db.rollback()
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("Could not keep a document comment: %s: %s", type(e).__name__, e)
-        raise HTTPException(500, "Could not keep the comment. Try again.")
+        logger.warning("A document comment or share failed: %s: %s", type(e).__name__, e)
+        raise HTTPException(500, "That didn't save. Try again.")
     finally:
         db.close()
 
 
-def _update(owner: str, doc_id: str, comment_id: str, req: CommentUpdate) -> Dict[str, Any]:
-    db = SessionLocal()
-    try:
-        c = _own(db, owner, doc_id, comment_id)
-        try:
-            if req.body is not None:
-                c.body = dc.clean_body(req.body)
-            if req.quote is not None:
-                anchor = dc.clean_anchor(req.quote, req.prefix if req.prefix is not None else c.prefix,
-                                         req.position if req.position is not None else c.position)
-                c.quote, c.prefix, c.position = anchor["quote"], anchor["prefix"], anchor["position"]
-        except dc.CommentError as e:
-            raise HTTPException(400, str(e))
-        if req.resolved is not None:
-            c.resolved = bool(req.resolved)
-        db.commit()
-        db.refresh(c)
-        return dc.summary(c)
-    finally:
-        db.close()
+def _list(user: str, doc_id: str) -> Dict[str, Any]:
+    return _run(user, doc_id, "viewer", lambda db, a: {"comments": da.list_comments(db, a), "role": a.role})
 
 
-def _delete(owner: str, doc_id: str, comment_id: str) -> Dict[str, Any]:
-    db = SessionLocal()
-    try:
-        c = _own(db, owner, doc_id, comment_id)
-        db.delete(c)
+def _create(user: str, doc_id: str, req: CommentCreate) -> Dict[str, Any]:
+    def work(db, a):
+        row = da.create_comment(db, a, body=req.body, quote=req.quote, prefix=req.prefix,
+                                position=req.position, reply_to=req.reply_to)
         db.commit()
+        db.refresh(row)
+        return da.comment_view(db, a, row)
+    return _run(user, doc_id, "commenter", work)
+
+
+def _update(user: str, doc_id: str, comment_id: str, req: CommentUpdate) -> Dict[str, Any]:
+    def work(db, a):
+        row = da.update_comment(db, a, comment_id, body=req.body, resolved=req.resolved,
+                                quote=req.quote, prefix=req.prefix, position=req.position)
+        db.commit()
+        db.refresh(row)
+        return da.comment_view(db, a, row)
+    return _run(user, doc_id, "viewer", work)
+
+
+def _delete(user: str, doc_id: str, comment_id: str) -> Dict[str, Any]:
+    def work(db, a):
+        da.delete_comment(db, a, comment_id)
         return {"deleted": comment_id}
+    return _run(user, doc_id, "viewer", work, write=True)
+
+
+def _shares(user: str, doc_id: str) -> Dict[str, Any]:
+    return _run(user, doc_id, "owner", lambda db, a: {"shares": da.shares(db, a)})
+
+
+def _share(user: str, doc_id: str, req: ShareBody) -> Dict[str, Any]:
+    return _run(user, doc_id, "owner", lambda db, a: {"shares": da.share(db, a, req.model_dump())}, write=True)
+
+
+def _unshare(user: str, doc_id: str, share_id: str) -> Dict[str, Any]:
+    def work(db, a):
+        da.unshare(db, a, share_id)
+        db.flush()
+        return {"shares": [s for s in da.shares(db, a) if s["id"] != share_id]}
+    return _run(user, doc_id, "owner", work, write=True)
+
+
+def _with_me(user: str) -> Dict[str, Any]:
+    db = SessionLocal()
+    try:
+        return {"documents": da.shared_with(db, user)}
     finally:
         db.close()
 
@@ -150,3 +154,19 @@ def register_document_comment_routes(router: APIRouter) -> None:
     @router.delete("/api/document/{doc_id}/comments/{comment_id}")
     async def delete_document_comment(doc_id: str, comment_id: str, request: Request) -> Dict[str, Any]:
         return await asyncio.to_thread(_delete, _writer(request), doc_id, comment_id)
+
+    @router.get("/api/document/{doc_id}/shares")
+    async def list_document_shares(doc_id: str, request: Request) -> Dict[str, Any]:
+        return await asyncio.to_thread(_shares, _reader(request), doc_id)
+
+    @router.post("/api/document/{doc_id}/shares")
+    async def share_document(doc_id: str, request: Request, req: ShareBody) -> Dict[str, Any]:
+        return await asyncio.to_thread(_share, _writer(request), doc_id, req)
+
+    @router.delete("/api/document/{doc_id}/shares/{share_id}")
+    async def unshare_document(doc_id: str, share_id: str, request: Request) -> Dict[str, Any]:
+        return await asyncio.to_thread(_unshare, _writer(request), doc_id, share_id)
+
+    @router.get("/api/documents/shared/with-me")
+    async def documents_shared_with_me(request: Request) -> Dict[str, Any]:
+        return await asyncio.to_thread(_with_me, _reader(request))

@@ -1424,6 +1424,15 @@ function initializeEventListeners() {
   // each on its tab and with its `← <opener>` (`_openWindow`).
   let _wbModule = null;
   const _loadWorkbench = () => import('./js/workbench/workbench.js').then((m) => { _wbModule = m; return m; });
+  // `B2557`: the inbox's link to the workflows published to your groups opens
+  // the Automations room, whose shelf lists them.
+  const _openPublishedFromHash = () => {
+    if (window.location.hash !== '#/workflows/published') return;
+    _loadWorkbench().then((wb) => wb.openWorkbench({
+      room: 'automations', describeTrigger: tasksModule && tasksModule.scheduleLabel })).catch(() => {});
+  };
+  window.addEventListener('hashchange', _openPublishedFromHash);
+  _openPublishedFromHash();
   const _openWindow = {
     'memory-modal':   () => document.getElementById('tool-memory-btn')?.click(),
     'agents-modal':   () => import('./js/agents/agentsWindow.js').then((m) => m.openAgents()),

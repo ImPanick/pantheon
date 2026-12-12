@@ -279,6 +279,121 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
             raise HTTPException(404, "No research found for this session")
         return path
 
+    # ── `B2557`: a report shared to read (`src/research_access.py`) ──────────
+
+    def _owner_of(session_id: str) -> Optional[str]:
+        """Whose run this is: the running task's, else its file's."""
+        entry = research_handler._active_tasks.get(session_id)
+        if entry is not None:
+            return entry.get("owner") or None
+        path = _find_research_path(session_id)
+        if path is None:
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8")).get("owner") or None
+        except Exception:
+            return None
+
+    def _reads(session_id: str, user: str) -> bool:
+        """Whether `user` may read this run: theirs, or shared with them. Off
+        the event loop: a share is a database read."""
+        from core.database import SessionLocal
+        from src.research_access import may_read
+        owner = _owner_of(session_id)
+        if owner and owner == user:
+            return True
+        db = SessionLocal()
+        try:
+            return may_read(db, user, session_id, owner)
+        finally:
+            db.close()
+
+    def _share_work(user: str, session_id: str, op: str, body: Optional[dict] = None,
+                    share_id: Optional[str] = None) -> dict:
+        from core.database import SessionLocal
+        from src import research_access as ra
+        owner = _owner_of(session_id)
+        db = SessionLocal()
+        try:
+            if op == "list":
+                return {"shares": ra.shares(db, user, session_id, owner)}
+            if op == "share":
+                entry = research_handler._active_tasks.get(session_id) or {}
+                label = entry.get("query") or ""
+                if not label:
+                    path = _find_research_path(session_id)
+                    try:
+                        label = json.loads(path.read_text(encoding="utf-8")).get("query", "") if path else ""
+                    except Exception:
+                        label = ""
+                out = {"shares": ra.share(db, user, session_id, owner, label, body or {})}
+            else:
+                ra.unshare(db, user, session_id, owner, share_id or "")
+                db.flush()
+                out = {"shares": [x for x in ra.shares(db, user, session_id, owner) if x["id"] != share_id]}
+            db.commit()
+            return out
+        except ra.ResearchRefused as e:
+            db.rollback()
+            raise HTTPException(e.status, e.sentence)
+        finally:
+            db.close()
+
+    def _shared_with_me(user: str) -> dict:
+        from core.database import SessionLocal
+        from src.research_access import shared_with
+        db = SessionLocal()
+        try:
+            refs = shared_with(db, user)
+        finally:
+            db.close()
+        out = []
+        for r in refs:
+            entry = research_handler._active_tasks.get(r["id"])
+            if entry is not None and entry.get("owner") == r["owner"]:
+                out.append({**r, "query": entry.get("query", r["label"]), "status": entry.get("status", "running"),
+                            "progress": entry.get("progress", {}) if entry.get("status") == "running" else {}})
+                continue
+            path = _find_research_path(r["id"])
+            if path is None:
+                continue
+            try:
+                d = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if d.get("owner") != r["owner"]:
+                continue
+            out.append({**r, "query": d.get("query", r["label"]), "status": d.get("status", "done"),
+                        "completed_at": d.get("completed_at", 0), "source_count": len(d.get("sources", []))})
+        return {"research": out}
+
+    class ShareBody(BaseModel):
+        name: Optional[str] = None
+        group: Optional[str] = None
+
+    @router.get("/api/research/shared/with-me")
+    async def research_shared_with_me(request: Request):
+        return await asyncio.to_thread(_shared_with_me, _require_user(request))
+
+    @router.get("/api/research/{session_id}/shares")
+    async def research_shares(session_id: str, request: Request):
+        user = _require_user(request)
+        _validate_session_id(session_id)
+        return await asyncio.to_thread(_share_work, user, session_id, "list")
+
+    @router.post("/api/research/{session_id}/shares")
+    async def research_share(session_id: str, body: ShareBody, request: Request):
+        from src.auth_helpers import require_privilege
+        user = require_privilege(request, "can_use_research")
+        _validate_session_id(session_id)
+        return await asyncio.to_thread(_share_work, user, session_id, "share", body.model_dump())
+
+    @router.delete("/api/research/{session_id}/shares/{share_id}")
+    async def research_unshare(session_id: str, share_id: str, request: Request):
+        user = _require_user(request)
+        _validate_session_id(session_id)
+        return await asyncio.to_thread(_share_work, user, session_id, "unshare", None, share_id)
+
     @router.get("/api/research/active")
     async def research_active(request: Request):
         """List all currently active (running) research tasks."""
@@ -308,7 +423,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         # as no research does, so the reply still says nothing about a chat
         # this person does not own.
         none = {"status": "none", "active": False}
-        if not _owns_in_memory(session_id, user):
+        if not await asyncio.to_thread(_reads, session_id, user):   # `B2557`: or shared with them
             return none
         status = research_handler.get_status(session_id)
         if status is None:
@@ -354,7 +469,9 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         """Serve the visual HTML report for a completed research session."""
         user = _require_user(request)
         _validate_session_id(session_id)
-        _assert_owns_research(session_id, user)
+        _require_research_path(session_id)
+        if not await asyncio.to_thread(_reads, session_id, user):   # `B2557`: or shared with them
+            raise HTTPException(404, "Research not found")
         logger.info(f"Visual report requested for session {session_id}")
         try:
             html_content = research_handler.get_report_html(session_id)
@@ -464,7 +581,8 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         except Exception as e:
             raise HTTPException(500, f"Failed to read research: {e}")
         # SECURITY: 404 (not 403) so we don't leak that the report exists.
-        if data.get("owner") != user:
+        # `B2557`: a report shared with the caller is theirs to read.
+        if data.get("owner") != user and not await asyncio.to_thread(_reads, session_id, user):
             raise HTTPException(404, "Research not found")
         return data
 
@@ -505,7 +623,19 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                 raise HTTPException(404, "Research not found")
             json_path.unlink()
             deleted = True
+            # `B2557`: a deleted report is shared with no one.
+            await asyncio.to_thread(_end_shares, session_id, user)
         return {"deleted": deleted}
+
+    def _end_shares(session_id: str, user: str) -> None:
+        from core.database import SessionLocal
+        from src.research_access import gone
+        db = SessionLocal()
+        try:
+            gone(db, session_id, user, user)
+            db.commit()
+        finally:
+            db.close()
 
     # ------------------------------------------------------------------
     # Panel endpoints — launch research without a chat session
@@ -617,7 +747,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         """SSE stream of research progress events."""
         user = _require_user(request)
         _validate_session_id(session_id)
-        if not _owns_in_memory(session_id, user):
+        if not await asyncio.to_thread(_reads, session_id, user):   # `B2557`: or shared, to watch
             raise HTTPException(404, "No research found for this session")
         async def _generate():
             last_progress = None

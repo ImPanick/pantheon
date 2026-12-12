@@ -21,6 +21,11 @@ import { getDefaultChat } from './appConfig.js';   // `B1228`
 import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
 import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`
 
+// `B2557`. The inbox's links to a shared document, research report or the
+// workflows published to your groups: each opens where it lives
+// (`document.js`, `documentLibrary.js`, `workflows.js`), and is no chat id.
+const _SHARED_LINK = /^\/(documents|research|workflows)\//;
+
 const API_BASE = window.location.origin;
 
 let sessions = [];
@@ -2371,7 +2376,8 @@ export async function loadSessions() {
     // `code-ide` P12: on the Code page (`#/code…`, `codePage.js`) the last
     // chat is restored behind the page, as on a reload of any other window.
     const _onCodePage = /^\/(code|boards)(\/|$)/.test(hashId);   // and Boards (`boardsPage.js`)
-    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage) {
+    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage
+        || _SHARED_LINK.test(hashId)) {   // `B2557`
       hashId = '';
     }
     const _isFirstLoad = !sessionStorage.getItem('pan-session-active');
@@ -3341,6 +3347,7 @@ function _onHashChange() {
   const hashId = window.location.hash.replace('#', '');
   if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId)) return;
   if (/^\/(code|boards)(\/|$)/.test(hashId)) return;   // the Code and Boards pages route themselves (`codePage.js`, `boardsPage.js`)
+  if (_SHARED_LINK.test(hashId)) return;   // `B2557`: an inbox link to something shared, opened where it lives
   if (!hashId) {
     // `B1240`. Back (or Forward) onto an entry the back stack wrote with no
     // chat in it: the welcome screen the first chat was opened from. Only

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Document routes — CRUD for living documents with version history."""
 
-from src.owner_ids import owned as _owned  # `B2551`: account id first
+from src.owner_ids import account_id_of, owned as _owned  # `B2551`: account id first; `B2557`: version authors
 import asyncio
 import uuid
 import logging
@@ -78,7 +78,7 @@ def _email_source_key(content: str) -> tuple[str, str]:
 
 from routes.document_helpers import (
     DocumentCreate, DocumentUpdate, DocumentPatch,
-    _doc_to_dict, _version_to_dict,
+    _doc_to_dict, _version_to_dict, _open_doc, _doc_for,
     _verify_doc_owner, _owner_session_filter,
     _pdf_export_name, _resolve_user_upload_path, _assert_pdf_marker_upload_owned, _derive_title,
     _PDF_RENDER_SCALE,
@@ -724,9 +724,12 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
 
             rows = q.offset(offset).limit(limit).all()
 
+            from src.document_access import counts as share_counts
+            shared_n = share_counts(db, user)
             documents = []
             for doc, session_name in rows:
                 documents.append({
+                    "share_count": shared_n.get(doc.id, 0),   # `B2557`
                     "id": doc.id,
                     "session_id": doc.session_id,
                     "session_name": session_name,
@@ -785,11 +788,8 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         user = get_current_user(request)
         db = SessionLocal()
         try:
-            doc = db.query(Document).filter(Document.id == doc_id).first()
-            if not doc:
-                raise HTTPException(404, "Document not found")
-            _verify_doc_owner(db, doc, user)
-            return _doc_to_dict(doc)
+            # `B2557`: its owner's, or shared with the caller.
+            return _doc_for(_open_doc(db, user, doc_id), db)
         finally:
             db.close()
 
@@ -965,10 +965,13 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         user = get_current_user(request)
         db = SessionLocal()
         try:
-            doc = db.query(Document).filter(Document.id == doc_id).first()
-            if not doc:
-                raise HTTPException(404, "Document not found")
-            _verify_doc_owner(db, doc, user)
+            # `B2557`: the owner, or an editor it is shared with.
+            access = _open_doc(db, user, doc_id, "editor")
+            doc = access.doc
+            from src import document_access as da
+            from src.design_access import AccessRefused
+            if not da.base_is_current(doc, req.base):
+                raise HTTPException(409, {"error": "document_changed", "document": _doc_for(access, db)})
 
             incoming_content = req.content
             from src.agent_tools.document_tools import _coerce_email_document_content, _looks_like_email_document
@@ -984,10 +987,17 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             # Skip if content is identical unless the caller explicitly wants
             # a checkpoint version from the current editor state.
             if doc.current_content == incoming_content and not req.force_version:
-                return _doc_to_dict(doc)
+                return _doc_for(access, db)
 
-            _reserve_document_uploads(user, incoming_content)
-            _assert_pdf_marker_upload_owned(request, incoming_content, user, upload_handler)
+            if access.mine:
+                _reserve_document_uploads(user, incoming_content)
+                _assert_pdf_marker_upload_owned(request, incoming_content, user, upload_handler)
+            else:
+                try:
+                    da.check_editor_content(access, incoming_content)
+                except AccessRefused as e:
+                    raise HTTPException(e.status, e.sentence)
+            author_id = account_id_of(user)
 
             # Check if we can coalesce with the latest version
             latest_ver = db.query(DocumentVersion).filter(
@@ -997,7 +1007,8 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             now = datetime.now(timezone.utc)
             coalesced = False
             if (latest_ver and latest_ver.source == "user"
-                    and latest_ver.summary == AUTOSAVE_SUMMARY and not req.force_version):
+                    and latest_ver.summary == AUTOSAVE_SUMMARY and not req.force_version
+                    and da.may_coalesce(latest_ver, author_id)):
                 ver_time = latest_ver.created_at
                 if ver_time.tzinfo is None:
                     ver_time = ver_time.replace(tzinfo=timezone.utc)
@@ -1021,6 +1032,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                     # nothing is not given the autosave's label.
                     summary=req.summary or ("Saved version" if req.force_version else AUTOSAVE_SUMMARY),
                     source="user",
+                    author_id=author_id,
                 )
                 doc.version_count = new_ver
                 db.add(ver)
@@ -1034,7 +1046,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 # checkpoint of the same text is a version, not an edit); once
                 # a minute per document however often the editor saves.
                 _document_updated(doc)
-            return _doc_to_dict(doc)
+            return _doc_for(access, db)
         except HTTPException:
             raise
         except Exception as e:
@@ -1099,6 +1111,9 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 raise HTTPException(404, "Document not found")
             _verify_doc_owner(db, doc, user)
             doc.is_active = False
+            # `B2557`: a deleted document is shared with no one.
+            from src.document_access import gone
+            gone(db, doc, user)
             # Closed/deleted — drop the in-memory active-doc pointer so it isn't
             # re-injected into a later, unrelated chat (#1160).
             try:
@@ -1122,14 +1137,12 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         user = get_current_user(request)
         db = SessionLocal()
         try:
-            # Verify ownership before listing versions
-            doc = db.query(Document).filter(Document.id == doc_id).first()
-            if not doc:
-                raise HTTPException(404, "Document not found")
-            _verify_doc_owner(db, doc, user)
+            # `B2557`: anyone the document reaches reads its versions.
+            _open_doc(db, user, doc_id)
             versions = db.query(DocumentVersion).filter(
                 DocumentVersion.document_id == doc_id
             ).order_by(DocumentVersion.version_number.desc()).all()
+            from src.document_access import version_author
             return [{
                 "id": v.id,
                 "version_number": v.version_number,
@@ -1137,6 +1150,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 "summary": v.summary,
                 "source": v.source,
                 "created_at": v.created_at.isoformat() if v.created_at else None,
+                "author": version_author(v),
             } for v in versions]
         finally:
             db.close()
@@ -1147,11 +1161,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         user = get_current_user(request)
         db = SessionLocal()
         try:
-            # Verify ownership
-            doc = db.query(Document).filter(Document.id == doc_id).first()
-            if not doc:
-                raise HTTPException(404, "Document not found")
-            _verify_doc_owner(db, doc, user)
+            _open_doc(db, user, doc_id)   # `B2557`
             ver = db.query(DocumentVersion).filter(
                 DocumentVersion.document_id == doc_id,
                 DocumentVersion.version_number == num,
@@ -1168,10 +1178,9 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         user = get_current_user(request)
         db = SessionLocal()
         try:
-            doc = db.query(Document).filter(Document.id == doc_id).first()
-            if not doc:
-                raise HTTPException(404, "Document not found")
-            _verify_doc_owner(db, doc, user)
+            # `B2557`: the owner, or an editor.
+            access = _open_doc(db, user, doc_id, "editor")
+            doc = access.doc
 
             old_ver = db.query(DocumentVersion).filter(
                 DocumentVersion.document_id == doc_id,
@@ -1188,6 +1197,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 content=old_ver.content,
                 summary=f"Restored from v{num}",
                 source="user",
+                author_id=account_id_of(user),
             )
             moved = doc.current_content != old_ver.content
             doc.current_content = old_ver.content
@@ -1197,7 +1207,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             db.refresh(doc)
             if moved:
                 _document_updated(doc)   # `B1862`: a restore that changes the text
-            return _doc_to_dict(doc)
+            return _doc_for(access, db)
         except HTTPException:
             raise
         except Exception as e:

@@ -15,6 +15,8 @@ import { makeWindowDraggable } from './windowDrag.js';
 import { langIcon } from './langIcons.js';
 import { registerMenuDismiss, dismissOrRemove } from './escMenuStack.js';
 import backStack from './backStack.js';   // `P23-01`
+import { drawShared } from './sharedWithMe.js';   // `B2557`: Shared with you
+import { openShareDialog } from './shareDialog.js';   // `B2557`: share a report
 import { chevronIcon } from './icons.js';
 import {
   folderApi, renderFolderBar, showFolderPicker, showFolderMenu, removeFolderFlow,
@@ -47,6 +49,17 @@ export function initLibrary(config) {
   _openPanel      = config.openPanel;
   _addDocToTabs   = config.addDocToTabs;
   _syncDocIndicator = config.syncDocIndicator;
+  // `B2557`: the inbox links a report shared with you as `#/research/<id>`.
+  window.addEventListener('hashchange', _maybeOpenSharedResearchFromHash);
+  _maybeOpenSharedResearchFromHash();
+}
+
+/** `#/research/<id>`: the Library's Research tab, that shared report in view. */
+function _maybeOpenSharedResearchFromHash() {
+  const m = (window.location.hash || '').match(/^#\/research\/([^/?#]+)$/);
+  if (!m) return;
+  if (_libraryOpen) closeLibrary();
+  openLibrary({ tab: 'research', focus: decodeURIComponent(m[1]) });
 }
 
 // ── Library state ──
@@ -360,6 +373,7 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
     // "Load more" page, so a delete, an archive or the agent filing something
     // is reflected in the bar the next time the list is.
     if (!append) libraryRefreshFolders();
+    if (!append) _drawSharedDocs();   // `B2557`
 
     try {
       const res = await fetch(`${API_BASE}/api/documents/library?${params}`);
@@ -405,6 +419,17 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
         });
       }
     }
+  }
+
+  // `B2557`: documents someone shared with this account, above the person's
+  // own. Not in the Archived view, which is the person's own archive.
+  function _drawSharedDocs() {
+    const host = document.getElementById('doclib-shared-docs');
+    if (!host) return;
+    if (_libraryArchivedView) { host.hidden = true; host.replaceChildren(); return; }
+    drawShared(host, 'documents', {
+      open: (doc) => libraryOpenDocument({ id: doc.id, session_id: null }),
+    });
   }
 
   function libraryRenderStats() {
@@ -2365,6 +2390,7 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
               <button class="memory-toolbar-btn danger" id="doclib-research-bulk-delete" style="position:relative;top:-2px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>Delete</button>
               <button class="memory-toolbar-btn" id="doclib-research-bulk-cancel" title="Cancel (Esc)" style="margin-left:4px;padding:3px 6px;position:relative;top:-2px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
             </div>
+            <div id="doclib-shared-research" class="doclib-shared" hidden></div>
             <div id="doclib-research-grid" class="doclib-grid"></div>
           </div>
           <div data-doclib-panel="documents" class="admin-card" style="flex:1;display:flex;flex-direction:column;overflow:hidden;">
@@ -2396,6 +2422,7 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
               <button id="doclib-bulk-actions" class="memory-toolbar-btn" style="position:relative;top:-2px;margin-left:auto;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>Actions <span style="opacity:0.55;font-size:9px;">&#9660;</span></button>
               <button id="doclib-bulk-cancel" class="memory-toolbar-btn" title="Cancel (Esc)" style="margin-left:4px;margin-right:4px;padding:3px 6px;position:relative;top:-2px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
             </div>
+            <div id="doclib-shared-docs" class="doclib-shared" hidden></div>
             <div class="doclib-grid" id="doclib-grid"></div>
             <button class="doclib-load-more" id="doclib-load-more" style="display:none">Load more</button>
           </div>
@@ -3478,6 +3505,7 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
     let _researchSearch = '';
     let _researchSelectMode = false;
     let _researchArchivedView = false;
+    let _researchFocus = (opts && opts.focus) || null;   // `B2557`: a shared report the inbox linked to
     const _researchSelected = new Set();
 
     async function _renderLibResearch() {
@@ -3513,6 +3541,33 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
         return;
       }
       _renderResearchGrid();
+      // `B2557`: reports someone shared with this account. A finished one
+      // opens read-only; a running one says how far it has got.
+      const sharedHost = document.getElementById('doclib-shared-research');
+      if (sharedHost && _researchArchivedView) { sharedHost.hidden = true; sharedHost.replaceChildren(); }
+      else if (sharedHost) {
+        drawShared(sharedHost, 'research', {
+          focus: _researchFocus,
+          open: (r) => {
+            if (r.status === 'running') {
+              uiModule.showToast('That research is still running. Its report opens here once it finishes.');
+              return;
+            }
+            _openResearchReport(r.id);
+          },
+        });
+        _researchFocus = null;
+      }
+    }
+
+    function _openResearchReport(id) {
+      const a = document.createElement('a');
+      a.href = '/api/research/report/' + encodeURIComponent(id);
+      a.target = '_blank';
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
     }
 
     // Toggle inline preview for a research row. Mirrors _toggleChatPreview
@@ -3582,6 +3637,11 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
           // Discuss is hidden in the Archive so the footer matches chat
           // (Delete + Restore + Open).
           (item.archived ? '' :
+          '<button class="doclib-chat-share-btn">' +
+            '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>' +
+            'Share' +
+          '</button>') +
+          (item.archived ? '' :
           '<button class="doclib-chat-discuss-btn">' +
             '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>' +
             'Discuss' +
@@ -3613,16 +3673,21 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
           if (uiModule) uiModule.showError('Could not start discussion: ' + (err.message || err));
         }
       });
+      const shareBtn = preview.querySelector('.doclib-chat-share-btn');
+      if (shareBtn) shareBtn.addEventListener('click', (e) => {   // `B2557`
+        e.stopPropagation();
+        openShareDialog({
+          url: `${API_BASE}/api/research/${encodeURIComponent(item.id)}/shares`,
+          oneUrl: (id) => `${API_BASE}/api/research/${encodeURIComponent(item.id)}/shares/${encodeURIComponent(id)}`,
+          title: `Share “${item.query || item.title || 'this research'}”`,
+          lead: 'They can read the report and its sources, and watch it while it runs. Nobody else can change or delete it.',
+          roles: ['viewer'],
+        });
+      });
       const openBtn = preview.querySelector('.doclib-chat-open-btn');
       if (openBtn) openBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const a = document.createElement('a');
-        a.href = '/api/research/report/' + item.id;
-        a.target = '_blank';
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        _openResearchReport(item.id);
       });
       const delBtn = preview.querySelector('.doclib-chat-delete-btn');
       if (delBtn) delBtn.addEventListener('click', async (e) => {

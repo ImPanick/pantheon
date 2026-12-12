@@ -17,6 +17,8 @@ import docTemplates from './docTemplates.js';   // `B2485`: templates to reuse
 import mdDocx from './mdDocx.js';   // `B2486`: Word export that keeps the formatting
 import mdOutline from './mdOutline.js';   // `B2487`: the outline menu
 import mdComments from './mdComments.js';   // `B2488`: comments on the words
+import { offerMentions } from './mentions.js';   // `B2557`: "@name" in a comment
+import { openShareDialog } from './shareDialog.js';   // `B2557`: sharing a document
 import codeRunnerModule from './codeRunner.js';
 import { langIcon } from './langIcons.js';
 import spinnerModule from './spinner.js';
@@ -4841,7 +4843,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // can see the contents on the very next message. Idempotent + skipped
     // once per session per doc to avoid hammering the VL model on every
     // switch — track via a sentinel on the doc object.
-    if (isPdf && !doc._ocrTriggered) {
+    if (isPdf && !doc._ocrTriggered && !doc.shared) {
       doc._ocrTriggered = true;
       (async () => {
         try {
@@ -4914,6 +4916,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
     renderTabs();
     _syncHeaderActions();
+    _applySharedMode(doc);   // `B2557`
 
     // Restore any persisted suggestions for this doc
     if (_activeSuggestions.length === 0) {
@@ -5244,7 +5247,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
              (No backticks in here: this comment lives inside a template
              literal, and one backtick ends the string.) -->
         <button id="doc-find-btn" class="doc-action-icon-btn" title="Find in this document" style="opacity:0.7;gap:4px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><span style="font-size:11px;">Find</span></button>
+        <span id="doc-shared-badge" class="doc-shared-badge" hidden></span>
         <span style="flex:1"></span>
+        <button id="doc-share-btn" class="doc-action-icon-btn" title="Share this document" style="display:none;opacity:0.85;gap:4px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg><span style="font-size:11px;">Share</span></button>
         <button id="doc-export-pdf-btn" class="doc-action-icon-btn" title="Export PDF" style="display:none;opacity:0.7;gap:4px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg> <span style="font-size:11px;">Export PDF</span></button>
         <button id="doc-pdf-view-btn" class="doc-action-icon-btn" title="Toggle PDF view" style="display:none;opacity:0.7;gap:4px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg> <span style="font-size:11px;">PDF</span></button>
         <select id="doc-language-select" class="doc-language-select">
@@ -6480,6 +6485,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         e.preventDefault();
         _openFindBar();
       });
+      pane.querySelector('#doc-share-btn')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        _openDocShare();
+      });
 
       // Find, on the editor pane only. `H20`.
       //
@@ -7212,11 +7221,16 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const toast = (msg) => uiModule?.showToast?.(msg);
     const a = ta.selectionStart;
     const b = ta.selectionEnd;
+    // `B2557`: on a shared document, a viewer reads the comments only.
+    const role = docs.get(docId)?.shared?.role || 'owner';
+    const mayComment = role !== 'viewer';
     const list = document.createElement('div');
     list.className = 'md-comments-list';
     let showResolved = false;
 
-    if (b > a && ta.value.slice(a, b).trim()) {
+    if (!mayComment) {
+      menu.appendChild(note('You can read the comments. Ask the owner if you need to add one.', 'md-comments-hint'));
+    } else if (b > a && ta.value.slice(a, b).trim()) {
       const anchor = mdComments.anchorOf(ta.value, a, b);
       const form = document.createElement('form');
       form.className = 'md-comment-new';
@@ -7232,6 +7246,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       save.className = 'md-comment-save';
       save.textContent = 'Comment';
       form.append(quote, field, save);
+      offerMentions(field);   // `B2557`: "@name" tells that person
       form.addEventListener('submit', (ev) => {
         ev.preventDefault();
         const body = field.value.trim();
@@ -7261,15 +7276,17 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       btn.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(btn); });
       return btn;
     };
-    const draw = (comments) => {
-      list.replaceChildren();
-      const open = comments.filter((c) => !c.resolved);
-      const done = comments.filter((c) => c.resolved);
-      if (!comments.length) list.appendChild(note('No comments yet.'));
-      else if (!open.length && !showResolved) list.appendChild(note('Every comment is resolved.'));
-      for (const c of showResolved ? comments : open) {
-        const row = document.createElement('div');
-        row.className = 'md-comment' + (c.resolved ? ' is-resolved' : '');
+    // `B2557`: one line saying who wrote it, grayed once they can no longer
+    // open the document (they left, or it was taken back from them).
+    const byline = (c) => {
+      const by = note(c.author || 'Someone', 'md-comment-by' + (c.author_left ? ' is-left' : ''));
+      if (c.author_left) by.title = 'No longer has this document';
+      return by;
+    };
+    const drawOne = (c, isReply) => {
+      const row = document.createElement('div');
+      row.className = 'md-comment' + (c.resolved ? ' is-resolved' : '') + (isReply ? ' is-reply' : '');
+      if (!isReply && c.quote) {
         const go = button('“' + mdComments.snippet(c.quote) + '”', 'md-comment-go', () => {
           const at = mdComments.locate(ta.value, c);
           if (!at) {
@@ -7280,27 +7297,105 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
           }
           menu.remove();
           _selectAndShow(ta, at.from, at.to);
-          if (at.moved) {
+          if (at.moved && mayComment) {
             const fresh = mdComments.anchorOf(ta.value, at.from, at.to);
             api.update(c.id, fresh).catch(() => { /* a stale position still finds its words */ });
           }
         });
         go.title = 'Go to these words';
-        const body = note(c.body, 'md-comment-body');
-        const acts = document.createElement('div');
-        acts.className = 'md-comment-actions';
-        acts.append(
-          button(c.resolved ? 'Reopen' : 'Resolve', 'md-comment-act', (btn) => {
-            btn.disabled = true;
-            api.update(c.id, { resolved: !c.resolved }).then(load).catch((err) => { btn.disabled = false; toast(err.message); });
-          }),
-          button('Delete', 'md-comment-act md-comment-delete', (btn) => {
-            btn.disabled = true;
-            api.remove(c.id).then(load).catch((err) => { btn.disabled = false; toast(err.message); });
-          }),
-        );
-        row.append(go, body, acts);
-        list.appendChild(row);
+        row.appendChild(go);
+      }
+      const body = note(c.body, 'md-comment-body');
+      row.append(byline(c), body);
+      const acts = document.createElement('div');
+      acts.className = 'md-comment-actions';
+      if (c.may_reply) {
+        acts.appendChild(button('Reply', 'md-comment-act', () => {
+          if (row.querySelector('.md-comment-reply')) return;
+          const form = document.createElement('form');
+          form.className = 'md-comment-new md-comment-reply';
+          const field = document.createElement('textarea');
+          field.className = 'md-comment-input';
+          field.rows = 2;
+          field.maxLength = 4000;
+          field.placeholder = 'Reply';
+          field.setAttribute('aria-label', 'Reply to this comment');
+          const send = document.createElement('button');
+          send.type = 'submit';
+          send.className = 'md-comment-save';
+          send.textContent = 'Reply';
+          form.append(field, send);
+          form.addEventListener('submit', (ev) => {
+            ev.preventDefault();
+            const text = field.value.trim();
+            if (!text || send.disabled) return;
+            send.disabled = true;
+            api.reply(c.id, text).then(load).catch((err) => { send.disabled = false; toast(err.message); });
+          });
+          field.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); form.requestSubmit(); }
+          });
+          offerMentions(field);
+          row.appendChild(form);
+          field.focus({ preventScroll: true });
+        }));
+      }
+      if (c.may_edit) {
+        // Its words are its author's: Edit turns them into a box, Save keeps it.
+        let field = null;
+        acts.appendChild(button('Edit', 'md-comment-act', (btn) => {
+          if (!field) {
+            field = document.createElement('textarea');
+            field.className = 'md-comment-input';
+            field.rows = 3;
+            field.maxLength = 4000;
+            field.value = c.body;
+            field.setAttribute('aria-label', 'Edit the comment');
+            offerMentions(field);
+            body.replaceWith(field);
+            btn.textContent = 'Save';
+            field.focus({ preventScroll: true });
+            return;
+          }
+          const text = field.value.trim();
+          if (!text || btn.disabled) return;
+          btn.disabled = true;
+          api.update(c.id, { body: text }).then(load).catch((err) => { btn.disabled = false; toast(err.message); });
+        }));
+      }
+      if (c.may_resolve) {
+        acts.appendChild(button(c.resolved ? 'Reopen' : 'Resolve', 'md-comment-act', (btn) => {
+          btn.disabled = true;
+          api.update(c.id, { resolved: !c.resolved }).then(load).catch((err) => { btn.disabled = false; toast(err.message); });
+        }));
+      }
+      if (c.may_delete) {
+        acts.appendChild(button('Delete', 'md-comment-act md-comment-delete', (btn) => {
+          btn.disabled = true;
+          api.remove(c.id).then(load).catch((err) => { btn.disabled = false; toast(err.message); });
+        }));
+      }
+      if (acts.childElementCount) row.appendChild(acts);
+      return row;
+    };
+    const draw = (comments) => {
+      list.replaceChildren();
+      // Each thread: its first comment, then the replies under it.
+      const threads = [];
+      for (const c of comments) {
+        if (!c.reply_to) threads.push({ root: c, replies: [] });
+        else if (threads.length && threads[threads.length - 1].root.id === c.reply_to) threads[threads.length - 1].replies.push(c);
+      }
+      const open = threads.filter((t) => !t.root.resolved);
+      const done = threads.filter((t) => t.root.resolved);
+      if (!threads.length) list.appendChild(note('No comments yet.'));
+      else if (!open.length && !showResolved) list.appendChild(note('Every comment is resolved.'));
+      for (const t of showResolved ? threads : open) {
+        const thread = document.createElement('div');
+        thread.className = 'md-comment-thread';
+        thread.appendChild(drawOne(t.root, false));
+        for (const r of t.replies) thread.appendChild(drawOne(r, true));
+        list.appendChild(thread);
       }
       if (done.length) {
         list.appendChild(button(showResolved ? 'Hide resolved' : `Show resolved (${done.length})`, 'md-comments-toggle', () => {
@@ -8465,8 +8560,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   // preventDefault, so they don't change the hash); this covers refresh
   // and pasted/typed document URLs, which previously did nothing.
   function _maybeOpenDocFromHash() {
-    const m = (window.location.hash || '').match(/^#document-(.+)$/);
-    if (m) loadDocument(m[1]);
+    const h = window.location.hash || '';
+    const m = h.match(/^#document-(.+)$/) || h.match(/^#\/documents\/([^/?#]+)$/);   // `B2557`: the inbox's link
+    if (m) loadDocument(decodeURIComponent(m[1]));
   }
 
   /** Open panel and ensure a document exists, creating a session if needed */
@@ -8613,7 +8709,79 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       // `P23-08` (DOCS-M-6): false = this server cannot draw the PDF's pages;
       // undefined = not a PDF, or an answer that does not say.
       canRenderPages: (typeof doc.can_render_pages === 'boolean') ? doc.can_render_pages : existing?.canRenderPages,
+      // `B2557`: a document someone shared (`{owner, role}`), how many people
+      // the owner's own document is shared with, and the text the server last
+      // had, which a save names so two people's edits never overwrite.
+      shared: doc.shared || null,
+      shareCount: doc.share_count || 0,
+      base: doc.current_content ?? doc.content ?? '',
     });
+  }
+
+  // ── `B2557`: sharing ───────────────────────────────────────────────────
+  const _SHARE_ROLE_WORDS = { viewer: 'can view', commenter: 'can comment', editor: 'can edit' };
+
+  /** Who else may open the active document: the owner's dialog. */
+  function _openDocShare() {
+    const doc = docs.get(activeDocId);
+    if (!doc || doc.shared) return;
+    openShareDialog({
+      url: `${API_BASE}/api/document/${encodeURIComponent(doc.id)}/shares`,
+      oneUrl: (id) => `${API_BASE}/api/document/${encodeURIComponent(doc.id)}/shares/${encodeURIComponent(id)}`,
+      title: `Share “${doc.title || 'Untitled'}”`,
+      lead: 'They find it under Shared with you in their Library. Editors change the text; the pictures and the PDF it came from stay yours.',
+      roles: ['viewer', 'commenter', 'editor'],
+      onChange: (shares) => { doc.shareCount = shares.length; },
+    });
+  }
+
+  /** A shared document reads as whose it is, and a viewer's or commenter's
+   *  editor is read-only. The owner gets the Share button. */
+  function _applySharedMode(doc) {
+    const shared = doc && doc.shared;
+    const readOnly = !!shared && shared.role !== 'editor';
+    const ta = document.getElementById('doc-editor-textarea');
+    if (ta) ta.readOnly = readOnly;
+    document.getElementById('doc-editor-actions')?.classList.toggle('is-read-only', readOnly);
+    const btn = document.getElementById('doc-share-btn');
+    if (btn) btn.style.display = doc && !shared ? '' : 'none';
+    const badge = document.getElementById('doc-shared-badge');
+    if (badge) {
+      badge.hidden = !shared;
+      badge.textContent = shared
+        ? `Shared by ${shared.owner || 'its owner'} · you ${_SHARE_ROLE_WORDS[shared.role] || shared.role}`
+        : '';
+    }
+  }
+
+  /** `B2557`: the save was refused because someone saved first. Theirs stays
+   *  as a version either way; the person picks which text goes on. */
+  async function _resolveDocConflict(docId, localDoc, current) {
+    if (!localDoc || localDoc._conflictOpen) return false;
+    localDoc._conflictOpen = true;
+    try {
+      const keepMine = uiModule?.styledConfirm
+        ? await uiModule.styledConfirm(
+          `Someone else saved “${localDoc.title || 'this document'}” while you were editing. Keep your text, or show theirs? Theirs stays in the version history if you keep yours.`,
+          { title: 'Edited by someone else', confirmText: 'Keep mine', cancelText: 'Show theirs' })
+        : false;
+      if (current) {
+        localDoc.base = current.current_content ?? '';
+        localDoc.version = current.version_count || localDoc.version;
+      }
+      if (keepMine) return true;
+      // Theirs: your text goes to the clipboard first, so nothing typed is lost.
+      try { await uiModule?.copyText?.(localDoc.content || ''); } catch (_) { /* the dialog said what happens */ }
+      localDoc.content = localDoc.base;
+      if (activeDocId === docId) {
+        const ta = document.getElementById('doc-editor-textarea');
+        if (ta) { ta.value = localDoc.base; syncHighlighting(); }
+      }
+      uiModule?.showToast?.('Showing their version. Your text is on the clipboard.');
+      return false;
+    } finally {
+      localDoc._conflictOpen = false;
+    }
   }
 
   /** Populate the editor with document data (used internally) */
@@ -10640,6 +10808,11 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     saveCurrentToMap();
     const localDoc = docs.get(savingDocId);
     const contentToSave = localDoc?.content ?? textarea.value;
+    // `B2557`: a viewer or commenter has nothing to save, and a document
+    // more than one person can edit names the text this edit started from.
+    if (localDoc?.shared && localDoc.shared.role !== 'editor') return false;
+    if (localDoc?._conflictOpen) return false;
+    const base = localDoc && (localDoc.shared || localDoc.shareCount) ? localDoc.base : undefined;
 
     try {
       const res = await fetch(`${API_BASE}/api/document/${savingDocId}`, {
@@ -10650,8 +10823,16 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
           content: contentToSave,
           force_version: !!forceVersion,
           summary: forceVersion ? 'Saved version' : undefined,
+          base,
         }),
       });
+      if (res.status === 409) {
+        const detail = (await res.json().catch(() => ({})))?.detail || {};
+        if (await _resolveDocConflict(savingDocId, localDoc, detail.document)) {
+          return saveDocument({ silent, forceVersion });
+        }
+        return false;
+      }
       if (res.status === 404) {
         if (silent && localDoc?.language === 'email') {
           return false;
@@ -10676,6 +10857,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (docs.has(savingDocId)) {
         docs.get(savingDocId).version = doc.version_count || 1;
         docs.get(savingDocId).content = contentToSave;
+        docs.get(savingDocId).base = doc.current_content ?? contentToSave;   // `B2557`
       }
       _syncDocIndicator();
       if (!silent && uiModule) uiModule.showToast(forceVersion ? 'New version saved' : 'Document saved');

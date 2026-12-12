@@ -49,7 +49,7 @@ KEPT_EVENT_KINDS = ("label_audit",)
 
 #: `B2550`. Columns that name a person on a row filed under someone else: a
 #: card, comment or feed entry on another person's board, a note on another
-#: person's design. `(table, column, erase, exported)`: an erase writes
+#: person's design, a comment on another person's document. `(table, column, erase, exported)`: an erase writes
 #: `FORMER_MEMBER` over a contribution and keeps its words (the owner,
 #: 2026-12-11: *"Nothing they commented on or contributed is deleted"*) and
 #: clears an assignment; the export carries what the person wrote. A rename
@@ -59,6 +59,7 @@ PERSON_REFERENCES = (
     ("board_card_comments", "author", "former", True),
     ("board_cards", "created_by", "former", True),
     ("design_notes", "author", "former", True),
+    ("document_comments", "author", "former", True),   # `B2557`: a comment on a shared document
     ("board_card_events", "actor", "former", False),
     ("board_cards", "assignee", "clear", False),
 )

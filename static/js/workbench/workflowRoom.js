@@ -56,6 +56,7 @@ import { createWorkflowPanels } from './workflowPanels.js';
 import { needLine, needDoor, NEED_DOORS } from './stepFields.js';
 import { runStatusTone, runStatusLabel, RUN_ACTIVE_STATUSES, RUN_PARKED_STATUSES } from '../runStatus.js';
 import { registerMenuDismiss } from '../escMenuStack.js';
+import { openShareDialog } from '../shareDialog.js';   // `B2557`: publish to a group
 
 const OUTCOME_MARKS = { ok: '✓', error: '✗', pending: '…', info: '·', none: '○' };
 /** The shelf's first entry: the canvas `P22-02` shipped. */
@@ -284,6 +285,14 @@ export function mountAutomations(host, opts = {}) {
   newSay.setAttribute('role', 'status');
   newSay.setAttribute('aria-live', 'polite');
   for (const n of [describeGroup, fileGroup, newSay]) newForm.appendChild(n);
+  // `B2557`. Workflows members of the person's groups published there, each
+  // to take a copy of (`listPublished`, `copyPublished`).
+  const publishedBox = _el('section', 'wf-published');
+  publishedBox.hidden = true;
+  publishedBox.setAttribute('aria-label', 'Published to your groups');
+  const publishedList = _el('ul', 'wf-published-list');
+  publishedBox.appendChild(_el('h3', 'wf-published-head', 'Published to your groups'));
+  publishedBox.appendChild(publishedList);
   const shelfNote = _el('p', 'wf-shelf-note');
   shelfNote.setAttribute('role', 'status');
   // At phone width the shelf is one row at the top — this select and *New
@@ -319,7 +328,7 @@ export function mountAutomations(host, opts = {}) {
   tuck(tuckedBefore, false);
   // The pick's words stay the shelf's first line (`B1241`); the tuck is drawn
   // above them (`order`), at the shelf's top corner.
-  for (const n of [pickLabel, tuckBtn, shelfList, newWfBtn, newForm, shelfNote]) shelf.appendChild(n);
+  for (const n of [pickLabel, tuckBtn, shelfList, newWfBtn, newForm, publishedBox, shelfNote]) shelf.appendChild(n);
 
   const main = _el('div', 'wf-main');
   const ask = _el('div', 'wf-ask');
@@ -369,6 +378,8 @@ export function mountAutomations(host, opts = {}) {
   // (the route was there; nothing called it, and the Tasks window refuses to
   // delete a workflow's start).
   const dupBtn = _button('wf-duplicate', 'Duplicate', 'Make a copy of the saved workflow, switched off, to change without touching this one');
+  // `B2557`. Offered to a group the person is in, whose members copy it.
+  const publishBtn = _button('wf-publish', 'Publish…', 'Offer the saved workflow to a group you are in. Members take their own copy, switched off and with nothing secret in it.');
   const deleteBtn = _button('wf-delete', 'Delete…', 'Delete this workflow, its start and its versions. Asks first.');
   const dryBtn = _button('wf-dry', 'Show me what this would do',
     'Plans a run of the saved workflow and shows the plan on the canvas. Nothing runs and nothing changes.');
@@ -392,7 +403,7 @@ export function mountAutomations(host, opts = {}) {
   switchGroup.appendChild(switchWord);
   switchGroup.appendChild(chainBtn);
   const runGroup = _el('span', 'wf-bar-group wf-bar-runs');
-  for (const n of [versionsBtn, runBtn, dryBtn, exportBtn, dupBtn, deleteBtn]) runGroup.appendChild(n);
+  for (const n of [versionsBtn, runBtn, dryBtn, exportBtn, dupBtn, publishBtn, deleteBtn]) runGroup.appendChild(n);
   // `P23-06` (WB-U-13). On a phone the toolbar took 280 px over a 434 px
   // canvas. There it is the name, the switch and this ⋯, which shows the
   // rest (Versions…, Run now, the plan, Export) when pressed; on a desktop
@@ -1114,8 +1125,9 @@ export function mountAutomations(host, opts = {}) {
     if (v != null) {
       viewingText.textContent = `You are looking at version ${v}. It cannot be changed here.`;
     }
-    for (const b of [saveBtn, switchBtn, runBtn, dryBtn, exportBtn, dupBtn, deleteBtn]) b.disabled = v != null;
+    for (const b of [saveBtn, switchBtn, runBtn, dryBtn, exportBtn, dupBtn, publishBtn, deleteBtn]) b.disabled = v != null;
     dupBtn.hidden = !(R.api && typeof R.api.duplicateWorkflow === 'function');
+    publishBtn.hidden = !(R.api && typeof R.api.publishWorkflow === 'function');
     deleteBtn.hidden = !(R.api && typeof R.api.deleteWorkflow === 'function');
     const stale = !!st.stale && v == null && st.mode !== 'run';
     staleBox.hidden = !stale;
@@ -1390,6 +1402,7 @@ export function mountAutomations(host, opts = {}) {
 
   exportBtn.addEventListener('click', () => exportIt());
   dupBtn.addEventListener('click', () => duplicateIt());
+  publishBtn.addEventListener('click', () => publishIt());
   deleteBtn.addEventListener('click', () => deleteIt());
   saveBtn.addEventListener('click', () => save());
   switchBtn.addEventListener('click', () => toggleSwitch());
@@ -2296,6 +2309,61 @@ export function mountAutomations(host, opts = {}) {
       + (unsaved ? ' It copied the saved version; your unsaved changes stayed in the original.' : '')] });
   }
 
+  /** `B2557`. *Publish…*: the groups the saved workflow is offered to. */
+  function publishIt() {
+    const w = R.wf;
+    if (!w || !R.api || typeof R.api.publishWorkflow !== 'function') return;
+    const id = w.id;
+    openShareDialog({
+      title: `Publish “${wfName(w.source)}”`,
+      lead: 'Members of the group see it under Published to your groups and take their own copy. Your workflow stays yours; later saves reach copies taken after them.',
+      people: false,
+      calls: {
+        list: () => R.api.listPublications(id),
+        add: (body) => R.api.publishWorkflow(id, body.group),
+        remove: (shareId) => R.api.unpublishWorkflow(id, shareId),
+      },
+    });
+  }
+
+  /** `B2557`. The shelf's *Published to your groups*, read again. */
+  async function refreshPublished() {
+    if (!R.api || typeof R.api.listPublished !== 'function') { publishedBox.hidden = true; return; }
+    let reply = null;
+    try { reply = await R.api.listPublished(); } catch (_) { reply = null; }
+    if (R.destroyed) return;
+    const rows = Array.isArray(reply && reply.published) ? reply.published : [];
+    publishedBox.hidden = !rows.length;
+    publishedList.replaceChildren(...rows.map((p) => {
+      const li = _el('li', 'wf-published-row');
+      li.appendChild(_el('span', 'wf-shelf-name', String(p.name || 'Untitled workflow')));
+      li.appendChild(_el('span', 'wf-shelf-sub', `From ${p.owner || 'a member'} in ${p.group || 'your group'}`));
+      const take = _button('wf-published-copy', 'Use a copy', 'Make your own copy, switched off, with every step to check');
+      take.addEventListener('click', () => copyPublishedIt(p, take));
+      li.appendChild(take);
+      return li;
+    }));
+  }
+
+  async function copyPublishedIt(p, btn) {
+    btn.disabled = true;
+    let r = null;
+    let tz;
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (_) { tz = undefined; }
+    try { r = await R.api.copyPublished(p.id, { tz }); } catch (e) { r = { ok: false, sentence: _sentence(e, 'the server refused') }; }
+    if (R.destroyed) return;
+    btn.disabled = false;
+    const made = r && r.workflow;
+    if (!made || !made.id) {
+      say(`Not copied: ${_sentence(r, 'the server refused')}`, { refusal: true });
+      return;
+    }
+    await refreshShelf();
+    const notes = [`This is your copy of “${p.name || 'the workflow'}” from ${p.owner || 'your group'}, switched off. Check each step before you switch it on.`]
+      .concat(Array.isArray(r.notes) ? r.notes : [], Array.isArray(r.missing) ? r.missing : []);
+    await showWorkflow(made.id, { notes });
+  }
+
   /** `B1845`. Delete the workflow: said first, done on the second press. */
   async function deleteIt({ sure = false } = {}) {
     const w = R.wf;
@@ -2488,6 +2556,7 @@ export function mountAutomations(host, opts = {}) {
   drawShelf();
   const ready = (async () => {
     const listed = refreshShelf();
+    refreshPublished();   // `B2557`
     if (opts.workflowId != null) {
       const ok = opts.runId != null ? await openRunOf(opts.workflowId, opts.runId) : await showWorkflow(opts.workflowId);
       if (!ok && !R.destroyed && R.view !== 'tasks') showTasks();
@@ -2530,6 +2599,7 @@ export function mountAutomations(host, opts = {}) {
      *  was added in another room through a step's door: the open document's
      *  palette is read again, and the open step offers what was added. */
     shown: () => {
+      if (!R.destroyed) refreshPublished();   // `B2557`: a group's new offer
       const src = !R.destroyed && R.wf && R.wf.source;
       return src && typeof src.reloadPalette === 'function'
         ? src.reloadPalette().catch(() => null) : Promise.resolve(null);
