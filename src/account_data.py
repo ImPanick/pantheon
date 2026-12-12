@@ -644,6 +644,7 @@ def export_owner(app_state: Any, username: str, *, auth_manager: Any) -> Dict[st
             _export_tables(zf, keys, manifest)
             _export_grants(zf, name, auth_manager, manifest)
             _export_notifications(zf, name, auth_manager, manifest)
+            _export_board_collab(zf, name, auth_manager, manifest)
             _export_files(zf, app_state, keys, manifest)
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
             zf.writestr("README.txt", _README)
@@ -798,6 +799,22 @@ def _export_notifications(zf, name, auth_manager, manifest):
     out = export_for(account_id)
     zf.writestr("database/notifications.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
     manifest["counts"]["notifications"] = len(out["notifications"])
+
+
+def _export_board_collab(zf, name, auth_manager, manifest):
+    """`B2556`. The cards they watch, and what their groups' boards spent for
+    them on paid models."""
+    from src.boards.service import watching_export
+    from src.group_budget import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, nothing to export
+        return
+    watching, spent = watching_export(account_id), export_for(account_id)
+    zf.writestr("database/board_watching.json", json.dumps(watching, indent=2, ensure_ascii=False, default=str))
+    zf.writestr("database/group_spend.json", json.dumps(spent, indent=2, ensure_ascii=False, default=str))
+    manifest["counts"]["board_watching"] = len(watching)
+    manifest["counts"]["group_spend"] = len(spent)
 
 
 def _export_files(zf, app_state, keys, manifest):

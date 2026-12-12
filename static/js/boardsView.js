@@ -957,7 +957,17 @@ export function createBoardView(host, opts = {}) {
     labels.addEventListener('change', () => patch({ labels: labels.value.split(',').map((s) => s.trim()).filter(Boolean) }));
     facts.appendChild(_field('Labels', labels, 'is-wide'));
     const own = _el('div', 'bd-own');
-    own.appendChild(_el('span', 'bd-own-t', c.assignee ? c.assignee : 'No one has it yet'));
+    if (can && !c.goal && (c.assignable || []).length) {
+      // `B2556`: a card is handed to someone the board is shared with.
+      const names = c.assignable.slice();
+      if (c.assignee && !names.includes(c.assignee)) names.unshift(c.assignee);
+      const who = _select([['', 'No one'], ...names.map((n) => [n, n])], c.assignee || '');
+      who.setAttribute('aria-label', 'Assignee');
+      who.addEventListener('change', () => patch({ assignee: who.value || null }));
+      own.appendChild(who);
+    } else {
+      own.appendChild(_el('span', 'bd-own-t', c.assignee ? c.assignee : 'No one has it yet'));
+    }
     if (can && !c.goal) {
       const mine = !!c.assignee;
       const b = _btn('is-ghost is-small', mine ? 'Let go' : 'Take it', async () => {
@@ -967,6 +977,17 @@ export function createBoardView(host, opts = {}) {
       own.appendChild(b);
     }
     facts.appendChild(_field('Assignee', own, 'is-wide'));
+    // `B2556`: watchers hear of the card's comments and who it is handed to.
+    const watching = _el('div', 'bd-own');
+    const n = Number(c.watchers || 0);
+    watching.appendChild(_el('span', 'bd-own-t', n ? `${n} watching` : 'No one is watching'));
+    const wb = _btn('is-ghost is-small', c.watching ? 'Stop watching' : 'Watch', async () => {
+      const got = await act(`/api/boards/cards/${encodeURIComponent(c.id)}/watch`, { on: !c.watching }, wb, c.watching ? 'Stopping…' : 'Watching…');
+      if (got) toast(c.watching ? 'You will not hear about it any more.' : 'You will hear about its comments.');
+    });
+    wb.setAttribute('aria-pressed', c.watching ? 'true' : 'false');
+    watching.appendChild(wb);
+    facts.appendChild(_field('Watchers', watching, 'is-wide'));
     drawer.appendChild(facts);
 
     drawer.appendChild(drawGoal(c, can));
@@ -999,7 +1020,7 @@ export function createBoardView(host, opts = {}) {
       drawer.appendChild(_sec('Linked', rel));
     }
 
-    drawer.appendChild(drawComments(c, can));
+    drawer.appendChild(drawComments(c, BM.may((c.board && c.board.role) || role(), 'commenter')));   // `B2556`
     const activity = _el('ol', 'bd-activity');
     drawer.appendChild(_sec('Activity', activity));
     readActivity(c.id, activity);
@@ -1349,11 +1370,16 @@ export function createBoardView(host, opts = {}) {
     }, 'Make it');
   }
 
-  function openSettings() {
+  async function openSettings() {
     if (!view) return;
     const v = view;
     const owner = v.role === 'owner';
-    let nm; let proj; let guide; let budget; let newColKind; let newColName; const colRows = []; const memberRows = [];
+    // `B2556`: the groups the owner is in, to share with or spend the budget of.
+    let myGroups = [];
+    if (owner) {
+      try { myGroups = ((await api('/api/groups')).groups || []).filter((g) => !g.archived); } catch (_) { myGroups = []; }
+    }
+    let nm; let proj; let guide; let budget; let spends; let newColKind; let newColName; const colRows = []; const memberRows = [];
     _dialog('Board settings', (b) => {
       nm = _input('text', v.name, { maxlength: 80 });
       proj = _input('text', v.project_path || '', { maxlength: 400, placeholder: 'Where its code lives (optional)' });
@@ -1365,6 +1391,16 @@ export function createBoardView(host, opts = {}) {
       const bf = _field('Token budget per goal', budget);
       bf.appendChild(_el('span', 'bd-hint', 'Paid models only. Local models have no cap.'));
       b.appendChild(bf);
+      if (owner && (myGroups.length || v.group)) {
+        const opts = [['', 'No group'], ...myGroups.map((g) => [g.id, g.name])];
+        if (v.group && !opts.some(([id]) => id === v.group.id)) opts.push([v.group.id, v.group.name]);
+        spends = _select(opts, v.group ? v.group.id : '');
+        const gf = _field('Spend a group\'s budget', spends);
+        gf.appendChild(_el('span', 'bd-hint', v.group && !v.group.spending
+          ? 'You are no longer in this group, so the board spends only its own budget.'
+          : 'Every goal on the board counts against the group\'s monthly budget, logged to the person it ran for. Paid models only.'));
+        b.appendChild(gf);
+      }
 
       const cols = _el('fieldset', 'bd-set-cols');
       cols.appendChild(_el('legend', 'bd-field-l', 'Columns'));
@@ -1393,11 +1429,20 @@ export function createBoardView(host, opts = {}) {
         const list = _el('div', 'bd-set-mem');
         const addRow = (m = { name: '', role: 'editor' }) => {
           const row = _el('div', 'bd-set-row');
-          const n = _input('text', m.name, { maxlength: 120, placeholder: 'Name or account', 'aria-label': 'Account name', autocomplete: 'off' });
-          offerPeople(n);   // `B2552`
+          let n;
+          if (m.group !== undefined) {
+            // `B2556`: a whole group, one of the owner's.
+            const opts = myGroups.map((g) => [g.id, g.name]);
+            if (m.group && !opts.some(([id]) => id === m.group)) opts.unshift([m.group, m.name || 'A group']);
+            n = _select(opts, m.group || (opts[0] ? opts[0][0] : ''));
+            n.setAttribute('aria-label', 'Group');
+          } else {
+            n = _input('text', m.name, { maxlength: 120, placeholder: 'Name or account', 'aria-label': 'Account name', autocomplete: 'off' });
+            offerPeople(n);   // `B2552`
+          }
           const r = _select(BM.ROLES.map((x) => [x, _words(x)]), m.role);
           const x = _btn('is-icon', '', () => { row.remove(); memberRows.splice(memberRows.indexOf(entry), 1); }, { icon: 'close', label: 'Remove' });
-          const entry = { n, r };
+          const entry = { n, r, group: m.group !== undefined };
           row.appendChild(n); row.appendChild(r); row.appendChild(x);
           memberRows.push(entry);
           list.appendChild(row);
@@ -1405,6 +1450,7 @@ export function createBoardView(host, opts = {}) {
         for (const m of v.members || []) addRow(m);
         mem.appendChild(list);
         mem.appendChild(_btn('is-ghost is-small', 'Add a person', () => addRow(), { icon: 'plus' }));
+        if (myGroups.length) mem.appendChild(_btn('is-ghost is-small', 'Add a group', () => addRow({ group: '', role: 'viewer' }), { icon: 'plus' }));
         b.appendChild(mem);
       }
     }, async () => {
@@ -1415,8 +1461,11 @@ export function createBoardView(host, opts = {}) {
       const bt = budget.value === '' ? null : Number(budget.value);
       if (bt !== (v.budget_tokens || null)) fields.budget_tokens = bt;
       if (owner) {
-        const members = memberRows.map((m) => ({ name: m.n.value.trim(), role: m.r.value })).filter((m) => m.name);
-        if (JSON.stringify(members) !== JSON.stringify((v.members || []).map((m) => ({ name: m.name, role: m.role })))) fields.members = members;
+        const one = (m) => (m.group ? { group: m.group, role: m.role } : { name: m.name, role: m.role });
+        const members = memberRows.map((m) => (m.group ? { group: m.n.value, role: m.r.value } : { name: m.n.value.trim(), role: m.r.value }))
+          .filter((m) => m.group || m.name);
+        if (JSON.stringify(members) !== JSON.stringify((v.members || []).map(one))) fields.members = members;
+        if (spends && (spends.value || null) !== (v.group ? v.group.id : null)) fields.group_id = spends.value || null;
       }
       if (Object.keys(fields).length) {
         view = await api(`/api/boards/${encodeURIComponent(v.id)}`, { method: 'PATCH', body: fields });

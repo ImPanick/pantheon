@@ -22,9 +22,10 @@ keep their name.
   role change is a row of the hash-chained access audit (`src/events`,
   `record_access_audit`, control C33).
 
-Group budgets (the plan's per-sender attribution of shared spend) arrive with
-the first thing a group spends on together, shared Boards goals (phase 5) or
-group chats (phase 7), so they are wired to real spending when they land.
+Group budgets (`B2556`, phase 5) arrived with the first thing a group spends
+on together, a board's goals: an admin sets a group's monthly budget on paid
+models here, and the group page shows its owners, managers and admins the
+month's spend by person (`src/group_budget.py`).
 """
 
 from __future__ import annotations
@@ -159,16 +160,30 @@ def create(auth, user: str, name: Any, description: Any = None) -> Dict[str, Any
 
 
 def update(auth, user: str, group_id: str, *, name: Any = None, description: Any = None,
-           archived: Optional[bool] = None, as_admin: bool = False) -> Dict[str, Any]:
-    """Rename, describe, archive or restore. Owners and admins."""
+           archived: Optional[bool] = None, budget_tokens: Any = "unset",
+           as_admin: bool = False) -> Dict[str, Any]:
+    """Rename, describe, archive or restore: owners and admins. Set the
+    monthly budget (`B2556`): admins only, since it is the install's money;
+    `None` takes the group's cap off."""
     from core.database import utcnow_naive
     db = _db()
     try:
         group, mine, is_admin = _group_for(db, auth, user, group_id, as_admin)
+        if budget_tokens != "unset" and not is_admin:
+            raise GroupRefused(403, "Only an admin sets a group's budget.")
         if not is_admin and (mine is None or mine.role != "owner"):
             raise GroupRefused(403, "Only the group's owners can change it.")
         as_admin = is_admin and (mine is None or mine.role != "owner")
         events = []
+        if budget_tokens != "unset":
+            from src import group_budget
+            try:
+                new_budget = group_budget.check_budget(budget_tokens)
+            except group_budget.BudgetRefused as e:
+                raise GroupRefused(400, e.sentence)
+            if new_budget != group.budget_tokens:
+                events.append(("group_budget", {"from": group.budget_tokens, "to": new_budget}))
+                group.budget_tokens = new_budget
         if name is not None:
             new = _clean_name(name)
             if new != group.name:
@@ -343,9 +358,14 @@ def view(auth, user: str, group_id: str, *, as_admin: bool = False) -> Dict[str,
                 past.append({**entry, "left_at": m.left_at.isoformat() + "Z"})
         current.sort(key=lambda p: (_rank(p["role"]), p["display_name"].lower()))
         out = _summary(group, mine.role if mine else None, len(current))
+        may_manage = is_admin or (mine is not None and mine.role in ("owner", "manager"))
         out.update({"people": current, "past": past, "is_admin": is_admin, "me": user,
-                    "may_manage": is_admin or (mine is not None and mine.role in ("owner", "manager")),
+                    "may_manage": may_manage,
                     "may_edit": is_admin or (mine is not None and mine.role == "owner")})
+        if may_manage:
+            # `B2556`: the month's spend by person, to those who run the group.
+            from src import group_budget
+            out["budget"] = group_budget.summary(db, group, auth)
         return out
     finally:
         db.close()

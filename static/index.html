@@ -4544,6 +4544,15 @@
               <button type="button" id="groups-page-add-go" class="memory-toolbar-btn">Add</button>
             </div>
             <div id="groups-page-past" class="admin-toggle-sub" style="margin-top:10px;" hidden></div>
+            <!-- `B2556`: the month's spend on paid models, by person, to those who run the group -->
+            <div id="groups-page-budget" class="settings-col" style="margin-top:10px;" hidden>
+              <div id="groups-page-budget-line" class="admin-toggle-sub"></div>
+              <div class="settings-row" id="groups-page-budget-edit" style="gap:8px;" hidden>
+                <input type="number" id="groups-page-budget-tokens" class="settings-select" min="0" step="1000" placeholder="No group cap" aria-label="Monthly budget in tokens on paid models">
+                <button type="button" id="groups-page-budget-go" class="memory-toolbar-btn">Set budget</button>
+              </div>
+              <ul id="groups-page-spend" class="settings-col"></ul>
+            </div>
             <div class="settings-row" style="margin-top:10px;">
               <button type="button" id="groups-page-leave" class="memory-toolbar-btn" hidden>Leave this group</button>
             </div>

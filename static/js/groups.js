@@ -144,6 +144,39 @@ export function drawGroup(g) {
     ? `Was in this group: ${was.map((p) => p.display_name || p.username).join(', ')}`
     : '';
   $('groups-page-leave').hidden = !g.my_role;
+  _drawBudget(g);
+}
+
+/** `B2556`: what the group's boards spent on paid models this month, by person. */
+function _drawBudget(g) {
+  const box = $('groups-page-budget');
+  if (!box) return;
+  const b = g.budget;
+  box.hidden = !b;
+  if (!b) return;
+  const spent = Number(b.spent_tokens || 0).toLocaleString();
+  $('groups-page-budget-line').textContent = b.budget_tokens
+    ? `This month: ${spent} of ${Number(b.budget_tokens).toLocaleString()} tokens on paid models. Local models are not counted.`
+    : `This month: ${spent} tokens on paid models, with no group cap. Local models are not counted.`;
+  $('groups-page-budget-edit').hidden = !g.is_admin;
+  const input = $('groups-page-budget-tokens');
+  if (input) input.value = b.budget_tokens ?? '';
+  const list = $('groups-page-spend');
+  list.replaceChildren();
+  for (const p of b.by_person || []) {
+    const li = document.createElement('li');
+    li.className = 'admin-toggle-sub';
+    li.textContent = `${p.display_name || p.username}: ${Number(p.tokens || 0).toLocaleString()} tokens`;
+    list.appendChild(li);
+  }
+}
+
+async function _setBudget() {
+  if (!_open) return;
+  const raw = String($('groups-page-budget-tokens')?.value || '').trim();
+  const budget_tokens = raw === '' ? null : Number(raw);
+  const r = await _ask('PATCH', `/api/groups/${encodeURIComponent(_open.id)}`, { budget_tokens });
+  _afterChange(r, budget_tokens === null ? 'The group has no cap now; each goal\'s own cap still holds.' : 'Budget set.');
 }
 
 async function _refreshList() {
@@ -241,6 +274,7 @@ export async function open() {
   _bind('groups-page-rename-go', 'click', () => { _rename(); });
   _bind('groups-page-archive', 'click', () => { _archive(); });
   _bind('groups-page-leave', 'click', () => { leaveGroup(); });
+  _bind('groups-page-budget-go', 'click', () => { _setBudget(); });
   offerPeople($('groups-page-add-name'));
   await _refreshList();
 }
