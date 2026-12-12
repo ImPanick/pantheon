@@ -53961,6 +53961,10 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-groups { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
 .cde-groups.cde-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .cde-side-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; }
+/* `B2545`: the export dialog's format and dependency choices. */
+.cde-export { display: flex; flex-direction: column; gap: 10px; }
+.cde-export-f { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.cde-export-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ctl-text); }
 .cde-groups.cde-split .cde-group + .cde-group { border-left: 1px solid var(--ctl-edge); }
 .cde-group { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .cde-tabs {

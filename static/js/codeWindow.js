@@ -739,9 +739,12 @@ function _emptyHost(g) {
   }
   const start = _el('div', 'cde-welcome-acts');
   start.appendChild(_btn(_project ? 'Open another folder…' : 'Open folder…', () => _pickProject(), _project ? '' : 'cde-btn-primary'));
+  // `B2545`: a project in from an archive, and back out as one.
+  start.appendChild(_btn('Import .zip or tarball…', () => _importArchive()));
   if (_project) {
     start.appendChild(_btn('Open file…', () => _quickOpen(), 'cde-btn-primary'));
     start.appendChild(_btn('New file…', () => _newEntry('new_file')));
+    start.appendChild(_btn('Export project…', () => _exportArchive()));
   }
   start.appendChild(_btn('Every command', () => _palette('>')));
   box.appendChild(start);
@@ -3148,6 +3151,8 @@ function _commands() {
     ['New terminal', 'Ctrl+Shift+`', () => _term && _term.newTerminal()],
     ['Focus the next region', 'F6', () => _nextRegion(1)],
     ['Clean up build and test output', '', () => _cleanUp()],
+    ['Import a project from a .zip or tarball…', '', () => _importArchive()],
+    ['Export the project as a .zip or tarball…', '', () => _exportArchive()],
     ['Focus the previous region', 'Shift+F6', () => _nextRegion(-1)],
     ['Toggle agent', 'Ctrl+Alt+I', () => _chat && _chat.toggle()],
     ['Ask the agent about the selection', 'Ctrl+Alt+L', () => _chat && _chat.askAboutSelection()],
@@ -3523,6 +3528,132 @@ async function _cleanUp() {
     await _refreshTree();
   } catch (e) {
     _status(e.message, 'error');
+  }
+}
+
+/* ───────────── a project in and out as an archive ───────────── */
+
+/** `B2545`. The owner: "bring a zip/tarball/etc - extract and work... then
+ *  re-zip... and download". The server checks the archive and unpacks only
+ *  what is safe into a new project (`src/code_archive.py`); what it left out
+ *  is shown with why. */
+const ARCHIVE_ACCEPT = '.zip,.tar,.tgz,.gz,.tar.gz,.tbz2,.bz2,.tar.bz2,.txz,.xz,.tar.xz';
+
+function _importArchive() {
+  if (!_win) return;
+  const pick = _el('input');
+  pick.type = 'file';
+  pick.accept = ARCHIVE_ACCEPT;
+  pick.hidden = true;
+  pick.addEventListener('change', () => {
+    const f = pick.files && pick.files[0];
+    pick.remove();
+    if (f) _uploadArchive(f);
+  });
+  _win.layer.parentNode.appendChild(pick);
+  pick.click();
+}
+
+function _uploadArchive(file) {
+  const form = new FormData();
+  form.append('file', file, file.name);
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/code/project/import');
+  xhr.withCredentials = true;
+  xhr.upload.onprogress = (e) => {
+    if (e.lengthComputable) _status(`Uploading ${file.name}: ${Math.round((e.loaded / e.total) * 100)}%`);
+  };
+  xhr.upload.onload = () => _status(`Checking and unpacking ${file.name}…`);
+  xhr.onerror = () => _status(`${file.name} didn’t upload: the connection dropped.`, 'error');
+  xhr.onload = async () => {
+    let body = null;
+    try { body = JSON.parse(xhr.responseText); } catch (_) { body = null; }
+    if (xhr.status < 200 || xhr.status >= 300) {
+      const d = body && body.detail;
+      _status(typeof d === 'string' ? d : `${file.name} couldn’t be imported (${xhr.status}).`, 'error');
+      return;
+    }
+    const n = Number(body.files || 0);
+    const left = Number(body.skipped_count || 0);
+    _status(`Imported ${body.name}: ${n.toLocaleString()} file${n === 1 ? '' : 's'}, ${_size(body.bytes)}`
+      + (left ? `. Left out ${left}.` : '.'));
+    await _setProject(body.project);
+    if (left) _showLeftOut(body);
+  };
+  _status(`Uploading ${file.name}…`);
+  xhr.send(form);
+}
+
+function _showLeftOut(body) {
+  const list = _el('ul', 'cde-clean');
+  for (const s of body.skipped || []) {
+    const li = _el('li', 'cde-clean-row');
+    li.append(_el('span', 'cde-clean-p', s.name), _el('span', 'cde-clean-n', s.why));
+    list.appendChild(li);
+  }
+  const more = Number(body.skipped_count || 0) - (body.skipped || []).length;
+  if (more > 0) list.appendChild(_el('li', 'cde-clean-row', `and ${more.toLocaleString()} more`));
+  _dialog({
+    title: `${Number(body.skipped_count).toLocaleString()} left out of ${body.name}`,
+    text: 'These were in the archive but are not in the project, so nothing in it could reach outside the project folder.',
+    node: list,
+    wide: true,
+    buttons: [{ id: 'ok', label: 'OK', primary: true }],
+  });
+}
+
+async function _exportArchive() {
+  if (!_project) { _status('Open a project first.', 'error'); return; }
+  const project = _project;
+  const box = _el('div', 'cde-export');
+  const FORMATS = [['zip', '.zip'], ['tar.gz', '.tar.gz'], ['tar.xz', '.tar.xz'], ['tar', '.tar']];
+  const group = _el('div', 'cde-export-f');
+  group.setAttribute('role', 'radiogroup');
+  group.setAttribute('aria-label', 'Format');
+  for (const [v, label] of FORMATS) {
+    const l = _el('label', 'cde-export-opt');
+    const r = _el('input');
+    r.type = 'radio';
+    r.name = 'cde-export-format';
+    r.value = v;
+    r.checked = v === 'zip';
+    l.append(r, _el('span', '', label));
+    group.appendChild(l);
+  }
+  const depsL = _el('label', 'cde-export-opt');
+  const deps = _el('input');
+  deps.type = 'checkbox';
+  depsL.append(deps, _el('span', '', 'Include dependency and cache folders (node_modules, .venv…)'));
+  box.append(group, depsL);
+  const res = await _dialog({
+    title: `Export ${_base(project)}`,
+    text: 'The project folder, packed as one file to download. Its modes are kept, so scripts stay executable.',
+    node: box,
+    buttons: [{ id: 'export', label: 'Download', primary: true }, { id: 'cancel', label: 'Cancel' }],
+  });
+  if (!res || res.button !== 'export') return;
+  const fmt = (group.querySelector('input:checked') || {}).value || 'zip';
+  _status(`Packing ${_base(project)}… the download starts when it’s ready.`);
+  const url = `/api/code/project/export?project=${_q(project)}&format=${_q(fmt)}${deps.checked ? '&deps=true' : ''}`;
+  try {
+    const got = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+    if (!got.ok) {
+      let d = null;
+      try { d = (await got.json()).detail; } catch (_) { d = null; }
+      _status(typeof d === 'string' ? d : `The export failed (${got.status}).`, 'error');
+      return;
+    }
+    const blob = await got.blob();
+    const a = _el('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${_base(project)}.${fmt}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    _status(`Downloaded ${_base(project)}.${fmt}, ${_size(blob.size)}.`);
+  } catch (e) {
+    _status(`The export failed: ${e.message}`, 'error');
   }
 }
 
