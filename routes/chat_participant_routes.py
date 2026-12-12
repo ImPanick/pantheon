@@ -83,10 +83,17 @@ def setup_chat_participant_routes(session_manager) -> APIRouter:
         except Exception:  # noqa: BLE001 — no run table, no run
             return False
 
-    def _read(user: str, sid: str, after: int) -> Dict[str, Any]:
+    def _read(user: str, sid: str, after: int, *, opening: bool = False) -> Dict[str, Any]:
         def work(db):
             chat, role = cp.chat_access(db, user, sid)
-            return cp.view(db, chat, role, user, _history(sid), after=after, running=_running(sid))
+            if role != "owner" and getattr(chat, "label_set", None):
+                # `B2563`: through the key wrapped for them, and audited.
+                history = cp.labeled_history(db, chat, user)
+                if opening:
+                    cp.audit_open(chat, role, user)
+            else:
+                history = _history(sid)
+            return cp.view(db, chat, role, user, history, after=after, running=_running(sid))
         return _run(work)
 
     @router.get("/api/session/{sid}/participants")
@@ -117,7 +124,8 @@ def setup_chat_participant_routes(session_manager) -> APIRouter:
 
     @router.get("/api/shared-chats/{sid}")
     async def read_shared_chat(sid: str, request: Request, after: int = 0) -> Dict[str, Any]:
-        return await asyncio.to_thread(_read, _user(request), sid, after)
+        user = _user(request)
+        return await asyncio.to_thread(lambda: _read(user, sid, after, opening=True))
 
     @router.get("/api/shared-chats/{sid}/watch")
     async def watch_shared_chat(sid: str, request: Request, after: int = 0, running: int = 0,

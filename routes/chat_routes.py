@@ -1298,6 +1298,9 @@ def _refuse_guest_turn(sess, user: str, *, incognito: bool, attachments: bool, c
     why = _participants.model_refusal(sess, user)
     if why:
         raise HTTPException(409, why)
+    why = _participants.key_refusal(sess.id, user)   # `B2563`
+    if why:
+        raise HTTPException(423, why)
     ok, why = _participants.may_send(sess.id, user, getattr(sess, "endpoint_url", ""))
     if not ok:
         raise HTTPException(402, why)

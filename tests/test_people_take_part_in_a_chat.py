@@ -20,8 +20,9 @@ holds:
 * a turn on a paid model is logged to its sender against the group the chat
   reached them through, which refuses once its month is spent; a local model
   and the owner's own turns charge nothing;
-* a Nobody, air-gapped or labeled chat takes no one in, and a chat with
-  people in it can't take a label or become a Nobody chat;
+* a Nobody or air-gapped chat takes no one in (a labeled one does, through
+  a key wrapped for each person: `tests/test_a_label_opens_only_by_wrapped_key.py`),
+  and a chat with people in it can't take a label or become a Nobody chat;
 * deleting the chat ends every share; what someone wrote stays when they go,
   and their export lists it;
 * the chat menu, the Library, *Shared with me*, the inbox's link and the
@@ -142,9 +143,8 @@ def test_a_group_brings_in_its_members(world):
 @pytest.mark.parametrize("name,extra", [
     ("Nobody", {}),
     ("Friday plan", {"compartment": "vault"}),
-    ("Friday plan", {"label_set": "confidential"}),
 ])
-def test_a_nobody_air_gapped_or_labeled_chat_takes_no_one_in(world, name, extra):
+def test_a_nobody_or_air_gapped_chat_takes_no_one_in(world, name, extra):
     w = world
     sid = _chat(w, "bob", name=name, **extra)
     res = _client(w, "bob").post(f"/api/session/{sid}/participants", json={"name": "carol"})
@@ -405,6 +405,8 @@ def test_the_pane_names_who_said_what(tmp_path):
         "export default { mdToHtml: (s) => '<p>' + String(s).replace(/</g, '&lt;') + '</p>' };\n")
     (tmp_path / "shareDialog.js").write_text("export function openShareDialog(o) { return o; }\n")
     (tmp_path / "apolloPaneModel.js").write_text("export function sseEvents(b) { return { events: [], rest: b }; }\n")
+    (tmp_path / "chatLabels.js").write_text(   # `B2563`: the cloud notice
+        "export const cloudNoticeTitle = () => '';\nexport const sendToProvider = async () => ({});\n")
     case = tmp_path / "case.mjs"
     case.write_text(
         "const m = await import('./sharedChats.js');\n"
@@ -420,6 +422,7 @@ def test_the_pane_names_who_said_what(tmp_path):
         "  busy: m.chatLine({ role: 'editor', owner: 'bob', running: true }),\n"
         "  route: m.ROUTE.exec('#/chats/live/abc')?.[1] || null,\n"
         "  share: m.shareChat({ id: 'c1', name: 'Plan' }),\n"
+        "  sealed: m.shareChat({ id: 'c2', name: 'Plan', labeled: true }).lead,\n"
         "}));\n")
     proc = subprocess.run(["node", str(case)], capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
@@ -433,6 +436,8 @@ def test_the_pane_names_who_said_what(tmp_path):
     assert out["share"]["roles"] == ["viewer", "editor"]
     assert out["share"]["roleWords"]["editor"] == "Can read and send"
     assert out["share"]["url"] == "/api/session/c1/participants"
+    assert "never on your own key" in out["share"]["lead"]
+    assert out["sealed"].startswith("A labeled chat goes to people by name")
 
 
 def test_the_screens_are_wired():
@@ -440,7 +445,7 @@ def test_the_screens_are_wired():
     assert "chat" in access.KINDS and access.LINKS["chat"] == "#/chats/live/{ref}"
     assert "setup_chat_participant_routes(session_manager)" in (ROOT / "app.py").read_text()
     sessions = (JS / "sessions.js").read_text()
-    assert "shareChat({ id: s.id, name: s.name })" in sessions and "openSharedChat(s.id)" in sessions
+    assert "shareChat({ id: s.id, name: s.name, labeled: !!labelInfo(s) })" in sessions and "openSharedChat(s.id)" in sessions
     assert "Share with people…" in sessions and r"/^\/chats\/live\//.test(hashId)" in sessions
     library = (JS / "documentLibrary.js").read_text()
     assert "doclib-live-chats" in library and "openSharedChat(c.id)" in library

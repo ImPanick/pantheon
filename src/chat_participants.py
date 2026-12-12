@@ -25,9 +25,16 @@ chat itself:
   is spent; a local model has no cap;
 * only one answer runs at a time in a chat with participants, so one person
   never stops another's;
-* a Nobody, air-gapped or labeled chat is never shared; a shared chat can't
-  be renamed into a Nobody chat or take a label while it has participants,
-  and a participant can't send a Nobody turn into it (C17, C11, C12);
+* a Nobody or air-gapped chat is never shared; a shared chat can't be
+  renamed into a Nobody chat or have its labels changed while it has
+  participants, and a participant can't send a Nobody turn into it (C17,
+  C11, C12);
+* `B2563` · a labeled chat is shared with people by name, never a group:
+  each gets a copy of its key wrapped by their own label keys
+  (`src/label_crypto.py`), reads and writes it only through that copy, and
+  loses the copy when taken out. Each time they open it is a row of the label
+  audit, and each is told for themselves before a turn of theirs reaches a
+  cloud provider (C11, C13);
 * the chat's deletion ends every share of it.
 """
 
@@ -37,6 +44,7 @@ import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from src import access as grants
+from src import label_crypto
 from src.design_access import AccessRefused
 from src.nobody_mode import TurnPolicy
 from src.owner_ids import account_id_of, owns
@@ -61,17 +69,23 @@ def owner_id_of(chat) -> Optional[str]:
 
 # ── what may be shared ──────────────────────────────────────────────────────
 
-def refusal(chat) -> Optional[str]:
-    """Why this chat can't have participants, or None."""
+AIRGAPPED = "This chat is air-gapped: it stays on its own store and is never shared."
+
+
+def refusal(chat, db=None) -> Optional[str]:
+    """Why this chat can't have participants, or None. With *db*, a label
+    that air-gaps its chats refuses too, wherever the chat is stored."""
     from src.nobody_mode import is_nobody_session_name
     if chat is None:
         return NOT_FOUND
     if is_nobody_session_name(getattr(chat, "name", None)):
         return "A Nobody chat keeps nothing, so no one else can join it."
     if getattr(chat, "compartment", None):
-        return "This chat is air-gapped: it stays on its own store and is never shared."
-    if getattr(chat, "label_set", None):
-        return "A labeled chat can't be shared with people yet."
+        return AIRGAPPED
+    if db is not None and getattr(chat, "label_set", None):
+        from src.label_policy import policy_for_set
+        if policy_for_set(db, chat.label_set).isolation == "airgap":
+            return AIRGAPPED
     return None
 
 
@@ -89,12 +103,14 @@ def role_of(db, chat, user: Optional[str]) -> Optional[str]:
         return None
     if owns(chat, user):
         return "owner"
-    if refusal(chat):
+    if refusal(chat, db):
         return None
     me = account_id_of(user)
     role = grants.resolve(db, me, KIND, chat.id, owner_id=owner_id_of(chat)) if me else None
     if role is None:
         return None
+    if getattr(chat, "label_set", None) and me not in label_crypto.participant_key_holders(db, chat.id):
+        return None   # `B2563`: a labeled chat reaches only who holds its key
     return "editor" if grants.RANK.get(role, 0) >= grants.RANK["editor"] else "viewer"
 
 
@@ -223,7 +239,7 @@ def _owner_only(db, user: str, session_id: Any):
 
 def share(db, user: str, session_id: Any, body: Dict[str, Any]) -> List[Dict[str, Any]]:
     chat = _owner_only(db, user, session_id)
-    why = refusal(chat)
+    why = refusal(chat, db)
     if why:
         raise AccessRefused(why, 409)
     role = str(body.get("role") or "viewer").strip().lower()
@@ -234,17 +250,50 @@ def share(db, user: str, session_id: Any, body: Dict[str, Any]) -> List[Dict[str
         raise AccessRefused(NOT_FOUND, 404)
     try:
         kind, principal = grants.principal_of(user, body)
+        if getattr(chat, "label_set", None) and kind != "account":
+            raise AccessRefused(LABELED_BY_NAME, 409)
         grants.give(db, kind=KIND, ref=chat.id, owner_id=owner_id, principal_kind=kind,
                     principal_id=principal, role=role, by=user,
                     label=(chat.name or "Untitled chat")[:120], cap=SHARES_MAX)
     except grants.GrantRefused as e:
         raise AccessRefused(e.sentence, e.status)
     db.flush()
+    if getattr(chat, "label_set", None):
+        try:
+            label_crypto.wrap_for_participant(db, chat.id, principal)
+        except label_crypto.LabelKeyMissing:
+            raise AccessRefused("This chat's label key isn't available here right now, so it "
+                                "can't be shared. Try again once its key is back.", 423)
     return shares(db, user, session_id)
+
+
+#: `B2563`. Why a labeled chat isn't shared with a group.
+LABELED_BY_NAME = ("A labeled chat is shared with people by name, each with their own key "
+                   "to it, never with a group.")
+
+
+def prune_keys(db, chat) -> int:
+    """Delete the copies of a labeled chat's key held by anyone the chat no
+    longer reaches (taken out, or their share ran out). Answers how many."""
+    if chat is None:
+        return 0
+    db.flush()
+    gone = [a for a in label_crypto.participant_key_holders(db, chat.id)
+            if grants.resolve(db, a, KIND, chat.id, owner_id=owner_id_of(chat)) is None]
+    return label_crypto.drop_participant_keys(db, chat.id, gone) if gone else 0
+
+
+def after_revoke(db, row) -> int:
+    """A share of a chat was taken back, by its owner or an admin: the key
+    copy it gave goes with it (`B2563`)."""
+    from core.database import Session as DbSession
+    chat = db.query(DbSession).filter(DbSession.id == str(row.ref)).first()
+    return prune_keys(db, chat)
 
 
 def shares(db, user: str, session_id: Any) -> List[Dict[str, Any]]:
     chat = _owner_only(db, user, session_id)
+    prune_keys(db, chat)
     return grants.shares_on(db, KIND, chat.id, owner_id=owner_id_of(chat))
 
 
@@ -261,7 +310,89 @@ def chat_gone(db, chat, by: Optional[str] = None) -> int:
     audit. The caller commits."""
     if chat is None:
         return 0
-    return grants.take_back_all(db, KIND, chat.id, owner_id=owner_id_of(chat), by=by)
+    n = grants.take_back_all(db, KIND, chat.id, owner_id=owner_id_of(chat), by=by)
+    label_crypto.drop_participant_keys(db, chat.id)
+    return n
+
+
+# ── a labeled chat, through the key wrapped for a person (`B2563`) ──────────
+
+KEY_GONE = ("This chat is labeled, and its key isn't open to you here. Its owner can "
+            "share it with you again.")
+
+
+def labeled_history(db, chat, user: str) -> List[Dict[str, Any]]:
+    """A labeled chat's messages as *user* reads them: loaded and opened
+    through the copy of its key wrapped for them, and nothing else. Raises
+    `AccessRefused` (423) when their copy does not open."""
+    import json
+    from core.database import ChatMessage as Row
+    from core.session_manager import _message_timestamp_iso, _parse_msg_content
+    me = account_id_of(user)
+    out: List[Dict[str, Any]] = []
+    with label_crypto.reading_as(me):
+        try:
+            label_crypto.chat_key_for(db, chat.id)
+        except label_crypto.LabelKeyMissing:
+            raise AccessRefused(KEY_GONE, 423)
+        for row in db.query(Row).filter(Row.session_id == chat.id).order_by(Row.timestamp).all():
+            if row.__dict__.get("_pv_unopened"):
+                raise AccessRefused(KEY_GONE, 423)
+            try:
+                meta = json.loads(row.meta_data) if row.meta_data else {}
+            except (TypeError, ValueError):
+                meta = {}
+            meta = meta if isinstance(meta, dict) else {}
+            meta.setdefault("timestamp", _message_timestamp_iso(row.timestamp))
+            out.append({"role": row.role, "content": _parse_msg_content(row.content), "metadata": meta})
+    return out
+
+
+def key_refusal(session_id: Any, user: Optional[str]) -> Optional[str]:
+    """For a participant's turn: why it can't be written into this labeled
+    chat (their key copy does not open), or None. Opens its own database
+    session."""
+    from core.database import Session as DbSession, SessionLocal
+    db = SessionLocal()
+    try:
+        chat = db.query(DbSession).filter(DbSession.id == str(session_id)).first()
+        if chat is None or not getattr(chat, "label_set", None):
+            return None
+        with label_crypto.reading_as(account_id_of(user)):
+            try:
+                label_crypto.chat_key_for(db, chat.id)
+            except label_crypto.LabelKeyMissing:
+                return KEY_GONE
+        return None
+    finally:
+        db.close()
+
+
+def audit_open(chat, role: str, user: str) -> bool:
+    """One label-audit row each time someone other than its owner opens a
+    labeled chat: who, which chat and its labels, never a word of it."""
+    if chat is None or role == "owner" or not getattr(chat, "label_set", None):
+        return False
+    from src.events import record_label_audit
+    from src.label_policy import parse_set
+    return record_label_audit("participant_open", owner=getattr(chat, "owner", None),
+                              session_id=chat.id, labels=parse_set(chat.label_set), actor=user,
+                              detail={"role": role})
+
+
+def forget_account(account_id: Optional[str]) -> int:
+    """An erased account: every copy of a labeled chat's key wrapped for it
+    goes, with the label keys that wrapped them. Answers how many copies."""
+    from core.database import SessionLocal
+    if not account_id:
+        return 0
+    db = SessionLocal()
+    try:
+        n = label_crypto.forget_participant(db, account_id)
+        db.commit()
+        return n
+    finally:
+        db.close()
 
 
 # ── which model a guest turn may use ────────────────────────────────────────

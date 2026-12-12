@@ -892,6 +892,39 @@ class LabelKey(Base):
     rotated_at = Column(DateTime, nullable=True)
 
 
+class ChatParticipantKey(Base):
+    """`B2563`. A labeled chat's data key, wrapped for one person its owner
+    brought into it: by each of that person's own label keys in turn, as
+    `ChatDataKey` is by the owner's (team collaboration plan, phase 7). They
+    read and write the chat through this copy alone, so taking them out of
+    the chat deletes it, and shredding the chat deletes every copy with its
+    own key. ``label_set`` is the set it was wrapped for; a copy made for
+    another set does not open."""
+    __tablename__ = "chat_participant_keys"
+
+    session_id = Column(String, primary_key=True)
+    account_id = Column(String(36), primary_key=True)
+    label_set = Column(String, nullable=False)
+    wrapped_key = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive)
+
+
+class ChatParticipantDisclosure(Base):
+    """`B2563`. Someone the owner of a labeled chat brought into it read the
+    notice naming a cloud provider for it: one row per chat, provider and
+    person (`ChatDisclosure` is the owner's). Each person is told for
+    themselves before a turn of theirs reaches that provider."""
+    __tablename__ = "chat_participant_disclosures"
+
+    session_id = Column(String, ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True)
+    provider = Column(String, primary_key=True)
+    account_id = Column(String(36), primary_key=True)
+    provider_label = Column(String, nullable=True)
+    endpoint_id = Column(String, nullable=True)
+    baa_on_file = Column(Boolean, nullable=False, default=False, server_default=false())
+    acknowledged_at = Column(DateTime, default=utcnow_naive)
+
+
 class ChatDataKey(Base):
     """One labeled chat's data key, wrapped by each of its label keys in turn
     (`B2411`). ``session_id`` is a plain column, so deleting this row is a

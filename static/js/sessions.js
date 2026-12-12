@@ -1305,7 +1305,7 @@ function createSessionItem(s) {
     peopleItem.addEventListener('click', async (e) => {
       e.stopPropagation();
       dropdown.style.display = 'none';
-      try { await shareChat({ id: s.id, name: s.name }); } catch (err) { uiModule.showError(err.message); }
+      try { await shareChat({ id: s.id, name: s.name, labeled: !!labelInfo(s) }); } catch (err) { uiModule.showError(err.message); }
     });
     dropdown.appendChild(peopleItem);
     const liveItem = document.createElement('button');

@@ -14,6 +14,7 @@
 import markdownModule from './markdown.js';
 import { openShareDialog } from './shareDialog.js';
 import { sseEvents } from './apolloPaneModel.js';
+import { cloudNoticeTitle, sendToProvider } from './chatLabels.js';   // `B2563`
 
 export const ROUTE = /^#\/chats\/live\/([^/?#]+)$/;
 export const ROLE_WORDS = { viewer: 'Can read', editor: 'Can read and send' };
@@ -66,13 +67,17 @@ export function chatLine(chat) {
   return `${whose}. Everyone in it sees what you send.`;
 }
 
-/** Share the chat *chat* (`{id, name}`) with people, to read or to send. */
+/** Share the chat *chat* (`{id, name, labeled}`) with people, to read or to
+ *  send. `B2563`: a labeled chat goes to people by name, each with their own
+ *  key to it. */
 export function shareChat(chat) {
   return openShareDialog({
     url: `/api/session/${encodeURIComponent(chat.id)}/participants`,
     oneUrl: (id) => `/api/session/${encodeURIComponent(chat.id)}/participants/${encodeURIComponent(id)}`,
     title: `Share “${chat.name || 'this chat'}” with people`,
-    lead: 'They see the whole chat as it goes. Someone who can send runs their turns on the model the whole install shares, never on your own key.',
+    lead: chat.labeled
+      ? 'A labeled chat goes to people by name, each with their own key to it, and each time they open it is audited. They see the whole chat as it goes.'
+      : 'They see the whole chat as it goes. Someone who can send runs their turns on the model the whole install shares, never on your own key.',
     roles: ['viewer', 'editor'],
     roleWords: ROLE_WORDS,
   });
@@ -87,7 +92,10 @@ async function _send(sid, text, onDelta) {
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));
     const d = j.detail;
-    throw new Error(typeof d === 'string' ? d : (d && d.sentence) || `That didn't send (${res.status}).`);
+    const err = new Error(typeof d === 'string' ? d : (d && d.sentence) || `That didn't send (${res.status}).`);
+    // `B2563`: a labeled chat names a cloud provider to each person first.
+    err.notice = d && d.reason === 'cloud_notice' ? d.notice : null;
+    throw err;
   }
   const reader = res.body && res.body.getReader ? res.body.getReader() : null;
   if (!reader) return;
@@ -185,6 +193,8 @@ export async function openSharedChat(sid) {
         box.value = text;
         say(err);
         if (live) { live.remove(); live = null; }
+        dlg.querySelector('.chat-live-notice')?.remove();
+        if (err.notice) form.before(_noticeCard(sid, err.notice, () => { say(null); form.requestSubmit(); }));
       } finally {
         go.disabled = false;
       }
@@ -217,6 +227,29 @@ export async function openSharedChat(sid) {
     }
   })();
   return dlg;
+}
+
+/** `B2563`. The cloud notice of a labeled chat, for the person sending:
+ *  what the provider keeps, and their "Send to <provider>". */
+function _noticeCard(sid, notice, then) {
+  const card = _el('div', 'chat-live-notice');
+  card.setAttribute('role', 'group');
+  card.append(_el('strong', '', cloudNoticeTitle(notice)), _el('p', '', notice.sentence || ''));
+  const go = _el('button', 'share-dlg-go', `Send to ${notice.provider_label || 'this provider'}`);
+  go.type = 'button';
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      await sendToProvider(sid, notice.url);
+      card.remove();
+      then();
+    } catch (err) {
+      go.disabled = false;
+      card.append(_el('p', 'share-dlg-problem', err.message));
+    }
+  });
+  card.appendChild(go);
+  return card;
 }
 
 function _fromHash() {

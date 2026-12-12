@@ -347,6 +347,10 @@ def take_back(db, row, *, by: Optional[str], as_admin: bool = False, auth: Any =
     auth = _auth(auth)
     row.revoked_at = _now()
     _audit(db, auth, "revoke", row, by=by, detail={"role": row.role, **({"as_admin": True} if as_admin else {})})
+    if row.kind == "chat":
+        # `B2563`: the key to a labeled chat wrapped for them goes too.
+        from src.chat_participants import after_revoke
+        after_revoke(db, row)
 
 
 def take_back_all(db, kind: str, ref: Any, *, owner_id: Optional[str], scope: str = "",

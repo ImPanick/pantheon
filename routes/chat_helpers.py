@@ -821,7 +821,13 @@ def add_user_message(sess, chat_handler, preprocessed: PreprocessedMessage, inco
     if author_id:
         user_meta = {**(user_meta or {}), "author_id": author_id}
     message = ChatMessage("user", preprocessed.user_content, metadata=user_meta)
-    sess.add_message(message)
+    if author_id:
+        # `B2563`: sealed, in a labeled chat, through the key wrapped for them.
+        from src.label_crypto import reading_as
+        with reading_as(author_id):
+            sess.add_message(message)
+    else:
+        sess.add_message(message)
     chat_handler.update_session_name_if_needed(sess, preprocessed.text_for_context)
     return message
 
