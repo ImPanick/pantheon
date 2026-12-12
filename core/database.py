@@ -5461,8 +5461,10 @@ def _migrate_add_owner_ids(bind=None):
     """`B2551`. ``owner_id`` beside ``owner`` on every table that can be shared,
     and ``invitee_id`` beside ``invitee`` on ``design_shares``
     (`src.owner_ids`). On SQLite, the database file (and any sidecar) is
-    retired to ``data/retired`` first (`B2453`), and no copy means no change:
-    the columns wait for the next start, and names decide as before. On
+    retired to ``data/retired`` first (`B2453`). With no copy the columns are
+    still added, empty, since the code reads them, but no id is written: the
+    backfill waits for a start that can make the copy, and names decide as
+    before. On
     Postgres `_migrate_add_missing_columns` has already added them; this adds
     nothing there. Idempotent: a column that is there is left alone."""
     from src.owner_ids import ID_COLUMNS
@@ -5486,10 +5488,15 @@ def _migrate_add_owner_ids(bind=None):
                        [db_path] + [db_path + s for s in _SQLITE_SIDECARS],
                        note="The database before shareable rows carried their "
                             "owner's account id (B2551).")
-            except Exception as e:  # noqa: BLE001 — no copy, no change
+            except Exception as e:  # noqa: BLE001 — no copy, no ids written
+                # The code reads these columns, so they are added either way
+                # (empty, nullable: nothing is changed in a row). What the copy
+                # protects is the backfill, which writes ids into rows; it waits
+                # for a start that can make the copy, and names decide until then.
+                from src import owner_ids
+                owner_ids.BACKFILL_HELD = str(e) or e.__class__.__name__
                 log.error("Could not retire a copy of the database, so owner ids "
-                          "were not added this start: %s", e)
-                return []
+                          "are not filled in this start: %s", e)
         with bind.begin() as conn:
             for table, column in missing:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} VARCHAR(36)"))

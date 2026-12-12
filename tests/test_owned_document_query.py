@@ -1,6 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Tests for _owned_document_query owner scoping (src/tool_implementations.py)."""
+import pytest
+
 from src.agent_tools.document_tools import _owned_document_query
+from tests.helpers.signed_in import no_accounts
+
+
+@pytest.fixture(autouse=True)
+def _names_decide(monkeypatch):
+    """These fakes carry only ``owner``: no accounts, so names decide (`B2551`)."""
+    no_accounts(monkeypatch)
 
 
 class _FakeQuery:

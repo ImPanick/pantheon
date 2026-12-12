@@ -122,8 +122,9 @@ def test_templates_are_their_own_table_scoped_to_their_owner():
     assert "ix_document_templates_owner_name" in DB
     for name in ("_list", "_get", "_save", "_delete"):
         body = _fn(ROUTES, name)
-        assert "DocumentTemplate.owner == owner" in body or "_own(db, owner" in body, name
-    assert "DocumentTemplate.owner == owner" in _fn(ROUTES, "_own")
+        # `B2551`: by the owner's account id first (`src.owner_ids.owned`).
+        assert "_owned(DocumentTemplate, owner)" in body or "_own(db, owner" in body, name
+    assert "_owned(DocumentTemplate, owner)" in _fn(ROUTES, "_own")
     assert "_own(db, owner" in _fn(ROUTES, "_fill")
     # Reading goes through the reader check, every change through the writer's.
     assert ROUTES.count("_reader(request)") == 2
