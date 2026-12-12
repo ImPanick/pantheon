@@ -258,4 +258,4 @@ def test_app_api_cannot_act_as_the_person_on_boards_or_groups(method, path):
     out = asyncio.run(do_app_api(json.dumps({"path": path, "method": method}), owner=ADMIN))
     assert out["exit_code"] == 1, out
     assert ("keeps me to the cards I hold" in out["error"]
-            or "from the Groups page" in out["error"]), out
+            or "with the `collab` tool" in out["error"]), out

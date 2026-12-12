@@ -2034,6 +2034,12 @@ async def _execute_tool_block_impl(
     elif tool == "manage_notes":
         desc = "manage_notes"
         result = await do_manage_notes(content, owner=owner)
+    elif tool == "collab":
+        # `B2572`. Groups, notifications, shares, templates and signatures, by the
+        # rules the pages keep (`src/tools/collab.py`).
+        from src.tools.collab import do_collab, command_line as _collab_line
+        desc = f"collab: {_collab_line(content)}"
+        result = await do_collab(content, owner=owner, session_id=session_id)
     elif tool == "ledger_table":
         # `P24-30`. The finance agents' table: add, list, sum, update, delete, import.
         desc = "ledger_table"

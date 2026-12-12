@@ -442,9 +442,6 @@ FUNCTION_TOOL_SCHEMAS = [
                     # What `src/boards/tool._do` reads that the schema never offered.
                     "due": {"type": "string", "description": "YYYY-MM-DD"},
                     "assignee": {"type": "string"},
-                    "mine": {"type": "boolean", "description": "list: only cards you hold"},
-                    "name": {"type": "string", "description": "new_board"},
-                    "project": {"type": "string", "description": "new_board: Code folder"},
                     "start": {"type": "boolean", "description": "delegate: false waits"},
                     "lead_agent": {"type": "string", "description": "propose/delegate: a saved agent's id."},
                     "lead": {"type": "object", "description": "propose/delegate: a lead written for the "
@@ -458,6 +455,54 @@ FUNCTION_TOOL_SCHEMAS = [
                     "project": {"type": "string", "description": "new_board: a Code project's path, so "
                                                                  "its goals work there."},
                     "mine": {"type": "boolean", "description": "list: only the cards you hold."}
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            # `B2572`. Groups, notifications, shares, templates, signatures (`src/tools/collab.py`).
+            "name": "collab",
+            "description": (
+                "Working with other people in Pantheon, under the pages' own rules: the person's "
+                "groups and who is in them, their notifications, sharing a document or template "
+                "with a person or group, filling a template into a new document, and their saved "
+                "signatures (names only; placing one is theirs)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": [
+                        "groups", "group", "new_group", "change_group", "add_member", "set_role",
+                        "remove_member", "inbox", "mark_read", "notify_settings", "set_notify",
+                        "shares", "share", "unshare", "shared_with_me", "templates", "template",
+                        "fill", "copy_template", "signatures"]},
+                    "group": {"type": "string", "description": "A group's name or id."},
+                    "person": {"type": "string", "description": "A person's username."},
+                    "role": {"type": "string", "description": "group: owner, manager or member; "
+                                                              "share: viewer, commenter or editor."},
+                    "name": {"type": "string", "description": "new_group/change_group: the name."},
+                    "description": {"type": "string"},
+                    "archived": {"type": "boolean"},
+                    "document": {"type": "string", "description": "A document's id."},
+                    "template": {"type": "string", "description": "A template's name or id."},
+                    "share": {"type": "string", "description": "unshare: the share's id."},
+                    "values": {"type": "object", "description": "fill: field name to value.",
+                               "additionalProperties": {"type": "string"}},
+                    "rows": {"type": "object", "description": "fill: line items by name, a list of rows.",
+                             "additionalProperties": {"type": "array", "items": {
+                                 "type": "object", "additionalProperties": {"type": "string"}}}},
+                    "preview": {"type": "boolean"},
+                    "unread": {"type": "boolean"},
+                    "ids": {"type": "array", "items": {"type": "string"}},
+                    "all": {"type": "boolean"},
+                    "settings": {"type": "object", "description": "set_notify",
+                                 "properties": {"push": {"type": "boolean"}, "mail": {"type": "boolean"},
+                                                "quiet_from": {"type": "string"},
+                                                "quiet_to": {"type": "string"},
+                                                "muted": {"type": "array", "items": {"type": "string"}}}}
                 },
                 "required": ["action"]
             }
@@ -2895,6 +2940,8 @@ def function_call_to_tool_block(name: str, arguments: str) -> Optional[ToolBlock
         content = json.dumps(args)      # `src/apollo/tool.py` reads it
     elif tool_type == "fleet":
         content = json.dumps(args)
+    elif tool_type == "collab":
+        content = json.dumps(args)      # `B2572`: `src/tools/collab.py` reads it
     elif tool_type == "board":
         content = json.dumps(args)      # `B2465`: `src/boards/tool.py` reads it      # `src/apollo/fleet_tool.py` reads it
     elif tool_type == "chat_with_model":

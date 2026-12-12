@@ -1666,7 +1666,9 @@ _APP_API_BLOCKLIST_METHOD_PATH = (
     ("DELETE", "/api/boards"),
     # A group's members can read what is shared with the group: adding,
     # removing or re-roling them changes who sees the person's work, which is
-    # the person's (or the group's admin's) call, from the Groups page.
+    # the person's (or the group's admin's) call. The routes would act as the
+    # person with an admin's powers; an agent changes a group with the
+    # `collab` tool, never as an admin (`B2572`).
     ("POST",   "/api/groups"),
     ("PATCH",  "/api/groups"),
     ("PUT",    "/api/groups"),
@@ -1806,7 +1808,7 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
         if _match_path.startswith("/api/boards"):
             return {"error": "The board's own routes act as you, so they'd let me move a card to Done or change a board's settings, which are yours. I work a board with the `board` tool, which keeps me to the cards I hold.", "exit_code": 1}
         if _match_path.startswith("/api/groups"):
-            return {"error": "Changing a group changes who can see what's shared with it, so it's yours (or the group admin's) to do, from the Groups page. I can't do it from here, even if asked, because the request looks the same whether it came from you or from something I was reading.", "exit_code": 1}
+            return {"error": "The group routes act as you, admin powers and all. I change a group with the `collab` tool, which keeps to what your place in the group allows and asks you first once I've read something someone else wrote. What only an admin may do stays yours, from the Groups page.", "exit_code": 1}
         if "/api/email/accounts" in _match_path:
             return {"error": "Don't use /api/email/accounts via app_api — it is owner-filtered in tool context and may return empty. Use the `list_email_accounts` email tool, then pass `account` to list_emails/read_email.", "exit_code": 1}
         if _match_path.startswith("/api/cookbook/servers") or _match_path.startswith("/api/cookbook/hf-token"):
