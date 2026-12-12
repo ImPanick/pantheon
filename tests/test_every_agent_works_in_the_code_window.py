@@ -267,7 +267,7 @@ def _client(monkeypatch):
     who = {"user": ADA}
     monkeypatch.setattr(code_routes, "require_user", lambda request: who["user"])
 
-    async def place(request, project):
+    async def place(request, project, read=False):
         if project != PROJECT:
             from fastapi import HTTPException
             raise HTTPException(400, "Open a project first.")

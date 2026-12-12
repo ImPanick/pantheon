@@ -3049,6 +3049,25 @@ class GroupMember(Base):
     __table_args__ = (UniqueConstraint("group_id", "account_id", name="uq_group_members_group_account"),)
 
 
+class CodeProject(Base):
+    """`B2564`. Team collaboration plan, phase 8: a Code project its owner
+    shared. The folder moved out of their own projects folder into one of its
+    own, `<projects root>/group/<slug>` in the workstation
+    (`workstation.protocol.SHARED_PROJECTS_DIR`), given to a Unix group of the
+    people who edit it. Who may open it is the grants table's (`kind`
+    "project", `ref` this id); the owner is an account id, so a rename moves
+    nothing. New table, so `create_all` is its whole migration."""
+    __tablename__ = "code_projects"
+
+    id         = Column(String(36), primary_key=True)
+    slug       = Column(String(40), nullable=False, unique=True)
+    name       = Column(String(200), nullable=False, default="")
+    path       = Column(Text, nullable=False)
+    moved_from = Column(Text, nullable=False, default="")
+    owner_id   = Column(String(36), nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
 class Grant(Base):
     """`B2554`. Team collaboration plan, phase 3: who may reach one shared
     thing, and as what. The one table behind every share (`src/access.py`):

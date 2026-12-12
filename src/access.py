@@ -57,7 +57,9 @@ KINDS = ("design", "system", "note", "board", "document", "research", "workflow"
          "template", "file",
          # `B2561`, phase 7: a read-only copy of a chat; `B2562`, the chat
          # itself, to read as it goes or to send to.
-         "snapshot", "chat")
+         "snapshot", "chat",
+         # `B2564`, phase 8: a Code project, to read or to edit.
+         "project")
 ROLES = ("viewer", "commenter", "editor", "manager")
 RANK = {"viewer": 1, "commenter": 2, "editor": 3, "manager": 4, "owner": 5}
 #: `B2559`. "install" is everyone with an account here; its id is `EVERYONE`.
@@ -68,12 +70,13 @@ KIND_WORDS = {"design": "design", "system": "design system", "note": "note", "bo
               # published to a group.
               "document": "document", "research": "research report", "workflow": "workflow",
               "template": "template", "file": "file", "snapshot": "chat",
-              "chat": "chat"}
+              "chat": "chat", "project": "Code project"}
 #: Where a share's notification opens the thing (`static/js/inbox.js` takes
 #: only `#/…` links).
 LINKS = {"board": "#/boards/{ref}", "document": "#/documents/{ref}", "research": "#/research/{ref}",
          "workflow": "#/workflows/published", "template": "#/documents",
-         "snapshot": "#/chats/shared/{ref}", "chat": "#/chats/live/{ref}"}
+         "snapshot": "#/chats/shared/{ref}", "chat": "#/chats/live/{ref}",
+         "project": "#/code"}
 #: A board called its manager an admin before this phase; the board still does.
 BOARD_ROLE = {"admin": "manager"}
 
