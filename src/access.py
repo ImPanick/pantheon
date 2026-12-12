@@ -59,7 +59,9 @@ KINDS = ("design", "system", "note", "board", "document", "research", "workflow"
          # itself, to read as it goes or to send to.
          "snapshot", "chat",
          # `B2564`, phase 8: a Code project, to read or to edit.
-         "project")
+         "project",
+         # `B2567`, phase 9: an Apollo space shared with one group.
+         "space")
 ROLES = ("viewer", "commenter", "editor", "manager")
 RANK = {"viewer": 1, "commenter": 2, "editor": 3, "manager": 4, "owner": 5}
 #: `B2559`. "install" is everyone with an account here; its id is `EVERYONE`.
@@ -70,7 +72,8 @@ KIND_WORDS = {"design": "design", "system": "design system", "note": "note", "bo
               # published to a group.
               "document": "document", "research": "research report", "workflow": "workflow",
               "template": "template", "file": "file", "snapshot": "chat",
-              "chat": "chat", "project": "Code project"}
+              "chat": "chat", "project": "Code project",
+              "space": "Apollo space"}    # `B2567`, phase 9: a space shared with a group
 #: Where a share's notification opens the thing (`static/js/inbox.js` takes
 #: only `#/…` links).
 LINKS = {"board": "#/boards/{ref}", "document": "#/documents/{ref}", "research": "#/research/{ref}",

@@ -35,10 +35,11 @@ from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("mention", "share", "assigned", "comment", "review")
+KINDS = ("mention", "share", "assigned", "comment", "review", "goal")
 KIND_WORDS = {"mention": "Mentions", "share": "Shares", "assigned": "Cards handed to you",
               "comment": "Comments on cards you watch and on your documents",   # the last two `B2556`; `B2557`
-              "review": "Code reviews asked of you, and answers to yours"}      # `B2566`
+              "review": "Code reviews asked of you, and answers to yours",      # `B2566`
+              "goal": "Apollo goals handed to you in a group space"}           # `B2567`
 INBOX_MAX = 100
 #: Read rows older than this go; unread ones stay until they are read.
 KEEP_READ_DAYS = 90

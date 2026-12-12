@@ -1374,6 +1374,9 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         copies = forget_copies(account_id)
         if copies:
             report.setdefault("erased", {})["chat_snapshots"] = copies
+        # `B2567`: goals handed to them in group spaces go back to each keeper.
+        from src.apollo.group_spaces import forget_account as forget_handoffs
+        forget_handoffs(account_id)
         # `B2566`: the Code projects they shared stop being shared.
         from src.code_projects import forget_account as forget_projects
         projects = forget_projects(account_id)

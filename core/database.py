@@ -2618,6 +2618,11 @@ class ApolloTask(TimestampMixin, Base):
     #: `needs_info`, `destructive`, `design_shift` or `run_stopped`. NULL on a
     #: task that isn't asking, and on one the person put there themselves.
     ask_kind    = Column(String, nullable=True)
+    #: `B2567`. The member of a group space's group a goal in it is handed
+    #: to (an account id), who answers, starts, stops and finishes it there
+    #: (`src/apollo/group_spaces.py`). NULL: the keeper's alone, as before.
+    #: Added by `_migrate_add_goal_handoff_column`.
+    handed_to_id = Column(String(36), nullable=True, index=True)
 
     __table_args__ = (
         Index('ix_apollo_tasks_owner_state', 'owner', 'state', 'updated_at'),
@@ -5514,6 +5519,7 @@ def init_db():
     _migrate_add_page_layout_columns()           # `B2558`
     _migrate_add_template_scope_columns()        # `B2559`
     _migrate_add_chat_author_column()            # `B2562`
+    _migrate_add_goal_handoff_column()           # `B2567`
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -5867,6 +5873,24 @@ def _migrate_add_chat_author_column(bind=None):
                 conn.execute(text("ALTER TABLE chat_messages ADD COLUMN author_id VARCHAR(36)"))
     except Exception as e:
         logging.getLogger(__name__).warning("chat author column migration failed: %s", e)
+
+
+def _migrate_add_goal_handoff_column(bind=None):
+    """`B2567`. Who a goal in a group space is handed to
+    (`apollo_tasks.handed_to_id`), team collaboration phase 9. NULL is every
+    goal before it: its keeper's alone. Nullable and idempotent."""
+    bind = bind or engine
+    try:
+        if "apollo_tasks" not in set(inspect(bind).get_table_names()):
+            return
+        with bind.begin() as conn:
+            have = {c["name"] for c in inspect(conn).get_columns("apollo_tasks")}
+            if "handed_to_id" not in have:
+                conn.execute(text("ALTER TABLE apollo_tasks ADD COLUMN handed_to_id VARCHAR(36)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_apollo_tasks_handed_to_id "
+                              "ON apollo_tasks (handed_to_id)"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("goal hand-off column migration failed: %s", e)
 
 
 def _seed_sensitivity_labels(bind=None):
