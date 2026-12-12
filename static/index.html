@@ -3499,7 +3499,7 @@
                their own. -->
           <div class="admin-card" id="settings-profile-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7 21v-1a5 5 0 0 1 10 0v1"/></svg>Profile</h2>
-            <div class="admin-toggle-sub" style="margin:0 0 10px 2px;">Your picture and name show in the sidebar. Email, phone and the about line are kept with your account.</div>
+            <div class="admin-toggle-sub" style="margin:0 0 10px 2px;">Your display name shows to everyone. Beside each other field, choose who can see it: everyone, people in your groups, admins, or only you. Names and work email from your organization's sign-in are filled in for you.</div>
             <div class="settings-row" style="align-items:center;gap:10px;margin-bottom:10px;">
               <div class="user-bar-avatar" id="settings-profile-picture" style="width:48px;height:48px;font-size:18px;"></div>
               <button type="button" class="admin-btn-sm" id="settings-profile-pick">Upload picture</button>
@@ -3509,13 +3509,34 @@
             </div>
             <div class="settings-col">
               <label class="settings-label" for="settings-profile-name">Display name</label>
-              <input id="settings-profile-name" type="text" maxlength="64" autocomplete="name" placeholder="How your name is shown" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;">
-              <label class="settings-label" for="settings-profile-email">Email</label>
-              <input id="settings-profile-email" type="email" maxlength="254" autocomplete="email" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;">
+              <input id="settings-profile-name" type="text" maxlength="64" autocomplete="name" placeholder="How your name is shown, to everyone" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;">
+              <label class="settings-label" for="settings-profile-first">First name</label>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-first" type="text" maxlength="64" autocomplete="given-name" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-first_name" class="profile-visibility" aria-label="Who can see your first name" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
+              <label class="settings-label" for="settings-profile-last">Last name</label>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-last" type="text" maxlength="64" autocomplete="family-name" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-last_name" class="profile-visibility" aria-label="Who can see your last name" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
+              <label class="settings-label" for="settings-profile-preferred">Preferred name</label>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-preferred" type="text" maxlength="64" autocomplete="nickname" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-preferred_name" class="profile-visibility" aria-label="Who can see your preferred name" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
+              <label class="settings-label" for="settings-profile-email">Work email</label>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-email" type="email" maxlength="254" autocomplete="email" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-email" class="profile-visibility" aria-label="Who can see your work email" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
+              <label class="settings-label" for="settings-profile-title">Job title</label>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-title" type="text" maxlength="100" autocomplete="organization-title" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-title" class="profile-visibility" aria-label="Who can see your job title" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
+              <label class="settings-label" for="settings-profile-department">Department or unit</label>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-department" type="text" maxlength="100" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-department" class="profile-visibility" aria-label="Who can see your department or unit" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
+              <label class="settings-label" for="settings-profile-tz">Time zone</label>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-tz" type="text" maxlength="64" list="settings-profile-tz-list" placeholder="America/Anchorage" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-time_zone" class="profile-visibility" aria-label="Who can see your time zone" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
+              <datalist id="settings-profile-tz-list"></datalist>
+              <label class="settings-label" for="settings-profile-hours">Working hours</label>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-hours" type="text" maxlength="64" placeholder="Mon–Fri 9–5" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-working_hours" class="profile-visibility" aria-label="Who can see your working hours" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
+              <label class="settings-label" for="settings-profile-pronouns">Pronouns</label>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-pronouns" type="text" maxlength="32" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-pronouns" class="profile-visibility" aria-label="Who can see your pronouns" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
               <label class="settings-label" for="settings-profile-phone">Phone</label>
-              <input id="settings-profile-phone" type="tel" maxlength="32" autocomplete="tel" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;">
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-phone" type="tel" maxlength="32" autocomplete="tel" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-phone" class="profile-visibility" aria-label="Who can see your phone" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
               <label class="settings-label" for="settings-profile-bio">About</label>
-              <textarea id="settings-profile-bio" maxlength="500" rows="3" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;resize:vertical;"></textarea>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><textarea id="settings-profile-bio" maxlength="500" rows="3" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;resize:vertical;flex:1 1 auto;"></textarea><select id="settings-profile-vis-bio" class="profile-visibility" aria-label="Who can see your about" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
+              <label class="settings-label" for="settings-profile-skills">Skills or areas of work</label>
+              <div class="settings-row" style="gap:6px;align-items:flex-start;"><input id="settings-profile-skills" type="text" maxlength="300" placeholder="Kubernetes, contracts, design reviews" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:12px;flex:1 1 auto;min-width:0;"><select id="settings-profile-vis-skills" class="profile-visibility" aria-label="Who can see your skills or areas of work" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
+              <label class="settings-label" for="settings-profile-vis-avatar">Who can see your picture</label>
+              <div class="settings-row"><select id="settings-profile-vis-avatar" class="profile-visibility" aria-label="Who can see your picture" style="padding:5px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--fg);font-family:inherit;font-size:11px;flex:0 0 auto;"></select></div>
               <div class="settings-row" style="margin-top:2px;justify-content:flex-end;">
                 <span id="settings-profile-msg" role="status" aria-live="polite" style="font-size:11px;margin-right:auto;"></span>
                 <button type="button" class="admin-btn-add" id="settings-profile-save">Save profile</button>
@@ -3740,6 +3761,26 @@
               <input id="adm-require2faPassword" type="password" placeholder="Your password, to change this" autocomplete="current-password" aria-label="Your password, to change whether two-factor is required">
             </div>
             <div id="adm-require2faMsg" class="admin-toggle-sub" style="margin:6px 0 0 2px;" role="status"></div>
+          </div>
+          <!-- `B2552`: an admin's rules for profiles and the people directory (`profilePolicy.js`). -->
+          <div class="admin-card" id="adm-profilePolicyCard">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M17 11h4M19 9v4"/></svg>Profiles and the people directory</h2>
+            <div class="admin-toggle-row">
+              <div>
+                <div class="admin-toggle-label" id="adm-profileDirectoryLabel">Everyone can find each other</div>
+                <div class="admin-toggle-sub" id="adm-profileDirectorySub">On: anyone signed in can search for people by name, title or team when adding them to a board, a design or a note, and sees only what each person shows them. Off: only admins can search; everyone else types a username.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="adm-profileDirectory" aria-labelledby="adm-profileDirectoryLabel" aria-describedby="adm-profileDirectorySub"><span class="admin-slider"></span></label>
+            </div>
+            <div class="admin-toggle-label" style="margin-top:10px;">Every profile must have</div>
+            <div id="adm-profileRequired" style="margin:4px 0 0 2px;"></div>
+            <div class="admin-toggle-label" style="margin-top:10px;">The widest each field may be shown</div>
+            <div class="admin-toggle-sub" style="margin:0 0 6px 2px;">A person chooses who sees each field, up to this. The display name is always shown.</div>
+            <div id="adm-profileWidest"></div>
+            <div class="settings-row" style="margin-top:6px;justify-content:flex-end;">
+              <span id="adm-profilePolicyMsg" class="admin-toggle-sub" role="status" aria-live="polite" style="margin:0 auto 0 0;"></span>
+              <button type="button" class="admin-btn-add" id="adm-profilePolicySave">Save profile rules</button>
+            </div>
           </div>
           <!-- `B2456`: single sign-on. Off on a new install; nothing reaches out until it is on. -->
           <div class="admin-card" id="adm-ssoCard">

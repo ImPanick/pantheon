@@ -7,6 +7,7 @@
 // What the window shows follows the role the server answered, and the server
 // decides every write by that same role (`src/design_access.py`) — a hidden
 // button here is a convenience, never the control.
+import { offerPeople } from '../peoplePicker.js';   // `B2552`
 
 export const ROLE_WORDS = {
   viewer: 'can look at it',
@@ -76,10 +77,11 @@ export function drawCollab(box, item, ctx) {
     const form = _el('form', 'design-share-form');
     const name = document.createElement('input');
     name.type = 'text';
-    name.placeholder = 'Account name';
     name.autocomplete = 'off';
     name.spellcheck = false;
     name.setAttribute('aria-label', 'Account to invite');
+    name.placeholder = 'Name or account';
+    offerPeople(name);   // `B2552`
     const role = document.createElement('select');
     role.setAttribute('aria-label', 'What they may do');
     ['viewer', 'commenter', 'editor'].forEach((r) => {

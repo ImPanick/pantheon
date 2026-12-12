@@ -24,6 +24,7 @@ import { quietIfUnreached } from './presets.js';   // `B1256` (`B1228`: `getNote
 
 import { scrollBehavior } from './motion.js';
 import { toolPollMayAsk } from './ui_visibility.js';   // `B1542`
+import { offerPeople } from './peoplePicker.js';   // `B2552`
 const API_BASE = window.location.origin;
 let _open = false;
 let _notes = [];
@@ -4351,7 +4352,7 @@ function _wireNoteShare(form, noteId) {
     setCount(shares.length);
     panel.innerHTML = `<div class="note-history-head">Share this note</div>
       <div class="note-share-add-row">
-        <input type="text" class="note-share-name" placeholder="Account name" aria-label="Account name" autocomplete="off" />
+        <input type="text" class="note-share-name" placeholder="Name or account" aria-label="Account name" autocomplete="off" />
         ${roleSelect('note-share-role', 'viewer')}
         <button type="button" class="note-form-text-btn note-share-add">Share</button>
       </div>
@@ -4361,6 +4362,7 @@ function _wireNoteShare(form, noteId) {
           ${roleSelect('note-share-row-role', sh.role)}
           <button type="button" class="note-form-text-btn note-share-remove">Remove</button>
         </li>`).join('')}</ul>` : ''}`;
+    offerPeople(panel.querySelector('.note-share-name'));   // `B2552`
     // Nobody on the list yet is the list's empty state, in the shared shape.
     if (!shares.length) {
       const box = document.createElement('div');

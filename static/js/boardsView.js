@@ -26,6 +26,7 @@
 
 import * as BM from './boardsModel.js';
 import { STOP_GLYPH, chevronGlyph } from './icons.js';
+import { offerPeople } from './peoplePicker.js';   // `B2552`
 
 const API_MS = 15000;
 const WATCH_MS = 20000;
@@ -1390,7 +1391,8 @@ export function createBoardView(host, opts = {}) {
         const list = _el('div', 'bd-set-mem');
         const addRow = (m = { name: '', role: 'editor' }) => {
           const row = _el('div', 'bd-set-row');
-          const n = _input('text', m.name, { maxlength: 120, placeholder: 'Their account name', 'aria-label': 'Account name' });
+          const n = _input('text', m.name, { maxlength: 120, placeholder: 'Name or account', 'aria-label': 'Account name', autocomplete: 'off' });
+          offerPeople(n);   // `B2552`
           const r = _select(BM.ROLES.map((x) => [x, _words(x)]), m.role);
           const x = _btn('is-icon', '', () => { row.remove(); memberRows.splice(memberRows.indexOf(entry), 1); }, { icon: 'close', label: 'Remove' });
           const entry = { n, r };

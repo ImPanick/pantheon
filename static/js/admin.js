@@ -21,6 +21,7 @@ import { hidesLine, viewerMayAdminister, viewerMayRunInstance } from './ui_visib
 import { scrollBehavior } from './motion.js';
 // `P11-11`: the Roles card, and the Role picker in each person's privileges.
 import { configureRoles, fetchRoles, loadRoles, noteUsers, rolePickerHtml, bindRolePanel, initRoles } from './adminRoles.js';
+import { initProfilePolicy, loadProfilePolicy } from './profilePolicy.js';   // `B2552`
 let initialized = false;
 let modalEl = null;
 // When the user adds an endpoint, store its id so the next render of
@@ -4149,6 +4150,7 @@ function initAll(mayAdminister = true) {
 const _adminInits = [
   initSignupToggle, initAddUser, initKeys, initRequire2fa, initSso, initCalDAV, initBackup, initDangerZone,
   initRoles,   // `P11-11`
+  initProfilePolicy,   // `B2552`
   () => settingsModule.initIntegrations()
 ];
 let _adminInitialized = false;
@@ -4179,6 +4181,7 @@ function refreshAll(mayAdminister = true) {
   loadKeys();
   loadRequire2fa();
   loadSso();
+  loadProfilePolicy();   // `B2552`
   loadBuiltinTools();
   loadFeatures();
 }
