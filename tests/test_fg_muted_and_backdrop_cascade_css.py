@@ -510,11 +510,14 @@ def test_the_three_populations_hold_at_their_counts():
     # heading. Text, secondary on purpose.
     # 950 -> 951, 942 -> 943 bare: page setup's field labels (`B2558`), a
     # `color:` rung mixed toward `--fg`. Text, secondary on purpose.
-    assert len(uses) == 951, f"expected 951 uses of --fg-muted, found {len(uses)}"
+    # 951 -> 953, 943 -> 945 bare: templates (`B2559`), two `color:` rungs
+    # mixed toward `--fg`: the picker's section headings and a template's
+    # versions. Text, secondary on purpose.
+    assert len(uses) == 953, f"expected 953 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 943, (
-        f"expected 943 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 945, (
+        f"expected 945 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -600,7 +603,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 920 -> 923: the inbox's three (above).
     # 923 -> 931: sharing's eight (above).
     # 931 -> 932: page setup's labels (above).
-    assert tally == {"color": 932, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 932 -> 934: the templates' two (above).
+    assert tally == {"color": 934, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():
