@@ -394,12 +394,19 @@ def test_the_footer_popover_is_written_once():
     # `Law 14`. The memory pill grew ~50 lines of viewport arithmetic and the
     # skills pill needs exactly that; two copies of "flip above or below, clamp
     # to the edge, dismiss on Escape" drift.
+    #
+    # 2026-12-12, the alignment pass: the arithmetic moved one step further
+    # out, into `static/js/floatPlace.js`, which every menu and popover now
+    # shares (the old copy drew the popover under any open tool window). The
+    # helper hands its popover there; the rule still holds that no second copy
+    # of the flip-and-clamp lives beside it.
     src = (_REPO / "static" / "js" / "chatRenderer.js").read_text(encoding="utf-8")
     assert src.count("export function bindFooterPopover") == 1
-    assert src.count("getBoundingClientRect()") >= 1
     body_start = src.index("export function bindFooterPopover")
     body = src[body_start:body_start + 3000]
-    assert "window.innerHeight" in body and "window.innerWidth" in body
+    assert "anchorFloat(pill, detail" in body
+    place = (_REPO / "static" / "js" / "floatPlace.js").read_text(encoding="utf-8")
+    assert "export function placeFloat" in place and "innerHeight" in place
     before = src[:body_start]
     assert "window.innerHeight - pillRect.bottom" not in before, (
         "a second copy of the popover positioning survives outside the helper"
