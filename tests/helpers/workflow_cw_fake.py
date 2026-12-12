@@ -57,6 +57,7 @@ JS = ROOT / "static" / "js"
 UP = (
     "tasks/workflowDiagram.js", "runStatus.js", "editor/snap.js", "escMenuStack.js",
     "approvalBox.js", "skillGateNote.js", "settings/mcpFields.js", "toolWindowZOrder.js",
+    "shareDialog.js", "peoplePicker.js",
 )
 
 # The person's environment — what the real readers would find in a data
