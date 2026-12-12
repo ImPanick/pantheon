@@ -424,6 +424,7 @@ _FETCH = """
     function libraryRefreshFolders() { refreshed++; }
     function libraryRenderStats() {} function libraryRenderLangChips() {}
     function libraryRenderGrid() {} function libraryRenderLoadMore() {}
+    function _drawSharedDocs() {}   // `B2557`: Shared with you reads its own list
     async function _readError(res) { return String(res.status); }
     const urls = [];
     const gates = [];
