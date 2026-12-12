@@ -22,6 +22,7 @@ from src.file_names import (
     attachment_disposition, display_name, document_title, split_extension, upload_display_name,
 )
 from src.document_provenance import resolve_created  # `B1325`
+from src import page_layout  # `B2558`
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +78,7 @@ def _email_source_key(content: str) -> tuple[str, str]:
 
 
 from routes.document_helpers import (
-    DocumentCreate, DocumentUpdate, DocumentPatch,
+    DocumentCreate, DocumentUpdate, DocumentPatch, LayoutUpdate,
     _doc_to_dict, _version_to_dict, _open_doc, _doc_for,
     _verify_doc_owner, _owner_session_filter,
     _pdf_export_name, _resolve_user_upload_path, _assert_pdf_marker_upload_owned, _derive_title,
@@ -197,6 +198,14 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
 
             _reserve_document_uploads(user, req.content)
             _assert_pdf_marker_upload_owned(request, req.content, user, upload_handler)
+            # `B2558`. The page a template's copy starts with; a logo in its
+            # header is an upload like any picture in the text.
+            try:
+                layout = page_layout.clean(req.layout)
+            except page_layout.LayoutError as e:
+                raise HTTPException(400, str(e))
+            for region in page_layout.regions(layout):
+                _reserve_document_uploads(user, region)
 
             # Reply drafts are keyed to the source email. If a UI/tool path tries
             # to create a second draft for the same email in the same chat,
@@ -267,6 +276,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 # `authored_here`; a file's name makes it `imported`; a caller
                 # that says nothing gets `derived` (`resolve_created`).
                 provenance=resolve_created(req.provenance, source_name=source_name),
+                layout=page_layout.dumps(layout),
             )
             ver = DocumentVersion(
                 id=ver_id,
@@ -790,6 +800,36 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         try:
             # `B2557`: its owner's, or shared with the caller.
             return _doc_for(_open_doc(db, user, doc_id), db)
+        finally:
+            db.close()
+
+    # ---- PUT /api/document/{doc_id}/layout — the page (`B2558`) ----
+    @router.put("/api/document/{doc_id}/layout")
+    def set_document_layout(request: Request, doc_id: str, req: LayoutUpdate) -> Dict[str, Any]:
+        """The paper, margins, header, footer and page numbers. Anyone who can
+        edit the document sets them; a picture in a header is an upload, so
+        only the owner adds one, as in the text (`check_editor_content`)."""
+        user = get_current_user(request)
+        db = SessionLocal()
+        try:
+            access = _open_doc(db, user, doc_id, "editor")
+            try:
+                layout = page_layout.clean(req.layout)
+            except page_layout.LayoutError as e:
+                raise HTTPException(400, str(e))
+            before = "\n".join(page_layout.regions(page_layout.loads(access.doc.layout)))
+            after = "\n".join(page_layout.regions(layout))
+            if access.mine:
+                _reserve_document_uploads(user, after)
+            else:
+                from src import document_access as da
+                if da.new_uploads(before, after):
+                    raise HTTPException(403, f"Pictures in a shared document's header and footer are added "
+                                             f"by its owner, {access.doc.owner}.")
+            access.doc.layout = page_layout.dumps(layout)
+            db.commit()
+            db.refresh(access.doc)
+            return _doc_for(access, db)
         finally:
             db.close()
 

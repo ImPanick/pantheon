@@ -30,6 +30,7 @@ from pydantic import BaseModel
 from core.database import SessionLocal, DocumentTemplate
 from routes.document.document_folder_routes import _reader, _writer
 from src import document_templates as dt
+from src import page_layout   # `B2558`
 
 
 class TemplateSave(BaseModel):
@@ -38,6 +39,9 @@ class TemplateSave(BaseModel):
     description: Optional[str] = None
     language: Optional[str] = None
     replace: bool = False
+    # `B2558`. The page every copy starts with: paper, margins, header and
+    # footer (fields allowed), page numbers.
+    layout: Optional[Dict[str, Any]] = None
 
 
 class TemplateFill(BaseModel):
@@ -47,13 +51,25 @@ class TemplateFill(BaseModel):
     today: str = ""
 
 
+def _fields(t: DocumentTemplate):
+    """The fields a copy asks for: the text's, then any only its header or
+    footer holds (`B2558`)."""
+    return dt.fields_in(_whole(t.content or "", page_layout.loads(t.layout)))
+
+
+def _whole(content: str, layout) -> str:
+    regions = page_layout.regions(layout)
+    return content + ("\n\n" + "\n\n".join(regions) if regions else "")
+
+
 def _summary(t: DocumentTemplate, *, with_content: bool = False) -> Dict[str, Any]:
     out: Dict[str, Any] = {
         "id": t.id,
         "name": t.name,
         "description": t.description or "",
         "language": t.language or "markdown",
-        "fields": dt.fields_in(t.content or ""),
+        "fields": _fields(t),
+        "layout": page_layout.loads(t.layout),
         "use_count": t.use_count or 0,
         "updated_at": t.updated_at.isoformat() if t.updated_at else None,
     }
@@ -95,7 +111,9 @@ def _save(owner: str, req: TemplateSave) -> Dict[str, Any]:
     try:
         name = dt.clean_name(req.name)
         content = dt.clean_content(req.content)
-    except dt.TemplateError as e:
+        layout = page_layout.clean(req.layout)
+        dt.fields_in(_whole(content, layout))   # raises when there are too many fields
+    except (dt.TemplateError, page_layout.LayoutError) as e:
         raise HTTPException(400, str(e))
     db = SessionLocal()
     try:
@@ -108,6 +126,7 @@ def _save(owner: str, req: TemplateSave) -> Dict[str, Any]:
         t.name = name
         t.content = content
         t.language = (req.language or "markdown")[:40]
+        t.layout = page_layout.dumps(layout)
         if req.description is not None or not taken:
             t.description = dt.clean_description(req.description)
         if not taken:
@@ -144,12 +163,19 @@ def _fill(owner: str, template_id: str, req: TemplateFill) -> Dict[str, Any]:
         try:
             content = dt.fill(t.content or "", req.values, today=today)
             title = dt.title_for(t.name, t.content or "", req.values, today=today)
+            # `B2558`. The header and footer take the same answers; a field
+            # only they hold has its default from them.
+            layout = page_layout.loads(t.layout)
+            whole = _whole(t.content or "", layout)
+            defaults = {f["name"]: f["default"] for f in dt.fields_in(whole) if f["default"]}
+            values = {**defaults, **{k: v for k, v in (req.values or {}).items() if v}}
+            layout = page_layout.map_regions(layout, lambda text: dt.fill(text, values, today=today))
         except dt.TemplateError as e:
             raise HTTPException(400, str(e))
         t.use_count = (t.use_count or 0) + 1
         db.commit()
         return {"title": title, "content": content, "language": t.language or "markdown",
-                "template_id": t.id}
+                "layout": layout, "template_id": t.id}
     finally:
         db.close()
 

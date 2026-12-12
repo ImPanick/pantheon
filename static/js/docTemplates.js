@@ -37,7 +37,7 @@ async function _json(res) {
  * Keep `content` as a template. Asks for a name (the document's title, or
  * the template it was opened from), and before replacing one with that name.
  */
-export async function saveAsTemplate({ apiBase, ui, content, language, title = '', templateName = '' }) {
+export async function saveAsTemplate({ apiBase, ui, content, language, title = '', templateName = '', layout = null }) {
   if (!content || !content.trim()) {
     ui?.showToast?.('Write the template first: this document is empty.');
     return null;
@@ -51,7 +51,8 @@ export async function saveAsTemplate({ apiBase, ui, content, language, title = '
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, content, language: language || 'markdown', replace }),
+    // `B2558`: the page setup (header, footer, paper) goes with the words.
+    body: JSON.stringify({ name, content, language: language || 'markdown', replace, layout }),
   }).then(_json);
   try {
     let saved;
@@ -138,7 +139,7 @@ export function openTemplates({ apiBase, ui, onCreate, onEdit, zIndex }) {
         try {
           const full = await fetch(`${apiBase}/api/document-templates/${encodeURIComponent(t.id)}`, { credentials: 'same-origin' }).then(_json);
           close();
-          onEdit?.({ name: full.name, content: full.content, language: full.language });
+          onEdit?.({ name: full.name, content: full.content, language: full.language, layout: full.layout || null });
         } catch (e) {
           ui?.showError?.(e.message);
         }
