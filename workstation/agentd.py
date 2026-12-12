@@ -570,6 +570,12 @@ class System:
     def own(self, account: str, paths: Iterable[Path]) -> None:
         """Give paths the daemon created to the account (a no-op for one user)."""
 
+    def owner_uid(self, account: str) -> Optional[int]:
+        """`B2528`. The uid a file the daemon writes for `account` should have,
+        or None where there is no other owner to be (one user: the daemon is
+        it)."""
+        return None
+
     def acting_as(self, account: str):
         """A context in which the daemon's file operations are the account's
         (module docstring). One user: the daemon already is it."""
@@ -1560,7 +1566,19 @@ class Workstation:
         with open(path, "ab" if body.get("append") else "wb") as f:
             f.write(data)
         self.system.own(account, [*made, path])
-        return {"path": str(path), "size": path.stat().st_size}
+        st = path.stat()
+        out = {"path": str(path), "size": st.st_size}
+        # `B2528`. A folder that cannot keep the account's ownership — a
+        # Windows or macOS drive shared into Docker, or a VM's 9p share whose
+        # host refuses `chown` (`security_model=none` ignores it) — leaves the
+        # file root's. The account can still read, write and run it through
+        # the folder's group, but `chmod` on it is refused, which is what
+        # stopped the owner's agent ("chmod not permitted", 2026-12-12). Said,
+        # so the agent is told why instead of retrying.
+        want = self.system.owner_uid(account)
+        if want is not None and st.st_uid != want:
+            out["owner_kept"] = False
+        return out
 
     def list(self, account: str, body: Dict) -> Dict:
         self._ready(account)

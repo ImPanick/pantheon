@@ -53797,6 +53797,11 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   /* `code-ide` P18: the side bar grows with the window, 200px in a small one to 320px on a wide screen (was 260px at most). */
   --cde-side-w: clamp(200px, 17%, 320px);
   flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(180px, var(--cde-side-w)) 1fr; position: relative;
+  /* `B2526`: one row the window's height, never more. The row was `auto` and
+     grew with whatever the agent's column held, so a tall permission card
+     stretched it past the window, left a band under the status bar and
+     pushed the card's buttons out of sight. */
+  grid-template-rows: minmax(0, 1fr);
 }
 .cde-main.cde-side-off { grid-template-columns: 0 1fr; }
 .cde-main.cde-side-off .cde-side { visibility: hidden; }
@@ -53843,6 +53848,15 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chev.is-open { transform: rotate(90deg); }
 .cde-chev-pad { display: inline-block; width: 12px; flex: 0 0 auto; }
 .cde-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* `B2527`: lines a pending change removes and adds, at the row's right edge
+   (`-23 / +459`). Nothing there means nothing waits for review. */
+.cde-row-diff {
+  flex: 0 0 auto; margin-left: auto; padding-left: 6px; white-space: nowrap;
+  font: 600 10.5px/1 var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums;
+  color: var(--ctl-text-3);
+}
+.cde-row-del { color: var(--color-danger, var(--red)); }
+.cde-row-add { color: var(--ctl-ok); }
 .cde-tree-more, .cde-tree-empty { padding: 8px 10px; font-size: 12px; color: var(--ctl-text-3); list-style: none; }
 
 .cde-search { padding: 8px; gap: 8px; overflow: auto; }
@@ -53992,8 +54006,12 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-hit-text { white-space: pre; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono, monospace); }
 .cde-hit-text mark { background: color-mix(in oklab, var(--color-warning) 35%, transparent); color: inherit; border-radius: 2px; }
 
-.cde-groups { display: grid; grid-template-columns: 1fr; min-width: 0; min-height: 0; }
-.cde-groups.cde-split { grid-template-columns: 1fr 1fr; }
+/* `B2529`: one row the height of the pane, and columns that never grow past
+   their half, so a tall welcome page or a long line cannot push a side's tabs
+   off the top or the other side off the edge. */
+.cde-groups { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
+.cde-groups.cde-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.cde-side-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; }
 .cde-groups.cde-split .cde-group + .cde-group { border-left: 1px solid var(--ctl-edge); }
 .cde-group { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .cde-tabs {
@@ -54038,6 +54056,8 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cm-line:first-child .cde-peer-name { bottom: auto; top: 100%; border-radius: 0 3px 3px 3px; }
 .cde-tab-act { margin-left: auto; align-self: center; }
 .cde-tab-act + .cde-tab-act { margin-left: 0; }
+/* `B2529`: closing a side stays in reach however many tabs it has. */
+.cde-group-close { position: sticky; right: 0; flex: 0 0 auto; background: var(--ctl-tint); box-shadow: -6px 0 6px -4px var(--ctl-tint); }
 .cde-tab-save { color: var(--ctl-text-2); }
 .cde-tab-save.is-dirty { color: var(--ctl-accent); }
 .cde-host { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--hl-bg, var(--panel)); }
@@ -54199,6 +54219,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat {
   position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
   width: var(--cde-chat-w, 380px); max-width: 70vw; border-left: 1px solid var(--ctl-edge); background: var(--ctl-tint);
+  overflow: hidden;   /* `B2526`: what it holds stays inside the column */
 }
 .cde-chat[hidden] { display: none; }
 .cde-chat.cde-chat-planning { border-left-color: var(--ctl-accent); }
@@ -54295,7 +54316,20 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-tool[data-state="done"]::before { content: '✓'; color: var(--ctl-ok); }
 .cde-tool[data-state="failed"]::before { content: '✕'; color: var(--color-error); }
 .cde-chat-ask:empty { display: none; }
-.cde-chat-ask { padding: 0 8px; }
+/* `B2526`. A question waiting on the person takes at most half the column and
+   scrolls inside it; the conversation keeps the rest. The approval drawn here
+   is the brief one (`fillBriefApproval`): the question, the file and Yes / No,
+   the column's width rather than a fixed 680px with an empty band beside it. */
+.cde-chat-ask { padding: 0 8px; flex-shrink: 1; min-height: 0; max-height: 50%; overflow-y: auto; }
+.cde-chat-ask .ask-user-card { width: auto; max-width: none; margin: 8px 0; }
+.ask-user-card-brief { padding: 10px 12px; }
+.ask-user-card-brief .ask-user-question { margin: 0 0 4px; font-size: 13px !important; font-weight: 600; }
+.ask-user-target {
+  margin: 0 0 10px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px;
+  color: var(--ctl-text-2, var(--fg)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ask-user-yes-no { display: flex; flex-direction: row; gap: 8px; }
+.ask-user-yes-no .ask-user-option { flex: 1 1 0; min-width: 0; justify-content: center; text-align: center; }
 .cde-chat-changes, .cde-chat-queued { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border-top: 1px solid var(--ctl-edge); font-size: 12.5px; }
 .cde-chat-changes[hidden], .cde-chat-queued[hidden] { display: none; }
 /* `B2329`: the Code chat's child sessions. */
@@ -54336,6 +54370,11 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat-changed { flex: 1 1 auto; color: var(--ctl-text-2); }
 .cde-chat-q { display: flex; align-items: center; gap: 4px; width: 100%; }
 .cde-chat-q-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ctl-text-2); }
+/* `B2540`: each waiting message's place, then Steer, Edit and Delete beside it. */
+.cde-chat-q-n { flex: 0 0 auto; min-width: 2ch; color: var(--ctl-text-3); font-variant-numeric: tabular-nums; }
+.cde-chat-q-act { flex: 0 0 auto; padding: 2px 8px; font-size: 12px; }
+.cde-chat-q-del { flex: 0 0 auto; }
+.cde-chat-q-edit { flex: 1 1 auto; min-width: 0; resize: vertical; font: inherit; color: var(--ctl-text); background: var(--ctl-tint); border: 1px solid var(--ctl-edge); border-radius: 6px; padding: 4px 6px; }
 .cde-chat-form { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-top: 1px solid var(--ctl-edge); }
 .cde-chat-input { resize: vertical; min-height: 64px; max-height: 40vh; font: inherit; font-size: 13px; }
 .cde-chat-row { display: flex; align-items: center; gap: 6px; }
@@ -54485,7 +54524,7 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-hunk-accept:hover { background: color-mix(in oklab, var(--success, #3fb950) 16%, var(--ctl-tint)); }
 .cde-hunk-deny { border-color: color-mix(in oklab, var(--danger, #f85149) 50%, var(--ctl-edge)); color: light-dark(#cf222e, #ff7b72); }
 .cde-hunk-deny:hover { background: color-mix(in oklab, var(--danger, #f85149) 14%, var(--ctl-tint)); }
-.cde-tab-pending { font-size: 10px; min-width: 16px; padding: 1px 5px; border-radius: 999px; text-align: center; background: color-mix(in oklab, var(--warning, #d29922) 22%, var(--ctl-tint)); color: var(--ctl-text); }
+.cde-tab-pending { font-size: 10px; min-width: 16px; padding: 1px 5px; border-radius: 999px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; background: color-mix(in oklab, var(--warning, #d29922) 22%, var(--ctl-tint)); color: var(--ctl-text); }
 .cde-mine-line { box-shadow: inset 3px 0 0 light-dark(#8250df, #bc8cff); background: color-mix(in oklab, light-dark(#8250df, #bc8cff) 7%, transparent); }
 .cde-deny { position: absolute; z-index: var(--ctl-z-pop); width: min(380px, calc(100% - 16px)); padding: 10px; display: flex; flex-direction: column; gap: 8px; border-radius: 10px; border: 1px solid var(--ctl-edge); background: var(--panel); color: var(--fg); box-shadow: 0 12px 32px var(--shadow-ink-3); }
 .cde-deny-t { margin: 0; font-weight: 600; font-size: 12.5px; }

@@ -4707,10 +4707,22 @@ COMPUTER_USE_VERIFY_RULE = (
     "every requirement met."
 )
 COMPUTER_USE_NO_VISION_RULE = (
-    "\nThis model cannot see pictures, so check what you built by its text instead of the "
-    "screen: run its tests, serve it and fetch it with `bash` (`curl -s` for the status and "
-    "the page's HTML), and compare each requirement with what that output shows. Say in your "
-    "final reply that the visual check was text only, because this model can't see images."
+    # `B2544`. The owner (2026-12-12), a text-only model on his workstation:
+    # *"it's not even using the VM... Likely because it isn't vision capable"*.
+    # This rule sent it to `curl`, which checks a page's HTML and never what
+    # the page does in a browser. The page in words is there without eyes:
+    # `agent_browser read` gives its text and every element, numbered. The
+    # desktop itself stays out of it: a model that cannot see is not sent to
+    # the screen (the owner's earlier trace, heredocs typed blind).
+    "\nThen check it in the workstation in words. This model cannot see pictures, but a web "
+    "page still reads as text, so once it is built and its checks pass, check it "
+    "against what was asked, each requirement and acceptance criterion in turn:\n"
+    "- A web page or web app: open it with `agent_browser` (`{\"action\": \"open\", \"url\": "
+    "...}`), then `read` it for its text and every element with its number; `click` and "
+    "`type` by that number and `read` again to see what the page did.\n"
+    "- Its tests, its status and its HTML: `bash` (`curl -s` against where it is served).\n"
+    "Fix anything that falls short and check again. Say in your final reply that the visual "
+    "check was text only, because this model can't see images."
 )
 #: The words of a devops request that `_looks_like_workspace_coding_request`
 #: does not read as code (`code-ide` P22).
@@ -5250,7 +5262,12 @@ def _build_system_prompt(
                                  COMPUTER_USE_CODING_RULES, set(relevant_tools)))
             # Then, with a model that sees, the built thing is checked on the
             # screen against the ask; without one, the check is said skipped.
-            agent_prompt += COMPUTER_USE_VERIFY_RULE if model_sees else COMPUTER_USE_NO_VISION_RULE
+            if model_sees:
+                agent_prompt += COMPUTER_USE_VERIFY_RULE
+            else:
+                agent_prompt += (COMPUTER_USE_NO_VISION_RULE if relevant_tools is None
+                                 else prune_rules_to_available_tools(
+                                     COMPUTER_USE_NO_VISION_RULE, set(relevant_tools)))
         else:
             agent_prompt += COMPUTER_USE_RULES
         from src import screen_marks as _screen_marks

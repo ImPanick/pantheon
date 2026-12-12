@@ -3751,6 +3751,90 @@ export function loweredForAQuestion(labels) {
     : `${list} are lowered so you can answer this; they come back when you do.`;
 }
 
+/** `B2526`. What an approval acts on, in one line: the file a write names,
+ *  the command a shell runs, never the body. A JSON call gives its `path`
+ *  (or `file_path`, `command`, `url`); a path-line call gives its first line. */
+export function approvalTarget(aq) {
+  const action = (aq && aq.action) || {};
+  const raw = typeof action.content === 'string' ? action.content : '';
+  const text = raw.trim();
+  if (text.startsWith('{')) {
+    try {
+      const args = JSON.parse(text);
+      for (const key of ['path', 'file_path', 'filename', 'command', 'cmd', 'url']) {
+        if (args && typeof args[key] === 'string' && args[key].trim()) return args[key].trim().split('\n')[0];
+      }
+    } catch (_) { /* not JSON after all: read its first line */ }
+  }
+  return text.split('\n')[0].trim();
+}
+
+const _BRIEF_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch', 'str_replace', 'create_file']);
+
+/** `B2526`. The Code chat's approval: the question, the one line it acts on,
+ *  and Yes / No. His words: "it needs to have just a Yes/No - we don't need to
+ *  show the code in the box... that's what the diffs are for in the IDE". The
+ *  file's body was printed here whole and pushed the buttons out of the pane.
+ *  Yes is the payload's task-scope grant, No its deny; the sealed action and
+ *  its fingerprint are unchanged, only fewer words of it are drawn. */
+function fillBriefApproval(card, aq, onSubmit) {
+  card.classList.add('ask-user-card-brief');
+  const action = aq.action || {};
+  const tool = String(action.tool || 'tool');
+  const where = approvalTarget(aq);
+  const name = where.split(/[\\/]/).filter(Boolean).pop() || where;
+  const question = document.createElement('div');
+  question.className = 'ask-user-question';
+  question.id = `ask-user-q-${Date.now()}-${Math.floor(Math.random() * 1e4)}`;
+  question.textContent = _BRIEF_WRITE_TOOLS.has(tool) && name
+    ? `Let it change ${name}?`
+    : `Let it run ${tool}?`;
+  if (action.digest) question.title = `Approval fingerprint: ${action.digest}`;
+  card.appendChild(question);
+  card.setAttribute('aria-labelledby', question.id);
+  if (where) {
+    const line = document.createElement('div');
+    line.className = 'ask-user-target';
+    line.textContent = `${tool} · ${where}`;
+    line.title = `${tool} · ${where}`;
+    card.appendChild(line);
+  }
+  const opts = Array.isArray(aq.options) ? aq.options : [];
+  const value = (opt) => String((opt && opt.value) || '').toLowerCase();
+  const no = opts.find((opt) => value(opt) === 'deny');
+  const yes = opts.find((opt) => APPROVAL_DECISIONS_THAT_GRANT.includes(value(opt)));
+  const list = document.createElement('div');
+  list.className = 'ask-user-options ask-user-yes-no';
+  [[yes, 'Yes'], [no, 'No']].forEach(([opt, label]) => {
+    if (!opt) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ask-user-option';
+    button.dataset.decision = value(opt);
+    const span = document.createElement('span');
+    span.className = 'ask-user-option-label';
+    span.textContent = label;
+    button.appendChild(span);
+    button.addEventListener('click', () => {
+      const detail = {
+        approval_id: aq.approval_id,
+        decision: value(opt),
+        label,
+        document_id: action.document_id ? String(action.document_id) : '',
+      };
+      if (onSubmit) {
+        if (onSubmit({ kind: 'tool_approval', ...detail, payload: aq, card }) !== false) card.remove();
+      } else {
+        card.remove();
+        document.dispatchEvent(new CustomEvent('pantheon:tool-approval', { detail }));
+      }
+    });
+    list.appendChild(button);
+  });
+  card.appendChild(list);
+  return card;
+}
+
 export function renderAskUserCard(payload, options) {
   const aq = payload || {};
   if (aq.resolved) return null;
@@ -3772,6 +3856,10 @@ export function renderAskUserCard(payload, options) {
   const multi = !!aq.multi;
   const isToolApproval = aq.kind === 'tool_approval' && !!aq.approval_id;
   card.dataset.askUserKind = isToolApproval ? 'tool_approval' : 'question';
+  if (isToolApproval && renderOptions.brief) {
+    return mountQuestionCard(fillBriefApproval(card, aq, onSubmit), chatBox,
+      { ...renderOptions, scroll: false });
+  }
   const emojiText = (value) => svgifyEmoji(uiModule.esc(String(value)));
 
   const head = document.createElement('div');
@@ -4042,7 +4130,11 @@ function mountQuestionCard(card, chatBox, renderOptions) {
     card.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
   }
   if (renderOptions.focus !== false) {
-    try { card.focus(); } catch (_) {}
+    // `B2526`. Never let focus scroll: `scrollIntoView` above already brings
+    // the card in, and a focus scroll also moves ancestors that clip
+    // (`overflow: hidden` is still scrollable from script), which is how the
+    // Code window's whole pane slid up and left a band below its status bar.
+    try { card.focus({ preventScroll: true }); } catch (_) {}
   }
   return card;
 }

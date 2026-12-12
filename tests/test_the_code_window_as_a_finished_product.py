@@ -143,7 +143,12 @@ def test_every_key_the_window_answers_is_listed_in_the_palette():
         if re.search(r"(?<!!)e\.altKey", cond):
             parts.add("alt")
         k = re.search(r"\bk === '(.+?)'", cond) or re.search(r"e\.key === '(.+?)'", cond)
-        parts.add(k.group(1).replace("\\\\", "\\").lower())
+        # `B2529`: a key read by its place (`e.code`), so AltGr still types.
+        place = re.search(r"e\.code === '(\w+)'", cond)
+        if k:
+            parts.add(k.group(1).replace("\\\\", "\\").lower())
+        else:
+            parts.add({"Backslash": "\\"}[place.group(1)])
         chords.append(frozenset(parts))
     assert len(chords) >= 20
     listed = set()
@@ -279,7 +284,9 @@ def test_the_welcome_page_has_recent_projects_and_the_ways_in():
     # P19 (`B2433`): nor is a folder that holds projects.
     assert "filter((p) => p !== _project && !_isHolder(p))" in host
     apply = _block(win, "function _applySettings(value) {")
-    assert "_emptyHost(g)" in apply
+    # `B2529`: through `_emptyPane`, which is the welcome page when the editor is not split.
+    assert "_emptyPane(g)" in apply
+    assert "if (_groups.length < 2) { _emptyHost(g); return; }" in _block(win, "function _emptyPane(g) {")
     css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
     for cls in (".cde-welcome-acts", ".cde-welcome-recent", ".cde-welcome-proj", ".cde-welcome-path"):
         assert cls in css, cls
