@@ -21,6 +21,7 @@ import { hidesLine, viewerMayAdminister, viewerMayRunInstance } from './ui_visib
 import { scrollBehavior } from './motion.js';
 // `P11-11`: the Roles card, and the Role picker in each person's privileges.
 import { configureRoles, fetchRoles, loadRoles, noteUsers, rolePickerHtml, bindRolePanel, initRoles } from './adminRoles.js';
+import { initProfilePolicy, loadProfilePolicy } from './profilePolicy.js';   // `B2552`
 let initialized = false;
 let modalEl = null;
 // When the user adds an endpoint, store its id so the next render of
@@ -99,6 +100,10 @@ const PRIV_LABELS = {
   can_run_instance: 'Run this instance',
   // `B2102`. Off for everyone until granted here or by a role; admins hold it.
   can_reach_private_mail: 'Mail servers on this network',
+  // `B2553`. Off for everyone until granted here or by a role; admins hold it.
+  can_create_groups: 'Create groups',
+  // `B2559`. Off for everyone until granted here or by a role; admins hold it.
+  can_publish_templates: 'Publish templates for everyone',
 };
 
 // `B1195`, the owner's call (`D-2026-10-26-01` §6). What a switch takes that
@@ -114,6 +119,8 @@ const PRIV_TAKES = {
   // `B683`: what it hands out and what it never does, in one line.
   can_run_instance: 'On lets them add and switch models and endpoints, serve from the Forge, read diagnostics and logs, and manage webhooks and embeddings. Never credentials, accounts, roles or the shell.',
   // `B2102`: what it opens, and what it never does.
+  can_create_groups: 'On lets them make a group of people and run it. Anyone can be added to a group by its owners or managers either way.',
+  can_publish_templates: 'On lets them publish a document template, and the install\'s brand kit, for everyone here, and change or withdraw them. A group\'s owners and managers publish to their group either way.',
   can_reach_private_mail: 'On lets their mail accounts reach a server on this machine or your private network, on any port. Off, they reach public mail servers on mail ports only. Cloud metadata addresses are refused either way.',
 };
 
@@ -4149,6 +4156,7 @@ function initAll(mayAdminister = true) {
 const _adminInits = [
   initSignupToggle, initAddUser, initKeys, initRequire2fa, initSso, initCalDAV, initBackup, initDangerZone,
   initRoles,   // `P11-11`
+  initProfilePolicy,   // `B2552`
   () => settingsModule.initIntegrations()
 ];
 let _adminInitialized = false;
@@ -4179,6 +4187,7 @@ function refreshAll(mayAdminister = true) {
   loadKeys();
   loadRequire2fa();
   loadSso();
+  loadProfilePolicy();   // `B2552`
   loadBuiltinTools();
   loadFeatures();
 }

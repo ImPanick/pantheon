@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Chat routes — /api/chat, /api/chat_stream, /api/search."""
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 from contextlib import nullcontext
 import json
@@ -1531,7 +1532,7 @@ def _recover_empty_session_model(sess, session_id: str, owner: str | None = None
         # and silently switch on the user if the cached order shifts).
         db_session_q = db.query(DBSession).filter(DBSession.id == session_id)
         if owner:
-            db_session_q = db_session_q.filter(DBSession.owner == owner)
+            db_session_q = db_session_q.filter(_owned(DBSession, owner))
         db_session = db_session_q.first()
         if db_session:
             db_session.model = model

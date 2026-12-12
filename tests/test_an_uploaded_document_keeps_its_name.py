@@ -48,6 +48,11 @@ from src.file_names import (
     stored_name,
     upload_display_name,
 )
+# `B2559`. Imported here, before `env` stands in for the signed-in person:
+# these modules bind `get_current_user` and `require_privilege` by name, and
+# one first imported under `env` would keep its stand-in for every later test.
+import routes.document.document_folder_routes  # noqa: E402,F401
+import routes.document.document_template_routes  # noqa: E402,F401
 from src.upload_handler import UploadHandler
 from tests.test_attachment_extension_registers import _minimal_pdf, _odt_document
 

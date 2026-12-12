@@ -15,8 +15,10 @@ rules hold the same either way round.
 - **The pulse** (Auto boards). The highest-ranked Ready cards with nothing
   blocking them start as Apollo goals, as far as there is room: the In
   progress column's WIP limit, the install's limit on agent runs at once
-  (`agents_max_concurrent`) and the board's budget. The budget counts only
-  tokens spent on API-billed models; local models are never capped.
+  (`agents_max_concurrent`), the board's budget and, on a board that spends
+  a group's budget, the group's month (`src/group_budget.py`, `B2556`). A
+  budget counts only tokens spent on API-billed models; local models are
+  never capped.
 - **Stalls** (every board). A card whose goal reads Working with no sign of
   progress for `STALL_AFTER`, and whose run isn't in line or waiting for
   room, is flagged Stuck, which shows on the card and in
@@ -159,6 +161,10 @@ def room(db, board) -> Dict[str, Any]:
                    "Pantheon is running as many agents at once as it's set to."))
     if board.budget_tokens and spent(db, board) >= board.budget_tokens:
         limits.append((0, f"The board has used its {board.budget_tokens:,} tokens on paid models."))
+    from src import group_budget          # `B2556`: a group's board spends its month
+    ok, why = group_budget.room(db, group_budget.group_of_board(db, board))
+    if not ok:
+        limits.append((0, why))
     n, why = min(limits, key=lambda x: x[0])
     return {"free": max(0, n), "why": why if n <= 0 else ""}
 

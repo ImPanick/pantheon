@@ -90,9 +90,12 @@ const _notes = [{ id: 'n1' }];
 const uiModule = { showToast: (m) => log.toasts.push(m), showError: (m) => log.errors.push(m) };
 /*ESC*/
 const _attrEscRaw = (s) => _esc(s).replace(/'/g, '&#39;');
-const make = new Function('document', 'fetch', 'API_BASE', 'uiModule', '_esc', '_attrEscRaw', '_notes',
+// `B2552`: the name box offers people as you type; here it only has to be called.
+const offered = [];
+const offerPeople = (input) => { offered.push(input); };
+const make = new Function('document', 'fetch', 'API_BASE', 'uiModule', '_esc', '_attrEscRaw', '_notes', 'offerPeople',
   SRC + '\nreturn _wireNoteShare;');
-const wire = make(document, fetch, API_BASE, uiModule, _esc, _attrEscRaw, _notes);
+const wire = make(document, fetch, API_BASE, uiModule, _esc, _attrEscRaw, _notes, offerPeople);
 wire(form, 'n1');
 await btn.listeners.click[0]();
 const panel = form.children[0];
@@ -106,7 +109,7 @@ await click('.note-share-add');
 const row = { dataset: { shareId: 's1' }, querySelector: () => ({ textContent: 'cy' }) };
 await panel.listeners.click[0]({ target: { closest: (sel) => sel === '.note-share-remove' ? { closest: () => row } : null } });
 console.log(JSON.stringify({ first, afterAdd, after: panel.innerHTML, log, count: _notes[0].shared_count,
-  expanded: btn.attrs['aria-expanded'] }));
+  expanded: btn.attrs['aria-expanded'], offered: offered.length }));
 """
 
 
@@ -116,6 +119,7 @@ def test_the_share_panel_lists_adds_refuses_in_the_servers_words_and_takes_back(
     src += "\nfunction _wireNoteShare(form, noteId) " + js_function(NOTES_JS, "function _wireNoteShare(form, noteId)")
     out = _node((SHARE_SCRIPT % json.dumps(src)).replace("/*ESC*/", esc_source("_esc")))   # `B874`
     assert out["expanded"] == "true"
+    assert out["offered"] >= 1, "the name box offers people (`B2552`)"
     assert 'data-share-id="s1"' in out["first"] and "cy" in out["first"]
     posts = [f for f in out["log"]["fetches"] if f[0] == "POST"]
     assert posts[0] == ["POST", "/api/notes/n1/shares", {"invitee": "bo", "role": "editor"}], "the name is trimmed"

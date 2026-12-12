@@ -9,6 +9,7 @@ This is the single place that handles:
 - Session lifecycle (create, archive, delete)
 """
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import json
 import uuid
 import logging
@@ -700,6 +701,9 @@ class SessionManager:
             # `B2405`: its tags and their history go with it.
             from src.chat_tags import forget_chat
             forget_chat(db, session_id)
+            # `B2561`: and the copies of it its owner shared, with their shares.
+            from src.chat_snapshots import chat_gone
+            chat_gone(db, session_id, getattr(db_session, "owner", None))
             # `B2411`: a labeled chat's key is shredded with it, so any copy
             # of its sealed messages (a backup) stops opening.
             shredded_labels = None
@@ -813,7 +817,7 @@ class SessionManager:
         try:
             q = db.query(DbSession).filter(DbSession.archived == False)  # noqa: E712
             if username:
-                q = q.filter(DbSession.owner == username)
+                q = q.filter(_owned(DbSession, username))
             hidden = [n for n in hidden_names if n]
             if hidden:
                 q = q.filter(func.trim(func.coalesce(DbSession.name, "")).notin_(hidden))

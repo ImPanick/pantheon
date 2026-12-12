@@ -149,6 +149,19 @@ export const SETTINGS_PANELS = Object.freeze([
     keywords: ['email', 'imap', 'smtp', 'oauth'],
   }),
   definePanel({
+    id: 'notifications',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+    label: 'Notifications',
+    group: 'communications',
+    // `B2555`. Everyone's: how what lands in their inbox reaches them (push
+    // to their devices, which moved here from Reminders, and mail), quiet
+    // hours, and which kinds not to hear about. `settings.js` lazy-imports
+    // `notificationSettings.js`.
+    keywords: ['notifications', 'notify', 'inbox', 'bell', 'mentions', 'mention',
+               'push', 'phone', 'devices', 'quiet hours', 'do not disturb', 'mute',
+               'mail', 'email me', 'shared with me'],
+  }),
+  definePanel({
     id: 'reminders',
     icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
     label: 'Reminders',
@@ -210,6 +223,18 @@ export const SETTINGS_PANELS = Object.freeze([
     label: 'Account',
     group: 'account',
     keywords: ['account', 'password', 'logout'],
+  }),
+  definePanel({
+    id: 'groups',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M15 20v-1a4.5 4.5 0 0 1 6-4.2"/></svg>',
+    label: 'Groups',
+    group: 'account',
+    // `B2553`. The groups of people each person is in, and every group for an
+    // admin: make one, add people, set roles, leave. Agent "Teams" are a
+    // different thing and keep their own name. `settings.js` lazy-imports
+    // `groups.js`.
+    keywords: ['groups', 'group', 'people', 'members', 'colleagues', 'department',
+               'unit', 'collaboration', 'share with', 'owner', 'manager'],
   }),
   definePanel({
     id: 'git',
@@ -310,6 +335,20 @@ export const SETTINGS_PANELS = Object.freeze([
     // `networks` gives: `settings.js` activates it and lazy-imports its module.
     keywords: ['agents', 'agent', 'hired', 'hire', 'pause', 'pause all',
                'stop', 'concurrent', 'at once', 'runs', 'budget'],
+  }),
+  definePanel({
+    id: 'access',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg>',
+    label: 'Access review',
+    group: 'administration',
+    adminOnly: true,
+    // `B2554`. Every share on this Pantheon, who it reaches and since when;
+    // an admin ends one now or gives it an end, and downloads the access
+    // audit. `controller` stays 'settings' for the reason `networks` gives:
+    // `settings.js` activates it and lazy-imports `accessReview.js`.
+    keywords: ['access', 'access review', 'review', 'shares', 'shared', 'sharing',
+               'grants', 'permissions', 'who can see', 'revoke', 'expire', 'audit',
+               'csv', 'compliance', 'soc 2'],
   }),
   definePanel({
     id: 'workstation',

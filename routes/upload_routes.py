@@ -50,6 +50,7 @@ from src.upload_limits import (
 # it the same question. Imported as the module as well, so the gate is resolved
 # at call time and cannot be a second copy.
 from src import svg_runtime
+from src import brand_kits   # `B2559`
 # `B232`: what the product can make of an uploaded file is one question with
 # one answer, and this route is one of the three doors that has to carry it.
 # `B404`: answered once, at save, and read off the upload's row
@@ -885,8 +886,12 @@ def setup_upload_routes(upload_handler):
         if auth_configured:
             if not current_user:
                 raise HTTPException(403, "Access denied")
+            # `B2559`: or shared with them through a grant (a brand kit's logo),
+            # which is a database read, so off the event loop.
             if file_owner != current_user and not auth_mgr.is_admin(current_user):
-                raise HTTPException(404, "File not found")
+                if not await asyncio.to_thread(brand_kits.file_shared_with, auth_mgr, current_user,
+                                               file_id, file_owner):
+                    raise HTTPException(404, "File not found")
         path = _resolve_upload_path(file_id, info)
         mime = (info or {}).get("mime") or _mt.guess_type(path)[0] or "application/octet-stream"
         from fastapi.responses import FileResponse

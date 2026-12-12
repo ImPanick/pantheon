@@ -16,8 +16,8 @@ What is pinned, and why each is a defect if it breaks:
     template's name filled the same way;
   * an empty template, a blank or overlong name, and too many fields are
     refused in words a writer reads;
-  * every query is the caller's own, a taken name answers 409 unless the
-    writer chose to replace it, and filling a template stores nothing but
+  * every route asks who may use the template (`src/template_access.py`,
+    `B2559`), a taken name answers 409 unless the writer chose to replace it, and filling a template stores nothing but
     its use count: the editor stores the new document through the one door
     a new document comes in by;
   * the editor offers Save as template and New from template, and `/field`
@@ -61,7 +61,8 @@ def test_the_same_field_is_asked_once_and_filled_everywhere():
 
 def test_a_later_default_fills_a_field_that_first_had_none():
     fields = dt.fields_in("{{Rate}} then {{Rate|$90}}")
-    assert fields == [{"name": "Rate", "default": "$90", "built_in": False}]
+    assert [{k: f[k] for k in ("name", "default", "built_in", "type")} for f in fields] == \
+        [{"name": "Rate", "default": "$90", "built_in": False, "type": "text"}]   # `B2560`: and its type
     assert dt.fill("{{Rate}} then {{Rate|$90}}", {}) == "$90 then $90"
 
 
@@ -116,19 +117,22 @@ def test_what_cannot_be_kept_is_refused_in_plain_words():
     assert not dt.same_name("Cover letter", "Cover letters")
 
 
-def test_templates_are_their_own_table_scoped_to_their_owner():
+def test_templates_are_their_own_table_and_every_route_asks_who_may_use_it():
     assert 'class DocumentTemplate(TimestampMixin, Base)' in DB
     assert '__tablename__ = "document_templates"' in DB
     assert "ix_document_templates_owner_name" in DB
-    for name in ("_list", "_get", "_save", "_delete"):
-        body = _fn(ROUTES, name)
-        assert "DocumentTemplate.owner == owner" in body or "_own(db, owner" in body, name
-    assert "DocumentTemplate.owner == owner" in _fn(ROUTES, "_own")
-    assert "_own(db, owner" in _fn(ROUTES, "_fill")
+    # `B2559`: a template is its owner's, shared, a group's or everyone's;
+    # every route that opens one asks `template_access.find` (not found to
+    # anyone it does not reach), and the list is `template_access.visible`.
+    for name in ("_get", "_change", "_delete", "_fill", "_publish", "_copy", "_own_personal"):
+        assert "ta.find(db, auth, user, template_id" in _fn(ROUTES, name), name
+    assert "ta.visible(db, auth, user)" in _fn(ROUTES, "_list")
+    # Saving keeps the caller's own templates only (`B2551`: account id first).
+    assert "_owned(DocumentTemplate, owner)" in _fn(ROUTES, "_save")
     # Reading goes through the reader check, every change through the writer's.
-    assert ROUTES.count("_reader(request)") == 2
-    assert ROUTES.count("_writer(request)") == 3
-    assert "register_document_template_routes(router)" in DOC_ROUTES
+    assert ROUTES.count("_reader(request)") == 4
+    assert ROUTES.count("_writer(request)") == 10
+    assert "register_document_template_routes(router, upload_handler)" in DOC_ROUTES
 
 
 def test_a_taken_name_asks_before_replacing():

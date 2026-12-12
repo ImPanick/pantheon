@@ -100,6 +100,11 @@ _IMPORT_REWRITES = {
     "import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`": (
         "import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.mjs';   // `B2405`, `B2407`"
     ),
+    # `B2561`: a chat's menu offers *Share a copy…*; stubbed, since the real
+    # module draws markdown and the share dialog.
+    "import { shareChatCopy } from './chatSnapshots.js';   // `B2561`": (
+        "import { shareChatCopy } from './chatSnapshots.mjs';   // `B2561`"
+    ),
     # `B2415`: a labeled chat's badges, banner, picker and browser title;
     # `B2419`: its route check and the cloud notice; `B2421`: taking a label
     # off (with its typed confirmation) and the model's raise undone.
@@ -184,6 +189,8 @@ export default ui;
         "export default { addMessage: () => null, hideWelcomeScreen: () => {} };\n"
     ),
     "providers.mjs": "export const providerLogo = () => '';\n",
+    # `B2561`.
+    "chatSnapshots.mjs": "export const shareChatCopy = async () => {};\n",
     "modelPicker.mjs": (
         "export const initModelPicker = () => {};\n"
         "export const updateModelPicker = () => {};\n"

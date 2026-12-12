@@ -265,6 +265,9 @@ function buildFixture(document) {
     'search',
     'integrations',
     'email',
+    // `B2555`, 2026-12-11. Settings → Notifications: everyone's own way of
+    // hearing from their inbox, and the push card that moved from Reminders.
+    'notifications',
     'reminders',
     'appearance',
     'shortcuts',
@@ -275,6 +278,9 @@ function buildFixture(document) {
     // cache mode and the entries it keeps for them (the Cache page).
     'reasoning-cache',
     'account',
+    // `B2553`, 2026-12-11. Settings → Groups: the groups of people each
+    // person is in, and every group for an admin.
+    'groups',
     // `P25-02`, 2026-10-24. Settings → Git: everyone's own identity and tokens.
     'git',
     // `P27-03`, 2026-10-24. Settings → Vault: everyone's own logins.
@@ -292,6 +298,8 @@ function buildFixture(document) {
     'networks',
     // `P24-15`, 2026-10-23. Settings → Agents: the two brakes on hired agents.
     'agents',
+    // `B2554`, 2026-12-11. Settings → Access review: every share, an admin's.
+    'access',
     // `P20-02`, 2026-09-30. The Workstation panel: in the Admin group, visible
     // to a non-admin who may use it (their status and their reset).
     'workstation',
@@ -413,12 +421,14 @@ function moduleSource(relativePath) {
       'search',
       'integrations',
       'email',
+      'notifications', // `B2555` — see the fixture list above
       'reminders',
       'appearance',
       'shortcuts',
       'conversation', // `B1730` — see the fixture list above
       'reasoning-cache', // `B2242` — see the fixture list above
       'account',
+      'groups',     // `B2553` — see the fixture list above
       'git',        // `P25-02` — see the fixture list above
       'vault',      // `P27-03` — see the fixture list above
       'my-networks', // `B1475` — see the fixture list above
@@ -427,6 +437,7 @@ function moduleSource(relativePath) {
       'embeddings',
       'networks',   // `P9-02` — see the fixture list above
       'agents',     // `P24-15` — see the fixture list above
+      'access',     // `B2554` — see the fixture list above
       'workstation', // `P20-02` — see the fixture list above
       'system',
     ].join(','),
@@ -462,8 +473,9 @@ function moduleSource(relativePath) {
     // admin-only route. Integrations is still admin-controlled and not hidden.
     ['tools', 'users', 'embeddings', 'networks', 'system',
       'services', 'added-models', 'ai', 'voice', 'search', 'reminders',
-      'forge'].every(id => context.isAdminOnlySettingsTab(id))
-      && ['integrations', 'workstation', 'appearance', 'account']
+      'forge', 'access'].every(id => context.isAdminOnlySettingsTab(id))
+      // `B2555`: Notifications is everyone's, push card included.
+      && ['integrations', 'workstation', 'appearance', 'account', 'notifications']
         .every(id => !context.isAdminOnlySettingsTab(id)),
   );
 
@@ -478,7 +490,7 @@ function moduleSource(relativePath) {
     'Settings registry exposes group membership in sidebar order',
     context.getSettingsPanelsForGroup('communications')
       .map(panel => panel.id)
-      .join(',') === 'integrations,email,reminders',
+      .join(',') === 'integrations,email,notifications,reminders',   // `B2555`
   );
 
   check(

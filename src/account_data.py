@@ -47,6 +47,27 @@ ACCOUNT_TABLES = ("person_networks", "git_identities", "git_credentials",
 #: row's hash and whose retention is the label's, not the person's.
 KEPT_EVENT_KINDS = ("label_audit",)
 
+#: `B2550`. Columns that name a person on a row filed under someone else: a
+#: card, comment or feed entry on another person's board, a note on another
+#: person's design, a comment on another person's document. `(table, column, erase, exported)`: an erase writes
+#: `FORMER_MEMBER` over a contribution and keeps its words (the owner,
+#: 2026-12-11: *"Nothing they commented on or contributed is deleted"*) and
+#: clears an assignment; the export carries what the person wrote. A rename
+#: moves all of them. Shares are grants filed by account id (`B2554`), so a
+#: rename leaves them be and an erase revokes them (`src.access.forget_account`).
+PERSON_REFERENCES = (
+    ("board_card_comments", "author", "former", True),
+    ("board_cards", "created_by", "former", True),
+    ("design_notes", "author", "former", True),
+    ("document_comments", "author", "former", True),   # `B2557`: a comment on a shared document
+    ("board_card_events", "actor", "former", False),
+    ("board_cards", "assignee", "clear", False),
+)
+
+#: What a deleted person's words are shown under. Account names are stored in
+#: lower case, so no account can ever be named this.
+FORMER_MEMBER = "Former member"
+
 #: Columns never written into an export: hashes, sealed blobs, wrapped keys and
 #: credentials. The person gets told each one was left out.
 _SECRET_COLUMN = re.compile(
@@ -87,13 +108,43 @@ def _person_tables():
             out.append((table, "owner"))
         if table.name in ACCOUNT_TABLES and "account" in cols:
             out.append((table, "account"))
-        if table.name == "design_shares" and "invitee" in cols:
-            out.append((table, "invitee"))
-        if table.name == "design_notes" and "author" in cols:
-            out.append((table, "author"))
         if table.name == "email_account_owner_locks" and "owner_key" in cols:
             out.append((table, "owner_key"))
     return out
+
+
+def _reference_columns():
+    """`(table, column)` for each of `PERSON_REFERENCES`."""
+    from core.database import Base
+    tables = Base.metadata.tables
+    return [(tables[t], c) for t, c, _, _ in PERSON_REFERENCES if t in tables]
+
+
+def rename_references(db, old: str, new: str) -> None:
+    """`B2550`. Every column that names *old* on a row filed under someone
+    else names *new*, in the caller's transaction: membership, assignment,
+    authorship and the feed's actor. `move_owner_rows` calls it beside the
+    owner columns, so a rename moves all of them or none. Shares need nothing:
+    a grant names the account by id (`B2554`)."""
+    from sqlalchemy import func
+    old, new = (old or "").strip().lower(), (new or "").strip().lower()
+    if not old or not new or old == new:
+        return
+    for model, column in _reference_models():
+        attr = getattr(model, column)
+        (db.query(model).filter(func.lower(attr) == old)
+         .update({column: new}, synchronize_session=False))
+
+
+def _reference_models():
+    """`(model, column)` for each of `PERSON_REFERENCES`, by table name."""
+    from core.database import Base
+    by_table = {}
+    for mapper in Base.registry.mappers:
+        table = getattr(mapper.class_, "__tablename__", None)
+        if table:
+            by_table[table] = mapper.class_
+    return [(by_table[t], c) for t, c, _, _ in PERSON_REFERENCES if t in by_table]
 
 
 def _match(table, column, keys):
@@ -123,6 +174,10 @@ def name_has_data(username: str, *, app_state: Any = None) -> List[str]:
                 hit = db.execute(select(table.c[column]).where(_match(table, column, ks)).limit(1)).first()
                 if hit is not None:
                     found.append(f"{table.name}")
+            for table, column in _reference_columns():
+                hit = db.execute(select(table.c[column]).where(_match(table, column, keys)).limit(1)).first()
+                if hit is not None and table.name not in found:
+                    found.append(table.name)
         finally:
             db.close()
     except Exception as e:  # noqa: BLE001 — unknown is not empty
@@ -354,11 +409,21 @@ def erase_owner(app_state: Any, owner_keys: Iterable[str], *,
 
 def _erase_rows(keys: List[str]) -> Dict[str, int]:
     """Every person-filed row, children before parents, in one transaction."""
-    from sqlalchemy import delete, func, select
-    from core.database import SessionLocal, CalendarCal, CalendarEvent
+    from sqlalchemy import delete, func, select, update
+    from core.database import Base, SessionLocal, CalendarCal, CalendarEvent
     out: Dict[str, int] = {}
     db = SessionLocal()
     try:
+        # `B2550`: what they wrote on someone else's board or design stays,
+        # under "Former member"; what was theirs to do there is nobody's.
+        # Their shares go with their account id (`B2554`, `forget_account`).
+        for table, column, how, _ in PERSON_REFERENCES:
+            if table not in Base.metadata.tables:
+                continue
+            t = Base.metadata.tables[table]
+            value = FORMER_MEMBER if how == "former" else None
+            db.execute(update(t).where(_match(t, column, keys)).values({column: value}))
+        db.flush()
         cal_ids = select(CalendarCal.id).where(func.lower(CalendarCal.owner).in_(keys))
         n = db.execute(delete(CalendarEvent).where(CalendarEvent.calendar_id.in_(cal_ids))).rowcount or 0
         if n:
@@ -578,6 +643,11 @@ def export_owner(app_state: Any, username: str, *, auth_manager: Any) -> Dict[st
             _export_account(zf, name, auth_manager, manifest)
             _export_chats(zf, app_state, name, manifest)
             _export_tables(zf, keys, manifest)
+            _export_grants(zf, name, auth_manager, manifest)
+            _export_notifications(zf, name, auth_manager, manifest)
+            _export_board_collab(zf, name, auth_manager, manifest)
+            _export_template_numbers(zf, name, auth_manager, manifest)
+            _export_chat_snapshots(zf, name, auth_manager, manifest)
             _export_files(zf, app_state, keys, manifest)
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
             zf.writestr("README.txt", _README)
@@ -590,7 +660,8 @@ def export_owner(app_state: Any, username: str, *, auth_manager: Any) -> Dict[st
 
 _README = """This is everything Pantheon holds that belongs to you.
 
-account.json   your account: name, permanent id, profile, role and privileges
+account.json   your account: name, permanent id, profile, role, privileges
+               and the groups you are or were in
 chats/         every chat, one JSON file each, with reasoning and tool calls
 database/      every other record filed under you, one JSON file per kind
 files/         your uploads, personal knowledge files, skills, research
@@ -616,6 +687,9 @@ def _export_account(zf, name, auth_manager, manifest):
         "profile": auth_manager.get_profile(name) if hasattr(auth_manager, "get_profile") else {},
         "two_factor": bool(auth_manager.totp_enabled(name)) if hasattr(auth_manager, "totp_enabled") else False,
     }
+    # `B2553`: every group they are or were in, with their role and dates.
+    from src.groups import export_for
+    account["groups"] = export_for(row.get("id"))
     zf.writestr("account.json", json.dumps(account, indent=2, ensure_ascii=False, default=str))
     manifest["left_out"].append("password hash, two-factor secret and backup codes")
 
@@ -679,8 +753,97 @@ def _export_tables(zf, keys, manifest):
             manifest["counts"][f"{table.name}{suffix}"] = len(out)
             if hidden:
                 manifest["left_out"].append(f"{table.name}: {', '.join(hidden)}")
+        _export_contributions(zf, db, keys, manifest)
     finally:
         db.close()
+
+
+def _export_contributions(zf, db, keys, manifest):
+    """`B2550`. What they wrote on someone else's board or design (their own
+    rows are already out under `owner`)."""
+    from sqlalchemy import func, select
+    from core.database import Base
+    for table, column, _, exported in PERSON_REFERENCES:
+        if not exported or table not in Base.metadata.tables:
+            continue
+        t = Base.metadata.tables[table]
+        rows = db.execute(select(t).where(_match(t, column, keys))
+                          .where(~func.lower(t.c.owner).in_(keys))).mappings().all()
+        if not rows:
+            continue
+        hidden = sorted(c for c in t.c.keys() if _SECRET_COLUMN.search(c))
+        out = [{k: _jsonable(v) for k, v in row.items() if k not in hidden} for row in rows]
+        zf.writestr(f"database/{table}-{column}.json",
+                    json.dumps(out, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"][f"{table}-{column}"] = len(out)
+
+
+def _export_grants(zf, name, auth_manager, manifest):
+    """`B2554`. What they share and what is shared with them: every grant,
+    live or revoked, by the account's id."""
+    from src.access import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, no grants
+        return
+    out = export_for(account_id)
+    if out["given"] or out["received"]:
+        zf.writestr("database/grants.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["grants"] = len(out["given"]) + len(out["received"])
+
+
+def _export_notifications(zf, name, auth_manager, manifest):
+    """`B2555`. Their inbox and how they chose to hear about it."""
+    from src.notifications import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, no inbox
+        return
+    out = export_for(account_id)
+    zf.writestr("database/notifications.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
+    manifest["counts"]["notifications"] = len(out["notifications"])
+
+
+def _export_board_collab(zf, name, auth_manager, manifest):
+    """`B2556`. The cards they watch, and what their groups' boards spent for
+    them on paid models."""
+    from src.boards.service import watching_export
+    from src.group_budget import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, nothing to export
+        return
+    watching, spent = watching_export(account_id), export_for(account_id)
+    zf.writestr("database/board_watching.json", json.dumps(watching, indent=2, ensure_ascii=False, default=str))
+    zf.writestr("database/group_spend.json", json.dumps(spent, indent=2, ensure_ascii=False, default=str))
+    manifest["counts"]["board_watching"] = len(watching)
+    manifest["counts"]["group_spend"] = len(spent)
+
+
+def _export_template_numbers(zf, name, auth_manager, manifest):
+    """`B2560`. Every invoice or other series number they took."""
+    from src.template_numbers import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, no numbers
+        return
+    out = export_for(account_id)
+    if out:
+        zf.writestr("database/template_numbers.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["template_numbers"] = len(out)
+
+
+def _export_chat_snapshots(zf, name, auth_manager, manifest):
+    """`B2561`. The copies of their chats they shared, and with whom."""
+    from src.chat_snapshots import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, no copies
+        return
+    out = export_for(account_id)
+    if out:
+        zf.writestr("database/chat_snapshots.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["chat_snapshots"] = len(out)
 
 
 def _export_files(zf, app_state, keys, manifest):

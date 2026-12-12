@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """CRUD routes for scheduled tasks."""
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import json
 import logging
@@ -569,7 +570,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                     DbSession.model.isnot(None),
                 )
                 if owner:
-                    q = q.filter(DbSession.owner == owner)
+                    q = q.filter(_owned(DbSession, owner))
                 recent = q.order_by(DbSession.created_at.desc()).first()
                 if not recent:
                     return prompt[:50].strip()

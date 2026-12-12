@@ -12,7 +12,7 @@
 // `?v=` — the JS/CSS branch below asks the network first, and the server
 // answers `no-cache` with an ETag — so a `?v=` is a module's identity, never
 // moved on one site (`.pantheon/AGENTS.md` § Operational facts).
-const CACHE_NAME = 'pantheon-v527-chat-labels';
+const CACHE_NAME = 'pantheon-v528-inbox';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -152,6 +152,7 @@ const PRECACHE = [
   // to nothing. Third recurrence of what `P3-11` and `B54` each fixed, and the
   // first one a checker can see.
   '/static/js/settings.js?v=20261009census',
+  '/static/js/inbox.js',              // `B2555`: the bell beside Settings
   '/static/js/admin.js?v=20261009census',
   '/static/js/init.js?v=20260918a11yfocus1',
   '/static/js/slashCommands.js?v=20261009approvalcensus',
@@ -947,6 +948,13 @@ function chatUrl(msg) {
   return sid ? '/#' + sid : '/';
 }
 
+// `B2555`. A notification from the person's inbox opens what it is about:
+// its link is a route of this app ("#/boards/…"), never another site.
+function inboxUrl(msg) {
+  const link = msg && typeof msg.link === 'string' ? msg.link : '';
+  return /^#\/[\w\-./%:?=&]*$/.test(link) ? '/' + link : '/';
+}
+
 async function openPantheon(url) {
   const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   for (const w of wins) {
@@ -1012,7 +1020,7 @@ self.addEventListener('notificationclick', (e) => {
     e.waitUntil(answerApproval(msg, e.action));
     return;
   }
-  e.waitUntil(openPantheon(chatUrl(msg)));
+  e.waitUntil(openPantheon(msg.type === 'inbox' ? inboxUrl(msg) : chatUrl(msg)));
 });
 
 // A browser that rotates its push keys hands the worker a new subscription;

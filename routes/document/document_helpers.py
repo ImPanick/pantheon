@@ -3,6 +3,7 @@
 
 """Document routes — CRUD for living documents with version history."""
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import logging
 import os
 import re
@@ -13,6 +14,7 @@ from pydantic import BaseModel
 
 from core.database import Document, DocumentVersion
 from core.database import Session as DbSession
+from src import page_layout
 from src.upload_handler import UploadHandler
 
 logger = logging.getLogger(__name__)
@@ -37,11 +39,27 @@ class DocumentCreate(BaseModel):
     # `imported` or `derived`. Optional; `document_provenance.resolve_created`
     # decides, and a file's name always means `imported`.
     provenance: Optional[str] = None
+    # `B2558`. The page (`src/page_layout.py`): a template's copy starts with
+    # its template's. None: the locale's paper and nothing else.
+    layout: Optional[Dict[str, Any]] = None
+    # `B2559`. The template this copy was filled from: the document records
+    # it, its version and the parts of the page it locks. The server reads
+    # all three from the template; one the caller cannot use is refused.
+    template_id: Optional[str] = None
 
 class DocumentUpdate(BaseModel):
     content: str
     summary: Optional[str] = None
     force_version: bool = False
+    # `B2557`. The words the editor last had from the server. A save whose
+    # base the document no longer matches is refused with the newer copy
+    # (`409`), so two people editing a shared document never quietly write
+    # over each other; the editor keeps its own words. None: no check.
+    base: Optional[str] = None
+
+class LayoutUpdate(BaseModel):
+    # `B2558`. The whole page setup, or None to go back to no layout.
+    layout: Optional[Dict[str, Any]] = None
 
 class DocumentPatch(BaseModel):
     title: Optional[str] = None
@@ -50,6 +68,13 @@ class DocumentPatch(BaseModel):
 
 
 # ---- Helpers ----
+
+def _locked_parts(stored):
+    try:
+        return page_layout.clean_parts(stored)
+    except page_layout.LayoutError:
+        return []
+
 
 def _doc_to_dict(doc: Document) -> Dict[str, Any]:
     out = {
@@ -76,6 +101,13 @@ def _doc_to_dict(doc: Document) -> Dict[str, Any]:
         # `B1325`. How its text was made; NULL (older than the column) is
         # read as `imported`.
         "provenance":              getattr(doc, "provenance", None),
+        # `B2558`. The page: paper, margins, header and footer, page numbers.
+        "layout":                  page_layout.loads(getattr(doc, "layout", None)),
+        # `B2559`. The template it was made from, which version, and the
+        # parts of the page that template locks.
+        "template_id":             getattr(doc, "template_id", None),
+        "template_version":        getattr(doc, "template_version", None),
+        "locked_parts":            _locked_parts(getattr(doc, "locked_parts", None)),
     }
     # `P23-08` (DOCS-M-6). On a document made from a PDF only: whether its
     # pages can be drawn here (`render-pages`), so the editor shows the text
@@ -87,6 +119,7 @@ def _doc_to_dict(doc: Document) -> Dict[str, Any]:
     return out
 
 def _version_to_dict(v: DocumentVersion) -> Dict[str, Any]:
+    from src.document_access import version_author
     return {
         "id": v.id,
         "document_id": v.document_id,
@@ -95,7 +128,39 @@ def _version_to_dict(v: DocumentVersion) -> Dict[str, Any]:
         "summary": v.summary,
         "source": v.source,
         "created_at": v.created_at.isoformat() if v.created_at else None,
+        # `B2557`: whose save it was, now that more than one person saves.
+        "author": version_author(v),
     }
+
+
+def _open_doc(db, user: Optional[str], doc_id: str, at_least: str = "viewer"):
+    """`B2557`. The caller's document, or one shared with them at
+    `at_least` or higher (`src/document_access.py`); otherwise the 404 a
+    missing document gets, or a 403 that says what their role allows."""
+    from src.design_access import AccessRefused
+    from src.document_access import document_access
+    try:
+        return document_access(db, user, doc_id, at_least)
+    except AccessRefused as e:
+        raise HTTPException(e.status, e.sentence)
+
+
+def _doc_for(access, db) -> Dict[str, Any]:
+    """A document as its reader sees it: its own, with how many it is shared
+    with (`share_count`, so the editor sends its `base` once others can edit
+    it), or shared (`shared`: whose and as what)."""
+    from src.document_access import counts, shared_view
+    out = _doc_to_dict(access.doc)
+    shared = shared_view(access)
+    if not shared:
+        out["share_count"] = counts(db, access.user).get(access.doc.id, 0)
+    else:
+        out["shared"] = shared
+        # The owner's thread of work: the chat and the mail it came from.
+        for key in ("session_id", "folder", "source_email_uid", "source_email_folder",
+                    "source_email_account_id", "source_email_message_id"):
+            out[key] = None
+    return out
 
 
 def _verify_doc_owner(db, doc: Document, user: str):
@@ -109,7 +174,9 @@ def _verify_doc_owner(db, doc: Document, user: str):
     if user is None:
         raise HTTPException(403, "Authentication required")
     if doc.owner is not None:
-        if doc.owner != user:
+        # `B2551`: the owner's account id first, the name where it has none.
+        from src.owner_ids import owns
+        if not owns(doc, user):
             raise HTTPException(404, "Document not found")
         return
     # Legacy fallback: derive ownership from the linked session.
@@ -140,7 +207,7 @@ def _owner_session_filter(q, user):
     branch was removed (`Law 13`) and no person matches nothing."""
     if not user:
         return q.filter(False)
-    return q.filter(Document.owner == user)
+    return q.filter(_owned(Document, user))
 
 
 def _pdf_export_name(title, variant: str, fallback: str = "form") -> str:

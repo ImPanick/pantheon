@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Shared helpers for chat routes — context building, post-response tasks, auth resolution."""
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import json
 import logging
@@ -900,7 +901,7 @@ def resolve_session_auth(sess, session_id: str, owner: Optional[str] = None):
                     # older code path may have persisted so it does not linger.
                     stale_q = db.query(DBSession).filter(DBSession.id == session_id)
                     if owner:
-                        stale_q = stale_q.filter(DBSession.owner == owner)
+                        stale_q = stale_q.filter(_owned(DBSession, owner))
                     stored = stale_q.first()
                     if stored is not None and _has_auth_keys(stored.headers):
                         stale_q.update({"headers": {}})
@@ -910,7 +911,7 @@ def resolve_session_auth(sess, session_id: str, owner: Optional[str] = None):
                     return
                 update_q = db.query(DBSession).filter(DBSession.id == session_id)
                 if owner:
-                    update_q = update_q.filter(DBSession.owner == owner)
+                    update_q = update_q.filter(_owned(DBSession, owner))
                 update_q.update({"headers": sess.headers})
                 db.commit()
                 logger.info(f"Resolved and persisted auth headers for session {session_id} from endpoint {ep.name}")

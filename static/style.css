@@ -18240,6 +18240,119 @@ mark.doc-find-mark.current {
 .md-comment-act:hover, .md-comments-toggle:hover { color: var(--fg); text-decoration: underline; }
 .md-comment-delete:hover { color: var(--red); }
 .md-comments-toggle { display: block; margin: 6px 6px 2px; }
+/* `B2557`: who wrote each comment, and a thread's replies under it */
+.md-comment-thread + .md-comment-thread { margin-top: 4px; }
+.md-comment-by { font-size: 11.5px; font-weight: 600; color: var(--fg); margin-top: 2px; }
+.md-comment-by.is-left { font-weight: 400; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.md-comment.is-reply { margin: 2px 0 0 14px; padding-left: 8px; border-left: 2px solid var(--border); border-radius: 0; }
+.md-comment-reply { border-bottom: none; margin: 4px 0 0; padding: 0; }
+
+/* `B2557`: a shared document says whose it is */
+.doc-shared-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40%;
+}
+
+/* `B2557`: the share dialog (documents, research reports, workflows) */
+.share-dlg {
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(80dvh, 640px);
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow-ink-1);
+  overflow-y: auto;
+}
+.share-dlg::backdrop { background: rgba(0, 0, 0, 0.35); }
+.share-dlg-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.share-dlg-t { margin: 0; flex: 1 1 auto; font-size: 16px; overflow-wrap: anywhere; }
+.share-dlg-x { border: none; background: none; color: var(--fg); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px; }
+.share-dlg-lead { margin: 0 0 10px; font-size: 12.5px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.share-dlg-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.share-dlg-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.share-dlg-who { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.share-dlg-role, .share-dlg-none { font-size: 12px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.share-dlg-remove { border: none; background: none; font-size: 12px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); cursor: pointer; }
+.share-dlg-remove:hover { color: var(--red); text-decoration: underline; }
+.share-dlg-add { display: flex; flex-wrap: wrap; gap: 6px; }
+.share-dlg-add input, .share-dlg-add select {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.share-dlg-go {
+  padding: 6px 14px;
+  border: none;
+  border-radius: 6px;
+  background: var(--accent-primary, var(--red, #4a9eff));
+  color: var(--on-accent, #fff);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.share-dlg-go:disabled { cursor: progress; }
+.share-dlg-problem { margin: 8px 0 0; font-size: 12.5px; color: var(--red); }
+/* `B2558`: page setup for a document (`pageSetupDialog.js`). It wears the
+   share dialog's frame, header and buttons; these are its own fields. */
+.page-dlg { width: min(520px, calc(100vw - 32px)); max-height: min(88dvh, 760px); }
+.page-dlg-form { display: flex; flex-direction: column; gap: 10px; }
+.page-dlg-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.page-dlg-row > .page-dlg-field { flex: 1 1 160px; }
+.page-dlg-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.page-dlg-label { font-size: 12px; font-weight: 600; color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted)); }
+.page-dlg-input {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-control, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.page-dlg-area { resize: vertical; min-height: 44px; font-family: var(--font-mono, monospace); font-size: 12.5px; }
+.page-dlg-margins { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 8px 10px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.page-dlg-margins legend { padding: 0 4px; }
+.page-dlg-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.page-dlg-first { display: flex; flex-direction: column; gap: 10px; padding-left: 12px; border-left: 2px solid var(--border); }
+.page-dlg-first[hidden] { display: none; }
+.page-dlg-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+@media (max-width: 480px) { .page-dlg-margins { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* `B2557`: Shared with you, in the Library */
+.doclib-shared { margin: 4px 0 10px; }
+.doclib-shared-h { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.doclib-shared-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.doclib-shared-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%;
+  padding: 6px 8px; border: 1px solid transparent; border-radius: 8px;
+  background: none; color: var(--fg); text-align: left; cursor: pointer;
+}
+.doclib-shared-item:hover, .doclib-shared-item.is-focus { border-color: var(--border-control, var(--border)); }
+.doclib-shared-t { font-size: 13px; overflow-wrap: anywhere; }
+.doclib-shared-s { font-size: 11.5px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+
+/* `B2557`: workflows published to the person's groups, on the shelf */
+.wf-published { margin-top: 10px; }
+.wf-published-head { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.wf-published-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wf-published-row { display: flex; flex-direction: column; gap: 2px; }
+.wf-published-copy { align-self: flex-start; font-size: 12px; }
 
 
 /* `B2485`: the template picker and its fill form */
@@ -18267,6 +18380,39 @@ mark.doc-find-mark.current {
 @media (max-width: 600px) {
   .doc-templates-row { grid-template-columns: 1fr; grid-template-areas: "name" "meta" "actions"; }
   .doc-templates-btn { min-height: 36px; }
+}
+/* `B2559`: templates for a group or everyone, their locks, and the brand kit */
+.doc-templates-section { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.doc-templates-section:first-child { margin-top: 2px; }
+.doc-templates-row .doc-templates-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 260px; }
+.doc-templates-btn.is-danger { color: var(--danger, #d9534f); }
+.doc-templates-locks { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 8px 10px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.doc-templates-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.doc-templates-versions { margin: 0; padding-left: 18px; font-size: 12px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.page-dlg-locked { font-weight: 600; }
+.brand-kit-h { margin: 14px 0 6px; font-size: 13px; }
+.brand-kit-form { display: flex; flex-direction: column; gap: 8px; }
+.brand-kit-field { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 8px; }
+.brand-kit-label { font-size: 12px; font-weight: 600; color: var(--fg); }
+.brand-kit-input { width: 100%; box-sizing: border-box; border: 1px solid var(--border-control, var(--border)); }
+textarea.brand-kit-input { resize: vertical; font: inherit; }
+.brand-kit-logo { max-width: 160px; max-height: 64px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; padding: 4px; background: #fff; }
+.brand-kit-logo[hidden] { display: none; }
+.brand-kit-file { font-size: 12px; }
+/* `B2560`: line items and totals on the fill screen. */
+.doc-templates-items-wrap { overflow-x: auto; }
+.doc-templates-items { width: 100%; border-collapse: collapse; font-size: 12px; }
+.doc-templates-items th { text-align: left; font-weight: 600; padding: 2px 4px; color: var(--fg); }
+.doc-templates-items td { padding: 2px 4px; vertical-align: middle; }
+.doc-templates-input.is-cell { min-width: 72px; padding: 5px 7px; }
+.doc-templates-worked { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.doc-templates-add { align-self: flex-start; margin-top: 4px; }
+.doc-templates-remove { padding: 2px 8px; }
+.doc-templates-totals { margin: 10px 0 0; font-size: 13px; font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
+.doc-templates-totals:empty { display: none; }
+@media (max-width: 600px) {
+  .doc-templates-row .doc-templates-actions { max-width: none; justify-content: flex-start; }
+  .brand-kit-field { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {
   .md-ribbon-caption, .md-ribbon-count { display: none; }
@@ -52675,6 +52821,11 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
   overflow: hidden;
   background: var(--bg);
 }
+/* `B2561`: a shared chat's read-only copy (`chatSnapshots.js`), in the share
+   dialog's frame with the Library's chat bubbles. */
+.chat-snap-dlg { width: min(720px, calc(100vw - 32px)); max-height: min(86dvh, 820px); }
+.chat-snap-msgs { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
+.chat-snap-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 @media (max-width: 600px) {
   #design-modal .design-content { width: 100vw; height: 100dvh; max-height: 100dvh; }
 }
@@ -54391,3 +54542,56 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
   font-weight: 500;
   background: transparent;
 }
+
+/* `B2555`. The inbox: a bell beside Settings with its unread count, and the
+   list it opens above the sidebar's foot. */
+:root {
+  /* the inbox and the "@name" list: anchored popovers, the popover tier */
+  --collab-z-pop: 300;
+}
+.inbox-bell { position: relative; }
+.inbox-bell-count {
+  position: absolute; top: 1px; right: 0;
+  min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px;
+  background: var(--fg); color: var(--bg);
+  font-size: 10px; font-weight: 600; line-height: 15px; text-align: center;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.inbox-panel {
+  position: fixed; left: 12px; bottom: 60px; z-index: var(--collab-z-pop);
+  width: min(360px, calc(100vw - 24px)); max-height: min(520px, 70vh);
+  display: flex; flex-direction: column;
+  background: var(--bg-elev, var(--bg)); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 12px 32px var(--shadow-ink-4);
+}
+.inbox-panel[hidden] { display: none; }
+.inbox-panel-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.inbox-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; }
+.inbox-empty { padding: 14px 12px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); font-size: 13px; line-height: 1.5; }
+.inbox-item-btn {
+  display: grid; gap: 2px; width: 100%; padding: 8px 12px 8px 18px;
+  background: none; border: none; color: inherit; text-align: left; cursor: pointer; position: relative;
+}
+.inbox-item-btn:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.inbox-item.is-unread .inbox-item-btn::before {
+  content: ''; position: absolute; left: 7px; top: 14px;
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+}
+.inbox-item.is-unread .inbox-item-title { font-weight: 600; }
+.inbox-item-title { font-size: 13px; }
+.inbox-item-body { font-size: 12px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-item-when { font-size: 11px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+
+/* `B2555`. "@name" in a comment box: the people it could be. */
+.bd-comment-f, .design-note-form { position: relative; }
+.mention-list {
+  position: absolute; left: 0; top: 100%; z-index: var(--collab-z-pop); margin: 2px 0 0; padding: 4px 0;
+  min-width: 220px; max-width: 360px; list-style: none;
+  background: var(--bg-elev, var(--bg)); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow-ink-4);
+}
+.mention-list[hidden] { display: none; }
+.mention-list li { padding: 5px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mention-list li[aria-selected="true"], .mention-list li:hover { background: color-mix(in srgb, var(--fg) 9%, transparent); }

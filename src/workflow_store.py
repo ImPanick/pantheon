@@ -37,6 +37,7 @@ person reads; the routes answer it as `{detail: sentence}` (`Law 15`).
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import json
 import logging
 import uuid
@@ -202,7 +203,7 @@ def owned_workflow(db, workflow_id: str, owner: str | None):
     _, _, Workflow, _ = _models()
     q = db.query(Workflow).filter(Workflow.id == str(workflow_id or ""))
     if owner:
-        q = q.filter(Workflow.owner == owner)
+        q = q.filter(_owned(Workflow, owner))
     wf = q.first()
     if wf is None:
         raise WorkflowRefused(404, NO_SUCH_WORKFLOW)
@@ -557,7 +558,7 @@ def unused_name(db, owner, name: str) -> str:
     in *Connect…* and in Tasks. Only a new workflow is named here; renaming
     one to a name in use stays the person's choice."""
     _, _, Workflow, _ = _models()
-    taken = {n for (n,) in db.query(Workflow.name).filter(Workflow.owner == owner).all()}
+    taken = {n for (n,) in db.query(Workflow.name).filter(_owned(Workflow, owner)).all()}
     if name not in taken:
         return name
     i = 2
@@ -1834,7 +1835,7 @@ def waiting_list(db, owner: str | None) -> list:
          .filter(TaskRunNode.status == "waiting", TaskRun.status == "waiting",
                  TaskRunNode.item.is_(None)))
     if owner:
-        q = q.filter(Workflow.owner == owner)
+        q = q.filter(_owned(Workflow, owner))
     out = []
     for rec, run, wf in q.order_by(TaskRunNode.started_at, TaskRunNode.seq).all():
         waiting = waiting_of(rec) or {}

@@ -21,6 +21,7 @@ A goal over its budget on a paid model does not start; it asks instead.
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import logging
 import re
 from datetime import datetime
@@ -93,7 +94,7 @@ def apollos_model(db, owner: str, task) -> Tuple[Optional[str], Optional[str]]:
         from core.database import Session as DbSession
         from src.apollo import spaces as S
         sid = S.chat_for(db, owner, task.space_id or None)
-        sess = db.query(DbSession).filter(DbSession.id == sid, DbSession.owner == owner).first()
+        sess = db.query(DbSession).filter(DbSession.id == sid, _owned(DbSession, owner)).first()
     except Exception:
         return None, None
     url = (getattr(sess, "endpoint_url", "") or "").strip()
@@ -418,6 +419,11 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
             # A delegate spends the goal's budget too (`report_landed` charges
             # both), so the goal's cap holds across its whole team.
             ok, sentence = B.may_spend(root, endpoint_url)
+        if ok:
+            # `B2556`: a goal on a board that spends a group's budget stops
+            # once the group's month is spent, as it does at its own cap.
+            from src import group_budget
+            ok, sentence = group_budget.may_spend(db, root, endpoint_url)
     if not ok:
         T.set_state(task, "needs_you", question=sentence)
         db.flush()
@@ -722,10 +728,7 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
         # never read the answer. Its tokens are counted, and the lead runs
         # again with what they said, once this run has let go.
         spent = run_tokens(db, run_id)
-        B.charge(task, spent, endpoint_url)
-        root = F.root_of(db, task)
-        if root is not task:
-            B.charge(root, spent, endpoint_url)
+        _charge(db, task, spent, endpoint_url)
         P.took(db, task, run_id)
         db.commit()
         for run in prepare_all(db, task.owner, [task.id], endpoint_url):
@@ -743,10 +746,7 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
         # for the run that does read it.
         return report_failed(db, getattr(scheduled_task, "id", None), nothing, post=post)
     spent = run_tokens(db, run_id)
-    B.charge(task, spent, endpoint_url)
-    root = F.root_of(db, task)
-    if root is not task:
-        B.charge(root, spent, endpoint_url)      # a fleet spends the goal's budget
+    _charge(db, task, spent, endpoint_url)      # a fleet spends the goal's budget
     P.ran(db, task)          # a run reported: it read what the person said, and nothing is stalled
     if getattr(scheduled_task, "session_id", None):
         task.session_id = scheduled_task.session_id
@@ -995,6 +995,19 @@ def note_plan(hire_id: Optional[str], plan: Any) -> bool:
         db.close()
 
 
+def _charge(db, task, tokens: Any, endpoint_url: Optional[str]) -> None:
+    """Charge a run's paid tokens to the task and to the goal above it (a
+    fleet spends the goal's budget), and log what the goal was charged
+    against its board's group (`B2556`, `src.group_budget`)."""
+    from src import group_budget
+    from src.apollo import fleet as F
+    n = B.charge(task, tokens, endpoint_url)
+    root = F.root_of(db, task)
+    if root is not task:
+        n = B.charge(root, tokens, endpoint_url)
+    group_budget.charge(db, root, n)
+
+
 def note_tokens(hire_id: Optional[str], tokens_in: Any, tokens_out: Any,
                 endpoint_url: Optional[str] = None) -> int:
     """A stretch of a lead's run spent these tokens. Counted on the task
@@ -1010,10 +1023,7 @@ def note_tokens(hire_id: Optional[str], tokens_in: Any, tokens_out: Any,
         if task is None:
             return 0
         total = P.add_tokens(db, task, tokens_in, tokens_out)
-        B.charge(task, total, endpoint_url)
-        root = F.root_of(db, task)
-        if root is not task:
-            B.charge(root, total, endpoint_url)
+        _charge(db, task, total, endpoint_url)
         db.commit()
         return total
     finally:

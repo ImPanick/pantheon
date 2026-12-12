@@ -177,7 +177,9 @@ def test_an_agent_links_only_the_projects_own_and_never_unlinks(boards_db, forge
         I.unlink(boards_db(), agent, bid)
 
 
-def test_only_an_owner_or_admin_links(boards_db, forge):
+def test_only_an_owner_or_admin_links(boards_db, forge, monkeypatch, tmp_path):
+    from tests.helpers.signed_in import signed_in  # `B2554`: a member is an account
+    signed_in(monkeypatch, tmp_path / "auth", members=("bo",))
     db = boards_db()
     bid = _board(db)
     S.update_board(db, ADA, bid, {"members": [{"name": "bo", "role": "editor"}]})

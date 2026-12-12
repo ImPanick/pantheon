@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 from src.document_provenance import after_agent_edit  # `B1325`
 from typing import Any, Dict, List, Optional
 import contextvars
@@ -154,7 +155,7 @@ def _owned_document_query(query, Document, owner: Optional[str]):
         # literal to return zero rows for an unscoped (owner-less) query.
         from sqlalchemy import false
         return query.filter(false())
-    return query.filter(Document.owner == owner)
+    return query.filter(_owned(Document, owner))
 
 
 def _get_owned_document(db, Document, doc_id: str, owner: Optional[str], active_only: bool = False):

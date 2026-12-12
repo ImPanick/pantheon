@@ -589,6 +589,31 @@ def resolve(auth_manager, cfg: Dict[str, Any], subject: str, claims: Dict[str, A
     return name, made
 
 
+def fill_profile(auth_manager, username: str, claims: Dict[str, Any], kind: str) -> list:
+    """`B2552`. The names and work email the organization's sign-in supplied,
+    written to the profile and locked there, at every sign-in; its display
+    name only where the person has none. Answers the fields written. A value
+    the profile won't take (an address that isn't one) is left out, and the
+    sign-in goes on."""
+    from core.auth import clean_profile
+    from src.profiles import FROM_SIGN_IN, from_sign_in
+    supplied = from_sign_in(claims or {}, kind)
+    current = auth_manager.get_profile(username) or {}
+    changes = {f: v for f, v in supplied.items() if f in FROM_SIGN_IN}
+    if supplied.get("display_name") and not current.get("display_name"):
+        changes["display_name"] = supplied["display_name"]
+    for field in list(changes):
+        try:
+            clean_profile({field: changes[field]})
+        except ValueError:
+            changes.pop(field)
+    was_locked = any(f.get("locked") for f in current.get("fields") or [])
+    if not changes and not was_locked:
+        return []
+    auth_manager.update_profile(username, changes, from_sign_in=True)
+    return sorted(changes)
+
+
 _NEEDS_MFA = ("This account needs a second factor, and Pantheon hasn't been told the identity "
               "provider checks one. Sign in with your password and code, or ask an admin to turn "
               "on \"The identity provider checks a second factor\".")

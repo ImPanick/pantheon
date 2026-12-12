@@ -366,6 +366,13 @@ app.state.auth_manager = auth_manager
 # `P23-07` (`PERF-M-15`): the one the policy checks ask for (`core.auth.shared_auth_manager`).
 from core.auth import register_shared_auth_manager
 register_shared_auth_manager(auth_manager)
+# `B2551`: rows filed under a name that is an account are given its id.
+from src.owner_ids import backfill_at_start as _owner_ids_backfill
+_owner_ids_backfill(auth_manager)
+# `B2554`: design and note shares and board members move onto grants, once;
+# the old rows are kept in data/retired first (`python -m src.access --restore`).
+from src.access import move_old_shares_at_start as _move_old_shares
+_move_old_shares(auth_manager)
 # `P11-02`. The one line `P12-01` left this registry waiting for: from here on
 # `settings.resolve_limit` consults the caller's role profile before the
 # instance setting, the environment and the built-in default — for every byte
@@ -1141,6 +1148,19 @@ webhook_manager = WebhookManager(api_key_manager=api_key_manager)
 # Auth
 auth_router = setup_auth_routes(auth_manager)
 app.include_router(auth_router)
+# `B2552`: the people directory the pickers ask.
+from routes.people_routes import setup_people_routes
+app.include_router(setup_people_routes(auth_manager))
+# `B2553`: groups of people.
+from routes.group_routes import setup_group_routes
+app.include_router(setup_group_routes(auth_manager))
+# `B2554`: Admin > Access review, every share on this Pantheon.
+from routes.access_routes import setup_access_routes
+app.include_router(setup_access_routes(auth_manager))
+# `B2555`. Each person's inbox: mentions and shares, pushed and mailed as
+# they choose, held through their quiet hours.
+from routes.notification_routes import setup_notification_routes
+app.include_router(setup_notification_routes())
 
 
 @app.post("/api/activity/heartbeat")
@@ -1178,6 +1198,10 @@ app.include_router(setup_session_routes(
     webhook_manager=webhook_manager,
     upload_handler=upload_handler,
 ))
+
+# `B2561`: a chat shared as a read-only copy.
+from routes.chat_snapshot_routes import setup_chat_snapshot_routes
+app.include_router(setup_chat_snapshot_routes(session_manager))
 
 # `B2405`: tags on a person's chats.
 from routes.tag_routes import setup_tag_routes
@@ -2202,6 +2226,11 @@ async def _startup_event():
     # copy runs it (the duties lease); a new or moved card nudges it at once.
     from src.boards.pulse import pulse_loop as _board_pulse_loop
     _as_leader(lambda: _board_pulse_loop(auth_manager))
+
+    # `B2555`. A notification held through someone's quiet hours goes out when
+    # they end; old read ones are cleared. One copy runs it.
+    from src.notifications import delivery_loop as _notification_delivery_loop
+    _as_leader(_notification_delivery_loop)
 
     # `B560`. An unanswered approval is denied at its deadline, not whenever
     # the store is next touched: on an idle box nothing else would reach

@@ -617,6 +617,7 @@ class Session(TimestampMixin, Base):
     endpoint_url = Column(String, nullable=False)
     model = Column(String, nullable=False)
     owner = Column(String, nullable=True, index=True)  # username; null = legacy/shared
+    owner_id = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     
     # Configuration flags
     rag = Column(Boolean, default=False)
@@ -854,6 +855,23 @@ class ChatDisclosure(Base):
     acknowledged_at = Column(DateTime, default=utcnow_naive)
 
 
+class ChatSnapshot(Base):
+    """`B2561`. A read-only copy of a chat as it was when its owner shared it
+    (team collaboration plan, phase 7). The words are copied, so a message
+    sent, edited or deleted later is not in it. Shared by grants of kind
+    ``snapshot`` (`src/access.py`); erased with its owner's account, and
+    withdrawn with its chat or when the chat takes a label."""
+    __tablename__ = "chat_snapshots"
+
+    id = Column(String, primary_key=True)
+    session_id = Column(String, nullable=False, index=True)
+    owner_id = Column(String(36), nullable=False, index=True)
+    title = Column(String, nullable=False, default="")
+    entries = Column(Text, nullable=False, default="[]")
+    message_count = Column(Integer, nullable=False, default=0)
+    taken_at = Column(DateTime, default=utcnow_naive, nullable=False)
+
+
 class LabelKey(Base):
     """A person's key for one label, stored wrapped by that label's
     key-encryption key (`B2411`). ``kek_id`` names which key wrapped it
@@ -962,6 +980,16 @@ class Document(TimestampMixin, Base):
     # SET NULL), orphaning the doc and making it vanish from the owner's
     # Library + search. Owning the row directly is robust against that.
     owner           = Column(String, nullable=True, index=True)
+    owner_id        = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
+    # `B2558`. The page: paper, margins, header and footer, page numbers, as
+    # JSON (`src/page_layout.py`). NULL is the locale's paper and nothing else.
+    layout          = Column(Text, nullable=True)
+    # `B2559`. The template (and its version) a document was made from, and
+    # the parts of the page that template locks (`["header", "footer",
+    # "layout"]`, JSON), which its page setup then keeps.
+    template_id      = Column(String, nullable=True)
+    template_version = Column(Integer, nullable=True)
+    locked_parts     = Column(Text, nullable=True)
     tidy_verdict    = Column(String, nullable=True)        # "keep", "junk", or None (not yet reviewed)
     # Provenance: if this document was created by opening an email attachment,
     # these point back to the source email so the "Sign and reply" flow can
@@ -1001,6 +1029,10 @@ class DocumentVersion(Base):
     summary        = Column(String, nullable=True)     # Edit description
     source         = Column(String, default="ai")      # "ai" or "user"
     created_at     = Column(DateTime, default=utcnow_naive)
+    # `B2557`. Whose save this was, by account id, now that an editor the
+    # document is shared with saves it too. NULL on a version from before
+    # team collaboration phase 6, which was its owner's.
+    author_id      = Column(String(36), nullable=True)
 
     document = relationship("Document", back_populates="versions")
 
@@ -1050,15 +1082,103 @@ class DocumentTemplate(TimestampMixin, Base):
 
     id          = Column(String, primary_key=True, index=True)
     owner       = Column(String, nullable=True, index=True)
+    owner_id    = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     name        = Column(String, nullable=False)
     description = Column(String, nullable=True)
     language    = Column(String, nullable=True)
     content     = Column(Text, nullable=False, default="")
     use_count   = Column(Integer, nullable=False, default=0)
+    layout      = Column(Text, nullable=True)   # `B2558`: the page every copy starts with (src/page_layout.py)
+    # `B2559`, team collaboration phase 6b. Who a template is for
+    # (`src/template_access.py`): "personal" (its owner's, shared through
+    # grants), "group" (owned by `group_id`, no `owner`) or "everyone" (owned
+    # by the install, no `owner`). A published copy names the personal
+    # original it came from and who published it (an account id, read as
+    # "Former member" once that account is gone); it is not erased with them.
+    scope           = Column(String(16), nullable=False, default="personal")
+    group_id        = Column(String(36), nullable=True, index=True)
+    source_id       = Column(String, nullable=True)
+    published_by_id = Column(String(36), nullable=True)
+    version         = Column(Integer, nullable=False, default=1)
+    locked          = Column(Text, nullable=True)        # JSON: parts of the page copies keep
+    withdrawn_at    = Column(DateTime, nullable=True)
 
     __table_args__ = (
         Index("ix_document_templates_owner_name", "owner", "name", unique=True),
     )
+
+
+class DocumentTemplateVersion(Base):
+    """`B2559`. Each saved version of a template, so a document made from
+    version 3 can be read against it after version 4. The versions go with
+    their template, as when its owner's account is erased. New table:
+    `create_all` is its migration."""
+    __tablename__ = "document_template_versions"
+
+    id          = Column(String(64), primary_key=True)
+    template_id = Column(String, ForeignKey("document_templates.id", ondelete="CASCADE"), nullable=False, index=True)
+    version     = Column(Integer, nullable=False)
+    name        = Column(String, nullable=False)
+    content     = Column(Text, nullable=False, default="")
+    layout      = Column(Text, nullable=True)
+    locked      = Column(Text, nullable=True)
+    saved_by_id = Column(String(36), nullable=True)
+    saved_at    = Column(DateTime, nullable=False, default=utcnow_naive)
+
+    __table_args__ = (Index("ix_document_template_versions_item", "template_id", "version", unique=True),)
+
+
+class BrandKit(Base):
+    """`B2559`. A group's, or the install's (`group_id` NULL), look for
+    letterheads: a name, a logo (an upload, shared with the group or with
+    everyone through a grant of kind "file"), colours, fonts and an address
+    block (`src/brand_kits.py`). New table: `create_all` is its migration."""
+    __tablename__ = "brand_kits"
+
+    id            = Column(String(64), primary_key=True)
+    group_id      = Column(String(36), nullable=True, unique=True)
+    name          = Column(String(120), nullable=False, default="")
+    logo          = Column(String(255), nullable=True)
+    logo_owner_id = Column(String(36), nullable=True)
+    colors        = Column(Text, nullable=True)
+    fonts         = Column(Text, nullable=True)
+    address       = Column(Text, nullable=True)
+    updated_by_id = Column(String(36), nullable=True)
+    updated_at    = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
+class TemplateCounter(Base):
+    """`B2560`. The last number given in each numbered series
+    (`{{seq:invoice}}`) of a scope: a person's (`person:<account id>`), a
+    group's (`group:<id>`) or the install's (`install`). It only goes up, so a
+    number is never given twice or taken back (`src/template_numbers.py`).
+    New table: `create_all` is its migration."""
+    __tablename__ = "template_counters"
+
+    scope_key  = Column(String(64), primary_key=True)
+    series     = Column(String(40), primary_key=True)
+    last       = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
+class TemplateNumber(Base):
+    """`B2560`. Each number a series gave: which, as written (`INV-2026-0042`),
+    from which template and version, to whom (an account id, read as "Former
+    member" once that account is gone) and when. A number is in it once.
+    New table: `create_all` is its migration."""
+    __tablename__ = "template_numbers"
+
+    id               = Column(String(64), primary_key=True)
+    scope_key        = Column(String(64), nullable=False)
+    series           = Column(String(40), nullable=False)
+    number           = Column(Integer, nullable=False)
+    text             = Column(String(120), nullable=False, default="")
+    template_id      = Column(String, nullable=True, index=True)
+    template_version = Column(Integer, nullable=True)
+    taken_by_id      = Column(String(36), nullable=True, index=True)
+    taken_at         = Column(DateTime, nullable=False, default=utcnow_naive)
+
+    __table_args__ = (Index("ix_template_numbers_series_number", "scope_key", "series", "number", unique=True),)
 
 
 class DocumentComment(TimestampMixin, Base):
@@ -1084,6 +1204,12 @@ class DocumentComment(TimestampMixin, Base):
     position    = Column(Integer, nullable=False, default=0)
     body        = Column(Text, nullable=False, default="")
     resolved    = Column(Boolean, nullable=False, default=False)
+    # `B2557`. `owner` is the document's owner; `author` is who wrote the
+    # comment, by name, as a card comment's is (an erased account's words
+    # stay, under "Former member", `src/account_data.py`). A reply names the
+    # comment it answers in `reply_to` and has no words of its own to point at.
+    author      = Column(String, nullable=True)
+    reply_to    = Column(String, nullable=True)
 
 
 class DocumentPlan(Base):
@@ -1970,6 +2096,7 @@ class Workflow(TimestampMixin, Base):
 
     id           = Column(String, primary_key=True, index=True)
     owner        = Column(String, nullable=True, index=True)
+    owner_id     = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     # Kept equal to the trigger task's `name` on every save, so the Tasks
     # window and Activity, which read the task, say the same name.
     name         = Column(String, nullable=False, default="Untitled workflow")
@@ -2275,10 +2402,12 @@ class DesignShare(TimestampMixin, Base):
     id      = Column(String, primary_key=True)
     kind    = Column(String, nullable=False)
     owner   = Column(String, nullable=False, index=True)
+    owner_id = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     project = Column(Text, nullable=False, default="")
     ref     = Column(String, nullable=False)
     name    = Column(String, nullable=False, default="")
     invitee = Column(String, nullable=False, index=True)
+    invitee_id = Column(String(36), nullable=True, index=True)  # `B2551`: the invitee's account id
     role    = Column(String, nullable=False, default="viewer")
 
     __table_args__ = (
@@ -2296,6 +2425,7 @@ class DesignNote(TimestampMixin, Base):
     id       = Column(String, primary_key=True)
     kind     = Column(String, nullable=False)
     owner    = Column(String, nullable=False, index=True)
+    owner_id = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     project  = Column(Text, nullable=False, default="")
     ref      = Column(String, nullable=False, index=True)
     author   = Column(String, nullable=False)
@@ -2496,6 +2626,7 @@ class ApolloSpace(TimestampMixin, Base):
 
     id         = Column(String, primary_key=True)
     owner      = Column(String, nullable=False, index=True)
+    owner_id   = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     parent_id  = Column(String, nullable=True, index=True)
     name       = Column(String, nullable=False)
     airgapped  = Column(Boolean, nullable=False, default=False)
@@ -2836,6 +2967,124 @@ class ApolloRhythm(Base):
     last_spoke_at   = Column(DateTime, nullable=True)
 
 
+# ── Groups (`B2553`) ──────────────────────────────────────────────────────────
+# People working together (team collaboration plan, phase 2). Agent "Teams"
+# keep that name (`src/agents/`); people form Groups. Members are kept by
+# account id (`B2450`), never by name, so a rename changes nothing here and a
+# new account with an old name is in no group. A member who leaves keeps their
+# row with `left_at` set, so the group's history still names them (grayed);
+# an erased account's row reads "Former member". New tables, so `create_all`
+# is their whole migration. The rules are `src/groups.py`.
+
+
+class Group(TimestampMixin, Base):
+    """One group. `name` is unique among groups that are not archived, in any
+    case. `created_by_id` is the account that made it, kept for the record;
+    who runs it is its members' roles."""
+    __tablename__ = "groups"
+
+    id            = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    name          = Column(String(80), nullable=False)
+    description   = Column(Text, nullable=True)
+    created_by_id = Column(String(36), nullable=True)
+    archived_at   = Column(DateTime, nullable=True)
+    # `B2556`: tokens a month the group's shared work may spend on paid
+    # models, set by an admin; NULL is no group cap (each goal's cap still
+    # holds). Local models are never counted (`src/group_budget.py`).
+    budget_tokens = Column(Integer, nullable=True)
+
+
+class GroupMember(Base):
+    """A person in a group. `role` is `owner` (runs it, at least one while it
+    is open), `manager` (adds and removes members) or `member`. `left_at` set
+    means they are no longer in it."""
+    __tablename__ = "group_members"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    group_id   = Column(String(36), ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(String(36), nullable=False, index=True)
+    role       = Column(String(16), nullable=False, default="member")
+    joined_at  = Column(DateTime, nullable=False, default=utcnow_naive)
+    left_at    = Column(DateTime, nullable=True)
+    added_by_id = Column(String(36), nullable=True)
+
+    __table_args__ = (UniqueConstraint("group_id", "account_id", name="uq_group_members_group_account"),)
+
+
+class Grant(Base):
+    """`B2554`. Team collaboration plan, phase 3: who may reach one shared
+    thing, and as what. The one table behind every share (`src/access.py`):
+    a design (`kind` "design", `ref` its slug, `scope` its owner's project),
+    a design system ("system", its id), a note ("note", its id) or a board
+    ("board", its id). Owner and principal are account ids, never names, so a
+    rename moves nothing; `principal_kind` is "account" or "group". `role` is
+    `viewer`, `commenter`, `editor` or `manager` (the owner holds no row: the
+    resource says whose it is). A grant past `expires_at` or with `revoked_at`
+    set counts for nothing and is kept, so the access review can say when it
+    stopped. New table, so `create_all` is its whole migration; the shares it
+    replaces are moved in by `src.access.move_old_shares` at start."""
+    __tablename__ = "grants"
+
+    id             = Column(String(64), primary_key=True)
+    kind           = Column(String(16), nullable=False, index=True)
+    ref            = Column(String(255), nullable=False)
+    scope          = Column(Text, nullable=False, default="")
+    owner_id       = Column(String(36), nullable=False, index=True)
+    principal_kind = Column(String(8), nullable=False, default="account")
+    principal_id   = Column(String(36), nullable=False, index=True)
+    role           = Column(String(16), nullable=False, default="viewer")
+    label          = Column(String(200), nullable=False, default="")
+    granted_by_id  = Column(String(36), nullable=True)
+    created_at     = Column(DateTime, nullable=False, default=utcnow_naive)
+    updated_at     = Column(DateTime, nullable=False, default=utcnow_naive)
+    expires_at     = Column(DateTime, nullable=True)
+    revoked_at     = Column(DateTime, nullable=True)
+
+    __table_args__ = (Index("ix_grants_item", "kind", "ref", "owner_id"),)
+
+
+class Notification(Base):
+    """`B2555`. Team collaboration plan, phase 4: one line in one person's
+    inbox (`src/notifications.py`). Filed by the recipient's account id, so a
+    rename moves nothing and an erasure takes them all. `kind` is `mention`,
+    `share` or another the producers name; `actor_id` is who did it (shown as
+    "Former member" once that account is gone); `link` is a place in the app
+    (`#/boards/...`) or empty. `deliver_after` holds a push or a mail while
+    the person's quiet hours last; `delivered_at` says it has been sent or
+    that there was nothing to send. New table, so `create_all` is its whole
+    migration."""
+    __tablename__ = "notifications"
+
+    id           = Column(String(64), primary_key=True)
+    recipient_id = Column(String(36), nullable=False, index=True)
+    kind         = Column(String(16), nullable=False)
+    actor_id     = Column(String(36), nullable=True)
+    title        = Column(String(200), nullable=False, default="")
+    body         = Column(String(500), nullable=False, default="")
+    link         = Column(String(500), nullable=False, default="")
+    subject      = Column(String(300), nullable=False, default="")
+    created_at   = Column(DateTime, nullable=False, default=utcnow_naive, index=True)
+    read_at      = Column(DateTime, nullable=True)
+    deliver_after = Column(DateTime, nullable=True)
+    delivered_at = Column(DateTime, nullable=True, index=True)
+
+
+class NotificationSettings(Base):
+    """`B2555`. How one person hears about their inbox: push to their own
+    devices (on by default, and only once they turn push on for a device),
+    mail through their own mail account (off by default), and quiet hours,
+    read in their profile's time zone, during which a push or a mail waits."""
+    __tablename__ = "notification_settings"
+
+    account_id  = Column(String(36), primary_key=True)
+    push        = Column(Boolean, nullable=False, default=True)
+    mail        = Column(Boolean, nullable=False, default=False)
+    quiet_from  = Column(String(5), nullable=True)
+    quiet_to    = Column(String(5), nullable=True)
+    muted       = Column(Text, nullable=False, default="[]")
+    updated_at  = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
 # ── Pantheon Boards (`B2465`) ─────────────────────────────────────────────────
 # The Kanban that people, Apollo and agents work from
 # (`/mnt/project-files/pantheon/kanban/plan.md`; `src/boards/`). A board has no
@@ -2859,12 +3108,16 @@ class Board(TimestampMixin, Base):
 
     id            = Column(String, primary_key=True)
     owner         = Column(String, nullable=False, index=True)
+    owner_id      = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     key           = Column(String, nullable=False)
     name          = Column(String, nullable=False)
     project_path  = Column(Text, nullable=True)
     guidance      = Column(Text, nullable=True)
     autopilot     = Column(String, nullable=False, default="suggest")
     budget_tokens = Column(Integer, nullable=True)
+    # `B2556`: the group whose budget the board's goals spend, pulse and
+    # autopilot included; NULL spends no group's (`src/group_budget.py`).
+    group_id      = Column(String(36), nullable=True, index=True)
     members       = Column(Text, nullable=False, default="[]")
     next_number   = Column(Integer, nullable=False, default=1)
     seq           = Column(Integer, nullable=False, default=0)
@@ -2968,6 +3221,39 @@ class CardComment(Base):
     created_at = Column(DateTime, nullable=False, default=utcnow_naive)
 
 
+class CardWatcher(Base):
+    """`B2556`. A person who hears about a card: its comments and who it is
+    assigned to (`src/boards/service.py`, `watch`). By account id, so a
+    rename keeps them watching; the row goes with an erased account."""
+    __tablename__ = "board_card_watchers"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    card_id    = Column(String, nullable=False, index=True)
+    board_id   = Column(String, nullable=False, index=True)
+    account_id = Column(String(36), nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+    __table_args__ = (UniqueConstraint("card_id", "account_id", name="uq_board_card_watchers_card_account"),)
+
+
+class GroupSpend(Base):
+    """`B2556`. Tokens a group's shared work spent on a paid model, one row a
+    charge, logged to the person it was spent for (`account_id`): the
+    person who handed the card on, or the board's owner when Apollo started
+    it. `source` says what spent it ("board"), `ref` which one. Kept when an
+    account is erased, as a ledger is: the group page names them "Former
+    member" (`src/group_budget.py`)."""
+    __tablename__ = "group_spend"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    group_id   = Column(String(36), nullable=False, index=True)
+    account_id = Column(String(36), nullable=True, index=True)
+    tokens     = Column(Integer, nullable=False, default=0)
+    source     = Column(String(16), nullable=False, default="board")
+    ref        = Column(String, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive, index=True)
+
+
 class CardLink(Base):
     """`card_id` `kind` `other_id`: blocks, duplicates or relates. "Blocked
     by" is the same row read from the other end."""
@@ -3002,6 +3288,16 @@ def _boards_follow_their_goals(session, flush_context, instances):
     if moved:
         from src.boards import goals as _board_goals
         _board_goals.follow(session, moved)
+
+
+@event.listens_for(_OrmSession, "before_flush")
+def _new_shareable_rows_carry_their_owners_id(session, flush_context, instances):
+    """`B2551`. A new row of a table that can be shared is stamped with its
+    owner's account id (and a share with its invitee's), from the name it is
+    filed under. Nothing happens where the app registered no accounts."""
+    if session.new:
+        from src import owner_ids as _owner_ids
+        _owner_ids.stamp(session)
 
 
 class Event(Base):
@@ -4779,6 +5075,7 @@ class Note(TimestampMixin, Base):
 
     id         = Column(String, primary_key=True, index=True)
     owner      = Column(String, nullable=True, index=True)
+    owner_id   = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     title      = Column(String, default="")
     content    = Column(Text, nullable=True)
     items      = Column(Text, nullable=True)       # JSON string of [{text, done}]
@@ -5132,7 +5429,12 @@ def init_db():
     # `B2411`. First, before anything below reads a session through the ORM,
     # whose SELECT names these columns.
     _migrate_add_label_columns()
+    _migrate_add_owner_ids()                     # `B2551`, before any read
     _migrate_add_apollo_keep_going_columns()
+    _migrate_add_collab_board_columns()          # `B2556`
+    _migrate_add_collab_document_columns()       # `B2557`
+    _migrate_add_page_layout_columns()           # `B2558`
+    _migrate_add_template_scope_columns()        # `B2559`
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -5281,6 +5583,57 @@ def _migrate_add_label_columns(bind=None):
         log.warning("label columns migration failed: %s", e)
 
 
+def _migrate_add_owner_ids(bind=None):
+    """`B2551`. ``owner_id`` beside ``owner`` on every table that can be shared,
+    and ``invitee_id`` beside ``invitee`` on ``design_shares``
+    (`src.owner_ids`). On SQLite, the database file (and any sidecar) is
+    retired to ``data/retired`` first (`B2453`). With no copy the columns are
+    still added, empty, since the code reads them, but no id is written: the
+    backfill waits for a start that can make the copy, and names decide as
+    before. On
+    Postgres `_migrate_add_missing_columns` has already added them; this adds
+    nothing there. Idempotent: a column that is there is left alone."""
+    from src.owner_ids import ID_COLUMNS
+    bind = bind or engine
+    log = logging.getLogger(__name__)
+    try:
+        insp = inspect(bind)
+        present = set(insp.get_table_names())
+        missing = []
+        for table, _name, column in ID_COLUMNS:
+            if table in present and column not in {
+                    c["name"] for c in insp.get_columns(table)}:
+                missing.append((table, column))
+        if not missing:
+            return []
+        db_path = _sqlite_db_path(bind.url)
+        if db_path is not None:
+            from src.retired_stores import retire
+            try:
+                retire(os.path.dirname(db_path) or ".", "pre-owner-ids",
+                       [db_path] + [db_path + s for s in _SQLITE_SIDECARS],
+                       note="The database before shareable rows carried their "
+                            "owner's account id (B2551).")
+            except Exception as e:  # noqa: BLE001 — no copy, no ids written
+                # The code reads these columns, so they are added either way
+                # (empty, nullable: nothing is changed in a row). What the copy
+                # protects is the backfill, which writes ids into rows; it waits
+                # for a start that can make the copy, and names decide until then.
+                from src import owner_ids
+                owner_ids.BACKFILL_HELD = str(e) or e.__class__.__name__
+                log.error("Could not retire a copy of the database, so owner ids "
+                          "are not filled in this start: %s", e)
+        with bind.begin() as conn:
+            for table, column in missing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} VARCHAR(36)"))
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_{column} "
+                                  f"ON {table} ({column})"))
+        return missing
+    except Exception as e:  # noqa: BLE001 — names still decide
+        log.warning("owner id columns migration failed: %s", e)
+        return []
+
+
 def _migrate_add_apollo_keep_going_columns(bind=None):
     """Why a goal asks (`apollo_tasks.ask_kind`) and how often its lead was
     sent back to its own plan (`apollo_progress.kept_going*`), the owner's
@@ -5305,6 +5658,96 @@ def _migrate_add_apollo_keep_going_columns(bind=None):
                         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
     except Exception as e:
         logging.getLogger(__name__).warning("apollo keep-going columns migration failed: %s", e)
+
+
+def _migrate_add_collab_board_columns(bind=None):
+    """`B2556`. A board's group (`boards.group_id`) and a group's monthly
+    budget (`groups.budget_tokens`), team collaboration phase 5. The same
+    pattern as `_migrate_add_apollo_keep_going_columns`: the inspector and a
+    plain ADD COLUMN, nullable, idempotent."""
+    bind = bind or engine
+    wanted = {"boards": (("group_id", "VARCHAR(36)"),), "groups": (("budget_tokens", "INTEGER"),)}
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, ddl in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("board and group budget columns migration failed: %s", e)
+
+
+def _migrate_add_collab_document_columns(bind=None):
+    """`B2557`. Who saved a document version (`document_versions.author_id`),
+    and who wrote a comment and which one it answers
+    (`document_comments.author`, `reply_to`), team collaboration phase 6.
+    Every comment before this was its document owner's, so an old comment's
+    author is its `owner`. Nullable and idempotent, as `B2556`'s."""
+    bind = bind or engine
+    wanted = {"document_versions": (("author_id", "VARCHAR(36)"),),
+              "document_comments": (("author", "VARCHAR"), ("reply_to", "VARCHAR"))}
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, ddl in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+            if "document_comments" in tables:
+                conn.execute(text("UPDATE document_comments SET author = owner WHERE author IS NULL"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("document collaboration columns migration failed: %s", e)
+
+
+def _migrate_add_page_layout_columns(bind=None):
+    """`B2558`. A document's and a template's page (`layout`), team
+    collaboration phase 6b. Nullable, and NULL is how every page looked
+    before; idempotent, as `B2557`'s."""
+    bind = bind or engine
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table in ("documents", "document_templates"):
+                if table not in tables:
+                    continue
+                if "layout" not in {c["name"] for c in inspect(conn).get_columns(table)}:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN layout TEXT"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("page layout columns migration failed: %s", e)
+
+
+def _migrate_add_template_scope_columns(bind=None):
+    """`B2559`. Who a template is for, its versions and locks, and which
+    template a document came from (team collaboration phase 6b). Every
+    template already kept is its owner's ("personal", version 1); every
+    document already kept came from no template. Idempotent."""
+    bind = bind or engine
+    wanted = {
+        "document_templates": (("scope", "VARCHAR(16) NOT NULL DEFAULT 'personal'"), ("group_id", "VARCHAR(36)"),
+                               ("source_id", "VARCHAR"), ("published_by_id", "VARCHAR(36)"),
+                               ("version", "INTEGER NOT NULL DEFAULT 1"), ("locked", "TEXT"),
+                               ("withdrawn_at", "DATETIME")),
+        "documents": (("template_id", "VARCHAR"), ("template_version", "INTEGER"), ("locked_parts", "TEXT")),
+    }
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, kind in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("template scope columns migration failed: %s", e)
 
 
 #: `B2411`. The labels a new install starts with (plan section 3, Dec 3

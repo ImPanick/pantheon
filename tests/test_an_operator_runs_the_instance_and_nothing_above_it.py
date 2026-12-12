@@ -346,13 +346,19 @@ def test_the_operator_role_reaches_every_site_the_map_tiers_operator(answered):
     assert wrong == {}, wrong
 
 
-#: The one superuser site whose gate *decides which* rather than refuses — the
+#: The superuser sites whose gate *decides which* rather than refuses — the
 #: map's own words (`B1130`): an admin dismisses a sent build, its sender
 #: withdraws it. It asks `require_admin` inside a `try`, so the wrapped gate's
 #: 418 reads there as "not an admin" for everyone and the route answers 404
-#: (nothing was sent). What matters is the same: the operator gets the
-#: member's answer.
-_DECIDES_WHICH = {"DELETE /api/mcp/builds-sent/{sent_id}"}
+#: (nothing was sent). The people directory and a person's picture (`B2552`)
+#: are the same shape: everyone signed in is answered, and the gate only
+#: decides whether the answer is an admin's. What matters is the same: the
+#: operator gets the member's answer.
+_DECIDES_WHICH = {
+    "DELETE /api/mcp/builds-sent/{sent_id}",
+    "GET /api/auth/avatar/{username}",
+    "GET /api/people",
+}
 
 
 def test_the_operator_role_reaches_none_the_map_tiers_superuser(answered):

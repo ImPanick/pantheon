@@ -14,6 +14,12 @@ The goal moves the card (`follow`, called from the one flush hook in
 `core.database`): Working takes it to In progress, Done to Review (Done is
 the person's), and Needs you and Waiting show as the card's flag. Answering
 the card's question answers the goal's, because it is the same question.
+
+`B2556` (team collaboration phase 5): any editor of the board sees a card's
+goal, answers its question and stops it, not only the person who handed it
+on. The goal stays that person's: its runs go on under their roster and
+models, and an answer from someone else reaches the lead with their name.
+A sealed goal's question is its owner's alone to answer.
 """
 
 from __future__ import annotations
@@ -198,17 +204,22 @@ def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = 
     goal = _goal(db, card)
     if goal is None or goal.state != "needs_you":
         raise BoardRefused("That card isn't waiting on an answer.", 409)
-    if goal.owner != actor.person:
-        raise BoardRefused("Only the person who handed this card on can answer its goal.", 403)
-    t = T.answer(db, actor.person, goal.id, words)
+    owner = goal.owner
+    if owner != actor.person:
+        if goal.sealed:
+            raise BoardRefused("This goal is sealed, so only the person who handed this card on "
+                               "can answer it.", 403)
+        text = S._text(words, S.COMMENT_MAX, "An answer")
+        words = f"{actor.person} answered on the board: {text}" if text else words
+    t = T.answer(db, owner, goal.id, words)
     P.started_by_person(db, t)
     to_start: List[str] = []
     why = ""
     moved = getattr(t, "_fleet_moved", None)
     if moved is not None:
-        to_start += runs.prepare_all(db, actor.person, moved["start"], None)
+        to_start += runs.prepare_all(db, owner, moved["start"], None)
     if t.lead_agent and (moved is None or moved["run_this"]):
-        run, why = runs.prepare(db, actor.person, t, auth_manager=auth_manager)
+        run, why = runs.prepare(db, owner, t, auth_manager=auth_manager)
         if run:
             to_start.append(run)
     S.record(db, board, card, "answered", actor, goal=goal.id)
@@ -222,9 +233,7 @@ def stop(db, actor: S.Actor, card_id: Any) -> Dict[str, Any]:
     goal = _goal(db, card)
     if goal is None:
         raise BoardRefused("That card isn't an Apollo goal.", 409)
-    if goal.owner != actor.person:
-        raise BoardRefused("Only the person who handed this card on can stop its goal.", 403)
-    found = runs.stopped(db, actor.person, goal.id)
+    found = runs.stopped(db, goal.owner, goal.id)     # `B2556`: any editor may stop it
     S.record(db, board, card, "stopped", actor, goal=goal.id)
     return {"card": card, "board": board, "goal": found["task"], "runs": found["runs"]}
 

@@ -32,6 +32,7 @@ rule, not a prompt, so it holds whatever model is running.
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -78,12 +79,12 @@ def _model():
 
 def _all(db, owner: str) -> Dict[str, Any]:
     S = _model()
-    return {s.id: s for s in db.query(S).filter(S.owner == owner).all()}
+    return {s.id: s for s in db.query(S).filter(_owned(S, owner)).all()}
 
 
 def get(db, owner: str, space_id: Any):
     S = _model()
-    row = db.query(S).filter(S.id == str(space_id or ""), S.owner == owner).first()
+    row = db.query(S).filter(S.id == str(space_id or ""), _owned(S, owner)).first()
     if row is None:
         raise ApolloRefused(NOT_YOURS, 404)
     return row
@@ -415,7 +416,7 @@ def chat_for(db, owner: str, space_id: Optional[str]) -> str:
         return crew.session_id
     row = get(db, owner, space_id)
     if row.session_id and db.query(DbSession.id).filter(DbSession.id == row.session_id,
-                                                         DbSession.owner == owner).first():
+                                                         _owned(DbSession, owner)).first():
         return row.session_id
     base = None
     if crew is not None and crew.session_id:
@@ -446,7 +447,7 @@ def space_of_session(db, owner: Optional[str], session_id: Optional[str]) -> Tup
             .filter(CrewMember.owner == owner, CrewMember.is_default_assistant == True,  # noqa: E712
                     CrewMember.session_id == session_id).first()):
         return True, None
-    row = db.query(S).filter(S.owner == owner, S.session_id == session_id).first()
+    row = db.query(S).filter(_owned(S, owner), S.session_id == session_id).first()
     if row is not None:
         return True, row.id
     return False, None

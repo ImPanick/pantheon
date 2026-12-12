@@ -269,7 +269,12 @@ export function pageSizeFor(locale) {
     .includes((region || '').toUpperCase()) ? 'letter' : 'a4';
 }
 
-const PAGE = { letter: { width: 12240, height: 15840 }, a4: { width: 11906, height: 16838 } };
+const PAGE = {
+  letter: { width: 12240, height: 15840 },
+  a4: { width: 11906, height: 16838 },
+  legal: { width: 12240, height: 20160 },   // `B2558`
+};
+const twip = (mm) => Math.round((Number(mm) || 0) * 1440 / 25.4);
 const MONO = 'Consolas';
 const CODE_FILL = 'F2F2F2';
 const MAX_IMAGE_WIDTH = 600;   // pixels: the text width at one-inch margins
@@ -279,27 +284,20 @@ const MAX_IMAGE_WIDTH = 600;   // pixels: the text width at one-inch margins
  * file's properties; `locale` picks the paper; `code` (a language name) sets
  * a document that is code, not prose, in a code font throughout;
  * `loadImage(src)` answers `{data, type, width, height}` or null.
+ *
+ * `layout` (`B2558`, `src/page_layout.py`) is the document's page setup: the
+ * paper and which way round, the margins, a header and footer (a different
+ * pair on the first page) and page numbers. Without one the paper comes from
+ * the locale and Word's own margins apply, as before.
  */
-export async function buildDocument(docx, md, { title = '', locale = '', code = '', loadImage = null } = {}) {
+export async function buildDocument(docx, md, { title = '', locale = '', code = '', loadImage = null, layout = null } = {}) {
   const {
     Document, Paragraph, TextRun, HeadingLevel, ExternalHyperlink, FootnoteReferenceRun,
     Table, TableRow, TableCell, WidthType, ShadingType, BorderStyle, ImageRun, AlignmentType,
-    LevelFormat,
+    LevelFormat, Header, Footer, PageNumber, PageOrientation,
   } = docx;
-  const page = PAGE[pageSizeFor(locale)];
 
-  if (code) {
-    const lines = String(md ?? '').split('\n');
-    return new Document({
-      title: title || undefined,
-      sections: [{
-        properties: { page: { size: page } },
-        children: [new Paragraph({ children: _lineRuns(lines, (t) => new TextRun({ text: t, font: MONO, size: 20 }), TextRun) })],
-      }],
-    });
-  }
-
-  const { blocks, footnotes } = parseMarkdown(md);
+  const { blocks, footnotes } = code ? { blocks: [], footnotes: new Map() } : parseMarkdown(md);
   const noteNumber = new Map();   // label → Word's footnote number, in order of first mention
   const notes = {};
   const images = new Map();
@@ -478,16 +476,81 @@ export async function buildDocument(docx, md, { title = '', locale = '', code = 
     return out;
   };
 
+  // `B2558`. The section: the page, and the header and footer drawn by the
+  // same renderer as the body, so a logo or a bold name comes out as written.
+  const sectionOf = async (children) => {
+    const size = { ...PAGE[(layout && PAGE[layout.size]) ? layout.size : pageSizeFor(locale)] };
+    if (layout && layout.orientation === 'landscape') size.orientation = PageOrientation.LANDSCAPE;
+    const properties = { page: { size } };
+    if (!layout) return { properties, children };
+    const m = layout.margins || {};
+    properties.page.margin = { top: twip(m.top), right: twip(m.right), bottom: twip(m.bottom), left: twip(m.left) };
+    const first = !!layout.different_first;
+    if (first) properties.titlePage = true;
+    const at = layout.number_at || 'footer-center';
+    const numbers = layout.page_numbers === 'n' ? [PageNumber.CURRENT]
+      : layout.page_numbers === 'n_of_m' ? ['Page ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES] : null;
+    const ALIGN = { left: AlignmentType.LEFT, center: AlignmentType.CENTER, right: AlignmentType.RIGHT };
+    // A letterhead's first page carries no number, as Word's own "different
+    // first page" leaves it.
+    const part = async (text, place, onFirst) => {
+      const kids = text ? await render(parseMarkdown(text).blocks) : [];
+      if (numbers && !onFirst && at.startsWith(place)) {
+        kids.push(new Paragraph({ alignment: ALIGN[at.split('-')[1]], children: [new TextRun({ children: numbers })] }));
+      }
+      return kids;
+    };
+    const out = { properties, children };
+    for (const [place, Part, key] of [['header', Header, 'headers'], ['footer', Footer, 'footers']]) {
+      const parts = {};
+      const main = await part(layout[place], place, false);
+      if (main.length) parts.default = new Part({ children: main });
+      if (first) {
+        const opening = await part(layout[`first_${place}`], place, true);
+        parts.first = new Part({ children: opening.length ? opening : [new Paragraph({ children: [] })] });
+      }
+      if (Object.keys(parts).length) out[key] = parts;
+    }
+    return out;
+  };
+
+  if (code) {
+    const lines = String(md ?? '').split('\n');
+    return new Document({
+      title: title || undefined,
+      sections: [await sectionOf(
+        [new Paragraph({ children: _lineRuns(lines, (t) => new TextRun({ text: t, font: MONO, size: 20 }), TextRun) })])],
+    });
+  }
+
   const children = await render(blocks);
+  const section = await sectionOf(children);
   return new Document({
     title: title || undefined,
     numbering: { config: numbering },
     footnotes: notes,
-    styles: {
-      default: { document: { run: { font: 'Calibri', size: 22 }, paragraph: { spacing: { after: 160, line: 276 } } } },
-    },
-    sections: [{ properties: { page: { size: page } }, children }],
+    styles: { default: wordStyles(layout) },
+    sections: [section],
   });
+}
+
+/** The document's default styles: Calibri as before, or a brand kit's fonts
+ *  and colours (`B2559`) for the body and the headings. */
+export function wordStyles(layout) {
+  const s = (layout && layout.style) || {};
+  const hex = (v) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v.slice(1).toUpperCase() : '');
+  const run = { font: s.font || 'Calibri', size: 22 };
+  if (hex(s.color)) run.color = hex(s.color);
+  const out = { document: { run, paragraph: { spacing: { after: 160, line: 276 } } } };
+  const head = {};
+  if (s.heading_font) head.font = s.heading_font;
+  if (hex(s.accent || s.color)) head.color = hex(s.accent || s.color);
+  if (Object.keys(head).length) {
+    for (const level of ['heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6']) {
+      out[level] = { run: { ...head } };
+    }
+  }
+  return out;
 }
 
 function _lineRuns(lines, make, TextRun) {
@@ -499,4 +562,4 @@ function _lineRuns(lines, make, TextRun) {
   return kids;
 }
 
-export default { parseMarkdown, parseInline, pageSizeFor, buildDocument };
+export default { parseMarkdown, parseInline, pageSizeFor, buildDocument, wordStyles };

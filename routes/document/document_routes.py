@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Document routes — CRUD for living documents with version history."""
 
+from src.owner_ids import account_id_of, owned as _owned  # `B2551`: account id first; `B2557`: version authors
 import asyncio
 import uuid
 import logging
@@ -15,12 +16,12 @@ from core.database import Session as DbSession
 from src.auth_helpers import get_current_user
 from src.chat_helpers import CHAT_GONE   # `B1216`
 from src.session_search import escape_like_pattern   # `B1995`, as the chat and Gallery searches (`B2004`)
-from src.upload_handler import reserve_upload_references
 # `P21-03`: one answer to "what is this file called" for every door.
 from src.file_names import (
     attachment_disposition, display_name, document_title, split_extension, upload_display_name,
 )
 from src.document_provenance import resolve_created  # `B1325`
+from src import page_layout  # `B2558`
 
 logger = logging.getLogger(__name__)
 
@@ -76,8 +77,8 @@ def _email_source_key(content: str) -> tuple[str, str]:
 
 
 from routes.document_helpers import (
-    DocumentCreate, DocumentUpdate, DocumentPatch,
-    _doc_to_dict, _version_to_dict,
+    DocumentCreate, DocumentUpdate, DocumentPatch, LayoutUpdate,
+    _doc_to_dict, _version_to_dict, _open_doc, _doc_for,
     _verify_doc_owner, _owner_session_filter,
     _pdf_export_name, _resolve_user_upload_path, _assert_pdf_marker_upload_owned, _derive_title,
     _PDF_RENDER_SCALE,
@@ -130,6 +131,24 @@ def _document_updated(doc) -> None:
         logger.debug("document_updated event dispatch failed", exc_info=True)
 
 
+def _made_from(db, user: Optional[str], template_id: Optional[str]) -> Dict[str, Any]:
+    """`B2559`. The template a new document was filled from, as the columns
+    that record it: its id, its version now and the parts it locks. A template
+    this person cannot use is *not found*."""
+    if not template_id:
+        return {}
+    import json as _json
+    from src import template_access as ta
+    from src.auth_manager_access import shared_auth_manager
+    try:
+        t, _role = ta.find(db, shared_auth_manager(), user, template_id, "viewer")
+    except ta.TemplateRefused as e:
+        raise HTTPException(e.status, e.sentence)
+    locked = ta.locked_of(t)
+    return {"template_id": t.id, "template_version": t.version or 1,
+            "locked_parts": _json.dumps(locked) if locked else None}
+
+
 def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
     # `H05` — the `document_editor` flag. The UI hid two launchers; the routes
     # answered regardless, and so did the document tools.
@@ -140,7 +159,12 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                                                              label="The document editor"))])
 
     def _reserve_document_uploads(user: Optional[str], content: str) -> None:
-        missing_id = reserve_upload_references(upload_handler, user, content)
+        # `B2559`. A picture someone shared with this person through a grant
+        # (a brand kit's logo) is theirs to show too; it is reserved for its
+        # owner (`brand_kits.reserve_for_copy`).
+        from src import brand_kits
+        from src.auth_manager_access import shared_auth_manager
+        missing_id = brand_kits.reserve_for_copy(upload_handler, shared_auth_manager(), user, content)
         if missing_id:
             raise HTTPException(
                 409,
@@ -196,6 +220,15 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
 
             _reserve_document_uploads(user, req.content)
             _assert_pdf_marker_upload_owned(request, req.content, user, upload_handler)
+            # `B2558`. The page a template's copy starts with; a logo in its
+            # header is an upload like any picture in the text.
+            try:
+                layout = page_layout.clean(req.layout)
+            except page_layout.LayoutError as e:
+                raise HTTPException(400, str(e))
+            for region in page_layout.regions(layout):
+                _reserve_document_uploads(user, region)
+            made_from = _made_from(db, user, req.template_id)
 
             # Reply drafts are keyed to the source email. If a UI/tool path tries
             # to create a second draft for the same email in the same chat,
@@ -266,6 +299,8 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 # `authored_here`; a file's name makes it `imported`; a caller
                 # that says nothing gets `derived` (`resolve_created`).
                 provenance=resolve_created(req.provenance, source_name=source_name),
+                layout=page_layout.dumps(layout),
+                **made_from,
             )
             ver = DocumentVersion(
                 id=ver_id,
@@ -723,9 +758,12 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
 
             rows = q.offset(offset).limit(limit).all()
 
+            from src.document_access import counts as share_counts
+            shared_n = share_counts(db, user)
             documents = []
             for doc, session_name in rows:
                 documents.append({
+                    "share_count": shared_n.get(doc.id, 0),   # `B2557`
                     "id": doc.id,
                     "session_id": doc.session_id,
                     "session_name": session_name,
@@ -772,7 +810,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 Document.session_id == session_id
             )
             if user:
-                q = q.filter(or_(Document.owner == user, Document.owner.is_(None)))
+                q = q.filter(or_(_owned(Document, user), Document.owner.is_(None)))
             docs = q.order_by(Document.created_at.desc()).all()
             return [_doc_to_dict(d) for d in docs]
         finally:
@@ -784,11 +822,46 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         user = get_current_user(request)
         db = SessionLocal()
         try:
-            doc = db.query(Document).filter(Document.id == doc_id).first()
-            if not doc:
-                raise HTTPException(404, "Document not found")
-            _verify_doc_owner(db, doc, user)
-            return _doc_to_dict(doc)
+            # `B2557`: its owner's, or shared with the caller.
+            return _doc_for(_open_doc(db, user, doc_id), db)
+        finally:
+            db.close()
+
+    # ---- PUT /api/document/{doc_id}/layout — the page (`B2558`) ----
+    @router.put("/api/document/{doc_id}/layout")
+    def set_document_layout(request: Request, doc_id: str, req: LayoutUpdate) -> Dict[str, Any]:
+        """The paper, margins, header, footer and page numbers. Anyone who can
+        edit the document sets them; a picture in a header is an upload, so
+        only the owner adds one, as in the text (`check_editor_content`)."""
+        user = get_current_user(request)
+        db = SessionLocal()
+        try:
+            access = _open_doc(db, user, doc_id, "editor")
+            try:
+                layout = page_layout.clean(req.layout)
+                locked = page_layout.clean_parts(getattr(access.doc, "locked_parts", None))
+            except page_layout.LayoutError as e:
+                raise HTTPException(400, str(e))
+            # `B2559`. A copy of a published template keeps the parts of the
+            # page that template locks, whoever edits it.
+            changed = page_layout.locked_changes(page_layout.loads(access.doc.layout), layout, locked)
+            if changed:
+                words = {"header": "header", "footer": "footer", "layout": "paper, margins and page numbers"}
+                raise HTTPException(403, "The template this document was made from keeps its "
+                                         + " and ".join(words[p] for p in changed) + " as they are.")
+            before = "\n".join(page_layout.regions(page_layout.loads(access.doc.layout)))
+            after = "\n".join(page_layout.regions(layout))
+            if access.mine:
+                _reserve_document_uploads(user, after)
+            else:
+                from src import document_access as da
+                if da.new_uploads(before, after):
+                    raise HTTPException(403, f"Pictures in a shared document's header and footer are added "
+                                             f"by its owner, {access.doc.owner}.")
+            access.doc.layout = page_layout.dumps(layout)
+            db.commit()
+            db.refresh(access.doc)
+            return _doc_for(access, db)
         finally:
             db.close()
 
@@ -964,10 +1037,13 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         user = get_current_user(request)
         db = SessionLocal()
         try:
-            doc = db.query(Document).filter(Document.id == doc_id).first()
-            if not doc:
-                raise HTTPException(404, "Document not found")
-            _verify_doc_owner(db, doc, user)
+            # `B2557`: the owner, or an editor it is shared with.
+            access = _open_doc(db, user, doc_id, "editor")
+            doc = access.doc
+            from src import document_access as da
+            from src.design_access import AccessRefused
+            if not da.base_is_current(doc, req.base):
+                raise HTTPException(409, {"error": "document_changed", "document": _doc_for(access, db)})
 
             incoming_content = req.content
             from src.agent_tools.document_tools import _coerce_email_document_content, _looks_like_email_document
@@ -983,10 +1059,17 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             # Skip if content is identical unless the caller explicitly wants
             # a checkpoint version from the current editor state.
             if doc.current_content == incoming_content and not req.force_version:
-                return _doc_to_dict(doc)
+                return _doc_for(access, db)
 
-            _reserve_document_uploads(user, incoming_content)
-            _assert_pdf_marker_upload_owned(request, incoming_content, user, upload_handler)
+            if access.mine:
+                _reserve_document_uploads(user, incoming_content)
+                _assert_pdf_marker_upload_owned(request, incoming_content, user, upload_handler)
+            else:
+                try:
+                    da.check_editor_content(access, incoming_content)
+                except AccessRefused as e:
+                    raise HTTPException(e.status, e.sentence)
+            author_id = account_id_of(user)
 
             # Check if we can coalesce with the latest version
             latest_ver = db.query(DocumentVersion).filter(
@@ -996,7 +1079,8 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             now = datetime.now(timezone.utc)
             coalesced = False
             if (latest_ver and latest_ver.source == "user"
-                    and latest_ver.summary == AUTOSAVE_SUMMARY and not req.force_version):
+                    and latest_ver.summary == AUTOSAVE_SUMMARY and not req.force_version
+                    and da.may_coalesce(latest_ver, author_id)):
                 ver_time = latest_ver.created_at
                 if ver_time.tzinfo is None:
                     ver_time = ver_time.replace(tzinfo=timezone.utc)
@@ -1020,6 +1104,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                     # nothing is not given the autosave's label.
                     summary=req.summary or ("Saved version" if req.force_version else AUTOSAVE_SUMMARY),
                     source="user",
+                    author_id=author_id,
                 )
                 doc.version_count = new_ver
                 db.add(ver)
@@ -1033,7 +1118,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 # checkpoint of the same text is a version, not an edit); once
                 # a minute per document however often the editor saves.
                 _document_updated(doc)
-            return _doc_to_dict(doc)
+            return _doc_for(access, db)
         except HTTPException:
             raise
         except Exception as e:
@@ -1098,6 +1183,9 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 raise HTTPException(404, "Document not found")
             _verify_doc_owner(db, doc, user)
             doc.is_active = False
+            # `B2557`: a deleted document is shared with no one.
+            from src.document_access import gone
+            gone(db, doc, user)
             # Closed/deleted — drop the in-memory active-doc pointer so it isn't
             # re-injected into a later, unrelated chat (#1160).
             try:
@@ -1121,14 +1209,12 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         user = get_current_user(request)
         db = SessionLocal()
         try:
-            # Verify ownership before listing versions
-            doc = db.query(Document).filter(Document.id == doc_id).first()
-            if not doc:
-                raise HTTPException(404, "Document not found")
-            _verify_doc_owner(db, doc, user)
+            # `B2557`: anyone the document reaches reads its versions.
+            _open_doc(db, user, doc_id)
             versions = db.query(DocumentVersion).filter(
                 DocumentVersion.document_id == doc_id
             ).order_by(DocumentVersion.version_number.desc()).all()
+            from src.document_access import version_author
             return [{
                 "id": v.id,
                 "version_number": v.version_number,
@@ -1136,6 +1222,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 "summary": v.summary,
                 "source": v.source,
                 "created_at": v.created_at.isoformat() if v.created_at else None,
+                "author": version_author(v),
             } for v in versions]
         finally:
             db.close()
@@ -1146,11 +1233,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         user = get_current_user(request)
         db = SessionLocal()
         try:
-            # Verify ownership
-            doc = db.query(Document).filter(Document.id == doc_id).first()
-            if not doc:
-                raise HTTPException(404, "Document not found")
-            _verify_doc_owner(db, doc, user)
+            _open_doc(db, user, doc_id)   # `B2557`
             ver = db.query(DocumentVersion).filter(
                 DocumentVersion.document_id == doc_id,
                 DocumentVersion.version_number == num,
@@ -1167,10 +1250,9 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         user = get_current_user(request)
         db = SessionLocal()
         try:
-            doc = db.query(Document).filter(Document.id == doc_id).first()
-            if not doc:
-                raise HTTPException(404, "Document not found")
-            _verify_doc_owner(db, doc, user)
+            # `B2557`: the owner, or an editor.
+            access = _open_doc(db, user, doc_id, "editor")
+            doc = access.doc
 
             old_ver = db.query(DocumentVersion).filter(
                 DocumentVersion.document_id == doc_id,
@@ -1187,6 +1269,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 content=old_ver.content,
                 summary=f"Restored from v{num}",
                 source="user",
+                author_id=account_id_of(user),
             )
             moved = doc.current_content != old_ver.content
             doc.current_content = old_ver.content
@@ -1196,7 +1279,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             db.refresh(doc)
             if moved:
                 _document_updated(doc)   # `B1862`: a restore that changes the text
-            return _doc_to_dict(doc)
+            return _doc_for(access, db)
         except HTTPException:
             raise
         except Exception as e:
@@ -2343,7 +2426,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
     register_document_folder_routes(router)
     # `B2485`. Templates, on the same router and gate.
     from routes.document.document_template_routes import register_document_template_routes
-    register_document_template_routes(router)
+    register_document_template_routes(router, upload_handler)
     # `B2488`: comments pinned to words in a document.
     from routes.document.document_comment_routes import register_document_comment_routes
     register_document_comment_routes(router)

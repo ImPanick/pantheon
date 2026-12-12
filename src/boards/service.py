@@ -16,11 +16,20 @@ says (the plan's guardrails):
 
 Another person's board is "not found", never "forbidden", as Apollo's tasks
 are, so whether it exists isn't told either. A board shared with a person
-(`Board.members`) answers them as a viewer, an editor or an admin.
+answers them as a viewer, a commenter, an editor or an admin: since `B2554`
+a share is a grant (`src/access.py`, kind "board"), and a board's "admin" is
+a grant's "manager".
+
+`B2556` (team collaboration phase 5): a board is shared with people or whole
+groups; a commenter reads it and comments; a card's assignee is someone the
+board is shared with; a card's watchers hear of its comments and who it is
+handed to; and the board can spend a group's budget (`src/group_budget.py`).
 """
 
 from __future__ import annotations
 
+from src import access as grants  # `B2554`: a board's members are grants
+from src.owner_ids import account_id_of, owned as _owned, owns as _owns  # `B2551`: account id first
 import json
 import re
 import uuid
@@ -40,7 +49,7 @@ AGENT_REACH = ("ready", "in_progress", "review")
 TRIAGE_REACH = ("inbox", "backlog", "ready")
 CARD_KINDS = ("task", "bug", "feature", "chore", "idea", "research", "seo", "crm", "ops", "docs")
 PRIORITIES = ("none", "low", "medium", "high", "urgent")
-ROLES = ("viewer", "editor", "admin")
+ROLES = ("viewer", "commenter", "editor", "admin")
 AUTOPILOT = ("off", "suggest", "auto")
 LINK_KINDS = ("blocks", "duplicates", "relates")
 FLAGS = ("working", "needs_you", "waiting", "stuck")
@@ -194,26 +203,62 @@ def _key_from(name: str) -> str:
 
 # ── access ───────────────────────────────────────────────────────────────────
 
+#: A grant's role as a board says it, and back.
+_BOARD_ROLE = {"viewer": "viewer", "commenter": "commenter", "editor": "editor", "manager": "admin"}
+_GRANT_ROLE = {"viewer": "viewer", "commenter": "commenter", "editor": "editor", "admin": "manager"}
+
+
+def _board_owner_id(board) -> Optional[str]:
+    return getattr(board, "owner_id", None) or account_id_of(board.owner)
+
+
+def _session(board):
+    from sqlalchemy.orm import object_session
+    return object_session(board)
+
+
+def _grants_on(board) -> List[Any]:
+    db = _session(board)
+    return grants.on(db, "board", board.id, owner_id=_board_owner_id(board)) if db is not None else []
+
+
+def _group_name(db, group_id: str) -> Optional[str]:
+    from core.database import Group
+    row = db.query(Group.name).filter(Group.id == group_id).first() if db is not None else None
+    return row[0] if row else None
+
+
 def members_of(board) -> List[Dict[str, str]]:
+    """The people and groups the board is shared with, in the order they
+    came: `{"name", "role"}` for a person, and `{"group", "name", "role"}`
+    for a group (`B2556`)."""
     out = []
-    for m in _json_list(getattr(board, "members", None)):
-        if isinstance(m, dict) and m.get("name") and m.get("role") in ROLES:
-            out.append({"name": str(m["name"]), "role": str(m["role"])})
+    db = _session(board)
+    for g in _grants_on(board):
+        role = _BOARD_ROLE.get(g.role, "viewer")
+        if g.principal_kind == "account":
+            name = grants.name_of(g.principal_id)
+            if name:
+                out.append({"name": name, "role": role})
+        elif g.principal_kind == "group":
+            out.append({"group": g.principal_id, "name": _group_name(db, g.principal_id) or "A group",
+                        "role": role})
     return out
 
 
 def role_of(board, person: str) -> Optional[str]:
     if not person:
         return None
-    if board.owner == person:
+    if _owns(board, person):
         return "owner"
-    for m in members_of(board):
-        if m["name"] == person:
-            return m["role"]
-    return None
+    db = _session(board)
+    if db is None:
+        return None
+    role = grants.resolve(db, account_id_of(person), "board", board.id, owner_id=_board_owner_id(board))
+    return None if role in (None, "owner") else _BOARD_ROLE.get(role)
 
 
-_RANK = {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
+_RANK = {"viewer": 0, "commenter": 1, "editor": 2, "admin": 3, "owner": 4}
 
 
 def board_for(db, actor: Actor, board_id: Any, *, need: str = "viewer"):
@@ -225,7 +270,8 @@ def board_for(db, actor: Actor, board_id: Any, *, need: str = "viewer"):
     if board is None or role is None:
         raise BoardRefused("That board isn't one of yours.", 404)
     if _RANK[role] < _RANK[need]:
-        words = {"editor": "edit it", "admin": "change its settings", "owner": "do that"}[need]
+        words = {"commenter": "comment on it", "editor": "edit it", "admin": "change its settings",
+                 "owner": "do that"}[need]
         raise BoardRefused(f"You can see this board but not {words}; its owner can share more.", 403)
     return board
 
@@ -236,10 +282,10 @@ def boards_for(db, person: str, *, include_archived: bool = False) -> List[Any]:
     q = db.query(Board)
     if not include_archived:
         q = q.filter(Board.archived == False)  # noqa: E712
-    own = q.filter(Board.owner == person).order_by(Board.created_at).all()
-    shared = [b for b in q.filter(Board.owner != person,
-                                  Board.members.like(f'%"{person}"%')).order_by(Board.created_at).all()
-              if role_of(b, person)]
+    own = q.filter(_owned(Board, person)).order_by(Board.created_at).all()
+    refs = {g.ref for g in grants.reaching(db, account_id_of(person), ("board",))}
+    shared = [b for b in q.filter(Board.id.in_(list(refs))).order_by(Board.created_at).all()
+              if b not in own and role_of(b, person)] if refs else []
     return own + shared
 
 
@@ -330,7 +376,7 @@ def _no_agents(actor: Actor, what: str) -> None:
 def _unique_key(db, owner: str, key: str, *, skip: Optional[str] = None) -> str:
     from core.database import Board
     base = re.sub(r"[^A-Z0-9]", "", key.upper())[:KEY_MAX] or "BRD"
-    taken = {b.key for b in db.query(Board.key, Board.id).filter(Board.owner == owner).all()
+    taken = {b.key for b in db.query(Board.key, Board.id).filter(_owned(Board, owner)).all()
              if b.id != skip}
     if base not in taken:
         return base
@@ -377,10 +423,10 @@ def update_board(db, actor: Actor, board_id: Any, fields: Dict[str, Any]):
     _no_agents(actor, "changes a board's settings")
     fields = fields if isinstance(fields, dict) else {}
     unknown = set(fields) - {"name", "key", "project_path", "guidance", "autopilot",
-                             "budget_tokens", "members", "archived"}
+                             "budget_tokens", "members", "archived", "group_id"}
     if unknown:
         raise BoardRefused(f"A board has no {sorted(unknown)[0]} to change.")
-    need = "owner" if ({"members", "archived"} & set(fields)) else "admin"
+    need = "owner" if ({"members", "archived", "group_id"} & set(fields)) else "admin"
     board = board_for(db, actor, board_id, need=need)
     changed = {}
     if "name" in fields:
@@ -398,13 +444,56 @@ def update_board(db, actor: Actor, board_id: Any, fields: Dict[str, Any]):
     if "budget_tokens" in fields:
         board.budget_tokens = changed["budget_tokens"] = _budget(fields["budget_tokens"])
     if "members" in fields:
-        board.members = json.dumps(_members(fields["members"], board.owner))
+        _set_members(db, actor, board, _members(fields["members"], board.owner))
         changed["members"] = [m["name"] for m in members_of(board)]
     if "archived" in fields:
         board.archived = changed["archived"] = bool(fields["archived"])
+    if "group_id" in fields:
+        board.group_id = changed["group_id"] = _own_group(db, actor, fields["group_id"])
     board.updated_at = utcnow_naive()
     record(db, board, None, "board_changed", actor, **changed)
     return board
+
+
+def _own_group(db, actor: Actor, group_id: Any) -> Optional[str]:
+    """A group the acting person is in now and that is open, by id; None for
+    none. Anyone else's group is "not found", as a group is to outsiders."""
+    if group_id in (None, ""):
+        return None
+    from src.groups import groups_of
+    gid = str(group_id)
+    if gid not in groups_of(account_id_of(actor.person)):
+        raise BoardRefused("That isn't a group you're in.", 404)
+    return gid
+
+
+def _set_members(db, actor: Actor, board, wanted: List[Dict[str, str]]) -> None:
+    """Make the board's grants match `wanted`: give or change each, revoke the
+    rest. A member is an account (a name with none is refused) or a group
+    the owner is in (`B2556`)."""
+    owner_id = _board_owner_id(board)
+    who = []
+    for m in wanted:
+        if m.get("group"):
+            who.append(("group", _own_group(db, actor, m["group"]), m["role"]))
+            continue
+        aid = account_id_of(m["name"])
+        if not aid:
+            raise BoardRefused(f"There is no account named “{m['name'][:60]}” on this Pantheon.")
+        who.append(("account", aid, m["role"]))
+    keep = set()
+    for kind, pid, role in who:
+        try:
+            row = grants.give(db, kind="board", ref=board.id, owner_id=owner_id, principal_id=pid,
+                              principal_kind=kind, role=_GRANT_ROLE[role], by=actor.person,
+                              label=board.name, cap=MEMBERS_MAX)
+        except grants.GrantRefused as e:
+            raise BoardRefused(e.sentence, e.status)
+        keep.add(row.id)
+    for g in grants.on(db, "board", board.id, owner_id=owner_id):
+        if g.id not in keep:
+            grants.take_back(db, g, by=actor.person)
+    db.flush()
 
 
 def _members(value: Any, owner: str) -> List[Dict[str, str]]:
@@ -413,9 +502,15 @@ def _members(value: Any, owner: str) -> List[Dict[str, str]]:
     out, seen = [], set()
     for m in value:
         if not isinstance(m, dict):
-            raise BoardRefused("Each member is {name, role}.")
-        name = _line(m.get("name"), 120, "A member's name", required=True)
+            raise BoardRefused("Each member is {name, role}, or {group, role} for a group.")
         role = _one_of(m.get("role"), ROLES, "A member's role", "editor")
+        if m.get("group"):
+            gid = _line(m.get("group"), 64, "A group", required=True)
+            if ("group", gid) not in seen:
+                seen.add(("group", gid))
+                out.append({"group": gid, "role": role})
+            continue
+        name = _line(m.get("name"), 120, "A member's name", required=True)
         if name == owner or name in seen:
             continue
         seen.add(name)
@@ -593,7 +688,7 @@ def add_card(db, actor: Actor, board_id: Any, *, title: Any, body: Any = None, k
                 priority=_one_of(priority, PRIORITIES, "A priority", "none"),
                 labels=json.dumps(_labels(labels)), due=_due(due), column_id=col.id,
                 rank=_bottom_rank(db, col),
-                assignee=None if actor.is_agent else _line(assignee, 120, "An assignee"),
+                assignee=None if actor.is_agent else _assignee(board, assignee),
                 parent_id=parent_card.id if parent_card else None,
                 acceptance=json.dumps(_acceptance(acceptance)), source=origin,
                 source_ref=_line(source_ref, 400, "Where a card came from"),
@@ -601,6 +696,9 @@ def add_card(db, actor: Actor, board_id: Any, *, title: Any, body: Any = None, k
     db.add(card)
     db.flush()
     record(db, board, card, "created", actor, number=number, title=title, column=col.kind)
+    if not actor.is_agent:
+        _watch(db, card, account_id_of(actor.person))
+        _handed(db, actor, board, card)
     card._possible_duplicate = dup  # a person is told, not refused
     return card
 
@@ -658,7 +756,13 @@ def update_card(db, actor: Actor, card_id: Any, fields: Dict[str, Any]):
         card.due = _due(fields["due"])
         changed["due"] = _iso(card.due)
     if "assignee" in fields:
-        card.assignee = changed["assignee"] = _line(fields["assignee"], 120, "An assignee")
+        was = card.assignee
+        name = _line(fields["assignee"], 120, "An assignee")
+        # Checked only when it changes, so a card held by someone the board
+        # was later unshared from still saves.
+        card.assignee = changed["assignee"] = name if name == was else _assignee(board, name)
+        if card.assignee and card.assignee != was:
+            _handed(db, actor, board, card)
     if "acceptance" in fields:
         card.acceptance = json.dumps(_acceptance(fields["acceptance"]))
         changed["acceptance"] = sum(1 for a in _json_list(card.acceptance) if a.get("done"))
@@ -744,7 +848,7 @@ def move_card(db, actor: Actor, card_id: Any, column: Any, *, before: Any = None
 
 def comment(db, actor: Actor, card_id: Any, body: Any, *, reply_to: Any = None):
     from core.database import CardComment
-    card, board = card_for(db, actor, card_id, need="editor")
+    card, board = card_for(db, actor, card_id, need="commenter")   # `B2556`
     text = _text(body, COMMENT_MAX, "A comment")
     if not text:
         raise BoardRefused("A comment needs some words.")
@@ -753,7 +857,136 @@ def comment(db, actor: Actor, card_id: Any, body: Any, *, reply_to: Any = None):
                       reply_to=str(reply_to) if reply_to else None)
     db.add(row)
     record(db, board, card, "commented", actor, comment=row.id)
+    told = _tell_mentioned(db, actor, board, card, text)
+    me = account_id_of(actor.person)
+    if not actor.is_agent:
+        _watch(db, card, me)
+    _tell_watchers(db, actor, board, card, text, skip=set(told) | ({me} if not actor.is_agent else set()))
     return row
+
+
+def _who_acts(actor: Actor) -> str:
+    return f"{actor.agent} for {actor.person}" if actor.is_agent else actor.person
+
+
+def _tell_mentioned(db, actor: Actor, board, card, text: str) -> List[str]:
+    """`B2555`. Each person named with `@` who can open the board hears of it.
+    Returns who was told."""
+    from src import mentions, notifications
+    ids = mentions.mentioned(text, can_open=lambda name: role_of(board, name) is not None)
+    if not ids:
+        return []
+    ref = f"{board.key}-{card.number}"
+    notifications.queue(db, ids, kind="mention", actor_id=account_id_of(actor.person),
+                        title=f"{_who_acts(actor)} mentioned you on {ref}: {card.title}"[:200], body=text,
+                        link=f"#/boards/{board.id}/{ref}", subject=f"board:{board.id}:{card.id}")
+    return list(ids)
+
+
+# ── who hears of a card (`B2556`) ───────────────────────────────────────────
+
+def _assignee(board, value: Any) -> Optional[str]:
+    """A card's assignee: someone the board is shared with, or nobody."""
+    name = _line(value, 120, "An assignee")
+    if name and role_of(board, name) is None:
+        raise BoardRefused(f"“{name[:60]}” isn't on this board. Share it with them first, "
+                           "then hand them the card.", 409)
+    return name
+
+
+def watcher_ids(db, card) -> List[str]:
+    from core.database import CardWatcher
+    return [r[0] for r in db.query(CardWatcher.account_id).filter(CardWatcher.card_id == card.id)
+            .order_by(CardWatcher.id).all()]
+
+
+def _watch(db, card, account_id: Optional[str]) -> None:
+    from core.database import CardWatcher
+    if not account_id:
+        return
+    pending = any(isinstance(o, CardWatcher) and o.card_id == card.id and o.account_id == account_id
+                  for o in db.new)
+    if pending or (db.query(CardWatcher.id).filter(CardWatcher.card_id == card.id,
+                                                   CardWatcher.account_id == account_id).first()):
+        return
+    db.add(CardWatcher(card_id=card.id, board_id=card.board_id, account_id=account_id))
+
+
+def watch(db, actor: Actor, card_id: Any, on: bool = True):
+    """Start or stop hearing about a card. Anyone who can open it may."""
+    from core.database import CardWatcher
+    _no_agents(actor, "watches a card")
+    card, board = card_for(db, actor, card_id)
+    me = account_id_of(actor.person)
+    if on:
+        _watch(db, card, me)
+    else:
+        db.query(CardWatcher).filter(CardWatcher.card_id == card.id,
+                                     CardWatcher.account_id == me).delete(synchronize_session=False)
+    return card
+
+
+def forget_watching(account_id: Optional[str]) -> int:
+    """An account was erased: it watches nothing any more."""
+    from core.database import CardWatcher, SessionLocal
+    if not account_id:
+        return 0
+    db = SessionLocal()
+    try:
+        n = db.query(CardWatcher).filter(CardWatcher.account_id == account_id).delete(synchronize_session=False)
+        db.commit()
+        return int(n or 0)
+    finally:
+        db.close()
+
+
+def watching_export(account_id: Optional[str]) -> List[Dict[str, Any]]:
+    """The cards this account watches, for its data export."""
+    from core.database import Board, Card, CardWatcher, SessionLocal
+    if not account_id:
+        return []
+    db = SessionLocal()
+    try:
+        rows = (db.query(CardWatcher, Card, Board).join(Card, Card.id == CardWatcher.card_id)
+                .join(Board, Board.id == CardWatcher.board_id)
+                .filter(CardWatcher.account_id == account_id).order_by(CardWatcher.id).all())
+        return [{"card": f"{b.key}-{c.number}", "title": c.title, "board": b.name,
+                 "since": _iso(w.created_at)} for w, c, b in rows]
+    finally:
+        db.close()
+
+
+def _can_open(db, board, account_id: str) -> bool:
+    return grants.resolve(db, account_id, "board", board.id, owner_id=_board_owner_id(board)) is not None
+
+
+def _tell_watchers(db, actor: Actor, board, card, text: str, *, skip: set) -> None:
+    """Everyone watching the card who can still open the board hears of a
+    comment, but not twice (a mention said it) and not the one who wrote it."""
+    from src import notifications
+    ids = [a for a in watcher_ids(db, card) if a not in skip and _can_open(db, board, a)]
+    if not ids:
+        return
+    ref = f"{board.key}-{card.number}"
+    notifications.queue(db, ids, kind="comment", actor_id=account_id_of(actor.person),
+                        title=f"{_who_acts(actor)} commented on {ref}: {card.title}"[:200], body=text,
+                        link=f"#/boards/{board.id}/{ref}", subject=f"board:{board.id}:{card.id}")
+
+
+def _handed(db, actor: Actor, board, card) -> None:
+    """The card's new assignee watches it, and hears of it unless they took
+    it themselves."""
+    from src import notifications
+    them = account_id_of(card.assignee) if card.assignee else None
+    if not them:
+        return
+    _watch(db, card, them)
+    if card.assignee == actor.person and not actor.is_agent:
+        return
+    ref = f"{board.key}-{card.number}"
+    notifications.queue(db, [them], kind="assigned", actor_id=account_id_of(actor.person),
+                        title=f"{_who_acts(actor)} handed you {ref}: {card.title}"[:200],
+                        link=f"#/boards/{board.id}/{ref}", subject=f"board:{board.id}:{card.id}")
 
 
 def link(db, actor: Actor, card_id: Any, other_id: Any, kind: Any = "relates"):
@@ -788,6 +1021,7 @@ def claim(db, actor: Actor, card_id: Any):
         card.delegate = actor.agent
     else:
         card.assignee = actor.person
+        _watch(db, card, account_id_of(actor.person))
     record(db, board, card, "claimed", actor)
     return card
 
@@ -856,11 +1090,43 @@ def board_dict(board, actor: Actor, columns: list, counts: Optional[Dict[str, in
             "role": role, "project_path": board.project_path, "guidance": board.guidance,
             "autopilot": board.autopilot, "budget_tokens": board.budget_tokens,
             "members": members_of(board) if role in ("owner", "admin") else [],
+            "group": _group_ref(board) if role in ("owner", "admin") else None,
             "seq": int(board.seq or 0), "archived": bool(board.archived),
             "columns": [{"id": c.id, "name": c.name, "kind": c.kind, "wip_limit": c.wip_limit,
                          "position": c.position, "count": (counts or {}).get(c.id, 0)}
                         for c in columns],
             "created_at": _iso(board.created_at), "updated_at": _iso(board.updated_at)}
+
+
+def _group_ref(board) -> Optional[Dict[str, Any]]:
+    """The group whose budget the board spends, as its owner and admins see
+    it (`B2556`): its id, its name, and whether it is spending it now."""
+    gid = getattr(board, "group_id", None)
+    if not gid:
+        return None
+    db = _session(board)
+    from src import group_budget
+    live = group_budget.group_of_board(db, board) if db is not None else None
+    return {"id": gid, "name": _group_name(db, gid) or "A group", "spending": live is not None}
+
+
+def assignable(db, board) -> List[str]:
+    """Who a card may be handed to: the owner, everyone it is shared with,
+    and everyone in a group it is shared with, by name."""
+    from core.database import Group, GroupMember
+    names = [board.owner]
+    for g in _grants_on(board):
+        # A group's members now, as the resolver reads them: an archived
+        # group reaches no one.
+        ids = [g.principal_id] if g.principal_kind == "account" else [
+            r[0] for r in db.query(GroupMember.account_id).join(Group, Group.id == GroupMember.group_id)
+            .filter(GroupMember.group_id == g.principal_id, GroupMember.left_at.is_(None),
+                    Group.archived_at.is_(None)).all()]
+        for aid in ids:
+            name = grants.name_of(aid)
+            if name and name not in names:
+                names.append(name)
+    return names
 
 
 def _goals_for(db, cards) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]]]:
@@ -928,8 +1194,13 @@ def card_view(db, actor: Actor, card_id: Any) -> Dict[str, Any]:
     out["sub_cards"] = [{"id": s.id, "ref": f"{board.key}-{s.number}", "title": s.title} for s in subs]
     from src.boards import qa as Q
     out["qa"] = Q.view(db, card)
+    role = role_of(board, actor.person)
     out["board"] = {"id": board.id, "key": board.key, "name": board.name,
-                    "role": role_of(board, actor.person), "autopilot": board.autopilot}
+                    "role": role, "autopilot": board.autopilot}
+    watching = watcher_ids(db, card)
+    out["watching"] = account_id_of(actor.person) in watching
+    out["watchers"] = len(watching)
+    out["assignable"] = assignable(db, board) if _RANK.get(role or "", -1) >= _RANK["editor"] else []
     return out
 
 

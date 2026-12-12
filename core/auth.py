@@ -78,6 +78,16 @@ DEFAULT_PRIVILEGES = {
     # Pantheon box and the LAN were open. Link-local and cloud metadata stay
     # refused either way (`src/mail_reach.py`).
     "can_reach_private_mail": False,
+    # `B2553`. May this person make a group of people (team collaboration
+    # plan, phase 2; the owner, 2026-12-11: admins, plus any role given it).
+    # Off for everyone but admins until granted per person or by a role. A
+    # member of a group is added by its owners or managers either way.
+    "can_create_groups": False,
+    # `B2559`. May this person publish a document template for everyone on
+    # this install, or change or withdraw one that is (team collaboration
+    # plan, phase 6b). Off for everyone but admins until granted. Publishing
+    # to a group is for that group's owners and managers either way.
+    "can_publish_templates": False,
     "max_messages_per_day": 0,
     "allowed_models": [],
     "allowed_models_restricted": False,
@@ -251,10 +261,25 @@ class SetAdminResult(enum.Enum):
 # What an account may say about its person beyond the sign-in. Each is
 # optional, plain text, and bounded; the picture is a file kept beside the
 # account store (`routes/auth_routes.py`), named here by its file name only.
-PROFILE_FIELDS = ("display_name", "email", "phone", "bio")
-PROFILE_LIMITS = {"display_name": 64, "email": 254, "phone": 32, "bio": 500}
+# `B2552` (team collaboration, phase 1): names, title, department, time zone,
+# working hours, pronouns and skills; who may read each is `src/profiles.py`.
+PROFILE_FIELDS = ("display_name", "first_name", "last_name", "preferred_name", "email",
+                  "title", "department", "time_zone", "working_hours", "pronouns",
+                  "phone", "bio", "skills")
+PROFILE_LIMITS = {"display_name": 64, "first_name": 64, "last_name": 64, "preferred_name": 64,
+                  "email": 254, "title": 100, "department": 100, "time_zone": 64,
+                  "working_hours": 64, "pronouns": 32, "phone": 32, "bio": 500, "skills": 300}
 _EMAIL_RE = __import__("re").compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _PHONE_RE = __import__("re").compile(r"^\+?[0-9 ().\-]{4,32}$")
+
+
+def _is_time_zone(name: str) -> bool:
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(name)
+        return "/" in name or name == "UTC"
+    except Exception:  # noqa: BLE001 — not a zone this machine knows
+        return False
 
 
 def clean_profile(changes: Dict[str, Any]) -> Dict[str, str]:
@@ -273,6 +298,8 @@ def clean_profile(changes: Dict[str, Any]) -> Dict[str, str]:
             raise ValueError("Email does not look like an address (name@example.com)")
         if value and key == "phone" and not _PHONE_RE.match(value):
             raise ValueError("Phone may hold digits, spaces, + ( ) . and -")
+        if value and key == "time_zone" and not _is_time_zone(value):
+            raise ValueError("Time zone is a name like America/Anchorage or Europe/London")
         if key != "bio":
             value = " ".join(value.split())
         out[key] = value
@@ -1063,21 +1090,59 @@ class AuthManager:
         out["avatar"] = str(stored.get("avatar") or "")
         out["updated"] = stored.get("updated")
         out["created"] = user.get("created")
+        # `B2552`: each field's visibility, what is required and what the
+        # organization's sign-in locked.
+        from src.profiles import describe
+        out.update(describe(stored, self.profile_policy))
         return out
 
-    def update_profile(self, username: str, changes: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Write the named profile fields; validated by `clean_profile`.
-        Returns the profile, or None for an unknown account. Raises
-        ValueError with a sentence a person can act on."""
+    @property
+    def profile_policy(self) -> Dict[str, Any]:
+        """`B2552`. What an admin requires of a profile, the widest each field
+        may be shown, and whether the directory is on."""
+        from src.profiles import policy_of
+        self._refresh_config()
+        return policy_of(self._config)
+
+    def set_profile_policy(self, raw: Dict[str, Any]) -> Dict[str, Any]:
+        from src.profiles import clean_policy
+        policy = clean_policy(raw)
+        with self._config_lock:
+            self._config["profile_policy"] = policy
+            self._save()
+        return policy
+
+    def update_profile(self, username: str, changes: Dict[str, Any],
+                       visibility: Optional[Dict[str, Any]] = None, *,
+                       from_sign_in: bool = False) -> Optional[Dict[str, Any]]:
+        """Write the named profile fields; validated by `clean_profile`, and
+        the visibility the person chose for each (`B2552`). Returns the
+        profile, or None for an unknown account. Raises ValueError with a
+        sentence a person can act on. A person can't clear a required field or
+        change one their organization's sign-in supplies; `from_sign_in` is
+        that sign-in, which writes those fields and locks them."""
+        from src.profiles import FROM_SIGN_IN, clean_visibility, required_or_locked_error
         username = (username or "").strip().lower()
         cleaned = clean_profile(changes)
+        chosen = clean_visibility(visibility)
+        policy = self.profile_policy
         with self._config_lock:
             user = self.users.get(username)
             if not isinstance(user, dict):
                 return None
             profile = user.get("profile")
             profile = dict(profile) if isinstance(profile, dict) else {}
+            if from_sign_in:
+                # What this sign-in supplied is locked; what it stopped
+                # supplying is the person's to change again.
+                profile["locked"] = sorted(f for f in cleaned if f in FROM_SIGN_IN)
+            else:
+                refusal = required_or_locked_error(profile, cleaned, policy)
+                if refusal:
+                    raise ValueError(refusal)
             profile.update(cleaned)
+            if chosen:
+                profile["visibility"] = {**(profile.get("visibility") or {}), **chosen}
             profile["updated"] = time.time()
             user["profile"] = profile
             self._save()

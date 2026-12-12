@@ -19,6 +19,7 @@ import { onToolVisibilityApplied, toolShown } from './ui_visibility.js';   // `B
 import approvalModeModule from './approvalMode.js';   // `D-2026-10-09-01` §2
 import { getDefaultChat } from './appConfig.js';   // `B1228`
 import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
+import { shareChatCopy } from './chatSnapshots.js';   // `B2561`
 import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`
 
 const API_BASE = window.location.origin;
@@ -1284,6 +1285,17 @@ function createSessionItem(s) {
       openChatLabels(s.id);
     });
     dropdown.appendChild(labelsItem);
+    // `B2561`. Share a read-only copy of the chat as it is now.
+    const shareItem = document.createElement('button');
+    shareItem.type = 'button';
+    shareItem.className = 'dropdown-item-compact';
+    shareItem.innerHTML = _icon('<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4"/><path d="m15.4 6.5-6.8 4"/></svg>') + '<span>Share a copy…</span>';
+    shareItem.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      dropdown.style.display = 'none';
+      try { await shareChatCopy({ id: s.id, name: s.name }); } catch (err) { uiModule.showError(err.message); }
+    });
+    dropdown.appendChild(shareItem);
   }
 
   // Separator before destructive actions
@@ -2371,7 +2383,8 @@ export async function loadSessions() {
     // `code-ide` P12: on the Code page (`#/code…`, `codePage.js`) the last
     // chat is restored behind the page, as on a reload of any other window.
     const _onCodePage = /^\/(code|boards)(\/|$)/.test(hashId);   // and Boards (`boardsPage.js`)
-    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage) {
+    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage
+        || /^\/(documents|research|workflows)\//.test(hashId)) {   // `B2557`: an inbox link to something shared
       hashId = '';
     }
     const _isFirstLoad = !sessionStorage.getItem('pan-session-active');
@@ -3351,6 +3364,11 @@ function _onHashChange() {
   const hashId = window.location.hash.replace('#', '');
   if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId)) return;
   if (/^\/(code|boards)(\/|$)/.test(hashId)) return;   // the Code and Boards pages route themselves (`codePage.js`, `boardsPage.js`)
+  // `B2557`: the inbox's links to a shared document, research report or the
+  // workflows published to your groups open where they live (`document.js`,
+  // `documentLibrary.js`, `workflows.js`), and are no chat id.
+  if (/^\/(documents|research|workflows)\//.test(hashId)) return;
+  if (/^\/chats\/shared\//.test(hashId)) return;   // `B2561`: a shared chat's copy (`chatSnapshots.js`)
   if (!hashId) {
     // `B1240`. Back (or Forward) onto an entry the back stack wrote with no
     // chat in it: the welcome screen the first chat was opened from. Only

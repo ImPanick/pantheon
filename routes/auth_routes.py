@@ -5,7 +5,7 @@ from fastapi import APIRouter, Request, Response, HTTPException, UploadFile, Fil
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel
-from typing import Optional
+from typing import Dict, List, Optional
 import asyncio
 import logging
 import os
@@ -17,7 +17,7 @@ from pathlib import Path
 from core.atomic_io import atomic_write_json, atomic_write_text
 from core.auth import (
     AuthManager, DEFAULT_PRIVILEGES, PASSWORD_TOO_LONG, RESERVED_USERNAMES, SetAdminResult,
-    TOKEN_TTL, clean_profile, password_too_long, username_error,
+    TOKEN_TTL, PROFILE_FIELDS, clean_profile, password_too_long, username_error,
 )
 from core.middleware import require_admin, require_operator
 from src.events import record_auth_event
@@ -137,11 +137,29 @@ class SignupRequest(BaseModel):
 
 
 class ProfileUpdateRequest(BaseModel):
-    """Only the fields sent are written; `null` or `""` clears one."""
+    """Only the fields sent are written; `null` or `""` clears one.
+    `visibility` names who may read a field (`src/profiles.py`, `B2552`)."""
     display_name: Optional[str] = None
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    preferred_name: Optional[str] = None
     email: Optional[str] = None
+    title: Optional[str] = None
+    department: Optional[str] = None
+    time_zone: Optional[str] = None
+    working_hours: Optional[str] = None
+    pronouns: Optional[str] = None
     phone: Optional[str] = None
     bio: Optional[str] = None
+    skills: Optional[str] = None
+    visibility: Optional[Dict[str, str]] = None
+
+
+class ProfilePolicyRequest(BaseModel):
+    """`B2552`. An admin's rules for profiles (`src/profiles.clean_policy`)."""
+    required: List[str] = []
+    widest: Dict[str, str] = {}
+    directory: str = "install"
 
 
 # A profile picture: what a browser can show, small enough to keep beside the
@@ -168,7 +186,7 @@ def _avatar_kind(head: bytes):
 def _profile_fields(body) -> dict:
     """The profile fields a request named, for `clean_profile`."""
     return {k: v for k, v in body.model_dump(exclude_unset=True).items()
-            if k in ("display_name", "email", "phone", "bio")}
+            if k in PROFILE_FIELDS}
 
 
 class ChangePasswordRequest(BaseModel):
@@ -360,6 +378,10 @@ def move_owner_rows(old_username: str, new_username: str) -> None:
                 .filter(func.lower(model.owner) == old_username)
                 .update({"owner": new_username}, synchronize_session=False)
             )
+        # `B2550`: the person's name on rows filed under someone else, and
+        # their place in other people's member lists and shares.
+        from src.account_data import rename_references
+        rename_references(db, old_username, new_username)
         db.commit()
     except Exception:
         db.rollback()
@@ -819,14 +841,38 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
     async def update_own_profile(body: ProfileUpdateRequest, request: Request):
         user = require_user(request)
         try:
-            prof = await asyncio.to_thread(auth_manager.update_profile, user, _profile_fields(body))
+            prof = await asyncio.to_thread(auth_manager.update_profile, user, _profile_fields(body),
+                                           body.visibility)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         if prof is None:
             raise HTTPException(404, "No such account")
-        await _audit("profile_update", actor=user, subject=user,
-                     detail={"fields": sorted(_profile_fields(body))})
+        detail = {"fields": sorted(_profile_fields(body))}
+        if body.visibility:
+            detail["visibility"] = dict(sorted(body.visibility.items()))
+        await _audit("profile_update", actor=user, subject=user, detail=detail)
         return {"ok": True, "username": user, **prof}
+
+    @router.get("/profile-policy")
+    async def read_profile_policy(request: Request):
+        """`B2552`. What profiles must hold, how widely each field may be
+        shown, and whether the directory is on. Admins."""
+        require_admin(request)
+        from src.profiles import LABELS, LEVEL_WORDS, REQUIRABLE, VISIBLE_BY_CHOICE
+        return {**auth_manager.profile_policy,
+                "requirable": [{"name": f, "label": LABELS[f]} for f in REQUIRABLE],
+                "fields": [{"name": f, "label": LABELS[f]} for f in VISIBLE_BY_CHOICE],
+                "levels": [{"value": k, "label": v} for k, v in LEVEL_WORDS.items()]}
+
+    @router.put("/profile-policy")
+    async def write_profile_policy(body: ProfilePolicyRequest, request: Request):
+        admin = require_admin(request)
+        try:
+            policy = await asyncio.to_thread(auth_manager.set_profile_policy, body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        await _audit("profile_policy", actor=admin, detail=policy)
+        return {"ok": True, **policy}
 
     @router.post("/profile/avatar")
     async def upload_own_avatar(request: Request, file: UploadFile = File(...)):
@@ -868,10 +914,24 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
 
     @router.get("/avatar/{username}")
     async def read_avatar(username: str, request: Request):
-        """Any signed-in person may see anyone's picture (it is what the
-        picture is for); a caller with no session is refused by the gate."""
-        require_user(request)
-        name = auth_manager.get_profile(username).get("avatar") or ""
+        """A signed-in person may see a picture its person shows them
+        (`B2552`: everyone, unless they chose narrower); a caller with no
+        session is refused by the gate."""
+        viewer = require_user(request)
+        prof = auth_manager.get_profile(username)
+        from src.profiles import may_see
+        shown = next((f["visibility"] for f in prof.get("fields") or [] if f["name"] == "avatar"), "everyone")
+        try:
+            require_admin(request)
+            as_admin = True
+        except HTTPException:
+            as_admin = False
+        # `may_see` reads groups (`B2553`), so it runs off the event loop.
+        if not await asyncio.to_thread(may_see, shown, viewer=viewer,
+                                       person=(username or "").strip().lower(),
+                                       viewer_is_admin=as_admin):
+            raise HTTPException(404, "No picture")
+        name = prof.get("avatar") or ""
         # A bare file name this module wrote; anything with a path in it is
         # not one, whatever a hand-edited auth.json says.
         safe = bool(name) and Path(name).name == name and not name.startswith(".")
@@ -1280,6 +1340,40 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         """`B2450`. Erase what a just-deleted account owned, hold its name
         while anything is left, and write down that it happened."""
         report = erase_owner(app_state, [username], workstation_owner=username)
+        # `B2553`: their group memberships end, and a group they alone ran
+        # is handed to its longest-standing member; the rows stay, so each
+        # group page shows "Former member".
+        from src.groups import forget_account
+        ended = forget_account(account_id)
+        if ended:
+            report.setdefault("erased", {})["group memberships"] = ended
+        # `B2554`: their shares, given and received, are revoked and go.
+        from src.access import forget_account as forget_grants
+        dropped = forget_grants(account_id)
+        if dropped:
+            report.setdefault("erased", {})["shares"] = dropped
+        # `B2555`: their inbox and how they heard about it.
+        from src.notifications import forget_account as forget_inbox
+        cleared = forget_inbox(account_id)
+        if cleared:
+            report.setdefault("erased", {})["notifications"] = cleared
+        # `B2556`: the cards they watched. What a group spent for them stays,
+        # as a ledger does, and the group page names them "Former member".
+        from src.boards.service import forget_watching
+        stopped = forget_watching(account_id)
+        if stopped:
+            report.setdefault("erased", {})["board_watching"] = stopped
+        # `B2560`: their own numbered series go with their templates; the
+        # numbers they took in a group's or everyone's stay, as a ledger does.
+        from src.template_numbers import forget_account as forget_series
+        numbers = forget_series(account_id)
+        if numbers:
+            report.setdefault("erased", {})["template_numbers"] = numbers
+        # `B2561`: the copies of their chats they shared.
+        from src.chat_snapshots import forget_account as forget_copies
+        copies = forget_copies(account_id)
+        if copies:
+            report.setdefault("erased", {})["chat_snapshots"] = copies
         if report["left"]:
             auth_manager.hold_name(username, account_id=account_id, left=report["left"])
         auth_manager.record_deleted_account(username, account_id,
@@ -1542,6 +1636,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         if made:
             _make_their_workspace(username, auth_manager)
             await _audit("user_create", actor=username, subject=username, detail={"via": kind})
+        # `B2552`: names and work email from the organization, locked here.
+        filled = await asyncio.to_thread(sso.fill_profile, auth_manager, username, claims, kind)
+        if filled:
+            await _audit("profile_update", actor=username, subject=username,
+                         detail={"fields": filled, "via": kind})
         await _audit("login", actor=username, detail={"via": kind})
         return _sso_signed_in(username, request, cfg, kind)
 

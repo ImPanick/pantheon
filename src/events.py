@@ -539,8 +539,10 @@ def prune_events(days: Optional[int] = None, *,
     global _prune_unfinished
     days = _retention_days() if days is None else days
     auth_days = _auth_retention_days(days) if auth_days is None else auth_days
-    # `B2414`. The label audit keeps its own window, row by row.
+    # `B2414`. The label audit keeps its own window, row by row; `B2553` the
+    # access audit keeps its own too.
     removed_total = prune_label_audit(budget_seconds=budget_seconds)
+    removed_total += prune_access_audit()
     if days <= 0 and auth_days <= 0:
         return removed_total
     try:
@@ -551,6 +553,7 @@ def prune_events(days: Optional[int] = None, *,
         if days > 0:
             expired.append(and_(Event.kind != AUTH_EVENT_KIND,
                                 Event.kind != LABEL_AUDIT_KIND,
+                                Event.kind != ACCESS_AUDIT_KIND,
                                 Event.ts < now - timedelta(days=days)))
         if auth_days > 0:
             expired.append(and_(Event.kind == AUTH_EVENT_KIND,
@@ -1349,3 +1352,138 @@ def prune_label_audit(*, budget_seconds: float = _PRUNE_BUDGET_SECONDS,
     except Exception as e:
         logger.debug("label audit prune skipped: %s: %s", type(e).__name__, e)
     return removed
+
+
+# ── `B2553`. The access audit ───────────────────────────────────────────────
+#
+# Team collaboration plan, control C33: who could reach whose work, and who
+# changed that. Phase 2 starts it with groups: every group made, renamed,
+# archived or restored, every person added, removed, leaving or given a new
+# role is one row of kind `access_audit` in this same table, hash-chained like
+# the label audit (`prev_hash`, `row_hash`) so a row changed or taken out in
+# the middle shows where. Each row names the actor and the person it was done
+# to by name and by account id, since a name can change. Kept six years, like
+# the label audit's default; the general retention window never reaches it.
+# The row's `owner` column stays empty on purpose: erasing an account erases
+# what is filed under its name, and a record of who changed access is kept
+# through that, as an audit log may be (GDPR Art. 17(3)(b)). `B2554` adds the
+# grants: every share given, changed, given an end date or taken back.
+
+ACCESS_AUDIT_KIND = "access_audit"
+ACCESS_AUDIT_ACTIONS = (
+    "group_create", "group_rename", "group_archive", "group_restore",
+    "group_join", "group_leave", "group_remove", "group_role",
+    "grant", "grant_role", "grant_expiry", "revoke",  # `B2554`
+    "group_budget",  # `B2556`: an admin set or cleared a group's monthly budget
+)
+ACCESS_AUDIT_DAYS = 2190
+_access_audit_lock = threading.Lock()
+_ACCESS_FIELDS = ("action", "actor", "actor_id", "subject", "subject_id",
+                  "group_id", "group", "detail", "retain_days", "prev_hash")
+
+
+def record_access_audit(action: str, *, actor: Optional[str], actor_id: Optional[str] = None,
+                        subject: Optional[str] = None, subject_id: Optional[str] = None,
+                        group_id: Optional[str] = None, group: Optional[str] = None,
+                        detail: Optional[Dict[str, Any]] = None) -> bool:
+    """Write one hash-chained `access_audit` row. Never raises; returns
+    whether it was written. *detail* is cleaned like the label audit's."""
+    try:
+        from core.database import SessionLocal, Event, utcnow_naive
+        with _access_audit_lock:
+            db = SessionLocal()
+            try:
+                last = (db.query(Event.detail).filter(Event.kind == ACCESS_AUDIT_KIND)
+                        .order_by(Event.id.desc()).first())
+                prev = _GENESIS
+                if last and last[0]:
+                    try:
+                        prev = json.loads(last[0]).get("row_hash") or _GENESIS
+                    except (TypeError, ValueError):
+                        prev = _GENESIS
+                ts = utcnow_naive().replace(microsecond=0)
+                payload = {"action": str(action), "actor": actor or "system", "actor_id": actor_id,
+                           "subject": subject, "subject_id": subject_id, "group_id": group_id,
+                           "group": (group or "")[:80] or None, "detail": _label_audit_detail(detail),
+                           "retain_days": ACCESS_AUDIT_DAYS, "prev_hash": prev}
+                row_hash = _label_row_hash(ts.isoformat(), None, None, payload)
+                db.add(Event(kind=ACCESS_AUDIT_KIND, ts=ts, name=_safe_label(action),
+                             owner=None, outcome="ok",
+                             detail=json.dumps({**payload, "row_hash": row_hash},
+                                               sort_keys=True, default=str)))
+                db.commit()
+            finally:
+                db.close()
+        return True
+    except Exception as e:
+        logger.warning("access audit not recorded: %s", type(e).__name__)
+        return False
+
+
+def access_audit_rows(*, limit: int = 200, group_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """The newest access audit rows, optionally for one group."""
+    from core.database import SessionLocal, Event
+    db = SessionLocal()
+    try:
+        q = db.query(Event).filter(Event.kind == ACCESS_AUDIT_KIND)
+        if group_id:
+            q = q.filter(Event.detail.contains(f'"group_id": "{group_id}"'))
+        out = []
+        for ev in q.order_by(Event.id.desc()).limit(max(1, min(int(limit), 5000))).all():
+            try:
+                d = json.loads(ev.detail or "{}")
+            except (TypeError, ValueError):
+                d = {}
+            out.append({"id": ev.id, "ts": ev.ts.isoformat() + "Z" if ev.ts else None,
+                        **{k: d.get(k) for k in _ACCESS_FIELDS if k not in ("prev_hash", "retain_days")},
+                        "row_hash": d.get("row_hash")})
+        return out
+    finally:
+        db.close()
+
+
+def verify_access_audit() -> Dict[str, Any]:
+    """Walk the access audit oldest first; where a row's hash or link to the
+    row before it doesn't hold is where it was changed."""
+    from core.database import SessionLocal, Event
+    db = SessionLocal()
+    try:
+        prev = None
+        checked = 0
+        for ev in (db.query(Event).filter(Event.kind == ACCESS_AUDIT_KIND)
+                   .order_by(Event.id.asc()).yield_per(1000)):
+            try:
+                d = json.loads(ev.detail or "{}")
+            except (TypeError, ValueError):
+                return {"ok": False, "checked": checked, "broken_at": ev.id,
+                        "why": "the row's detail is not readable"}
+            payload = {k: d.get(k) for k in _ACCESS_FIELDS}
+            if _label_row_hash(ev.ts.isoformat() if ev.ts else "", None, None, payload) != d.get("row_hash"):
+                return {"ok": False, "checked": checked, "broken_at": ev.id,
+                        "why": "the row was changed after it was written"}
+            if prev is not None and d.get("prev_hash") != prev:
+                return {"ok": False, "checked": checked, "broken_at": ev.id,
+                        "why": "a row before this one was changed or removed"}
+            prev = d.get("row_hash")
+            checked += 1
+        return {"ok": True, "checked": checked, "broken_at": None, "why": None}
+    finally:
+        db.close()
+
+
+def prune_access_audit() -> int:
+    """Delete access audit rows older than their six years."""
+    try:
+        from core.database import SessionLocal, Event, utcnow_naive
+        db = SessionLocal()
+        try:
+            n = (db.query(Event).filter(Event.kind == ACCESS_AUDIT_KIND,
+                                        Event.ts < utcnow_naive() - timedelta(days=ACCESS_AUDIT_DAYS))
+                 .delete(synchronize_session=False))
+            db.commit()
+            return int(n or 0)
+        finally:
+            db.close()
+    except Exception as e:
+        logger.debug("access audit prune skipped: %s: %s", type(e).__name__, e)
+        return 0

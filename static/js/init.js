@@ -21,7 +21,8 @@ function clearFreshComposerRestore() {
   const hash = window.location.hash || '';
   const isEntityHash = /^#(?:document|note|image|email|event|task|skill|research)-/.test(hash)
     || /^#open=notes&note=/.test(hash)
-    || /^#\/(code|boards)(\/|$)/.test(hash);   // the Code and Boards pages, not a chat
+    || /^#\/(code|boards)(\/|$)/.test(hash)   // the Code and Boards pages, not a chat
+    || /^#\/(documents|research|workflows)\//.test(hash);   // `B2557`: a shared thing's link
   const hasSessionTarget = !!(hash && !isEntityHash);
   if (hasSessionTarget) return;
   if (window.__pantheonComposerUserEdited || document.activeElement === msgInput) return;

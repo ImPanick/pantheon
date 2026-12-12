@@ -29,7 +29,7 @@ import { mountBuildsSent, mountMcpBuild, mountMcpBuildDoor, mountToolTry, sentNo
 import { bindSettingsSearch } from './settings/search.js';
 import { mountInstanceLimits } from './settings/limits.js';   // `B2514`
 import { bindSettingsSidebar } from './settings/sidebar.js';
-import { initPushSettings, turnOffHere as turnPushOffHere } from './settings/push.js';
+import { turnOffHere as turnPushOffHere } from './settings/push.js';
 import {
   activateSettingsPanel,
   getActiveSettingsTab,
@@ -176,6 +176,13 @@ function onSettingsPanelActivated(tab) {
       .catch((e) => console.error('Git panel failed to load', e));
   }
 
+  // `B2553`. Same shape: the groups the person is in, read on activation.
+  if (tab === 'groups') {
+    import('./groups.js')
+      .then((mod) => mod.open())
+      .catch((e) => console.error('Groups panel failed to load', e));
+  }
+
   // `B1475`. Same shape: the person's own networks, read on activation.
   if (tab === 'my-networks') {
     import('./personNetworks.js')
@@ -202,6 +209,21 @@ function onSettingsPanelActivated(tab) {
     import('./agentsSettings.js')
       .then((mod) => mod.open())
       .catch((e) => console.error('Agents panel failed to load', e));
+  }
+
+  // `B2555`. Same shape: how this person hears from their inbox, and the
+  // push card (`B1832`) that moved here from Reminders, read on activation.
+  if (tab === 'notifications') {
+    import('./notificationSettings.js')
+      .then((mod) => mod.open())
+      .catch((e) => console.error('Notifications panel failed to load', e));
+  }
+
+  // `B2554`. Same shape: every share on this Pantheon, read on activation.
+  if (tab === 'access') {
+    import('./accessReview.js')
+      .then((mod) => mod.open())
+      .catch((e) => console.error('Access review failed to load', e));
   }
 
   // `P20-02`. Same shape again: it asks the workstation whether it answers,
@@ -4133,7 +4155,6 @@ function notifyIntegrationsChanged() {
 async function initReminderSettings() {
   const root = el('settings-modal');
   if (!root || !root.querySelector('[data-settings-panel="reminders"]')) return;
-  initPushSettings();   // `B1832`
 
   // Public URL field. P18-04: no longer only deep-links — it is now the
   // operator-settable source for OAuth redirect URIs too, which is what a

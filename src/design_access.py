@@ -30,6 +30,8 @@ or a commenter whose client was told to hide a button it can still press).
 
 from __future__ import annotations
 
+from src import access as grants  # `B2554`: every share is a grant
+from src.owner_ids import account_id_of
 import re
 import threading
 import time
@@ -92,21 +94,21 @@ def account_exists(name: str) -> bool:
 
 def design_access(db, user: Optional[str], *, project: Any = "", slug: Any = "", share: Any = None) -> Access:
     """The caller's own design (`project`, `slug`), or a design shared with
-    them by `share`'s id — or 404."""
-    from core.database import DesignShare
+    them by `share`'s id (a grant's, `src/access.py`) — or 404."""
     if share:
-        row = (db.query(DesignShare)
-               .filter(DesignShare.id == str(share), DesignShare.kind == "design",
-                       DesignShare.invitee == (user or "")).first()) if user else None
-        if row is None:
+        me = account_id_of(user)
+        row = grants.grant_reaching(db, share, me, ("design",))
+        owner = grants.name_of(row.owner_id) if row is not None else None
+        role = grants.resolve(db, me, "design", row.ref, owner_id=row.owner_id, scope=row.scope) if owner else None
+        if role not in ROLES:
             raise AccessRefused(NOT_FOUND["design"], 404)
-        return Access("design", row.owner, row.project, row.ref, row.role, row.id, row.name)
+        return Access("design", owner, row.scope, row.ref, role, row.id, row.label)
     return Access("design", user, str(project or "").strip(), str(slug or "").strip().lower(), "owner")
 
 
 def system_access(db, user: Optional[str], system_id: Any) -> Access:
     """A design system that is the caller's own, or shared with them — or 404."""
-    from core.database import DesignShare, DesignSystem
+    from core.database import DesignSystem
     from src.design_systems import account
     sid = str(system_id or "")
     row = db.query(DesignSystem).filter(DesignSystem.id == sid).first()
@@ -114,12 +116,16 @@ def system_access(db, user: Optional[str], system_id: Any) -> Access:
         raise AccessRefused(NOT_FOUND["system"], 404)
     if row.account == account(user):
         return Access("system", user, "", sid, "owner", None, row.name)
-    share = (db.query(DesignShare)
-             .filter(DesignShare.kind == "system", DesignShare.ref == sid,
-                     DesignShare.invitee == (user or "")).first()) if user else None
-    if share is None:
+    # A system is filed under its owner's workstation account, not their
+    # account id, so the grant says whose it is and the system confirms it.
+    me = account_id_of(user)
+    share = next((g for g in grants.reaching(db, me, ("system",))
+                  if g.ref == sid and grants.name_of(g.owner_id)
+                  and account(grants.name_of(g.owner_id)) == row.account), None)
+    role = grants.resolve(db, me, "system", sid, owner_id=share.owner_id) if share is not None else None
+    if role not in ROLES:
         raise AccessRefused(NOT_FOUND["system"], 404)
-    return Access("system", share.owner, "", sid, share.role, share.id, row.name)
+    return Access("system", grants.name_of(share.owner_id), "", sid, role, share.id, row.name)
 
 
 def need(access: Access, at_least: str) -> Access:
@@ -146,7 +152,6 @@ def _clean_role(raw: Any) -> str:
 
 def share(db, user: Optional[str], access: Access, invitee: Any, role: Any) -> Dict[str, Any]:
     """Invite `invitee` by name, or change their role. The owner's only."""
-    from core.database import DesignShare
     need(access, "owner")
     name = str(invitee or "").strip()
     if not name:
@@ -156,68 +161,65 @@ def share(db, user: Optional[str], access: Access, invitee: Any, role: Any) -> D
     if not account_exists(name):
         raise AccessRefused(f"There is no account named “{name[:60]}” on this Pantheon.", 404)
     role = _clean_role(role)
-    q = db.query(DesignShare).filter(DesignShare.kind == access.kind, DesignShare.owner == user,
-                                     DesignShare.project == access.project, DesignShare.ref == access.ref)
-    row = q.filter(DesignShare.invitee == name).first()
-    if row is None:
-        if q.count() >= SHARES_MAX:
-            raise AccessRefused(f"One {access.kind} is shared with at most {SHARES_MAX} accounts.")
-        row = DesignShare(id=uuid.uuid4().hex, kind=access.kind, owner=user, project=access.project,
-                          ref=access.ref, invitee=name)
-        db.add(row)
-    row.role = role
-    row.name = (access.name or access.ref)[:120]
+    try:
+        row = grants.give(db, kind=access.kind, ref=access.ref, scope=access.project,
+                          owner_id=account_id_of(user), principal_id=account_id_of(name), role=role,
+                          by=user, label=(access.name or access.ref)[:120], cap=SHARES_MAX)
+    except grants.GrantRefused as e:
+        raise AccessRefused(e.sentence, e.status)
     db.commit()
     return public_share(row)
 
 
 def shares_of(db, user: Optional[str], access: Access) -> List[Dict[str, Any]]:
-    from core.database import DesignShare
     need(access, "owner")
-    rows = (db.query(DesignShare)
-            .filter(DesignShare.kind == access.kind, DesignShare.owner == user,
-                    DesignShare.project == access.project, DesignShare.ref == access.ref)
-            .order_by(DesignShare.invitee).all())
-    return [public_share(r) for r in rows]
+    rows = [public_share(r) for r in grants.on(db, access.kind, access.ref,
+                                               owner_id=account_id_of(user), scope=access.project)]
+    return sorted(rows, key=lambda r: r["invitee"] or "")
 
 
 def revoke(db, user: Optional[str], share_id: str) -> None:
     """The owner takes a share back. Another person's share is not found."""
-    from core.database import DesignShare
-    # `B2492`: the table also holds notes' shares (`src/note_access.py`); the
-    # studio takes back only its own kinds.
-    row = db.query(DesignShare).filter(DesignShare.id == str(share_id), DesignShare.owner == (user or ""),
-                                       DesignShare.kind.in_(KINDS)).first()
-    if row is None or not user:
+    row = grants.live_grant(db, share_id)
+    # The grants table also holds notes' and boards'; the studio takes back
+    # only its own kinds.
+    if row is None or not user or row.kind not in KINDS or row.owner_id != account_id_of(user):
         raise AccessRefused("There is no such share of yours.", 404)
-    db.delete(row)
+    grants.take_back(db, row, by=user)
     db.commit()
 
 
 def shared_with(db, user: Optional[str]) -> Dict[str, List[Dict[str, Any]]]:
     """*Shared with me*: every design and design system someone shared with
     the caller, with whose it is and what the caller may do."""
-    from core.database import DesignShare
-    if not user:
-        return {"designs": [], "systems": []}
-    rows = (db.query(DesignShare).filter(DesignShare.invitee == user, DesignShare.kind.in_(KINDS))
-            .order_by(DesignShare.name).all())  # `B2492`: not a shared note
     out: Dict[str, List[Dict[str, Any]]] = {"designs": [], "systems": []}
-    for r in rows:
+    if not user:
+        return out
+    me = account_id_of(user)
+    seen = set()
+    for r in grants.reaching(db, me, KINDS):
+        key = (r.kind, r.owner_id, r.scope, r.ref)
+        owner = grants.name_of(r.owner_id)
+        if key in seen or not owner:
+            continue
+        seen.add(key)
+        role = grants.resolve(db, me, r.kind, r.ref, owner_id=r.owner_id, scope=r.scope)
         out["designs" if r.kind == "design" else "systems"].append(
-            {"share": r.id, "kind": r.kind, "name": r.name or r.ref, "owner": r.owner, "role": r.role,
+            {"share": r.id, "kind": r.kind, "name": r.label or r.ref, "owner": owner, "role": role,
              "slug": r.ref if r.kind == "design" else None, "system": r.ref if r.kind == "system" else None})
     return out
 
 
 def public_share(row) -> Dict[str, Any]:
-    return {"id": row.id, "kind": row.kind, "invitee": row.invitee, "role": row.role, "name": row.name}
+    return {"id": row.id, "kind": row.kind, "invitee": grants.name_of(row.principal_id), "role": row.role,
+            "name": row.label}
 
 
 def forget_system(db, system_id: str) -> None:
     """A removed design system takes its shares and notes with it."""
-    from core.database import DesignNote, DesignShare
-    db.query(DesignShare).filter(DesignShare.kind == "system", DesignShare.ref == system_id).delete()
+    from core.database import DesignNote, Grant
+    for row in grants.live(db.query(Grant), Grant).filter(Grant.kind == "system", Grant.ref == system_id).all():
+        grants.take_back(db, row, by=None)
     db.query(DesignNote).filter(DesignNote.kind == "system", DesignNote.ref == system_id).delete()
 
 
@@ -250,8 +252,30 @@ def add_note(db, user: Optional[str], access: Access, text: Any, selector: Any =
     row = DesignNote(id=uuid.uuid4().hex, kind=access.kind, owner=access.owner or "", project=access.project,
                      ref=access.ref, author=user or "", text=body, selector=sel)
     db.add(row)
+    _tell_mentioned(db, user, access, body)
     db.commit()
     return public_note(row)
+
+
+def _can_open(db, access: Access, name: str) -> bool:
+    if name == access.owner:
+        return True
+    owner_id = account_id_of(access.owner)
+    scope = access.project if access.kind == "design" else ""
+    return grants.resolve(db, account_id_of(name), access.kind, access.ref, owner_id=owner_id,
+                          scope=scope) in grants.ROLES
+
+
+def _tell_mentioned(db, user: Optional[str], access: Access, text: str) -> None:
+    """`B2555`. Each person named with `@` who can open the design hears of it."""
+    from src import mentions, notifications
+    ids = mentions.mentioned(text, can_open=lambda name: _can_open(db, access, name))
+    if not ids:
+        return
+    what = "design" if access.kind == "design" else "design system"
+    notifications.queue(db, ids, kind="mention", actor_id=account_id_of(user),
+                        title=f"{user} mentioned you in a note on the {what} {access.name or access.ref}"[:200],
+                        body=text, subject=f"{access.kind}:{access.owner}:{access.project}:{access.ref}")
 
 
 def remove_note(db, user: Optional[str], note_id: str, access: Access) -> None:
