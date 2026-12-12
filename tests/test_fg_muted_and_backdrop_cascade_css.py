@@ -508,11 +508,13 @@ def test_the_three_populations_hold_at_their_counts():
     # document's badge, the share dialog's lead, role and remove lines, the
     # Library's Shared with you heading and line, and the published workflows'
     # heading. Text, secondary on purpose.
-    assert len(uses) == 950, f"expected 950 uses of --fg-muted, found {len(uses)}"
+    # 950 -> 951, 942 -> 943 bare: page setup's field labels (`B2558`), a
+    # `color:` rung mixed toward `--fg`. Text, secondary on purpose.
+    assert len(uses) == 951, f"expected 951 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 942, (
-        f"expected 942 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 943, (
+        f"expected 943 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -597,7 +599,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 919 -> 920: More instance settings' message line (above).
     # 920 -> 923: the inbox's three (above).
     # 923 -> 931: sharing's eight (above).
-    assert tally == {"color": 931, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 931 -> 932: page setup's labels (above).
+    assert tally == {"color": 932, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():
