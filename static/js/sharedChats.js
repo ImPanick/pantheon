@@ -72,7 +72,7 @@ export function shareChat(chat) {
     url: `/api/session/${encodeURIComponent(chat.id)}/participants`,
     oneUrl: (id) => `/api/session/${encodeURIComponent(chat.id)}/participants/${encodeURIComponent(id)}`,
     title: `Share “${chat.name || 'this chat'}” with people`,
-    lead: 'They see the whole chat as it goes. Someone who can send runs their turns on their own models and keys.',
+    lead: 'They see the whole chat as it goes. Someone who can send runs their turns on the model the whole install shares, never on your own key.',
     roles: ['viewer', 'editor'],
     roleWords: ROLE_WORDS,
   });
