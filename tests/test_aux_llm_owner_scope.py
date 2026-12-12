@@ -24,7 +24,8 @@ def test_task_name_generation_uses_owner_scoped_session_endpoint():
     src = _src("routes/task/task_routes.py")
 
     assert "async def _generate_task_name(prompt: str, owner: Optional[str] = None)" in src
-    assert "q = q.filter(DbSession.owner == owner)" in src
+    # `B2551`: by account id first, by name only for a row with none yet.
+    assert "q = q.filter(_owned(DbSession, owner))" in src
     assert "headers = recent.headers or {}" in src
     assert "headers=headers" in src
     assert "await _generate_task_name(req.prompt, owner=user)" in src

@@ -64,6 +64,17 @@ def signed_in(monkeypatch, directory, *, admin: str = ADMIN,
     return manager
 
 
+def no_accounts(monkeypatch):
+    """The world a unit test with fake models stands in: no app has
+    registered its accounts, so no row is read by account id and names
+    decide (`src.owner_ids._manager`, `B2551`). The whole suite usually has
+    a manager registered by whichever test imported the app first, so a
+    test whose fake models carry only ``owner`` says so here."""
+    import core.auth
+
+    monkeypatch.setattr(core.auth, "_SHARED_AUTH_MANAGER", None)
+
+
 def as_person(app, name: Optional[str], *, auth_manager=None):
     """Give a bare app built from routers what the real app gives each route:
     ``app.state.auth_manager``, and ``request.state.current_user`` set to

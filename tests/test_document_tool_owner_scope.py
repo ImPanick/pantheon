@@ -11,6 +11,13 @@ from src.agent_tools.document_tools import (
     parse_suggest_blocks,
     set_active_document,
 )
+from tests.helpers.signed_in import no_accounts
+
+
+@pytest.fixture(autouse=True)
+def _names_decide(monkeypatch):
+    """These fakes carry only ``owner``: no accounts, so names decide (`B2551`)."""
+    no_accounts(monkeypatch)
 
 
 class _Column:

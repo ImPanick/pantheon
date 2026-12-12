@@ -55,4 +55,4 @@ def test_chat_endpoint_recovery_paths_are_owner_scoped():
     assert "q = owner_filter(q, ModelEndpoint, owner)" in chat_routes
     assert "resolve_session_auth(sess, session, owner=effective_user(request))" in chat_routes
     assert "def resolve_session_auth(sess, session_id: str, owner:" in chat_helpers
-    assert "update_q = update_q.filter(DBSession.owner == owner)" in chat_helpers
+    assert "update_q = update_q.filter(_owned(DBSession, owner))" in chat_helpers   # `B2551`
