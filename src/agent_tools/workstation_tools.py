@@ -885,6 +885,60 @@ async def held_a_file(raw_path: str, *, owner: Optional[str],
     return True
 
 
+async def kept_by_checkpoint(raw_path: str, *, owner: Optional[str],
+                             workspace: Optional[str] = None,
+                             session_id: Optional[str] = None) -> bool:
+    """`B2525`. Can a `write_file` over `raw_path` in this person's workstation
+    be put back from the Code window? Records the project now (the same
+    checkpoint `_checkpoint_around` takes before every write tool, `code-ide`
+    P4), then answers `True` only when that checkpoint holds the file exactly
+    as it is: the file is in the project (followed through its links), git
+    does not ignore it, and the work tree matches the recorded copy. Anything
+    else — no project picked, a file outside it, an ignored file, a
+    checkpoint that failed, a workstation that could not answer — is `False`,
+    and the write stays what `B1660` makes it: destructive.
+
+    The owner, 2026-12-12, in a Code chat set to Auto after approving the
+    plan: *"I had this on full-auto... and already approved the plan. Why was
+    I prompted for a permission box?"* Auto asks only before what cannot be
+    undone (`B1341`), and a file this checkpoint holds can be (the review
+    pane's undo, `code_checkpoints.restore`)."""
+    from src import code_checkpoints as C
+    from src.workstation_access import sync_config, workstation_for
+    text = str(raw_path or "").strip()
+    if not text or _path_refusal("write_file", text):
+        return False
+    try:
+        client, account = workstation_for(owner)
+        daemon = await sync_config(client)
+        folder, _said = station_folder(owner, account, workspace, daemon)
+        if not folder or _sensitive(folder):
+            return False
+        st = _Station(client, account, asyncio.get_running_loop(), workspace=folder)
+        home = await st.home()
+        target = str(st.at(text))
+        if target == "~" or target.startswith("~/"):
+            target = posixpath.join(home, target[2:])
+        await C.checkpoint(client, account, home, folder, when="before",
+                           session=session_id or "", tool="write_file")
+        g = C._git(C.git_dir(home, folder), folder)
+        script = (
+            f"F=$(realpath -e -- {shlex.quote(folder)}) || exit 3; "
+            f"R=$(realpath -e -- {shlex.quote(target)}) || exit 3; "
+            'case "$R" in "$F"/*) ;; *) exit 3;; esac; '
+            '[ -f "$R" ] || exit 3; '
+            'rel=${R#"$F"/}; '
+            f'{g} ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 || exit 4; '
+            f'{g} diff --quiet HEAD -- "$rel" >/dev/null 2>&1 || exit 5'
+        )
+        got = await client.exec(account, script, cwd=folder, timeout_s=30.0,
+                                env={"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
+    except (WorkstationError, C.CheckpointError):
+        logger.debug("B2525: could not tell whether %r is checkpointed", raw_path, exc_info=True)
+        return False
+    return not got.get("timed_out") and got.get("exit_code") == 0
+
+
 async def shell_station(*, owner: Optional[str], workspace: Optional[str] = None,
                         session_id: Optional[str] = None, hired: bool = False):
     """`B1669`. Where this person's next `bash` or `python` command in their

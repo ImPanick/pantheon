@@ -797,8 +797,11 @@ export function createCodeChat(opts) {
   function _drawAsk(payload) {
     ask.textContent = '';
     if (!payload) return;
+    // `B2526`: the brief card, Yes / No and the file it names; the change
+    // itself is reviewed in the diff, not printed into the pane.
     renderAskUserCard(payload, {
       root: ask,
+      brief: true,
       onSubmit: (d) => {
         if (d && d.kind === 'tool_approval' && d.approval_id) {
           _answer(d.approval_id, d.decision);

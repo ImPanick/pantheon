@@ -53748,6 +53748,11 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
   /* `code-ide` P18: the side bar grows with the window, 200px in a small one to 320px on a wide screen (was 260px at most). */
   --cde-side-w: clamp(200px, 17%, 320px);
   flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(180px, var(--cde-side-w)) 1fr; position: relative;
+  /* `B2526`: one row the window's height, never more. The row was `auto` and
+     grew with whatever the agent's column held, so a tall permission card
+     stretched it past the window, left a band under the status bar and
+     pushed the card's buttons out of sight. */
+  grid-template-rows: minmax(0, 1fr);
 }
 .cde-main.cde-side-off { grid-template-columns: 0 1fr; }
 .cde-main.cde-side-off .cde-side { visibility: hidden; }
@@ -54148,6 +54153,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chat {
   position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
   width: var(--cde-chat-w, 380px); max-width: 70vw; border-left: 1px solid var(--ctl-edge); background: var(--ctl-tint);
+  overflow: hidden;   /* `B2526`: what it holds stays inside the column */
 }
 .cde-chat[hidden] { display: none; }
 .cde-chat.cde-chat-planning { border-left-color: var(--ctl-accent); }
@@ -54244,7 +54250,20 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-tool[data-state="done"]::before { content: '✓'; color: var(--ctl-ok); }
 .cde-tool[data-state="failed"]::before { content: '✕'; color: var(--color-error); }
 .cde-chat-ask:empty { display: none; }
-.cde-chat-ask { padding: 0 8px; }
+/* `B2526`. A question waiting on the person takes at most half the column and
+   scrolls inside it; the conversation keeps the rest. The approval drawn here
+   is the brief one (`fillBriefApproval`): the question, the file and Yes / No,
+   the column's width rather than a fixed 680px with an empty band beside it. */
+.cde-chat-ask { padding: 0 8px; flex-shrink: 1; min-height: 0; max-height: 50%; overflow-y: auto; }
+.cde-chat-ask .ask-user-card { width: auto; max-width: none; margin: 8px 0; }
+.ask-user-card-brief { padding: 10px 12px; }
+.ask-user-card-brief .ask-user-question { margin: 0 0 4px; font-size: 13px !important; font-weight: 600; }
+.ask-user-target {
+  margin: 0 0 10px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px;
+  color: var(--ctl-text-2, var(--fg)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ask-user-yes-no { display: flex; flex-direction: row; gap: 8px; }
+.ask-user-yes-no .ask-user-option { flex: 1 1 0; min-width: 0; justify-content: center; text-align: center; }
 .cde-chat-changes, .cde-chat-queued { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border-top: 1px solid var(--ctl-edge); font-size: 12.5px; }
 .cde-chat-changes[hidden], .cde-chat-queued[hidden] { display: none; }
 /* `B2329`: the Code chat's child sessions. */
