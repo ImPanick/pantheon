@@ -54226,6 +54226,36 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-review-ed { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--ctl-edge); border-radius: 8px; }
 .cde-review-ed .cm-mergeView, .cde-review-ed .cm-editor { height: 100%; }
 
+/* The Code window in a narrow box: a workspace pane, or a small floating
+   window. Its side bar (180px at least) and the agent's column (380px) did
+   not fit a 527px pane: the editor shrank to nothing and the agent's input and
+   Send ran out of the window's right edge (the alignment pass, 2026-12-12).
+   Below 768px of window, as on a phone, the side bar lays over the editor
+   (and only the editor: the agent's column stays in view) and its button
+   shows; the agent's column keeps a share of the width so the editor keeps
+   the rest. Written before the phone's rules so those still win on a phone,
+   where the window is the whole screen. */
+.cde-content { container: cdewin / inline-size; }
+@container cdewin (max-width: 768px) {
+  .cde-side-toggle { display: inline-flex; }
+  .cde-main, .cde-main.cde-side-off, .cde-main.cde-chat-on, .cde-main.cde-chat-on.cde-side-off { grid-template-columns: minmax(0, 1fr) auto; }
+  .cde-main > .cde-side, .cde-main > .cde-center { grid-row: 1; grid-column: 1; }
+  .cde-main > .cde-chat { grid-row: 1; grid-column: 2; }
+  .cde-side { position: relative; z-index: var(--ctl-z-pop); justify-self: start; width: min(100%, 320px); box-shadow: 12px 0 30px -18px var(--shadow-ink-4); background: var(--panel); }
+  .cde-main.cde-side-off .cde-side { display: none; }
+  .cde-chat { max-width: 58cqw; }
+  /* Rows too wide for a narrow window go onto a second line rather than past its edge. */
+  .cde-chat-row, .cde-bar { flex-wrap: wrap; row-gap: 4px; }
+  .cde-chat-row { justify-content: flex-end; }
+  .cde-welcome-set { max-width: 100%; height: auto; min-height: 30px; white-space: normal; }
+}
+/* The side bar's tabs and the files bar's seven buttons need about 230px; under
+   240px of side bar the last ran past its edge and onto the agent's column. They
+   wrap to a second row. */
+@container cdeside (max-width: 239px) {
+  .cde-side-tabs, .cde-files-bar { flex-wrap: wrap; row-gap: 2px; }
+}
+
 @media (max-width: 768px) {
   #code-ide-modal .cde-content {
     position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100dvh !important;

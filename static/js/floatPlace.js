@@ -149,6 +149,8 @@ function _shown(panel) {
 function _place(panel) {
   const st = _live.get(panel);
   if (!st) return;
+  // A menu its own code took out of the page is done: stop following it.
+  if (!panel.isConnected) { releaseFloat(panel); return; }
   const anchor = typeof st.anchor === 'function' ? st.anchor() : st.anchor;
   if (!anchor || !anchor.isConnected) return;
   const z = _zoom(panel);
