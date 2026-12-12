@@ -649,10 +649,14 @@ function _drawTabs(g) {
       tab.appendChild(here);
     }
     // `B2334`: changes an agent made here that wait for Accept or Deny.
+    // `B2527`: it reads as the lines it takes out and puts in (`-23 / +459`),
+    // as the tree does, not as a count like an unread badge.
     const waiting = doc.kind === 'text' && _pending.files.has(path) ? _pendingCount(doc) : 0;
     if (waiting) {
-      const pend = _el('span', 'cde-tab-pending', String(waiting));
-      pend.title = `${waiting} change${waiting === 1 ? '' : 's'} to accept or deny`;
+      const lines = _lineCounts(path);
+      const pend = _el('span', 'cde-tab-pending', lines ? PD.countLabel(lines) : String(waiting));
+      pend.title = `${waiting} change${waiting === 1 ? '' : 's'} to accept or deny`
+        + (lines ? `: ${lines.removed} line${lines.removed === 1 ? '' : 's'} removed, ${lines.added} added` : '');
       pend.setAttribute('aria-label', pend.title);
       tab.appendChild(pend);
     }
@@ -1266,6 +1270,51 @@ function _pendingExt(doc) {
   });
 }
 
+/** `B2527`. The lines `path`'s pending change removes and adds: from its
+ *  editor while it is open (so an accepted hunk leaves the count at once),
+ *  else as the server last counted them. `null` when nothing waits. */
+function _lineCounts(path) {
+  const entry = _pending.files.get(path);
+  if (!entry) return null;
+  const doc = _docs.get(path);
+  const st = doc && doc.kind === 'text' ? _textState(doc) : null;
+  const live = st ? PD.lineCounts(_cm, st) : null;
+  const c = live || (Number.isFinite(entry.removed) && Number.isFinite(entry.added)
+    ? { removed: entry.removed, added: entry.added } : null);
+  return c && (c.removed || c.added) ? c : null;
+}
+
+/** `B2527`. Beside each file with changes waiting for review, the lines they
+ *  remove and add (`-23 / +459`); beside a closed folder, its files' sum.
+ *  Nothing beside a file means nothing waits in it. The owner, 2026-12-12:
+ *  *"Nothing by the files to the left - mean there are no changes."* */
+function _paintTreeCounts() {
+  if (!_win || !_win.tree) return;
+  const files = new Map();
+  for (const path of _pending.files.keys()) {
+    const c = _lineCounts(path);
+    if (c) files.set(path, c);
+  }
+  const dirs = PD.folderCounts(files);
+  for (const row of _win.tree.querySelectorAll('.cde-row')) {
+    const path = row.dataset.path;
+    const dir = row.dataset.type === 'dir';
+    const c = dir ? (row.getAttribute('aria-expanded') === 'true' ? null : dirs.get(path)) : files.get(path);
+    let tag = row.querySelector('.cde-row-diff');
+    if (!c) { if (tag) tag.remove(); continue; }
+    if (!tag) {
+      tag = _el('span', 'cde-row-diff');
+      tag.append(_el('span', 'cde-row-del'), _el('span', 'cde-row-sep', ' / '), _el('span', 'cde-row-add'));
+      row.appendChild(tag);
+    }
+    tag.children[0].textContent = `-${c.removed}`;
+    tag.children[2].textContent = `+${c.added}`;
+    const words = `${c.removed} line${c.removed === 1 ? '' : 's'} removed and ${c.added} added, waiting for review`;
+    tag.title = dir ? `In this folder: ${words}` : words;
+    tag.setAttribute('aria-label', tag.title);
+  }
+}
+
 /** How many hunks wait in `doc`. */
 function _pendingCount(doc) {
   const st = _textState(doc);
@@ -1316,6 +1365,7 @@ function _applyPending(doc, force = false) {
 
 function _paintPending() {
   for (const g of _groups) _renderTabs(g);
+  _paintTreeCounts();
   if (_review) _review.pendingChanged();
   if (_chat && _chat.pendingChanged) _chat.pendingChanged(new Set(_pending.files.keys()));
 }
@@ -1345,6 +1395,7 @@ function _pendingUpdate(doc, gi, u) {
   }
   if (accepted.length || u.docChanged) {
     for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
+    _paintTreeCounts();
   }
 }
 
@@ -1926,6 +1977,7 @@ function _renderTree() {
   if (!ul.querySelector('.cde-row[tabindex="0"]')) ul.querySelector('.cde-row')?.setAttribute('tabindex', '0');
   if (focused) ul.querySelector(`.cde-row[data-path="${CSS.escape(focused)}"]`)?.focus();
   if (!root.entries.length) ul.appendChild(_el('li', 'cde-tree-more', 'This folder is empty. Make a file with the + above.'));
+  _paintTreeCounts();
 }
 
 async function _activate(path, type) {

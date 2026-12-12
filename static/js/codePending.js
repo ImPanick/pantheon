@@ -160,6 +160,61 @@ export function count(cm, state) {
   return got ? got.chunks.length : 0;
 }
 
+/** `B2527`. How many lines a chunk's range in `doc` covers (`from`..`to`,
+ *  whole lines, `to` past the last line break). */
+function _span(doc, from, to) {
+  if (to <= from) return 0;
+  const first = doc.lineAt(Math.min(from, doc.length)).number;
+  const last = doc.lineAt(Math.max(from, Math.min(to, doc.length) - 1)).number;
+  return last - first + 1;
+}
+
+/**
+ * `B2527`. The lines a pending file's change removes and adds, as its editor
+ * holds it: `{ removed, added }`, summed over the merge view's hunks, so an
+ * accepted hunk leaves the count as it leaves the view. `null` off the merge
+ * view. The owner, 2026-12-12: *"we should display "-23 / +459" for lines
+ * removed and lines added"*.
+ */
+export function lineCounts(cm, state) {
+  const got = cm.merge.getChunks(state);
+  if (!got) return null;
+  const orig = cm.merge.getOriginalDoc(state);
+  let removed = 0;
+  let added = 0;
+  for (const c of got.chunks) {
+    removed += _span(orig, c.fromA, c.toA);
+    added += _span(state.doc, c.fromB, c.toB);
+  }
+  return { removed, added };
+}
+
+/** `B2527`. A count as the tree and the tabs show it: `-23 / +459`. */
+export function countLabel(c) {
+  return c ? `-${c.removed || 0} / +${c.added || 0}` : '';
+}
+
+/**
+ * `B2527`. Every folder above a pending file, with its files' counts summed:
+ * `counts` maps a project-relative path to `{ removed, added }`; the result
+ * maps each ancestor folder (`src`, `src/app`) the same way. A folder shows
+ * its sum while it is closed; open, its files show their own.
+ */
+export function folderCounts(counts) {
+  const out = new Map();
+  for (const [path, c] of counts) {
+    const parts = String(path).split('/');
+    for (let i = 1; i < parts.length; i += 1) {
+      const dir = parts.slice(0, i).join('/');
+      const sum = out.get(dir) || { removed: 0, added: 0 };
+      sum.removed += c.removed || 0;
+      sum.added += c.added || 0;
+      out.set(dir, sum);
+    }
+  }
+  return out;
+}
+
 /**
  * The person's own lines in `text`, as line ranges to mark: each entry of
  * `mine` for `path` whose text is still in the file, nearest its line.

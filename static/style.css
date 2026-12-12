@@ -53799,6 +53799,15 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-chev.is-open { transform: rotate(90deg); }
 .cde-chev-pad { display: inline-block; width: 12px; flex: 0 0 auto; }
 .cde-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* `B2527`: lines a pending change removes and adds, at the row's right edge
+   (`-23 / +459`). Nothing there means nothing waits for review. */
+.cde-row-diff {
+  flex: 0 0 auto; margin-left: auto; padding-left: 6px; white-space: nowrap;
+  font: 600 10.5px/1 var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums;
+  color: var(--ctl-text-3);
+}
+.cde-row-del { color: var(--color-danger, var(--red)); }
+.cde-row-add { color: var(--ctl-ok); }
 .cde-tree-more, .cde-tree-empty { padding: 8px 10px; font-size: 12px; color: var(--ctl-text-3); list-style: none; }
 
 .cde-search { padding: 8px; gap: 8px; overflow: auto; }
@@ -54453,7 +54462,7 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-hunk-accept:hover { background: color-mix(in oklab, var(--success, #3fb950) 16%, var(--ctl-tint)); }
 .cde-hunk-deny { border-color: color-mix(in oklab, var(--danger, #f85149) 50%, var(--ctl-edge)); color: light-dark(#cf222e, #ff7b72); }
 .cde-hunk-deny:hover { background: color-mix(in oklab, var(--danger, #f85149) 14%, var(--ctl-tint)); }
-.cde-tab-pending { font-size: 10px; min-width: 16px; padding: 1px 5px; border-radius: 999px; text-align: center; background: color-mix(in oklab, var(--warning, #d29922) 22%, var(--ctl-tint)); color: var(--ctl-text); }
+.cde-tab-pending { font-size: 10px; min-width: 16px; padding: 1px 5px; border-radius: 999px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; background: color-mix(in oklab, var(--warning, #d29922) 22%, var(--ctl-tint)); color: var(--ctl-text); }
 .cde-mine-line { box-shadow: inset 3px 0 0 light-dark(#8250df, #bc8cff); background: color-mix(in oklab, light-dark(#8250df, #bc8cff) 7%, transparent); }
 .cde-deny { position: absolute; z-index: var(--ctl-z-pop); width: min(380px, calc(100% - 16px)); padding: 10px; display: flex; flex-direction: column; gap: 8px; border-radius: 10px; border: 1px solid var(--ctl-edge); background: var(--panel); color: var(--fg); box-shadow: 0 12px 32px var(--shadow-ink-3); }
 .cde-deny-t { margin: 0; font-weight: 600; font-size: 12.5px; }

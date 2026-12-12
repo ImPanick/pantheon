@@ -29,6 +29,7 @@ outlives a restart, and nobody but the account's owner reaches it.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import hashlib
 import json
 import logging
@@ -239,6 +240,21 @@ async def note_agent_writes(client, account: str, home: str, project: str, *,
 
 # ── what the window asks ─────────────────────────────────────────────────────
 
+def line_counts(base: str, now: str) -> Tuple[int, int]:
+    """`B2527`. `(removed, added)`: the lines the pending change takes out of
+    `base` and puts into `now`, as a line diff counts them. The file tree shows
+    it beside the file (`-23 / +459`) until every hunk is accepted or denied."""
+    a = base.splitlines()
+    b = now.splitlines()
+    removed = added = 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=len(a) + len(b) > 4000).get_opcodes():
+        if tag in ("replace", "delete"):
+            removed += i2 - i1
+        if tag in ("replace", "insert"):
+            added += j2 - j1
+    return removed, added
+
+
 async def listing(client, account: str, home: str, project: str) -> Dict[str, Any]:
     """Every pending file with its base, and the person's own list. A file whose
     text now is its base again (the agent's change undone, or all accepted)
@@ -256,7 +272,9 @@ async def listing(client, account: str, home: str, project: str) -> Dict[str, An
             if now == f["base"]:
                 gone.append(rel)
                 continue
+            removed, added = line_counts(f["base"], now)
             files.append({"path": rel, "base": f["base"], "base_sha": _sha(f["base"]),
+                          "removed": removed, "added": added,
                           "now_sha": _sha(now), "by": f["by"], "session": f["session"],
                           "new": f["new"], "at": f["at"], "last": f["last"]})
         texts: Dict[str, Optional[str]] = {}
