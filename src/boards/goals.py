@@ -53,7 +53,7 @@ HANDOFF_ASK = (
 WORK_LINES = (
     "This goal is card {ref} on the board “{board}”. Work the card with the `board` tool: "
     "write your plan with update_plan, keep notes on the card (action note, card {ref}), tick "
-    "its acceptance as you meet each line (action update with acceptance), and file anything "
+    "each acceptance line as you meet it (action tick, card {ref}, item 1 for the first), and file anything "
     "out of scope as a new card (action add) instead of widening the change. The card follows "
     "this goal: it reads In progress while you work and Review when you're done. Done is the "
     "person's call.")
@@ -84,6 +84,16 @@ def brief_for(card, board) -> str:
 def goal_agent(goal_id: Any) -> str:
     """The agent name a goal's runs act under on the board (`src/boards/tool.py`)."""
     return f"goal:{goal_id}"
+
+
+def works_a_card(db, goal_id: Any) -> bool:
+    """Whether a goal is bound to a card it still holds (`delegate`), so its
+    runs get the `board` tool its brief tells them to work the card with."""
+    if not goal_id:
+        return False
+    from core.database import Card
+    return db.query(Card.id).filter(Card.goal_id == goal_id, Card.archived == False,  # noqa: E712
+                                    Card.delegate == goal_agent(goal_id)).first() is not None
 
 
 def _goal(db, card):

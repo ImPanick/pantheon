@@ -770,7 +770,9 @@ _TOOL_NAME_MAP = {
     "execute": "bash",
     "run": "bash",
     "python": "python",
-    "code": "python",
+    # No `"code": "python"`: `code` is the Code drive's own registered tool
+    # (`src/code_drive.py`), and the alias sent every call of it, native or
+    # JSON, to `python` with no source, so the model could never open a project.
     "search": "web_search",
     "web_search": "web_search",
     "websearch": "web_search",
@@ -806,6 +808,7 @@ _TOOL_NAME_MAP = {
     "apollo": "apollo",
     "fleet": "fleet",
     "board": "board",       # `B2465`
+    "collab": "collab",     # `B2572`
     "kanban": "board",
     "boards": "board",
     "chat_with_model": "chat_with_model",
@@ -1299,6 +1302,8 @@ def _raw_openai_tool_call_to_block(value) -> Optional[ToolBlock]:
         content = json.dumps(args)
     elif tool_type == "fleet":
         content = json.dumps(args)
+    elif tool_type == "collab":
+        content = json.dumps(args)      # `B2572`
     elif tool_type == "board":
         content = json.dumps(args)      # `B2465`
     elif tool_type == "chat_with_model":

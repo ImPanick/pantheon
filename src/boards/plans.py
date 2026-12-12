@@ -221,3 +221,55 @@ def start_plan(db, actor: S.Actor, *, project: Any, session: Any,
                 held.append(f"{name}: {refused.sentence}")
         started.append(name)
     return {"key": board.key, "cards": started, "held": held}
+
+
+# ── the chat that holds them ─────────────────────────────────────────────────
+#
+# The owner's Code run, 2026-12-12: a plan's go-ahead named KI-1 and told the
+# build to tick it with `board`, but the build's turns were offered the
+# workspace's coding tools alone, so the model said "the board tool isn't among
+# my available tools this turn". A chat whose agent holds unfinished plan cards
+# keeps `board` in reach on every turn, and is told which cards they are.
+
+def held_in_chat(db, owner: Any, session: Any, agent: str = "chat") -> List[Dict[str, Any]]:
+    """The cards of this chat's plan that its agent holds and that are not
+    Done or archived, on boards `owner` may edit: `[{"ref", "title", "column"}]`."""
+    from core.database import Board, Card
+    sid = str(session or "").strip()[:120]
+    if not owner or not sid:
+        return []
+    prefix = REF.format(session=sid, part="")
+    rows = (db.query(Card, Board).join(Board, Board.id == Card.board_id)
+            .filter(Card.archived == False, Board.archived == False,  # noqa: E712
+                    Card.delegate == agent,
+                    Card.source_ref.like(prefix.replace("%", r"\%") + "%", escape="\\"))
+            .order_by(Card.number).all())
+    out: List[Dict[str, Any]] = []
+    for card, board in rows:
+        if S.role_of(board, str(owner)) not in ("owner", "admin", "editor"):
+            continue
+        column = S._column_kind(db, card)
+        if column == "done":
+            continue
+        out.append({"ref": f"{board.key}-{card.number}", "title": card.title, "column": column})
+    return out
+
+
+def held_note(cards: List[Dict[str, Any]]) -> str:
+    """What the chat's model is told about the cards it holds, or ''."""
+    if not cards:
+        return ""
+    lines = [f"- {c['ref']}: {c['title']} ({str(c['column']).replace('_', ' ')})" for c in cards]
+    return ("You hold these plan cards on the project's board:\n" + "\n".join(lines) + "\n"
+            "As you finish each step, tick it with the `board` tool, for example "
+            '{"action": "tick", "card": "' + cards[0]["ref"] + '", "item": 1}, and move a card '
+            'to review when all its steps are done: {"action": "move", "card": "'
+            + cards[0]["ref"] + '", "column": "review"}.')
+
+
+def with_note(messages: List[Dict[str, Any]], note: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """`note` just before the newest user message, so the cached prefix stays."""
+    out = list(messages or [])
+    end = len(out) - 1 if out and out[-1].get("role") == "user" else len(out)
+    out[end:end] = [note]
+    return out

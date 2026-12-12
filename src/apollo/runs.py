@@ -657,7 +657,16 @@ def apollo_plan_parts(db, hire, manifest) -> Optional[Dict[str, Any]]:
     return {"system_prompt": prompt,
             "context_messages": context + team["context_messages"],
             "ceiling": team["ceiling"], "fleet": team["fleet"], "plans": True,
-            "handed": team["handed"]}
+            "handed": team["handed"], "card": _works_a_card(db, task.id)}
+
+
+def _works_a_card(db, task_id: Any) -> bool:
+    try:
+        from src.boards.goals import works_a_card
+        return works_a_card(db, task_id)
+    except Exception:       # boards are help to a run, never a gate
+        logger.debug("could not tell whether goal %s works a card", task_id, exc_info=True)
+        return False
 
 
 def run_tokens(db, run_id: Optional[str]) -> int:

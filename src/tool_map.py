@@ -64,6 +64,7 @@ AREAS: Tuple[Tuple[str, Dict[str, str]], ...] = (
         "manage_workflows": "a workflow's runs, tests, why a step failed",
         "manage_notes": "notes, todos, reminders", "manage_contact": "address book",
         "resolve_contact": "a person's email address", "ledger_table": "money",
+        "collab": "groups, shares, notifications",      # `B2572`
     }),
     ("Documents and images", {
         "create_document": "editor", "edit_document": "", "update_document": "rewrite",

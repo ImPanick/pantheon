@@ -3052,6 +3052,24 @@ def setup_chat_routes(
             except Exception as _apollo_err:   # a frame is help, never a gate
                 logger.warning("Apollo frame skipped: %s", _apollo_err)
                 _apollo_frame = []
+        # The owner's Code run, 2026-12-12: a chat whose agent holds plan
+        # cards (`src/boards/plans.py`) keeps `board` in reach on every turn,
+        # the workspace's coding turns included, and is told which cards.
+        _held_cards = []
+        if not _summoned and _user and session:
+            from src.boards import plans as _plans
+
+            def _held_off_the_loop():
+                _hdb = SessionLocal()
+                try:
+                    return _plans.held_in_chat(_hdb, _user, session)
+                finally:
+                    _hdb.close()
+            try:
+                _held_cards = await asyncio.to_thread(_held_off_the_loop)
+            except Exception as _held_err:   # help, never a gate
+                logger.info("Held board cards skipped: %s", _held_err)
+                _held_cards = []
         # `B1399`. The names the **policy layer** added on top are the policy's,
         # not the caller's — a guide-only turn disables every tool in the
         # product — so `finish` attributes them and keeps the route's own
@@ -3314,6 +3332,10 @@ def setup_chat_routes(
                 if tool_approval_continuation
                 else _ensure_current_request_is_latest_user(context_source, message, incognito=not turn_policy.log_user_text)
             )
+            if _held_cards:
+                from src.prompt_security import own_context_message as _own_context
+                messages = _plans.with_note(messages, _own_context(
+                    "Board cards this chat holds", _plans.held_note(_held_cards)))
 
             # Auto-compact notification
             if ctx.was_compacted:
@@ -4138,7 +4160,8 @@ def setup_chat_routes(
                         forced_tools=_forced_tools,
                         # Apollo's chat keeps its own tools in reach on every
                         # turn (`src/apollo/frame.TOOLS`): a goal names none.
-                        pinned_tools=(set(_apollo.TOOLS) if _apollo_frame and not _summoned else None),
+                        pinned_tools=((set(_apollo.TOOLS) if _apollo_frame and not _summoned else set())
+                                      | ({"board"} if _held_cards else set())) or None,
                         uploaded_files=ctx.uploaded_files,
                         defer_context_shaping=_foreground_policy.enabled,
                         external_untrusted_context_seen=external_untrusted_context_seen,
