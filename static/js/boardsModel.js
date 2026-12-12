@@ -25,7 +25,7 @@ export const AUTOPILOT = [
 ];
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'];
 export const KINDS = ['task', 'bug', 'feature', 'chore', 'idea', 'research', 'seo', 'crm', 'ops', 'docs'];
-export const ROLES = ['viewer', 'editor', 'admin'];
+export const ROLES = ['viewer', 'commenter', 'editor', 'admin'];   // commenter `B2556`
 /** What a board shows: every card, the suggested ones, or the scheduled ones. */
 export const SHOWS = [
   ['all', 'All', 'Every card on the board.'],
@@ -66,7 +66,7 @@ export function routeFor(board = '', card = '') {
 
 // ── who may do what ─────────────────────────────────────────────────────────
 
-const RANK = { viewer: 0, editor: 1, admin: 2, owner: 3 };
+const RANK = { viewer: 0, commenter: 1, editor: 2, admin: 3, owner: 4 };
 
 export function may(role, need) {
   return (RANK[role] ?? -1) >= (RANK[need] ?? 99);

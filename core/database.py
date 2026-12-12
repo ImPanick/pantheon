@@ -2865,6 +2865,10 @@ class Group(TimestampMixin, Base):
     description   = Column(Text, nullable=True)
     created_by_id = Column(String(36), nullable=True)
     archived_at   = Column(DateTime, nullable=True)
+    # `B2556`: tokens a month the group's shared work may spend on paid
+    # models, set by an admin; NULL is no group cap (each goal's cap still
+    # holds). Local models are never counted (`src/group_budget.py`).
+    budget_tokens = Column(Integer, nullable=True)
 
 
 class GroupMember(Base):
@@ -2988,6 +2992,9 @@ class Board(TimestampMixin, Base):
     guidance      = Column(Text, nullable=True)
     autopilot     = Column(String, nullable=False, default="suggest")
     budget_tokens = Column(Integer, nullable=True)
+    # `B2556`: the group whose budget the board's goals spend, pulse and
+    # autopilot included; NULL spends no group's (`src/group_budget.py`).
+    group_id      = Column(String(36), nullable=True, index=True)
     members       = Column(Text, nullable=False, default="[]")
     next_number   = Column(Integer, nullable=False, default=1)
     seq           = Column(Integer, nullable=False, default=0)
@@ -3089,6 +3096,39 @@ class CardComment(Base):
     body       = Column(Text, nullable=False)
     reply_to   = Column(String, nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
+class CardWatcher(Base):
+    """`B2556`. A person who hears about a card: its comments and who it is
+    assigned to (`src/boards/service.py`, `watch`). By account id, so a
+    rename keeps them watching; the row goes with an erased account."""
+    __tablename__ = "board_card_watchers"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    card_id    = Column(String, nullable=False, index=True)
+    board_id   = Column(String, nullable=False, index=True)
+    account_id = Column(String(36), nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+    __table_args__ = (UniqueConstraint("card_id", "account_id", name="uq_board_card_watchers_card_account"),)
+
+
+class GroupSpend(Base):
+    """`B2556`. Tokens a group's shared work spent on a paid model, one row a
+    charge, logged to the person it was spent for (`account_id`): the
+    person who handed the card on, or the board's owner when Apollo started
+    it. `source` says what spent it ("board"), `ref` which one. Kept when an
+    account is erased, as a ledger is: the group page names them "Former
+    member" (`src/group_budget.py`)."""
+    __tablename__ = "group_spend"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    group_id   = Column(String(36), nullable=False, index=True)
+    account_id = Column(String(36), nullable=True, index=True)
+    tokens     = Column(Integer, nullable=False, default=0)
+    source     = Column(String(16), nullable=False, default="board")
+    ref        = Column(String, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive, index=True)
 
 
 class CardLink(Base):
@@ -5268,6 +5308,7 @@ def init_db():
     _migrate_add_label_columns()
     _migrate_add_owner_ids()                     # `B2551`, before any read
     _migrate_add_apollo_keep_going_columns()
+    _migrate_add_collab_board_columns()          # `B2556`
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -5491,6 +5532,27 @@ def _migrate_add_apollo_keep_going_columns(bind=None):
                         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
     except Exception as e:
         logging.getLogger(__name__).warning("apollo keep-going columns migration failed: %s", e)
+
+
+def _migrate_add_collab_board_columns(bind=None):
+    """`B2556`. A board's group (`boards.group_id`) and a group's monthly
+    budget (`groups.budget_tokens`), team collaboration phase 5. The same
+    pattern as `_migrate_add_apollo_keep_going_columns`: the inspector and a
+    plain ADD COLUMN, nullable, idempotent."""
+    bind = bind or engine
+    wanted = {"boards": (("group_id", "VARCHAR(36)"),), "groups": (("budget_tokens", "INTEGER"),)}
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, ddl in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("board and group budget columns migration failed: %s", e)
 
 
 #: `B2411`. The labels a new install starts with (plan section 3, Dec 3

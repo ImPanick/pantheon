@@ -926,8 +926,10 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             as_admin = True
         except HTTPException:
             as_admin = False
-        if not may_see(shown, viewer=viewer, person=(username or "").strip().lower(),
-                       viewer_is_admin=as_admin):
+        # `may_see` reads groups (`B2553`), so it runs off the event loop.
+        if not await asyncio.to_thread(may_see, shown, viewer=viewer,
+                                       person=(username or "").strip().lower(),
+                                       viewer_is_admin=as_admin):
             raise HTTPException(404, "No picture")
         name = prof.get("avatar") or ""
         # A bare file name this module wrote; anything with a path in it is
@@ -1355,6 +1357,12 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         cleared = forget_inbox(account_id)
         if cleared:
             report.setdefault("erased", {})["notifications"] = cleared
+        # `B2556`: the cards they watched. What a group spent for them stays,
+        # as a ledger does, and the group page names them "Former member".
+        from src.boards.service import forget_watching
+        stopped = forget_watching(account_id)
+        if stopped:
+            report.setdefault("erased", {})["board_watching"] = stopped
         if report["left"]:
             auth_manager.hold_name(username, account_id=account_id, left=report["left"])
         auth_manager.record_deleted_account(username, account_id,

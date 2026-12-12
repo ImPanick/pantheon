@@ -35,6 +35,7 @@ class GroupChange(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     archived: Optional[bool] = None
+    budget_tokens: Optional[int] = None    # `B2556`: an admin's; null with the key sent clears it
 
 
 class MemberAdd(BaseModel):
@@ -86,9 +87,10 @@ def setup_group_routes(auth_manager) -> APIRouter:
     @router.patch("/{group_id}")
     async def change_group(group_id: str, body: GroupChange, request: Request,
                            user: str = Depends(require_user)):
+        budget = body.budget_tokens if "budget_tokens" in body.model_fields_set else "unset"
         return await _run(groups.update, auth_manager, user, group_id, name=body.name,
                           description=body.description, archived=body.archived,
-                          as_admin=_as_admin(request))
+                          budget_tokens=budget, as_admin=_as_admin(request))
 
     @router.post("/{group_id}/members")
     async def add_member(group_id: str, body: MemberAdd, request: Request,

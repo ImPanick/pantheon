@@ -17,6 +17,7 @@ the same as one that does not exist.
   GET    /api/boards/cards/{card}             a card with comments, links and its goal
   PATCH  /api/boards/cards/{card}             edit; POST …/move, …/comments, …/links,
                                               …/claim, …/release
+  POST   /api/boards/cards/{card}/watch       start or stop hearing about it (`B2556`)
   POST   /api/boards/cards/{card}/delegate    hand it to an Apollo goal (and start it)
   POST   /api/boards/cards/{card}/propose     a proposed lead and plan, for one press
   POST   /api/boards/cards/{card}/qa          hand QA to a model that can see
@@ -86,6 +87,10 @@ class MoveIn(BaseModel):
 class CommentIn(BaseModel):
     body: str
     reply_to: Optional[str] = None
+
+
+class WatchIn(BaseModel):
+    on: bool = True
 
 
 class LinkIn(BaseModel):
@@ -353,6 +358,12 @@ def setup_board_routes() -> APIRouter:
     async def release_card(request: Request, card_id: str):
         actor = _actor(request)
         return await _call(lambda db: S.card_view(db, actor, S.release(db, actor, card_id).id))
+
+    @router.post("/cards/{card_id}/watch")
+    async def watch_card(request: Request, card_id: str, body: Optional[WatchIn] = None):
+        actor = _actor(request)
+        on = True if body is None else body.on
+        return await _call(lambda db: S.card_view(db, actor, S.watch(db, actor, card_id, on).id))
 
     # ── Apollo ──────────────────────────────────────────────────────────────
 
