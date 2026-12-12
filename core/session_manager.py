@@ -39,6 +39,13 @@ def _message_timestamp_iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat().replace("+00:00", "Z")
 
 
+def _author_of(message) -> Optional[str]:
+    """`B2562`. The account that sent *message* in a chat with participants
+    (``metadata.author_id``), for its row; None for the owner's own."""
+    author = (getattr(message, "metadata", None) or {}).get("author_id")
+    return str(author)[:36] if author else None
+
+
 def _parse_msg_content(raw):
     """Parse message content from DB — deserialises JSON arrays back to lists
     (multimodal content with image/audio attachments)."""
@@ -303,6 +310,7 @@ class SessionManager:
                 role=message.role,
                 content=_content,
                 meta_data=json.dumps(message.metadata) if message.metadata else None,
+                author_id=_author_of(message),
                 timestamp=msg_time,
             )
             db.add(db_message)
@@ -413,6 +421,7 @@ class SessionManager:
                     # persisted transcript and search index.
                     content=persistable_message_content(message.content, message.metadata),
                     meta_data=json.dumps(message.metadata) if message.metadata else None,
+                    author_id=_author_of(message),
                     timestamp=now + timedelta(microseconds=i),
                 )
                 db.add(db_message)
@@ -704,6 +713,9 @@ class SessionManager:
             # `B2561`: and the copies of it its owner shared, with their shares.
             from src.chat_snapshots import chat_gone
             chat_gone(db, session_id, getattr(db_session, "owner", None))
+            # `B2562`: and everyone the chat let in; what they wrote goes with it.
+            from src.chat_participants import chat_gone as _no_one_in_it
+            _no_one_in_it(db, db_session, getattr(db_session, "owner", None))
             # `B2411`: a labeled chat's key is shredded with it, so any copy
             # of its sealed messages (a backup) stops opening.
             shredded_labels = None

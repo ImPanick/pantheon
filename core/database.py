@@ -720,6 +720,11 @@ class ChatMessage(Base):
     # gets plain text and a raw read of the file finds none.
     # The server default lets a row written without the ORM read as plain.
     sealed = Column(Boolean, nullable=False, default=False, server_default=false())
+    # `B2562`. The account that sent this message, in a chat with participants
+    # (`src/chat_participants.py`). NULL is the chat owner's, as every message
+    # was before; kept when the account is erased, which reads as "Former
+    # member".
+    author_id = Column(String(36), nullable=True, index=True)
 
     # Timestamp
     timestamp = Column(DateTime, default=utcnow_naive)
@@ -5435,6 +5440,7 @@ def init_db():
     _migrate_add_collab_document_columns()       # `B2557`
     _migrate_add_page_layout_columns()           # `B2558`
     _migrate_add_template_scope_columns()        # `B2559`
+    _migrate_add_chat_author_column()            # `B2562`
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -5772,6 +5778,22 @@ SEED_LABELS = (
          cloud_policy="local_only", key_mode="strict", isolation="airgap",
          export_allowed=False, enabled=False),
 )
+
+
+def _migrate_add_chat_author_column(bind=None):
+    """`B2562`. Who sent a message in a chat (`chat_messages.author_id`),
+    team collaboration phase 7. NULL is how every message read before a chat
+    had participants: its owner's. Nullable and idempotent, as `B2557`'s."""
+    bind = bind or engine
+    try:
+        if "chat_messages" not in set(inspect(bind).get_table_names()):
+            return
+        with bind.begin() as conn:
+            have = {c["name"] for c in inspect(conn).get_columns("chat_messages")}
+            if "author_id" not in have:
+                conn.execute(text("ALTER TABLE chat_messages ADD COLUMN author_id VARCHAR(36)"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("chat author column migration failed: %s", e)
 
 
 def _seed_sensitivity_labels(bind=None):

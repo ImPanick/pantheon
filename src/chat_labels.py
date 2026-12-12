@@ -95,6 +95,13 @@ def change_labels(db, session_id: str, *, owner: Optional[str], add: Iterable[st
     want_remove = [k for k in (str(x) for x in remove or ()) if k in before_keys]
     if not want_add and not want_remove:
         return LabelChange(chat.label_set, chat.label_set, [], [])
+    if want_add:
+        # `B2562`. A label seals the chat with a key its owner holds; the
+        # people in it would lose it mid-conversation (C11).
+        from src.chat_participants import has_participants
+        if has_participants(db, chat):
+            raise LabelRefused("Other people are in this chat. Take them out of it first, "
+                               "then label it.")
     if want_remove and not may_lower:
         raise LabelRefused("Only the chat's owner can take a label off, from their own "
                            "browser and after confirming it.")

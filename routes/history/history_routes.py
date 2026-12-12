@@ -424,6 +424,21 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                 f"Referenced upload is no longer available: {missing_id}",
             )
 
+    def _with_authors(request: Request, history: list) -> list:
+        """`B2562`. In a chat other people send to, each message someone
+        else sent carries their name (``metadata.author``), so the owner's
+        bubble reads who said it; *Former member* once their account is
+        gone. A message without ``author_id`` is the reader's own."""
+        from src.chat_participants import author_name
+        me = effective_user(request)
+        out = []
+        for entry in history:
+            meta = entry.get("metadata") or {}
+            if meta.get("author_id"):
+                entry = {**entry, "metadata": {**meta, "author": author_name(meta["author_id"], me)}}
+            out.append(entry)
+        return out
+
     def _with_current_upload_names(request: Request, history: list) -> list:
         """`B1001`. Each attachment named as its upload is named today.
 
@@ -607,7 +622,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                 )
                 history_dict = [_db_history_entry(m) for m in rows]
                 return {
-                    "history": _with_current_upload_names(request, history_dict),
+                    "history": _with_authors(request, _with_current_upload_names(request, history_dict)),
                     "model": db_session.model,
                     "endpoint_url": db_session.endpoint_url,
                     "name": db_session.name,
@@ -670,7 +685,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                 db.close()
 
         return {
-            "history": _with_current_upload_names(request, history_dict),
+            "history": _with_authors(request, _with_current_upload_names(request, history_dict)),
             "model": session.model,
             "endpoint_url": session.endpoint_url,
             "name": session.name,

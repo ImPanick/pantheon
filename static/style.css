@@ -52826,6 +52826,12 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .chat-snap-dlg { width: min(720px, calc(100vw - 32px)); max-height: min(86dvh, 820px); }
 .chat-snap-msgs { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
 .chat-snap-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+/* `B2562`: a chat with people in it, live (`sharedChats.js`): its messages
+   scroll inside the pane, someone else's words sit on the left. */
+.chat-live-dlg .chat-snap-msgs { max-height: 56dvh; overflow-y: auto; }
+.doclib-chat-bubble-row.user.other { justify-content: flex-start; }
+.chat-live-form { display: flex; align-items: flex-end; gap: 8px; margin: 0 0 12px; }
+.chat-live-box { flex: 1; min-height: 44px; resize: vertical; padding: 8px 10px; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
 @media (max-width: 600px) {
   #design-modal .design-content { width: 100vw; height: 100dvh; max-height: 100dvh; }
 }

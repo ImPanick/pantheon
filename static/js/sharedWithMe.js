@@ -6,7 +6,8 @@
 // the role it was shared with (`GET /api/documents/shared/with-me`), a research
 // report opens read-only (`GET /api/research/shared/with-me`), and in the
 // Chats tab a copy of someone's chat opens to read (`GET /api/chat-snapshots`,
-// `B2561`). Nothing shared:
+// `B2561`), and a chat someone brought this account into opens live (`GET
+// /api/shared-chats`, `B2562`). Nothing shared:
 // the strip is not drawn. A failure leaves it out; the person's own list is
 // still there.
 
@@ -15,6 +16,9 @@ const SOURCES = {
   research: { url: '/api/research/shared/with-me', key: 'research' },
   // `B2561`: a read-only copy of someone's chat.
   chats: { url: '/api/chat-snapshots', key: 'shared' },
+  // `B2562`: someone's chat this account was brought into, to read or send.
+  liveChats: { url: '/api/shared-chats', key: 'shared', heading: 'Chats you are in',
+               words: { viewer: 'can read', editor: 'can read and send' } },
 };
 
 const ROLE_WORDS = { viewer: 'can view', commenter: 'can comment', editor: 'can edit' };
@@ -34,9 +38,9 @@ export async function sharedWithMe(kind) {
 }
 
 /** One line under an item: whose it is, and what this reader may do. */
-export function sharedLine(item) {
+export function sharedLine(item, words = ROLE_WORDS) {
   const who = item.owner ? `From ${item.owner}` : 'Shared with you';
-  return item.role && ROLE_WORDS[item.role] ? `${who} · you ${ROLE_WORDS[item.role]}` : who;
+  return item.role && words[item.role] ? `${who} · you ${words[item.role]}` : who;
 }
 
 /**
@@ -51,7 +55,7 @@ export async function drawShared(host, kind, { open, focus = null } = {}) {
   if (!items.length) return items;
   const h = document.createElement('h3');
   h.className = 'doclib-shared-h';
-  h.textContent = `Shared with you (${items.length})`;
+  h.textContent = `${SOURCES[kind].heading || 'Shared with you'} (${items.length})`;
   host.appendChild(h);
   const list = document.createElement('ul');
   list.className = 'doclib-shared-list';
@@ -66,7 +70,7 @@ export async function drawShared(host, kind, { open, focus = null } = {}) {
     t.textContent = item.title || item.query || item.label || 'Untitled';
     const s = document.createElement('span');
     s.className = 'doclib-shared-s';
-    s.textContent = sharedLine(item);
+    s.textContent = sharedLine(item, SOURCES[kind].words || ROLE_WORDS);
     b.append(t, s);
     b.addEventListener('click', () => open?.(item));
     li.appendChild(b);

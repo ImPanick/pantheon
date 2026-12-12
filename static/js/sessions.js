@@ -20,6 +20,7 @@ import approvalModeModule from './approvalMode.js';   // `D-2026-10-09-01` §2
 import { getDefaultChat } from './appConfig.js';   // `B1228`
 import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
 import { shareChatCopy } from './chatSnapshots.js';   // `B2561`
+import { shareChat, openSharedChat } from './sharedChats.js';   // `B2562`
 import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`
 
 const API_BASE = window.location.origin;
@@ -1296,6 +1297,27 @@ function createSessionItem(s) {
       try { await shareChatCopy({ id: s.id, name: s.name }); } catch (err) { uiModule.showError(err.message); }
     });
     dropdown.appendChild(shareItem);
+    // `B2562`. Bring people into the chat itself, and open it with them.
+    const peopleItem = document.createElement('button');
+    peopleItem.type = 'button';
+    peopleItem.className = 'dropdown-item-compact';
+    peopleItem.innerHTML = _icon('<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>') + '<span>Share with people…</span>';
+    peopleItem.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      dropdown.style.display = 'none';
+      try { await shareChat({ id: s.id, name: s.name }); } catch (err) { uiModule.showError(err.message); }
+    });
+    dropdown.appendChild(peopleItem);
+    const liveItem = document.createElement('button');
+    liveItem.type = 'button';
+    liveItem.className = 'dropdown-item-compact';
+    liveItem.innerHTML = _icon('<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>') + '<span>Open with people</span>';
+    liveItem.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dropdown.style.display = 'none';
+      openSharedChat(s.id);
+    });
+    dropdown.appendChild(liveItem);
   }
 
   // Separator before destructive actions
@@ -3369,6 +3391,7 @@ function _onHashChange() {
   // `documentLibrary.js`, `workflows.js`), and are no chat id.
   if (/^\/(documents|research|workflows)\//.test(hashId)) return;
   if (/^\/chats\/shared\//.test(hashId)) return;   // `B2561`: a shared chat's copy (`chatSnapshots.js`)
+  if (/^\/chats\/live\//.test(hashId)) return;   // `B2562`: a chat with people in it (`sharedChats.js`)
   if (!hashId) {
     // `B1240`. Back (or Forward) onto an entry the back stack wrote with no
     // chat in it: the welcome screen the first chat was opened from. Only

@@ -4897,6 +4897,9 @@ export function addMessage(role, content, modelName, metadata) {
       _roleText = metadata.group_model;
     } else if (metadata?.character_name && role !== 'user' && !isSlash && !isCompacted) {
       _roleText = metadata.character_name;
+    } else if (role === 'user' && metadata?.author) {
+      // `B2562`. Someone the chat's owner let send to it: their name.
+      _roleText = metadata.author;
     }
     r.textContent = _roleText;
     if (role !== 'user' && metadata && metadata.locality) {

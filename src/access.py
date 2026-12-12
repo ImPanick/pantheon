@@ -55,8 +55,9 @@ KINDS = ("design", "system", "note", "board", "document", "research", "workflow"
          # or groups, and an upload a brand kit shows (its logo), shared with
          # the kit's group or with everyone.
          "template", "file",
-         # `B2561`, phase 7: a read-only copy of a chat.
-         "snapshot")
+         # `B2561`, phase 7: a read-only copy of a chat; `B2562`, the chat
+         # itself, to read as it goes or to send to.
+         "snapshot", "chat")
 ROLES = ("viewer", "commenter", "editor", "manager")
 RANK = {"viewer": 1, "commenter": 2, "editor": 3, "manager": 4, "owner": 5}
 #: `B2559`. "install" is everyone with an account here; its id is `EVERYONE`.
@@ -66,12 +67,13 @@ KIND_WORDS = {"design": "design", "system": "design system", "note": "note", "bo
               # `B2557`, phase 6: documents, research reports, and workflows
               # published to a group.
               "document": "document", "research": "research report", "workflow": "workflow",
-              "template": "template", "file": "file", "snapshot": "chat"}
+              "template": "template", "file": "file", "snapshot": "chat",
+              "chat": "chat"}
 #: Where a share's notification opens the thing (`static/js/inbox.js` takes
 #: only `#/…` links).
 LINKS = {"board": "#/boards/{ref}", "document": "#/documents/{ref}", "research": "#/research/{ref}",
          "workflow": "#/workflows/published", "template": "#/documents",
-         "snapshot": "#/chats/shared/{ref}"}
+         "snapshot": "#/chats/shared/{ref}", "chat": "#/chats/live/{ref}"}
 #: A board called its manager an admin before this phase; the board still does.
 BOARD_ROLE = {"admin": "manager"}
 

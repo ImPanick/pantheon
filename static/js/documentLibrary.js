@@ -18,6 +18,7 @@ import backStack from './backStack.js';   // `P23-01`
 import { drawShared } from './sharedWithMe.js';   // `B2557`: Shared with you
 import { openShareDialog } from './shareDialog.js';   // `B2557`: share a report
 import { drawMyCopies, openSnapshot } from './chatSnapshots.js';   // `B2561`: shared chats
+import { openSharedChat } from './sharedChats.js';   // `B2562`: chats with people in them
 import { chevronIcon } from './icons.js';
 import {
   folderApi, renderFolderBar, showFolderPicker, showFolderMenu, removeFolderFlow,
@@ -2338,6 +2339,7 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
               <button class="memory-toolbar-btn danger" id="doclib-chats-bulk-delete" style="position:relative;left:2px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>Delete</button>
               <button class="memory-toolbar-btn" id="doclib-chats-bulk-cancel" title="Cancel (Esc)" style="margin-left:4px;padding:3px 6px;position:relative;left:2px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
             </div>
+            <div id="doclib-live-chats" class="doclib-shared" hidden></div>
             <div id="doclib-shared-chats" class="doclib-shared" hidden></div>
             <div id="doclib-my-chat-copies" class="doclib-shared" hidden></div>
             <div id="doclib-chats-grid" class="doclib-grid"></div>
@@ -2583,6 +2585,8 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
       if (!grid) return;
       // `B2561`: copies of chats shared with you, and the ones you shared.
       drawShared(document.getElementById('doclib-shared-chats'), 'chats', { open: (snap) => openSnapshot(snap.id) });
+      // `B2562`: and chats someone brought you into, open live.
+      drawShared(document.getElementById('doclib-live-chats'), 'liveChats', { open: (c) => openSharedChat(c.id) });
       drawMyCopies(document.getElementById('doclib-my-chat-copies'));
       grid.innerHTML = '';
       grid.appendChild(spinnerModule.createLoadingRow('Loading…'));
