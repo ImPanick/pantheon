@@ -4,6 +4,7 @@
 
 import uiModule from './ui.js';
 import { topPortalZ } from './toolWindowZOrder.js';
+import { anchorFloat } from './floatPlace.js';   // menus beside their buttons, above every window
 import markdownModule from './markdown.js';
 import { svgifyEmoji } from './markdown.js';
 import { addAITTSButton } from './tts-ai.js';
@@ -1094,13 +1095,10 @@ export function applyModelColor(roleEl, modelName) {
         if (!info) html += '<div style="opacity:0.4;font-size:0.85em;margin-top:4px;">No pricing data available</div>';
       }
       popup.innerHTML = html;
-      const rect = roleEl.getBoundingClientRect();
-      popup.style.top = (rect.bottom + 4) + 'px';
-      popup.style.left = rect.left + 'px';
       document.body.appendChild(popup);
-      const pr = popup.getBoundingClientRect();
-      if (pr.bottom > window.innerHeight - 8) popup.style.top = (rect.top - pr.height - 4) + 'px';
-      if (pr.right > window.innerWidth - 8) popup.style.left = (window.innerWidth - pr.width - 8) + 'px';
+      // Below the model's name, above any open tool window (its own z-index
+      // sat under them), flipped above when the window's foot is near.
+      anchorFloat(roleEl, popup, { side: 'bottom', align: 'start', gap: 4, keepWidth: false });
       bindMenuDismiss(popup, () => popup.remove());
     });
   }
@@ -2424,15 +2422,9 @@ export function createMsgFooter(msgElement) {
       });
       menu._trigger = moreBtn;
       document.body.appendChild(menu);
-      // Position fixed relative to the ··· button
-      const btnRect = moreBtn.getBoundingClientRect();
-      menu.style.top = (btnRect.top - menu.offsetHeight - 4) + 'px';
-      menu.style.left = btnRect.left + 'px';
-      // Flip down if above viewport
-      if (parseFloat(menu.style.top) < 8) menu.style.top = (btnRect.bottom + 4) + 'px';
-      // Keep within right edge
-      const mr = menu.getBoundingClientRect();
-      if (mr.right > window.innerWidth - 8) menu.style.left = (window.innerWidth - mr.width - 8) + 'px';
+      // Above the ··· button, flipped below near the window's top, and above
+      // any open tool window (its own z-index sat under them).
+      anchorFloat(moreBtn, menu, { side: 'top', align: 'start', gap: 4, keepWidth: false });
       // Close on outside click or Escape. The trigger button is treated as
       // "inside" so its own click toggles rather than double-fires.
       closeMenu = bindMenuDismiss(menu, () => menu.remove(), (ev) => !menu.contains(ev.target) && ev.target !== moreBtn);    });
@@ -2728,23 +2720,10 @@ export function bindFooterPopover(pill, detailClass, buildRows) {
     // still closes through the dismisser rather than around it.
     let closeDetail = () => { detail.remove(); pill._openDetail = null; };
     buildRows(detail, (...args) => closeDetail(...args));
-    detail.style.visibility = 'hidden';
     document.body.appendChild(detail);
-    const pillRect = pill.getBoundingClientRect();
-    const detailRect = detail.getBoundingClientRect();
-    const spaceAbove = pillRect.top;
-    const spaceBelow = window.innerHeight - pillRect.bottom;
-    if (spaceAbove >= detailRect.height + 8 || spaceAbove > spaceBelow) {
-      detail.style.top = (pillRect.top - detailRect.height - 8) + 'px';
-    } else {
-      detail.style.top = (pillRect.bottom + 8) + 'px';
-    }
-    detail.style.left = pillRect.left + 'px';
-    if (pillRect.left + detailRect.width > window.innerWidth - 8) {
-      detail.style.left = (window.innerWidth - detailRect.width - 8) + 'px';
-    }
-    if (parseFloat(detail.style.left) < 8) detail.style.left = '8px';
-    detail.style.visibility = '';
+    // Above the pill unless below has more room, inside the window, and above
+    // any open tool window.
+    anchorFloat(pill, detail, { side: 'top', align: 'start', gap: 8, keepWidth: false });
     pill._openDetail = detail;
     // Close on outside click or Escape (pill click toggles, so it's inside).
     closeDetail = bindMenuDismiss(
@@ -2856,12 +2835,7 @@ export function createUserMsgFooter(msgElement) {
       });
       menu._trigger = moreBtn;
       document.body.appendChild(menu);
-      const btnRect = moreBtn.getBoundingClientRect();
-      menu.style.top = (btnRect.top - menu.offsetHeight - 4) + 'px';
-      menu.style.left = btnRect.left + 'px';
-      if (parseFloat(menu.style.top) < 8) menu.style.top = (btnRect.bottom + 4) + 'px';
-      const mr = menu.getBoundingClientRect();
-      if (mr.right > window.innerWidth - 8) menu.style.left = (window.innerWidth - mr.width - 8) + 'px';
+      anchorFloat(moreBtn, menu, { side: 'top', align: 'start', gap: 4, keepWidth: false });
       closeMenu = bindMenuDismiss(menu, () => menu.remove(), (ev) => !menu.contains(ev.target) && ev.target !== moreBtn);    });
     actions.appendChild(moreBtn);
   }
@@ -3296,21 +3270,10 @@ export function displayMetrics(messageElement, metrics) {
     const roundBreakdown = buildRoundBreakdown(metrics, model);
     if (roundBreakdown) popup.appendChild(roundBreakdown);
 
-    const rect = metricsContainer.getBoundingClientRect();
-    popup.style.left = rect.left + 'px';
-    popup.style.visibility = 'hidden';
     document.body.appendChild(popup);
-    const pr = popup.getBoundingClientRect();
-    const spaceAbove = rect.top;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    if (spaceAbove >= pr.height + 8 || spaceAbove > spaceBelow) {
-      popup.style.top = (rect.top - pr.height - 8) + 'px';
-    } else {
-      popup.style.top = (rect.bottom + 8) + 'px';
-    }
-    if (pr.right > window.innerWidth - 8) popup.style.left = (window.innerWidth - pr.width - 8) + 'px';
-    if (parseFloat(popup.style.left) < 8) popup.style.left = '8px';
-    popup.style.visibility = '';
+    // Above the metrics unless below has more room, inside the window, and
+    // above any open tool window (its own z-index sat under them).
+    anchorFloat(metricsContainer, popup, { side: 'top', align: 'start', gap: 8, keepWidth: false });
 
     bindMenuDismiss(popup, () => popup.remove());
   });

@@ -148,6 +148,7 @@ let _autosave = 0;
 let _searchState = { query: '', replace: '', regex: false, sensitive: false, globs: '', results: null };
 let _marks = 0;
 let _term = null;        // the terminal panel (`codeTerminal.js`, P3)
+let _projectRoot = '';   // `B2524`: the open project as it really is in the workstation
 let _chat = null;        // the agent (`codeChat.js`, P4), in lanes side by side (`codeLanes.js`, P24)
 let _review = null;      // the review pane (`codeReview.js`, P4)
 let _try = null;         // Run → Try the app (`codeTry.js`, P10)
@@ -3814,6 +3815,9 @@ async function _closeProject() {
   // leave the project too, so nothing on the welcome page acts in the one
   // just closed.
   if (_chat) _chat.setProject('');
+  // `B2524`: the terminal leaves with it; the project's shells keep running.
+  _projectRoot = '';
+  if (_term) _term.setProject('', '');
   if (_scm) _scm.refresh();
   if (_debug) _debug.setProject();
   if (_review && _review.isShown()) _review.hide();
@@ -3835,11 +3839,14 @@ async function _setProject(path) {
   _reset();
   _project = path;
   _status(`Opening ${_base(path)}…`);
+  let top = null;
   try {
-    await _loadDir('');
+    top = await _loadDir('');
   } catch (e) {
     if (gen !== _gen) return;
     _project = '';
+    _projectRoot = '';
+    if (_term) _term.setProject('', '');
     _status(e.message, 'error');
     _renderTree();
     for (const g of _groups) _renderTabs(g);
@@ -3848,12 +3855,17 @@ async function _setProject(path) {
   }
   if (gen !== _gen) return;
   _status('');
+  // `B2524`: where the project really is (a link in the home resolves into the
+  // projects folder). The terminal follows the project, and the recent list
+  // keeps one entry for one folder however it was reached.
+  _projectRoot = (top && typeof top.project === 'string' && top.project) || path;
+  if (_term) _term.setProject(path, _projectRoot);
   // `code-ide` P27 (`B2444`): the project gets AGENTS.md and notes.md, kept
   // out of git, where it has none; the tree shows them once they're made.
   _api('/api/code/project/notes', { method: 'POST', body: { project: path } }).then((got) => {
     if (gen === _gen && got && got.made && got.made.length) _loadDir('').then(() => _renderTree()).catch(() => {});
   }).catch(() => { /* a project that can't take them opens as before */ });
-  const recent = [path, ...(_settings.recent_projects || []).filter((p) => p !== path)].slice(0, 10);
+  const recent = [_projectRoot, ...(_settings.recent_projects || []).filter((p) => p !== path && p !== _projectRoot)].slice(0, 10);
   if (JSON.stringify(recent) !== JSON.stringify(_settings.recent_projects || [])) _saveSettings({ ..._settings, recent_projects: recent });
   _renderTree();
   for (const g of _groups) _renderTabs(g);
@@ -4128,6 +4140,7 @@ export async function openCode(opts = {}) {
     onChange: _syncTermBtn,
   });
   _win.center.appendChild(_term.node);
+  if (_project) _term.setProject(_project, _projectRoot);   // `B2524`
   _review = createReviewPane({
     cm: _cm, E, api: _api,
     project: () => _project,
