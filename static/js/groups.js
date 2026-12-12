@@ -9,6 +9,7 @@
 // spare a person a refusal. Built with DOM calls: names come from people.
 
 import { offerPeople } from './peoplePicker.js';
+import { drawGroupKit, drawEveryoneKit } from './brandKit.js';   // `B2559`
 
 const $ = (id) => document.getElementById(id);
 const ROLE_WORDS = { owner: 'Owner', manager: 'Manager', member: 'Member' };
@@ -145,6 +146,7 @@ export function drawGroup(g) {
     : '';
   $('groups-page-leave').hidden = !g.my_role;
   _drawBudget(g);
+  drawGroupKit($('groups-page-brand'), $('groups-page-brand-kit'), g);   // `B2559`: the group's letterhead
 }
 
 /** `B2556`: what the group's boards spent on paid models this month, by person. */
@@ -276,5 +278,6 @@ export async function open() {
   _bind('groups-page-leave', 'click', () => { leaveGroup(); });
   _bind('groups-page-budget-go', 'click', () => { _setBudget(); });
   offerPeople($('groups-page-add-name'));
+  drawEveryoneKit($('brand-kit-everyone'), $('brand-kit-everyone-form'));   // `B2559`
   await _refreshList();
 }

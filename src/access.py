@@ -50,18 +50,25 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("design", "system", "note", "board", "document", "research", "workflow")
+KINDS = ("design", "system", "note", "board", "document", "research", "workflow",
+         # `B2559`, phase 6b: a person's document template shared with people
+         # or groups, and an upload a brand kit shows (its logo), shared with
+         # the kit's group or with everyone.
+         "template", "file")
 ROLES = ("viewer", "commenter", "editor", "manager")
 RANK = {"viewer": 1, "commenter": 2, "editor": 3, "manager": 4, "owner": 5}
-PRINCIPALS = ("account", "group")
+#: `B2559`. "install" is everyone with an account here; its id is `EVERYONE`.
+PRINCIPALS = ("account", "group", "install")
+EVERYONE = "*"
 KIND_WORDS = {"design": "design", "system": "design system", "note": "note", "board": "board",
               # `B2557`, phase 6: documents, research reports, and workflows
               # published to a group.
-              "document": "document", "research": "research report", "workflow": "workflow"}
+              "document": "document", "research": "research report", "workflow": "workflow",
+              "template": "template", "file": "file"}
 #: Where a share's notification opens the thing (`static/js/inbox.js` takes
 #: only `#/…` links).
 LINKS = {"board": "#/boards/{ref}", "document": "#/documents/{ref}", "research": "#/research/{ref}",
-         "workflow": "#/workflows/published"}
+         "workflow": "#/workflows/published", "template": "#/documents"}
 #: A board called its manager an admin before this phase; the board still does.
 BOARD_ROLE = {"admin": "manager"}
 
@@ -100,10 +107,12 @@ def live(query, model):
 
 
 def _reaching(model, account_id: str):
-    """A filter: grants to this account, or to a group they are in now."""
+    """A filter: grants to this account, to a group they are in now, or to
+    everyone here (`B2559`)."""
     from sqlalchemy import and_, or_
     from src.groups import groups_of
-    direct = and_(model.principal_kind == "account", model.principal_id == account_id)
+    direct = or_(and_(model.principal_kind == "account", model.principal_id == account_id),
+                 model.principal_kind == "install")
     groups = groups_of(account_id)
     if not groups:
         return direct
@@ -201,6 +210,8 @@ def _after_commit(db, row: Dict[str, Any]) -> None:
 def _who(auth, principal_kind: str, principal_id: str) -> Optional[str]:
     if principal_kind == "account":
         return auth.username_for_id(principal_id)
+    if principal_kind == "install":
+        return "Everyone"
     from core.database import Group, SessionLocal
     s = SessionLocal()
     try:
@@ -213,6 +224,8 @@ def _who(auth, principal_kind: str, principal_id: str) -> Optional[str]:
 def _audit(db, auth, action: str, row, *, by: Optional[str], detail: Dict[str, Any]) -> None:
     name = _who(auth, row.principal_kind, row.principal_id)
     group = row.principal_kind == "group"
+    if row.principal_kind == "install":
+        detail = {**detail, "to": "everyone"}
     _after_commit(db, {
         "action": action, "actor": by or "system", "actor_id": auth.account_id(by) if by else None,
         "subject": None if group else name, "subject_id": None if group else row.principal_id,
@@ -270,6 +283,8 @@ def _tell(db, auth, row, by: Optional[str]) -> None:
     """`B2555`. The person a thing was shared with, or each member of the
     group, finds it in their inbox once the share is committed."""
     from src import notifications
+    if row.kind == "file" or row.principal_kind == "install":
+        return   # `B2559`: a brand kit's logo is no news, and "everyone" is no inbox
     who = [row.principal_id] if row.principal_kind == "account" else _members_now(db, row.principal_id)
     what = KIND_WORDS.get(row.kind, row.kind)
     to = "you" if row.principal_kind == "account" else f"your group {_who(auth, 'group', row.principal_id) or ''}".strip()
@@ -315,6 +330,8 @@ def shares_on(db, kind: str, ref: Any, *, owner_id: Optional[str], auth: Any = N
         name = _who(auth, g.principal_kind, g.principal_id)
         if g.principal_kind == "group":
             out.append({"id": g.id, "group": g.principal_id, "name": name or "A group", "role": g.role})
+        elif g.principal_kind == "install":
+            out.append({"id": g.id, "everyone": True, "name": "Everyone", "role": g.role})
         else:
             out.append({"id": g.id, "name": name, "role": g.role})
     return out
@@ -417,11 +434,15 @@ def review(db, *, auth: Any = None) -> List[Dict[str, Any]]:
     out = []
     for row in live(db.query(Grant), Grant).order_by(Grant.kind, Grant.label, Grant.created_at).all():
         group = row.principal_kind == "group"
+        everyone = row.principal_kind == "install"
+        to = ("Everyone" if everyone else groups.get(row.principal_id) if group
+              else names.get(row.principal_id))
         out.append({**public_grant(row), "kind_words": KIND_WORDS.get(row.kind, row.kind),
                     "owner": names.get(row.owner_id) or "(no account)",
-                    "to": (groups.get(row.principal_id) if group else names.get(row.principal_id)) or "(gone)",
+                    "to": to or "(gone)",
                     "to_kind": row.principal_kind,
-                    "people": int(sizes.get(row.principal_id, 0)) if group else 1,
+                    "people": (int(sizes.get(row.principal_id, 0)) if group
+                               else len(auth.users or {}) if everyone else 1),
                     "by": names.get(row.granted_by_id) if row.granted_by_id else None})
     return out
 

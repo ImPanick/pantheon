@@ -7737,7 +7737,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   // ── `B2485`: templates ──
 
   /** The template each open document was opened to edit, by document id, so
-   *  Save as template offers that name back. */
+   *  Save as template offers that name back: `{id, name, own}`. One that
+   *  isn't the writer's own (`B2559`, a group's or everyone's they may
+   *  change) is saved as its new version. */
   const _templateOf = new Map();
 
   /** Put a `{{Field}}` at `at`, with its name selected to type over. */
@@ -7755,25 +7757,27 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       content: ta ? ta.value : (d?.content || ''),
       language: document.getElementById('doc-language-select')?.value || d?.language || 'markdown',
       title: d?.title || '',
-      templateName: _templateOf.get(activeDocId) || '',
+      template: _templateOf.get(activeDocId) || null,
       layout: d?.layout || null,   // `B2558`
     });
   }
 
-  /** Store `{title, content, language, layout}` as a new document and open it. */
-  async function _openAsNewDocument({ title, content, language, layout = null }, templateName = '') {
+  /** Store `{title, content, language, layout}` as a new document and open it.
+   *  `template_id` (`B2559`) names the template a copy was made from, whose
+   *  locked parts the document then keeps. */
+  async function _openAsNewDocument({ title, content, language, layout = null, template_id = null }, template = null) {
     const sid = sessionModule?.getCurrentSessionId?.() || null;
     try {
       const res = await fetch(`${API_BASE}/api/document`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ session_id: sid, title: title || '', content: content || '', language: language || 'markdown', provenance: 'authored_here', layout }),
+        body: JSON.stringify({ session_id: sid, title: title || '', content: content || '', language: language || 'markdown', provenance: 'authored_here', layout, template_id }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const created = await res.json();
       if (!created || !created.id) throw new Error('missing id');
-      if (templateName) _templateOf.set(created.id, templateName);
+      if (template) _templateOf.set(created.id, template);
       addDocToTabs(created, sid);
       if (!isOpen) openPanel();
       switchToDoc(created.id);
@@ -7789,7 +7793,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       ui: uiModule,
       zIndex: topPortalZ(),
       onCreate: (made) => _openAsNewDocument(made),
-      onEdit: ({ name, content, language, layout }) => _openAsNewDocument({ title: name, content, language, layout }, name),
+      onEdit: ({ id, own, name, content, language, layout }) => _openAsNewDocument({ title: name, content, language, layout }, { id, own, name }),
     });
   }
 
@@ -8720,6 +8724,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       base: doc.current_content ?? doc.content ?? '',
       // `B2558`: the page setup both exports read.
       layout: doc.layout || null,
+      // `B2559`: the parts of it the template it was made from keeps.
+      lockedParts: doc.locked_parts || existing?.lockedParts || [],
     });
   }
 
@@ -8747,6 +8753,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (!doc || String(doc.id).startsWith('_')) return;
     openPageSetup({
       layout: doc.layout,
+      locked: doc.lockedParts || [],
       title: `Page setup for “${doc.title || 'Untitled'}”`,
       save: async (layout) => {
         const res = await fetch(`${API_BASE}/api/document/${encodeURIComponent(doc.id)}/layout`, {

@@ -529,11 +529,28 @@ export async function buildDocument(docx, md, { title = '', locale = '', code = 
     title: title || undefined,
     numbering: { config: numbering },
     footnotes: notes,
-    styles: {
-      default: { document: { run: { font: 'Calibri', size: 22 }, paragraph: { spacing: { after: 160, line: 276 } } } },
-    },
+    styles: { default: wordStyles(layout) },
     sections: [section],
   });
+}
+
+/** The document's default styles: Calibri as before, or a brand kit's fonts
+ *  and colours (`B2559`) for the body and the headings. */
+export function wordStyles(layout) {
+  const s = (layout && layout.style) || {};
+  const hex = (v) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v.slice(1).toUpperCase() : '');
+  const run = { font: s.font || 'Calibri', size: 22 };
+  if (hex(s.color)) run.color = hex(s.color);
+  const out = { document: { run, paragraph: { spacing: { after: 160, line: 276 } } } };
+  const head = {};
+  if (s.heading_font) head.font = s.heading_font;
+  if (hex(s.accent || s.color)) head.color = hex(s.accent || s.color);
+  if (Object.keys(head).length) {
+    for (const level of ['heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6']) {
+      out[level] = { run: { ...head } };
+    }
+  }
+  return out;
 }
 
 function _lineRuns(lines, make, TextRun) {
@@ -545,4 +562,4 @@ function _lineRuns(lines, make, TextRun) {
   return kids;
 }
 
-export default { parseMarkdown, parseInline, pageSizeFor, buildDocument };
+export default { parseMarkdown, parseInline, pageSizeFor, buildDocument, wordStyles };

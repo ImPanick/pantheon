@@ -23,7 +23,14 @@ the old margins, nothing in the header or footer.
      "header": markdown, "footer": markdown,
      "different_first": bool, "first_header": markdown, "first_footer": markdown,
      "page_numbers": "none" | "n" | "n_of_m",
-     "number_at": "header-left" | ... | "footer-right"}
+     "number_at": "header-left" | ... | "footer-right",
+     "style": {"font": name, "heading_font": name, "color": "#rrggbb",
+               "accent": "#rrggbb"}}            # `B2559`: a brand kit's look
+
+`style` is there only when something in it is set. A template published to a
+group or to everyone can lock parts of the page (`PARTS`): its header, its
+footer, and the rest of the layout. A copy keeps a locked part as the
+template has it (`locked_changes`).
 
 A header or footer is a few lines of Markdown: words, `{{Field}}`s a template
 fills, a picture such as a logo. Pure: no I/O, no app imports.
@@ -31,7 +38,8 @@ fills, a picture such as a logo. Pure: no I/O, no app imports.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, Iterable, List, Optional
 
 SIZES = ("letter", "a4", "legal")
 ORIENTATIONS = ("portrait", "landscape")
@@ -41,6 +49,12 @@ REGIONS = ("header", "footer", "first_header", "first_footer")
 MARGIN_MIN, MARGIN_MAX = 5, 60          # millimetres
 MAX_REGION = 2000                       # characters of Markdown in one header or footer
 DEFAULT_MARGIN = 25                     # an inch, near enough, as Word export always used
+#: `B2559`. The parts of a page a published template can lock.
+PARTS = ("header", "footer", "layout")
+_PART_KEYS = {"header": ("header", "first_header"), "footer": ("footer", "first_footer")}
+_FONT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 \-]{0,59}$")
+_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+STYLE_KEYS = ("font", "heading_font", "color", "accent")
 
 
 class LayoutError(ValueError):
@@ -79,6 +93,30 @@ def _region(raw: Any, name: str) -> str:
     return text
 
 
+def clean_style(raw: Any) -> Dict[str, str]:
+    """`B2559`. A look for the page: two font names and two colours, each
+    optional. A font is a family name (letters, digits, spaces, hyphens), a
+    colour is `#rrggbb`; anything else is refused, as it goes into CSS."""
+    if raw in (None, "", {}):
+        return {}
+    if not isinstance(raw, dict):
+        raise LayoutError("The look of the page could not be read.")
+    out: Dict[str, str] = {}
+    for key in ("font", "heading_font"):
+        value = " ".join(str(raw.get(key) or "").split())
+        if value:
+            if not _FONT.match(value):
+                raise LayoutError("A font is named in letters, digits, spaces and hyphens, up to 60.")
+            out[key] = value
+    for key in ("color", "accent"):
+        value = str(raw.get(key) or "").strip()
+        if value:
+            if not _COLOR.match(value):
+                raise LayoutError("A colour is written as #rrggbb.")
+            out[key] = value.lower()
+    return out
+
+
 def clean(raw: Any) -> Optional[Dict[str, Any]]:
     """A layout checked and filled in, or None for no layout at all. Raises
     `LayoutError` for anything a page cannot be."""
@@ -104,7 +142,43 @@ def clean(raw: Any) -> Optional[Dict[str, Any]]:
         out[name] = _region(raw.get(name), name)
     if not out["different_first"]:
         out["first_header"] = out["first_footer"] = ""
+    style = clean_style(raw.get("style"))
+    if style:
+        out["style"] = style
     return out
+
+
+def clean_parts(raw: Any) -> List[str]:
+    """`B2559`. Which parts a template locks, in `PARTS` order."""
+    if raw in (None, "", []):
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if not isinstance(raw, (list, tuple)):
+        raise LayoutError("Name the parts of the page to lock.")
+    wanted = {str(p).strip().lower() for p in raw}
+    unknown = wanted - set(PARTS)
+    if unknown:
+        raise LayoutError(f"A part of the page is one of: {', '.join(PARTS)}.")
+    return [p for p in PARTS if p in wanted]
+
+
+def _part(layout: Optional[Dict[str, Any]], part: str) -> Dict[str, Any]:
+    """The slice of a layout one part covers; no layout is the defaults'."""
+    whole = layout or clean({"size": ""}) or {}
+    if part in _PART_KEYS:
+        return {k: whole.get(k) or "" for k in _PART_KEYS[part]}
+    taken = {k for keys in _PART_KEYS.values() for k in keys}
+    return {k: v for k, v in whole.items() if k not in taken and not (k == "style" and not v)}
+
+
+def locked_changes(old: Optional[Dict[str, Any]], new: Optional[Dict[str, Any]],
+                   parts: Iterable[str]) -> List[str]:
+    """The locked parts `new` would change, in `PARTS` order."""
+    return [p for p in PARTS if p in set(parts or ()) and _part(old, p) != _part(new, p)]
 
 
 def dumps(layout: Optional[Dict[str, Any]]) -> Optional[str]:

@@ -42,6 +42,10 @@ class DocumentCreate(BaseModel):
     # `B2558`. The page (`src/page_layout.py`): a template's copy starts with
     # its template's. None: the locale's paper and nothing else.
     layout: Optional[Dict[str, Any]] = None
+    # `B2559`. The template this copy was filled from: the document records
+    # it, its version and the parts of the page it locks. The server reads
+    # all three from the template; one the caller cannot use is refused.
+    template_id: Optional[str] = None
 
 class DocumentUpdate(BaseModel):
     content: str
@@ -64,6 +68,13 @@ class DocumentPatch(BaseModel):
 
 
 # ---- Helpers ----
+
+def _locked_parts(stored):
+    try:
+        return page_layout.clean_parts(stored)
+    except page_layout.LayoutError:
+        return []
+
 
 def _doc_to_dict(doc: Document) -> Dict[str, Any]:
     out = {
@@ -92,6 +103,11 @@ def _doc_to_dict(doc: Document) -> Dict[str, Any]:
         "provenance":              getattr(doc, "provenance", None),
         # `B2558`. The page: paper, margins, header and footer, page numbers.
         "layout":                  page_layout.loads(getattr(doc, "layout", None)),
+        # `B2559`. The template it was made from, which version, and the
+        # parts of the page that template locks.
+        "template_id":             getattr(doc, "template_id", None),
+        "template_version":        getattr(doc, "template_version", None),
+        "locked_parts":            _locked_parts(getattr(doc, "locked_parts", None)),
     }
     # `P23-08` (DOCS-M-6). On a document made from a PDF only: whether its
     # pages can be drawn here (`render-pages`), so the editor shows the text

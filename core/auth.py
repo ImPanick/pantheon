@@ -83,6 +83,11 @@ DEFAULT_PRIVILEGES = {
     # Off for everyone but admins until granted per person or by a role. A
     # member of a group is added by its owners or managers either way.
     "can_create_groups": False,
+    # `B2559`. May this person publish a document template for everyone on
+    # this install, or change or withdraw one that is (team collaboration
+    # plan, phase 6b). Off for everyone but admins until granted. Publishing
+    # to a group is for that group's owners and managers either way.
+    "can_publish_templates": False,
     "max_messages_per_day": 0,
     "allowed_models": [],
     "allowed_models_restricted": False,

@@ -96,6 +96,21 @@ function _boxRules(boxes, all) {
  * when the first page differs. `locale` picks the paper when the layout
  * leaves it to "your usual paper".
  */
+/** `B2559`. A brand kit's look on the printed page: the body font and
+ *  colour, and the headings' font and accent. Nothing without a style. */
+export function styleCss(layout) {
+  const s = (layout && layout.style) || {};
+  const hex = (v) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v : '');
+  let css = '';
+  const body = [s.font ? `font-family:${cssString(s.font)},sans-serif` : '', hex(s.color) ? `color:${s.color}` : '']
+    .filter(Boolean).join(';');
+  if (body) css += `body{${body}}`;
+  const heads = [s.heading_font ? `font-family:${cssString(s.heading_font)},serif` : '',
+    hex(s.accent || s.color) ? `color:${s.accent || s.color}` : ''].filter(Boolean).join(';');
+  if (heads) css += `h1,h2,h3,h4,h5,h6{${heads}}`;
+  return css;
+}
+
 export function printCss(layout, { locale = '' } = {}) {
   if (!layout) return '@page{margin:14mm}';
   const size = PAPER_MM[layout.size] ? layout.size : pageSizeFor(locale);
@@ -110,7 +125,7 @@ export function printCss(layout, { locale = '' } = {}) {
   if (layout.different_first) {
     css += '@page :first{' + _boxRules(_boxes(layout, true), all) + '}';
   }
-  return css;
+  return css + styleCss(layout);
 }
 
-export default { PAPER_MM, PAPER_WORDS, PLACE_WORDS, regionText, cssString, printCss };
+export default { PAPER_MM, PAPER_WORDS, PLACE_WORDS, regionText, cssString, printCss, styleCss };

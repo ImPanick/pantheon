@@ -4553,9 +4553,22 @@
               </div>
               <ul id="groups-page-spend" class="settings-col"></ul>
             </div>
+            <!-- `B2559`: the group's brand kit, which its templates fill from (`static/js/brandKit.js`) -->
+            <div id="groups-page-brand" class="settings-col" hidden>
+              <h3 class="brand-kit-h">Brand kit</h3>
+              <div id="groups-page-brand-kit" class="settings-col"></div>
+            </div>
             <div class="settings-row" style="margin-top:10px;">
               <button type="button" id="groups-page-leave" class="memory-toolbar-btn" hidden>Leave this group</button>
             </div>
+          </div>
+          <!-- `B2559`: this install's brand kit, for templates whose group has none -->
+          <div class="admin-card" id="brand-kit-everyone" hidden>
+            <h2>Brand kit for everyone</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
+              The logo, name, address, fonts and colours a template fills in with <code>{{brand.logo}}</code>, <code>{{brand.name}}</code> and <code>{{brand.address}}</code>, where its group has no kit of its own. Admins, and people allowed to publish templates, keep it.
+            </div>
+            <div id="brand-kit-everyone-form" class="settings-col"></div>
           </div>
         </div>
 
