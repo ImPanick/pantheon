@@ -275,7 +275,7 @@ console.log(JSON.stringify(out));
 def test_the_panel_shows_only_what_a_role_may_do(tmp_path):
     from test_tool_effect_surfaces_js import _DOM
     js = ROOT / "static" / "js"
-    for name in ("groups.js", "peoplePicker.js", "brandKit.js"):
+    for name in ("groups.js", "peoplePicker.js", "brandKit.js", "groupLibrary.js"):
         shutil.copy(js / name, tmp_path / name)
     (tmp_path / "dom.js").write_text(_DOM, encoding="utf-8")
     (tmp_path / "case.mjs").write_text(_CASE, encoding="utf-8")

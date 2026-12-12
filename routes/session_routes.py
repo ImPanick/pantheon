@@ -679,6 +679,13 @@ def setup_session_routes(
             raise HTTPException(404, CHAT_GONE)
         result = {"id": sid}
         if name is not None:
+            if is_nobody_session_name(name):
+                # `B2562`. A Nobody chat keeps nothing, and other people read
+                # this one (C17).
+                from src.chat_participants import shared_now
+                if shared_now(sid):
+                    raise HTTPException(409, "Other people are in this chat, so it can't become a Nobody "
+                                             "chat. Take them out of it first.")
             session_manager.update_session_name(sid, name)
             result["name"] = name
         # Update folder assignment

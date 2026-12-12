@@ -116,6 +116,21 @@ class GrantIn(BaseModel):
     scope: str
 
 
+class GroupShareIn(BaseModel):
+    """`B2567`: the group a space is shared with."""
+    group_id: str
+
+
+class HandOffIn(BaseModel):
+    """`B2567`: the member a goal is handed to; empty takes it back."""
+    to: Optional[str] = None
+
+
+class HandedIn(BaseModel):
+    """`B2567`: an answer, or what a finished goal came to."""
+    text: Optional[str] = None
+
+
 class BriefingIn(BaseModel):
     id: Optional[str] = None
     time: str
@@ -678,6 +693,72 @@ def setup_apollo_routes() -> APIRouter:
     async def revoke_grant(request: Request, grant_id: str):
         owner = _owner(request)
         return await _call(lambda db: {"revoked": bool(spaces.revoke(db, owner, grant_id).revoked_at)})
+
+    # ── group spaces (`B2567`, team collaboration plan phase 9) ─────────────
+
+    @router.get("/spaces/{space_id}/group")
+    async def space_group(request: Request, space_id: str):
+        """For the person's own space: the group it is shared with, if any."""
+        from src.apollo import group_spaces as GS
+        owner = _owner(request)
+        return await _call(lambda db: GS.shared_with(db, owner, space_id))
+
+    @router.put("/spaces/{space_id}/group")
+    async def share_space(request: Request, space_id: str, body: GroupShareIn):
+        """Share the person's own space with a group they are in: every member
+        reads its goals and open notebook lines."""
+        from src.apollo import group_spaces as GS
+        owner = _owner(request)
+        return await _call(lambda db: GS.share(db, owner, space_id, body.group_id))
+
+    @router.delete("/spaces/{space_id}/group")
+    async def unshare_space(request: Request, space_id: str):
+        from src.apollo import group_spaces as GS
+        owner = _owner(request)
+        return await _call(lambda db: GS.unshare(db, owner, space_id))
+
+    @router.get("/group-spaces")
+    async def group_spaces_list(request: Request):
+        """The group spaces the person is in, and the goals handed to them."""
+        from src.apollo import group_spaces as GS
+        owner = _owner(request)
+        return await _call(lambda db: GS.reachable(db, owner))
+
+    @router.get("/group-spaces/{space_id}")
+    async def group_space_view(request: Request, space_id: str):
+        from src.apollo import group_spaces as GS
+        owner = _owner(request)
+        return await _call(lambda db: GS.view(db, owner, space_id))
+
+    @router.post("/tasks/{task_id}/hand-off")
+    async def hand_off_goal(request: Request, task_id: str, body: HandOffIn):
+        """The keeper hands a goal in a group space to a member, or takes it back."""
+        from src.apollo import group_spaces as GS
+        owner = _owner(request)
+        return await _call(lambda db: GS.hand_off(db, owner, task_id, body.to))
+
+    @router.post("/handed/{task_id}/{action}")
+    async def handed_goal(request: Request, task_id: str, action: str, body: Optional[HandedIn] = None):
+        """The member a goal was handed to answers, starts, stops or finishes
+        it. Its runs go on as its keeper's."""
+        from src.apollo import group_spaces as GS
+        owner = _owner(request)
+        auth = getattr(request.app.state, "auth_manager", None)
+        out = await _call(lambda db: GS.act(db, owner, task_id, action, body.text if body else None,
+                                            auth_manager=auth))
+        if not isinstance(out, dict):
+            return out
+        from src.apollo.tool import start_run
+        keeper, runs_ = out.pop("_keeper", None), out.pop("runs", [])
+        started = False
+        for run in runs_:
+            started = bool(await start_run(run)) or started
+        if runs_ and not started and keeper:
+            # A run asked for that didn't start leaves the goal asking, not Working.
+            from src.apollo import runs as R
+            await _call(lambda db: R.did_not_start(db, keeper, task_id))
+        out["started"] = started
+        return out
 
     @router.post("/spaces/{space_id}/chat")
     async def space_chat(request: Request, space_id: str):

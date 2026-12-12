@@ -10,6 +10,7 @@
 
 import { offerPeople } from './peoplePicker.js';
 import { drawGroupKit, drawEveryoneKit } from './brandKit.js';   // `B2559`
+import { drawGroupLibrary } from './groupLibrary.js';             // `B2568`
 
 const $ = (id) => document.getElementById(id);
 const ROLE_WORDS = { owner: 'Owner', manager: 'Manager', member: 'Member' };
@@ -147,6 +148,7 @@ export function drawGroup(g) {
   $('groups-page-leave').hidden = !g.my_role;
   _drawBudget(g);
   drawGroupKit($('groups-page-brand'), $('groups-page-brand-kit'), g);   // `B2559`: the group's letterhead
+  drawGroupLibrary($('groups-page-library'), $('groups-page-library-items'), g, _say);   // `B2568`
 }
 
 /** `B2556`: what the group's boards spent on paid models this month, by person. */

@@ -18391,6 +18391,8 @@ mark.doc-find-mark.current {
 .doc-templates-versions { margin: 0; padding-left: 18px; font-size: 12px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
 .page-dlg-locked { font-weight: 600; }
 .brand-kit-h { margin: 14px 0 6px; font-size: 13px; }
+.group-library-item { margin: 6px 0; }
+.group-library-text pre { max-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 12px; margin: 4px 0 0; }   /* `B2568` */
 .brand-kit-form { display: flex; flex-direction: column; gap: 8px; }
 .brand-kit-field { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 8px; }
 .brand-kit-label { font-size: 12px; font-weight: 600; color: var(--fg); }
@@ -52821,6 +52823,20 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
   overflow: hidden;
   background: var(--bg);
 }
+/* `B2561`: a shared chat's read-only copy (`chatSnapshots.js`), in the share
+   dialog's frame with the Library's chat bubbles. */
+.chat-snap-dlg { width: min(720px, calc(100vw - 32px)); max-height: min(86dvh, 820px); }
+.chat-snap-msgs { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
+.chat-snap-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+/* `B2562`: a chat with people in it, live (`sharedChats.js`): its messages
+   scroll inside the pane, someone else's words sit on the left. */
+.chat-live-dlg .chat-snap-msgs { max-height: 56dvh; overflow-y: auto; }
+.doclib-chat-bubble-row.user.other { justify-content: flex-start; }
+.chat-live-form { display: flex; align-items: flex-end; gap: 8px; margin: 0 0 12px; }
+.chat-live-box { flex: 1; min-height: 44px; resize: vertical; padding: 8px 10px; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+/* `B2563`: a labeled chat names a cloud provider to the person sending. */
+.chat-live-notice { margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg); }
+.chat-live-notice p { margin: 4px 0 8px; }
 @media (max-width: 600px) {
   #design-modal .design-content { width: 100vw; height: 100dvh; max-height: 100dvh; }
 }
@@ -53806,6 +53822,8 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 }
 .cde-content :is(select, input:not([type="checkbox"]):not([type="radio"])).cde-input { height: var(--cde-ctl-h); padding-top: 0; padding-bottom: 0; }
 .cde-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ctl-text-2); cursor: pointer; }
+/* `B2566`: the files a review request names, one to a line, scrolling past a dozen. */
+.cde-review-files { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; margin: 0; padding: 0; border: 0; }
 .cde-results { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
 .cde-results-h { margin: 4px 2px; color: var(--ctl-text-2); }
 .cde-results-note { margin: 0 2px 4px; color: var(--color-warning); font-size: 12px; }

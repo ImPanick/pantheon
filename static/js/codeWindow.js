@@ -708,6 +708,15 @@ function _emptyHost(g) {
   // `code-ide` P18: with no project and nothing recent, the middle of the page
   // was one line and a button; it lists the folders the workstation already
   // holds, so the first project is a press away.
+  // `B2564`: the projects shared with the person, and their own they shared.
+  if (!_project) {
+    const shared = _el('div', 'cde-welcome-found');
+    box.appendChild(shared);
+    _readProjects().then(() => {
+      const paths = _sharedProjects.map((s) => s.path).filter((p) => !recent.includes(p));
+      if (paths.length && shared.isConnected) shared.replaceWith(_projectList('Shared projects', paths, _sharedNames()));
+    }).catch(() => { /* the folders below still open */ });
+  }
   if (!_project && recent.length < 8) {
     const slot = _el('div', 'cde-welcome-found');
     box.appendChild(slot);
@@ -777,16 +786,17 @@ async function _realProject(project, path = '') {
 }
 
 /** A welcome page list of projects to open, under its heading. */
-function _projectList(heading, paths) {
+function _projectList(heading, paths, names = null) {
   const wrap = _el('div', 'cde-welcome-list');
   wrap.appendChild(_el('p', 'cde-welcome-h', heading));
   const ul = _el('ul', 'cde-welcome-recent');
   for (const p of paths) {
     const li = _el('li');
     const b = _btn('', () => _setProject(p), 'cde-welcome-proj');
-    b.appendChild(_el('span', 'cde-welcome-name', _base(p)));
+    const name = (names && names.get(p)) || _base(p);   // `B2564`: a shared project by its own name
+    b.appendChild(_el('span', 'cde-welcome-name', name));
     b.appendChild(_el('span', 'cde-welcome-path', p));
-    b.setAttribute('aria-label', `Open ${_base(p)}, ${p}`);
+    b.setAttribute('aria-label', `Open ${name}, ${p}`);
     li.appendChild(b);
     ul.appendChild(li);
   }
@@ -835,12 +845,14 @@ function _edFor(doc, gi) {
   }
   const built = E.buildExtensions(_cm, _settings, lang.extension, {
     doc: sized,
-    label: `Editing ${doc.path}`,
+    label: `${_readsOnly() ? 'Reading' : 'Editing'} ${doc.path}`,
     onChange: (u) => _changed(doc, gi, u),
     onSave: () => _save(doc),
     onBlur: () => { if (_settings.autosave === 'focus' && _dirty(doc)) _save(doc); },
     extra: [
       ...(_lspFor(doc.path) ? LS.lspExtensions(_cm, _lspBridge(doc)) : []),
+      // `B2565`: a viewer of a shared project reads it as the others type.
+      ...(_readsOnly() ? [_cm.state.EditorState.readOnly.of(true)] : []),
       // `code-ide` P13: the others in the file, and where this person is.
       LV.peersField(_cm).field,
       _cm.view.EditorView.updateListener.of((u) => {
@@ -1137,6 +1149,7 @@ async function _open(path, gi = _focus) {
 
 async function _save(doc) {
   if (!doc || doc.kind !== 'text') return false;
+  if (_readsOnly()) { _status(READ_ONLY_WORDS, 'warn'); return false; }   // `B2564`
   if (!_textState(doc)) return false;
   // `B2337`: format on save, by the file's language server, before it is written.
   if (_settings.format_on_save) await _formatForSave(doc);
@@ -2979,6 +2992,9 @@ function _commands() {
     ['Split the editor / join', 'Ctrl+\\', () => _split()],
     ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
     ['Open project…', '', () => _pickProject()],
+    ['Share this project…', '', () => _shareProject()],   // `B2564`
+    ['Ask someone to review…', '', () => _askReview()],   // `B2566`
+    ['Review requests…', '', () => _reviewRequests()],   // `B2566`
     ['Switch project…', 'Ctrl+Alt+O', () => _switchProject()],
     ['Close project (back to all projects)', '', () => _closeProject()],
     ['Reveal in tree', 'Ctrl+Alt+R', () => revealInTree()],
@@ -3860,6 +3876,8 @@ async function _setProject(path) {
   // keeps one entry for one folder however it was reached.
   _projectRoot = (top && typeof top.project === 'string' && top.project) || path;
   if (_term) _term.setProject(path, _projectRoot);
+  // `B2564`: a shared project the person may only read says so.
+  _readProjects().then(() => { if (gen === _gen && _readsOnly()) _status(READ_ONLY_WORDS, 'warn'); }).catch(() => {});
   // `code-ide` P27 (`B2444`): the project gets AGENTS.md and notes.md, kept
   // out of git, where it has none; the tree shows them once they're made.
   _api('/api/code/project/notes', { method: 'POST', body: { project: path } }).then((got) => {
@@ -4494,8 +4512,190 @@ export async function revealInTree(path = '') {
 // switcher shows these at once and reads the list again behind them.
 let _knownProjects = null;
 
+// ── shared projects (`B2564`, team collaboration plan phase 8) ──────────────
+
+/** The shared projects the person owns or can open: `{id, name, path, role, owner}`. */
+let _sharedProjects = [];
+const READ_ONLY_WORDS = 'You can read this project, and only the people who edit it change it. Its owner can make you an editor.';
+
+function _sharedOf(path) {
+  const p = String(path || '');
+  return _sharedProjects.find((s) => p === s.path || p.startsWith(`${s.path}/`)) || null;
+}
+
+function _sharedNames() {
+  return new Map(_sharedProjects.map((s) => [s.path, s.name]));
+}
+
+function _readsOnly() {
+  const s = _sharedOf(_project);
+  return !!(s && s.role === 'viewer');
+}
+
+/** Share the open project: the first time, it moves to a shared folder of its
+ *  own (the person is asked first); then the share dialog. */
+async function _shareProject() {
+  if (!_project) return _pickProject();
+  await _readProjects().catch(() => []);
+  let s = _sharedOf(_project);
+  if (s && s.role !== 'owner') { _status(`${s.owner} shares this project; only they share it on.`, 'warn'); return; }
+  if (!s) {
+    const got = await _dialog({
+      title: `Share ${_base(_project)}?`,
+      text: 'Sharing moves this project out of your own projects folder into a shared folder of its own, where the people you share it with work on it from their own workstations. Its files, history and settings move with it.',
+      buttons: [{ id: 'move', label: 'Move and share', primary: true }, { id: 'cancel', label: 'Cancel' }],
+    });
+    if (!got || got.button !== 'move') return;
+    if (!(await _mayLeave())) return;
+    _status(`Moving ${_base(_project)} to a shared folder…`);
+    let moved;
+    try {
+      moved = await _api('/api/code/projects/share', { method: 'POST', body: { project: _project } });
+    } catch (e) {
+      _status(e.message, 'error');
+      return;
+    }
+    await _readProjects().catch(() => []);
+    _project = '';
+    await _setProject(moved.path);
+    if (moved.partly) _status('Some files were not yours to give to the shared folder\'s group; the people you share with may not change those.', 'warn');
+    s = _sharedOf(moved.path) || { id: moved.id, name: moved.name, path: moved.path, role: 'owner' };
+  }
+  const { openShareDialog } = await import('./shareDialog.js');
+  openShareDialog({
+    url: `/api/code/projects/${encodeURIComponent(s.id)}/shares`,
+    oneUrl: (id) => `/api/code/projects/${encodeURIComponent(s.id)}/shares/${encodeURIComponent(id)}`,
+    title: `Share “${s.name}” with people`,
+    lead: 'An editor works on it from their own workstation, as themselves: their own terminal, agents and commits. A viewer reads it.',
+    roles: ['viewer', 'editor'],
+    roleWords: { viewer: 'Can read', editor: 'Can edit' },
+  });
+}
+
+// ── review requests between people (`B2566`, plan phase 8) ─────────────────
+
+const REVIEW_NEEDS_SHARE = 'Review requests are for shared projects. Share this project first, with the person you want to ask.';
+const REVIEW_STATE_WORDS = { open: 'waiting', approved: 'approved', changes: 'changes asked', withdrawn: 'withdrawn' };
+
+/** Ask someone who can open the shared project to look at the changed files. */
+async function _askReview() {
+  if (!_project) return _pickProject();
+  await _readProjects().catch(() => []);
+  const s = _sharedOf(_project);
+  if (!s) { _status(REVIEW_NEEDS_SHARE, 'warn'); return; }
+  if (s.role === 'viewer') { _status(READ_ONLY_WORDS, 'warn'); return; }
+  let changed = [];
+  try {
+    const st = await _api(`/api/code/git/status?project=${_q(_project)}`);
+    changed = (st.files || []).map((f) => f.path);
+  } catch { /* no repository: the open files stand in */ }
+  if (!changed.length) changed = [..._docs.keys()].filter((p) => _docs.get(p)?.kind === 'text');
+  if (!changed.length) { _status('Nothing to review yet: change or open a file first.', 'warn'); return; }
+  const list = _el('fieldset', 'cde-review-files');
+  list.appendChild(_el('legend', 'cde-field-l', 'Files to review'));
+  const boxes = changed.slice(0, 200).map((path) => {
+    const l = _el('label', 'cde-check');
+    const box = _el('input');
+    box.type = 'checkbox';
+    box.checked = true;
+    box.value = path;
+    l.appendChild(box);
+    l.appendChild(_el('span', '', path));
+    list.appendChild(l);
+    return box;
+  });
+  const got = await _dialog({
+    title: `Ask for a review of ${s.name}`,
+    text: 'They hear of it in their inbox and answer here: approve, or ask for changes.',
+    fields: [
+      { name: 'reviewer', label: 'Their user name', placeholder: 'someone you share this project with' },
+      { name: 'note', label: 'A note for them (optional)', placeholder: 'What to look at' },
+    ],
+    node: list,
+    buttons: [{ id: 'ask', label: 'Ask', primary: true }, { id: 'cancel', label: 'Cancel' }],
+    wide: true,
+  });
+  if (!got || got.button !== 'ask') return;
+  const files = boxes.filter((b) => b.checked).map((b) => b.value);
+  try {
+    await _api('/api/code/reviews', { method: 'POST', body: { project: s.path, reviewer: got.values.reviewer, files, note: got.values.note } });
+    _status(`Asked ${got.values.reviewer.trim()} to review ${files.length === 1 ? files[0] : `${files.length} files`}.`);
+  } catch (e) {
+    _status(e.message, 'error');
+  }
+}
+
+/** The requests the person asked or was asked in this project, and their answers. */
+async function _reviewRequests() {
+  if (!_project) return _pickProject();
+  await _readProjects().catch(() => []);
+  const s = _sharedOf(_project);
+  if (!s) { _status(REVIEW_NEEDS_SHARE, 'warn'); return; }
+  let reviews;
+  try {
+    reviews = (await _api(`/api/code/reviews?project=${_q(s.path)}`)).reviews || [];
+  } catch (e) {
+    _status(e.message, 'error');
+    return;
+  }
+  if (!reviews.length) { _status('No review requests in this project yet.'); return; }
+  const source = async (q) => {
+    const needle = q.toLowerCase();
+    return reviews
+      .filter((r) => !needle || `${r.by} ${r.reviewer} ${r.files.join(' ')} ${r.note}`.toLowerCase().includes(needle))
+      .map((r) => ({
+        label: r.for_me ? `${r.by} asks you: ${r.files.length === 1 ? r.files[0] : `${r.files.length} files`}` : `You asked ${r.reviewer}: ${r.files.length === 1 ? r.files[0] : `${r.files.length} files`}`,
+        detail: `${REVIEW_STATE_WORDS[r.state] || r.state}${r.note ? `. ${r.note}` : ''}${r.answer ? `. Answer: ${r.answer}` : ''}`,
+        run: () => _reviewOne(r, s),
+      }));
+  };
+  return _palette('', source, 'Review requests: type to filter');
+}
+
+async function _reviewOne(r, s) {
+  const buttons = [];
+  if (r.for_me && r.state === 'open') {
+    buttons.push({ id: 'approve', label: 'Approve', primary: true }, { id: 'changes', label: 'Ask for changes' });
+  }
+  if (r.mine && r.state === 'open') buttons.push({ id: 'withdraw', label: 'Withdraw' });
+  if (r.files.length) buttons.push({ id: 'open', label: r.files.length === 1 ? 'Open the file' : 'Open the files' });
+  buttons.push({ id: 'cancel', label: 'Close' });
+  const words = [
+    r.for_me ? `${r.by} asked you to review this.` : `You asked ${r.reviewer} to review this.`,
+    r.note ? `Note: ${r.note}` : '',
+    r.state !== 'open' ? `It is ${REVIEW_STATE_WORDS[r.state] || r.state}.${r.answer ? ` ${r.answer}` : ''}` : '',
+  ].filter(Boolean).join(' ');
+  const answering = r.for_me && r.state === 'open';
+  const got = await _dialog({
+    title: r.files.length === 1 ? `Review of ${r.files[0]}` : `Review of ${r.files.length} files`,
+    text: words,
+    fields: answering ? [{ name: 'text', label: 'Your answer (needed to ask for changes)', placeholder: 'What to change, or a word of thanks' }] : [],
+    node: _el('p', 'cde-dialog-s', r.files.join(', ')),
+    buttons,
+  });
+  if (!got || got.button === 'cancel') return;
+  try {
+    if (got.button === 'approve' || got.button === 'changes') {
+      await _api(`/api/code/reviews/${encodeURIComponent(r.id)}/answer`, { method: 'POST', body: { verdict: got.button === 'approve' ? 'approve' : 'changes', text: got.values.text } });
+      _status(got.button === 'approve' ? `Approved. ${r.by} hears of it in their inbox.` : `Asked ${r.by} for changes.`);
+    } else if (got.button === 'withdraw') {
+      await _api(`/api/code/reviews/${encodeURIComponent(r.id)}/withdraw`, { method: 'POST' });
+      _status('Withdrawn.');
+    } else if (got.button === 'open') {
+      if (_project !== s.path) await _setProject(s.path);
+      for (const f of r.files.slice(0, 10)) await _open(f);
+    }
+  } catch (e) {
+    _status(e.message, 'error');
+  }
+}
+
 function _readProjects() {
-  return _api('/api/code/projects').then((got) => { _knownProjects = got.projects || []; return _knownProjects; });
+  return _api('/api/code/projects').then((got) => {
+    _knownProjects = got.projects || [];
+    _sharedProjects = Array.isArray(got.shared) ? got.shared : [];   // `B2564`
+    return _knownProjects;
+  });
 }
 
 async function _switchProject() {

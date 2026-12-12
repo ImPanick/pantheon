@@ -1199,6 +1199,12 @@ app.include_router(setup_session_routes(
     upload_handler=upload_handler,
 ))
 
+# `B2561`: a chat shared as a read-only copy.
+from routes.chat_snapshot_routes import setup_chat_snapshot_routes
+app.include_router(setup_chat_snapshot_routes(session_manager))
+from routes.chat_participant_routes import setup_chat_participant_routes   # `B2562`
+app.include_router(setup_chat_participant_routes(session_manager))
+
 # `B2405`: tags on a person's chats.
 from routes.tag_routes import setup_tag_routes
 app.include_router(setup_tag_routes(memory_manager))   # `B2408`

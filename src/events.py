@@ -1375,6 +1375,8 @@ ACCESS_AUDIT_ACTIONS = (
     "group_join", "group_leave", "group_remove", "group_role",
     "grant", "grant_role", "grant_expiry", "revoke",  # `B2554`
     "group_budget",  # `B2556`: an admin set or cleared a group's monthly budget
+    "goal_handed", "goal_taken_back",  # `B2567`: a group space's goal handed to a member, or back
+    "library_proposed", "library_approved", "library_declined", "library_removed",  # `B2568`: a group's library
 )
 ACCESS_AUDIT_DAYS = 2190
 _access_audit_lock = threading.Lock()
