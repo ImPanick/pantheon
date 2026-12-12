@@ -593,18 +593,31 @@ def _clear_unloadable(url: str, model: str) -> None:
 
 
 def _skip_unloadable(url: str, model: str) -> Optional[str]:
-    """`_unloadable_reason`, unless the server can make room: then the call
-    goes on, and `_make_room` in the local slot unloads the others first
-    (`B2510`)."""
+    """`_unloadable_reason`, unless the server now has the model loaded or can
+    make room for it. Blocking (it reads the server): call it on a worker
+    thread, and only once `_unloadable_reason` has said the model is marked.
+
+    `B2580`. The owner, 2026-12-12: *"Says the model can't be loaded, when
+    it's already loaded."* A mark from a refused load held for its five
+    minutes even after the model was loaded (by hand, or on the server's next
+    try), so every chat and Deep Research start on it got this 503. A model
+    the server says is loaded clears the mark and the call goes ahead.
+
+    `B2510`. A server that can unload on request lets the call go on too, and
+    `_make_room` in the local slot unloads the others first."""
     reason = _unloadable_reason(url, model)
     if reason is None:
         return None
     try:
         from src import model_swap
+        if model_swap.is_loaded(url, model):
+            _clear_unloadable(url, model)
+            logger.info("[llm] %s has %s loaded now; no longer skipping it", _host_key(url), model)
+            return None
         if model_swap.may_make_room(url, model):
             return None
     except Exception:
-        logger.debug("[model-swap] could not ask whether %s has room", url, exc_info=True)
+        logger.debug("[model-swap] could not ask %s what it has loaded", url, exc_info=True)
     return reason
 
 
@@ -630,8 +643,11 @@ def _unloadable_reason(url: str, model: str) -> Optional[str]:
         if time.time() >= until:
             _unloadable.pop(key, None)
             return None
+    # `B2580`: the owner's LM Studio showed this model loaded and READY while
+    # it kept refusing it; only closing and reopening LM Studio cleared it.
     return (f"{model} could not be loaded on {key[0]} a few minutes ago "
-            "(not enough memory beside the model already loaded?); skipped.")
+            "(not enough memory beside the model already loaded?); skipped. "
+            "If the model server shows it loaded and it still fails, restart the model server.")
 
 
 def _mark_host_dead(url: str) -> bool:
@@ -3092,6 +3108,7 @@ async def llm_call_async(
                 raise HTTPException(r.status_code, friendly)
             logger.info(f"LLM async call to {target_url} succeeded in {duration:.2f}s (attempt {attempt})")
             _clear_host_dead(target_url)
+            _clear_unloadable(target_url, model)   # `B2580`: it answered, so it loaded
             data = r.json()
             if isinstance(data, dict) and data.get("error"):
                 provider_error = data["error"]
@@ -3773,6 +3790,10 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         return
     _skip = _unloadable_reason(target_url, model)
     if _skip:
+        # `B2580`: as the non-streamed call does, ask the server before
+        # refusing; a model it has loaded since is sent to.
+        _skip = await asyncio.to_thread(_skip_unloadable, target_url, model)
+    if _skip:
         yield f'event: error\ndata: {json.dumps({"error": _skip, "status": 503})}\n\n'
         return
     note_model_activity(target_url, model)
@@ -4219,6 +4240,8 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         h = await apply_kimi_code_headers_async(client, h, target_url)
         async with client.stream('POST', target_url, json=payload, headers=h, timeout=stream_timeout) as r:
             _clear_host_dead(target_url)
+            if r.status_code == 200:
+                _clear_unloadable(target_url, model)   # `B2580`: it answered, so it loaded
             if r.status_code != 200:
                 raw = (await r.aread()).decode(errors="replace")
                 _note_unloadable(target_url, model, r.status_code, raw)
