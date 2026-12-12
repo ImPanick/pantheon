@@ -23,6 +23,14 @@ export function stripItems(got) {
   const rows = (got && Array.isArray(got.working) ? got.working : []).filter((w) => w && w.name);
   const busy = rows.some((w) => w.active);
   const out = [];
+  // `B2565`: the other people with a file of a shared project open, first.
+  for (const p of (got && Array.isArray(got.people) ? got.people : [])) {
+    if (!p || !p.name || p.you) continue;
+    const files = Array.isArray(p.files) ? p.files.map(String) : [];
+    const doing = files.length ? `has ${files[0]} open${files.length > 1 ? ` and ${files.length - 1} more` : ''}` : '';
+    out.push({ name: String(p.name), doing, kind: 'person', active: true,
+      title: `Person: ${p.name}${doing ? `, ${doing}` : ''}` });
+  }
   for (const w of rows) {
     if (w.kind === 'writer' && !w.active && busy) continue;
     const doing = String(w.doing || '').trim();
@@ -35,7 +43,7 @@ export function stripItems(got) {
       title: `${KIND_WORDS[w.kind] || 'Agent'}: ${w.name}${doing ? `, ${doing}` : ''}${state}`,
     });
   }
-  out.sort((a, b) => Number(b.active) - Number(a.active));
+  out.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.kind === 'person') - Number(a.kind === 'person'));
   return out;
 }
 

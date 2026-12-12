@@ -245,6 +245,11 @@ def set_airgap(db, owner: str, space_id: Any, on: bool, *, move_lines=None) -> A
         for g in (db.query(G).filter(G.owner == owner, G.revoked_at.is_(None))
                   .filter((G.reader_id.in_(inside)) | (G.source_id.in_(inside))).all()):
             g.revoked_at = utcnow_naive()
+        # `B2567`: a group space inside the airgap is no group's any more.
+        from src.apollo import group_spaces
+        for sid in inside:
+            if spaces.get(sid) is not None and group_spaces.group_grant(db, spaces[sid]) is not None:
+                group_spaces.end(db, spaces[sid], by=owner)
         db.flush()
     if move_lines is None:
         from src.apollo import knows
@@ -281,6 +286,8 @@ def remove(db, owner: str, space_id: Any) -> None:
         raise ApolloRefused("Apollo still keeps lines there. Forget them first.", 409)
     db.query(G).filter(G.owner == owner, (G.reader_id == row.id) | (G.source_id == row.id)).delete(
         synchronize_session=False)
+    from src.apollo import group_spaces      # `B2567`: its group share ends too
+    group_spaces.end(db, row, by=owner)
     db.delete(row)
     db.flush()
 

@@ -451,3 +451,26 @@ export function researchRows(active, { limit = 4 } = {}) {
     };
   });
 }
+
+/* ───────────── group spaces (`B2567`) ───────────── */
+
+/** A group space's line on the main view: whose it is, which group, and how
+ *  many of its goals wait on this person. */
+export function groupSpaceLine(g) {
+  const whose = `${g.keeper}'s, shared with ${g.group || 'a group'}.`;
+  if (!g.for_me) return whose;
+  return `${whose} ${g.for_me === 1 ? '1 goal is' : `${g.for_me} goals are`} handed to you.`;
+}
+
+/** A goal's line in a group space: where it stands, and who has it. */
+export function groupGoalLine(g, stateWords) {
+  const who = g.for_me ? 'Handed to you' : (g.handed_to ? `Handed to ${g.handed_to}` : null);
+  return [stateWords, who].filter(Boolean).join(' · ');
+}
+
+/** The sentence under a group space's name. */
+export function groupSpaceAbout(view) {
+  const group = view.group ? view.group.name : 'its group';
+  if (view.mine) return `Your space, shared with ${group}. Its members read the goals and notes here, and work on the goals you hand them.`;
+  return `${view.keeper}'s space, shared with ${group}. You read it here, and work on the goals handed to you; their runs go on as ${view.keeper}'s.`;
+}

@@ -509,14 +509,46 @@ def _fs_ids(uid: int, gid: int) -> None:
         raise WorkstationError("internal", "The workstation could not act as the account.")
 
 
+#: `B2564`. `setgroups` by its number, so it changes this thread alone: the
+#: glibc wrapper hands the change to every thread in the process.
+_SETGROUPS_NR = {"x86_64": 116, "aarch64": 159}
+
+
+def _thread_groups(gids: Sequence[int]) -> None:
+    """This thread's supplementary groups — a shared project's Unix group
+    (`B2564`), so its editors' file operations are judged by it as their
+    commands are (`run_as`'s `--init-groups`). The daemon holds none of its
+    own (`os.setgroups([])` at start), and each call is put back to none."""
+    global _libc
+    if _libc is None:
+        _libc = ctypes.CDLL(None, use_errno=True)
+    nr = _SETGROUPS_NR.get(os.uname().machine)
+    if nr is None:
+        if gids:
+            raise WorkstationError("internal", "This workstation's processor cannot give a "
+                                               "shared project's group to a file operation.")
+        return
+    arr = (ctypes.c_uint * max(len(gids), 1))(*gids)
+    if _libc.syscall(nr, len(gids), arr) != 0:
+        raise WorkstationError("internal", "The workstation could not act with the shared "
+                                           "project's group.")
+
+
 @contextlib.contextmanager
-def fs_identity(uid: int, gid: int) -> Iterator[None]:
-    """Filesystem access as `uid:gid` on this thread, then back to root."""
-    _fs_ids(uid, gid)
+def fs_identity(uid: int, gid: int, groups: Sequence[int] = ()) -> Iterator[None]:
+    """Filesystem access as `uid:gid` on this thread, with `groups` beside it
+    (`B2564`), then back to root."""
+    if groups:
+        _thread_groups(list(groups))
     try:
-        yield
+        _fs_ids(uid, gid)
+        try:
+            yield
+        finally:
+            _fs_ids(0, 0)
     finally:
-        _fs_ids(0, 0)
+        if groups:
+            _thread_groups([])
 
 
 def kill_processes(uid: int, *, proc: Path = Path("/proc"),
@@ -1460,6 +1492,7 @@ class UbuntuSystem(System):
         # phone (`Phones.env_of`), set by the daemon.
         self.phone_env: Callable[[str], Dict[str, str]] = lambda account: {}
         self._acting = threading.local()
+        self._shared_gids: Dict[str, int] = {}   # `B2564`: slug -> its editors' group
         self.sudo = self._persisted_sudo(sudo_default)
         # `P20-06`: the last mode Pantheon set, kept like `sudo`; what is in
         # force is what the kernel says after `_hold_network` (None: not held).
@@ -1596,6 +1629,58 @@ class UbuntuSystem(System):
             except OSError as e:
                 logger.warning("projects folder %s not made ready: %s", folder, e)
         return self.project_dirs(account)
+
+    def make_shared_dirs(self) -> None:
+        """`B2564`. The folder every shared Code project is in, `0771` like the
+        projects root (anyone passes through, only Pantheon's group lists it),
+        and each project's folder, given to a Unix group of the accounts that
+        edit it (`protocol.shared_project_group`), `2770`: setgid, so what any
+        of them makes there is the group's too, and with the daemon's mask
+        theirs to change and nobody else's. Put right on every call; an account
+        with no home here yet joins its groups when it is made (`ensure`)."""
+        root = self.shared_root()
+        if root is None:
+            return
+        try:
+            root.mkdir(exist_ok=True)
+            os.chown(root, 0, self.projects_gid if self.projects_gid is not None else 0,
+                     follow_symlinks=False)
+            os.chmod(root, 0o771)
+        except OSError as e:
+            logger.warning("shared projects folder %s not made ready: %s", root, e)
+            return
+        gids: Dict[str, int] = {}
+        for slug, accounts in sorted(self.shared_projects.items()):
+            group = P.shared_project_group(slug)
+            folder = root / slug
+            try:
+                try:
+                    gid = grp.getgrnam(group).gr_gid
+                except KeyError:
+                    _run_root(["groupadd", group])
+                    gid = grp.getgrnam(group).gr_gid
+                here = [a for a in accounts if self._has_unix_account(a)]
+                _run_root(["gpasswd", "-M", ",".join(here), group])
+                if os.path.islink(folder):
+                    logger.warning("shared project %s is a symlink; left alone and not "
+                                   "admitted", folder)
+                    continue
+                if not os.path.lexists(folder):
+                    folder.mkdir()
+                owner = self.registry.get(accounts[0]) if accounts else None
+                os.chown(folder, owner if owner is not None else 0, gid, follow_symlinks=False)
+                os.chmod(folder, 0o2770)
+                gids[slug] = gid
+            except (OSError, WorkstationError, KeyError) as e:
+                logger.warning("shared project %s not made ready: %s", folder, e)
+        self._shared_gids = gids
+
+    def _has_unix_account(self, account: str) -> bool:
+        try:
+            pwd.getpwnam(account)
+            return True
+        except KeyError:
+            return False
 
     def wake(self, account: str) -> Optional[str]:
         try:
@@ -1737,9 +1822,14 @@ class UbuntuSystem(System):
         # pairing token (the same group) stays out of their shell's reach.
         gid = (self.projects_gid if account in self.admin_accounts
                and self.projects_gid is not None else uid)
+        # `B2564`: and the group of each shared project they edit (an admin,
+        # every one), which is what the project's folder is given to.
+        groups = sorted(g for slug, g in self._shared_gids.items()
+                        if account in self.admin_accounts
+                        or account in self.shared_projects.get(slug, ()))
         self._acting.account = account
         try:
-            with fs_identity(uid, gid):
+            with fs_identity(uid, gid, groups):
                 yield
         finally:
             self._acting.account = None
