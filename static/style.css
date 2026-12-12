@@ -53021,31 +53021,38 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
   --ctl-tip-fg: var(--bg);
 }
 
-/* the tooltip: below by default, beside on a phone's edge, above under the screen */
+/* the tooltip: one element for every `.ctl-tip[data-tip]` control, drawn by
+   `static/js/floatPlace.js` in the browser's top layer so no clipping parent
+   cuts it (it was a ::after here, and the workspace column cut "Open Apollo"
+   in half). Below by default; `ctl-tip-above`, `-top`, `-right`, `-left` and
+   `-end` say which side a control prefers, and it flips or slides from there
+   to stay inside the window. */
 .ctl-tip { position: relative; }
-.ctl-tip[data-tip]::after {
-  content: attr(data-tip);
-  position: absolute; z-index: var(--ctl-z-pop); left: 50%; top: calc(100% + 8px);
-  transform: translate(-50%, -3px);
+.float-tip {
+  position: fixed; z-index: var(--ctl-z-pop);
   padding: 5px 8px; border-radius: 7px;
   background: var(--ctl-tip-bg); color: var(--ctl-tip-fg);
   font: 500 11.5px/1.3 var(--ctl-font); letter-spacing: 0; text-transform: none;
-  white-space: nowrap; pointer-events: none; opacity: 0;
+  white-space: nowrap; pointer-events: none;
   box-shadow: 0 8px 22px -10px var(--shadow-ink-4);
   transition: opacity .14s var(--ctl-ease), transform .14s var(--ctl-ease);
 }
-.ctl-tip[data-tip]:hover::after { opacity: 1; transform: translate(-50%, 0); transition-delay: .35s; }
-.ctl-tip[data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); }
-.ctl-tip.ctl-tip-end::after { left: auto; right: 0; transform: translate(0, -3px); }
-.ctl-tip.ctl-tip-end:hover::after, .ctl-tip.ctl-tip-end:focus::after { transform: none; }
-.ctl-tip.ctl-tip-above::after { top: auto; bottom: calc(100% + 8px); transform: translate(-50%, 3px); }
-.ctl-tip.ctl-tip-right::after { left: calc(100% + 10px); top: 50%; transform: translate(-3px, -50%); }
-.ctl-tip.ctl-tip-left::after { left: auto; right: calc(100% + 10px); top: 50%; transform: translate(3px, -50%); }
-.ctl-tip.ctl-tip-top::after { top: auto; bottom: calc(100% + 10px); }
-.ctl-tip:is(.ctl-tip-right, .ctl-tip-left):hover::after,
-.ctl-tip:is(.ctl-tip-right, .ctl-tip-left):focus::after { transform: translate(0, -50%); }
-.ctl-tip.ctl-tip-above:hover::after, .ctl-tip.ctl-tip-above:focus::after,
-.ctl-tip.ctl-tip-top:hover::after, .ctl-tip.ctl-tip-top:focus::after { transform: translate(-50%, 0); }
+.float-tip[hidden] { display: none; }
+/* the same small slide in from its button the ::after had */
+.float-tip[data-float-side="top"] { --float-tip-from: translateY(3px); }
+.float-tip[data-float-side="right"] { --float-tip-from: translateX(-3px); }
+.float-tip[data-float-side="left"] { --float-tip-from: translateX(3px); }
+@starting-style { .float-tip.is-on { opacity: 0; transform: var(--float-tip-from, translateY(-3px)); } }
+.float-tip.is-wrap { white-space: normal; width: 240px; text-align: left; }
+
+/* Floating layer: a menu or popover `floatPlace.js` has lifted into the top
+   layer keeps its own look; these only undo what the browser's popover style
+   adds (centred in the window, a border, padding, a white page colour), at no
+   specificity so the panel's own rules win. */
+:where(.float-layer[popover]) {
+  margin: 0; inset: auto; padding: 0; border: 0; overflow: visible;
+  color: inherit; background-color: transparent;
+}
 
 .ctl-i { width: 17px; height: 17px; flex: none; display: block; }
 .ctl-lbl:empty { display: none; }
@@ -53187,9 +53194,6 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .phw-chip select:disabled { color: var(--ctl-text-3) !important; cursor: default; }
 .phw-chip select[hidden], .phw-chip select[hidden] + .phw-chip-rule { display: none; }
 .phw-acts { display: inline-flex; align-items: center; gap: 2px; flex: none; }
-.phw-bar > .ctl-tip::after, .phw-acts > .ctl-tip:last-child::after { left: auto; right: 0; transform: translate(0, -3px); }
-.phw-bar > .ctl-tip:hover::after, .phw-bar > .ctl-tip:focus::after,
-.phw-acts > .ctl-tip:last-child:hover::after, .phw-acts > .ctl-tip:last-child:focus::after { transform: none; }
 
 .phw-nav {
   align-self: center; display: inline-flex; flex-wrap: nowrap; gap: 4px; padding: 3px;
@@ -53211,7 +53215,6 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .phw-nav .phw-nav-btn:hover:not(:disabled) { background: var(--ctl-tint-2) !important; color: var(--ctl-text) !important; }
 .phw-nav .phw-nav-btn:active:not(:disabled) { transform: scale(.92); }
 .phw-nav .phw-nav-btn:disabled { color: var(--ctl-text-3) !important; cursor: default; }
-.phw-nav .ctl-tip::after { top: auto; bottom: calc(100% + 8px); transform: translate(-50%, 3px); }
 
 /* the keys on the device's edge: a wider reach than their drawing */
 .phw-side { position: relative; overflow: visible; transition: background .16s var(--ctl-ease), transform .1s var(--ctl-ease); }
@@ -53263,8 +53266,6 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .wsv-hold > .wsv-hold-side { cursor: default; }
 .wsv-hold > button { color: var(--ctl-text-2) !important; }
 .wsv-hold > button:hover:not(:disabled) { background: var(--ctl-tint-2) !important; }
-.wsv-hold > button.ctl-tip::after { left: 0; transform: translate(0, -3px); }
-.wsv-hold > button.ctl-tip:hover::after, .wsv-hold > button.ctl-tip:focus::after { transform: none; }
 /* the holder's sentence, kept for a screen reader, off the line */
 .wsv-status.wsv-status-quiet {
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
@@ -53284,11 +53285,6 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
   color: var(--ctl-text) !important; font: 500 12.5px/1 var(--ctl-font) !important; cursor: pointer;
 }
 .wsv-more.is-open { background: var(--ctl-tint-2) !important; color: var(--ctl-text) !important; }
-.wsv-actions .ctl-tip:last-child::after, .wsv-more-wrap .ctl-tip::after { left: auto; right: 0; transform: translate(0, -3px); }
-.wsv-actions .ctl-tip:last-child:hover::after, .wsv-more-wrap .ctl-tip:hover::after,
-.wsv-actions .ctl-tip:last-child:focus::after, .wsv-more-wrap .ctl-tip:focus::after { transform: none; }
-.wsv-more.is-open::after { opacity: 0 !important; }
-.wsv-cu.ctl-tip::after { white-space: normal; width: 240px; text-align: left; }
 
 /* ── Apollo's pane (`apolloPane.js`) ───────────────────────────────────────
    What Apollo is doing, what needs the person, what came of the work, and
@@ -53480,7 +53476,8 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .apo-space-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .apo-space-caret { color: var(--ctl-text-2); font-size: 10px; }
 .apo-space-menu {
-  position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--ctl-z-pop); min-width: 220px; max-width: 300px;
+  /* placed beside its button by `floatPlace.js` (bindFloat in apolloSpaces.js) */
+  position: absolute; z-index: var(--ctl-z-pop); min-width: 220px; max-width: 300px;
   max-height: 60vh; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px;
   background: var(--ctl-raise); border: 1px solid var(--ctl-edge); border-radius: 10px;
   box-shadow: inset 0 1px 0 var(--ctl-hi), 0 18px 40px -16px var(--shadow-ink-4);
@@ -54392,6 +54389,36 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-try-tail[hidden] { display: none; }
 .cde-review-ed { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--ctl-edge); border-radius: 8px; }
 .cde-review-ed .cm-mergeView, .cde-review-ed .cm-editor { height: 100%; }
+
+/* The Code window in a narrow box: a workspace pane, or a small floating
+   window. Its side bar (180px at least) and the agent's column (380px) did
+   not fit a 527px pane: the editor shrank to nothing and the agent's input and
+   Send ran out of the window's right edge (the alignment pass, 2026-12-12).
+   Below 768px of window, as on a phone, the side bar lays over the editor
+   (and only the editor: the agent's column stays in view) and its button
+   shows; the agent's column keeps a share of the width so the editor keeps
+   the rest. Written before the phone's rules so those still win on a phone,
+   where the window is the whole screen. */
+.cde-content { container: cdewin / inline-size; }
+@container cdewin (max-width: 768px) {
+  .cde-side-toggle { display: inline-flex; }
+  .cde-main, .cde-main.cde-side-off, .cde-main.cde-chat-on, .cde-main.cde-chat-on.cde-side-off { grid-template-columns: minmax(0, 1fr) auto; }
+  .cde-main > .cde-side, .cde-main > .cde-center { grid-row: 1; grid-column: 1; }
+  .cde-main > .cde-chat { grid-row: 1; grid-column: 2; }
+  .cde-side { position: relative; z-index: var(--ctl-z-pop); justify-self: start; width: min(100%, 320px); box-shadow: 12px 0 30px -18px var(--shadow-ink-4); background: var(--panel); }
+  .cde-main.cde-side-off .cde-side { display: none; }
+  .cde-chat { max-width: 58cqw; }
+  /* Rows too wide for a narrow window go onto a second line rather than past its edge. */
+  .cde-chat-row, .cde-bar { flex-wrap: wrap; row-gap: 4px; }
+  .cde-chat-row { justify-content: flex-end; }
+  .cde-welcome-set { max-width: 100%; height: auto; min-height: 30px; white-space: normal; }
+}
+/* The side bar's tabs and the files bar's seven buttons need about 230px; under
+   240px of side bar the last ran past its edge and onto the agent's column. They
+   wrap to a second row. */
+@container cdeside (max-width: 239px) {
+  .cde-side-tabs, .cde-files-bar { flex-wrap: wrap; row-gap: 2px; }
+}
 
 @media (max-width: 768px) {
   #code-ide-modal .cde-content {
