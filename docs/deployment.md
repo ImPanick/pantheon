@@ -114,6 +114,15 @@ Whatever the target, run **exactly one** `pantheon` container. It's not a statel
   different for each person (`B2464`), and the router in front of the copies (the Swarm stack's,
   and the chart's when `app.replicas` is above one) sends every request carrying it to one copy,
   the desktop's WebSocket included. On SQLite no cookie is set.
+- The Code window's live editing is kept by the copy holding the lease too: every editor's
+  `/api/code/live/` request is passed to it, so everyone in a file meets in one document whatever
+  copy serves them. The rest the copies tell each other over a line between them (`B2569`): which
+  chat holds which file, who has a file of a Code project open, and an agent's tool on one copy
+  asking the copy with the documents to write them out first. On PostgreSQL the line is the
+  database's own `LISTEN`/`NOTIFY`, on a connection of its own; set `PANTHEON_BUS_URL` to a
+  `redis://` (or `rediss://`) URL to use a Redis server instead, to another `postgresql://` URL, or
+  to `off`. Nothing is kept on the line and it carries ids, paths and names only. `/api/ready`
+  reports it under `bus`: which line, whether it is up and how many other copies were heard from.
 
 What isn't shared yet, so plan around it with more than one copy:
 

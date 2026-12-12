@@ -720,6 +720,11 @@ class ChatMessage(Base):
     # gets plain text and a raw read of the file finds none.
     # The server default lets a row written without the ORM read as plain.
     sealed = Column(Boolean, nullable=False, default=False, server_default=false())
+    # `B2562`. The account that sent this message, in a chat with participants
+    # (`src/chat_participants.py`). NULL is the chat owner's, as every message
+    # was before; kept when the account is erased, which reads as "Former
+    # member".
+    author_id = Column(String(36), nullable=True, index=True)
 
     # Timestamp
     timestamp = Column(DateTime, default=utcnow_naive)
@@ -855,6 +860,23 @@ class ChatDisclosure(Base):
     acknowledged_at = Column(DateTime, default=utcnow_naive)
 
 
+class ChatSnapshot(Base):
+    """`B2561`. A read-only copy of a chat as it was when its owner shared it
+    (team collaboration plan, phase 7). The words are copied, so a message
+    sent, edited or deleted later is not in it. Shared by grants of kind
+    ``snapshot`` (`src/access.py`); erased with its owner's account, and
+    withdrawn with its chat or when the chat takes a label."""
+    __tablename__ = "chat_snapshots"
+
+    id = Column(String, primary_key=True)
+    session_id = Column(String, nullable=False, index=True)
+    owner_id = Column(String(36), nullable=False, index=True)
+    title = Column(String, nullable=False, default="")
+    entries = Column(Text, nullable=False, default="[]")
+    message_count = Column(Integer, nullable=False, default=0)
+    taken_at = Column(DateTime, default=utcnow_naive, nullable=False)
+
+
 class LabelKey(Base):
     """A person's key for one label, stored wrapped by that label's
     key-encryption key (`B2411`). ``kek_id`` names which key wrapped it
@@ -868,6 +890,39 @@ class LabelKey(Base):
     kek_id = Column(String, nullable=False)
     created_at = Column(DateTime, default=utcnow_naive)
     rotated_at = Column(DateTime, nullable=True)
+
+
+class ChatParticipantKey(Base):
+    """`B2563`. A labeled chat's data key, wrapped for one person its owner
+    brought into it: by each of that person's own label keys in turn, as
+    `ChatDataKey` is by the owner's (team collaboration plan, phase 7). They
+    read and write the chat through this copy alone, so taking them out of
+    the chat deletes it, and shredding the chat deletes every copy with its
+    own key. ``label_set`` is the set it was wrapped for; a copy made for
+    another set does not open."""
+    __tablename__ = "chat_participant_keys"
+
+    session_id = Column(String, primary_key=True)
+    account_id = Column(String(36), primary_key=True)
+    label_set = Column(String, nullable=False)
+    wrapped_key = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive)
+
+
+class ChatParticipantDisclosure(Base):
+    """`B2563`. Someone the owner of a labeled chat brought into it read the
+    notice naming a cloud provider for it: one row per chat, provider and
+    person (`ChatDisclosure` is the owner's). Each person is told for
+    themselves before a turn of theirs reaches that provider."""
+    __tablename__ = "chat_participant_disclosures"
+
+    session_id = Column(String, ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True)
+    provider = Column(String, primary_key=True)
+    account_id = Column(String(36), primary_key=True)
+    provider_label = Column(String, nullable=True)
+    endpoint_id = Column(String, nullable=True)
+    baa_on_file = Column(Boolean, nullable=False, default=False, server_default=false())
+    acknowledged_at = Column(DateTime, default=utcnow_naive)
 
 
 class ChatDataKey(Base):
@@ -2563,6 +2618,11 @@ class ApolloTask(TimestampMixin, Base):
     #: `needs_info`, `destructive`, `design_shift` or `run_stopped`. NULL on a
     #: task that isn't asking, and on one the person put there themselves.
     ask_kind    = Column(String, nullable=True)
+    #: `B2567`. The member of a group space's group a goal in it is handed
+    #: to (an account id), who answers, starts, stops and finishes it there
+    #: (`src/apollo/group_spaces.py`). NULL: the keeper's alone, as before.
+    #: Added by `_migrate_add_goal_handoff_column`.
+    handed_to_id = Column(String(36), nullable=True, index=True)
 
     __table_args__ = (
         Index('ix_apollo_tasks_owner_state', 'owner', 'state', 'updated_at'),
@@ -2992,6 +3052,107 @@ class GroupMember(Base):
     added_by_id = Column(String(36), nullable=True)
 
     __table_args__ = (UniqueConstraint("group_id", "account_id", name="uq_group_members_group_account"),)
+
+
+class GroupLibraryItem(Base):
+    """`B2568`. One entry of a group's library: an agent, a skill or a
+    workflow a member offered the group (`src/group_library.py`), kept as the
+    text it was offered as (`AGENT.md`, `SKILL.md`, or the workflow's file).
+    `state` is `waiting` for a manager, `approved`, `declined` or `withdrawn`.
+    Ids are permanent account ids. A new table (`create_all` is its
+    migration)."""
+    __tablename__ = "group_library_items"
+
+    id          = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    group_id    = Column(String(36), ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind        = Column(String(16), nullable=False)
+    ref         = Column(String(120), nullable=False)
+    name        = Column(String(200), nullable=False)
+    text        = Column(Text, nullable=False)
+    state       = Column(String(16), nullable=False, default="waiting", index=True)
+    proposed_by = Column(String(36), nullable=True, index=True)
+    proposed_at = Column(DateTime, nullable=False, default=utcnow_naive)
+    decided_by  = Column(String(36), nullable=True)
+    decided_at  = Column(DateTime, nullable=True)
+    note        = Column(Text, nullable=True)
+
+
+class CodeProject(Base):
+    """`B2564`. Team collaboration plan, phase 8: a Code project its owner
+    shared. The folder moved out of their own projects folder into one of its
+    own, `<projects root>/group/<slug>` in the workstation
+    (`workstation.protocol.SHARED_PROJECTS_DIR`), given to a Unix group of the
+    people who edit it. Who may open it is the grants table's (`kind`
+    "project", `ref` this id); the owner is an account id, so a rename moves
+    nothing. New table, so `create_all` is its whole migration."""
+    __tablename__ = "code_projects"
+
+    id         = Column(String(36), primary_key=True)
+    slug       = Column(String(40), nullable=False, unique=True)
+    name       = Column(String(200), nullable=False, default="")
+    path       = Column(Text, nullable=False)
+    moved_from = Column(Text, nullable=False, default="")
+    owner_id   = Column(String(36), nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
+class CodeReviewRequest(Base):
+    """`B2566`. Team collaboration plan, phase 8: one person asking another to
+    review their change in a shared Code project (`src/code_reviews.py`).
+    `files` is a JSON list of the project's paths; `state` is `open`,
+    `approved`, `changes` or `withdrawn`. Both people are account ids, so a
+    rename moves nothing and an erased person shows as "Former member"; what
+    either wrote stays. New table, so `create_all` is its whole migration."""
+    __tablename__ = "code_review_requests"
+
+    id           = Column(String(36), primary_key=True)
+    project_id   = Column(String(36), nullable=False, index=True)
+    requester_id = Column(String(36), nullable=False, index=True)
+    reviewer_id  = Column(String(36), nullable=False, index=True)
+    files        = Column(Text, nullable=False, default="[]")
+    note         = Column(Text, nullable=False, default="")
+    state        = Column(String(16), nullable=False, default="open")
+    answer       = Column(Text, nullable=False, default="")
+    created_at   = Column(DateTime, nullable=False, default=utcnow_naive)
+    answered_at  = Column(DateTime, nullable=True)
+
+
+class WorkstationPair(Base):
+    """`B2570`. Team collaboration plan, phase 10: a pair view. The owner of a
+    workstation invited someone in a group with them to watch their screen;
+    the guest joins or declines, and while joined the owner may hand them the
+    mouse and keyboard (`control`) and take it back (`src/workstation_pairs.py`).
+    `state` is `invited`, `joined`, `declined` or `ended`. Ids are permanent
+    account ids. A new table (`create_all` is its migration)."""
+    __tablename__ = "workstation_pairs"
+
+    id            = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    owner_id      = Column(String(36), nullable=False, index=True)
+    guest_id      = Column(String(36), nullable=False, index=True)
+    group_id      = Column(String(36), nullable=True)
+    state         = Column(String(16), nullable=False, default="invited", index=True)
+    control       = Column(Boolean, nullable=False, default=False)
+    invited_at    = Column(DateTime, nullable=False, default=utcnow_naive)
+    joined_at     = Column(DateTime, nullable=True)
+    control_since = Column(DateTime, nullable=True)
+    ended_at      = Column(DateTime, nullable=True)
+
+
+class WorkstationWatch(Base):
+    """`B2570`. Who is looking at a workstation screen not their own, for the
+    banner its owner sees: an admin watching (`kind` `admin`, audited as each
+    watch starts) or a pair guest (`pair`). `last_seen` moves while they look;
+    a mark older than `src.workstation_pairs.LAPSE_S` is nobody looking. One
+    row per (screen, watcher, kind). A new table."""
+    __tablename__ = "workstation_watches"
+    __table_args__ = (UniqueConstraint("account_id", "watcher_id", "kind", name="uq_workstation_watch"),)
+
+    id          = Column(Integer, primary_key=True, autoincrement=True)
+    account_id  = Column(String(36), nullable=False, index=True)
+    watcher_id  = Column(String(36), nullable=False, index=True)
+    kind        = Column(String(8), nullable=False)
+    first_seen  = Column(DateTime, nullable=False, default=utcnow_naive)
+    last_seen   = Column(DateTime, nullable=False, default=utcnow_naive)
 
 
 class Grant(Base):
@@ -5418,6 +5579,8 @@ def init_db():
     _migrate_add_collab_document_columns()       # `B2557`
     _migrate_add_page_layout_columns()           # `B2558`
     _migrate_add_template_scope_columns()        # `B2559`
+    _migrate_add_chat_author_column()            # `B2562`
+    _migrate_add_goal_handoff_column()           # `B2567`
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -5755,6 +5918,40 @@ SEED_LABELS = (
          cloud_policy="local_only", key_mode="strict", isolation="airgap",
          export_allowed=False, enabled=False),
 )
+
+
+def _migrate_add_chat_author_column(bind=None):
+    """`B2562`. Who sent a message in a chat (`chat_messages.author_id`),
+    team collaboration phase 7. NULL is how every message read before a chat
+    had participants: its owner's. Nullable and idempotent, as `B2557`'s."""
+    bind = bind or engine
+    try:
+        if "chat_messages" not in set(inspect(bind).get_table_names()):
+            return
+        with bind.begin() as conn:
+            have = {c["name"] for c in inspect(conn).get_columns("chat_messages")}
+            if "author_id" not in have:
+                conn.execute(text("ALTER TABLE chat_messages ADD COLUMN author_id VARCHAR(36)"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("chat author column migration failed: %s", e)
+
+
+def _migrate_add_goal_handoff_column(bind=None):
+    """`B2567`. Who a goal in a group space is handed to
+    (`apollo_tasks.handed_to_id`), team collaboration phase 9. NULL is every
+    goal before it: its keeper's alone. Nullable and idempotent."""
+    bind = bind or engine
+    try:
+        if "apollo_tasks" not in set(inspect(bind).get_table_names()):
+            return
+        with bind.begin() as conn:
+            have = {c["name"] for c in inspect(conn).get_columns("apollo_tasks")}
+            if "handed_to_id" not in have:
+                conn.execute(text("ALTER TABLE apollo_tasks ADD COLUMN handed_to_id VARCHAR(36)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_apollo_tasks_handed_to_id "
+                              "ON apollo_tasks (handed_to_id)"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("goal hand-off column migration failed: %s", e)
 
 
 def _seed_sensitivity_labels(bind=None):

@@ -276,6 +276,8 @@ def move(db, owner: str, task, space_id: Any) -> None:
     if task.parent_id:
         raise ApolloRefused("A sub-task moves with its parent.", 409)
     to = S.resolve(db, owner, space_id)
+    if to != task.space_id:
+        task.handed_to_id = None     # `B2567`: a hand-off belongs to the group space it was made in
     todo, seen = [task], set()
     while todo:
         t = todo.pop()

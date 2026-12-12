@@ -447,7 +447,7 @@ def setup_agent_routes(task_scheduler=None) -> APIRouter:
             body = await _body(request)
         except H.HireRefused as r:
             return _refused(r.sentence, r.status)
-        m = get_agent(user, agent_id)
+        m = await asyncio.to_thread(get_agent, user, agent_id)   # `B1223`: a group's library
         if m is None:
             return _refused(NO_SUCH_AGENT, 404)
         lacks = await _lacks_programs(m, user, body.get("inputs"))     # `B1623`
@@ -517,7 +517,7 @@ def setup_agent_routes(task_scheduler=None) -> APIRouter:
             body = await _body(request)
         except H.HireRefused as r:
             return _refused(r.sentence, r.status)
-        m = get_agent(user, agent_id)
+        m = await asyncio.to_thread(get_agent, user, agent_id)   # `B1223`: a group's library
         if m is None:
             return _refused(NO_SUCH_AGENT, 404)
         lacks = await _lacks_programs(m, user, body.get("inputs"))     # `B1623`
@@ -623,7 +623,7 @@ def setup_agent_routes(task_scheduler=None) -> APIRouter:
         except H.HireRefused as r:
             return _refused(r.sentence, r.status)
         user = get_current_user(request)
-        agents, _broken = catalogue(user)
+        agents, _broken = await asyncio.to_thread(catalogue, user)   # `B1223`: a group's library is read from the database
         got = suggest(str(body.get("text") or ""), agents,
                       skip=[str(x) for x in (body.get("skip") or []) if isinstance(x, str)][:200])
         return got or {}

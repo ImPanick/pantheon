@@ -165,11 +165,26 @@ def setup_label_routes(session_manager=None, memory_manager=None, memory_vector=
         finally:
             db.close()
 
+    def _chat_for_notice(db, sid: str, user: str):
+        """The chat, and the account id of someone in it who is not its owner
+        (`B2563`), or None for its owner. Anyone else: *not found*."""
+        try:
+            return _own_chat(db, sid, user), None
+        except HTTPException:
+            from src import chat_participants as cp
+            from src.design_access import AccessRefused
+            try:
+                chat, _ = cp.chat_access(db, user, sid, send=True)
+            except AccessRefused as e:
+                raise HTTPException(e.status, e.sentence)
+            return chat, cp.account_id_of(user)
+
     @router.post("/session/{sid}/disclosures")
     def acknowledge_disclosure(sid: str, body: DisclosureIn, user: str = Depends(require_user)):
         """The owner chose "Send to <provider>" on the notice: kept for this
         chat and provider, and audited. Only a labeled chat's owner can, and
-        only for a cloud model its labels let it reach."""
+        only for a cloud model its labels let it reach. `B2563`: someone the
+        owner let send to it can too, for themselves alone."""
         from src import chat_disclosures as _disclosures
         from src import route_locality
         from src.chat_labels import route_guard
@@ -178,7 +193,7 @@ def setup_label_routes(session_manager=None, memory_manager=None, memory_vector=
             raise HTTPException(400, "That model runs on this server; there is nothing to name.")
         db = SessionLocal()
         try:
-            row = _own_chat(db, sid, user)
+            row, participant = _chat_for_notice(db, sid, user)
             if not row.label_set:
                 raise HTTPException(400, "This chat has no labels, so it needs no notice.")
             guard = route_guard(db, sid, user)
@@ -187,11 +202,12 @@ def setup_label_routes(session_manager=None, memory_manager=None, memory_vector=
                 raise HTTPException(409, sentence or "This chat's labels keep it from that model.")
             try:
                 out = _disclosures.acknowledge(db, session_id=sid, owner=user, url=url,
-                                               label_set=row.label_set)
+                                               label_set=row.label_set, participant=participant)
             except ValueError as exc:
                 raise HTTPException(400, str(exc))
             db.commit()
-            _disclosures.audit_ack(out, session_id=sid, owner=user, label_set=row.label_set)
+            _disclosures.audit_ack(out, session_id=sid, owner=row.owner if participant else user,
+                                   label_set=row.label_set, actor=user)
             return {"ok": True, "disclosure": {k: out[k] for k in
                                                ("provider", "provider_label", "baa_on_file",
                                                 "acknowledged_at")}}

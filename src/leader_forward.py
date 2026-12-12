@@ -5,7 +5,8 @@ With more than one copy on one database, one of them holds the duties lease
 and runs the scheduled tasks and workflows (`src/leader.py`). What a running
 task is doing lives in that copy's memory: which tasks are running, the stop
 switch for each, the question a workflow step is waiting on, the card a run
-is parked behind. A person's browser is sent to whichever copy serves them,
+is parked behind, and the live documents of the Code window (`B2569`). A
+person's browser is sent to whichever copy serves them,
 so *Run now*, *Stop*, the answer to a workflow's question, or the list of
 what is waiting would reach a copy that knows none of it.
 
@@ -39,6 +40,9 @@ FORWARDED = (
     re.compile(r"^/api/apollo/tasks(?:/|$)"),
     re.compile(r"^/api/assistant/run(?:/|$)"),
     re.compile(r"^/api/agents/[^/]+/try/?$"),
+    # `B2569`: the live documents of the Code window are kept by the same copy,
+    # so every editor of a file meets in one document (`src/code_live.py`).
+    re.compile(r"^/api/code/live/"),
 )
 
 #: Set on a request one copy passes to another, naming the copy that passed it.

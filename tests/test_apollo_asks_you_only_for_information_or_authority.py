@@ -73,7 +73,10 @@ async def test_a_lead_that_runs_out_of_its_own_time_carries_on_from_its_plan(goa
     """The prep-checks goal: its 20 minutes ran out with its plan open. The
     lead goes back to its plan instead of the goal asking you."""
     import src.task_scheduler as task_scheduler
-    monkeypatch.setattr(task_scheduler, "task_timeout_seconds", lambda task: 1)
+    # The run has to record its plan before its time runs out, or there is no
+    # open plan to go back to and the goal rightly asks you. One second lost
+    # that race on a loaded CI runner (PR 273, 2026-12-12); five leaves room.
+    monkeypatch.setattr(task_scheduler, "task_timeout_seconds", lambda task: 5)
     w = goal_world
     w.says("Ops lead",
            [plan("Check the disk", "Check the packages", done=1), hold("Still reading the packages.")],

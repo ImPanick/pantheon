@@ -163,6 +163,14 @@ def check_readiness(auth_manager=None) -> Dict[str, object]:
     )
     checks["local_first"] = {"ok": True, "local": local_first}
 
+    # `B2569`: the line between copies (informational, never fatal: a copy
+    # whose line is down still serves its own people).
+    try:
+        from src import bus
+        checks["bus"] = bus.status()
+    except Exception as e:
+        checks["bus"] = {"ok": True, "kind": "unknown", "note": f"{e.__class__.__name__}"}
+
     ready = all(bool(c.get("ok")) for c in checks.values())
     return {
         "ready": ready,
