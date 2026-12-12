@@ -171,7 +171,7 @@ def kind_of(path: str, filename: str = "") -> str:
         if tarfile.is_tarfile(path):
             return "tar"
     except (OSError, EOFError, tarfile.TarError):
-        pass
+        pass  # unreadable as a tar too: the refusal below says so in words
     raise ArchiveError(f"That file isn’t an archive this can read. Use {SUPPORTED_TEXT}.")
 
 
