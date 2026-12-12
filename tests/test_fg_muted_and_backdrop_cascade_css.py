@@ -503,11 +503,14 @@ def test_the_three_populations_hold_at_their_counts():
     # 939 -> 943, 931 -> 935 bare: the orb's attention bubble (`B2516`), four
     # `color:` sites: its what-to-expect line, its stop count, its disabled
     # back step and its close mark. Text, secondary on purpose.
-    assert len(uses) == 943, f"expected 943 uses of --fg-muted, found {len(uses)}"
+    # 943 -> 946, 935 -> 938 bare: the inbox (`B2555`), three `color:` rungs
+    # mixed toward `--fg`: the empty inbox's line, a notification's text and
+    # its time. Text, secondary on purpose.
+    assert len(uses) == 946, f"expected 946 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 935, (
-        f"expected 935 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 938, (
+        f"expected 938 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -591,7 +594,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 916 -> 919: the Roles card's three (above).
     # 919 -> 920: More instance settings' message line (above).
     # 920 -> 924: the orb's attention bubble's four (above).
-    assert tally == {"color": 924, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 924 -> 927: the inbox's three (above).
+    assert tally == {"color": 927, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():

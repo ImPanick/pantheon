@@ -252,8 +252,30 @@ def add_note(db, user: Optional[str], access: Access, text: Any, selector: Any =
     row = DesignNote(id=uuid.uuid4().hex, kind=access.kind, owner=access.owner or "", project=access.project,
                      ref=access.ref, author=user or "", text=body, selector=sel)
     db.add(row)
+    _tell_mentioned(db, user, access, body)
     db.commit()
     return public_note(row)
+
+
+def _can_open(db, access: Access, name: str) -> bool:
+    if name == access.owner:
+        return True
+    owner_id = account_id_of(access.owner)
+    scope = access.project if access.kind == "design" else ""
+    return grants.resolve(db, account_id_of(name), access.kind, access.ref, owner_id=owner_id,
+                          scope=scope) in grants.ROLES
+
+
+def _tell_mentioned(db, user: Optional[str], access: Access, text: str) -> None:
+    """`B2555`. Each person named with `@` who can open the design hears of it."""
+    from src import mentions, notifications
+    ids = mentions.mentioned(text, can_open=lambda name: _can_open(db, access, name))
+    if not ids:
+        return
+    what = "design" if access.kind == "design" else "design system"
+    notifications.queue(db, ids, kind="mention", actor_id=account_id_of(user),
+                        title=f"{user} mentioned you in a note on the {what} {access.name or access.ref}"[:200],
+                        body=text, subject=f"{access.kind}:{access.owner}:{access.project}:{access.ref}")
 
 
 def remove_note(db, user: Optional[str], note_id: str, access: Access) -> None:

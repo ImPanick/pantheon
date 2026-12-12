@@ -242,6 +242,7 @@ def give(db, *, kind: str, ref: Any, owner_id: str, principal_id: str, role: str
         # session would not find this row and would add a duplicate.
         db.flush()
         _audit(db, auth, "grant", row, by=by, detail={"role": role})
+        _tell(db, auth, row, by)
         return row
     was = row.role
     row.label = (label or row.label or str(ref))[:200]
@@ -250,6 +251,26 @@ def give(db, *, kind: str, ref: Any, owner_id: str, principal_id: str, role: str
         row.updated_at = _now()
         _audit(db, auth, "grant_role", row, by=by, detail={"from": was, "to": role})
     return row
+
+
+def _members_now(db, group_id: str) -> List[str]:
+    from core.database import GroupMember
+    return [r[0] for r in db.query(GroupMember.account_id).filter(
+        GroupMember.group_id == group_id, GroupMember.left_at.is_(None)).all()]
+
+
+def _tell(db, auth, row, by: Optional[str]) -> None:
+    """`B2555`. The person a thing was shared with, or each member of the
+    group, finds it in their inbox once the share is committed."""
+    from src import notifications
+    who = [row.principal_id] if row.principal_kind == "account" else _members_now(db, row.principal_id)
+    what = KIND_WORDS.get(row.kind, row.kind)
+    to = "you" if row.principal_kind == "account" else f"your group {_who(auth, 'group', row.principal_id) or ''}".strip()
+    article = "an" if row.role[0] in "aeiou" else "a"
+    notifications.queue(db, who, kind="share", actor_id=auth.account_id(by) if by else None,
+                        title=f"{by or 'Someone'} shared the {what} {row.label} with {to} as {article} {row.role}"[:200],
+                        link=f"#/boards/{row.ref}" if row.kind == "board" else "",
+                        subject=f"{row.kind}:{row.ref}")
 
 
 def take_back(db, row, *, by: Optional[str], as_admin: bool = False, auth: Any = None) -> None:

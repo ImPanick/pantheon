@@ -265,6 +265,9 @@ function buildFixture(document) {
     'search',
     'integrations',
     'email',
+    // `B2555`, 2026-12-11. Settings → Notifications: everyone's own way of
+    // hearing from their inbox, and the push card that moved from Reminders.
+    'notifications',
     'reminders',
     'appearance',
     'shortcuts',
@@ -418,6 +421,7 @@ function moduleSource(relativePath) {
       'search',
       'integrations',
       'email',
+      'notifications', // `B2555` — see the fixture list above
       'reminders',
       'appearance',
       'shortcuts',
@@ -470,7 +474,8 @@ function moduleSource(relativePath) {
     ['tools', 'users', 'embeddings', 'networks', 'system',
       'services', 'added-models', 'ai', 'voice', 'search', 'reminders',
       'forge', 'access'].every(id => context.isAdminOnlySettingsTab(id))
-      && ['integrations', 'workstation', 'appearance', 'account']
+      // `B2555`: Notifications is everyone's, push card included.
+      && ['integrations', 'workstation', 'appearance', 'account', 'notifications']
         .every(id => !context.isAdminOnlySettingsTab(id)),
   );
 
@@ -485,7 +490,7 @@ function moduleSource(relativePath) {
     'Settings registry exposes group membership in sidebar order',
     context.getSettingsPanelsForGroup('communications')
       .map(panel => panel.id)
-      .join(',') === 'integrations,email,reminders',
+      .join(',') === 'integrations,email,notifications,reminders',   // `B2555`
   );
 
   check(

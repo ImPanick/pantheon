@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// static/js/settings/push.js — Settings → Reminders → "Push to your devices".
+// static/js/settings/push.js — Settings → Notifications → "Push to your devices"
+// (moved from Reminders by `B2555`, since everyone has it now).
 //
 // `B1832`. Turns Web Push on or off for the browser this page is open in, lists
 // the person's devices, removes one, and sends a test. The server half is

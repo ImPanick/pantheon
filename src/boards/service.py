@@ -803,7 +803,21 @@ def comment(db, actor: Actor, card_id: Any, body: Any, *, reply_to: Any = None):
                       reply_to=str(reply_to) if reply_to else None)
     db.add(row)
     record(db, board, card, "commented", actor, comment=row.id)
+    _tell_mentioned(db, actor, board, card, text)
     return row
+
+
+def _tell_mentioned(db, actor: Actor, board, card, text: str) -> None:
+    """`B2555`. Each person named with `@` who can open the board hears of it."""
+    from src import mentions, notifications
+    ids = mentions.mentioned(text, can_open=lambda name: role_of(board, name) is not None)
+    if not ids:
+        return
+    ref = f"{board.key}-{card.number}"
+    who = f"{actor.agent} for {actor.person}" if actor.is_agent else actor.person
+    notifications.queue(db, ids, kind="mention", actor_id=account_id_of(actor.person),
+                        title=f"{who} mentioned you on {ref}: {card.title}"[:200], body=text,
+                        link=f"#/boards/{board.id}/{ref}", subject=f"board:{board.id}:{card.id}")
 
 
 def link(db, actor: Actor, card_id: Any, other_id: Any, kind: Any = "relates"):

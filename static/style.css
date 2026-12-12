@@ -54391,3 +54391,56 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
   font-weight: 500;
   background: transparent;
 }
+
+/* `B2555`. The inbox: a bell beside Settings with its unread count, and the
+   list it opens above the sidebar's foot. */
+:root {
+  /* the inbox and the "@name" list: anchored popovers, the popover tier */
+  --collab-z-pop: 300;
+}
+.inbox-bell { position: relative; }
+.inbox-bell-count {
+  position: absolute; top: 1px; right: 0;
+  min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px;
+  background: var(--fg); color: var(--bg);
+  font-size: 10px; font-weight: 600; line-height: 15px; text-align: center;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.inbox-panel {
+  position: fixed; left: 12px; bottom: 60px; z-index: var(--collab-z-pop);
+  width: min(360px, calc(100vw - 24px)); max-height: min(520px, 70vh);
+  display: flex; flex-direction: column;
+  background: var(--bg-elev, var(--bg)); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 12px 32px var(--shadow-ink-4);
+}
+.inbox-panel[hidden] { display: none; }
+.inbox-panel-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.inbox-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; }
+.inbox-empty { padding: 14px 12px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); font-size: 13px; line-height: 1.5; }
+.inbox-item-btn {
+  display: grid; gap: 2px; width: 100%; padding: 8px 12px 8px 18px;
+  background: none; border: none; color: inherit; text-align: left; cursor: pointer; position: relative;
+}
+.inbox-item-btn:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.inbox-item.is-unread .inbox-item-btn::before {
+  content: ''; position: absolute; left: 7px; top: 14px;
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+}
+.inbox-item.is-unread .inbox-item-title { font-weight: 600; }
+.inbox-item-title { font-size: 13px; }
+.inbox-item-body { font-size: 12px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-item-when { font-size: 11px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+
+/* `B2555`. "@name" in a comment box: the people it could be. */
+.bd-comment-f, .design-note-form { position: relative; }
+.mention-list {
+  position: absolute; left: 0; top: 100%; z-index: var(--collab-z-pop); margin: 2px 0 0; padding: 4px 0;
+  min-width: 220px; max-width: 360px; list-style: none;
+  background: var(--bg-elev, var(--bg)); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow-ink-4);
+}
+.mention-list[hidden] { display: none; }
+.mention-list li { padding: 5px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mention-list li[aria-selected="true"], .mention-list li:hover { background: color-mix(in srgb, var(--fg) 9%, transparent); }

@@ -8,6 +8,7 @@
 // decides every write by that same role (`src/design_access.py`) — a hidden
 // button here is a convenience, never the control.
 import { offerPeople } from '../peoplePicker.js';   // `B2552`
+import { offerMentions } from '../mentions.js';   // `B2555`
 
 export const ROLE_WORDS = {
   viewer: 'can look at it',
@@ -141,12 +142,13 @@ export function drawCollab(box, item, ctx) {
     add = _el('form', 'design-note-form');
     const text = document.createElement('textarea');
     text.rows = 2;
-    text.placeholder = 'A note for the people working on it';
+    text.placeholder = 'A note for the people working on it. @name tells a person';
     text.setAttribute('aria-label', 'New note');
     const go = _el('button', 'design-btn', 'Add note');
     go.type = 'submit';
     add.appendChild(text);
     add.appendChild(go);
+    offerMentions(text);   // `B2555`: "@name" tells someone who can open it
     add.addEventListener('submit', async (e) => {
       e.preventDefault();
       const selector = ctx.selected ? ctx.selected() : null;

@@ -643,6 +643,7 @@ def export_owner(app_state: Any, username: str, *, auth_manager: Any) -> Dict[st
             _export_chats(zf, app_state, name, manifest)
             _export_tables(zf, keys, manifest)
             _export_grants(zf, name, auth_manager, manifest)
+            _export_notifications(zf, name, auth_manager, manifest)
             _export_files(zf, app_state, keys, manifest)
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
             zf.writestr("README.txt", _README)
@@ -785,6 +786,18 @@ def _export_grants(zf, name, auth_manager, manifest):
     if out["given"] or out["received"]:
         zf.writestr("database/grants.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
         manifest["counts"]["grants"] = len(out["given"]) + len(out["received"])
+
+
+def _export_notifications(zf, name, auth_manager, manifest):
+    """`B2555`. Their inbox and how they chose to hear about it."""
+    from src.notifications import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, no inbox
+        return
+    out = export_for(account_id)
+    zf.writestr("database/notifications.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
+    manifest["counts"]["notifications"] = len(out["notifications"])
 
 
 def _export_files(zf, app_state, keys, manifest):

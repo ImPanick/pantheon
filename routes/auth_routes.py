@@ -1350,6 +1350,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         dropped = forget_grants(account_id)
         if dropped:
             report.setdefault("erased", {})["shares"] = dropped
+        # `B2555`: their inbox and how they heard about it.
+        from src.notifications import forget_account as forget_inbox
+        cleared = forget_inbox(account_id)
+        if cleared:
+            report.setdefault("erased", {})["notifications"] = cleared
         if report["left"]:
             auth_manager.hold_name(username, account_id=account_id, left=report["left"])
         auth_manager.record_deleted_account(username, account_id,
