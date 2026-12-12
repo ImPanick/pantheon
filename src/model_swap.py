@@ -450,6 +450,17 @@ def make_room(url: str, model: str, *, refused: bool = False) -> Optional[Dict[s
     return p
 
 
+def is_loaded(url: str, model: str) -> Optional[bool]:
+    """`B2580`. Whether the model server at `url` says `model` is loaded now,
+    read fresh (a cached reading may be from before it loaded); None when no
+    LM Studio or Ollama answers there. Asked before a model the server once
+    refused is refused again: a model it has loaded since is never skipped."""
+    view = read(url, fresh=True)
+    if view is None:
+        return None
+    return any(_same(r.model, model) for r in view.loaded)
+
+
 def may_make_room(url: str, model: str) -> bool:
     """Whether a refused load is worth trying again: the server can unload on
     request and has another model loaded."""
