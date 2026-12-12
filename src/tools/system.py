@@ -1656,6 +1656,23 @@ _APP_API_BLOCKLIST_METHOD_PATH = (
     # language due_date parsing, timezone, dedup, and tag/category
     # normalization. Hitting the raw endpoint via app_api saves a
     # note/event with the wrong fields, no reminder, or the wrong tz.
+    # The owner's audit, 2026-12-12. The board's routes act as the person:
+    # moving a card to Done, changing a board's autopilot, claiming any card.
+    # An agent works a board through the `board` tool, which holds it to the
+    # cards it was handed and leaves Done to the person (`src/boards/service`).
+    ("POST",   "/api/boards"),
+    ("PATCH",  "/api/boards"),
+    ("PUT",    "/api/boards"),
+    ("DELETE", "/api/boards"),
+    # A group's members can read what is shared with the group: adding,
+    # removing or re-roling them changes who sees the person's work, which is
+    # the person's (or the group's admin's) call. The routes would act as the
+    # person with an admin's powers; an agent changes a group with the
+    # `collab` tool, never as an admin (`B2572`).
+    ("POST",   "/api/groups"),
+    ("PATCH",  "/api/groups"),
+    ("PUT",    "/api/groups"),
+    ("DELETE", "/api/groups"),
     ("POST",   "/api/notes"),
     ("PUT",    "/api/notes"),
     ("DELETE", "/api/notes"),
@@ -1788,6 +1805,10 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
         if _match_path.startswith("/api/chat/steer"):
             # `B1954`: a steer is delivered to the run as the person's words.
             return {"error": "Steering a run from here would put my words into it as yours, as a course correction from you, so the run would take orders from me as if you had sent them. Only you can steer a run, from the chat window. To pass a message to another chat I use `send_to_session`.", "exit_code": 1}
+        if _match_path.startswith("/api/boards"):
+            return {"error": "The board's own routes act as you, so they'd let me move a card to Done or change a board's settings, which are yours. I work a board with the `board` tool, which keeps me to the cards I hold.", "exit_code": 1}
+        if _match_path.startswith("/api/groups"):
+            return {"error": "The group routes act as you, admin powers and all. I change a group with the `collab` tool, which keeps to what your place in the group allows and asks you first once I've read something someone else wrote. What only an admin may do stays yours, from the Groups page.", "exit_code": 1}
         if "/api/email/accounts" in _match_path:
             return {"error": "Don't use /api/email/accounts via app_api — it is owner-filtered in tool context and may return empty. Use the `list_email_accounts` email tool, then pass `account` to list_emails/read_email.", "exit_code": 1}
         if _match_path.startswith("/api/cookbook/servers") or _match_path.startswith("/api/cookbook/hf-token"):

@@ -32,8 +32,10 @@ def test_every_tool_a_turn_can_offer_is_on_the_map():
 def test_the_whole_index_stays_tiny():
     # The owner's baseline (2026-11-07): a whole session under 7k tokens of
     # tool input. The index of the whole suite is under ~650 tokens.
+    # `B2572`: 2,639 characters once `collab` joined (dev was at 2,598), so the
+    # ceiling is 2,700, about 675 tokens, still far inside the 7k session.
     text = index_text(selectable_tool_names())
-    assert len(text) < 2600, len(text)
+    assert len(text) < 2700, len(text)
 
 
 def test_the_index_names_the_workstation_desktop_in_the_person_s_words():

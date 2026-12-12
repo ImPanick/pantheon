@@ -140,6 +140,7 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "search_chats": "Search past session transcripts across chats.",
     # `B1621`.
     "read_chat": "Read one of the user's own past chats through, in order, a page at a time — to summarise or quote a whole conversation.",
+    "collab": "Working with other people in Pantheon: the person's groups and their members (make one, add or remove someone, change a role), their notifications and how they hear about them, sharing a document or template with a person or group, what's shared with them, filling a template (an invoice, a letter) into a new document, and their saved signatures.",
     "board": "The person's Kanban boards in Pantheon (Pantheon Boards, part of Apollo): list boards and cards, read a card, file one, move it, claim it, write its plan and notes, tick its checklist, comment, link cards, propose a lead, or hand a card to an Apollo goal.",
     "apollo": "Apollo's tasks, notebook and what it knows about the person: make a task led by a roster agent, ask its one question, keep a note or a stated or inferred fact.",
     "fleet": "An Apollo lead's team: find a roster agent that fits, hand it a sub-task or one question, research the web for ideas and outside facts, or put a decision to the person.",
@@ -790,6 +791,12 @@ class ToolIndex:
                    "can you reach", "is it reachable", "reachable", "connectivity",
                    "can't connect", "cannot connect", "my interfaces", "ip address"}):
             {"network"},
+        # `B2572`. Groups, notifications, shares, templates and signatures.
+        frozenset({"group", "groups", "my group", "team members", "add to the group",
+                   "who's in", "notification", "notifications", "share with", "shared with me",
+                   "share it with", "unshare", "template", "templates", "fill the template",
+                   "signature", "signatures"}):
+            {"collab"},
         # `B2465`. Pantheon Boards.
         frozenset({"board", "boards", "kanban", "the board", "card", "cards", "backlog", "sprint",
                    "ticket", "tickets", "in progress", "move the card", "file a card", "triage",

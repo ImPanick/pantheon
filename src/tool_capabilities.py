@@ -317,6 +317,17 @@ _register(
     ToolEffect.WRITE_PRIVATE,
 )
 _register(
+    # `B2572`: groups, notifications, shares, templates and signatures
+    # (`src/tools/collab.py`). Everything it changes is inside Pantheon, so
+    # it is not `external_side_effect` ("outside this app"), which would also
+    # withhold its reads from a chat held inside (`B2427`). A write is gated
+    # once outside content has come in, as every `write_private` is. Each
+    # action's own effects are `_ACTION_CAPABILITIES`'.
+    {"collab"},
+    ToolEffect.WRITE_PRIVATE,
+    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
+)
+_register(
     {
         "ai_draft_email_reply",
         "create_session",
@@ -976,6 +987,7 @@ _ACTION_DEFAULTS: Mapping[str, str] = MappingProxyType(
         "apollo": "status",
         "fleet": "roster",
         "board": "boards",      # `B2465`: `src/boards/tool.parse`'s default
+        "collab": "groups",     # `B2572`: `src/tools/collab.parse`'s default
         "subtask": "start",      # `B2329`: the tool's own default
     }
 )
@@ -1007,10 +1019,26 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                  "checkout": "branch", "switch": "branch", "ci": "commit",
                                  "fetch": "pull", "publish": "push", "pr": "pull_request",
                                  "merge_request": "pull_request", "mr": "pull_request"}),
+        # The spellings `src/boards/tool.parse` accepts, so the action the
+        # gate classifies is the action the board runs (`show` is a read).
+        "board": MappingProxyType({"show": "get", "view": "get", "create": "add", "new": "add",
+                                   "edit": "update", "boards_list": "boards",
+                                   "create_board": "new_board", "notes": "note", "check": "tick",
+                                   "sync_issues": "issues", "import_issues": "issues"}),
+        # `B2572`. The spellings `src/tools/collab.parse` accepts.
+        "collab": MappingProxyType({"list_groups": "groups", "my_groups": "groups",
+                                    "show_group": "group", "create_group": "new_group",
+                                    "rename_group": "change_group", "archive_group": "change_group",
+                                    "add": "add_member", "invite": "add_member",
+                                    "remove": "remove_member",
+                                    "notifications": "inbox", "read": "mark_read",
+                                    "settings": "notify_settings", "list_shares": "shares",
+                                    "unshare_with": "unshare", "list_templates": "templates",
+                                    "use_template": "fill", "fill_template": "fill"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
         "ledger_table": MappingProxyType(
             {"create": "add", "new": "add", "post": "add", "record": "add",
-             "remove": "delete", "void": "delete",
+             "remove": "delete", "void": "update",
              "total": "sum", "totals": "sum", "summary": "sum", "summarise": "sum", "summarize": "sum",
              "query": "list", "search": "list", "find": "list", "show": "list",
              "bulk_add": "import", "import_rows": "import"}
@@ -1040,7 +1068,7 @@ class _ActionArgumentTooDeep(Exception):
 # `P16-20`: `network` too, so a bare `network reach 10.0.0.5 443` resolves its
 # action for the gate the same as the JSON form does.
 _LINE_ACTION_TOOLS = frozenset({"manage_memory", "manage_session", "network", "apollo", "fleet",
-                                "board"})
+                                "board", "collab"})
 
 # `B17`. A nesting depth beyond which we refuse to parse rather than ask CPython
 # to. `json.loads` recurses per level and raises `RecursionError`, which is a
@@ -1251,6 +1279,20 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
         # holds web reads to `ask` or `never` holds this too.
         "research": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                   result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+    }),
+    # `B2572`. Every read carries other people's words (a group's name and
+    # members, a notification, a template, what was shared), so every read
+    # arms the gate, as every private read does. Every write changes what
+    # Pantheon keeps, and the gate asks before it once outside content has
+    # come in.
+    "collab": MappingProxyType({
+        **{a: _capabilities(ToolEffect.READ_PRIVATE, result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED)
+           for a in ("groups", "group", "notify_settings", "shares", "signatures",
+                     "inbox", "templates", "template", "shared_with_me")},
+        **{a: _capabilities(ToolEffect.WRITE_PRIVATE)
+           for a in ("mark_read", "set_notify", "copy_template", "new_group",
+                     "change_group", "add_member", "set_role", "remove_member", "share", "unshare")},
+        "fill": _capabilities(ToolEffect.WRITE_PRIVATE, result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
     }),
     # `code-ide` P20 (`B2434`): only `run_tests` runs anything.
     "code": MappingProxyType({
