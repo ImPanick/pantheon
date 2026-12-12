@@ -508,11 +508,63 @@ export function compactedLine(got) {
   return parts.length ? `Context compacted: ${parts.join(', ')}.` : 'Context compacted.';
 }
 
+/* ── `B2540` · after a run: what the queue does, and Stop ── */
+
+/** What happens to the messages waiting in the queue when a run ends.
+ *  `stopped`: the person pressed Stop during it. `asked`: the agent is waiting
+ *  on their answer. `steered`: a Steer stopped the run to put a waiting
+ *  message in now. Gives `{ send }`: the index of the message to send now, or
+ *  -1 to leave the queue for the person. A Stop is the person's word that the
+ *  work stops: nothing waiting goes out behind it on its own, unless the Stop
+ *  was a Steer's, which sends the one it was for. */
+export function afterRunQueue({ queued = 0, stopped = false, asked = false, steered = false } = {}) {
+  if (!queued) return { send: -1 };
+  if (steered) return { send: 0 };
+  if (stopped || asked) return { send: -1 };
+  return { send: 0 };
+}
+
+/** The queue with message `i` taken out, and that message. */
+export function queueTake(queue, i) {
+  const q = Array.isArray(queue) ? queue.slice() : [];
+  if (!(i >= 0 && i < q.length)) return { queue: q, item: null };
+  const [item] = q.splice(i, 1);
+  return { queue: q, item };
+}
+
+/** The queue with message `i` put first, for a Steer that has to stop the
+ *  run to get it in. */
+export function queueFirst(queue, i) {
+  const { queue: rest, item } = queueTake(queue, i);
+  return item == null ? rest : [item, ...rest];
+}
+
+/** The queue with message `i` reading `text`; an edit to nothing deletes it. */
+export function queueEdit(queue, i, text) {
+  const q = Array.isArray(queue) ? queue.slice() : [];
+  if (!(i >= 0 && i < q.length)) return q;
+  const t = String(text == null ? '' : text);
+  if (!t.trim()) q.splice(i, 1);
+  else q[i] = t;
+  return q;
+}
+
+/** `B2541`: whether to ask the chat's model for the next step
+ *  (`POST /api/chat/next-step`, the main chat's own), because the reply wrote
+ *  none. Only when the newest turn is the agent's finished reply, nothing is
+ *  running, nothing waits on the person, and the reply neither named a step
+ *  nor said the work is done. */
+export function wantsNextStep({ step = null, busy = false, asked = false, turns = [] } = {}) {
+  if (busy || asked || step) return false;
+  const last = Array.isArray(turns) && turns.length ? turns[turns.length - 1] : null;
+  return !!(last && last.role === 'assistant' && !last.note && String(last.text || '').trim());
+}
+
 export default {
   REF_MAX_LINES, REF_MAX, parseRefs, escapePath, selectionRef, refAt, snippet, withReferences, bangCommand,
   intentOf, commandAt, commandsFor, modelFor, toolLine, turnsOf, cutBefore, markFor, applyDecisions, checkpointLabel,
   teamOptions, changedBy, nextStepOf, untilDone, UNTIL_DONE_MARK, UNTIL_DONE_PROMPT, isContinuation,
   UNTIL_PLAN_MARK, UNTIL_PLAN_PROMPT, PLAN_GO_PROMPT, planReady, planBoardLine, planGoPrompt,
   UNTIL_DONE_MAX_RUNS, UNTIL_DONE_IDLE, shouldContinue, AUTO_COMPACT_AT, contextOf, needsCompact, contextLine,
-  compactedLine,
+  compactedLine, afterRunQueue, queueTake, queueFirst, queueEdit, wantsNextStep,
 };

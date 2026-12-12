@@ -21,6 +21,11 @@
 
 /** How long a pull waits on the server, in ms. */
 export const PULL_WAIT_MS = 20000;
+/** `B2539`: how often a file open in a tab but not on screen asks for
+ *  changes, in ms. Only a file on screen holds a waiting pull: a browser opens
+ *  six connections to one server, and a waiting pull for every open tab took
+ *  them all, so opening one more file waited up to 20 s for a pull to end. */
+export const HIDDEN_PULL_MS = 4000;
 /** How long a burst of typing is gathered before it is sent, in ms. */
 export const PUSH_DELAY_MS = 30;
 
@@ -57,6 +62,9 @@ export function createLive(deps) {
   let peersSig = '';
   let fails = 0;
   let unsavedNow = false;     // `B2443`: the server's text differs from the file on disk
+  let shown = deps.shown !== false;   // `B2539`: on screen, so it waits on the server
+  let waiting = null;         // the AbortController of a waiting pull
+  let wake = null;            // ends the pause between a hidden file's pulls
   const wait = deps.wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const body = (extra) => ({ project, path, client: clientID, ...extra });
   const autosave = () => (deps.autosave ? !!deps.autosave() : true);
@@ -156,11 +164,11 @@ export function createLive(deps) {
     }
   }
 
-  async function _pullOnce(waitMs) {
+  async function _pullOnce(waitMs, signal) {
     const version = C.getSyncedVersion(shadow);
-    const got = await api('/api/code/live/pull', { method: 'POST', body: body({
-      version, wait_ms: waitMs, sel, peers_sig: peersSig,
-    }) });
+    const init = { method: 'POST', body: body({ version, wait_ms: waitMs, sel, peers_sig: peersSig }) };
+    if (signal) init.signal = signal;
+    const got = await api('/api/code/live/pull', init);
     // Another pull got here first: what this one brought is already applied.
     if (!stopped && C.getSyncedVersion(shadow) === version) _apply(got);
     return got;
@@ -171,16 +179,43 @@ export function createLive(deps) {
     pulling = true;
     while (!stopped) {
       try {
-        await _pullOnce(PULL_WAIT_MS);
+        if (shown) {
+          waiting = new AbortController();
+          await _pullOnce(PULL_WAIT_MS, waiting.signal);
+        } else {
+          await _pullOnce(0);
+        }
         fails = 0;
         if (C.sendableUpdates(shadow).length) _schedulePush();
+        if (!shown && !stopped) await _pause(HIDDEN_PULL_MS);
       } catch (e) {
+        if (e && e.name === 'AbortError') continue;   // put off screen: it asks again, briefly
         if (_fatal(e)) break;
         fails += 1;
         await wait(Math.min(15000, 500 * 2 ** Math.min(fails, 5)));
+      } finally {
+        waiting = null;
       }
     }
     pulling = false;
+  }
+
+  function _pause(ms) {
+    if (deps.wait) return deps.wait(ms);
+    return new Promise((done) => {
+      const t = setTimeout(() => { wake = null; done(); }, ms);
+      wake = () => { clearTimeout(t); wake = null; done(); };
+    });
+  }
+
+  /** `B2539`: the file is on screen (a waiting pull, changes at once) or
+   *  only in a tab (a short pull every `HIDDEN_PULL_MS`). */
+  function setShown(on) {
+    const next = !!on;
+    if (next === shown) return;
+    shown = next;
+    if (!shown && waiting) waiting.abort();
+    if (shown && wake) wake();
   }
 
   /** Changes typed here that the server hasn't confirmed yet. */
@@ -207,6 +242,8 @@ export function createLive(deps) {
   function stop() {
     stopped = true;
     clearTimeout(pushTimer);
+    if (waiting) waiting.abort();
+    if (wake) wake();
   }
 
   /** Close the file here: what's typed goes first, then the server is told.
@@ -230,6 +267,8 @@ export function createLive(deps) {
     save,
     leave,
     stop,
+    setShown,
+    isShown: () => shown,
     isLive: () => !stopped && !!shadow,
     text: () => (shadow ? shadow.doc.toString() : null),
   };
