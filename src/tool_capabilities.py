@@ -1783,6 +1783,28 @@ def _is_destructive_call(tool_name: Any, content: Any, files: Any = None) -> boo
         return True
 
 
+def _restorable_overwrite(tool_name: Any, content: Any, files: Any = None) -> bool:
+    """`B2525`. A `write_file` whose only destructive part is the file it
+    writes over (`B1660`), where that file is held by the project's checkpoint
+    in the workstation (`RunFiles.restorable`) and so can be put back from the
+    Code window. Every other destructive call — a deletion, a shell's `>`, a
+    patch, a file outside the project or one git ignores — is not, and Auto
+    still asks (`B1341`)."""
+    if tool_name not in _WRITE_TOOLS:
+        return False
+    restorable = getattr(files, "restorable", None)
+    if not callable(restorable):
+        return False
+    try:
+        if not restorable(content):
+            return False
+        # The write itself is not destructive by registration: only the
+        # file it replaces made it so.
+        return ToolEffect.DESTRUCTIVE not in capabilities_for_tool(tool_name).effects
+    except Exception:  # noqa: BLE001 — unreadable: ask, as `_is_destructive_call` does
+        return False
+
+
 def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) -> ToolCapabilities:
     """Classify a sealed multiplexed action; ambiguous actions fail high.
 
@@ -2987,11 +3009,17 @@ class ToolRunSecurityContext:
         # opt-out, in the direction of asking more rather than less, and a chat
         # that is not set to Auto is unaffected in either direction.
         if _is_destructive_call(tool_name, content, self.files):
-            logger.info(
-                "[approval] %s is destructive; asking even though this chat is "
-                "set to Auto (B1341)", tool_name,
-            )
-            return decision
+            if not _restorable_overwrite(tool_name, content, self.files):
+                logger.info(
+                    "[approval] %s is destructive; asking even though this chat is "
+                    "set to Auto (B1341)", tool_name,
+                )
+                return decision
+            # `B2525`: a `write_file` over a file the project's checkpoint
+            # holds can be undone from the Code window, so it is not what
+            # Auto's one exception is for.
+            logger.info("[approval] %s writes over a checkpointed file; Auto runs it "
+                        "(B2525)", tool_name)
         #
         # Nothing about the refusal is discarded except the refusal: the
         # effects that tripped and how well the tool is understood ride along

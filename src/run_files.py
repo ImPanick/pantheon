@@ -117,12 +117,17 @@ class RunFiles:
         self.listed: dict = {str(k): sorted(str(n) for n in v)
                              for k, v in dict(carried.get("listed") or {}).items()
                              if isinstance(v, (list, tuple))}
+        # `B2525`. Workstation keys → whether the project's checkpoint holds
+        # the file as it was when the run looked (`kept_by_checkpoint`): a
+        # write over it can be put back from the Code window's review pane.
+        self.kept: dict = {str(k): bool(v) for k, v in dict(carried.get("kept") or {}).items()}
 
     def carried(self) -> dict:
         """What a run resumed from this run's card starts with."""
         return {"made": sorted(self.made), "seen": dict(self.seen),
                 "kinds": dict(self.kinds), "said": dict(self.said),
-                "listed": {k: list(v) for k, v in self.listed.items()}}
+                "listed": {k: list(v) for k, v in self.listed.items()},
+                "kept": dict(self.kept)}
 
     def in_workstation(self, tool: str = "write_file") -> bool:
         """Does this run's `tool` run in the person's workstation?"""
@@ -230,6 +235,15 @@ class RunFiles:
             return f"{IN_WORKSTATION}:{self.workspace or ''}:{posixpath.normpath(text)}" if text else None
         return _local_path(raw_path, self.workspace)
 
+    def restorable(self, content: Any) -> bool:
+        """`B2525`. Whether this `write_file` call writes over a file in the
+        workstation that the project's checkpoint holds as it was: one the
+        Code window can put back. Only what `look` found and recorded."""
+        if not self.in_workstation():
+            return False
+        key = self.key(target(content), IN_WORKSTATION)
+        return bool(key) and self.seen.get(key) is True and self.kept.get(key) is True
+
     def note_made(self, raw_path: str, where: Optional[str] = None) -> None:
         key = self.key(raw_path, where)
         if key:
@@ -257,6 +271,16 @@ class RunFiles:
             there = None
         if there is not None:
             self.seen[key] = bool(there)
+        if there and key not in self.kept:
+            # `B2525`: a file that was there, asked once whether the
+            # project's checkpoint now holds it (and recorded there if not).
+            try:
+                from src.agent_tools.workstation_tools import kept_by_checkpoint
+                self.kept[key] = await kept_by_checkpoint(
+                    raw, owner=self.owner, workspace=self.workspace, session_id=self.session_id)
+            except Exception:  # noqa: BLE001 — unknown, and so not restorable
+                logger.debug("B2525: could not ask about %r's checkpoint", raw, exc_info=True)
+                self.kept[key] = False
 
     async def _look_at_command(self, tool_name: str, content: Any) -> None:
         """`B1669`. A shell command in the workstation: work out there what it

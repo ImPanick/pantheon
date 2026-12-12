@@ -1744,6 +1744,10 @@ class UbuntuSystem(System):
         finally:
             self._acting.account = None
 
+    def owner_uid(self, account: str) -> Optional[int]:
+        """`B2528` (`System.owner_uid`): the account's own uid."""
+        return self.registry.get(account)
+
     def own(self, account: str, paths: Iterable[Path]) -> None:
         if getattr(self._acting, "account", None) == account:
             return  # made as the account already; a chown here could be raced

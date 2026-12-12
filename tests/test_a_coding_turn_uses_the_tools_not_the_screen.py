@@ -117,7 +117,12 @@ def test_a_model_that_sees_checks_what_it_built_on_the_screen():
 
 def test_a_model_that_does_not_see_skips_the_check_and_says_so():
     text = _prompt("build the Keystone site and deploy it", sees=False)
-    assert COMPUTER_USE_NO_VISION_RULE.strip() in text
+    # `B2544`: the rule as this turn's tools leave it (a line naming a tool
+    # the turn lacks is dropped).
+    from src.agent_loop import prune_rules_to_available_tools
+    import re as _re
+    assert prune_rules_to_available_tools(COMPUTER_USE_NO_VISION_RULE, set(_re.findall(r"`(\w+)`", text))).strip() in text \
+        or ("Then check it in the workstation in words." in text and "visual check was text only" in text)
     assert "Then look at it." not in text
     assert "the visual check was text only, because this model can't see images" in COMPUTER_USE_NO_VISION_RULE
 

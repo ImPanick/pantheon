@@ -542,30 +542,45 @@ function _ensureGroups(n) {
 
 function _split() {
   if (!_win || _phone()) return;
-  if (_groups.length > 1) {
-    // Back to one: the second group's files join the first.
-    const [a, b] = _groups;
-    _leave(b);
-    for (const p of b.paths) if (!a.paths.includes(p)) a.paths.push(p);
-    for (const doc of _docs.values()) {
-      if (!doc.ed[1]) continue;
-      // Built with the second group's compartments, so not kept: the first
-      // group makes its own from the same text.
-      if (!doc.ed[0]) doc.initial = doc.ed[1].state.doc;
-      doc.ed[1] = null;
-    }
-    if (b.view) b.view.destroy();
-    b.el.remove();
-    _groups = [a];
-    _focus = 0;
-    _win.groups.classList.remove('cde-split');
-    _renderTabs(a);
-    return;
-  }
-  _ensureGroups(2);
+  if (_groups.length > 1) { _join(_focus); return; }
   const from = _groups[0];
-  if (from.active) _show(1, from.active);
-  else _renderTabs(_groups[1]);
+  // `B2529`: a side with nothing in it is only a welcome page beside a
+  // welcome page, and a way into a split that is hard to get out of.
+  if (!from.active) { _status('Open a file first: the split shows it on both sides.', 'warn'); return; }
+  _ensureGroups(2);
+  _show(1, from.active);
+}
+
+/**
+ * `B2529`: back to one editor. Every file open on either side stays open,
+ * and the file shown is the one on the side `keep` (0 or 1), so closing a
+ * side or joining from it leaves on screen what was being worked on.
+ */
+function _join(keep = 0) {
+  if (!_win || _groups.length < 2) return;
+  const [a, b] = _groups;
+  const wanted = (keep === 1 ? b.active : a.active) || a.active || b.active;
+  _leave(a);
+  _leave(b);
+  for (const p of b.paths) if (!a.paths.includes(p)) a.paths.push(p);
+  for (const doc of _docs.values()) {
+    if (!doc.ed[1]) continue;
+    // Built with the second group's compartments, so not kept: the first
+    // group makes its own from the same text.
+    if (!doc.ed[0]) doc.initial = doc.ed[1].state.doc;
+    doc.ed[1] = null;
+  }
+  if (b.view) b.view.destroy();
+  b.el.remove();
+  _groups = [a];
+  _focus = 0;
+  _win.groups.classList.remove('cde-split');
+  if (wanted && wanted !== a.active) _show(0, wanted);
+  else _renderTabs(a);
+  _syncBar();
+  _syncTitle();
+  _saveTabs();
+  _syncShown();
 }
 
 /** Store what a group shows before it shows something else. */
@@ -649,10 +664,14 @@ function _drawTabs(g) {
       tab.appendChild(here);
     }
     // `B2334`: changes an agent made here that wait for Accept or Deny.
+    // `B2527`: it reads as the lines it takes out and puts in (`-23 / +459`),
+    // as the tree does, not as a count like an unread badge.
     const waiting = doc.kind === 'text' && _pending.files.has(path) ? _pendingCount(doc) : 0;
     if (waiting) {
-      const pend = _el('span', 'cde-tab-pending', String(waiting));
-      pend.title = `${waiting} change${waiting === 1 ? '' : 's'} to accept or deny`;
+      const lines = _lineCounts(path);
+      const pend = _el('span', 'cde-tab-pending', lines ? PD.countLabel(lines) : String(waiting));
+      pend.title = `${waiting} change${waiting === 1 ? '' : 's'} to accept or deny`
+        + (lines ? `: ${lines.removed} line${lines.removed === 1 ? '' : 's'} removed, ${lines.added} added` : '');
       pend.setAttribute('aria-label', pend.title);
       tab.appendChild(pend);
     }
@@ -672,11 +691,34 @@ function _drawTabs(g) {
     g.tabs.appendChild(pv);
   }
   if (!_phone()) {
-    const sp = _ibtn('split', _groups.length > 1 ? 'Join the editors' : 'Split the editor', () => _split(), 'cde-tab-act');
-    sp.dataset.focus = 'split';
-    g.tabs.appendChild(sp);
+    if (_groups.length > 1) {
+      // `B2529`: each side says how to be rid of it, on its own strip, and
+      // the label names the side so the two buttons read apart.
+      const side = gi === 0 ? 'left' : 'right';
+      const cl = _ibtn('x', `Close the ${side} side (its files move to the other side)`, () => _join(gi === 0 ? 1 : 0), 'cde-tab-act cde-group-close');
+      cl.dataset.focus = 'close-side';
+      g.tabs.appendChild(cl);
+    } else {
+      const sp = _ibtn('split', 'Split the editor (Ctrl+\\)', () => _split(), 'cde-tab-act');
+      sp.dataset.focus = 'split';
+      g.tabs.appendChild(sp);
+    }
   }
-  if (!g.paths.length) _emptyHost(g);
+  if (!g.paths.length) _emptyPane(g);
+}
+
+/** `B2529`: what an editor with no file shows. Alone, the welcome page; as
+ *  one side of a split, a line that says so and the way to close the side. */
+function _emptyPane(g) {
+  if (_groups.length < 2) { _emptyHost(g); return; }
+  if (g.view) g.view.dom.hidden = true;
+  g.other.hidden = false;
+  g.other.textContent = '';
+  const gi = _groups.indexOf(g);
+  const box = _el('div', 'cde-empty cde-side-empty');
+  box.appendChild(_el('p', 'cde-empty-t', 'Nothing open on this side.'));
+  box.appendChild(_btn('Close this side', () => _join(gi === 0 ? 1 : 0), 'cde-btn-primary'));
+  g.other.appendChild(box);
 }
 
 /**
@@ -721,7 +763,7 @@ function _emptyHost(g) {
     const keys = _el('ul', 'cde-empty-keys');
     for (const [k, what] of [['Ctrl+P', 'Open a file by name'], ['Ctrl+Shift+P', 'Every command'],
       ['Ctrl+Shift+F', 'Find in files'], ['Ctrl+K', 'Edit the selection with the model'],
-      ['Ctrl+Alt+I', 'Show or hide the agent'], ['Ctrl+\\', 'Split the editor']]) {
+      ['Ctrl+Alt+I', 'Show or hide the agent'], ['Ctrl+\\', 'Split the editor or join it']]) {
       const li = _el('li');
       li.appendChild(_el('kbd', '', k));
       li.appendChild(_el('span', '', what));
@@ -963,6 +1005,18 @@ function _show(gi, path) {
   _syncBar();
   _syncTitle();
   _saveTabs();
+  _syncShown();
+}
+
+/**
+ * `B2539`: only a file on screen keeps a pull waiting on the server; one in a
+ * tab behind asks briefly every few seconds. A browser holds six connections
+ * to a server, and with a waiting pull for every open tab (twelve came back
+ * with a project) the read of the next file opened waited for one to end.
+ */
+function _syncShown() {
+  const on = new Set(_groups.map((g) => g.active).filter(Boolean));
+  for (const doc of _docs.values()) if (doc.live) doc.live.setShown(on.has(doc.path));
 }
 
 function _otherView(doc) {
@@ -1044,20 +1098,28 @@ async function _closeTab(gi, path) {
     g.active = '';
     const next = g.paths[Math.min(i, g.paths.length - 1)];
     if (next) _show(gi, next);
-    else _renderTabs(g);
+    else if (_groups.length < 2) _renderTabs(g);
   } else {
     _renderTabs(g);
+  }
+  // `B2529`: the last file closed on one side of a split closes that side,
+  // rather than leaving a welcome page beside the other.
+  let left = g;
+  if (!g.paths.length && _groups.length > 1) {
+    _join(gi === 0 ? 1 : 0);
+    left = _groups[0];
   }
   if (!_groups.some((o) => o.paths.includes(path))) _dropDoc(path);
   _syncBar();
   _syncTitle();
   _saveTabs();
+  _syncShown();
   // `B2522`: closing from the strip leaves focus on the next tab, or the
   // editor, never nowhere.
   if (!document.activeElement || document.activeElement === document.body) {
-    const tab = g.tabs.querySelector('[role="tab"][aria-selected="true"]');
+    const tab = left.tabs.querySelector('[role="tab"][aria-selected="true"]');
     if (tab) tab.focus();
-    else if (g.view) g.view.focus();
+    else if (left.view) left.view.focus();
   }
 }
 
@@ -1266,6 +1328,51 @@ function _pendingExt(doc) {
   });
 }
 
+/** `B2527`. The lines `path`'s pending change removes and adds: from its
+ *  editor while it is open (so an accepted hunk leaves the count at once),
+ *  else as the server last counted them. `null` when nothing waits. */
+function _lineCounts(path) {
+  const entry = _pending.files.get(path);
+  if (!entry) return null;
+  const doc = _docs.get(path);
+  const st = doc && doc.kind === 'text' ? _textState(doc) : null;
+  const live = st ? PD.lineCounts(_cm, st) : null;
+  const c = live || (Number.isFinite(entry.removed) && Number.isFinite(entry.added)
+    ? { removed: entry.removed, added: entry.added } : null);
+  return c && (c.removed || c.added) ? c : null;
+}
+
+/** `B2527`. Beside each file with changes waiting for review, the lines they
+ *  remove and add (`-23 / +459`); beside a closed folder, its files' sum.
+ *  Nothing beside a file means nothing waits in it. The owner, 2026-12-12:
+ *  *"Nothing by the files to the left - mean there are no changes."* */
+function _paintTreeCounts() {
+  if (!_win || !_win.tree) return;
+  const files = new Map();
+  for (const path of _pending.files.keys()) {
+    const c = _lineCounts(path);
+    if (c) files.set(path, c);
+  }
+  const dirs = PD.folderCounts(files);
+  for (const row of _win.tree.querySelectorAll('.cde-row')) {
+    const path = row.dataset.path;
+    const dir = row.dataset.type === 'dir';
+    const c = dir ? (row.getAttribute('aria-expanded') === 'true' ? null : dirs.get(path)) : files.get(path);
+    let tag = row.querySelector('.cde-row-diff');
+    if (!c) { if (tag) tag.remove(); continue; }
+    if (!tag) {
+      tag = _el('span', 'cde-row-diff');
+      tag.append(_el('span', 'cde-row-del'), _el('span', 'cde-row-sep', ' / '), _el('span', 'cde-row-add'));
+      row.appendChild(tag);
+    }
+    tag.children[0].textContent = `-${c.removed}`;
+    tag.children[2].textContent = `+${c.added}`;
+    const words = `${c.removed} line${c.removed === 1 ? '' : 's'} removed and ${c.added} added, waiting for review`;
+    tag.title = dir ? `In this folder: ${words}` : words;
+    tag.setAttribute('aria-label', tag.title);
+  }
+}
+
 /** How many hunks wait in `doc`. */
 function _pendingCount(doc) {
   const st = _textState(doc);
@@ -1316,6 +1423,7 @@ function _applyPending(doc, force = false) {
 
 function _paintPending() {
   for (const g of _groups) _renderTabs(g);
+  _paintTreeCounts();
   if (_review) _review.pendingChanged();
   if (_chat && _chat.pendingChanged) _chat.pendingChanged(new Set(_pending.files.keys()));
 }
@@ -1345,6 +1453,7 @@ function _pendingUpdate(doc, gi, u) {
   }
   if (accepted.length || u.docChanged) {
     for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
+    _paintTreeCounts();
   }
 }
 
@@ -1584,6 +1693,7 @@ async function _goLive(doc) {
     api: _api,
     project: _project,
     path: doc.path,
+    shown: _groups.some((g) => g.active === doc.path),   // `B2539`
     // `B2443`: the server writes on its own only when autosave after typing is on.
     autosave: () => _settings.autosave === 'delay',
     onSaved: () => { if (doc.live === live) _paintDirty(doc); },
@@ -1926,6 +2036,7 @@ function _renderTree() {
   if (!ul.querySelector('.cde-row[tabindex="0"]')) ul.querySelector('.cde-row')?.setAttribute('tabindex', '0');
   if (focused) ul.querySelector(`.cde-row[data-path="${CSS.escape(focused)}"]`)?.focus();
   if (!root.entries.length) ul.appendChild(_el('li', 'cde-tree-more', 'This folder is empty. Make a file with the + above.'));
+  _paintTreeCounts();
 }
 
 async function _activate(path, type) {
@@ -2976,7 +3087,9 @@ function _commands() {
     ['Save', 'Ctrl+S', () => { const d = _docs.get(g()?.active); if (d) _save(d); }],
     ['Save all', 'Ctrl+Alt+S', () => _saveAll()],
     ['Close editor', 'Ctrl+Alt+W', () => { if (g()?.active) _closeTab(_focus, g().active); }],
-    ['Split the editor / join', 'Ctrl+\\', () => _split()],
+    ['Split the editor', 'Ctrl+\\', () => { if (_groups.length < 2) _split(); }],
+    // `B2529`: one command, by its own name, out of a split from anywhere.
+    ['Join the editors (close the split)', 'Ctrl+Alt+\\', () => _join(_focus)],
     ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
     ['Open project…', '', () => _pickProject()],
     ['Switch project…', 'Ctrl+Alt+O', () => _switchProject()],
@@ -3632,7 +3745,7 @@ function _applySettings(value) {
     if (doc.ed[_groups.indexOf(g)]) doc.ed[_groups.indexOf(g)].settingsGen = _settingsGen;
   }
   if (_term) { _term.restyle(); _term.setScreenReader(!!_settings.screen_reader); }
-  for (const g of _groups) if (!g.paths.length && g.other) _emptyHost(g);   // the welcome page's recents and keys
+  for (const g of _groups) if (!g.paths.length && g.other) _emptyPane(g);   // the welcome page's recents and keys
   // `B2441`: only a change of the saved mode moves the window's. Any other
   // save (the recent projects, word wrap) left Watch, which the Apollo page
   // turns on for a goal without saving it, switched straight back off.
@@ -4046,7 +4159,10 @@ function _keys(e) {
   else if (e.ctrlKey && e.altKey && k === 'r') act = () => revealInTree();
   else if (mod && !e.shiftKey && !e.altKey && k === 'g') act = () => _goToLine();
   else if (mod && !e.shiftKey && k === 'b') act = () => _toggleSide();
-  else if (mod && e.key === '\\') act = () => _split();
+  // `B2529`: by the key's place, not its character, so AltGr+ß (a backslash
+  // on a German keyboard, which reads as Ctrl+Alt) still types one.
+  else if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'Backslash') act = () => _join(_focus);
+  else if (mod && !e.altKey && e.key === '\\') act = () => _split();
   else if (mod && e.altKey && k === 's') act = () => _saveAll();
   else if (mod && e.altKey && k === 'w') act = () => { const g = _groups[_focus]; if (g?.active) _closeTab(_focus, g.active); };
   else if (mod && e.key === ',') act = () => _openSettings();

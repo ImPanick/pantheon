@@ -849,8 +849,29 @@ async def _write_file(content: str, st: _Station) -> Dict:
     from src import file_readback
     readback = await asyncio.to_thread(
         file_readback.read_back, st.text_opener(written["path"], None), body, append=keep)
-    return file_readback.apply(fs._write_result(written["path"], old, body, append),
-                               "write_file", written["path"], readback)
+    return _owner_note(file_readback.apply(fs._write_result(written["path"], old, body, append),
+                                           "write_file", written["path"], readback), written)
+
+
+#: `B2528`. What a write's answer adds when the folder did not keep the
+#: account's ownership (the daemon's `owner_kept`).
+OWNER_NOT_KEPT = (
+    "Note: this file is owned by root, not by you, because this project's folder cannot keep "
+    "your ownership (a Windows or macOS drive shared into Docker can do this), so `chmod` and "
+    "`chown` on it fail. You can still read, write and run it: run a script with "
+    "`bash script.sh` (or `sh`, `node`, `python3`) instead of `chmod +x`.")
+
+
+def _owner_note(result: Any, written: Any) -> Any:
+    """`B2528`. `result` with `OWNER_NOT_KEPT` on its output when the daemon
+    said the file is not the account's (`owner_kept: false`). The owner,
+    2026-12-12: "The agent is having troubles testing its own work due to
+    permissions constraints"."""
+    if (isinstance(result, dict) and isinstance(written, dict)
+            and written.get("owner_kept") is False and not result.get("error")):
+        said = str(result.get("output") or "")
+        result["output"] = f"{said}\n{OWNER_NOT_KEPT}" if said else OWNER_NOT_KEPT
+    return result
 
 
 async def held_a_file(raw_path: str, *, owner: Optional[str],
@@ -883,6 +904,60 @@ async def held_a_file(raw_path: str, *, owner: Optional[str],
         # else it reads as "not there yet, or not a file" and makes one.
         return None if e.code in _STATION_FAILURES else False
     return True
+
+
+async def kept_by_checkpoint(raw_path: str, *, owner: Optional[str],
+                             workspace: Optional[str] = None,
+                             session_id: Optional[str] = None) -> bool:
+    """`B2525`. Can a `write_file` over `raw_path` in this person's workstation
+    be put back from the Code window? Records the project now (the same
+    checkpoint `_checkpoint_around` takes before every write tool, `code-ide`
+    P4), then answers `True` only when that checkpoint holds the file exactly
+    as it is: the file is in the project (followed through its links), git
+    does not ignore it, and the work tree matches the recorded copy. Anything
+    else — no project picked, a file outside it, an ignored file, a
+    checkpoint that failed, a workstation that could not answer — is `False`,
+    and the write stays what `B1660` makes it: destructive.
+
+    The owner, 2026-12-12, in a Code chat set to Auto after approving the
+    plan: *"I had this on full-auto... and already approved the plan. Why was
+    I prompted for a permission box?"* Auto asks only before what cannot be
+    undone (`B1341`), and a file this checkpoint holds can be (the review
+    pane's undo, `code_checkpoints.restore`)."""
+    from src import code_checkpoints as C
+    from src.workstation_access import sync_config, workstation_for
+    text = str(raw_path or "").strip()
+    if not text or _path_refusal("write_file", text):
+        return False
+    try:
+        client, account = workstation_for(owner)
+        daemon = await sync_config(client)
+        folder, _said = station_folder(owner, account, workspace, daemon)
+        if not folder or _sensitive(folder):
+            return False
+        st = _Station(client, account, asyncio.get_running_loop(), workspace=folder)
+        home = await st.home()
+        target = str(st.at(text))
+        if target == "~" or target.startswith("~/"):
+            target = posixpath.join(home, target[2:])
+        await C.checkpoint(client, account, home, folder, when="before",
+                           session=session_id or "", tool="write_file")
+        g = C._git(C.git_dir(home, folder), folder)
+        script = (
+            f"F=$(realpath -e -- {shlex.quote(folder)}) || exit 3; "
+            f"R=$(realpath -e -- {shlex.quote(target)}) || exit 3; "
+            'case "$R" in "$F"/*) ;; *) exit 3;; esac; '
+            '[ -f "$R" ] || exit 3; '
+            'rel=${R#"$F"/}; '
+            f'{g} ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 || exit 4; '
+            f'{g} diff --quiet HEAD -- "$rel" >/dev/null 2>&1 || exit 5'
+        )
+        got = await client.exec(account, script, cwd=folder, timeout_s=30.0,
+                                env={"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
+    except (WorkstationError, C.CheckpointError):
+        logger.debug("B2525: could not tell whether %r is checkpointed", raw_path, exc_info=True)
+        return False
+    return not got.get("timed_out") and got.get("exit_code") == 0
 
 
 async def shell_station(*, owner: Optional[str], workspace: Optional[str] = None,
@@ -1022,9 +1097,10 @@ async def _edit_file(content: str, st: _Station) -> Dict:
         return _file_answer("edit_file", e.error)
     # The same transformation the host runs (`Law 14`), then one write.
     updated, status = fs._replace_exact(original, old, new, replace_all)
+    written: Dict[str, Any] = {}
     if status == "ok":
         try:
-            await st.client.write(st.account, path, updated)
+            written = await st.client.write(st.account, path, updated) or {}
             st.written.append(path)
         except WorkstationError as e:
             return _file_answer("edit_file", e)
@@ -1035,7 +1111,7 @@ async def _edit_file(content: str, st: _Station) -> Dict:
     from src import file_readback
     readback = await asyncio.to_thread(
         file_readback.read_back, st.text_opener(path, None), updated)
-    return file_readback.apply(result, "edit_file", path, readback)
+    return _owner_note(file_readback.apply(result, "edit_file", path, readback), written)
 
 
 class _WorkstationFiles:
@@ -1498,7 +1574,60 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
         desc = result.get("output") or result.get("error") or "edit_file"
     if said:
         sp.add_note(result, said)
+    if session_id and tool in _LOOKS_AT_FILES:
+        running = await asyncio.to_thread(_still_running_note, session_id)
+        if running:
+            sp.add_note(result, running)
+    if tool == "bash" and _IMAGE_BUILD.search(str(content or "")):
+        sp.add_note(result, IMAGE_MODES_NOTE)
     return desc, _where(result, account)
+
+
+#: `B2543`: a command that builds a container image.
+_IMAGE_BUILD = re.compile(r"\b(?:docker|podman|nerdctl)\s+(?:buildx\s+)?build\b"
+                          r"|\b(?:docker[\s-]compose|podman-compose)\b[^\n]*\b(?:build|up\b[^\n]*--build)\b")
+
+#: `B2543`. The owner's agent, 2026-12-12: its nginx image answered 403,
+#: because the files it copied in were `rw-rw----` and nginx runs as another
+#: user. That mode is the workstation's on purpose (`ubuntu.py`, `B1424`: what
+#: an account makes is its own and its group's), so the agent is told what to
+#: put in the Dockerfile, when it builds an image.
+IMAGE_MODES_NOTE = (
+    "Files made in this workstation are readable by their owner and group only (rw-rw----). "
+    "An image that serves or runs them as another user (nginx, www-data, node) cannot read them "
+    "as copied: in the Dockerfile, after the COPY, add `RUN chmod -R a+rX <the folder it "
+    "copied to>` (files readable, folders enterable), or `--chown` the copy to that user.")
+
+
+#: `B2542`: the tools with which an agent looks at what a job is writing.
+_LOOKS_AT_FILES = frozenset({"bash", "python", "read_file", "ls", "glob", "grep"})
+
+
+def _still_running_note(session_id: str) -> str:
+    """`B2542`. The owner's agent, 2026-12-12, started `npm install` in the
+    background, read `node_modules` while it was still being written, found
+    `jest-cli` with files missing and one it called cut off, called the npm
+    cache corrupt and installed jest again, twice. Measured: a finished
+    `npm install jest@29` in a workstation gives a whole, working `jest-cli`
+    (29.7.0), whose `build/index.js` is 19 lines and 374 bytes. Nothing was
+    cut; the install was not done. So while a job this chat started is still
+    running, what the agent looks at says so, and says the result comes to it
+    when the job ends."""
+    try:
+        from src import bg_jobs
+        running = [r for r in bg_jobs.list_for_session(session_id)
+                   if r.get("status") == "running" and r.get("where") == bg_jobs.WORKSTATION]
+    except Exception:  # noqa: BLE001 — a note, never a failure of the tool it rides on
+        return ""
+    if not running:
+        return ""
+    names = "; ".join(f"`{(str(r.get('command') or '').strip().splitlines() or [''])[0][:80]}` (job {r.get('id')})"
+                      for r in running[:3])
+    more = f" and {len(running) - 3} more" if len(running) > 3 else ""
+    return (f"Still running in the background: {names}{more}. Files a running job is writing, "
+            "such as the packages an install is unpacking, can look missing or cut short until it "
+            "ends, so do not judge them, delete them or start the job again yet. Its full result "
+            "comes to you when it finishes.")
 
 
 # ── the workspace, with the workstation on (`B968`) ──────────────────────────
