@@ -303,19 +303,23 @@ def reserve_for_copy(upload_handler: Any, auth: Any, user: Optional[str], text: 
         return None
     for upload_id in sorted(extract_internal_upload_ids(text)):
         try:
-            if upload_handler.reserve_upload(upload_id, owner=user):
+            if upload_handler.reserve_upload(upload_id, owner=user, allow_admin=False):
                 continue
         except Exception:  # noqa: BLE001
             pass
         if auth is None:
             return upload_id
-        info = next((fi for fi in upload_handler._load_upload_index().values()
+        try:
+            index = upload_handler._load_upload_index()
+        except Exception:  # noqa: BLE001 — a store that can't list its files shares none
+            return upload_id
+        info = next((fi for fi in index.values()
                      if isinstance(fi, dict) and fi.get("id") == upload_id), None)
         owner = info.get("owner") if info else None
         if not file_shared_with(auth, user, upload_id, owner):
             return upload_id
         try:
-            if not upload_handler.reserve_upload(upload_id, owner=owner):
+            if not upload_handler.reserve_upload(upload_id, owner=owner, allow_admin=False):
                 return upload_id
         except Exception:  # noqa: BLE001
             return upload_id
