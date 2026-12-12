@@ -1110,7 +1110,8 @@ function _build({ embedded = false } = {}) {
   nav.setAttribute('role', 'toolbar');
   nav.setAttribute('aria-label', 'Android navigation');
   for (const [key, label] of [['back', 'Back'], ['home', 'Home'], ['recents', 'Recent apps']]) {
-    const b = _el('button', 'phw-nav-btn ctl-tip');
+    // Under the screen: its name shows above it (`floatPlace.js` reads the side).
+    const b = _el('button', 'phw-nav-btn ctl-tip ctl-tip-above');
     b.type = 'button';
     b.appendChild(_glyph(key));
     _label(b, label);
