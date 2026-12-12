@@ -1369,6 +1369,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         numbers = forget_series(account_id)
         if numbers:
             report.setdefault("erased", {})["template_numbers"] = numbers
+        # `B2561`: the copies of their chats they shared.
+        from src.chat_snapshots import forget_account as forget_copies
+        copies = forget_copies(account_id)
+        if copies:
+            report.setdefault("erased", {})["chat_snapshots"] = copies
         if report["left"]:
             auth_manager.hold_name(username, account_id=account_id, left=report["left"])
         auth_manager.record_deleted_account(username, account_id,

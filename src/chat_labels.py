@@ -95,6 +95,13 @@ def change_labels(db, session_id: str, *, owner: Optional[str], add: Iterable[st
     want_remove = [k for k in (str(x) for x in remove or ()) if k in before_keys]
     if not want_add and not want_remove:
         return LabelChange(chat.label_set, chat.label_set, [], [])
+    if want_add:
+        # `B2562`. A label seals the chat with a key its owner holds; the
+        # people in it would lose it mid-conversation (C11).
+        from src.chat_participants import has_participants
+        if has_participants(db, chat):
+            raise LabelRefused("Other people are in this chat. Take them out of it first, "
+                               "then label it.")
     if want_remove and not may_lower:
         raise LabelRefused("Only the chat's owner can take a label off, from their own "
                            "browser and after confirming it.")
@@ -193,6 +200,11 @@ def _change_in_place(db, chat, session_id, conn, *, source, cconn, ctrans, main_
         reseal(db, session_id, old_seal, seal_for(session_id, after_set, new_key))
     except TagRefused as e:
         raise LabelRefused(e.sentence)
+    if want_add:
+        # `B2561`. A copy of the chat shared before it took a label goes, as
+        # its memories are set aside: what it holds is labeled now.
+        from src.chat_snapshots import chat_gone
+        chat_gone(db, session_id, owner)
     quarantined, finish = 0, None
     if want_add and not before_set:
         quarantined, finish = _quarantine_memories(db, chat, after_set, new_key, memory_manager)

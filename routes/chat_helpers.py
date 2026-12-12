@@ -774,7 +774,8 @@ def build_uploaded_file_manifest(att_ids: list, upload_handler, owner: Optional[
 
 
 def add_user_message(sess, chat_handler, preprocessed: PreprocessedMessage, incognito: bool = False,
-                     *, from_person: bool = False, project: str | None = None):
+                     *, from_person: bool = False, project: str | None = None,
+                     author_id: str | None = None):
     """Add user message to session history and update session name.
     Incognito messages must not mutate persistent session history, even in
     memory, because a later normal turn can persist the same session object.
@@ -791,7 +792,11 @@ def add_user_message(sess, chat_handler, preprocessed: PreprocessedMessage, inco
 
     `project`: the workstation folder this turn runs in, as the route vetted
     it, kept on the message (`code_from_chat.PROJECT_KEY`) so a code block in
-    the reply opens in that project and no other."""
+    the reply opens in that project and no other.
+
+    `B2562`. `author_id`: the account that sent it, when that is someone the
+    chat's owner let send to it (`src/chat_participants.py`); kept on the
+    message and its row, so everyone in the chat sees who said it."""
     if incognito:
         return None
     user_meta = {"attachments": preprocessed.attachment_meta} if preprocessed.attachment_meta else None
@@ -813,6 +818,8 @@ def add_user_message(sess, chat_handler, preprocessed: PreprocessedMessage, inco
     if project:
         from src.code_from_chat import PROJECT_KEY
         user_meta = {**(user_meta or {}), PROJECT_KEY: project}
+    if author_id:
+        user_meta = {**(user_meta or {}), "author_id": author_id}
     message = ChatMessage("user", preprocessed.user_content, metadata=user_meta)
     sess.add_message(message)
     chat_handler.update_session_name_if_needed(sess, preprocessed.text_for_context)
@@ -1263,6 +1270,7 @@ async def build_chat_context(
     invoked_skill: str | None = None,
     offer_reactions: bool = False,
     project: str | None = None,
+    author_id: str | None = None,
 ) -> ChatContext:
     """Build the full context (preface + messages) for an LLM call.
 
@@ -1311,7 +1319,8 @@ async def build_chat_context(
             from_person=request_is_a_person(request),
             # Named only when there is one, so a stand-in for this call that
             # predates it is still called the way it was.
-            **({"project": project} if project else {}))
+            **({"project": project} if project else {}),
+            **({"author_id": author_id} if author_id else {}))
 
     # Fire events
     if persist_user_message and _policy.keeps_history and _policy.webhooks:
@@ -2216,6 +2225,13 @@ async def run_post_response_tasks(
     # Token accumulation — off the loop, and finished before this returns (`B1618`).
     if last_metrics:
         await asyncio.to_thread(accumulate_token_usage, session_id, last_metrics)
+        # `B2562`. A turn someone sent in another person's chat, on a paid
+        # model: logged to them, against the group the chat reached them
+        # through. The owner's own turns, and local models, charge nothing.
+        if owner:
+            from src.chat_participants import charge, tokens_of
+            await asyncio.to_thread(charge, session_id, owner, getattr(sess, "endpoint_url", ""),
+                                    tokens_of(last_metrics))
 
     # Webhook. `B2097`: not for a Nobody turn — the person's words and the
     # reply would leave for wherever the hook points, as `fire_message_event`
