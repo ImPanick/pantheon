@@ -386,6 +386,7 @@ function _agentCard(a, hired) {
   if (a.starred) top.appendChild(_el('span', 'agents-star', '★'));
   if (a.source === 'own') top.appendChild(_el('span', 'agents-own', 'Yours'));
   else if (a.source === 'platform') top.appendChild(_el('span', 'agents-own agents-platform', 'Made here'));
+  else if (a.source === 'group') top.appendChild(_el('span', 'agents-own agents-group', 'From your group'));   // `B2568`
   if (hired) top.appendChild(_el('span', 'agents-hired', 'Summoned'));
   card.appendChild(top);
   card.appendChild(_el('span', 'agents-card-name', a.name));
@@ -683,7 +684,7 @@ function _renderAgent(a) {
   words.appendChild(h);
   words.appendChild(_el('p', 'agents-page-tag', a.tagline));
   words.appendChild(_el('p', 'agents-page-meta',
-    `${a.section_label} · starts on ${a.starts_on} · version ${a.version}${a.source === 'own' ? ' · your own' : (a.source === 'platform' ? ' · made on this server, approved by an admin' : '')}`));
+    `${a.section_label} · starts on ${a.starts_on} · version ${a.version}${a.source === 'own' ? ' · your own' : (a.source === 'platform' ? ' · made on this server, approved by an admin' : (a.source === 'group' ? ' · from a group you are in, approved by its managers' : ''))}`));
   head.appendChild(words);
   page.appendChild(head);
 

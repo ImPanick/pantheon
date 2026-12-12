@@ -3054,6 +3054,29 @@ class GroupMember(Base):
     __table_args__ = (UniqueConstraint("group_id", "account_id", name="uq_group_members_group_account"),)
 
 
+class GroupLibraryItem(Base):
+    """`B2568`. One entry of a group's library: an agent, a skill or a
+    workflow a member offered the group (`src/group_library.py`), kept as the
+    text it was offered as (`AGENT.md`, `SKILL.md`, or the workflow's file).
+    `state` is `waiting` for a manager, `approved`, `declined` or `withdrawn`.
+    Ids are permanent account ids. A new table (`create_all` is its
+    migration)."""
+    __tablename__ = "group_library_items"
+
+    id          = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    group_id    = Column(String(36), ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind        = Column(String(16), nullable=False)
+    ref         = Column(String(120), nullable=False)
+    name        = Column(String(200), nullable=False)
+    text        = Column(Text, nullable=False)
+    state       = Column(String(16), nullable=False, default="waiting", index=True)
+    proposed_by = Column(String(36), nullable=True, index=True)
+    proposed_at = Column(DateTime, nullable=False, default=utcnow_naive)
+    decided_by  = Column(String(36), nullable=True)
+    decided_at  = Column(DateTime, nullable=True)
+    note        = Column(Text, nullable=True)
+
+
 class CodeProject(Base):
     """`B2564`. Team collaboration plan, phase 8: a Code project its owner
     shared. The folder moved out of their own projects folder into one of its

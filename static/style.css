@@ -18391,6 +18391,8 @@ mark.doc-find-mark.current {
 .doc-templates-versions { margin: 0; padding-left: 18px; font-size: 12px; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
 .page-dlg-locked { font-weight: 600; }
 .brand-kit-h { margin: 14px 0 6px; font-size: 13px; }
+.group-library-item { margin: 6px 0; }
+.group-library-text pre { max-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 12px; margin: 4px 0 0; }   /* `B2568` */
 .brand-kit-form { display: flex; flex-direction: column; gap: 8px; }
 .brand-kit-field { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 8px; }
 .brand-kit-label { font-size: 12px; font-weight: 600; color: var(--fg); }

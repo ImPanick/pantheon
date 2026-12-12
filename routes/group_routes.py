@@ -9,6 +9,16 @@
     PATCH  /api/groups/{id}/members/{name}    change their role {role}
     DELETE /api/groups/{id}/members/{name}    take them out, or leave
 
+`B2568`, the group's library (`src/group_library.py`):
+
+    GET    /api/groups/{id}/library                what it holds, as the asker sees it
+    GET    /api/groups/library/offerable           the asker's own agents, skills and workflows
+    POST   /api/groups/{id}/library                offer one {kind, ref}
+    POST   /api/groups/{id}/library/{item}/approve an owner or manager approves {note}
+    POST   /api/groups/{id}/library/{item}/decline or declines {note}
+    POST   /api/groups/{id}/library/{item}/take    a copy of a skill or workflow {tz}
+    DELETE /api/groups/{id}/library/{item}         withdraw it, or take it out
+
 Team collaboration plan, phase 2. The rules are in `src/groups.py`; a group
 answers 404 to anyone who is neither in it nor an admin, and every change is a
 row of the hash-chained access audit.
@@ -22,7 +32,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from core.middleware import require_admin
-from src import groups
+from src import group_library, groups
 from src.auth_helpers import require_user
 
 
@@ -45,6 +55,19 @@ class MemberAdd(BaseModel):
 
 class MemberRole(BaseModel):
     role: str
+
+
+class LibraryOffer(BaseModel):
+    kind: str
+    ref: str
+
+
+class LibraryNote(BaseModel):
+    note: Optional[str] = None
+
+
+class LibraryTake(BaseModel):
+    tz: Optional[str] = None
 
 
 def _as_admin(request: Request) -> bool:
@@ -80,6 +103,10 @@ def setup_group_routes(auth_manager) -> APIRouter:
     async def create_group(body: GroupCreate, user: str = Depends(require_user)):
         return await _run(groups.create, auth_manager, user, body.name, body.description)
 
+    @router.get("/library/offerable")
+    async def library_offerable(user: str = Depends(require_user)):
+        return await _run(group_library.offerable, user)
+
     @router.get("/{group_id}")
     async def read_group(group_id: str, request: Request, user: str = Depends(require_user)):
         return await _run(groups.view, auth_manager, user, group_id, as_admin=_as_admin(request))
@@ -108,6 +135,42 @@ def setup_group_routes(auth_manager) -> APIRouter:
     async def remove_member(group_id: str, username: str, request: Request,
                             user: str = Depends(require_user)):
         return await _run(groups.remove_member, auth_manager, user, group_id, username,
+                          as_admin=_as_admin(request))
+
+    # ── `B2568`: the group's library ────────────────────────────────────────
+
+    @router.get("/{group_id}/library")
+    async def read_library(group_id: str, request: Request, user: str = Depends(require_user)):
+        return await _run(group_library.listing, auth_manager, user, group_id, as_admin=_as_admin(request))
+
+    @router.post("/{group_id}/library")
+    async def offer_to_library(group_id: str, body: LibraryOffer, request: Request,
+                               user: str = Depends(require_user)):
+        return await _run(group_library.propose, auth_manager, user, group_id, body.kind, body.ref,
+                          as_admin=_as_admin(request))
+
+    @router.post("/{group_id}/library/{item_id}/approve")
+    async def approve_offer(group_id: str, item_id: str, body: LibraryNote, request: Request,
+                            user: str = Depends(require_user)):
+        return await _run(group_library.decide, auth_manager, user, group_id, item_id, True, body.note,
+                          as_admin=_as_admin(request))
+
+    @router.post("/{group_id}/library/{item_id}/decline")
+    async def decline_offer(group_id: str, item_id: str, body: LibraryNote, request: Request,
+                            user: str = Depends(require_user)):
+        return await _run(group_library.decide, auth_manager, user, group_id, item_id, False, body.note,
+                          as_admin=_as_admin(request))
+
+    @router.post("/{group_id}/library/{item_id}/take")
+    async def take_from_library(group_id: str, item_id: str, body: LibraryTake, request: Request,
+                                user: str = Depends(require_user)):
+        return await _run(group_library.take, auth_manager, user, group_id, item_id, tz=body.tz,
+                          as_admin=_as_admin(request))
+
+    @router.delete("/{group_id}/library/{item_id}")
+    async def remove_from_library(group_id: str, item_id: str, request: Request,
+                                  user: str = Depends(require_user)):
+        return await _run(group_library.remove, auth_manager, user, group_id, item_id,
                           as_admin=_as_admin(request))
 
     return router

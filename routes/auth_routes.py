@@ -1374,6 +1374,9 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         copies = forget_copies(account_id)
         if copies:
             report.setdefault("erased", {})["chat_snapshots"] = copies
+        # `B2568`: what they offered a group's library and is still waiting is withdrawn.
+        from src.group_library import forget_account as forget_offers
+        forget_offers(account_id)
         # `B2567`: goals handed to them in group spaces go back to each keeper.
         from src.apollo.group_spaces import forget_account as forget_handoffs
         forget_handoffs(account_id)

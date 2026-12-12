@@ -13,8 +13,8 @@ publisher's. Nobody runs or edits the published workflow but its owner.
 
 A publication is a grant (`src/access.py`, kind `workflow`, the viewer role,
 always to a group), so the access review, the audit, an export and an erase
-cover it. A workflow deleted is published nowhere. A group's library with a
-manager's approval is phase 9's.
+cover it. A workflow deleted is published nowhere. A group's library, where a
+manager approves what goes in, is `src/group_library.py` (`B2568`).
 """
 
 from __future__ import annotations

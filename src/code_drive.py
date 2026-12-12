@@ -27,6 +27,7 @@ to it (`src/code_focus.py`).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import posixpath
 from typing import Any, Dict, List, Optional, Tuple
@@ -214,7 +215,7 @@ async def _open(place: Place, args, *, agent=None, **_):
     name = ""
     if agent:
         from src.code_children import name_of
-        name = name_of(place.owner, agent)
+        name = await asyncio.to_thread(name_of, place.owner, agent)   # `B1223`
     code_focus.note(place.owner, root, agent=agent, name=name or ("The agent" if agent else "You"),
                     path=posixpath.join(root, args["path"]) if isinstance(args.get("path"), str)
                     and args["path"].strip() else "")

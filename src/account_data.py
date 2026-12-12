@@ -863,7 +863,8 @@ def _export_chats_joined(zf, name, auth_manager, manifest):
 
 def _export_code_projects(zf, name, auth_manager, manifest):
     """`B2566`. The Code projects they shared, and every review they asked
-    for or were asked; `B2567`, the Apollo goals handed to them."""
+    for or were asked; `B2567`, the Apollo goals handed to them; `B2568`,
+    what they offered a group's library."""
     from src.code_projects import export_for as projects_for
     from src.code_reviews import export_for as reviews_for
     try:
@@ -871,6 +872,12 @@ def _export_code_projects(zf, name, auth_manager, manifest):
     except Exception:  # noqa: BLE001 — no id, nothing shared
         return
     projects, reviews = projects_for(account_id), reviews_for(account_id)
+    from src.group_library import export_for as offered_for   # `B2568`
+    offered = offered_for(account_id)
+    if offered:
+        zf.writestr("database/group_library_offers.json",
+                    json.dumps(offered, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["group_library_offers"] = len(offered)
     from src.apollo.group_spaces import export_for as handed_for   # `B2567`
     handed = handed_for(account_id)
     if handed:

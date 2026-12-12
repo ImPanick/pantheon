@@ -1357,7 +1357,7 @@ async def _note_focus(st: "_Station", owner: Optional[str], agent: Optional[str]
         name = ""
         if agent:
             from src.code_children import name_of
-            name = name_of(owner, agent)
+            name = await asyncio.to_thread(name_of, owner, agent)   # `B1223`
         code_focus.note(owner, project, agent=agent, name=name,
                         path=st.written[0] if st.written else "")
     except Exception as e:  # noqa: BLE001 — the tool ran; only the window's following is missing
@@ -1371,7 +1371,7 @@ async def _live_turn(account: str, owner: Optional[str], agent: Optional[str]):
     if code_live.docs_of(account):
         try:
             from src.code_children import name_of
-            name = name_of(owner, agent)
+            name = await asyncio.to_thread(name_of, owner, agent)   # `B1223`
         except Exception:  # noqa: BLE001 — an agent that can't be named is shown by its id
             name = str(agent or "Code chat")
     return await code_live.agent_turn(account, agent, name).__aenter__()
