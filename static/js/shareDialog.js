@@ -69,9 +69,11 @@ function _button(cls, text, onClick) {
  *   lead     one sentence on what sharing does here
  *   roles    the roles offered; one role hides the picker
  *   people   false to share with groups only (a published workflow)
+ *   roleWords what each role is called here, where it differs (a chat's
+ *            editor sends to it: "Can read and send")
  *   onChange called with the new list after every change
  */
-export async function openShareDialog({ url, oneUrl, calls = null, title, lead = '', roles = ['viewer'], people = true, onChange } = {}) {
+export async function openShareDialog({ url, oneUrl, calls = null, title, lead = '', roles = ['viewer'], people = true, roleWords: words = null, onChange } = {}) {
   const api = calls || {
     list: () => _call(url),
     add: (body) => _call(url, { method: 'POST', body }),
@@ -93,7 +95,7 @@ export async function openShareDialog({ url, oneUrl, calls = null, title, lead =
   dlg.appendChild(list);
 
   const say = (err) => { problem.textContent = err ? err.message : ''; problem.hidden = !err; };
-  const roleWords = (r) => ROLE_WORDS[r] || r;
+  const roleWords = (r) => (words && words[r]) || ROLE_WORDS[r] || r;
 
   const draw = (shares) => {
     list.replaceChildren();

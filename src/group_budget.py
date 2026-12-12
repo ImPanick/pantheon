@@ -12,6 +12,9 @@ group's budget, and local models are never counted.
   counts against it: the ones a person hands on and the ones the pulse and
   autopilot start. An owner who has left the group spends no group's budget
   any more; the board falls back to its own per-goal budget.
+* **A group space spends its group's budget** (`B2567`): a goal in a space
+  its keeper shared with a group they are still in counts against that
+  group, logged to the member the goal is handed to, or to the keeper.
 * **The budget** (`Group.budget_tokens`) is tokens a calendar month (UTC) on
   API-billed models, set by an admin, since it is the install's money.
   `None` is no group cap; each goal's own cap still holds
@@ -114,14 +117,23 @@ def _board_of_goal(db, goal):
     return db.query(Board).filter(Board.id == card.board_id).first()
 
 
+def _space_group(db, goal):
+    """`B2567`: the group of the group space a goal is in, if its keeper is
+    still in that group (`src.apollo.group_spaces`)."""
+    from src.apollo import group_spaces
+    return group_spaces.group_of_goal(db, goal)
+
+
 def may_spend(db, goal, endpoint_url: Optional[str]) -> Tuple[bool, str]:
-    """Whether a goal bound to a card may spend on this endpoint, as far as
-    its board's group is concerned. A local model always may."""
+    """Whether a goal bound to a card, or in a group space, may spend on
+    this endpoint, as far as that group is concerned. A local model always may."""
     from src.apollo.budget import billed
     if not billed(endpoint_url):
         return True, ""
     board = _board_of_goal(db, goal)
     group = group_of_board(db, board) if board is not None else None
+    if group is None and board is None:
+        group = _space_group(db, goal)
     return room(db, group) if group is not None else (True, "")
 
 
@@ -133,10 +145,20 @@ def charge(db, goal, tokens: int) -> int:
         return 0
     board = _board_of_goal(db, goal)
     group = group_of_board(db, board) if board is not None else None
-    if group is None:
-        return 0
     from core.database import GroupSpend
     from src.owner_ids import account_id_of
+    if group is None and board is None:
+        # `B2567`: a goal in a group space counts against that group, logged
+        # to the member it is handed to, or its keeper.
+        group = _space_group(db, goal)
+        if group is None:
+            return 0
+        db.add(GroupSpend(group_id=group.id,
+                          account_id=getattr(goal, "handed_to_id", None) or account_id_of(goal.owner),
+                          tokens=int(tokens), source="space", ref=goal.space_id))
+        return int(tokens)
+    if group is None:
+        return 0
     db.add(GroupSpend(group_id=group.id, account_id=account_id_of(goal.owner), tokens=int(tokens),
                       source="board", ref=board.id))
     return int(tokens)

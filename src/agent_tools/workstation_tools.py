@@ -1237,10 +1237,11 @@ async def _held_by_another(st: "_Station", tool: str, content: Any,
     except WorkstationError:
         return None   # the tool itself says the workstation is not there
     full = [_absolute(home, r, st.workspace) for r in raw]
-    got = code_claims.take(st.account, full, session_id)
+    got = await asyncio.to_thread(code_claims.take, st.account, full, session_id)   # `B1223`
     if not got:
         return None
-    return code_claims.refusal(tool, await st.shown(raw[full.index(got["path"])]))
+    return code_claims.refusal(tool, await st.shown(raw[full.index(got["path"])]),
+                               theirs=bool(got.get("theirs")))
 
 
 # ── the entry point ───────────────────────────────────────────────────────────
@@ -1356,7 +1357,7 @@ async def _note_focus(st: "_Station", owner: Optional[str], agent: Optional[str]
         name = ""
         if agent:
             from src.code_children import name_of
-            name = name_of(owner, agent)
+            name = await asyncio.to_thread(name_of, owner, agent)   # `B1223`
         code_focus.note(owner, project, agent=agent, name=name,
                         path=st.written[0] if st.written else "")
     except Exception as e:  # noqa: BLE001 — the tool ran; only the window's following is missing
@@ -1367,10 +1368,10 @@ async def _live_turn(account: str, owner: Optional[str], agent: Optional[str]):
     """The live documents' hold around one tool (`src/code_live.py`)."""
     from src import code_live
     name = "Code chat"
-    if code_live.docs_of(account):
+    if code_live.docs_of(account) or code_live.elsewhere():   # `B2569`: kept on another copy
         try:
             from src.code_children import name_of
-            name = name_of(owner, agent)
+            name = await asyncio.to_thread(name_of, owner, agent)   # `B1223`
         except Exception:  # noqa: BLE001 — an agent that can't be named is shown by its id
             name = str(agent or "Code chat")
     return await code_live.agent_turn(account, agent, name).__aenter__()
@@ -1560,7 +1561,23 @@ def own_reach(home: str, daemon: Optional[Dict], account: str) -> Tuple[str, ...
     root every person's folder is in. `vet_workspace` and `git`'s place
     (`git_tools._Place`) ask this one question."""
     projects, mounted = projects_folder(daemon, account)
-    return (home,) + ((projects,) if projects is not None and mounted else ())
+    return ((home,) + ((projects,) if projects is not None and mounted else ())
+            + shared_folders(daemon, account))
+
+
+def shared_folders(daemon: Optional[Dict], account: str) -> Tuple[str, ...]:
+    """`B2564`. The shared Code projects this account edits, as the daemon
+    names them (`health`'s `shared_projects`, under `projects_root`): the
+    jail admits each beside the home (`agentd.Station.resolve`)."""
+    root = (daemon or {}).get("projects_root")
+    shared = (daemon or {}).get("shared_projects")
+    if not isinstance(root, str) or not root.startswith("/") or not isinstance(shared, dict) \
+            or (daemon or {}).get("projects_mounted") is not True:
+        return ()
+    return tuple(posixpath.join(root, P.SHARED_PROJECTS_DIR, slug)
+                 for slug, accounts in sorted(shared.items())
+                 if isinstance(accounts, list) and account in accounts
+                 and P.SHARED_PROJECT_RE.match(str(slug)))
 
 
 def no_projects_sentence(folder: str) -> str:

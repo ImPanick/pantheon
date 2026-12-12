@@ -44,7 +44,8 @@ const APOLLO_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none"
   + '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>';
 
 let _win = null;        // the built window's parts
-let _view = 'main';     // main | task | knows | space | rhythm
+let _view = 'main';     // main | task | knows | space | rhythm | group
+let _groupId = '';      // `B2567`: the group space the group view shows
 let _taskId = '';       // the task the task view shows
 let _timer = null;
 let _gen = 0;           // a render started before a newer one is dropped
@@ -681,6 +682,8 @@ async function _drawMain(gen) {
     fetch('/api/apollo/agents/review', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
     fetch('/api/research/active', { credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
   ]);
+  // `B2567`: the group spaces the person is in, read beside the rest.
+  const groupOut = await _api('/api/apollo/group-spaces').catch(() => null);
   if (gen !== _gen || !_win) return;
   const tasks = (tasksOut && tasksOut.tasks) || [];
   _setStatus(state);
@@ -698,6 +701,8 @@ async function _drawMain(gen) {
   if (researching) body.appendChild(researching);
   const room = _spacesSection(state, spaces);
   if (room) body.appendChild(room);
+  const shared = _groupSpacesSection(groupOut && groupOut.spaces);
+  if (shared) body.appendChild(shared);
   const outs = _outputsSection(tasks);
   if (outs) body.appendChild(outs);
   const made = _madeSection(madeOut && madeOut.proposals);
@@ -1206,6 +1211,8 @@ async function _drawSpace(gen) {
     body.appendChild(u);
   }
 
+  body.appendChild(await _groupShareSection(id, sp));
+
   const del = _section('Delete');
   del.appendChild(_el('p', 'apo-empty', 'Only an empty space can go: move or finish its tasks, and delete the spaces inside it, first.'));
   del.appendChild(_btn(`apo-small${_deleting === id ? ' apo-danger' : ''}`,
@@ -1221,6 +1228,195 @@ async function _drawSpace(gen) {
       } catch (err) { _say(err.message); _refresh(); }
     }, `Delete ${sp.name}`));
   body.appendChild(del);
+}
+
+/* ───────────── group spaces (`B2567`, team collaboration phase 9) ───────────── */
+
+/** On the main view: the group spaces the person is in, each with how many
+ *  of its goals are handed to them. */
+function _groupSpacesSection(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return null;
+  const s = _section('Group spaces');
+  const ul = _el('ul', 'apo-list');
+  for (const g of list) {
+    const li = _el('li', 'apo-row');
+    const b = _el('button', 'apo-row-b');
+    b.type = 'button';
+    const line = M.groupSpaceLine(g);
+    b.appendChild(_el('span', 'apo-row-t', g.name));
+    b.appendChild(_el('span', 'apo-row-s', line));
+    b.setAttribute('aria-label', `${g.name}. ${line} Open it`);
+    b.addEventListener('click', () => openApolloGroupSpace(g.id));
+    li.appendChild(b);
+    ul.appendChild(li);
+  }
+  s.appendChild(ul);
+  return s;
+}
+
+/** On the person's own space: share it with one group they are in, or stop. */
+async function _groupShareSection(id, sp) {
+  const s = _section('Shared with a group');
+  const key = encodeURIComponent(id);
+  let now = null;
+  let groups = [];
+  try {
+    [now, groups] = await Promise.all([
+      _api(`/api/apollo/spaces/${key}/group`),
+      _api('/api/groups').then((g) => (g && g.groups ? g.groups.filter((x) => !x.archived) : [])).catch(() => []),
+    ]);
+  } catch (err) {
+    s.appendChild(_el('p', 'apo-empty', err.message));
+    return s;
+  }
+  if (now.group) {
+    s.appendChild(_el('p', 'apo-empty', `Everyone in ${now.group.name} reads its goals and open notes. Its goals stay yours, and you can hand one to a member.`));
+    const acts = _el('div', 'apo-acts');
+    acts.appendChild(_btn('apo-small', 'Open as the group sees it', () => openApolloGroupSpace(id)));
+    acts.appendChild(_btn('apo-small', 'Stop sharing', async () => {
+      try {
+        await _api(`/api/apollo/spaces/${key}/group`, { method: 'DELETE' });
+        _say(`${sp.name} is yours alone again, and its goals came back to you.`);
+      } catch (err) { _say(err.message); }
+      _refresh();
+    }, `Stop sharing ${sp.name} with ${now.group.name}`));
+    s.appendChild(acts);
+    return s;
+  }
+  if (sp.sealed) {
+    s.appendChild(_el('p', 'apo-empty', 'An airgapped space shares nothing, so it stays yours alone.'));
+    return s;
+  }
+  if (!groups.length) {
+    s.appendChild(_el('p', 'apo-empty', 'Join or make a group first, in Settings, then share this space with it.'));
+    return s;
+  }
+  s.appendChild(_el('p', 'apo-empty', "Its group's members read its goals and open notes, and you can hand them goals. What you told Apollo here stays yours."));
+  const form = _el('form', 'apo-add');
+  const pick = _el('select', 'apo-input');
+  pick.setAttribute('aria-label', 'Which group');
+  for (const g of groups) {
+    const o = _el('option', '', g.name);
+    o.value = g.id;
+    pick.appendChild(o);
+  }
+  const go = _el('button', 'apo-btn apo-primary', 'Share');
+  go.type = 'submit';
+  form.appendChild(pick);
+  form.appendChild(go);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await _api(`/api/apollo/spaces/${key}/group`, { method: 'PUT', body: { group_id: pick.value } });
+      _say('Shared. Each member hears of it in their inbox.');
+    } catch (err) { _say(err.message); }
+    _refresh();
+  });
+  s.appendChild(form);
+  return s;
+}
+
+/** One goal of a group space, with what this person may do with it. */
+function _groupGoalRow(g, view) {
+  const li = _el('li', 'apo-row apo-group-goal');
+  const { dot, words } = _dot(g.state);
+  li.appendChild(dot);
+  const text = _el('div', 'apo-row-b');
+  text.appendChild(_el('span', 'apo-row-t', g.title));
+  text.appendChild(_el('span', 'apo-row-s', M.groupGoalLine(g, words)));
+  if (g.question) text.appendChild(_el('span', 'apo-row-s', `Asks: ${g.question}`));
+  if (g.outcome) text.appendChild(_el('span', 'apo-row-s', `Came to: ${g.outcome}`));
+  li.appendChild(text);
+  const acts = _el('span', 'apo-acts');
+  const handed = (action, body, said) => async () => {
+    try {
+      const out = await _api(`/api/apollo/handed/${encodeURIComponent(g.id)}/${action}`, { method: 'POST', body });
+      _say(action === 'start' && out && !out.started ? (out.why || 'It could not start just now.') : said);
+    } catch (err) { _say(err.message); }
+    _refresh();
+  };
+  if (g.for_me) {
+    if (g.state === 'needs_you') {
+      const form = _el('form', 'apo-add');
+      const input = _el('input', 'apo-input');
+      input.type = 'text';
+      input.placeholder = 'Your answer';
+      input.setAttribute('aria-label', `Answer: ${g.question || g.title}`);
+      const send = _el('button', 'apo-btn apo-primary', 'Answer');
+      send.type = 'submit';
+      form.appendChild(input);
+      form.appendChild(send);
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (input.value.trim()) handed('answer', { text: input.value.trim() }, 'Answered. It goes back to work.')();
+      });
+      li.appendChild(form);
+    }
+    if (g.state !== 'done' && g.state !== 'working') acts.appendChild(_actBtn('apo-small', 'Start', 'Starting…', handed('start', {}, 'Started.'), `Start ${g.title}`));
+    if (g.state === 'working') acts.appendChild(_actBtn('apo-small', 'Stop', 'Stopping…', handed('stop', {}, 'Stopped.'), `Stop ${g.title}`));
+    if (g.state !== 'done') acts.appendChild(_actBtn('apo-small', 'Mark done', 'Marking…', handed('done', {}, 'Marked done.'), `Mark done: ${g.title}`));
+  } else if (view.mine && view.members.length) {
+    const pick = _el('select', 'apo-input apo-small');
+    pick.setAttribute('aria-label', `Hand ${g.title} to`);
+    const none = _el('option', '', 'Yours');
+    none.value = '';
+    pick.appendChild(none);
+    for (const name of view.members) {
+      const o = _el('option', '', `Handed to ${name}`);
+      o.value = name;
+      if (g.handed_to === name) o.selected = true;
+      pick.appendChild(o);
+    }
+    pick.addEventListener('change', async () => {
+      try {
+        await _api(`/api/apollo/tasks/${encodeURIComponent(g.id)}/hand-off`, { method: 'POST', body: { to: pick.value } });
+        _say(pick.value ? `Handed to ${pick.value}. They hear of it in their inbox.` : 'It is yours again.');
+      } catch (err) { _say(err.message); }
+      _refresh();
+    });
+    acts.appendChild(pick);
+  }
+  if (acts.childNodes.length) li.appendChild(acts);
+  return li;
+}
+
+/** A group space as its members see it: its goals, who each is handed to,
+ *  and its open notebook lines. */
+async function _drawGroup(gen) {
+  const view = await _api(`/api/apollo/group-spaces/${encodeURIComponent(_groupId)}`);
+  if (gen !== _gen || !_win) return;
+  const body = _win.body;
+  body.textContent = '';
+  body.appendChild(_back());
+  body.appendChild(_el('h5', 'apo-task-t', view.space.name));
+  body.appendChild(_el('p', 'apo-empty', M.groupSpaceAbout(view)));
+  const goals = _section('Goals');
+  if (view.goals.length) {
+    const ul = _el('ul', 'apo-list');
+    for (const g of view.goals) ul.appendChild(_groupGoalRow(g, view));
+    goals.appendChild(ul);
+  } else goals.appendChild(_el('p', 'apo-empty', view.mine ? 'No goals here yet. Move one of yours into this space to share it.' : 'No goals here yet.'));
+  body.appendChild(goals);
+  if (view.notes.length) {
+    const notes = _section('Notebook');
+    const ul = _el('ul', 'apo-list');
+    for (const n of view.notes) ul.appendChild(_el('li', 'apo-line apo-line-t', n.text));
+    notes.appendChild(ul);
+    body.appendChild(notes);
+  }
+}
+
+/** Open the pane on a group space (`B2567`). */
+export function openApolloGroupSpace(id) {
+  _view = 'group';
+  _groupId = String(id || '');
+  _taskId = '';
+  _editing = '';
+  _deleting = '';
+  _dropChat();
+  if (_win) { _refresh(); return true; }
+  return openApolloPane();
 }
 
 /* ───────────── rhythm: when Apollo speaks unasked ───────────── */
@@ -1435,6 +1631,7 @@ async function _refresh() {
     else if (_view === 'knows') await _drawKnows(gen);
     else if (_view === 'space') await _drawSpace(gen);
     else if (_view === 'rhythm') await _drawRhythm(gen);
+    else if (_view === 'group' && _groupId) await _drawGroup(gen);
     else await _drawMain(gen);
   } catch (err) {
     if (gen !== _gen || !_win) return;
@@ -1465,6 +1662,7 @@ function _teardown() {
   const modal = _win.modal;
   _win = null;
   _view = 'main';
+  _groupId = '';
   _taskId = '';
   _editing = '';
   _showAll = false;
