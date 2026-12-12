@@ -50,13 +50,13 @@ export function initLibrary(config) {
   _addDocToTabs   = config.addDocToTabs;
   _syncDocIndicator = config.syncDocIndicator;
   // `B2557`: the inbox links a report shared with you as `#/research/<id>`.
-  window.addEventListener('hashchange', _maybeOpenSharedResearchFromHash);
+  window.addEventListener?.('hashchange', _maybeOpenSharedResearchFromHash);
   _maybeOpenSharedResearchFromHash();
 }
 
 /** `#/research/<id>`: the Library's Research tab, that shared report in view. */
 function _maybeOpenSharedResearchFromHash() {
-  const m = (window.location.hash || '').match(/^#\/research\/([^/?#]+)$/);
+  const m = (window.location?.hash || '').match(/^#\/research\/([^/?#]+)$/);
   if (!m) return;
   if (_libraryOpen) closeLibrary();
   openLibrary({ tab: 'research', focus: decodeURIComponent(m[1]) });
