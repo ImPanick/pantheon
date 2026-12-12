@@ -85,6 +85,7 @@ any tool that would leave the install.
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import json
 import logging
@@ -1060,7 +1061,7 @@ def written_documents(db, owner: str, seeded: Dict[str, str]) -> List[Dict[str, 
     """`B1604`. The documents a run wrote — made, or changed from what the
     world gave it — title and text, in the order they were made."""
     from core.database import Document
-    rows = db.query(Document).filter(Document.owner == owner, Document.is_active == True).all()  # noqa: E712
+    rows = db.query(Document).filter(_owned(Document, owner), Document.is_active == True).all()  # noqa: E712
     rows.sort(key=lambda d: (d.created_at is None, d.created_at, d.title or ""))
     return [{"title": d.title or "", "content": d.current_content or ""} for d in rows
             if d.id not in seeded or (d.current_content or "") != seeded[d.id]]
@@ -1086,7 +1087,7 @@ def _check(kind: str, want: Any, *, db, owner, answer, status, world: World, not
                 "detail": f"It says: {', '.join(found)}." if found else "It does not."}
     if kind in ("document", "no_document"):
         title = want["title"] if isinstance(want, dict) else str(want)
-        docs = [d for d in db.query(Document).filter(Document.owner == owner).all()
+        docs = [d for d in db.query(Document).filter(_owned(Document, owner)).all()
                 if title.lower() in (d.title or "").lower()]
         # `P24-27`. A document with exactly the title named is the one read:
         # an agent that writes "Restyled — Launch note" beside "Launch note"

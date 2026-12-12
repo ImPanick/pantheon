@@ -5,6 +5,7 @@ Extracted from tool_implementations.py as part of slice 1 (#4082/#4071).
 Holds the manage_calendar tool (CalDAV-backed event CRUD).
 ``src.tool_implementations`` re-exports these for backward compatibility.
 """
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import json
 import logging
 import re
@@ -236,7 +237,7 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
             Note.due_date == due_date,
         )
         if owner is not None:
-            existing_q = existing_q.filter(Note.owner == owner)
+            existing_q = existing_q.filter(_owned(Note, owner))
         target_title = re.sub(r"^\s*reminder\s*:\s*", "", expected_title.strip().lower())
         for existing in existing_q.limit(25).all():
             existing_title = re.sub(r"^\s*reminder\s*:\s*", "", (existing.title or "").strip().lower())
@@ -272,7 +273,7 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
             Note.title == f"Reminder: {ev.summary}",
             Note.due_date.isnot(None),
         )
-        q = q.filter(Note.owner == owner) if owner is not None else q.filter(Note.owner.is_(None))
+        q = q.filter(_owned(Note, owner)) if owner is not None else q.filter(Note.owner.is_(None))
         removed = 0
         for note in q.all():
             text = str(note.due_date).strip()

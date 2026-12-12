@@ -617,6 +617,7 @@ class Session(TimestampMixin, Base):
     endpoint_url = Column(String, nullable=False)
     model = Column(String, nullable=False)
     owner = Column(String, nullable=True, index=True)  # username; null = legacy/shared
+    owner_id = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     
     # Configuration flags
     rag = Column(Boolean, default=False)
@@ -962,6 +963,7 @@ class Document(TimestampMixin, Base):
     # SET NULL), orphaning the doc and making it vanish from the owner's
     # Library + search. Owning the row directly is robust against that.
     owner           = Column(String, nullable=True, index=True)
+    owner_id        = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     tidy_verdict    = Column(String, nullable=True)        # "keep", "junk", or None (not yet reviewed)
     # Provenance: if this document was created by opening an email attachment,
     # these point back to the source email so the "Sign and reply" flow can
@@ -1050,6 +1052,7 @@ class DocumentTemplate(TimestampMixin, Base):
 
     id          = Column(String, primary_key=True, index=True)
     owner       = Column(String, nullable=True, index=True)
+    owner_id    = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     name        = Column(String, nullable=False)
     description = Column(String, nullable=True)
     language    = Column(String, nullable=True)
@@ -1970,6 +1973,7 @@ class Workflow(TimestampMixin, Base):
 
     id           = Column(String, primary_key=True, index=True)
     owner        = Column(String, nullable=True, index=True)
+    owner_id     = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     # Kept equal to the trigger task's `name` on every save, so the Tasks
     # window and Activity, which read the task, say the same name.
     name         = Column(String, nullable=False, default="Untitled workflow")
@@ -2275,10 +2279,12 @@ class DesignShare(TimestampMixin, Base):
     id      = Column(String, primary_key=True)
     kind    = Column(String, nullable=False)
     owner   = Column(String, nullable=False, index=True)
+    owner_id = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     project = Column(Text, nullable=False, default="")
     ref     = Column(String, nullable=False)
     name    = Column(String, nullable=False, default="")
     invitee = Column(String, nullable=False, index=True)
+    invitee_id = Column(String(36), nullable=True, index=True)  # `B2551`: the invitee's account id
     role    = Column(String, nullable=False, default="viewer")
 
     __table_args__ = (
@@ -2296,6 +2302,7 @@ class DesignNote(TimestampMixin, Base):
     id       = Column(String, primary_key=True)
     kind     = Column(String, nullable=False)
     owner    = Column(String, nullable=False, index=True)
+    owner_id = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     project  = Column(Text, nullable=False, default="")
     ref      = Column(String, nullable=False, index=True)
     author   = Column(String, nullable=False)
@@ -2496,6 +2503,7 @@ class ApolloSpace(TimestampMixin, Base):
 
     id         = Column(String, primary_key=True)
     owner      = Column(String, nullable=False, index=True)
+    owner_id   = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     parent_id  = Column(String, nullable=True, index=True)
     name       = Column(String, nullable=False)
     airgapped  = Column(Boolean, nullable=False, default=False)
@@ -2859,6 +2867,7 @@ class Board(TimestampMixin, Base):
 
     id            = Column(String, primary_key=True)
     owner         = Column(String, nullable=False, index=True)
+    owner_id      = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     key           = Column(String, nullable=False)
     name          = Column(String, nullable=False)
     project_path  = Column(Text, nullable=True)
@@ -3002,6 +3011,16 @@ def _boards_follow_their_goals(session, flush_context, instances):
     if moved:
         from src.boards import goals as _board_goals
         _board_goals.follow(session, moved)
+
+
+@event.listens_for(_OrmSession, "before_flush")
+def _new_shareable_rows_carry_their_owners_id(session, flush_context, instances):
+    """`B2551`. A new row of a table that can be shared is stamped with its
+    owner's account id (and a share with its invitee's), from the name it is
+    filed under. Nothing happens where the app registered no accounts."""
+    if session.new:
+        from src import owner_ids as _owner_ids
+        _owner_ids.stamp(session)
 
 
 class Event(Base):
@@ -4779,6 +4798,7 @@ class Note(TimestampMixin, Base):
 
     id         = Column(String, primary_key=True, index=True)
     owner      = Column(String, nullable=True, index=True)
+    owner_id   = Column(String(36), nullable=True, index=True)  # `B2551`: the owner's account id (src/owner_ids.py)
     title      = Column(String, default="")
     content    = Column(Text, nullable=True)
     items      = Column(Text, nullable=True)       # JSON string of [{text, done}]
@@ -5132,6 +5152,7 @@ def init_db():
     # `B2411`. First, before anything below reads a session through the ORM,
     # whose SELECT names these columns.
     _migrate_add_label_columns()
+    _migrate_add_owner_ids()                     # `B2551`, before any read
     _migrate_add_apollo_keep_going_columns()
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
@@ -5279,6 +5300,57 @@ def _migrate_add_label_columns(bind=None):
                 "ON sessions (owner, label_set)"))
     except Exception as e:
         log.warning("label columns migration failed: %s", e)
+
+
+def _migrate_add_owner_ids(bind=None):
+    """`B2551`. ``owner_id`` beside ``owner`` on every table that can be shared,
+    and ``invitee_id`` beside ``invitee`` on ``design_shares``
+    (`src.owner_ids`). On SQLite, the database file (and any sidecar) is
+    retired to ``data/retired`` first (`B2453`). With no copy the columns are
+    still added, empty, since the code reads them, but no id is written: the
+    backfill waits for a start that can make the copy, and names decide as
+    before. On
+    Postgres `_migrate_add_missing_columns` has already added them; this adds
+    nothing there. Idempotent: a column that is there is left alone."""
+    from src.owner_ids import ID_COLUMNS
+    bind = bind or engine
+    log = logging.getLogger(__name__)
+    try:
+        insp = inspect(bind)
+        present = set(insp.get_table_names())
+        missing = []
+        for table, _name, column in ID_COLUMNS:
+            if table in present and column not in {
+                    c["name"] for c in insp.get_columns(table)}:
+                missing.append((table, column))
+        if not missing:
+            return []
+        db_path = _sqlite_db_path(bind.url)
+        if db_path is not None:
+            from src.retired_stores import retire
+            try:
+                retire(os.path.dirname(db_path) or ".", "pre-owner-ids",
+                       [db_path] + [db_path + s for s in _SQLITE_SIDECARS],
+                       note="The database before shareable rows carried their "
+                            "owner's account id (B2551).")
+            except Exception as e:  # noqa: BLE001 — no copy, no ids written
+                # The code reads these columns, so they are added either way
+                # (empty, nullable: nothing is changed in a row). What the copy
+                # protects is the backfill, which writes ids into rows; it waits
+                # for a start that can make the copy, and names decide until then.
+                from src import owner_ids
+                owner_ids.BACKFILL_HELD = str(e) or e.__class__.__name__
+                log.error("Could not retire a copy of the database, so owner ids "
+                          "are not filled in this start: %s", e)
+        with bind.begin() as conn:
+            for table, column in missing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} VARCHAR(36)"))
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_{column} "
+                                  f"ON {table} ({column})"))
+        return missing
+    except Exception as e:  # noqa: BLE001 — names still decide
+        log.warning("owner id columns migration failed: %s", e)
+        return []
 
 
 def _migrate_add_apollo_keep_going_columns(bind=None):

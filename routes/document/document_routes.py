@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Document routes — CRUD for living documents with version history."""
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import uuid
 import logging
@@ -772,7 +773,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 Document.session_id == session_id
             )
             if user:
-                q = q.filter(or_(Document.owner == user, Document.owner.is_(None)))
+                q = q.filter(or_(_owned(Document, user), Document.owner.is_(None)))
             docs = q.order_by(Document.created_at.desc()).all()
             return [_doc_to_dict(d) for d in docs]
         finally:

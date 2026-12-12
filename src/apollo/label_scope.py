@@ -37,6 +37,7 @@ confirmed removal as any chat.
 """
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import contextvars
 import logging
 import threading
@@ -190,7 +191,7 @@ def open_labeled(db, target_sid: str):
     if s is None:
         raise LabelReachRefused(NO_SCOPE)
     row = (db.query(DbSession)
-           .filter(DbSession.id == target_sid, DbSession.owner == s.owner).first())
+           .filter(DbSession.id == target_sid, _owned(DbSession, s.owner)).first())
     if row is None:
         raise LabelReachRefused("There is no chat with that id among yours.", 404)
     if not row.label_set:

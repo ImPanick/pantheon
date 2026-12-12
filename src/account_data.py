@@ -47,6 +47,25 @@ ACCOUNT_TABLES = ("person_networks", "git_identities", "git_credentials",
 #: row's hash and whose retention is the label's, not the person's.
 KEPT_EVENT_KINDS = ("label_audit",)
 
+#: `B2550`. Columns that name a person on a row filed under someone else: a
+#: card, comment or feed entry on another person's board, a note on another
+#: person's design. `(table, column, erase, exported)`: an erase writes
+#: `FORMER_MEMBER` over a contribution and keeps its words (the owner,
+#: 2026-12-11: *"Nothing they commented on or contributed is deleted"*) and
+#: clears an assignment; the export carries what the person wrote. A rename
+#: moves all of them, with `design_shares.invitee` and `boards.members`.
+PERSON_REFERENCES = (
+    ("board_card_comments", "author", "former", True),
+    ("board_cards", "created_by", "former", True),
+    ("design_notes", "author", "former", True),
+    ("board_card_events", "actor", "former", False),
+    ("board_cards", "assignee", "clear", False),
+)
+
+#: What a deleted person's words are shown under. Account names are stored in
+#: lower case, so no account can ever be named this.
+FORMER_MEMBER = "Former member"
+
 #: Columns never written into an export: hashes, sealed blobs, wrapped keys and
 #: credentials. The person gets told each one was left out.
 _SECRET_COLUMN = re.compile(
@@ -89,11 +108,75 @@ def _person_tables():
             out.append((table, "account"))
         if table.name == "design_shares" and "invitee" in cols:
             out.append((table, "invitee"))
-        if table.name == "design_notes" and "author" in cols:
-            out.append((table, "author"))
         if table.name == "email_account_owner_locks" and "owner_key" in cols:
             out.append((table, "owner_key"))
     return out
+
+
+def _reference_columns():
+    """`(table, column)` for each of `PERSON_REFERENCES`."""
+    from core.database import Base
+    tables = Base.metadata.tables
+    return [(tables[t], c) for t, c, _, _ in PERSON_REFERENCES if t in tables]
+
+
+def _members_list(raw: Any) -> List[Any]:
+    try:
+        value = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    return value if isinstance(value, list) else []
+
+
+def _is_member_named(entry: Any, keys: List[str]) -> bool:
+    return isinstance(entry, dict) and str(entry.get("name") or "").strip().lower() in keys
+
+
+def _boards_with_member(db, keys: List[str]) -> List[Any]:
+    """Boards whose member list names one of *keys* (`B2550`). The list is
+    JSON, so the database narrows by a quoted substring and each list is read
+    whole: `bobby` is not `bob`."""
+    from sqlalchemy import or_
+    from core.database import Board
+    if not keys:
+        return []
+    like = or_(*[Board.members.ilike(f'%"{k}"%') for k in keys])
+    return [b for b in db.query(Board).filter(like).all()
+            if any(_is_member_named(m, keys) for m in _members_list(b.members))]
+
+
+def rename_references(db, old: str, new: str) -> None:
+    """`B2550`. Every column that names *old* on a row filed under someone
+    else names *new*, in the caller's transaction: membership, assignment,
+    authorship, the feed's actor, a share's invitee. `move_owner_rows` calls it
+    beside the owner columns, so a rename moves all of them or none."""
+    from sqlalchemy import func
+    from core.database import Board, DesignShare
+    old, new = (old or "").strip().lower(), (new or "").strip().lower()
+    if not old or not new or old == new:
+        return
+    models = _reference_models()
+    for model, column in models + [(DesignShare, "invitee")]:
+        attr = getattr(model, column)
+        (db.query(model).filter(func.lower(attr) == old)
+         .update({column: new}, synchronize_session=False))
+    for board in _boards_with_member(db, [old]):
+        members = _members_list(board.members)
+        for m in members:
+            if _is_member_named(m, [old]):
+                m["name"] = new
+        board.members = json.dumps(members)
+
+
+def _reference_models():
+    """`(model, column)` for each of `PERSON_REFERENCES`, by table name."""
+    from core.database import Base
+    by_table = {}
+    for mapper in Base.registry.mappers:
+        table = getattr(mapper.class_, "__tablename__", None)
+        if table:
+            by_table[table] = mapper.class_
+    return [(by_table[t], c) for t, c, _, _ in PERSON_REFERENCES if t in by_table]
 
 
 def _match(table, column, keys):
@@ -123,6 +206,12 @@ def name_has_data(username: str, *, app_state: Any = None) -> List[str]:
                 hit = db.execute(select(table.c[column]).where(_match(table, column, ks)).limit(1)).first()
                 if hit is not None:
                     found.append(f"{table.name}")
+            for table, column in _reference_columns():
+                hit = db.execute(select(table.c[column]).where(_match(table, column, keys)).limit(1)).first()
+                if hit is not None and table.name not in found:
+                    found.append(table.name)
+            if _boards_with_member(db, keys) and "boards" not in found:
+                found.append("boards")
         finally:
             db.close()
     except Exception as e:  # noqa: BLE001 — unknown is not empty
@@ -354,11 +443,24 @@ def erase_owner(app_state: Any, owner_keys: Iterable[str], *,
 
 def _erase_rows(keys: List[str]) -> Dict[str, int]:
     """Every person-filed row, children before parents, in one transaction."""
-    from sqlalchemy import delete, func, select
-    from core.database import SessionLocal, CalendarCal, CalendarEvent
+    from sqlalchemy import delete, func, select, update
+    from core.database import Base, SessionLocal, CalendarCal, CalendarEvent
     out: Dict[str, int] = {}
     db = SessionLocal()
     try:
+        # `B2550`: what they wrote on someone else's board or design stays,
+        # under "Former member"; what was theirs to do there is nobody's;
+        # their place in someone else's member list goes.
+        for table, column, how, _ in PERSON_REFERENCES:
+            if table not in Base.metadata.tables:
+                continue
+            t = Base.metadata.tables[table]
+            value = FORMER_MEMBER if how == "former" else None
+            db.execute(update(t).where(_match(t, column, keys)).values({column: value}))
+        for board in _boards_with_member(db, keys):
+            board.members = json.dumps([m for m in _members_list(board.members)
+                                        if not _is_member_named(m, keys)])
+        db.flush()
         cal_ids = select(CalendarCal.id).where(func.lower(CalendarCal.owner).in_(keys))
         n = db.execute(delete(CalendarEvent).where(CalendarEvent.calendar_id.in_(cal_ids))).rowcount or 0
         if n:
@@ -679,8 +781,37 @@ def _export_tables(zf, keys, manifest):
             manifest["counts"][f"{table.name}{suffix}"] = len(out)
             if hidden:
                 manifest["left_out"].append(f"{table.name}: {', '.join(hidden)}")
+        _export_contributions(zf, db, keys, manifest)
     finally:
         db.close()
+
+
+def _export_contributions(zf, db, keys, manifest):
+    """`B2550`. What they wrote on someone else's board or design (their own
+    rows are already out under `owner`), and the boards they belong to."""
+    from sqlalchemy import func, select
+    from core.database import Base
+    for table, column, _, exported in PERSON_REFERENCES:
+        if not exported or table not in Base.metadata.tables:
+            continue
+        t = Base.metadata.tables[table]
+        rows = db.execute(select(t).where(_match(t, column, keys))
+                          .where(~func.lower(t.c.owner).in_(keys))).mappings().all()
+        if not rows:
+            continue
+        hidden = sorted(c for c in t.c.keys() if _SECRET_COLUMN.search(c))
+        out = [{k: _jsonable(v) for k, v in row.items() if k not in hidden} for row in rows]
+        zf.writestr(f"database/{table}-{column}.json",
+                    json.dumps(out, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"][f"{table}-{column}"] = len(out)
+    boards = []
+    for board in _boards_with_member(db, keys):
+        role = next((m.get("role") for m in _members_list(board.members) if _is_member_named(m, keys)), None)
+        boards.append({"id": board.id, "key": board.key, "name": board.name,
+                       "owner": board.owner, "role": role})
+    if boards:
+        zf.writestr("database/boards-members.json", json.dumps(boards, indent=2, ensure_ascii=False))
+        manifest["counts"]["boards-members"] = len(boards)
 
 
 def _export_files(zf, app_state, keys, manifest):

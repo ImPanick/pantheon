@@ -5,6 +5,7 @@ Extracted from tool_implementations.py as part of slice 1 (#4082/#4071).
 Holds the manage_notes tool (notes + checklists CRUD).
 ``src.tool_implementations`` re-exports these for backward compatibility.
 """
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import json
 import logging
 import re
@@ -70,7 +71,7 @@ async def do_manage_notes(content: str, owner: Optional[str] = None) -> Dict:
             return None
         q = db.query(Note).filter(Note.id.startswith(note_id))
         if owner:
-            q = q.filter(Note.owner == owner)
+            q = q.filter(_owned(Note, owner))
         return q.first()
 
     def _format_note_list(notes, whole: bool = False) -> str:
@@ -104,7 +105,7 @@ async def do_manage_notes(content: str, owner: Optional[str] = None) -> Dict:
         if action in ("list", "search", "find"):
             q = db.query(Note)
             if owner is not None:
-                q = q.filter(Note.owner == owner)
+                q = q.filter(_owned(Note, owner))
             label_filter = str(args.get("label") or "").strip()
             if label_filter and label_filter.lower() != "default":
                 q = q.filter(Note.label == label_filter)
@@ -214,7 +215,7 @@ async def do_manage_notes(content: str, owner: Optional[str] = None) -> Dict:
                     Note.due_date == due_iso,
                 )
                 if owner is not None:
-                    existing_q = existing_q.filter(Note.owner == owner)
+                    existing_q = existing_q.filter(_owned(Note, owner))
                 target_title = _norm_note_title(title)
                 for existing in existing_q.limit(25).all():
                     if _norm_note_title(existing.title or "") == target_title:

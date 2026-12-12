@@ -27,6 +27,7 @@ the notebook the next run reads (`memory: own`). How the run ended stays
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import json
 import os
 import logging
@@ -555,7 +556,7 @@ def check_contract(db, plan: "RunPlan", answer: str, steps: List[dict], *,
         elif kind == "document":
             from core.database import Document
             title = _fill(str(d.get("title") or ""), plan.inputs)
-            q = db.query(Document).filter(Document.owner == plan.owner)
+            q = db.query(Document).filter(_owned(Document, plan.owner))
             if since is not None:
                 q = q.filter(Document.updated_at >= since - timedelta(seconds=5))
             docs = [doc for doc in q.all() if not title or title.lower() in (doc.title or "").lower()]

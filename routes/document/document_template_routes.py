@@ -19,6 +19,7 @@ Every query is scoped to the caller (`_scope`, as the folder routes), so one
 person's templates are never another's.
 """
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import uuid
 from typing import Any, Dict, Optional
@@ -63,7 +64,7 @@ def _summary(t: DocumentTemplate, *, with_content: bool = False) -> Dict[str, An
 
 def _own(db, owner: str, template_id: str) -> DocumentTemplate:
     t = (db.query(DocumentTemplate)
-         .filter(DocumentTemplate.id == template_id, DocumentTemplate.owner == owner)
+         .filter(DocumentTemplate.id == template_id, _owned(DocumentTemplate, owner))
          .first())
     if not t:
         raise HTTPException(404, "Template not found")
@@ -74,7 +75,7 @@ def _list(owner: str) -> Dict[str, Any]:
     db = SessionLocal()
     try:
         rows = (db.query(DocumentTemplate)
-                .filter(DocumentTemplate.owner == owner)
+                .filter(_owned(DocumentTemplate, owner))
                 .order_by(DocumentTemplate.name)
                 .all())
         return {"templates": [_summary(t) for t in rows]}
@@ -98,7 +99,7 @@ def _save(owner: str, req: TemplateSave) -> Dict[str, Any]:
         raise HTTPException(400, str(e))
     db = SessionLocal()
     try:
-        taken = next((t for t in db.query(DocumentTemplate).filter(DocumentTemplate.owner == owner).all()
+        taken = next((t for t in db.query(DocumentTemplate).filter(_owned(DocumentTemplate, owner)).all()
                       if dt.same_name(t.name, name)), None)
         if taken and not req.replace:
             raise HTTPException(409, {"message": f"You already have a template called “{taken.name}”.",

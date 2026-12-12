@@ -9,6 +9,7 @@ This is the single place that handles:
 - Session lifecycle (create, archive, delete)
 """
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import json
 import uuid
 import logging
@@ -813,7 +814,7 @@ class SessionManager:
         try:
             q = db.query(DbSession).filter(DbSession.archived == False)  # noqa: E712
             if username:
-                q = q.filter(DbSession.owner == username)
+                q = q.filter(_owned(DbSession, username))
             hidden = [n for n in hidden_names if n]
             if hidden:
                 q = q.filter(func.trim(func.coalesce(DbSession.name, "")).notin_(hidden))

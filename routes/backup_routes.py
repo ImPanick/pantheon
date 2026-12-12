@@ -2,6 +2,7 @@
 """Backup routes — export/import user data (memories, presets, settings, skills, preferences,
 and — `P22-24` — tasks and workflows)."""
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
 import json
 import logging
@@ -182,7 +183,7 @@ def backup_workflows(db, user) -> list:
     from src.workflow_document import without_pins
     q = db.query(Workflow)
     if user:
-        q = q.filter(Workflow.owner == user)
+        q = q.filter(_owned(Workflow, user))
     return [{"id": wf.id, "name": wf.name, "graph": without_pins(store.stored_graph(wf)),
              "version": wf.version, "task_id": wf.task_id, "source_chain": wf.source_chain}
             for wf in q.order_by(Workflow.id).all()]

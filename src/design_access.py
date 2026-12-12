@@ -30,6 +30,7 @@ or a commenter whose client was told to hide a button it can still press).
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import re
 import threading
 import time
@@ -97,7 +98,7 @@ def design_access(db, user: Optional[str], *, project: Any = "", slug: Any = "",
     if share:
         row = (db.query(DesignShare)
                .filter(DesignShare.id == str(share), DesignShare.kind == "design",
-                       DesignShare.invitee == (user or "")).first()) if user else None
+                       _owned(DesignShare, user, name_column="invitee", id_column="invitee_id")).first()) if user else None
         if row is None:
             raise AccessRefused(NOT_FOUND["design"], 404)
         return Access("design", row.owner, row.project, row.ref, row.role, row.id, row.name)
@@ -116,7 +117,7 @@ def system_access(db, user: Optional[str], system_id: Any) -> Access:
         return Access("system", user, "", sid, "owner", None, row.name)
     share = (db.query(DesignShare)
              .filter(DesignShare.kind == "system", DesignShare.ref == sid,
-                     DesignShare.invitee == (user or "")).first()) if user else None
+                     _owned(DesignShare, user, name_column="invitee", id_column="invitee_id")).first()) if user else None
     if share is None:
         raise AccessRefused(NOT_FOUND["system"], 404)
     return Access("system", share.owner, "", sid, share.role, share.id, row.name)
@@ -200,7 +201,7 @@ def shared_with(db, user: Optional[str]) -> Dict[str, List[Dict[str, Any]]]:
     from core.database import DesignShare
     if not user:
         return {"designs": [], "systems": []}
-    rows = (db.query(DesignShare).filter(DesignShare.invitee == user, DesignShare.kind.in_(KINDS))
+    rows = (db.query(DesignShare).filter(_owned(DesignShare, user, name_column="invitee", id_column="invitee_id"), DesignShare.kind.in_(KINDS))
             .order_by(DesignShare.name).all())  # `B2492`: not a shared note
     out: Dict[str, List[Dict[str, Any]]] = {"designs": [], "systems": []}
     for r in rows:

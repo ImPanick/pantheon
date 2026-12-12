@@ -21,6 +21,7 @@ A goal over its budget on a paid model does not start; it asks instead.
 
 from __future__ import annotations
 
+from src.owner_ids import owned as _owned  # `B2551`: account id first
 import logging
 import re
 from datetime import datetime
@@ -93,7 +94,7 @@ def apollos_model(db, owner: str, task) -> Tuple[Optional[str], Optional[str]]:
         from core.database import Session as DbSession
         from src.apollo import spaces as S
         sid = S.chat_for(db, owner, task.space_id or None)
-        sess = db.query(DbSession).filter(DbSession.id == sid, DbSession.owner == owner).first()
+        sess = db.query(DbSession).filter(DbSession.id == sid, _owned(DbSession, owner)).first()
     except Exception:
         return None, None
     url = (getattr(sess, "endpoint_url", "") or "").strip()
