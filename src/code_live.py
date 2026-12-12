@@ -37,6 +37,14 @@ them, the 2026-11-17 ruling) reaches it; `workstation_for` decides, as it
 decides every Code route. A document id is never accepted from a caller: the
 account comes from who is asking.
 
+**A shared project is one room** (`B2565`). A file in a Code project shared
+with people (`src/code_projects.py`) is keyed by the project, `project:<id>`,
+never by whoever opened it, so its owner and every editor meet in one
+document, and it is read and written through the owner's account (a share
+taken back mid-edit leaves the document working). A viewer joins and pulls
+and changes nothing; the routes refuse its push and save. An agent's tool
+holds and merges the documents of every shared project its account edits.
+
 Positions on the wire are CodeMirror's: UTF-16 code units, with lines joined by
 "\\n" (the editor's own save writes "\\n" too). Text here is a Python string.
 """
@@ -280,8 +288,9 @@ class Peer:
 class LiveDoc:
     """One file's live text, shared by everyone editing it."""
 
-    def __init__(self, account: str, path: str, client, text: str):
+    def __init__(self, account: str, path: str, client, text: str, room: Optional[str] = None):
         self.account = account
+        self.room = room or account           # `B2565`: `project:<id>` for a shared project
         self.path = path
         self.client = client
         self.text = text
@@ -436,13 +445,37 @@ class LiveDoc:
 _docs: Dict[Tuple[str, str], LiveDoc] = {}
 
 
-def doc_for(account: str, path: str) -> Optional[LiveDoc]:
-    d = _docs.get((account, path))
+def doc_for(room: str, path: str) -> Optional[LiveDoc]:
+    """The live document of `path` in `room`: a workstation account, or a
+    shared project's `project:<id>` (`B2565`)."""
+    d = _docs.get((room, path))
     return None if d is None or d.gone else d
 
 
-def docs_of(account: str) -> List[LiveDoc]:
-    return [d for (a, _p), d in list(_docs.items()) if a == account and not d.gone]
+def docs_of(account: str, rooms: Iterable[str] = ()) -> List[LiveDoc]:
+    """The account's own documents, and those of the shared projects in `rooms`."""
+    keys = {account, *rooms}
+    return [d for (a, _p), d in list(_docs.items()) if a in keys and not d.gone]
+
+
+def people_in(room: str, root: str) -> List[Dict[str, Any]]:
+    """`B2565`. The people with a file of the project at `root` open now, one
+    line each, and the files they have open: what the Code window's strip
+    shows beside the agents."""
+    now = time.monotonic()
+    seen: Dict[str, Dict[str, Any]] = {}
+    prefix = root.rstrip("/") + "/"
+    for (r, path), d in sorted(_docs.items()):
+        if r != room or d.gone or not path.startswith(prefix):
+            continue
+        for p in d.peers.values():
+            if p.kind != "person" or now - p.seen > PEER_GONE_S:
+                continue
+            line = seen.setdefault(p.who, {"name": p.name, "files": [], "color": p.color})
+            rel = path[len(prefix):]
+            if rel not in line["files"]:
+                line["files"].append(rel)
+    return [seen[k] for k in sorted(seen)]
 
 
 def line_ending(data: bytes) -> str:
@@ -558,20 +591,23 @@ def _client_id(raw: Any) -> str:
 
 
 async def join(client, account: str, path: str, *, user: str, name: str, client_id: Any,
-               autosave: Any = None) -> Dict[str, Any]:
+               autosave: Any = None, room: Optional[str] = None) -> Dict[str, Any]:
     """Open `path`'s live document for `user`'s editor (made from disk the
-    first time): its text and version, and who else is in it."""
+    first time): its text and version, and who else is in it. `account` is
+    the one the file is read and written as; `room` what the document is
+    keyed by, the account itself unless it is a shared project's."""
     cid = _client_id(client_id)
     auto = _autosave(autosave)
-    doc = doc_for(account, path)
+    key = room or account
+    doc = doc_for(key, path)
     if doc is None:
         got = await _read_disk_eol(client, account, path)
         if got is None:
             raise LiveError(415, "This file isn't text the editor can share live.")
         text, eol = got
-        doc = _docs.setdefault((account, path), LiveDoc(account, path, client, text))
+        doc = _docs.setdefault((key, path), LiveDoc(account, path, client, text, room=key))
         if doc.gone:
-            doc = _docs[(account, path)] = LiveDoc(account, path, client, text)
+            doc = _docs[(key, path)] = LiveDoc(account, path, client, text, room=key)
         if doc.version == 0:
             doc.eol = eol
     async with doc.lock:
@@ -613,6 +649,7 @@ def _sel(raw: Any, version: int) -> Optional[Dict[str, int]]:
 
 async def push(account: str, path: str, *, user: str, client_id: Any, version: Any,
                updates: Any, sel: Any = None, autosave: Any = None) -> Dict[str, Any]:
+    """`account` is the document's room (`doc_for`)."""
     doc = doc_for(account, path)
     if doc is None:
         raise LiveError(409, "Open the file again: nobody has it open live.")
@@ -732,7 +769,7 @@ async def leave(account: str, path: str, *, user: str, client_id: Any,
                     await _flush_locked(doc)
             finally:
                 doc.gone = True
-                _docs.pop((account, path), None)
+                _docs.pop((doc.room, path), None)
     return {"left": True}
 
 
@@ -749,7 +786,7 @@ class AgentTurn:
         self.docs: List[Tuple[LiveDoc, str]] = []   # each held document, and its disk text
 
     async def __aenter__(self) -> "AgentTurn":
-        for doc in docs_of(self.account):
+        for doc in docs_of(self.account, _shared_rooms(self.account)):
             try:
                 async with doc.lock:
                     await check_disk_locked(doc)
@@ -788,6 +825,17 @@ class AgentTurn:
                 doc.hold = max(0, doc.hold - 1)
 
 
+def _shared_rooms(account: str) -> List[str]:
+    """`B2565`: the shared projects an agent's account edits; none when the
+    database can't say (the agent's own documents are still held)."""
+    try:
+        from src.code_projects import rooms_of
+        return rooms_of(account)
+    except Exception as e:  # noqa: BLE001 — never stops a tool
+        logger.info("shared projects not read before a tool: %s", type(e).__name__)
+        return []
+
+
 def _slug(s: str) -> str:
     out = "".join(c if c.isalnum() or c in "-_" else "-" for c in (s or "chat"))[:32]
     return out or "chat"
@@ -805,6 +853,6 @@ __all__ = [
     "LIVE_MAX_BYTES", "FLUSH_DELAY_S", "DISK_CHECK_S", "PULL_WAIT_MAX_S", "WORKSTATION",
     "LiveError", "LiveDoc", "Peer", "AgentTurn",
     "apply_json", "to_json", "apply_edits", "diff", "merge3",
-    "doc_for", "docs_of", "join", "push", "pull", "save", "leave", "flush", "check_disk",
+    "doc_for", "docs_of", "people_in", "join", "push", "pull", "save", "leave", "flush", "check_disk",
     "agent_turn",
 ]

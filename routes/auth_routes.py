@@ -1369,6 +1369,21 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         numbers = forget_series(account_id)
         if numbers:
             report.setdefault("erased", {})["template_numbers"] = numbers
+        # `B2561`: the copies of their chats they shared.
+        from src.chat_snapshots import forget_account as forget_copies
+        copies = forget_copies(account_id)
+        if copies:
+            report.setdefault("erased", {})["chat_snapshots"] = copies
+        # `B2566`: the Code projects they shared stop being shared.
+        from src.code_projects import forget_account as forget_projects
+        projects = forget_projects(account_id)
+        if projects:
+            report.setdefault("erased", {})["shared code projects"] = projects
+        # `B2563`: the keys to labeled chats others brought them into.
+        from src.chat_participants import forget_account as forget_chat_keys
+        keys = forget_chat_keys(account_id)
+        if keys:
+            report.setdefault("erased", {})["chat keys"] = keys
         if report["left"]:
             auth_manager.hold_name(username, account_id=account_id, left=report["left"])
         auth_manager.record_deleted_account(username, account_id,

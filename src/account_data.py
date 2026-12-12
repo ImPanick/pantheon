@@ -647,6 +647,9 @@ def export_owner(app_state: Any, username: str, *, auth_manager: Any) -> Dict[st
             _export_notifications(zf, name, auth_manager, manifest)
             _export_board_collab(zf, name, auth_manager, manifest)
             _export_template_numbers(zf, name, auth_manager, manifest)
+            _export_chat_snapshots(zf, name, auth_manager, manifest)
+            _export_chats_joined(zf, name, auth_manager, manifest)
+            _export_code_projects(zf, name, auth_manager, manifest)
             _export_files(zf, app_state, keys, manifest)
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
             zf.writestr("README.txt", _README)
@@ -830,6 +833,51 @@ def _export_template_numbers(zf, name, auth_manager, manifest):
     if out:
         zf.writestr("database/template_numbers.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
         manifest["counts"]["template_numbers"] = len(out)
+
+
+def _export_chat_snapshots(zf, name, auth_manager, manifest):
+    """`B2561`. The copies of their chats they shared, and with whom."""
+    from src.chat_snapshots import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, no copies
+        return
+    out = export_for(account_id)
+    if out:
+        zf.writestr("database/chat_snapshots.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["chat_snapshots"] = len(out)
+
+
+def _export_chats_joined(zf, name, auth_manager, manifest):
+    """`B2562`. What they wrote in other people's chats, which stays there."""
+    from src.chat_participants import export_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, nothing written elsewhere
+        return
+    out = export_for(account_id)
+    if out:
+        zf.writestr("database/chats_joined.json", json.dumps(out, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["chats_joined"] = len(out)
+
+
+def _export_code_projects(zf, name, auth_manager, manifest):
+    """`B2566`. The Code projects they shared, and every review they asked
+    for or were asked."""
+    from src.code_projects import export_for as projects_for
+    from src.code_reviews import export_for as reviews_for
+    try:
+        account_id = auth_manager.account_id(name)
+    except Exception:  # noqa: BLE001 — no id, nothing shared
+        return
+    projects, reviews = projects_for(account_id), reviews_for(account_id)
+    if projects:
+        zf.writestr("database/shared_code_projects.json",
+                    json.dumps(projects, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["shared_code_projects"] = len(projects)
+    if reviews:
+        zf.writestr("database/code_reviews.json", json.dumps(reviews, indent=2, ensure_ascii=False, default=str))
+        manifest["counts"]["code_reviews"] = len(reviews)
 
 
 def _export_files(zf, app_state, keys, manifest):
