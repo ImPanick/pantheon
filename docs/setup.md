@@ -259,6 +259,16 @@ Settings → Workstation then says *KVM* instead of *emulated*, and *Automatic*
 moves to the VM. On Windows 10 and on macOS, Docker has no KVM to give, so the
 container is the fast workstation there.
 
+**Keep the projects folder on a Linux drive (Windows and macOS).** The agents
+work in `data/projects`, which Docker shares from the host. On a Windows drive
+(`C:\...`) or a macOS folder it may not keep Linux owners: then every file an agent
+writes shows as root's, and its own `chmod +x` is refused, though it can still
+read, write and run the file (`B2528`; the agent is told so when it writes one).
+For an agent that can `chmod` its own work, keep Pantheon's data on a Linux
+filesystem: clone the repository inside WSL 2 (`\\wsl$\Ubuntu\home\...`) and
+run `docker compose` from there, or set `APP_DATA_DIR` in `.env` to a folder
+inside WSL 2. Move `data/` across with Pantheon stopped.
+
 **A real VM per person on Proxmox.** Run Pantheon in a Proxmox VM (not an
 LXC container) and let that VM use KVM itself (nested virtualization). Docker
 in it then has `/dev/kvm`, and each person's machine runs at close to native

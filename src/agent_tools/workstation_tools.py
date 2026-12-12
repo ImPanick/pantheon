@@ -849,8 +849,29 @@ async def _write_file(content: str, st: _Station) -> Dict:
     from src import file_readback
     readback = await asyncio.to_thread(
         file_readback.read_back, st.text_opener(written["path"], None), body, append=keep)
-    return file_readback.apply(fs._write_result(written["path"], old, body, append),
-                               "write_file", written["path"], readback)
+    return _owner_note(file_readback.apply(fs._write_result(written["path"], old, body, append),
+                                           "write_file", written["path"], readback), written)
+
+
+#: `B2528`. What a write's answer adds when the folder did not keep the
+#: account's ownership (the daemon's `owner_kept`).
+OWNER_NOT_KEPT = (
+    "Note: this file is owned by root, not by you, because this project's folder cannot keep "
+    "your ownership (a Windows or macOS drive shared into Docker can do this), so `chmod` and "
+    "`chown` on it fail. You can still read, write and run it: run a script with "
+    "`bash script.sh` (or `sh`, `node`, `python3`) instead of `chmod +x`.")
+
+
+def _owner_note(result: Any, written: Any) -> Any:
+    """`B2528`. `result` with `OWNER_NOT_KEPT` on its output when the daemon
+    said the file is not the account's (`owner_kept: false`). The owner,
+    2026-12-12: "The agent is having troubles testing its own work due to
+    permissions constraints"."""
+    if (isinstance(result, dict) and isinstance(written, dict)
+            and written.get("owner_kept") is False and not result.get("error")):
+        said = str(result.get("output") or "")
+        result["output"] = f"{said}\n{OWNER_NOT_KEPT}" if said else OWNER_NOT_KEPT
+    return result
 
 
 async def held_a_file(raw_path: str, *, owner: Optional[str],
@@ -1076,9 +1097,10 @@ async def _edit_file(content: str, st: _Station) -> Dict:
         return _file_answer("edit_file", e.error)
     # The same transformation the host runs (`Law 14`), then one write.
     updated, status = fs._replace_exact(original, old, new, replace_all)
+    written: Dict[str, Any] = {}
     if status == "ok":
         try:
-            await st.client.write(st.account, path, updated)
+            written = await st.client.write(st.account, path, updated) or {}
             st.written.append(path)
         except WorkstationError as e:
             return _file_answer("edit_file", e)
@@ -1089,7 +1111,7 @@ async def _edit_file(content: str, st: _Station) -> Dict:
     from src import file_readback
     readback = await asyncio.to_thread(
         file_readback.read_back, st.text_opener(path, None), updated)
-    return file_readback.apply(result, "edit_file", path, readback)
+    return _owner_note(file_readback.apply(result, "edit_file", path, readback), written)
 
 
 class _WorkstationFiles:
