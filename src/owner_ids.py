@@ -14,7 +14,8 @@ Three parts:
 
 * **the columns** are added at start by `core.database._migrate_add_owner_ids`,
   on SQLite and Postgres alike, after a copy of the SQLite file is retired
-  (`B2453`), and stamped on every new row by a before-flush hook there;
+  (`B2453`), and stamped on every new row by a before-flush hook there; with
+  no copy they are added empty and nothing is filled that start;
 * **the backfill** (`backfill`) fills each empty id from the name it sits
   beside, once the app's accounts are loaded, and leaves a row whose name has
   no account empty: a held name (`B2450`) has no account, so nothing is given
@@ -87,9 +88,9 @@ def owned(model: Any, username: Optional[str], *, name_column: str = "owner",
     if not username:
         return false()
     by_name = getattr(model, name_column) == username
-    id_col = getattr(model, id_column)
     if _manager() is None:
-        return by_name
+        return by_name                  # no accounts: no id is read, as `_manager` says
+    id_col = getattr(model, id_column)
     aid = account_id_of(username)
     unstamped = and_(id_col.is_(None), by_name)
     return or_(id_col == aid, unstamped) if aid else unstamped
@@ -186,10 +187,20 @@ def clear(bind=None) -> Dict[str, int]:
     return cleared
 
 
+#: Why this start fills no ids, when the database copy that must come first
+#: could not be made (`core.database._migrate_add_owner_ids`); else None.
+BACKFILL_HELD: Optional[str] = None
+
+
 def backfill_at_start(manager: Any) -> None:
     """The app's start: fill what is empty, and say so if it can't. A failure
     leaves the ids empty, which is how names decided before, so it is logged
-    and the start goes on."""
+    and the start goes on. With no copy of the database this start, nothing
+    is filled."""
+    if BACKFILL_HELD:
+        logger.error("Shareable rows are checked by name this start: no copy of the "
+                     "database could be retired first (%s).", BACKFILL_HELD)
+        return
     try:
         backfill(manager=manager)
     except Exception as e:  # noqa: BLE001 — names still decide
