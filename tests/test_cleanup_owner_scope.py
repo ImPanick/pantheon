@@ -25,6 +25,13 @@ from unittest.mock import MagicMock, AsyncMock
 
 import pytest
 from tests.helpers.fresh_import import drop_for_fresh_import
+from tests.helpers.signed_in import no_accounts
+
+
+@pytest.fixture(autouse=True)
+def _names_decide(monkeypatch):
+    """These fakes carry only ``owner``: no accounts, so names decide (`B2551`)."""
+    no_accounts(monkeypatch)
 
 
 # ---------------------------------------------------------------------------
