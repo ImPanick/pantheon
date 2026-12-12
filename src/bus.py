@@ -243,8 +243,9 @@ class _Resp:
         self.sock = socket.create_connection((u.hostname or "localhost", u.port or 6379),
                                              timeout=10.0)
         if u.scheme == "rediss":
-            self.sock = ssl.create_default_context().wrap_socket(
-                self.sock, server_hostname=u.hostname or "localhost")
+            ctx = ssl.create_default_context()
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            self.sock = ctx.wrap_socket(self.sock, server_hostname=u.hostname or "localhost")
         self.sock.settimeout(timeout)
         self.buf = b""
         if u.password:

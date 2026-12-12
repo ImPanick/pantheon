@@ -267,6 +267,34 @@ def test_a_wrong_redis_password_is_said_and_the_line_stays_down():
         server.server_close()
 
 
+def test_a_redis_line_over_tls_refuses_anything_older_than_tls_1_2(monkeypatch):
+    """`rediss://` must not settle for TLS 1.0 or 1.1 on the way to the server."""
+    import ssl
+    from src import bus as B
+    seen: dict = {}
+    made = ssl.create_default_context
+
+    def _context(*a, **kw):
+        ctx = made(*a, **kw)
+        # Stand in for an older OpenSSL whose default still allows TLS 1.0.
+        ctx.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+        return ctx
+
+    class _Stop(Exception):
+        pass
+
+    def _wrap(self, sock, server_hostname=None, **kw):
+        seen["version"] = self.minimum_version
+        raise _Stop()
+
+    monkeypatch.setattr(B.ssl, "create_default_context", _context)
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", _wrap)
+    monkeypatch.setattr(B.socket, "create_connection", lambda *a, **kw: socket.socket())
+    with pytest.raises(_Stop):
+        B._Resp("rediss://cache:6380")
+    assert seen["version"] >= ssl.TLSVersion.TLSv1_2
+
+
 @pytest.mark.skipif(not shutil.which("redis-server"), reason="no redis-server here")
 def test_a_real_redis_server_carries_the_line(tmp_path):
     with socket.socket() as s:
