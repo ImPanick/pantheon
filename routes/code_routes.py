@@ -171,6 +171,11 @@ and by agents, speaking `@codemirror/collab`'s protocol. Each takes
   POST /api/code/live/save     write the document to disk now.
   POST /api/code/live/leave    this editor closed the file.
 
+  In a shared project (`B2565`) every editor meets in one document per
+  file, keyed by the project; a viewer joins, pulls and leaves, and is
+  refused a push or a save. `GET /presence` names the people with a file
+  of the project open (`people`).
+
 Accept or deny what an agent wrote (`code-ide` P14, `B2334`,
 `src/code_pending.py`): each file an agent changed has a base, the text as the
 person last accepted it, and the editor shows the difference hunk by hunk.
@@ -384,10 +389,14 @@ def _rel(raw: Any) -> str:
 class _Place:
     """The caller's workstation and the project folder a request names in it."""
 
-    def __init__(self, client, account: str, root: str):
+    def __init__(self, client, account: str, root: str, *, shared: Optional[Dict[str, Any]] = None,
+                 role: str = "owner"):
         self.client = client
         self.account = account
         self.root = root
+        # `B2564`: the shared project this is in, and the caller's role on it.
+        self.shared = shared
+        self.role = role
 
     def path(self, rel: str) -> str:
         from src.agent_tools.workstation_tools import _sensitive, _sensitive_message
@@ -442,36 +451,51 @@ class _Place:
         return resolved
 
 
-async def _place(request: Request, project: Any) -> _Place:
+async def _place(request: Request, project: Any, *, read: bool = False) -> _Place:
+    """The caller's workstation and the project folder `project` names in it.
+
+    `B2564`: or a shared Code project (`src.code_projects`) the caller may
+    open, asked on every request so a share taken back stops at once. An
+    editor works in it as their own account; a viewer's request is answered
+    through its owner's, and only where `read` says the route changes nothing."""
+    from src import code_projects as CPJ
     from src.agent_tools.workstation_tools import vet_workspace
     from src.workstation_access import sync_config, workstation_for
     owner = require_user(request)
     auth = getattr(getattr(request.app, "state", None), "auth_manager", None)
-    try:
-        client, account = workstation_for(owner, auth_manager=auth)
-    except WorkstationError as e:
-        raise _http(e)
     if not isinstance(project, str) or not project.strip().startswith("/"):
         raise HTTPException(400, "Open a project first: a folder in your workstation, "
                                  "written from /.")
-    key = (owner, project.strip())
+    shared = await asyncio.to_thread(CPJ.opened, owner, project)   # `B1223`
+    role, as_who, info = "owner", owner, None
+    if shared is not None:
+        info, role = shared
+        if role is None or not info.get("owner"):
+            raise HTTPException(404, CPJ.NOT_YOURS)
+        if role == "viewer":
+            if not read:
+                raise HTTPException(403, CPJ.READ_ONLY)
+            as_who = info["owner"]
+    try:
+        client, account = workstation_for(as_who, auth_manager=auth)
+    except WorkstationError as e:
+        raise _http(e)
+    key = (as_who, project.strip())
     now = time.monotonic()
     hit = _vetted.get(key)
     if hit is not None and now - hit[0] < _VETTED_S:
-        return _Place(client, account, hit[1])
+        return _Place(client, account, hit[1], shared=info, role=role)
     try:
         await sync_config(client)   # `B987`: the admin's `sudo` before any file is read
-        root = await vet_workspace(owner, project)
+        root = await vet_workspace(as_who, project)
     except WorkstationError as e:
         raise _http(e)
     if root is None:
-        raise HTTPException(404, "That folder is not one of yours in your workstation: "
-                                 "your home or your projects folder, and not a private "
-                                 "one like .ssh.")
+        raise HTTPException(404, CPJ.OWN_MACHINE if info is not None else CPJ.NOT_YOURS)
     if len(_vetted) > 1024:
         _vetted.clear()
     _vetted[key] = (now, root)
-    return _Place(client, account, root)
+    return _Place(client, account, root, shared=info, role=role)
 
 
 async def _json(request: Request) -> Dict[str, Any]:
@@ -579,7 +603,7 @@ def setup_code_routes() -> APIRouter:
         what `.gitignore` hides are left out unless `all` asks for everything,
         when each comes back marked `hidden` so the tree can draw it dimmed;
         `hidden_count` says how many were left out either way."""
-        place = await _place(request, project)
+        place = await _place(request, project, read=True)
         full = place.path(_rel(path))
         from src import code_git as GV
         # `code-ide` P25 (`B2439`): the listing and git's word on what it
@@ -640,10 +664,87 @@ def setup_code_routes() -> APIRouter:
         except WorkstationError as e:
             raise _http(e)
         roots = project_roots(daemon, account, home)
+        # `B2564`: and the shared projects the caller owns or can open.
+        from core.database import SessionLocal
+        from src import code_projects as CPJ
+
+        def listed():
+            db = SessionLocal()
+            try:
+                return CPJ.mine_and_shared(db, owner)
+            finally:
+                db.close()
+
+        shared = await asyncio.to_thread(listed)   # `B1223`: off the loop
         # `code-ide` P19 (`B2433`): the folders that hold projects, which the
         # window never opens as one.
         return {"home": home, "roots": roots,
-                "projects": await workstation_projects(client, account, roots)}
+                "projects": await workstation_projects(client, account, roots),
+                "shared": shared}
+
+    # ── shared projects (`B2564`, team collaboration plan phase 8) ──────────
+
+    def _share_run(user: str, work):
+        from core.database import SessionLocal
+        from src.design_access import AccessRefused
+        db = SessionLocal()
+        try:
+            out = work(db)
+            db.commit()
+            return out
+        except AccessRefused as e:
+            db.rollback()
+            raise HTTPException(e.status, e.sentence)
+        finally:
+            db.close()
+
+    @router.post("/projects/share")
+    async def code_project_share(request: Request):
+        """Move one of the caller's own projects into a shared folder, so it
+        can be shared with people and groups. Answers `{id, name, path, partly}`."""
+        from src import code_projects as CPJ
+        from src.design_access import AccessRefused
+        owner = require_user(request)
+        body = await _json(request)
+        auth = getattr(getattr(request.app, "state", None), "auth_manager", None)
+        project = body.get("project")
+        if not isinstance(project, str) or not project.strip().startswith("/"):
+            raise HTTPException(400, "Name the project to share: its folder, written from /.")
+        place = await _place(request, project)
+        if place.shared is not None:
+            raise HTTPException(409, CPJ.ALREADY)
+        await _one_project(place)   # its own project, not the home or a holder
+        try:
+            got = await CPJ.make_shared(owner, project.strip(), auth=auth)
+        except AccessRefused as e:
+            raise HTTPException(e.status, e.sentence)
+        except WorkstationError as e:
+            raise _http(e)
+        _vetted.clear()
+        return got
+
+    @router.get("/projects/{project_id}/shares")
+    async def code_project_shares(request: Request, project_id: str):
+        from src import code_projects as CPJ
+        user = require_user(request)
+        return {"shares": _share_run(user, lambda db: CPJ.shares(db, user, project_id))}
+
+    @router.post("/projects/{project_id}/shares")
+    async def code_project_share_with(request: Request, project_id: str):
+        from src import code_projects as CPJ
+        user = require_user(request)
+        body = await _json(request)
+        shares = _share_run(user, lambda db: CPJ.share(db, user, project_id, body))
+        _vetted.clear()
+        return {"shares": shares}
+
+    @router.delete("/projects/{project_id}/shares/{share_id}")
+    async def code_project_unshare(request: Request, project_id: str, share_id: str):
+        from src import code_projects as CPJ
+        user = require_user(request)
+        _share_run(user, lambda db: CPJ.unshare(db, user, project_id, share_id))
+        _vetted.clear()
+        return {"shares": _share_run(user, lambda db: CPJ.shares(db, user, project_id))}
 
     @router.post("/project/notes")
     async def code_project_notes(request: Request):
@@ -759,7 +860,7 @@ def setup_code_routes() -> APIRouter:
         rel = _rel(path)
         if not rel:
             raise HTTPException(400, "Name a file to open.")
-        place = await _place(request, project)
+        place = await _place(request, project, read=True)
         full = place.path(rel)
         want_bytes = request.query_params.get("as") == "bytes"
         limit = P.MAX_FILE_BYTES if want_bytes else EDITOR_MAX_BYTES
@@ -871,7 +972,7 @@ def setup_code_routes() -> APIRouter:
     @router.post("/search")
     async def code_search(request: Request):
         body = await _json(request)
-        place = await _place(request, body.get("project"))
+        place = await _place(request, body.get("project"), read=True)
         ask = {k: body[k] for k in ("action", "query", "regex", "case", "globs", "max_results")
                if k in body}
         ask["path"] = place.path(_rel(body.get("path")))
@@ -891,7 +992,7 @@ def setup_code_routes() -> APIRouter:
     @router.post("/watch")
     async def code_watch(request: Request):
         body = await _json(request)
-        place = await _place(request, body.get("project"))
+        place = await _place(request, body.get("project"), read=True)
         ask = {"path": place.root}
         for k in ("since", "wait_ms"):
             if k in body:
@@ -1136,7 +1237,7 @@ def setup_code_routes() -> APIRouter:
         from src import code_acp as ACP
         from src import code_checkpoints as C
         from src import code_presence as CP
-        place = await _place(request, project)
+        place = await _place(request, project, read=True)
         owner = require_user(request)
         writes = await _checkpoint_call(place, C.recent_writes, seconds=C.RECENT_MAX_S)
         acp = ACP.sessions(place.account, place.root)
@@ -1147,7 +1248,10 @@ def setup_code_routes() -> APIRouter:
                 return CP.strip(db, owner, place.root, writes=writes, acp=acp, now=time.time())
             finally:
                 db.close()
-        return {"project": place.root, **(await asyncio.to_thread(_strip))}
+        # `B2565`: the people with a file of it open, beside the agents.
+        room = f"project:{place.shared['id']}" if place.shared is not None else place.account
+        people = [{**p, "you": p["name"] == owner} for p in LV.people_in(room, place.root)]
+        return {"project": place.root, **(await asyncio.to_thread(_strip)), "people": people}
 
     @router.get("/focus")
     async def code_focus_latest(request: Request, since: int = 0):
@@ -1221,9 +1325,9 @@ def setup_code_routes() -> APIRouter:
 
     # ── Source Control (`code-ide` P5) ─────────────────────────────────────
 
-    async def _repo(request: Request, project: Any):
+    async def _repo(request: Request, project: Any, *, read: bool = False):
         from src import code_git as GV
-        place = await _place(request, project)
+        place = await _place(request, project, read=read)
         try:
             repo = await GV.open_repo(place.client, place.account, place.root)
         except WorkstationError as e:
@@ -1247,7 +1351,7 @@ def setup_code_routes() -> APIRouter:
     @router.get("/git/status")
     async def code_git_status(request: Request, project: str = ""):
         from src import code_git as GV
-        _place_, repo = await _repo(request, project)
+        _place_, repo = await _repo(request, project, read=True)
         if repo is None:
             return {"repo": False, "files": []}
         return await _git_call(GV.status, repo)
@@ -1255,7 +1359,7 @@ def setup_code_routes() -> APIRouter:
     @router.get("/git/base")
     async def code_git_base(request: Request, project: str = "", path: str = ""):
         from src import code_git as GV
-        place, repo = await _repo(request, project)
+        place, repo = await _repo(request, project, read=True)
         rel = _rel(path)
         place.path(rel)
         if repo is None or not rel:
@@ -1302,7 +1406,7 @@ def setup_code_routes() -> APIRouter:
     @router.get("/git/blame")
     async def code_git_blame(request: Request, project: str = "", path: str = ""):
         from src import code_git as GV
-        place, repo = await _repo(request, project)
+        place, repo = await _repo(request, project, read=True)
         rel = _rel(path)
         place.path(rel)
         return await _git_call(GV.blame, _need(repo), rel)
@@ -1948,12 +2052,28 @@ def setup_code_routes() -> APIRouter:
 
     # ── live editing together (`code-ide` P13, `B2333`, `src/code_live.py`) ──
 
-    async def _live_place(request: Request, body: Dict[str, Any]):
+    async def _live_place(request: Request, body: Dict[str, Any], *, read: bool = False):
+        """The place, the file, the caller, and the room its live document is
+        keyed by: the caller's account, or a shared project's `project:<id>`
+        (`B2565`), where a viewer comes only for what `read` allows."""
         rel = _rel(body.get("path"))
         if not rel:
             raise HTTPException(400, "Name the file.")
-        place = await _place(request, body.get("project"))
-        return place, place.path(rel), require_user(request)
+        place = await _place(request, body.get("project"), read=read)
+        room = f"project:{place.shared['id']}" if place.shared is not None else place.account
+        return place, place.path(rel), require_user(request), room
+
+    def _owners_station(request: Request, place: "_Place"):
+        """`B2565`: a shared project's documents are read and written as its
+        owner, so a share taken back mid-edit leaves them working."""
+        from src.workstation_access import workstation_for
+        if place.shared is None or place.role == "viewer":
+            return place.client, place.account   # a viewer's place is the owner's already
+        auth = getattr(getattr(request.app, "state", None), "auth_manager", None)
+        try:
+            return workstation_for(place.shared["owner"], auth_manager=auth)
+        except WorkstationError as e:
+            raise _http(e)
 
     def _live_http(e: "LV.LiveError") -> HTTPException:
         return HTTPException(e.status, e.message)
@@ -1961,10 +2081,11 @@ def setup_code_routes() -> APIRouter:
     @router.post("/live/join")
     async def code_live_join(request: Request):
         body = await _json(request)
-        place, full, owner = await _live_place(request, body)
+        place, full, owner, room = await _live_place(request, body, read=True)
         await place.real(_rel(body.get("path")), full)   # `B2433`
+        client, account = _owners_station(request, place)
         try:
-            return await LV.join(place.client, place.account, full, user=owner, name=owner,
+            return await LV.join(client, account, full, user=owner, name=owner, room=room,
                                  client_id=body.get("client"), autosave=body.get("autosave"))
         except LV.LiveError as e:
             raise _live_http(e)
@@ -1974,9 +2095,9 @@ def setup_code_routes() -> APIRouter:
     @router.post("/live/push")
     async def code_live_push(request: Request):
         body = await _json(request)
-        place, full, owner = await _live_place(request, body)
+        place, full, owner, room = await _live_place(request, body)
         try:
-            return await LV.push(place.account, full, user=owner, client_id=body.get("client"),
+            return await LV.push(room, full, user=owner, client_id=body.get("client"),
                                  version=body.get("version"), updates=body.get("updates"),
                                  sel=body.get("sel"), autosave=body.get("autosave"))
         except LV.LiveError as e:
@@ -1985,13 +2106,13 @@ def setup_code_routes() -> APIRouter:
     @router.post("/live/pull")
     async def code_live_pull(request: Request):
         body = await _json(request)
-        place, full, owner = await _live_place(request, body)
+        place, full, owner, room = await _live_place(request, body, read=True)
         try:
             wait_s = max(0.0, min(float(body.get("wait_ms") or 0) / 1000.0, LV.PULL_WAIT_MAX_S))
         except (TypeError, ValueError):
             raise HTTPException(400, "“wait_ms” is how long to wait, in milliseconds.")
         try:
-            return await LV.pull(place.account, full, user=owner, client_id=body.get("client"),
+            return await LV.pull(room, full, user=owner, client_id=body.get("client"),
                                  version=body.get("version"), wait_s=wait_s, sel=body.get("sel"),
                                  seen_peers=body.get("peers_sig"))
         except LV.LiveError as e:
@@ -2002,10 +2123,10 @@ def setup_code_routes() -> APIRouter:
     @router.post("/live/save")
     async def code_live_save(request: Request):
         body = await _json(request)
-        place, full, owner = await _live_place(request, body)
+        place, full, owner, room = await _live_place(request, body)
         await place.real(_rel(body.get("path")), full)   # `B2433`
         try:
-            return await LV.save(place.account, full, user=owner, client_id=body.get("client"))
+            return await LV.save(room, full, user=owner, client_id=body.get("client"))
         except LV.LiveError as e:
             raise _live_http(e)
         except WorkstationError as e:
@@ -2014,10 +2135,11 @@ def setup_code_routes() -> APIRouter:
     @router.post("/live/leave")
     async def code_live_leave(request: Request):
         body = await _json(request)
-        place, full, owner = await _live_place(request, body)
+        place, full, owner, room = await _live_place(request, body, read=True)
         try:
-            return await LV.leave(place.account, full, user=owner, client_id=body.get("client"),
-                                  save=body.get("save", True))
+            # A viewer's leaving never writes what an editor chose not to save.
+            return await LV.leave(room, full, user=owner, client_id=body.get("client"),
+                                  save=body.get("save", True) if place.role != "viewer" else False)
         except LV.LiveError as e:
             raise _live_http(e)
         except WorkstationError as e:

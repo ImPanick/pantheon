@@ -37,6 +37,7 @@ from src import reasoning_effort as _reasoning_effort
 from src import message_reactions as _message_reactions   # `B1736`
 from src import nobody_mode as _nobody   # `B2097`
 from src import route_locality as _route_locality   # `B2400`
+from src import chat_participants as _participants   # `B2562`
 from src.model_context import estimate_tokens
 from src.context_compactor import (
     apply_compaction_state,
@@ -1253,6 +1254,58 @@ def _session_url_matches_endpoint(session_url: str, endpoint_base: str) -> bool:
     return endpoint_matches_url(SimpleNamespace(base_url=endpoint_base), session_url)
 
 
+
+# ── `B2562` · someone else's chat ───────────────────────────────────────────
+
+def _verify_sender(request: Request, session_id: str) -> bool:
+    """The chat's owner, or someone its owner let send to it
+    (`src/chat_participants.py`). False for the owner's own turn, True for a
+    guest's; anyone else gets the owner check's own *not found*."""
+    try:
+        _verify_session_owner(request, session_id)
+        return False
+    except HTTPException as e:
+        if e.status_code != 404:
+            raise
+        if _participants.sender_role(session_id, effective_user(request)) == "editor":
+            return True
+        raise
+
+
+def _names_attachments(body, form_value) -> bool:
+    if body and isinstance(body.get("attachments"), list):
+        return bool(body["attachments"])
+    if not form_value:
+        return False
+    try:
+        return bool(json.loads(form_value))
+    except Exception:
+        return True
+
+
+def _refuse_guest_turn(sess, user: str, *, incognito: bool, attachments: bool, compare: bool) -> None:
+    """What a guest turn can't be. A Nobody turn keeps nothing, so it has no
+    place in a chat others read (C17); a file is read from its sender's own
+    uploads, which the chat's other people can't open; Compare runs in one's
+    own chats. And it runs on the chat's model only where that model is the
+    whole install's, never the owner's own key."""
+    if incognito:
+        raise HTTPException(409, "A Nobody turn keeps nothing, so it can't be sent into a chat other people read.")
+    if attachments:
+        raise HTTPException(400, "Files can't be sent into someone else's chat yet. Paste the words instead.")
+    if compare:
+        raise HTTPException(400, "Compare runs only in your own chats.")
+    why = _participants.model_refusal(sess, user)
+    if why:
+        raise HTTPException(409, why)
+    why = _participants.key_refusal(sess.id, user)   # `B2563`
+    if why:
+        raise HTTPException(423, why)
+    ok, why = _participants.may_send(sess.id, user, getattr(sess, "endpoint_url", ""))
+    if not ok:
+        raise HTTPException(402, why)
+
+
 def _clear_orphaned_session_endpoint(sess, owner: str | None = None) -> bool:
     """Clear a session model if its endpoint was deleted from ModelEndpoint."""
     if not getattr(sess, "endpoint_url", ""):
@@ -2225,7 +2278,8 @@ def setup_chat_routes(
             )
             # Verify ownership AFTER coerce (which may resolve a default session)
             # but BEFORE loading. Prevents cross-user session hijack.
-            await asyncio.to_thread(_verify_session_owner, request, session)
+            # `B2562`: or someone its owner let send to it (a guest turn).
+            _guest_turn = await asyncio.to_thread(_verify_sender, request, session)
             sess = session_manager.get_session(session)
             owner = effective_user(request)
             # `B2400`. The server decides what this turn keeps: from what is
@@ -2234,6 +2288,14 @@ def setup_chat_routes(
             # old name keeps its meaning, "this turn keeps no history".
             turn_policy = _nobody.policy_of(incognito).stricter(
                 await asyncio.to_thread(_nobody.session_policy, sess))
+            if _guest_turn:
+                await asyncio.to_thread(
+                    _refuse_guest_turn, sess, owner, incognito=incognito,
+                    attachments=_names_attachments(body, form_data.get("attachments")),
+                    compare=compare_mode)
+                turn_policy = turn_policy.stricter(_participants.GUEST)
+            if agent_runs.is_active(session) and await asyncio.to_thread(_participants.shared_now, session):
+                raise HTTPException(409, _participants.BUSY)
             incognito = not turn_policy.keeps_history
             if tool_approval_id:
                 _reject_delegated_tool_approval(request)
@@ -2340,6 +2402,10 @@ def setup_chat_routes(
                     external_untrusted_context_seen or retired_tool_approval_taint
                 )
             def _settle_the_model():
+                if _guest_turn:
+                    # `B2562`. A guest turn runs on the chat's model as it is:
+                    # it neither changes the owner's chat nor clears it.
+                    return
                 _reconcile_selected_route_from_request(request, sess, session, form_data, owner=owner)
                 if _clear_orphaned_session_endpoint(sess, owner=owner):
                     raise HTTPException(400, "Selected model endpoint was removed. Pick another model in Settings.")
@@ -2508,6 +2574,9 @@ def setup_chat_routes(
                 # `B1736`. A fresh message may be reacted to; a continuation after
                 # an approval card answers a message the model already saw.
                 offer_reactions=not tool_approval_continuation,
+                # `B2562`. A guest's message says who sent it; named only
+                # then, so a stand-in for this call that predates it still fits.
+                **({"author_id": _participants.account_id_of(owner)} if _guest_turn else {}),
             )
         _reactions_on = (
             not tool_approval_continuation and not incognito
@@ -3881,6 +3950,7 @@ def setup_chat_routes(
                                     allow_background_extraction=(
                                         not tool_policy.block_all_tool_calls
                                         and not tool_approval_continuation
+                                        and not _guest_turn   # `B2562`
                                     ),
                                 )
                             _stream_set(session, status="done")
@@ -4349,6 +4419,7 @@ def setup_chat_routes(
                                     allow_background_extraction=(
                                         not tool_policy.block_all_tool_calls
                                         and not tool_approval_continuation
+                                        and not _guest_turn   # `B2562`
                                     ),
                                 )
                             _stream_set(session, status="done")

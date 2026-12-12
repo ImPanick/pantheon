@@ -43,6 +43,7 @@ client's error sentences name the variable, never the value.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -750,6 +751,13 @@ async def sync_config(client: WorkstationClient) -> Dict[str, Any]:
     admins = admin_accounts()
     if daemon.get("admins") != admins:
         daemon.update(await client.config(admins=admins))
+    # `B2564`. Every shared Code project and who edits it (`src.code_projects`),
+    # the same way. A daemon older than the field reports none and is told
+    # only once there is a shared project to tell it.
+    from src.code_projects import wanted as shared_wanted
+    shared = await asyncio.to_thread(shared_wanted)   # `B1223`: off the loop
+    if ("shared_projects" in daemon or shared) and daemon.get("shared_projects") != shared:
+        daemon.update(await client.config(shared_projects=shared))
     # The VM host's memory for each machine. Only a host that reports one has
     # it (`memory_choice` in its answer); any other would refuse the size.
     if "memory_choice" in daemon:

@@ -192,6 +192,11 @@ ROUTES: Dict[str, Tuple[str, str]] = {
     #                 "shared": {"running": bool,
     #                 "accounts": [account, ...]}, "shared_sudo": false}
     # and every other backend answers nothing and refuses the field (`400`).
+    # `B2564`, added: "shared_projects": {slug: [account, ...]} — every shared
+    # Code project (`SHARED_PROJECTS_DIR`) and the accounts of the people who
+    # edit it, its owner first. Replaces the whole map. Each is a folder
+    # "projects_root"/`SHARED_PROJECTS_DIR`/slug that only those accounts (and
+    # the admins) are admitted to. `health` and `config` answer the map.
     "config": ("POST", "/v1/config"),
     # Makes the account, its home and its display on first use; a no-op after.
     # {} -> {"account", "home", "display", "created": bool, "sudo": bool,
@@ -1012,6 +1017,25 @@ ERRORS: Dict[str, int] = {
     "unavailable": 503,   # no display, or the account could not be made
     "internal": 500,
 }
+
+# ── shared Code projects (`B2564`) ────────────────────────────────────────────
+#: Team collaboration plan, phase 8 (the owner, 2026-12-11: *"Shared chats,
+#: shared IDE access (on select repos/projects) etc…"*). One person's projects
+#: folder stays theirs alone (`PROJECTS_DIR`); a project they share moves to a
+#: folder of its own under this one, given to a Unix group of the people who
+#: edit it, so each still works as their own account.
+SHARED_PROJECTS_DIR = "group"
+SHARED_PROJECT_RE = re.compile(r"^[a-z0-9-]{1,20}-[0-9a-f]{8}$")
+SHARED_PROJECTS_MAX = 10_000
+SHARED_EDITORS_MAX = 1_000
+
+
+def shared_project_group(slug: str) -> str:
+    """The Unix group of a shared project's editors: at most 32 characters."""
+    if not SHARED_PROJECT_RE.match(slug or ""):
+        raise ValueError(f"{slug!r} is not a shared project")
+    return f"pg-{slug}"
+
 
 # ── accounts ──────────────────────────────────────────────────────────────────
 ACCOUNT_PREFIX = "pw-"

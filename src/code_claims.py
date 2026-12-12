@@ -21,7 +21,10 @@ neither held off its parent's files nor holds them (a known limit, said in
 the tracker row).
 
 Keyed by the workstation account and the file's full path, so two people, or
-one person's two projects, never meet here.
+one person's two projects, never meet here — except in a Code project shared
+with people (`B2565`, `src/code_projects.py`), which is keyed by the project:
+there one person's running chat holds a file against every editor's chats,
+and the refusal says it is someone else's.
 """
 from __future__ import annotations
 
@@ -35,8 +38,9 @@ from typing import Any, Dict, List, Optional, Tuple
 MAX_HOLDS = 4096
 
 _LOCK = threading.Lock()
-#: (account, path) -> (session, when it was taken)
-_HOLDS: Dict[Tuple[str, str], Tuple[str, float]] = {}
+#: (room, path) -> (session, when it was taken, the account that took it).
+#: The room is the account, or a shared project's `project:<id>` (`B2565`).
+_HOLDS: Dict[Tuple[str, str], Tuple[str, float, str]] = {}
 
 _PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Delete|Update) File: (.+?)\s*$", re.M)
 
@@ -50,7 +54,7 @@ def _running(session_id: str) -> bool:
 
 
 def _prune(account: str) -> None:
-    mine = [k for k in _HOLDS if k[0] == account]
+    mine = [k for k, v in _HOLDS.items() if v[2] == account]
     if len(mine) < MAX_HOLDS:
         return
     for key in mine:
@@ -58,30 +62,46 @@ def _prune(account: str) -> None:
             _HOLDS.pop(key, None)
 
 
-def take(account: str, paths: List[str], session_id: Optional[str]) -> Optional[Dict[str, str]]:
+def _room(account: str, path: str) -> str:
+    try:
+        from src.code_projects import room_of
+        return room_of(path) or account
+    except Exception:  # noqa: BLE001 — a database that can't say keeps the account's own key
+        return account
+
+
+def take(account: str, paths: List[str], session_id: Optional[str]) -> Optional[Dict[str, Any]]:
     """Hold `paths` for `session_id`'s run, all of them or none. Returns None
     when the write may go ahead, or `{path, session}` for the first file
-    another chat's running run holds. A writer with no run of its own neither
+    another chat's running run holds, with `theirs` when that chat is another
+    person's, in a shared project. A writer with no run of its own neither
     takes nor is refused a hold."""
     if not account or not session_id or not paths or not _running(session_id):
         return None
     now = time.time()
+    keys = [(_room(account, path), path) for path in paths]
     with _LOCK:
-        for path in paths:
-            held = _HOLDS.get((account, path))
+        for key in keys:
+            held = _HOLDS.get(key)
             if held and held[0] != session_id and _running(held[0]):
-                return {"path": path, "session": held[0]}
+                out = {"path": key[1], "session": held[0]}
+                if held[2] != account:
+                    out["theirs"] = True   # another person's chat, in a shared project
+                return out
         _prune(account)
-        for path in paths:
-            _HOLDS[(account, path)] = (session_id, now)
+        for key in keys:
+            _HOLDS[key] = (session_id, now, account)
     return None
 
 
-def held(account: str) -> List[Dict[str, Any]]:
-    """The files the account's running chats hold: `{path, session, since}`."""
+def held(account: str, rooms: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """The files the account's running chats hold, and every editor's in the
+    shared projects `rooms` names: `{path, session, since, mine}`."""
+    keys = {account, *(rooms or ())}
     with _LOCK:
-        rows = [(k[1], v[0], v[1]) for k, v in _HOLDS.items() if k[0] == account]
-    return [{"path": p, "session": s, "since": int(t)} for p, s, t in sorted(rows) if _running(s)]
+        rows = [(k[1], v[0], v[1], v[2] == account) for k, v in _HOLDS.items() if k[0] in keys]
+    return [{"path": p, "session": s, "since": int(t), "mine": m}
+            for p, s, t, m in sorted(rows) if _running(s)]
 
 
 def patch_paths(patch_text: str) -> List[str]:
@@ -94,10 +114,13 @@ def patch_paths(patch_text: str) -> List[str]:
     return out
 
 
-def refusal(tool: str, path: str) -> Dict[str, Any]:
-    """The tool's answer when another chat holds the file."""
+def refusal(tool: str, path: str, theirs: bool = False) -> Dict[str, Any]:
+    """The tool's answer when another chat holds the file; `theirs` when that
+    chat is another person's in a shared project (`B2565`)."""
+    whose = ("a chat of another person who edits this shared project" if theirs
+             else "another of your chats in this project")
     return {
-        "error": (f"{tool}: {path} is being changed by another of your chats in this project, "
+        "error": (f"{tool}: {path} is being changed by {whose}, "
                   "which is still running. Nothing was written. Leave that file to it: carry on "
                   "with other files, or read this one again after that chat's run has ended and "
                   "change it then."),
