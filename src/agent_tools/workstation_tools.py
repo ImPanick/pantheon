@@ -1606,7 +1606,7 @@ _LOOKS_AT_FILES = frozenset({"bash", "python", "read_file", "ls", "glob", "grep"
 def _still_running_note(session_id: str) -> str:
     """`B2542`. The owner's agent, 2026-12-12, started `npm install` in the
     background, read `node_modules` while it was still being written, found
-    `jest-cli` with files missing and one "cut off at line 18", called the npm
+    `jest-cli` with files missing and one it called cut off, called the npm
     cache corrupt and installed jest again, twice. Measured: a finished
     `npm install jest@29` in a workstation gives a whole, working `jest-cli`
     (29.7.0), whose `build/index.js` is 19 lines and 374 bytes. Nothing was
