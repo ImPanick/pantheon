@@ -45,7 +45,8 @@ _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    from src.utc_clock import utcnow_naive
+    return utcnow_naive()
 
 
 def _auth():
