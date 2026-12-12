@@ -4,13 +4,17 @@
 // What someone else shared with this account, above the person's own list in
 // the Library's Documents and Research tabs: a document opens in the editor at
 // the role it was shared with (`GET /api/documents/shared/with-me`), a research
-// report opens read-only (`GET /api/research/shared/with-me`). Nothing shared:
+// report opens read-only (`GET /api/research/shared/with-me`), and in the
+// Chats tab a copy of someone's chat opens to read (`GET /api/chat-snapshots`,
+// `B2561`). Nothing shared:
 // the strip is not drawn. A failure leaves it out; the person's own list is
 // still there.
 
 const SOURCES = {
   documents: { url: '/api/documents/shared/with-me', key: 'documents' },
   research: { url: '/api/research/shared/with-me', key: 'research' },
+  // `B2561`: a read-only copy of someone's chat.
+  chats: { url: '/api/chat-snapshots', key: 'shared' },
 };
 
 const ROLE_WORDS = { viewer: 'can view', commenter: 'can comment', editor: 'can edit' };

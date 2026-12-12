@@ -193,6 +193,11 @@ def _change_in_place(db, chat, session_id, conn, *, source, cconn, ctrans, main_
         reseal(db, session_id, old_seal, seal_for(session_id, after_set, new_key))
     except TagRefused as e:
         raise LabelRefused(e.sentence)
+    if want_add:
+        # `B2561`. A copy of the chat shared before it took a label goes, as
+        # its memories are set aside: what it holds is labeled now.
+        from src.chat_snapshots import chat_gone
+        chat_gone(db, session_id, owner)
     quarantined, finish = 0, None
     if want_add and not before_set:
         quarantined, finish = _quarantine_memories(db, chat, after_set, new_key, memory_manager)

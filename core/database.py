@@ -855,6 +855,23 @@ class ChatDisclosure(Base):
     acknowledged_at = Column(DateTime, default=utcnow_naive)
 
 
+class ChatSnapshot(Base):
+    """`B2561`. A read-only copy of a chat as it was when its owner shared it
+    (team collaboration plan, phase 7). The words are copied, so a message
+    sent, edited or deleted later is not in it. Shared by grants of kind
+    ``snapshot`` (`src/access.py`); erased with its owner's account, and
+    withdrawn with its chat or when the chat takes a label."""
+    __tablename__ = "chat_snapshots"
+
+    id = Column(String, primary_key=True)
+    session_id = Column(String, nullable=False, index=True)
+    owner_id = Column(String(36), nullable=False, index=True)
+    title = Column(String, nullable=False, default="")
+    entries = Column(Text, nullable=False, default="[]")
+    message_count = Column(Integer, nullable=False, default=0)
+    taken_at = Column(DateTime, default=utcnow_naive, nullable=False)
+
+
 class LabelKey(Base):
     """A person's key for one label, stored wrapped by that label's
     key-encryption key (`B2411`). ``kek_id`` names which key wrapped it

@@ -52821,6 +52821,11 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
   overflow: hidden;
   background: var(--bg);
 }
+/* `B2561`: a shared chat's read-only copy (`chatSnapshots.js`), in the share
+   dialog's frame with the Library's chat bubbles. */
+.chat-snap-dlg { width: min(720px, calc(100vw - 32px)); max-height: min(86dvh, 820px); }
+.chat-snap-msgs { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
+.chat-snap-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 @media (max-width: 600px) {
   #design-modal .design-content { width: 100vw; height: 100dvh; max-height: 100dvh; }
 }
