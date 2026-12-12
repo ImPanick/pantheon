@@ -81,6 +81,8 @@ def test_create_session_reaches_uuid_and_creates(monkeypatch):
 
 
 def test_manage_session_fork_reaches_uuid(monkeypatch):
+    from tests.helpers.signed_in import no_accounts
+    no_accounts(monkeypatch)       # its fake session carries only ``owner`` (`B2551`)
     # Regression for the missing `import uuid`: the fork action also mints a new
     # session id and must not NameError. Mocks the DB query layer so the fork
     # branch reaches the uuid call without a real sessions table.

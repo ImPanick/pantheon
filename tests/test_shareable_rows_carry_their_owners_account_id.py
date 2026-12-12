@@ -97,15 +97,25 @@ def test_an_old_database_gets_the_columns_after_its_file_is_retired(old_db):
     assert len(os.listdir(retired)) == 1
 
 
-def test_no_retired_copy_means_no_change(old_db, monkeypatch):
+def test_no_retired_copy_means_no_id_is_written(old_db, monkeypatch, accounts):
+    """The code reads the columns, so they are added empty either way; the
+    copy guards the backfill, which then fills nothing that start."""
+    import src.owner_ids as oi
     import src.retired_stores as rs
     from core.database import _migrate_add_owner_ids
 
     def refuse(*a, **k):
         raise OSError("disk full")
     monkeypatch.setattr(rs, "retire", refuse)
-    assert _migrate_add_owner_ids(old_db.engine) == []
-    assert "owner_id" not in {c["name"] for c in inspect(old_db.engine).get_columns("sessions")}
+    monkeypatch.setattr(oi, "BACKFILL_HELD", None)
+    assert ("sessions", "owner_id") in _migrate_add_owner_ids(old_db.engine)
+    assert "owner_id" in {c["name"] for c in inspect(old_db.engine).get_columns("sessions")}
+    assert oi.BACKFILL_HELD == "disk full"
+    calls = []
+    monkeypatch.setattr(oi, "backfill", lambda *a, **k: calls.append(1))
+    oi.backfill_at_start(accounts)
+    assert calls == [], "no copy, no ids written"
+    assert set(_ids(old_db.engine, "sessions").values()) == {None}
 
 
 def test_the_backfill_gives_each_row_its_accounts_id_and_nothing_else(old_db, accounts):

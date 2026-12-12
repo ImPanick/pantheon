@@ -33,7 +33,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OLD_TABLES = ("scheduled_tasks", "task_runs")
 NEW_TABLES = {
     "workflows": {"id", "owner", "name", "task_id", "graph", "version",
-                  "source_chain", "created_at", "updated_at"},
+                  "source_chain", "created_at", "updated_at",
+                  "owner_id"},     # `B2551`: a workflow can be shared
     "workflow_versions": {"id", "workflow_id", "version", "name", "graph",
                           "fingerprint", "source", "created_at"},
     "task_run_nodes": {"id", "run_id", "node_id", "kind", "label", "seq", "status",
