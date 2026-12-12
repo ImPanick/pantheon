@@ -45,6 +45,17 @@ taken back mid-edit leaves the document working). A viewer joins and pulls
 and changes nothing; the routes refuse its push and save. An agent's tool
 holds and merges the documents of every shared project its account edits.
 
+**Several copies of Pantheon** (`B2569`). On a deployment of more than one
+copy, the live documents are kept by one of them, the copy that holds the
+duties lease (`src/leader.py`): every editor's join, push, pull, save and leave
+is passed to it (`src/leader_forward.py`), so there is still one document per
+file and nothing to reconcile. Two things happen on the other copies and
+reach it over the line between copies (`src/bus.py`, topic `live`): an
+agent's tool, whose documents that copy is asked to write out and hold before
+the tool runs and to merge after (`FarAgentTurn`), and the people strip of a
+Code project, which the copy keeping the documents says every
+`ROSTER_EVERY` seconds and whenever someone opens or closes a file.
+
 Positions on the wire are CodeMirror's: UTF-16 code units, with lines joined by
 "\\n" (the editor's own save writes "\\n" too). Text here is a Python string.
 """
@@ -57,6 +68,7 @@ import hashlib
 import logging
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -465,6 +477,8 @@ def people_in(room: str, root: str) -> List[Dict[str, Any]]:
     now = time.monotonic()
     seen: Dict[str, Dict[str, Any]] = {}
     prefix = root.rstrip("/") + "/"
+    if not any(r == room and not d.gone for (r, _p), d in list(_docs.items())):
+        return _people_elsewhere(room, prefix, now)
     for (r, path), d in sorted(_docs.items()):
         if r != room or d.gone or not path.startswith(prefix):
             continue
@@ -623,6 +637,7 @@ async def join(client, account: str, path: str, *, user: str, name: str, client_
         if auto is not None:
             peer.autosave = auto
         doc._bump()
+        _roster_soon()
         return {"version": doc.version, "text": doc.text, "client": cid, "color": peer.color,
                 "peers": doc.peer_list(cid), "unsaved": doc.unsaved()}
 
@@ -763,6 +778,7 @@ async def leave(account: str, path: str, *, user: str, client_id: Any,
         if peer is not None and peer.who == user:
             del doc.peers[cid]
             doc._bump()
+            _roster_soon()
         if not doc.people():
             try:
                 if keep:
@@ -841,12 +857,229 @@ def _slug(s: str) -> str:
     return out or "chat"
 
 
-def agent_turn(account: str, agent: Optional[str], name: str) -> AgentTurn:
+def agent_turn(account: str, agent: Optional[str], name: str):
+    """The hold around one agent's tool: here, or, on a copy that doesn't keep
+    the live documents, on the copy that does (`B2569`)."""
+    if elsewhere():
+        return FarAgentTurn(account, agent or "chat", name)
     return AgentTurn(account, agent or "chat", name)
+
+
+# ── other copies of Pantheon (`B2569`) ───────────────────────────────────────
+
+#: How often the copy keeping the documents says who is in each project's files.
+ROSTER_EVERY = 10.0
+#: How long a copy waits for the documents to be written out before an agent's tool.
+FAR_HOLD_WAIT_S = 5.0
+#: How long a hold asked for by another copy lasts if its tool never says it ended.
+FAR_TURN_MAX_S = 900.0
+#: The most bytes of written paths sent with a finished tool; the rest merge as
+#: "your workstation".
+FAR_WRITTEN_BYTES = 5000
+
+#: room -> (when heard, [{path, who, name, color}]), from the copy keeping the documents.
+_rooms_elsewhere: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+#: Rooms this copy last said had people, so emptying one is said too.
+_rooms_told: set = set()
+#: Holds taken for another copy's tool: id -> (the turn, when).
+_far_turns: Dict[str, Tuple[AgentTurn, float]] = {}
+_roster_task: Optional[asyncio.Task] = None
+
+
+def elsewhere() -> bool:
+    """True on a copy that passes live editing to another (`src/leader_forward.py`)."""
+    try:
+        from src import bus, leader
+        return bus.shared() and not leader.is_leader()
+    except Exception:  # noqa: BLE001 — a copy that can't tell keeps its own documents
+        return False
+
+
+def _people_elsewhere(room: str, prefix: str, now: float) -> List[Dict[str, Any]]:
+    got = _rooms_elsewhere.get(room)
+    if not got or now - got[0] > PEER_GONE_S:
+        return []
+    seen: Dict[str, Dict[str, Any]] = {}
+    for e in got[1]:
+        path = str(e.get("path") or "")
+        if not path.startswith(prefix):
+            continue
+        line = seen.setdefault(str(e.get("who") or ""), {"name": str(e.get("name") or ""),
+                                                          "files": [], "color": e.get("color", 0)})
+        rel = path[len(prefix):]
+        if rel not in line["files"]:
+            line["files"].append(rel)
+    return [seen[k] for k in sorted(seen)]
+
+
+def _rosters() -> Dict[str, List[Dict[str, Any]]]:
+    now = time.monotonic()
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for (room, path), d in sorted(_docs.items()):
+        if d.gone:
+            continue
+        for p in d.peers.values():
+            if p.kind == "person" and now - p.seen <= PEER_GONE_S:
+                out.setdefault(room, []).append({"path": path, "who": p.who, "name": p.name,
+                                                 "color": p.color})
+    return out
+
+
+def tell_rosters() -> int:
+    """Say who is in each room's files, and that a room emptied. Messages that
+    would be too big are split. The number of messages said."""
+    from src import bus
+    if not bus.shared() or elsewhere():
+        return 0
+    rosters = _rosters()
+    for room in list(_rooms_told - set(rosters)):
+        rosters[room] = []
+    sent = 0
+    for room, entries in rosters.items():
+        chunks = [entries[i:i + 40] for i in range(0, len(entries), 40)] or [[]]
+        for n, chunk in enumerate(chunks):
+            if bus.publish("live", {"roster": room, "people": chunk, "more": n > 0}):
+                sent += 1
+    _rooms_told.clear()
+    _rooms_told.update(r for r, e in rosters.items() if e)
+    return sent
+
+
+def _roster_soon() -> None:
+    """Someone opened or closed a file: say so in a moment, once."""
+    global _roster_task
+    try:
+        from src import bus
+        if not bus.shared():
+            return
+        if _roster_task is not None and not _roster_task.done():
+            return
+
+        async def later():
+            await asyncio.sleep(0.5)
+            tell_rosters()
+        _roster_task = asyncio.get_running_loop().create_task(later())
+    except Exception as e:  # noqa: BLE001 — the next round says it
+        logger.info("people in files not told to the other copies: %s", type(e).__name__)
+
+
+async def _heard(body: Dict[str, Any], origin: str) -> Optional[Dict[str, Any]]:
+    """What another copy said on `live`."""
+    if "roster" in body:
+        room = str(body.get("roster") or "")
+        people = [e for e in (body.get("people") or []) if isinstance(e, dict)]
+        if body.get("more") and room in _rooms_elsewhere:
+            _rooms_elsewhere[room] = (time.monotonic(), _rooms_elsewhere[room][1] + people)
+        else:
+            _rooms_elsewhere[room] = (time.monotonic(), people)
+        return None
+    op = body.get("turn")
+    if op not in ("hold", "finish") or elsewhere():
+        return None   # only the copy keeping the documents answers
+    tid = str(body.get("id") or "")
+    if not tid:
+        return None
+    if op == "hold":
+        turn = AgentTurn(str(body.get("account") or ""), str(body.get("agent") or "chat"),
+                         str(body.get("name") or "Code chat"))
+        if not turn.account:
+            return None
+        await turn.__aenter__()
+        _far_turns[tid] = (turn, time.monotonic())
+        return {"held": len(turn.docs)}
+    got = _far_turns.pop(tid, None)
+    if got is None:
+        return {"held": 0}
+    written = [str(p) for p in (body.get("written") or []) if isinstance(p, str)]
+    await got[0].finish(written)
+    return {"merged": True}
+
+
+async def let_go_of_stale_turns(now: Optional[float] = None) -> int:
+    """Holds asked for by a copy that never said its tool ended (it stopped):
+    merged as the workstation's and let go after `FAR_TURN_MAX_S`."""
+    now = time.monotonic() if now is None else now
+    n = 0
+    for tid, (turn, at) in list(_far_turns.items()):
+        if now - at > FAR_TURN_MAX_S:
+            _far_turns.pop(tid, None)
+            await turn.finish(())
+            n += 1
+    return n
+
+
+async def keep_telling() -> None:
+    """While copies share a line: the rosters every `ROSTER_EVERY` seconds,
+    and holds a stopped copy left let go."""
+    from src import bus
+    from src.jitter import sleep_jittered
+    if not bus.shared():
+        return
+    while True:
+        try:
+            tell_rosters()
+            await let_go_of_stale_turns()
+        except Exception as e:  # noqa: BLE001 — the next round tries again
+            logger.info("live editing not told to the other copies: %s", type(e).__name__)
+        await sleep_jittered(ROSTER_EVERY)
+
+
+def _written_to_send(written: Iterable[str]) -> List[str]:
+    out: List[str] = []
+    size = 0
+    for p in written or ():
+        size += len(str(p).encode("utf-8")) + 4
+        if size > FAR_WRITTEN_BYTES:
+            break
+        out.append(str(p))
+    return out
+
+
+class FarAgentTurn:
+    """An agent's tool on a copy that doesn't keep the live documents: the
+    copy that does writes them out and holds them before, and merges after
+    (`B2569`). With no answer in `FAR_HOLD_WAIT_S`, the tool runs as it would
+    with no document open, and the disk check merges what it wrote."""
+
+    def __init__(self, account: str, agent_key: str, agent_name: str):
+        self.account = account
+        self.key = agent_key
+        self.name = agent_name
+        self.id = uuid.uuid4().hex
+        self.held = False
+
+    async def __aenter__(self) -> "FarAgentTurn":
+        from src import bus
+        got = await bus.ask("live", {"turn": "hold", "id": self.id, "account": self.account,
+                                     "agent": self.key, "name": self.name}, wait=FAR_HOLD_WAIT_S)
+        self.held = isinstance(got, dict) and "held" in got
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.finish(())
+
+    async def finish(self, written: Iterable[str]) -> None:
+        if not self.held:
+            return
+        self.held = False
+        from src import bus
+        await bus.ask("live", {"turn": "finish", "id": self.id,
+                               "written": _written_to_send(written)}, wait=FAR_HOLD_WAIT_S)
+
+
+def _listen() -> None:
+    from src import bus
+    bus.on("live", _heard)
+
+
+_listen()
 
 
 def _reset_for_tests() -> None:
     _docs.clear()
+    _rooms_elsewhere.clear()
+    _rooms_told.clear()
+    _far_turns.clear()
 
 
 __all__ = [
@@ -854,5 +1087,6 @@ __all__ = [
     "LiveError", "LiveDoc", "Peer", "AgentTurn",
     "apply_json", "to_json", "apply_edits", "diff", "merge3",
     "doc_for", "docs_of", "people_in", "join", "push", "pull", "save", "leave", "flush", "check_disk",
-    "agent_turn",
+    "agent_turn", "FarAgentTurn", "elsewhere", "tell_rosters", "keep_telling",
+    "let_go_of_stale_turns", "ROSTER_EVERY",
 ]

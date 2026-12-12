@@ -1957,6 +1957,19 @@ async def _startup_event():
 
     def _as_leader(duty):
         _startup_tasks.append(asyncio.create_task(_leader.run_as_leader(duty)))
+    # `B2569`. The line between copies: which chat holds which file, who has a
+    # Code file open, and an agent's tool asking the copy keeping the live
+    # documents to hold them (`src/bus.py`). Nothing to say on SQLite.
+    try:
+        from src import bus as _bus
+        from src import code_claims as _claims
+        from src import code_live as _live
+        _bus.start()
+        if _bus.shared():
+            _startup_tasks.append(asyncio.create_task(_claims.keep_telling()))
+            _startup_tasks.append(asyncio.create_task(_live.keep_telling()))
+    except Exception as _e:
+        logger.warning("The line to the other copies of Pantheon did not start: %s", _e)
     if upload_cleanup_func:
         upload_cleanup_task = asyncio.create_task(upload_cleanup_func())
     # Always-on monitor that auto-continues the agent when a background bash
@@ -2378,6 +2391,12 @@ async def _shutdown_event():
         await _leader.stop()
     except Exception as e:
         logger.warning(f"Error giving up the duties lease: {e}")
+    # `B2569`: close the line to the other copies
+    try:
+        from src import bus as _bus
+        _bus.stop()
+    except Exception as e:
+        logger.warning(f"Error closing the line to the other copies: {e}")
     # Stop task scheduler (no-op if it never started under the gate)
     try:
         await task_scheduler.stop()

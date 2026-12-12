@@ -1368,7 +1368,7 @@ async def _live_turn(account: str, owner: Optional[str], agent: Optional[str]):
     """The live documents' hold around one tool (`src/code_live.py`)."""
     from src import code_live
     name = "Code chat"
-    if code_live.docs_of(account):
+    if code_live.docs_of(account) or code_live.elsewhere():   # `B2569`: kept on another copy
         try:
             from src.code_children import name_of
             name = await asyncio.to_thread(name_of, owner, agent)   # `B1223`

@@ -25,13 +25,25 @@ one person's two projects, never meet here — except in a Code project shared
 with people (`B2565`, `src/code_projects.py`), which is keyed by the project:
 there one person's running chat holds a file against every editor's chats,
 and the refusal says it is someone else's.
+
+**Across copies of Pantheon** (`B2569`). A hold is taken in the memory of the
+copy whose chat runs, so on a deployment of several copies each one tells the
+others (`src/bus.py`, topic `claims`): the files a chat took, and every
+`ALIVE_EVERY` seconds which of its chats still run and hold something. A hold
+another copy told of counts here while that copy keeps saying its chat runs,
+and lapses `ALIVE_LAPSE` seconds after it last did (a copy that stopped). Two
+chats on two copies taking one file in the same instant can both get it; the
+window is the time a message takes between copies.
 """
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+logger = logging.getLogger(__name__)
 
 #: How many files one account's holds may name at once; the oldest lapsed
 #: holds are let go first when it is reached.
@@ -41,6 +53,16 @@ _LOCK = threading.Lock()
 #: (room, path) -> (session, when it was taken, the account that took it).
 #: The room is the account, or a shared project's `project:<id>` (`B2565`).
 _HOLDS: Dict[Tuple[str, str], Tuple[str, float, str]] = {}
+
+#: `B2569`. Holds other copies told of: (room, path) -> (session, when heard,
+#: account, copy, when taken by the wall clock).
+_REMOTE: Dict[Tuple[str, str], Tuple[str, float, str, str, int]] = {}
+#: Each other copy's running chats that hold something, and when it last said so.
+_ALIVE: Dict[str, Tuple[Set[str], float]] = {}
+#: How often a copy says which of its chats still run and hold a file.
+ALIVE_EVERY = 15.0
+#: How long after a copy last said so its holds still count here.
+ALIVE_LAPSE = 45.0
 
 _PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Delete|Update) File: (.+?)\s*$", re.M)
 
@@ -88,10 +110,100 @@ def take(account: str, paths: List[str], session_id: Optional[str]) -> Optional[
                 if held[2] != account:
                     out["theirs"] = True   # another person's chat, in a shared project
                 return out
+            far = _REMOTE.get(key)
+            if far and far[0] != session_id and _alive_elsewhere(far):
+                out = {"path": key[1], "session": far[0]}
+                if far[2] != account:
+                    out["theirs"] = True
+                return out
         _prune(account)
         for key in keys:
             _HOLDS[key] = (session_id, now, account)
+            _REMOTE.pop(key, None)
+    _tell({"take": [list(k) for k in keys], "session": session_id, "account": account,
+           "since": int(now)})
     return None
+
+
+# ── other copies (`B2569`) ──────────────────────────────────────────────────
+
+def _alive_elsewhere(far: Tuple[str, float, str, str, int], now: Optional[float] = None) -> bool:
+    """A hold another copy told of still counts: just taken, or its chat
+    named running in that copy's latest word."""
+    now = time.monotonic() if now is None else now
+    session, at, _acct, origin, _since = far
+    if now - at <= ALIVE_LAPSE:
+        return True
+    alive = _ALIVE.get(origin)
+    return bool(alive and session in alive[0] and now - alive[1] <= ALIVE_LAPSE)
+
+
+def _tell(body: Dict[str, Any]) -> None:
+    try:
+        from src import bus
+        if bus.shared():
+            bus.publish("claims", body)
+    except Exception as e:  # noqa: BLE001 — a hold is still kept on this copy
+        logger.info("a hold was not told to the other copies: %s", type(e).__name__)
+
+
+def _heard(body: Dict[str, Any], origin: str) -> None:
+    """What another copy said on `claims`."""
+    now = time.monotonic()
+    with _LOCK:
+        if isinstance(body.get("take"), list):
+            session, account = str(body.get("session") or ""), str(body.get("account") or "")
+            try:
+                since = int(body.get("since") or time.time())
+            except (TypeError, ValueError):
+                since = int(time.time())
+            for k in body["take"]:
+                if isinstance(k, list) and len(k) == 2 and session:
+                    key = (str(k[0]), str(k[1]))
+                    mine = _HOLDS.get(key)
+                    if mine and mine[0] != session and _running(mine[0]):
+                        continue   # this copy's running chat holds it: its claim stands here
+                    _REMOTE[key] = (session, now, account, origin, since)
+        if isinstance(body.get("alive"), list):
+            alive = {str(x) for x in body["alive"]}
+            _ALIVE[origin] = (alive, now)
+            for key, far in list(_REMOTE.items()):
+                if far[3] == origin and far[0] not in alive and now - far[1] > 1.0:
+                    _REMOTE.pop(key, None)
+
+
+def _running_here() -> List[str]:
+    with _LOCK:
+        sessions = {v[0] for v in _HOLDS.values()}
+    return sorted(s for s in sessions if _running(s))
+
+
+def tell_alive() -> None:
+    """Say which of this copy's chats still run and hold a file; forget the
+    holds of copies not heard from."""
+    now = time.monotonic()
+    with _LOCK:
+        for origin, (_s, at) in list(_ALIVE.items()):
+            if now - at > ALIVE_LAPSE * 4:
+                _ALIVE.pop(origin, None)
+        for key, far in list(_REMOTE.items()):
+            if not _alive_elsewhere(far, now):
+                _REMOTE.pop(key, None)
+    _tell({"alive": _running_here()})
+
+
+async def keep_telling() -> None:
+    """While copies share a line: `tell_alive` every `ALIVE_EVERY` seconds."""
+    from src import bus
+    from src.jitter import sleep_jittered
+    if not bus.shared():
+        return
+    while True:
+        try:
+            tell_alive()
+        except Exception as e:  # noqa: BLE001 — the next round tells again
+            logger.info("holds not told to the other copies: %s", type(e).__name__)
+        await sleep_jittered(ALIVE_EVERY)
 
 
 def held(account: str, rooms: Optional[List[str]] = None) -> List[Dict[str, Any]]:
@@ -100,8 +212,13 @@ def held(account: str, rooms: Optional[List[str]] = None) -> List[Dict[str, Any]
     keys = {account, *(rooms or ())}
     with _LOCK:
         rows = [(k[1], v[0], v[1], v[2] == account) for k, v in _HOLDS.items() if k[0] in keys]
-    return [{"path": p, "session": s, "since": int(t), "mine": m}
+        far = [(k[1], v[0], v[4], v[2] == account) for k, v in _REMOTE.items()
+               if k[0] in keys and k not in _HOLDS and _alive_elsewhere(v)]
+    here = [{"path": p, "session": s, "since": int(t), "mine": m}
             for p, s, t, m in sorted(rows) if _running(s)]
+    # `B2569`: a hold another copy told of.
+    there = [{"path": p, "session": s, "since": t, "mine": m} for p, s, t, m in sorted(far)]
+    return here + there
 
 
 def patch_paths(patch_text: str) -> List[str]:
@@ -132,6 +249,16 @@ def _reset() -> None:
     """Tests only."""
     with _LOCK:
         _HOLDS.clear()
+        _REMOTE.clear()
+        _ALIVE.clear()
 
 
-__all__ = ["take", "held", "patch_paths", "refusal", "MAX_HOLDS"]
+def _listen() -> None:
+    from src import bus
+    bus.on("claims", _heard)
+
+
+_listen()
+
+__all__ = ["take", "held", "patch_paths", "refusal", "tell_alive", "keep_telling",
+           "MAX_HOLDS", "ALIVE_EVERY", "ALIVE_LAPSE"]
