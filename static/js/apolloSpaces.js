@@ -15,6 +15,7 @@
 
 import uiModule from './ui.js';
 import * as M from './apolloPaneModel.js';
+import { bindFloat } from './floatPlace.js';
 
 const LOCK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
   + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/>'
@@ -148,6 +149,10 @@ export function createSwitcher({ topLabel = null } = {}) {
   menu.hidden = true;
   el.appendChild(btn);
   el.appendChild(menu);
+  // Drawn beside the button in the top layer (`floatPlace.js`): it hung off
+  // the button's right edge and opened under the icon rail when the sidebar
+  // was folded, cutting off All spaces, New space and Airgapped.
+  bindFloat(btn, menu, { gap: 4 });
 
   function label() {
     btn.textContent = '';
@@ -223,6 +228,9 @@ export function createSwitcher({ topLabel = null } = {}) {
     btn.setAttribute('aria-expanded', 'true');
   });
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); btn.focus(); } });
+  // A press anywhere else closes it, as every other menu here does.
+  const outside = (e) => { if (!menu.hidden && !el.contains(e.target)) close(); };
+  document.addEventListener('pointerdown', outside, true);
   label();
   // A switcher taken out of the page (the chat header is rebuilt on a chat
   // switch) stops listening the next time the space changes.
@@ -234,7 +242,7 @@ export function createSwitcher({ topLabel = null } = {}) {
   };
   const offChange = onSpaceChange(relabel);
   _labels.add(relabel);
-  const off = () => { offChange(); _labels.delete(relabel); };
+  const off = () => { offChange(); _labels.delete(relabel); document.removeEventListener('pointerdown', outside, true); };
   return { el, destroy: () => { off(); close(); } };
 }
 
