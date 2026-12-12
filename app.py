@@ -1157,6 +1157,10 @@ app.include_router(setup_group_routes(auth_manager))
 # `B2554`: Admin > Access review, every share on this Pantheon.
 from routes.access_routes import setup_access_routes
 app.include_router(setup_access_routes(auth_manager))
+# `B2555`. Each person's inbox: mentions and shares, pushed and mailed as
+# they choose, held through their quiet hours.
+from routes.notification_routes import setup_notification_routes
+app.include_router(setup_notification_routes())
 
 
 @app.post("/api/activity/heartbeat")
@@ -2218,6 +2222,11 @@ async def _startup_event():
     # copy runs it (the duties lease); a new or moved card nudges it at once.
     from src.boards.pulse import pulse_loop as _board_pulse_loop
     _as_leader(lambda: _board_pulse_loop(auth_manager))
+
+    # `B2555`. A notification held through someone's quiet hours goes out when
+    # they end; old read ones are cleared. One copy runs it.
+    from src.notifications import delivery_loop as _notification_delivery_loop
+    _as_leader(_notification_delivery_loop)
 
     # `B560`. An unanswered approval is denied at its deadline, not whenever
     # the store is next touched: on an idle box nothing else would reach

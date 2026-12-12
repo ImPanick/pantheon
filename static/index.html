@@ -1587,6 +1587,20 @@
         <span class="user-bar-name" id="user-bar-name">User</span>
       </div>
       <div class="user-bar-actions">
+        <!-- `B2555`: the inbox. `static/js/inbox.js` shows the bell once the person is signed in. -->
+        <button type="button" class="user-bar-btn inbox-bell" id="inbox-bell" title="Inbox" aria-label="Inbox" aria-haspopup="dialog" aria-controls="inbox-panel" aria-expanded="false" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span class="inbox-bell-count" id="inbox-bell-count" hidden></span>
+        </button>
+        <div class="inbox-panel" id="inbox-panel" role="dialog" aria-label="Inbox" hidden>
+          <div class="inbox-panel-head">
+            <strong>Inbox</strong>
+            <span style="flex:1"></span>
+            <button type="button" class="admin-btn-sm" id="inbox-mark-all">Mark all read</button>
+            <button type="button" class="admin-btn-sm" id="inbox-settings" title="How you hear about these">Settings</button>
+          </div>
+          <ul class="inbox-list" id="inbox-list"></ul>
+        </div>
         <button type="button" class="user-bar-btn" id="user-bar-settings" title="Settings">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
@@ -3585,11 +3599,29 @@
 
         </div>
 
-        <!-- ═══ REMINDERS TAB ═══ -->
-        <div data-settings-panel="reminders" class="hidden">
+        <!-- ═══ NOTIFICATIONS TAB (`B2555`) ═══ -->
+        <div data-settings-panel="notifications" class="hidden">
+          <div class="admin-card">
+            <h2 style="display:flex;align-items:center;gap:8px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>How you hear from your inbox<span style="flex:1"></span><span id="set-notify-msg" class="push-msg" role="status" aria-live="polite"></span></h2>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">The bell beside Settings keeps everything: when someone names you with @ in a card comment or a design note, and when something is shared with you or your group. These say what else reaches you.</div>
+            <div class="settings-col">
+              <label class="settings-row" style="gap:6px;"><input type="checkbox" id="set-notify-push"> Push to my devices (turn a device on in the card below)</label>
+              <label class="settings-row" style="gap:6px;"><input type="checkbox" id="set-notify-mail"> Mail me, from my own mail account in Email, to my profile's work email</label>
+              <div class="settings-row" style="gap:8px;align-items:center;">
+                <span class="settings-label">Quiet hours</span>
+                <input type="time" id="set-notify-quiet-from" class="settings-select" aria-label="Quiet from">
+                <span>to</span>
+                <input type="time" id="set-notify-quiet-to" class="settings-select" aria-label="Quiet until">
+                <button type="button" id="set-notify-quiet-clear" class="admin-btn-sm">Clear</button>
+              </div>
+              <div class="admin-toggle-sub">In your profile's time zone. During them nothing is pushed or mailed; it waits, and goes out when they end. The inbox fills as usual.</div>
+              <div class="settings-label" style="margin-top:6px">Tell me about</div>
+              <div id="set-notify-kinds" class="settings-col"></div>
+            </div>
+          </div>
           <div class="admin-card">
             <h2 style="display:flex;align-items:center;gap:8px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>Push to your devices<span style="flex:1"></span><span id="set-push-msg" class="push-msg" role="status" aria-live="polite"></span></h2>
-            <div class="admin-toggle-sub" style="margin-bottom:8px">When the agent asks before it acts, the question reaches your phone or computer even with Pantheon closed, with <em>Approve</em> and <em>Deny</em> on the notification, the lock screen included where the phone shows them.</div>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">What lands in your inbox, and a question the agent asks before it acts, reaches your phone or computer even with Pantheon closed. A question comes with <em>Approve</em> and <em>Deny</em> on the notification, the lock screen included where the phone shows them.</div>
             <div class="settings-row push-controls">
               <div id="set-push-state" class="admin-toggle-sub push-state">Checking this device…</div>
               <button type="button" class="admin-btn-add" id="set-push-enable">Turn on for this device</button>
@@ -3597,6 +3629,10 @@
             </div>
             <div id="set-push-devices" class="push-devices"></div>
           </div>
+        </div>
+
+        <!-- ═══ REMINDERS TAB ═══ -->
+        <div data-settings-panel="reminders" class="hidden">
           <div class="admin-card">
             <h2 style="display:flex;align-items:center;gap:8px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>How you're reminded<span style="flex:1"></span><span id="set-reminder-test-msg" style="font-size:11px;font-weight:normal;"></span><button class="admin-btn-sm" id="set-reminder-test-btn" style="font-size:11px;font-weight:normal;display:inline-flex;align-items:center;gap:4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="{{glyph:play-points}}"/></svg>Test</button></h2>
             <div class="settings-col">
@@ -5571,6 +5607,7 @@
 <script type="module" src="/static/js/welcomeScenery.js?v=20261009census"></script>
 <script type="module" src="/static/js/censor.js"></script>
 <script type="module" src="/static/js/settings.js?v=20261009census"></script>
+<script type="module" src="/static/js/inbox.js"></script>
 <script type="module" src="/static/js/assistant.js"></script>
 <script type="module" src="/static/app.js?v=20261009census"></script>  <!-- app.js must be LAST -->
   <script type="module" src="/static/js/init.js?v=20260918a11yfocus1"></script>

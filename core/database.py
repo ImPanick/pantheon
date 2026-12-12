@@ -2916,6 +2916,48 @@ class Grant(Base):
     __table_args__ = (Index("ix_grants_item", "kind", "ref", "owner_id"),)
 
 
+class Notification(Base):
+    """`B2555`. Team collaboration plan, phase 4: one line in one person's
+    inbox (`src/notifications.py`). Filed by the recipient's account id, so a
+    rename moves nothing and an erasure takes them all. `kind` is `mention`,
+    `share` or another the producers name; `actor_id` is who did it (shown as
+    "Former member" once that account is gone); `link` is a place in the app
+    (`#/boards/...`) or empty. `deliver_after` holds a push or a mail while
+    the person's quiet hours last; `delivered_at` says it has been sent or
+    that there was nothing to send. New table, so `create_all` is its whole
+    migration."""
+    __tablename__ = "notifications"
+
+    id           = Column(String(64), primary_key=True)
+    recipient_id = Column(String(36), nullable=False, index=True)
+    kind         = Column(String(16), nullable=False)
+    actor_id     = Column(String(36), nullable=True)
+    title        = Column(String(200), nullable=False, default="")
+    body         = Column(String(500), nullable=False, default="")
+    link         = Column(String(500), nullable=False, default="")
+    subject      = Column(String(300), nullable=False, default="")
+    created_at   = Column(DateTime, nullable=False, default=utcnow_naive, index=True)
+    read_at      = Column(DateTime, nullable=True)
+    deliver_after = Column(DateTime, nullable=True)
+    delivered_at = Column(DateTime, nullable=True, index=True)
+
+
+class NotificationSettings(Base):
+    """`B2555`. How one person hears about their inbox: push to their own
+    devices (on by default, and only once they turn push on for a device),
+    mail through their own mail account (off by default), and quiet hours,
+    read in their profile's time zone, during which a push or a mail waits."""
+    __tablename__ = "notification_settings"
+
+    account_id  = Column(String(36), primary_key=True)
+    push        = Column(Boolean, nullable=False, default=True)
+    mail        = Column(Boolean, nullable=False, default=False)
+    quiet_from  = Column(String(5), nullable=True)
+    quiet_to    = Column(String(5), nullable=True)
+    muted       = Column(Text, nullable=False, default="[]")
+    updated_at  = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
 # ── Pantheon Boards (`B2465`) ─────────────────────────────────────────────────
 # The Kanban that people, Apollo and agents work from
 # (`/mnt/project-files/pantheon/kanban/plan.md`; `src/boards/`). A board has no

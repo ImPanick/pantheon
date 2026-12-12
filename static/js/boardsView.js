@@ -27,6 +27,7 @@
 import * as BM from './boardsModel.js';
 import { STOP_GLYPH, chevronGlyph } from './icons.js';
 import { offerPeople } from './peoplePicker.js';   // `B2552`
+import { offerMentions } from './mentions.js';   // `B2555`
 
 const API_MS = 15000;
 const WATCH_MS = 20000;
@@ -1248,10 +1249,11 @@ export function createBoardView(host, opts = {}) {
     if (!(c.comments || []).length) wrap.appendChild(_el('p', 'bd-lane-none', 'No comments yet.'));
     if (can) {
       const f = _el('form', 'bd-comment-f');
-      const t = _input('textarea', '', { rows: 2, maxlength: 8000, placeholder: 'Comment, or tell the lead something', 'aria-label': 'Comment' });
+      const t = _input('textarea', '', { rows: 2, maxlength: 8000, placeholder: 'Comment, or tell the lead something. @name tells a person', 'aria-label': 'Comment' });
       const send = _btn('is-small', 'Comment', null, { type: 'submit' });
       f.appendChild(t);
       f.appendChild(send);
+      offerMentions(t);   // `B2555`: "@name" tells someone who can open the card
       f.addEventListener('submit', async (e) => {
         e.preventDefault();
         const body = t.value.trim();
