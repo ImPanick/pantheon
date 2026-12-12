@@ -326,9 +326,20 @@ function render() {
   placeIndicator();
 }
 
+/** The tabs' names, when they don't all fit beside the layouts: the surface in
+ *  use keeps its name, the rest show their icons (the narrow column's look),
+ *  so "Mobile Emulator" no longer runs under the layout buttons. */
+function fitTabs() {
+  const sw = $('.ck-switch', ws), list = $('.ck-surf-list', ws);
+  if (!sw || !list) return;
+  sw.classList.remove('is-tight');
+  if (list.scrollWidth > list.clientWidth + 1) sw.classList.add('is-tight');
+}
+
 /** The lit slide under the surface in use: the focused pane's tab. */
 function placeIndicator() {
   if (!ws) return;
+  fitTabs();
   const list = $('.ck-surf-list', ws);
   const ind = $('.ck-surf-ind', ws);
   const on = $('.ck-surf.is-focus', ws) || (fittedN === 1 ? $('.ck-surf[data-where="pane"]', ws) : null);
@@ -653,7 +664,9 @@ function build() {
   watchWindowDrops();
   // The resizer, a window resize or the end of the tuck slide can move the
   // column across MIN_PANE_W: lay the grid out again only when the fit changed.
-  const refit = () => { if (fitLayout(W.max ? 'one' : W.layout, fittedN) !== fitted) render(); };
+  // Otherwise only the tabs are fitted again: their names fold away when the
+  // column is too narrow for them (`fitTabs`).
+  const refit = () => { if (fitLayout(W.max ? 'one' : W.layout, fittedN) !== fitted) render(); else placeIndicator(); };
   if (typeof ResizeObserver === 'function') new ResizeObserver(refit).observe(ws);
   ws.addEventListener('transitionend', (e) => { if (e.target === ws) refit(); });
 

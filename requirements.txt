@@ -206,5 +206,6 @@ httpx2==2.18.0
 # external Postgres, SQLAlchemy's postgresql dialect imports psycopg2 inside
 # create_engine() and raises ModuleNotFoundError if missing. -binary avoids
 # needing libpq-dev/pg_config on the host/image to compile it.
-# Not imported: SQLAlchemy's postgresql dialect imports it.
+# SQLAlchemy's postgresql dialect imports it, and src/bus.py imports it for
+# Postgres LISTEN/NOTIFY.
 psycopg2-binary==2.9.13

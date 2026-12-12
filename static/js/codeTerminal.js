@@ -138,10 +138,28 @@ function _saveHidden(set) {
   try { sessionStorage.setItem(HIDDEN_SS, JSON.stringify([...set].slice(-100))); } catch (_) { /* private mode */ }
 }
 
+/** `B2524`: the open project's folders, as picked and as it really is, each
+ *  once and without a trailing slash. None when no project is open. */
+export function projectRoots(...paths) {
+  return [...new Set(paths.filter((r) => typeof r === 'string' && r).map((r) => r.replace(/\/+$/, '') || '/'))];
+}
+
+/** `B2524`: whether a terminal that started in `cwd` belongs to the open
+ *  project: its folder or one inside it, never a folder that only shares the
+ *  start of its name. With no project open, none does. A workstation too old
+ *  to say where a terminal started leaves it shown, as before. */
+export function inProject(cwd, roots) {
+  if (!roots || !roots.length) return false;
+  if (!cwd) return true;
+  const c = String(cwd).replace(/\/+$/, '') || '/';
+  return roots.some((r) => c === r || c.startsWith(r === '/' ? '/' : `${r}/`));
+}
+
 /**
  * Build the panel. `opts`:
  *   api(path, {method, body}) — the window's fetch helper (throws with .status)
  *   project() — the open project folder, absolute, or ''
+ *   (`setProject` tells the panel when it changes: `B2524`)
  *   ibtn(icon, label, onClick, cls) — the window's icon button
  *   say(text) — a toast
  *   status(text, tone) — the window's status line
@@ -192,6 +210,16 @@ export function createTerminalPanel(opts) {
   let _max = false;
   let _ro = null;
   const hidden = _hiddenIds();
+  // `B2524`: the project the window has open, as picked and as it really is
+  // in the workstation (a link in the home resolves into the projects folder).
+  // A terminal belongs to the folder it started in, so only the open project's
+  // show; the others keep running and come back when it opens again.
+  let _roots = projectRoots(opts.project ? opts.project() : '');
+
+  function _here(s) { return inProject(s.cwd, _roots); }
+
+  /** Shown as a tab: not hidden by the person, and in the open project. */
+  function _shown(s) { return !s.hiddenTab && _here(s); }
 
   let height = MIN_H * 2;
   try { const h = Number(localStorage.getItem(HEIGHT_LS)); if (h >= MIN_H) height = h; } catch (_) { /* private mode */ }
@@ -219,7 +247,7 @@ export function createTerminalPanel(opts) {
   function _renderTabs() {
     tabs.textContent = '';
     for (const s of sessions.values()) {
-      if (s.hiddenTab) continue;
+      if (!_shown(s)) continue;
       const tab = _el('div', `cde-term-tab${s.id === _active ? ' is-on' : ''}${s.running ? '' : ' is-ended'}`);
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(s.id === _active));
@@ -236,7 +264,9 @@ export function createTerminalPanel(opts) {
       tab.appendChild(x);
       tabs.appendChild(tab);
     }
-    empty.hidden = [...sessions.values()].some((s) => !s.hiddenTab);
+    empty.hidden = [...sessions.values()].some(_shown);
+    empty.textContent = _roots.length ? 'No terminal yet.'
+      : 'Open a project to use the terminal. Terminals of other projects keep running and come back when you open them.';
     _changed();
   }
 
@@ -253,6 +283,7 @@ export function createTerminalPanel(opts) {
     const s = {
       id: proc.id, kind: proc.kind, title: String(proc.title || (readOnly ? 'Process' : 'Terminal')),
       readOnly, running: proc.running !== false, exitCode: proc.exit_code ?? null,
+      cwd: typeof proc.cwd === 'string' ? proc.cwd.replace(/\/+$/, '') : '',
       since: { out: 0, err: 0 }, host, term: null, fitAddon: null, searchAddon: null,
       pending: '', flushing: Promise.resolve(), timer: 0, resizeTimer: 0, gen: _gen,
       hiddenTab: readOnly && hidden.has(proc.id), gone: false,
@@ -447,7 +478,7 @@ export function createTerminalPanel(opts) {
       s.host.remove();
     }
     if (_active === id) {
-      const next = [...sessions.values()].filter((o) => !o.hiddenTab).pop();
+      const next = [...sessions.values()].filter(_shown).pop();
       _active = '';
       if (next) activate(next.id);
     }
@@ -483,7 +514,7 @@ export function createTerminalPanel(opts) {
    *  then Enter, as if the person had typed it there. */
   async function run(command) {
     let s = sessions.get(_active);
-    if (!s || !s.running || s.gone || s.readOnly || s.kind !== 'pty') {
+    if (!s || !s.running || s.gone || s.readOnly || s.kind !== 'pty' || !_here(s)) {
       const id = await newTerminal();
       s = id ? sessions.get(id) : null;
     } else {
@@ -530,7 +561,7 @@ export function createTerminalPanel(opts) {
     }
     if (added) {
       if (!_active) {
-        const first = [...sessions.values()].find((s) => !s.hiddenTab);
+        const first = [...sessions.values()].find(_shown);
         if (first) {
           _active = first.id;
           first.host.hidden = false;
@@ -563,11 +594,28 @@ export function createTerminalPanel(opts) {
     for (const s of sessions.values()) if (s.term) s.term.options.screenReaderMode = !!on;
   }
 
+  /** `B2524`: the window opened, switched or closed a project. Only that
+   *  project's terminals show; with the panel open and none there yet, one
+   *  opens in it, so the terminal in front is always in the open project. */
+  function setProject(project, real) {
+    _roots = projectRoots(project, real);
+    const act = sessions.get(_active);
+    if (!act || !_shown(act)) {
+      const next = [...sessions.values()].filter(_shown).pop();
+      _active = next ? next.id : '';
+    }
+    for (const o of sessions.values()) o.host.hidden = o.id !== _active;
+    _renderTabs();
+    if (_roots.length && !_active && !node.hidden) newTerminal();
+    else requestAnimationFrame(() => _fit(sessions.get(_active)));
+  }
+
   /** Show or hide; with no terminal yet, showing opens one. */
   function toggle() {
     if (!node.hidden) { hide(); return; }
-    const any = [...sessions.values()].some((s) => !s.hiddenTab);
-    if (any) activate(_active || [...sessions.values()].find((s) => !s.hiddenTab).id);
+    const act = sessions.get(_active);
+    const any = act && _shown(act) ? act : [...sessions.values()].find(_shown);
+    if (any) activate(any.id);
     else newTerminal();
   }
 
@@ -660,9 +708,10 @@ export function createTerminalPanel(opts) {
     hide,
     restyle,
     setScreenReader,
+    setProject,
     destroy,
     isShown: () => !node.hidden,
-    count: () => [...sessions.values()].filter((s) => !s.hiddenTab).length,
+    count: () => [...sessions.values()].filter(_shown).length,
     focus: () => { const s = sessions.get(_active); if (s && s.term) s.term.focus(); },
     list: () => [...sessions.values()].map((s) => ({ id: s.id, title: s.title, kind: s.kind, running: s.running, readOnly: s.readOnly })),
   };

@@ -212,6 +212,7 @@ export function createBoardView(host, opts = {}) {
   let reloadTimer = null;
   let drawerStale = false;
   let dragId = '';
+  let dragSerial = 0;   // counts drags, so a column reads its card boxes afresh for each one
   let dead = false;
   let lastSig = '';
 
@@ -714,6 +715,7 @@ export function createBoardView(host, opts = {}) {
       t.draggable = true;
       t.addEventListener('dragstart', (e) => {
         dragId = c.id;
+        dragSerial += 1;
         t.classList.add('is-dragging');
         root.classList.add('is-dragging');
         try { e.dataTransfer.setData('text/plain', c.id); e.dataTransfer.effectAllowed = 'move'; } catch (_) { /* no data transfer */ }
@@ -729,35 +731,67 @@ export function createBoardView(host, opts = {}) {
     return t;
   }
 
+  // A drag over a column costs nothing until the slot under the pointer
+  // changes. Chrome fires dragover on every mouse move (a gaming mouse sends a
+  // thousand a second) and again every 50 ms while the pointer rests, and it
+  // waits on the page's answer before the drag moves on. The handler used to
+  // move the drop line and read every card's box on each one: a DOM change, a
+  // forced layout and a repaint of the glass column, a thousand times a second,
+  // while the lamps and rings animate. Now the card midlines are read once
+  // when the pointer enters a column, the slot is worked out once a frame, and
+  // the drop line moves only when the slot is a different one.
   function wireDrop(list, col, cards) {
     let marker = null;
-    const beforeAt = (y) => {
+    let mids = null;       // [card, midline in list content coordinates], read once a drag
+    let midsDrag = -1;     // which drag `mids` were read in
+    let pointerY = 0;
+    let frame = 0;
+    const readMids = () => {
+      const top = list.scrollTop;
+      mids = [];
       for (const n of list.querySelectorAll('.bd-card:not(.is-dragging)')) {
         const r = n.getBoundingClientRect();
-        if (y < r.top + r.height / 2) return n;
+        mids.push([n, r.top + r.height / 2 + top]);
       }
+      midsDrag = dragSerial;
+    };
+    const beforeAt = (y) => {
+      if (!mids || midsDrag !== dragSerial) readMids();
+      const at = y + list.scrollTop;
+      for (const [n, mid] of mids) if (at < mid) return n;
       return null;
+    };
+    const place = () => {
+      frame = 0;
+      if (!dragId) return;
+      if (!list.classList.contains('is-target')) list.classList.add('is-target');
+      if (!marker) marker = _el('div', 'bd-drop');
+      const at = beforeAt(pointerY);
+      if (marker.parentNode === list && marker.nextElementSibling === at) return;   // same slot: nothing to redraw
+      if (at) list.insertBefore(marker, at);
+      else list.appendChild(marker);
+    };
+    const clear = () => {
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      list.classList.remove('is-target');
+      if (marker) { marker.remove(); marker = null; }
+      mids = null;
     };
     list.addEventListener('dragover', (e) => {
       if (!dragId) return;
       e.preventDefault();
-      list.classList.add('is-target');
-      if (!marker) marker = _el('div', 'bd-drop');
-      const at = beforeAt(e.clientY);
-      if (at) list.insertBefore(marker, at);
-      else list.appendChild(marker);
+      pointerY = e.clientY;
+      if (!frame) frame = requestAnimationFrame(place);
     });
     list.addEventListener('dragleave', (e) => {
       if (e.relatedTarget && list.contains(e.relatedTarget)) return;
-      list.classList.remove('is-target');
-      if (marker) { marker.remove(); marker = null; }
+      clear();
     });
     list.addEventListener('drop', async (e) => {
       e.preventDefault();
       const id = dragId || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
-      const at = beforeAt(e.clientY);
-      list.classList.remove('is-target');
-      if (marker) { marker.remove(); marker = null; }
+      const at = id ? beforeAt(e.clientY) : null;
+      clear();
       if (!id) return;
       const tile = root.querySelector(`.bd-card[data-card-id="${CSS.escape(id)}"]`);
       if (tile) { if (at) list.insertBefore(tile, at); else list.appendChild(tile); }
