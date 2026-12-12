@@ -46,7 +46,7 @@ IMPORT_LIMIT = 2000
 
 _ACTION_ALIASES = {
     "create": "add", "new": "add", "post": "add", "record": "add",
-    "remove": "delete", "void": "delete",
+    "remove": "delete", "void": "update",
     "total": "sum", "totals": "sum", "summary": "sum", "summarise": "sum", "summarize": "sum",
     "query": "list", "search": "list", "find": "list", "show": "list",
     "bulk_add": "import", "import_rows": "import",
@@ -165,6 +165,10 @@ async def do_ledger_table(content: str, owner: Optional[str] = None) -> Dict:
     if not isinstance(args, dict):
         return {"error": "Arguments are a JSON object.", "exit_code": 1}
     action = str(args.get("action") or "list").replace("-", "_").strip().lower()
+    if action == "void":
+        # Voiding keeps the line and marks it `void` (a status), as books do;
+        # the alias used to delete the row outright.
+        args["status"] = "void"
     action = _ACTION_ALIASES.get(action, action)
 
     db = SessionLocal()

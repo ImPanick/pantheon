@@ -145,7 +145,10 @@ def test_pinned_apollos_tools_reach_a_goal_turn_on_a_local_model():
 def test_the_chat_route_pins_them_in_an_apollo_chat_only():
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "routes" / "chat_routes.py").read_text(encoding="utf-8")
-    assert "pinned_tools=(set(_apollo.TOOLS) if _apollo_frame and not _summoned else None)," in src
+    # The owner's Code run, 2026-12-12: a chat holding plan cards pins `board`
+    # beside Apollo's own (`src/boards/plans.held_in_chat`).
+    assert ("pinned_tools=((set(_apollo.TOOLS) if _apollo_frame and not _summoned else set())\n"
+            "                                      | ({\"board\"} if _held_cards else set())) or None,") in src
 
 
 def test_a_pin_survives_every_selection_path_and_is_capped_with_the_rest():

@@ -386,6 +386,16 @@ def plan_for_task(db, task, run_id: Optional[str] = None) -> Optional[RunPlan]:
         # `update_plan` only says what the run intends, and touches nothing.
         if _apollo.get("plans") and "update_plan" not in tools:
             tools = list(tools) + ["update_plan"]
+        # A goal bound to a board card is told to work the card with `board`
+        # (`boards.goals.WORK_LINES`), and its runs act on the board as the
+        # goal (`boards.tool.actor_for`): its plan, notes, ticks and moves on
+        # the one card it holds, never Done. The kit carried no `board`, so a
+        # goal from a card could not touch its card. Added only when the
+        # run's nevers leave the tool something it may do.
+        if _apollo.get("card") and "board" not in tools:
+            from src.tool_capabilities import reach_left as _reach_left
+            if not never or _reach_left("board", never):
+                tools = list(tools) + ["board"]
     # On a goal an agent's job is the goal, and what it delivers is its report
     # (`apollo_brief`): a saved agent leading one is not held to the mail or
     # the file its own job promises, which the goal never asked it for.
