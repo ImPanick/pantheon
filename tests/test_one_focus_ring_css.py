@@ -283,7 +283,7 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
     """The row's other stale number, measured in both of its readings."""
     occurrences = len(re.findall(r":focus-visible", CSS))
     rules = sum(1 for sel, _b in _rules() if ":focus-visible" in sel)
-    assert (occurrences, rules) == (62, 59), (
+    assert (occurrences, rules) == (61, 58), (
         f"expected 61 occurrences across 58 rules, found {occurrences} / {rules}. "
         "The row says 35 rules; it said so on 2026-08-27, and it was 45 "
         "occurrences across 42 rules the morning this one landed — `P10-01` "
@@ -319,6 +319,10 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
         "(`.adm-tri .adm-tri-opt:focus-visible`), an inset ring, because the "
         "control clips its own corners (`overflow: hidden`) and would cut the "
         "global ring off."
+        " 62/59 → 61/58 on 2026-12-12: the workspace controls' tooltip left "
+        "CSS for `floatPlace.js` (one `#float-tip` placed on screen beside its "
+        "button), so `.ctl-tip[data-tip]:focus-visible::after` went; the "
+        "tooltip still shows at once on keyboard focus, from the script."
     )
 
 
