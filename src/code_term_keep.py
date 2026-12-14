@@ -123,7 +123,7 @@ def _drop_file(key: str) -> None:
     try:
         os.unlink(_file(key))
     except FileNotFoundError:
-        pass
+        pass   # already gone: nothing kept, which is what closing asks for
     except OSError as e:
         logger.warning("terminal copy %s not removed: %s", key, type(e).__name__)
 

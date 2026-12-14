@@ -54020,7 +54020,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-timeline-when { font-size: 13px; }
 .cde-timeline-what { font-size: 12px; color: var(--ctl-text-3); }
 .cde-timeline-diff { min-width: 0; max-height: 60vh; overflow: auto; }
-@media (max-width: 700px) { .cde-timeline { grid-template-columns: 1fr; } .cde-timeline-list { max-height: 30vh; } }
+@media (max-width: 768px) { .cde-timeline { grid-template-columns: 1fr; } .cde-timeline-list { max-height: 30vh; } }
 /* `B2545`: the export dialog's format and dependency choices. */
 .cde-export { display: flex; flex-direction: column; gap: 10px; }
 .cde-export-f { display: flex; flex-wrap: wrap; gap: 6px 14px; }
