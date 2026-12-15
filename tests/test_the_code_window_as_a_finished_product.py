@@ -236,6 +236,7 @@ writeFileSync('out.json', JSON.stringify(out));
 def test_the_keys_font_theme_and_large_files_reach_the_real_editor(tmp_path):
     shutil.copy(ROOT / "static" / "lib" / "codemirror" / "codemirror.min.js", tmp_path / "cm.js")
     shutil.copy(JS / "codeEditor.js", tmp_path / "codeEditor.js")
+    shutil.copy(JS / "codeFeel.js", tmp_path / "codeFeel.js")
     (tmp_path / "run.mjs").write_text(_EDITOR, encoding="utf-8")
     done = subprocess.run(["node", "run.mjs"], cwd=tmp_path, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr

@@ -54131,6 +54131,70 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-bar-btn:hover { background: var(--ctl-tint-2); color: var(--ctl-text); }
 .cde-bar-grow { flex: 1 1 auto; }
 .cde-bar .cde-ibtn { width: 24px; height: 24px; }
+/* The feel pass (the owner, 2026-12-15: "IDE still feels clanky and very basic"). */
+/* `B2581`: the message line lives in the status bar, so it comes and goes without moving the editor. */
+.cde-bar .cde-status {
+  flex: 0 1 auto; min-width: 0; min-height: 0; height: 24px; line-height: 24px; padding: 0 8px; border: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px;
+}
+.cde-bar-problems.has-errors { color: var(--color-error); }
+.cde-bar-server { color: var(--ctl-text-3); }
+.cde-bar-server.is-on { color: var(--ctl-text-2); }
+.cde-bar-branch-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+/* `B2576`: file icons, tinted with the theme's own syntax colours. */
+svg.cde-fi-key { color: var(--hl-keyword, var(--ctl-text-2)); }
+svg.cde-fi-fn { color: var(--hl-function, var(--ctl-text-2)); }
+svg.cde-fi-str { color: var(--hl-string, var(--ctl-text-2)); }
+svg.cde-fi-num { color: var(--hl-number, var(--ctl-text-2)); }
+svg.cde-fi-bi { color: var(--hl-builtin, var(--ctl-text-2)); }
+svg.cde-fi-var { color: var(--hl-variable, var(--ctl-text-2)); }
+svg.cde-fi-dim { color: var(--ctl-text-3); }
+svg.cde-fi-folder { color: var(--ctl-text-2); }
+.cde-tab-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.cde-tab-name svg { flex: 0 0 auto; }
+.cde-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* `B2579`: the side's preview tab, which the next file opened from the tree replaces. */
+.cde-tab.is-peek .cde-tab-label { font-style: italic; }
+/* `B2577`: breadcrumbs over the editor. */
+.cde-crumbs {
+  flex: none; display: flex; align-items: center; min-height: 24px; padding: 0 6px; overflow-x: auto; scrollbar-width: none;
+  border-bottom: 1px solid var(--ctl-edge); background: var(--hl-bg, var(--panel)); font-size: 12px; color: var(--ctl-text-2);
+}
+.cde-crumbs[hidden] { display: none; }
+.cde-crumbs-list { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; white-space: nowrap; }
+.cde-crumb { display: inline-flex; align-items: center; }
+.cde-crumb-sep { color: var(--ctl-text-3); }
+.cde-crumb-btn {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 4px; border: 0; border-radius: 5px;
+  background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.cde-crumb-btn:hover { background: var(--ctl-tint-2); color: var(--ctl-text); }
+.cde-crumb-file .cde-crumb-btn, .cde-crumb-sym:last-child .cde-crumb-btn { color: var(--ctl-text); }
+.cde-crumb-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+/* `B2578`: indent guides, one hairline per level, drawn from the line's own indent. */
+.cm-line.cde-ig {
+  background-image: repeating-linear-gradient(to right, var(--ctl-edge) 0 1px, transparent 1px calc(var(--cde-ig-u) * 1ch));
+  background-size: calc(var(--cde-ig) * var(--cde-ig-u) * 1ch) 100%; background-repeat: no-repeat; background-origin: content-box;
+}
+/* `B2578`: brackets coloured by depth; the colours are the theme's syntax colours. */
+.cde-br-0, .cde-br-0 span { color: var(--hl-function, var(--ctl-text)); }
+.cde-br-1, .cde-br-1 span { color: var(--hl-keyword, var(--ctl-text)); }
+.cde-br-2, .cde-br-2 span { color: var(--hl-number, var(--ctl-text)); }
+/* `B2582`: a file's timeline, as a tab. */
+.cde-timeline-tab { display: flex; flex-direction: column; gap: 10px; height: 100%; padding: 10px 12px; box-sizing: border-box; overflow: hidden; }
+.cde-timeline-head { display: flex; align-items: center; gap: 12px; flex: none; }
+.cde-timeline-note { margin: 0; flex: 1 1 auto; font-size: 12px; color: var(--ctl-text-2); }
+.cde-timeline-tab .cde-timeline { flex: 1 1 auto; min-height: 0; }
+.cde-timeline-tab .cde-timeline-list, .cde-timeline-tab .cde-timeline-diff { max-height: none; }
+/* Motion, only where the system asks for it. */
+@media (prefers-reduced-motion: no-preference) {
+  .cde-tab, .cde-row, .cde-crumb-btn, .cde-bar-btn, .cde-tab-x { transition: background-color .12s var(--ctl-ease), color .12s var(--ctl-ease); }
+  .cde-main.cde-side-shown > .cde-side { animation: cde-slide-in .16s var(--ctl-ease); }
+  .cde-status.is-new { animation: cde-fade-in .18s var(--ctl-ease); }
+  .cde-other-in, .cde-timeline-tab { animation: cde-fade-in .14s var(--ctl-ease); }
+}
+@keyframes cde-slide-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+@keyframes cde-fade-in { from { opacity: 0; } to { opacity: 1; } }
 .cde-keys { color: var(--ctl-accent); font-weight: 600; }
 
 /* The palette, menus and dialogs: inside the window, over the editor. */

@@ -139,6 +139,7 @@ def result(tmp_path_factory):
     d = tmp_path_factory.mktemp("mdlive")
     shutil.copy(ROOT / "static/lib/codemirror/codemirror.min.js", d / "cm.js")
     shutil.copy(ROOT / "static/js/mdLiveEditor.js", d / "mdLiveEditor.js")
+    shutil.copy(ROOT / "static/js/codeFeel.js", d / "codeFeel.js")
     src = (ROOT / "static/js/codeEditor.js").read_text(encoding="utf-8")
     (d / "codeEditor.js").write_text(
         src.replace("'/static/lib/codemirror/codemirror.min.js'", "'./cm.js'"), encoding="utf-8")

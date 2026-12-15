@@ -301,7 +301,11 @@ SETTING_SWITCHES = ("word_wrap", "minimap", "sticky_scroll", "line_numbers",
                     # `B2337`: the file's language server formats it as it saves.
                     "format_on_save",
                     # `B2522`: the terminal keeps a text copy a screen reader can read.
-                    "screen_reader")
+                    "screen_reader",
+                    # `B2578`: indent guides and brackets coloured by depth.
+                    "indent_guides", "bracket_colours",
+                    # `B2579`: one press of the tree opens a preview tab.
+                    "preview_tabs")
 SETTING_NUMBERS: Dict[str, Tuple[int, int]] = {
     "font_size": (9, 32),
     "tab_size": (1, 8),
@@ -318,6 +322,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "recent_projects": [],
     "font_family": "default", "editor_theme": "app", "format_on_save": False,
     "screen_reader": False,
+    "indent_guides": True, "bracket_colours": True, "preview_tabs": True,
 }
 #: `B2337`: "app" (the app's own theme), or the name of one of its themes for
 #: the editor alone. The names live in `static/js/theme.js`; one the editor

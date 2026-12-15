@@ -91,7 +91,7 @@ writeFileSync('out.json', JSON.stringify({
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node binary not on PATH")
 def test_the_editor_saves_with_the_files_endings_and_says_when_it_couldnt_read(tmp_path):
-    for name in ("codeEditor.js", "codeTry.js"):
+    for name in ("codeEditor.js", "codeFeel.js", "codeTry.js"):
         shutil.copy(ROOT / "static" / "js" / name, tmp_path / name)
     (tmp_path / "run.mjs").write_text(_JS, encoding="utf-8")
     done = subprocess.run(["node", "run.mjs"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
