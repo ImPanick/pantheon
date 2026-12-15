@@ -308,6 +308,22 @@ def parse_frames(buf: bytearray) -> List[Dict[str, Any]]:
             out.append(msg)
 
 
+#: The semantic token types and modifiers the client knows (LSP 3.17's own lists).
+SEMANTIC_TYPES = ("namespace", "type", "class", "enum", "interface", "struct", "typeParameter",
+                  "parameter", "variable", "property", "enumMember", "event", "function",
+                  "method", "macro", "keyword", "modifier", "comment", "string", "number",
+                  "regexp", "operator", "decorator")
+SEMANTIC_MODIFIERS = ("declaration", "definition", "readonly", "static", "deprecated", "abstract",
+                      "async", "modification", "documentation", "defaultLibrary")
+#: The most semantic tokens one answer carries; past it the editor keeps its own colours.
+TOKENS_MAX = 60_000
+#: The symbols a reference count is shown over, and the most counted in one answer.
+LENS_KINDS = {5, 6, 9, 10, 11, 12, 23}
+LENS_MAX = 60
+#: Reference questions in flight at once for one lens answer.
+LENS_AT_ONCE = 6
+
+
 CLIENT_CAPABILITIES: Dict[str, Any] = {
     "general": {"positionEncodings": ["utf-16"]},
     "workspace": {
@@ -332,7 +348,11 @@ CLIENT_CAPABILITIES: Dict[str, Any] = {
             "", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite",
             "source", "source.organizeImports", "source.fixAll"]}}, "isPreferredSupport": True},
         "publishDiagnostics": {"relatedInformation": True, "versionSupport": True},
-        "inlayHint": {}, "callHierarchy": {},
+        "inlayHint": {}, "callHierarchy": {}, "typeHierarchy": {},
+        "semanticTokens": {"requests": {"full": True, "range": True},
+                           "tokenTypes": list(SEMANTIC_TYPES), "tokenModifiers": list(SEMANTIC_MODIFIERS),
+                           "formats": ["relative"], "overlappingTokenSupport": False,
+                           "multilineTokenSupport": False},
     },
     "window": {"workDoneProgress": False},
 }
@@ -805,7 +825,8 @@ def completions_out(result: Any) -> Dict[str, Any]:
 
 
 def symbols_out(root: str, result: Any) -> List[Dict[str, Any]]:
-    """DocumentSymbol[] (flattened, with depth) or SymbolInformation[]."""
+    """DocumentSymbol[] (flattened, with depth, each with its whole `span`)
+    or SymbolInformation[]."""
     out: List[Dict[str, Any]] = []
 
     def walk(items, depth, container):
@@ -821,6 +842,8 @@ def symbols_out(root: str, result: Any) -> List[Dict[str, Any]]:
                 row.update(loc[0])
             else:
                 row["range"] = s.get("selectionRange") or s.get("range") or {}
+                if isinstance(s.get("range"), dict):
+                    row["span"] = s["range"]       # the whole body: the outline follows the cursor by it
             out.append(row)
             if s.get("children"):
                 walk(s["children"], depth + 1, row["name"])
@@ -861,7 +884,7 @@ def edits_out(root: str, edit: Any) -> Dict[str, Any]:
 ACTIONS = ("hover", "completion", "signature", "definition", "declaration", "type_definition",
            "implementation", "references", "prepare_rename", "rename", "format", "symbols",
            "workspace_symbols", "code_actions", "incoming_calls", "outgoing_calls", "inlay_hints",
-           "diagnostics")
+           "diagnostics", "lens", "semantic_tokens", "supertypes", "subtypes")
 
 _METHOD = {
     "hover": "textDocument/hover", "completion": "textDocument/completion",
@@ -879,7 +902,9 @@ _NEEDS = {
     "format": "documentFormattingProvider", "symbols": "documentSymbolProvider",
     "workspace_symbols": "workspaceSymbolProvider", "code_actions": "codeActionProvider",
     "incoming_calls": "callHierarchyProvider", "outgoing_calls": "callHierarchyProvider",
-    "inlay_hints": "inlayHintProvider",
+    "inlay_hints": "inlayHintProvider", "lens": "referencesProvider",
+    "semantic_tokens": "semanticTokensProvider",
+    "supertypes": "typeHierarchyProvider", "subtypes": "typeHierarchyProvider",
 }
 
 
@@ -991,9 +1016,110 @@ async def ask(client, account: str, root: str, rel: str, action: str, *,
             if isinstance(label, list):
                 label = "".join(str(p.get("value") or "") for p in label if isinstance(p, dict))
             hints.append({"position": h.get("position"), "label": str(label or "")[:120],
-                          "kind": int(h.get("kind") or 0)})
+                          "kind": int(h.get("kind") or 0), "pad_left": bool(h.get("paddingLeft")),
+                          "pad_right": bool(h.get("paddingRight"))})
         return {**base, "hints": hints}
+    if action in ("supertypes", "subtypes"):
+        items = await s.request("textDocument/prepareTypeHierarchy", {**doc, "position": pos})
+        types: List[Dict[str, Any]] = []
+        for item in (items or [])[:1]:
+            for t in (await s.request(f"typeHierarchy/{action}", {"item": item})) or []:
+                if not isinstance(t, dict):
+                    continue
+                loc = locations_out(root, {"uri": t.get("uri"), "range": t.get("selectionRange")})
+                if loc:
+                    types.append({"name": str(t.get("name") or ""), "detail": str(t.get("detail") or "")[:200],
+                                  "kind": SYMBOL_KIND.get(int(t.get("kind") or 5), "symbol"), **loc[0]})
+        return {**base, "types": types[:LIST_MAX]}
+    if action == "lens":
+        if not s.has("documentSymbolProvider"):
+            raise LspError(501, f"The {s.server.name} language server does not offer that (lens).")
+        return {**base, "lenses": await _lenses(s, doc, await s.request("textDocument/documentSymbol", doc))}
+    if action == "semantic_tokens":
+        return {**base, **await _semantic(s, doc, range_)}
     raise LspError(400, f"“{action}” is not answered here.")
+
+
+def lens_symbols(result: Any) -> List[Dict[str, Any]]:
+    """The symbols a reference count goes over: classes, methods, functions,
+    interfaces, structs, enums and constructors, in document order, at most
+    `LENS_MAX`. Each is `{name, kind, position}` with the name's own start."""
+    out: List[Dict[str, Any]] = []
+
+    def walk(items):
+        for s in items or []:
+            if len(out) >= LENS_MAX or not isinstance(s, dict):
+                return
+            kind = int(s.get("kind") or 0)
+            where = s.get("selectionRange") or s.get("range") or (s.get("location") or {}).get("range")
+            if kind in LENS_KINDS and isinstance(where, dict) and isinstance(where.get("start"), dict):
+                out.append({"name": str(s.get("name") or ""), "kind": SYMBOL_KIND.get(kind, "symbol"),
+                            "position": where["start"]})
+            walk(s.get("children"))
+
+    walk(result if isinstance(result, list) else [])
+    out.sort(key=lambda r: (int(r["position"].get("line") or 0), int(r["position"].get("character") or 0)))
+    return out
+
+
+async def _lenses(s: "Session", doc: Dict[str, Any], symbols: Any) -> List[Dict[str, Any]]:
+    """How many places use each lens symbol, asked a few at a time. A count the
+    server could not give is None, and the editor shows nothing over it."""
+    rows = lens_symbols(symbols)
+    gate = asyncio.Semaphore(LENS_AT_ONCE)
+
+    async def count(row):
+        async with gate:
+            try:
+                found = await s.request("textDocument/references", {
+                    **doc, "position": row["position"], "context": {"includeDeclaration": False}},
+                    timeout=REQUEST_TIMEOUT_S / 2)
+            except LspError:
+                row["references"] = None
+                return
+            row["references"] = len(found) if isinstance(found, list) else 0
+
+    await asyncio.gather(*(count(r) for r in rows))
+    return rows
+
+
+def decode_tokens(data: Sequence[int], types: Sequence[str], modifiers: Sequence[str],
+                  most: int = TOKENS_MAX) -> List[List[Any]]:
+    """LSP's relative token stream (five numbers a token) as absolute rows
+    `[line, character, length, type, [modifier, …]]`, the names from the
+    server's legend; a type the legend does not name is dropped."""
+    out: List[List[Any]] = []
+    line = char = 0
+    for i in range(0, len(data) - len(data) % 5, 5):
+        dl, dc, length, t, bits = (int(x) for x in data[i:i + 5])
+        if dl:
+            line += dl
+            char = dc
+        else:
+            char += dc
+        if not 0 <= t < len(types):
+            continue
+        mods = [m for b, m in enumerate(modifiers) if bits >> b & 1]
+        out.append([line, char, length, str(types[t]), mods])
+        if len(out) >= most:
+            break
+    return out
+
+
+async def _semantic(s: "Session", doc: Dict[str, Any], range_: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    provider = s.capabilities.get("semanticTokensProvider") or {}
+    if not isinstance(provider, dict):
+        provider = {}
+    legend = provider.get("legend") or {}
+    types = [str(t) for t in legend.get("tokenTypes") or []]
+    mods = [str(m) for m in legend.get("tokenModifiers") or []]
+    if range_ and provider.get("range"):
+        result = await s.request("textDocument/semanticTokens/range", {**doc, "range": range_})
+    else:
+        result = await s.request("textDocument/semanticTokens/full", doc)
+    data = (result or {}).get("data") if isinstance(result, dict) else None
+    tokens = decode_tokens(data or [], types, mods)
+    return {"tokens": tokens, "complete": len(tokens) < TOKENS_MAX}
 
 
 def _overlaps(a: Dict[str, Any], b: Dict[str, Any]) -> bool:

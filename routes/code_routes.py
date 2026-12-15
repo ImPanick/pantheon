@@ -106,7 +106,9 @@ see the same diagnostics:
   POST /api/code/lsp/saved     the editor saved a file.
   POST /api/code/lsp/request   one question about a file (`action`: hover,
                                completion, definition, references, rename,
-                               format, symbols, code actions, calls…).
+                               format, symbols, code actions, calls…; P39:
+                               inlay hints, `lens` reference counts,
+                               `semantic_tokens`, `supertypes`, `subtypes`).
   GET  /api/code/lsp/problems  every running server's diagnostics in the
                                project, waiting up to `wait_ms` for news.
   POST /api/code/lsp/apply     a rename's or a quick fix's edits written to
@@ -305,7 +307,11 @@ SETTING_SWITCHES = ("word_wrap", "minimap", "sticky_scroll", "line_numbers",
                     # `B2578`: indent guides and brackets coloured by depth.
                     "indent_guides", "bracket_colours",
                     # `B2579`: one press of the tree opens a preview tab.
-                    "preview_tabs")
+                    "preview_tabs",
+                    # `code-ide` P39: what the language server draws into the editor,
+                    # and the preview before a rename or a refactor is applied.
+                    "inlay_hints", "code_lens", "semantic_colours", "lightbulb",
+                    "refactor_preview")
 SETTING_NUMBERS: Dict[str, Tuple[int, int]] = {
     "font_size": (9, 32),
     "tab_size": (1, 8),
@@ -323,6 +329,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "font_family": "default", "editor_theme": "app", "format_on_save": False,
     "screen_reader": False,
     "indent_guides": True, "bracket_colours": True, "preview_tabs": True,
+    "inlay_hints": True, "code_lens": True, "semantic_colours": True, "lightbulb": True,
+    "refactor_preview": True,
 }
 #: `B2337`: "app" (the app's own theme), or the name of one of its themes for
 #: the editor alone. The names live in `static/js/theme.js`; one the editor

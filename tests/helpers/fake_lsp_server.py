@@ -16,7 +16,12 @@ any machine. It reads Python, and knows just enough to be checked against:
   * references: every whole-word use of the name, in every open document;
   * rename: those uses, as a WorkspaceEdit;
   * documentSymbol, workspace/symbol, completion (names in the document),
-    formatting (trailing spaces removed).
+    formatting (trailing spaces removed);
+  * inlay hints: `: int` (and so on) after a name assigned a literal with
+    no annotation; semantic tokens: each `def`/`class` name as a function or
+    class, a `self` as a parameter, with the legend in its own order;
+    type hierarchy: `class A(B)` makes B a supertype of A and A a subtype
+    of B; code actions: "Remove trailing spaces" on a line that has them.
 
 Never imported: tests copy it into a workstation's PATH under a server's
 name and run it there.
@@ -149,6 +154,56 @@ def symbols(text):
     return out
 
 
+LEGEND = {"tokenTypes": ["class", "function", "parameter"], "tokenModifiers": ["declaration"]}
+_LITERAL = re.compile(r"^(\s*)([A-Za-z_]\w*)\s*=\s*(\d+\.\d+|\d+|\"[^\"]*\"|'[^']*'|True|False)\s*$")
+
+
+def hints(text):
+    out = []
+    for n, row in enumerate(text.split("\n")):
+        m = _LITERAL.match(row)
+        if m:
+            v = m.group(3)
+            t = "bool" if v in ("True", "False") else "str" if v[0] in "\"'" else \
+                "float" if "." in v else "int"
+            out.append({"position": {"line": n, "character": m.end(2)}, "label": f": {t}",
+                        "kind": 1, "paddingLeft": False})
+    return out
+
+
+def tokens(text):
+    rows = []
+    for n, row in enumerate(text.split("\n")):
+        for m in re.finditer(r"\b(def|class)\s+([A-Za-z_]\w*)|\bself\b", row):
+            if m.group(2):
+                rows.append((n, m.start(2), len(m.group(2)), 0 if m.group(1) == "class" else 1, 1))
+            else:
+                rows.append((n, m.start(), 4, 2, 0))
+    data, line, char = [], 0, 0
+    for n, c, length, t, mods in rows:
+        data += [n - line, c - char if n == line else c, length, t, mods]
+        line, char = n, c
+    return {"data": data}
+
+
+def classes(text_by_uri):
+    """name -> (uri, line, column, [base names])."""
+    out = {}
+    for uri, text in text_by_uri.items():
+        for n, row in enumerate(text.split("\n")):
+            m = re.match(r"^\s*class\s+([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?", row)
+            if m:
+                bases = [b.strip() for b in (m.group(2) or "").split(",") if b.strip()]
+                out[m.group(1)] = (uri, n, m.start(1), bases)
+    return out
+
+
+def type_item(name, where):
+    uri, n, c, _ = where
+    r = rng(n, c, n, c + len(name))
+    return {"name": name, "kind": 5, "uri": uri, "range": r, "selectionRange": r, "data": name}
+
+
 def answer(method, p):
     doc = (p or {}).get("textDocument", {})
     text = DOCS.get(doc.get("uri"), "")
@@ -157,7 +212,9 @@ def answer(method, p):
             "textDocumentSync": 1, "hoverProvider": True, "definitionProvider": True,
             "referencesProvider": True, "renameProvider": True, "documentSymbolProvider": True,
             "workspaceSymbolProvider": True, "documentFormattingProvider": True,
-            "completionProvider": {"triggerCharacters": ["."]}},
+            "completionProvider": {"triggerCharacters": ["."]}, "inlayHintProvider": True,
+            "semanticTokensProvider": {"legend": LEGEND, "full": True},
+            "typeHierarchyProvider": True, "codeActionProvider": True},
             "serverInfo": {"name": "fake-lsp", "version": PID}}
     if method == "shutdown":
         return None
@@ -193,6 +250,31 @@ def answer(method, p):
     if method == "textDocument/completion":
         names = sorted(set(re.findall(r"[A-Za-z_]\w*", text)))
         return {"isIncomplete": False, "items": [{"label": n, "kind": 6} for n in names]}
+    if method == "textDocument/inlayHint":
+        return hints(text)
+    if method == "textDocument/semanticTokens/full":
+        return tokens(text)
+    if method == "textDocument/prepareTypeHierarchy":
+        name, _ = word_at(text, p["position"])
+        found = classes(DOCS)
+        return [type_item(name, found[name])] if name in found else None
+    if method in ("typeHierarchy/supertypes", "typeHierarchy/subtypes"):
+        found = classes(DOCS)
+        name = p["item"]["name"]
+        if method.endswith("supertypes"):
+            names = [b for b in found.get(name, (0, 0, 0, []))[3] if b in found]
+        else:
+            names = [k for k, v in found.items() if name in v[3]]
+        return [type_item(k, found[k]) for k in names]
+    if method == "textDocument/codeAction":
+        row_no = p["range"]["start"]["line"]
+        rows = text.split("\n")
+        row = rows[row_no] if row_no < len(rows) else ""
+        if row == row.rstrip():
+            return []
+        return [{"title": "Remove trailing spaces", "kind": "quickfix", "isPreferred": True,
+                 "edit": {"changes": {doc["uri"]: [{"range": rng(row_no, len(row.rstrip()), row_no, len(row)),
+                                                    "newText": ""}]}}}]
     if method == "textDocument/formatting":
         edits = []
         for n, row in enumerate(text.split("\n")):
