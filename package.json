@@ -6,9 +6,9 @@
     "url": "https://github.com/ImPanick/pantheon.git"
   },
   "dependencies": {
-    "acorn": "8.19.0"
+    "acorn": "8.19.2"
   },
   "devDependencies": {
-    "@antithesishq/bombadil": "^0.7.6"
+    "@antithesishq/bombadil": "^0.8.1"
   }
 }
