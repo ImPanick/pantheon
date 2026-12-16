@@ -128,6 +128,18 @@ async def _turns(n=200):
         await asyncio.sleep(0)
 
 
+async def _until(done, seconds=10.0):
+    """Wait for a run that should start, by its result rather than by a count
+    of loop turns. The run crosses a thread on its way (`_execute_task` asks
+    `label_scope.run_scopes` through `asyncio.to_thread`), so 200 turns are
+    enough on an idle machine and not on a loaded CI runner: on 2026-12-16 PR
+    279's full run saw `ran == []` here while the same test passed alone. The
+    negative case (a run that must stay queued) keeps `_turns`."""
+    deadline = asyncio.get_running_loop().time() + seconds
+    while not done() and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.01)
+
+
 def _statuses(factory, task_id):
     db = factory()
     try:
@@ -149,7 +161,7 @@ async def test_the_assistants_run_now_runs_while_pantheon_is_open(
     await _open_tab()
     out = await run_now("ci", SimpleNamespace(state=SimpleNamespace(current_user="alice")))
     assert out == {"started": True}
-    await _turns()
+    await _until(lambda: scheduler.ran and _statuses(task_db, "ci") == ["success"])
     assert scheduler.ran == ["ci"], "the run waited for Pantheon to be idle while its asker looked on"
     assert _statuses(task_db, "ci") == ["success"]
 
@@ -173,7 +185,7 @@ async def test_run_said_in_a_persons_chat_runs_while_pantheon_is_open(
     await _open_tab()
     out = await _tool_in_turn("foreground", {"action": "run", "task_id": "bk"})
     assert out == {"response": "Task 'Nightly backup' triggered", "exit_code": 0}
-    await _turns()
+    await _until(lambda: scheduler.ran)
     assert scheduler.ran == ["bk"]
 
 
