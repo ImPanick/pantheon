@@ -283,8 +283,8 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
     """The row's other stale number, measured in both of its readings."""
     occurrences = len(re.findall(r":focus-visible", CSS))
     rules = sum(1 for sel, _b in _rules() if ":focus-visible" in sel)
-    assert (occurrences, rules) == (61, 58), (
-        f"expected 61 occurrences across 58 rules, found {occurrences} / {rules}. "
+    assert (occurrences, rules) == (62, 59), (
+        f"expected 62 occurrences across 59 rules, found {occurrences} / {rules}. "
         "The row says 35 rules; it said so on 2026-08-27, and it was 45 "
         "occurrences across 42 rules the morning this one landed — `P10-01` "
         "adds the armoured guard and `P10-03` adds `:focus-visible` to three "
@@ -323,6 +323,9 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
         "CSS for `floatPlace.js` (one `#float-tip` placed on screen beside its "
         "button), so `.ctl-tip[data-tip]:focus-visible::after` went; the "
         "tooltip still shows at once on keyboard focus, from the script."
+        " 61/58 → 62/59 on 2026-12-15: the Code editor's reference counts "
+        "(`B2584`, `.cde-lens-btn`), a new focusable control whose hover "
+        "colour and underline show on keyboard focus too."
     )
 
 
