@@ -142,7 +142,9 @@ def served(tmp_path_factory):
 
 _SCRIPT = r"""
 const { chromium } = require('playwright');
-const [BASE, PROJECT, USER, PASSWORD] = process.argv.slice(2);
+const [BASE, PROJECT, USER, PASSWORD, SHARE, CAP] = process.argv.slice(2);
+const SLOW_SHARE = Number(SHARE);
+const CAP_MS = Number(CAP);
 const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + path;
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
@@ -204,8 +206,11 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   };
 
   // The page's own profile while it types, so a slow key names its cause in
-  // the failure: the top functions by their own time, and Pantheon's code
-  // modules by their whole time (with what they call).
+  // the failure: the top functions by their own time, the script behind the
+  // browser's own work, and Pantheon's code modules by their whole time (with
+  // what they call). A sampling profiler slows every key it watches, so the
+  // keys that are held are timed without it; this runs on a second pass, and
+  // only when the first missed the budget.
   const profiled = async (name, fn) => {
     const cdp = await context.newCDPSession(page);
     await cdp.send('Profiler.enable');
@@ -215,6 +220,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     const { profile } = await cdp.send('Profiler.stop');
     const self = new Map();
     const whole = new Map();
+    const callers = new Map();
     const dt = profile.timeDeltas || [];
     const byId = new Map(profile.nodes.map((n) => [n.id, n]));
     const parent = new Map();
@@ -224,6 +230,16 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       const ms = (dt[i] || 0) / 1000;
       const k = keyOf(byId.get(id));
       self.set(k, (self.get(k) || 0) + ms);
+      // Native work (layout, style, rects) is charged to the script that asked for it.
+      if (!byId.get(id).callFrame.url) {
+        for (let at = parent.get(id); at != null; at = parent.get(at)) {
+          const n = byId.get(at);
+          if (!n.callFrame.url) continue;
+          const c = `${k} <- ${keyOf(n)}`;
+          callers.set(c, (callers.get(c) || 0) + ms);
+          break;
+        }
+      }
       const seen = new Set();
       for (let at = id; at != null; at = parent.get(at)) {
         const n = byId.get(at);
@@ -236,18 +252,19 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     });
     const top = (m, n) => [...m.entries()].filter(([k]) => !/^\(idle\)/.test(k))
       .sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, ms]) => `${ms.toFixed(1)}ms ${k}`);
-    out[name] = { self: top(self, 15), ours: top(whole, 15) };
+    out[name] = { self: top(self, 15), callers: top(callers, 10), ours: top(whole, 15) };
     return got;
   };
+
+  const missed = (t) => t.slowWork > t.keys * SLOW_SHARE || t.worstWork >= CAP_MS;
 
   // An ordinary file, from the page's address.
   await page.goto(route('small.py'), { waitUntil: 'load' });
   out.opened = await editorWith('return w * h');
   if (out.opened) {
     out.focusedSmall = await focusEditor('return w * h');
-    // The page's own profile while it types, so a slow key names its cause
-    // in the failure (the top functions by their own time).
-    out.small = await profiled('profile', () => timeKeys('# typed in a real browser, one key at a time, as a person types '));
+    out.small = await timeKeys('# typed in a real browser, one key at a time, as a person types ');
+    if (missed(out.small)) await profiled('profile', () => timeKeys('# the same keys again, profiled '));
     await page.keyboard.press('Control+s');
     out.saved = await page.waitForFunction(async ([b, p]) => {
       const r = await fetch(b + '/api/code/file?project=' + encodeURIComponent(p) + '&path=small.py');
@@ -318,7 +335,8 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
   if (out.hugeOpened) {
     out.focusedHuge = await focusEditor('value_0000000 = compute', 'Control+Home');
-    out.huge = await profiled('hugeProfile', () => timeKeys('# typed at the top of 10 MB, one key at a time, as a person types '));
+    out.huge = await timeKeys('# typed at the top of 10 MB, one key at a time, as a person types ');
+    if (missed(out.huge)) await profiled('hugeProfile', () => timeKeys('# the same keys again, profiled '));
     out.hugeTyped = await editorWith('# typed at the top of 10 MB', 5000);
   }
   await browser.close();
@@ -333,7 +351,8 @@ def run(served, tmp_path_factory):
     script = d / "code_page.js"
     script.write_text(_SCRIPT, encoding="utf-8")
     env = dict(os.environ, NODE_PATH=str(ROOT / "node_modules"))
-    done = subprocess.run([NODE, str(script), served.url, str(served.project), USER, PASSWORD],
+    done = subprocess.run([NODE, str(script), served.url, str(served.project), USER, PASSWORD,
+                           str(SLOW_SHARE), str(CAP_MS)],
                           capture_output=True, text=True, timeout=600, cwd=str(ROOT), env=env)
     assert done.returncode == 0, done.stderr[-3000:] + "\n" + \
         served.log.read_text(encoding="utf-8")[-3000:]
