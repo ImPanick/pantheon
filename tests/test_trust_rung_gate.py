@@ -200,7 +200,7 @@ def test_the_shipped_default_is_the_one_default():
     assert DEFAULT_TRUST_RUNG is TrustRung.GATE_ON_UNTRUSTED
 
 
-def test_default_rung_reproduces_the_pre_row_gate_for_every_known_tool():
+def test_default_rung_reproduces_the_pre_row_gate_for_every_known_tool(monkeypatch):
     """The most important test here: at the default rung, every decision this
     gate makes is the decision it made before the rung existed — same verdict,
     same sentence — clean session and tainted alike, with and without a blanket
@@ -212,6 +212,13 @@ def test_default_rung_reproduces_the_pre_row_gate_for_every_known_tool():
     approval after taint is what every install already does, and moving it
     would be this row changing behaviour it promised not to touch.
     """
+    # `B2590`: `ask_teacher` phones another model, and asks every time when
+    # that model is a paid API (`tests/test_a_stuck_model_phones_a_friend.py`).
+    # With a local friend already picked, its decision is the one this sweep
+    # promises; the gate reads only the picks already made.
+    from src import phone_a_friend as paf
+    local = paf.Friend(url="http://127.0.0.1:1234/v1", model="local-friend", headers={})
+    monkeypatch.setattr(paf, "cached_pick", lambda *a, **k: (True, local))
     names = sorted(KNOWN_CAPABILITY_TOOLS) + ["not_a_tool_at_all"]
     compared = 0
     for tool_name in names:
