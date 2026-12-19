@@ -204,7 +204,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     await cdp.send('Profiler.enable');
     await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
     await cdp.send('Profiler.start');
-    out.small = await timeKeys('# typed in a real browser ');
+    out.small = await timeKeys('# typed in a real browser, one key at a time, as a person types ');
     const { profile } = await cdp.send('Profiler.stop');
     const self = new Map();
     const dt = profile.timeDeltas || [];
@@ -221,7 +221,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     out.saved = await page.waitForFunction(async ([b, p]) => {
       const r = await fetch(b + '/api/code/file?project=' + encodeURIComponent(p) + '&path=small.py');
       const j = await r.json();
-      return typeof j.text === 'string' && j.text.includes('# typed in a real browser');
+      return typeof j.text === 'string' && j.text.includes('# typed in a real browser, one key at a time');
     }, [BASE, PROJECT], { timeout: 20000, polling: 500 }).then(() => true, () => false);
 
     // Typed, not saved, and the page reloaded: the text is still there.
@@ -265,7 +265,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
   if (out.hugeOpened) {
     out.focusedHuge = await focusEditor('value_0000000 = compute', 'Control+Home');
-    out.huge = await timeKeys('# typed at the top of 10 MB ');
+    out.huge = await timeKeys('# typed at the top of 10 MB, one key at a time, as a person types ');
     out.hugeTyped = await editorWith('# typed at the top of 10 MB', 5000);
   }
   await browser.close();
@@ -311,7 +311,10 @@ def test_ctrl_s_writes_the_file_in_the_workstation(run, served):
 def test_unsaved_text_survives_a_reload(run):
     assert run["refocused"] is True
     assert run["typedBeforeReload"] is True, run.get("focusBeforeReload")
-    assert run["keptThroughReload"] is True, {k: run.get(k) for k in ("afterReload", "kept", "liveCalls")}
+    if run["keptThroughReload"] is not True:
+        for k in ("afterReload", "kept", "liveCalls"):
+            print(k, json.dumps(run.get(k), indent=1))
+    assert run["keptThroughReload"] is True
 
 
 def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
