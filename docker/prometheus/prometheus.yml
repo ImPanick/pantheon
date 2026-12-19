@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# `B2597`. The bundled Prometheus (`docker compose --profile telemetry up -d`):
+# the store telemetry pushed at Pantheon lands in. It is reached only through
+# Pantheon — no port is published — and Pantheon's agents read it as the
+# "Pantheon (received)" telemetry source. Senders push through Pantheon's own
+# doors with a `metrics:write` token: `POST /api/v1/write` (remote_write) and
+# `POST /v1/metrics` (OTLP/HTTP). Settings -> Telemetry -> Receive gives the
+# snippets.
+#
+# It scrapes nothing but itself, so a fresh install reaches no address.
+# Retention is set on its command line (`PANTHEON_TELEMETRY_RETENTION`,
+# `PANTHEON_TELEMETRY_RETENTION_SIZE`).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+
+otlp:
+  # Resource attributes worth querying by, as labels on every series.
+  promote_resource_attributes:
+    - service.name
+    - service.instance.id
+    - host.name
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

@@ -2235,6 +2235,10 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 # `B1718`. Read as booleans by the voice chat and the reply's
                 # read-aloud button; a string would store and switch nothing.
                 raise HTTPException(400, f"{key} must be true or false")
+            if key == "telemetry_receive" and not isinstance(val, bool):
+                # `B2597`. `telemetry_sources.receive_on` reads only a stored
+                # `true` as yes, for the reason the switch below gives.
+                raise HTTPException(400, f"{key} must be true or false")
             if key == "forge_model_hubs" and not isinstance(val, bool):
                 # `B1229`. The switch that lets the Forge reach Hugging Face
                 # and Ollama. `src/model_hubs.allowed` reads only a stored

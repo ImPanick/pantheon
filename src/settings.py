@@ -165,6 +165,13 @@ DEFAULT_SETTINGS = {
     # The agent may set it — `manage_settings` asks, as for every admin change,
     # and nothing it could reach here is out of reach of its own web tools.
     "forge_model_hubs": False,
+    # `B2597`, phase 3 of the telemetry plan. Accept telemetry pushed at this
+    # instance (`POST /api/v1/write`, `POST /v1/metrics`, each needing a
+    # `metrics:write` token) into the bundled Prometheus, and let the agents
+    # read it as the "Pantheon (received)" source. Off: both doors answer 404,
+    # as `/metrics` does off. A plain boolean for the reason
+    # `forge_model_hubs` gives; Settings → Telemetry → Receive is its control.
+    "telemetry_receive": False,
     # Where the diagnostic bundle's "report this" link points (`P16-14`).
     #
     # Ships EMPTY, deliberately, and the emptiness is load-bearing twice over.

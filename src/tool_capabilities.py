@@ -767,6 +767,11 @@ _SETTING_SWITCHES: Mapping[str, tuple[str, frozenset[ToolEffect]]] = MappingProx
         "serve this instance's readings at /metrics to anything that asks",
         frozenset({ToolEffect.READ_PRIVATE}),
     ),
+    # `B2597`: two doors that take telemetry from any sender holding a token.
+    "telemetry_receive": (
+        "accept telemetry pushed to this instance into the bundled Prometheus",
+        frozenset({ToolEffect.READ_PRIVATE}),
+    ),
     # `P16-10`: the retry that drops the pinned engines hands the query to
     # SearXNG's defaults.
     "searxng_widen_engines": (

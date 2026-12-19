@@ -36,6 +36,11 @@ ALLOWED_SCOPES = {
     # credential with exactly one power, and giving it `chat` would be handing
     # a monitoring system the ability to talk to the model.
     "metrics:read",
+    # `B2597`. The other direction, and just as narrow: push telemetry into
+    # the bundled Prometheus (`POST /api/v1/write`, `POST /v1/metrics`) and
+    # nothing else — it cannot read a single series back, nor reach the model.
+    # One token per sender, so revoking a box is one delete.
+    "metrics:write",
     # `code-ide` P20 (`B2434`). The Code page's MCP server (`/api/mcp/code`):
     # read is the person's projects, files, review list, problems and tests;
     # write adds edits (each waiting for review), commands and settling a review.
@@ -45,6 +50,7 @@ ALLOWED_SCOPES = {
 TOKEN_PROFILES = {
     "chat": ["chat"],
     "metrics": ["metrics:read"],
+    "telemetry_sender": ["metrics:write"],   # `B2597`
     "codex_todos": ["todos:read", "todos:write"],
     "codex_documents": ["documents:read", "documents:write"],
     "codex_email_drafts": ["email:read", "email:draft", "documents:read", "documents:write"],

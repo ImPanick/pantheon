@@ -124,6 +124,9 @@ _PASSIVE_PREFIXES = (
 #     that is not one of these.
 _PASSIVE_PATTERNS = (
     (None, re.compile(r"^/api/tasks/[^/]+/webhook/[^/]+/?$")),
+    # `B2597`: a sender pushing telemetry every 15 seconds is not a person.
+    ("POST", re.compile(r"^/api/v1/write/?$")),
+    ("POST", re.compile(r"^/v1/metrics/?$")),
     ("GET", re.compile(r"^/api/workflows/?$")),
     ("GET", re.compile(r"^/api/workflows/[^/]+/?$")),
     ("GET", re.compile(r"^/api/workflows/[^/]+/runs/[^/]+/?$")),

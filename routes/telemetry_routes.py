@@ -65,7 +65,11 @@ def setup_telemetry_routes() -> APIRouter:
     async def remove_telemetry_source(source_id: str, request: Request):
         require_admin(request)
         from src import telemetry_sources as T
-        if not await asyncio.to_thread(T.delete_source, source_id):
+        try:
+            removed = await asyncio.to_thread(T.delete_source, source_id)
+        except T.TelemetryError as exc:
+            raise HTTPException(400, str(exc))
+        if not removed:
             raise HTTPException(404, "That source is not here any more.")
         return {"removed": True}
 
@@ -77,5 +81,13 @@ def setup_telemetry_routes() -> APIRouter:
         if source is None:
             raise HTTPException(404, "That source is not here any more.")
         return {"sentence": await T.test_source(source)}
+
+    @router.get("/receive")
+    async def telemetry_receive_status(request: Request):
+        """`B2597`. The Receive card: on or off, whether the bundled store
+        answers and what it keeps, and which tokens have pushed."""
+        require_admin(request)
+        from src import telemetry_receive as R
+        return await R.status()
 
     return router

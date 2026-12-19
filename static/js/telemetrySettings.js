@@ -14,6 +14,7 @@ const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana' };
 const AUTH_WORDS = { none: 'no sign-in', bearer: 'bearer token', basic: 'user name and password' };
 let _wired = false;
 let _editing = null;   // the source being edited, or null when linking a new one
+let _senderToken = '';  // `B2597`: a token just made, shown in the snippet once
 
 function _say(text, { error = false } = {}) {
   const out = $('telemetry-result');
@@ -103,8 +104,127 @@ function _edit(source) {
   $('telemetry-name').focus();
 }
 
+// `B2597`. What each sender's configuration says, with this Pantheon's own
+// address and the token just made (or a place to put one).
+const SNIPPETS = {
+  prometheus: (o, t) => `remote_write:\n  - url: ${o}/api/v1/write\n    authorization:\n      credentials: ${t}\n`,
+  alloy: (o, t) => `prometheus.remote_write "pantheon" {\n  endpoint {\n    url          = "${o}/api/v1/write"\n    bearer_token = "${t}"\n  }\n}\n`,
+  telegraf: (o, t) => `[[outputs.http]]\n  url = "${o}/api/v1/write"\n  method = "POST"\n  data_format = "prometheusremotewrite"\n  [outputs.http.headers]\n    Content-Type = "application/x-protobuf"\n    Content-Encoding = "snappy"\n    X-Prometheus-Remote-Write-Version = "0.1.0"\n    Authorization = "Bearer ${t}"\n`,
+  otel: (o, t) => `exporters:\n  otlphttp/pantheon:\n    metrics_endpoint: ${o}/v1/metrics\n    headers:\n      Authorization: "Bearer ${t}"\n\nservice:\n  pipelines:\n    metrics:\n      exporters: [otlphttp/pantheon]\n`,
+};
+
+function _drawSnippet() {
+  const box = $('telemetry-snippet');
+  const kind = $('telemetry-snippet-kind')?.value || 'prometheus';
+  if (!box) return;
+  const token = _senderToken || 'pan_your_sender_token';
+  box.value = (SNIPPETS[kind] || SNIPPETS.prometheus)(window.location.origin, token);
+  const note = $('telemetry-snippet-note');
+  if (note) {
+    note.textContent = _senderToken
+      ? 'This token is shown once. Copy the configuration now; Settings → API tokens can delete it.'
+      : 'Make a sender token to fill in the token. One token per sender: deleting it stops that sender.';
+  }
+}
+
+function _ago(seconds) {
+  if (seconds < 90) return `${Math.max(1, Math.round(seconds))} seconds ago`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} minutes ago`;
+  return `${Math.round(seconds / 3600)} hours ago`;
+}
+
+async function _loadReceive() {
+  const r = await _call('GET', '/api/telemetry/receive');
+  const box = $('telemetry-receive');
+  const line = $('telemetry-receive-status');
+  const list = $('telemetry-senders');
+  if (!r.ok) { if (line) line.textContent = r.sentence; return; }
+  const d = r.data;
+  if (box) box.checked = !!d.on;
+  if (line) {
+    if (!d.on) line.textContent = 'Off.';
+    else if (d.problem) line.textContent = d.problem;
+    else {
+      const keep = d.retention && d.retention.time
+        ? ` Keeps ${d.retention.time}${d.retention.size && d.retention.size !== '0B' ? `, up to ${d.retention.size}` : ''}.` : '';
+      line.textContent = `On. ${d.answering || 'The store'} is answering at ${d.store}.${keep}`;
+    }
+  }
+  if (list) {
+    list.textContent = '';
+    if (d.on && !(d.senders || []).length) {
+      list.appendChild(_el('p', 'git-hosts-empty', 'Nothing has pushed since Pantheon started.'));
+    }
+    const now = Date.now() / 1000;
+    (d.senders || []).forEach((s) => {
+      const row = _el('div', 'git-host-row');
+      row.appendChild(_el('span', 'git-host-name', s.name || `token ${s.token_id}`));
+      row.appendChild(_el('span', 'git-host-user', `${s.door} · last ${_ago(now - s.at)} · ${s.pushes} pushes`));
+      row.appendChild(_el('span', 'git-host-since', s.status < 300 ? 'stored' : `refused (${s.status})`));
+      list.appendChild(row);
+    });
+  }
+}
+
+async function _setReceive(on) {
+  let res;
+  try {
+    res = await fetch('/api/auth/settings', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ telemetry_receive: on }),
+    });
+  } catch (_) {
+    _say("Pantheon's server did not answer. Nothing was changed.", { error: true });
+    return;
+  }
+  if (!res.ok) {
+    let data = null;
+    try { data = await res.json(); } catch (_) { data = null; }
+    _say((data && data.detail) || 'That was not done.', { error: true });
+  } else {
+    _say('');
+  }
+  await _loadReceive();
+  await _load();
+}
+
+async function _makeSender() {
+  const name = ($('telemetry-sender-name')?.value || '').trim();
+  if (!name) { _say('Name the sender first, like “nas node_exporter”.', { error: true }); return; }
+  const form = new FormData();
+  form.append('name', `telemetry: ${name}`);
+  form.append('profile', 'telemetry_sender');
+  let res;
+  try {
+    res = await fetch('/api/tokens', { method: 'POST', credentials: 'same-origin', body: form });
+  } catch (_) {
+    _say("Pantheon's server did not answer. No token was made.", { error: true });
+    return;
+  }
+  let data = null;
+  try { data = await res.json(); } catch (_) { data = null; }
+  if (!res.ok || !data || !data.token) {
+    _say((data && data.detail) || 'No token was made.', { error: true });
+    return;
+  }
+  _senderToken = data.token;
+  $('telemetry-sender-name').value = '';
+  _say(`Made a sender token for “${name}”. It can push telemetry and nothing else.`);
+  _drawSnippet();
+}
+
 function _row(source) {
   const row = _el('div', `git-host-row${source.enabled ? '' : ' telemetry-source-off'}`);
+  if (source.bundled) {
+    // `B2597`: the bundled store has no address or sign-in to edit; Receive
+    // turns it on and off.
+    row.appendChild(_el('span', 'git-host-name', source.name));
+    row.appendChild(_el('span', 'git-host-user', `bundled Prometheus at ${source.url}`));
+    row.appendChild(_el('span', 'git-host-since', 'Receive turns it on and off'));
+    return row;
+  }
   row.appendChild(_el('span', 'git-host-name', source.name));
   const where = source.url + (source.kind === 'grafana' ? ` · datasource ${source.datasource_uid}` : '');
   row.appendChild(_el('span', 'git-host-user', `${KIND_WORDS[source.kind] || source.kind} at ${where}`));
@@ -195,12 +315,16 @@ function _wire() {
   $('telemetry-auth')?.addEventListener('change', _showFields);
   $('telemetry-save')?.addEventListener('click', _save);
   $('telemetry-cancel')?.addEventListener('click', () => { _resetForm(); _say(''); });
+  $('telemetry-receive')?.addEventListener('change', (e) => _setReceive(!!e.target.checked));
+  $('telemetry-sender-make')?.addEventListener('click', _makeSender);
+  $('telemetry-snippet-kind')?.addEventListener('change', _drawSnippet);
 }
 
 export async function open() {
   _wire();
   _showFields();
-  await _load();
+  _drawSnippet();
+  await Promise.all([_load(), _loadReceive()]);
 }
 
-export const _test = { _row, _showFields, _resetForm };
+export const _test = { _row, _showFields, _resetForm, SNIPPETS };

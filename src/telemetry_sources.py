@@ -37,6 +37,7 @@ import asyncio
 import json
 import logging
 import math
+import os
 import re
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
@@ -55,7 +56,36 @@ READ_PATHS = {
     "alerts": "/api/v1/alerts",
     "targets": "/api/v1/targets",
     "buildinfo": "/api/v1/status/buildinfo",
+    # `B2597`: the bundled store's retention, for Settings → Telemetry.
+    "flags": "/api/v1/status/flags",
 }
+
+# `B2597`, phase 3. The bundled Prometheus, when Receive is on: a source no
+# one types, listed first, read like any other. Its address is the compose
+# service unless the operator says otherwise.
+BUNDLED_ID = "bundled"
+BUNDLED_NAME = "Pantheon (received)"
+_BUNDLED_DEFAULT = "http://prometheus:9090"
+
+
+def store_url() -> str:
+    return (os.getenv("PANTHEON_TELEMETRY_STORE") or _BUNDLED_DEFAULT).strip().rstrip("/")
+
+
+def receive_on() -> bool:
+    """Only a stored `true` is yes (`B2597`, the `forge_model_hubs` rule)."""
+    try:
+        from src.settings import get_setting
+        return get_setting("telemetry_receive", False) is True
+    except Exception:  # noqa: BLE001 — unreadable settings are off
+        logger.debug("telemetry_receive unreadable", exc_info=True)
+        return False
+
+
+def bundled_source() -> Dict[str, Any]:
+    return {"id": BUNDLED_ID, "name": BUNDLED_NAME, "kind": "prometheus", "url": store_url(),
+            "datasource_uid": "", "auth": "none", "username": "", "has_secret": False,
+            "enabled": True, "bundled": True}
 
 TIMEOUT_SECONDS = 20.0
 MAX_BODY_BYTES = 8 * 1024 * 1024
@@ -97,9 +127,10 @@ def list_sources(*, include_disabled: bool = True) -> List[Dict[str, Any]]:
         q = db.query(TelemetrySource)
         if not include_disabled:
             q = q.filter(TelemetrySource.enabled.is_(True))
-        return [_row_dict(r) for r in q.order_by(TelemetrySource.name).all()]
+        rows = [_row_dict(r) for r in q.order_by(TelemetrySource.name).all()]
     finally:
         db.close()
+    return ([bundled_source()] if receive_on() else []) + rows
 
 
 def any_enabled() -> bool:
@@ -113,6 +144,8 @@ def any_enabled() -> bool:
 def _load(source_id: str):
     """The row with its secret, for asking. Detached, so its values outlive
     the session."""
+    if source_id == BUNDLED_ID:
+        return dict(bundled_source(), secret="") if receive_on() else None
     from core.database import TelemetrySource
     db = _session()
     try:
@@ -147,6 +180,8 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
     name = str(data.get("name") or (existing or {}).get("name") or "").strip()
     if not name or len(name) > MAX_NAME_CHARS:
         raise TelemetryError(f"Give the source a name of 1 to {MAX_NAME_CHARS} characters.")
+    if name.lower() == BUNDLED_NAME.lower():
+        raise TelemetryError(f"“{BUNDLED_NAME}” is the bundled store's name; pick another.")
     kind = str(data.get("kind") or (existing or {}).get("kind") or "prometheus").strip().lower()
     if kind not in KINDS:
         raise TelemetryError("The kind is prometheus or grafana.")
@@ -180,7 +215,13 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
             "keeps_secret": keeps_secret, "enabled": bool(enabled)}
 
 
+_BUNDLED_REFUSAL = ("The received telemetry is the bundled store's: Receive, above, turns it on "
+                    "and off, and it has no address or sign-in to change.")
+
+
 def save_source(data: Dict[str, Any], source_id: Optional[str] = None) -> Dict[str, Any]:
+    if source_id == BUNDLED_ID:
+        raise TelemetryError(_BUNDLED_REFUSAL)
     from core.database import TelemetrySource
     db = _session()
     try:
@@ -216,6 +257,8 @@ def save_source(data: Dict[str, Any], source_id: Optional[str] = None) -> Dict[s
 
 
 def delete_source(source_id: str) -> bool:
+    if source_id == BUNDLED_ID:
+        raise TelemetryError(_BUNDLED_REFUSAL)
     from core.database import TelemetrySource
     db = _session()
     try:

@@ -4464,6 +4464,37 @@
             </div>
             <div id="telemetry-sources-list" class="git-hosts-list"></div>
           </div>
+          <!-- `B2597`. Receive: telemetry pushed at Pantheon, stored in the
+               bundled Prometheus. Drawn by `static/js/telemetrySettings.js`
+               from `GET /api/telemetry/receive`. -->
+          <div class="admin-card" style="margin-top:12px;">
+            <h2>Receive</h2>
+            <div class="admin-toggle-row">
+              <div>
+                <label class="admin-toggle-label" for="telemetry-receive">Receive telemetry pushed to Pantheon</label>
+                <div class="admin-toggle-sub" id="telemetry-receive-why">On: anything holding a sender token can push Prometheus remote_write to <code>/api/v1/write</code> or OTLP to <code>/v1/metrics</code>, and it is kept in the bundled Prometheus, which the agent reads as &ldquo;Pantheon (received)&rdquo;. Start the store first with <code>docker compose --profile telemetry up -d</code>. Off: both addresses answer 404.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="telemetry-receive" aria-describedby="telemetry-receive-why"><span class="admin-slider"></span></label>
+            </div>
+            <div id="telemetry-receive-status" class="admin-toggle-sub" role="status"></div>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>Sender</span>
+                <input id="telemetry-sender-name" type="text" maxlength="60" autocomplete="off" placeholder="nas node_exporter"></label>
+              <button type="button" id="telemetry-sender-make" class="memory-toolbar-btn">Make a sender token</button>
+            </div>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>Sender software</span>
+                <select id="telemetry-snippet-kind">
+                  <option value="prometheus">Prometheus (remote_write)</option>
+                  <option value="alloy">Grafana Alloy</option>
+                  <option value="telegraf">Telegraf</option>
+                  <option value="otel">OpenTelemetry Collector</option>
+                </select></label>
+            </div>
+            <textarea id="telemetry-snippet" class="memory-add-input" rows="9" readonly spellcheck="false" aria-label="The sender's configuration"></textarea>
+            <div class="admin-toggle-sub" id="telemetry-snippet-note"></div>
+            <div id="telemetry-senders" class="git-hosts-list"></div>
+          </div>
           <div class="admin-card" style="margin-top:12px;">
             <h2 id="telemetry-form-title">Link a source</h2>
             <div class="git-settings-row">

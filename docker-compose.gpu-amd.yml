@@ -303,6 +303,29 @@ services:
       - NTFY_BASE_URL=${NTFY_BASE_URL:-http://localhost:8091}
     restart: unless-stopped
 
+  # `B2597`, phase 3 of the telemetry plan. The bundled Prometheus: telemetry
+  # pushed at Pantheon is stored here, and Pantheon's agents read it. Off
+  # until asked for (`docker compose --profile telemetry up -d`, or
+  # `COMPOSE_PROFILES=telemetry` in .env), then switched on in Settings ->
+  # Telemetry -> Receive. No port is published: senders reach it only
+  # through Pantheon's token-checked doors. v3.17.0 is the release `latest`
+  # resolved to when this was pinned (sha256:a6f2ddb4…20761c, pushed
+  # 2026-12-11, read 2026-12-19).
+  prometheus:
+    image: docker.io/prom/prometheus:v3.17.0
+    profiles: ["telemetry"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PANTHEON_TELEMETRY_RETENTION:-15d}
+      - --storage.tsdb.retention.size=${PANTHEON_TELEMETRY_RETENTION_SIZE:-10GB}
+      - --web.enable-remote-write-receiver
+      - --web.enable-otlp-receiver
+    volumes:
+      - telemetry-data:/prometheus
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    restart: unless-stopped
+
   # The workstation's other kind — an Ubuntu container beside Pantheon, a Unix
   # account and a desktop per person in it — for a host whose Docker has no KVM.
   # The owner (2026-10-31), testing on such a host: *"Local test doesn't
@@ -609,6 +632,7 @@ volumes:
   searxng-data:
   chromadb-data:
   ntfy-cache:
+  telemetry-data:
   workstation-homes:
   workstation-pairing:
   workstation-android-sdk:

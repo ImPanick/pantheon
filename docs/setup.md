@@ -2026,6 +2026,46 @@ PromQL can reach an admin endpoint.
 Every admin holds it; anyone else gets it per person or through a role, since
 what it reads is the whole install's infrastructure.
 
+**Without PromQL.** `health` lists every host scraped by node_exporter or
+windows_exporter — CPU, memory, the fullest disk and any disk on course to fill
+within a day, load per core, NIC errors and drops, the hottest sensor, uptime —
+problem hosts first with the reason. `anomalies` scores the last window of each
+reading against the same windows over the last days (median and MAD) and names
+yesterday's and last week's value beside it.
+
+#### Receive — point your endpoints at Pantheon
+
+Pantheon can also be the address your senders push to. It checks the sender's
+token and hands the bytes, unchanged, to a bundled Prometheus, which the agent
+then reads as the source **Pantheon (received)**.
+
+1. Start the store: `docker compose --profile telemetry up -d` (or add
+   `COMPOSE_PROFILES=telemetry` to `.env`). It publishes no port; it is reached
+   only through Pantheon. It keeps 15 days, up to 10 GB, by default
+   (`PANTHEON_TELEMETRY_RETENTION`, `PANTHEON_TELEMETRY_RETENTION_SIZE`).
+2. Settings → Telemetry → Receive: switch it on. The card says whether the store
+   answers and what it keeps.
+3. Name a sender and press **Make a sender token**. The token holds
+   `metrics:write` and nothing else: it can push, it cannot read a series back or
+   reach the model. One per sender, so deleting a token (Settings → API tokens)
+   stops that sender.
+4. Pick the sender's software; the card fills in its configuration with this
+   Pantheon's address and the token:
+
+| Sender | Pushes to |
+|---|---|
+| Prometheus (`remote_write`), Grafana Alloy, vmagent | `POST /api/v1/write` |
+| Telegraf (`outputs.http`, `prometheusremotewrite`) | `POST /api/v1/write` |
+| OpenTelemetry Collector (`otlphttp`), any OTel SDK | `POST /v1/metrics` |
+
+Off, both addresses answer 404. With the store not running they answer 503 and
+say how to start it. The card lists each token that has pushed since Pantheon
+started, when it last did and whether the store took it.
+
+A native install runs the store itself and names it with
+`PANTHEON_TELEMETRY_STORE`. The Swarm stack and the Helm chart do not carry it
+yet.
+
 ---
 
 ### What self-hosted search does and does not mean

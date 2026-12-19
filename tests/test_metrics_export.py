@@ -434,7 +434,13 @@ def test_the_scope_exists_and_is_read_only():
     assert '"metrics:read"' in src
     from routes.api_token_routes import ALLOWED_SCOPES
     assert "metrics:read" in ALLOWED_SCOPES
-    assert "metrics:write" not in ALLOWED_SCOPES
+    # `B2597` made `metrics:write` a scope of its own (pushing telemetry into
+    # the bundled store). The scrape's credential stays read-only: the
+    # `metrics` profile grants the read alone, and the read never brings the
+    # write with it.
+    from routes.api_token_routes import TOKEN_PROFILES, _normalize_scopes
+    assert TOKEN_PROFILES["metrics"] == ["metrics:read"]
+    assert _normalize_scopes("metrics:read") == ["metrics:read"]
 
 
 def test_registered_in_all_five_places():
