@@ -129,19 +129,21 @@ def test_the_policy_does_not_understate_the_audit_as_advisory(security_md):
     assert ".pantheon/dependency-advisories.toml" in line, line
 
 
-def test_the_accepted_risk_in_the_policy_is_the_one_in_the_register(security_md):
-    """One accepted risk, described in two places, and they have to be the same
-    one. The register is what the blocking job consults; `SECURITY.md` is what
-    a reader consults."""
+def test_the_accepted_risks_in_the_policy_are_the_ones_in_the_register(security_md):
+    """Every accepted risk is described in two places, and they have to be the
+    same ones. The register is what the blocking job consults; `SECURITY.md` is
+    what a reader consults. `B2593` made it more than one: `basicsr` and the
+    four `orjson` advisories."""
     register = tomllib.loads(
         (ROOT / ".pantheon" / "dependency-advisories.toml").read_text(encoding="utf-8"))
     entries = register["advisory"]
-    assert len(entries) == 1, [e["id"] for e in entries]
-    entry = entries[0]
-    assert f"`{entry['package']}` {entry['version']}" in security_md, entry["package"]
-    assert entry["declared_in"] in security_md, entry["declared_in"]
-    for alias in entry["aliases"]:
-        assert alias in security_md, alias
+    assert {e["package"] for e in entries} == {"basicsr", "orjson"}, [e["id"] for e in entries]
+    for entry in entries:
+        assert f"`{entry['package']}` {entry['version']}" in security_md, entry["package"]
+        assert entry["declared_in"] in security_md, entry["declared_in"]
+        assert entry["id"] in security_md or any(a in security_md for a in entry["aliases"]), entry["id"]
+        for alias in entry["aliases"]:
+            assert alias in security_md, alias
 
 
 def test_a_bump_of_the_pinned_version_is_caught_by_the_offline_gate():
