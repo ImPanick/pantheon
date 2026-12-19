@@ -616,6 +616,25 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
         getComputedStyle(lines[0]).color;
         const freshWithoutTop = fresh(20);
         top.forEach(on);
+        // Switched back on a few at a time, from none, in the order the page
+        // has them and the other way round: where the cost comes in names it.
+        const buildUp = (order) => {
+          rules.forEach(off);
+          work(3);
+          const steps = [];
+          for (let i = 0; i < order.length; i += 5) {
+            order.slice(i, i + 5).forEach(on);
+            steps.push([i + 5, +work(6).toFixed(1), order.slice(i, i + 5).map((x) => x.sel.slice(0, 90))]);
+          }
+          rules.forEach(on);
+          let jump = null;
+          for (let i = 1; i < steps.length; i += 1) {
+            if (!jump || steps[i][1] - steps[i - 1][1] > jump[0]) jump = [+(steps[i][1] - steps[i - 1][1]).toFixed(1), steps[i]];
+          }
+          return { curve: steps.map((x) => `${x[0]}:${x[1]}`).join(' '), biggestStep: jump };
+        };
+        const forward = buildUp(rules.slice());
+        const backward = buildUp(rules.slice().reverse());
         const broad = rules.filter((x) => watchAll(x.sel));
         broad.forEach(off);
         work(5);
@@ -626,6 +645,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
         return { rules: rules.length, animations, msPerChangeAll: +all.toFixed(2), msPerChangeNone: +none.toFixed(2),
                  worst: each.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`),
                  topRules: top.map((x) => x.sel.slice(0, 120)), msPerChangeWithoutTop: +withoutTop.toFixed(2),
+                 forward, backward,
                  msFreshAll: +freshAll.toFixed(2), msFreshWithoutTop: +freshWithoutTop.toFixed(2),
                  broadRules: broad.map((x) => x.sel.slice(0, 120)), msPerChangeWithoutBroad: +withoutBroad.toFixed(2),
                  savedWithout: without.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`) };
