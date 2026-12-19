@@ -553,10 +553,24 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
           each.push([ms - none, x.sel]);
         }
         rules.forEach(on);
+        // And the other way: all on, each one switched off alone, for rules
+        // that cost only together (one makes the browser watch every change,
+        // another makes a change restyle a whole subtree).
+        const without = [];
+        work(5);
+        const again = work(10);
+        for (const x of rules) {
+          off(x);
+          const ms = work(5);
+          on(x);
+          without.push([again - ms, x.sel]);
+        }
+        without.sort((a, b) => b[0] - a[0]);
         lines.forEach((l) => l.classList.remove('cm-probeLine'));
         each.sort((a, b) => b[0] - a[0]);
         return { rules: rules.length, animations, msPerChangeAll: +all.toFixed(2), msPerChangeNone: +none.toFixed(2),
-                 worst: each.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`) };
+                 worst: each.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`),
+                 savedWithout: without.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`) };
       });
     }
   }
