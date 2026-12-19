@@ -702,9 +702,26 @@ function _makeSticky(cm) {
     const dom = document.createElement('div');
     dom.className = 'cde-sticky';
     let key = '';
-    const paint = () => {
-      const top = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
-      const heads = view.scrollDOM.scrollTop > 2 ? enclosingHeaders(cm, view.state, top) : [];
+    // `B2608`: where the view is scrolled is read in CodeMirror's own measure
+    // cycle, with its other reads, and the header written after. Read in the
+    // update, as it was, every keystroke made the browser lay the page out
+    // there and then (the browser test's profile of typing in a 10 MB file
+    // put 400 ms of 66 keys in this panel).
+    let asked = false;
+    const schedule = () => {
+      if (asked) return;
+      asked = true;
+      view.requestMeasure({
+        read: (v) => {
+          asked = false;
+          const st = v.scrollDOM.scrollTop;
+          return { top: v.lineBlockAtHeight(st).from, scrolled: st > 2 };
+        },
+        write: (m) => paint(m),
+      });
+    };
+    const paint = (m) => {
+      const heads = m.scrolled ? enclosingHeaders(cm, view.state, Math.min(m.top, view.state.doc.length)) : [];
       const next = heads.map((h) => `${h.number}:${h.text}`).join('\n');
       if (next === key) return;
       key = next;
@@ -723,13 +740,13 @@ function _makeSticky(cm) {
         dom.appendChild(row);
       }
     };
-    const onScroll = () => paint();
+    const onScroll = () => schedule();
     view.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
-    paint();
+    schedule();
     return {
       top: true,
       dom,
-      update(u) { if (u.docChanged || u.viewportChanged) paint(); },
+      update(u) { if (u.docChanged || u.viewportChanged) schedule(); },
       destroy() { view.scrollDOM.removeEventListener('scroll', onScroll); },
     };
   });

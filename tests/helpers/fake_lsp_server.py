@@ -14,7 +14,8 @@ any machine. It reads Python, and knows just enough to be checked against:
   * hover: the name under the cursor and its annotation;
   * definition: the `def`, `class` or annotated assignment of that name;
   * references: every whole-word use of the name, in every open document;
-  * rename: those uses, as a WorkspaceEdit;
+  * rename: those uses, as a WorkspaceEdit (a rename to a name starting
+    "crash" ends the process mid-request instead, for the fault tests);
   * documentSymbol, workspace/symbol, completion (names in the document),
     formatting (trailing spaces removed);
   * inlay hints: `: int` (and so on) after a name assigned a literal with
@@ -302,6 +303,11 @@ def main():
         elif method == "textDocument/didClose":
             DOCS.pop(p["textDocument"]["uri"], None)
         elif "id" in msg and method:
+            if method == "textDocument/rename" and str(p.get("newName", "")).startswith("crash"):
+                # `B2601`: a rename the server dies in the middle of, as a real one
+                # can on a large project (out of memory, a bug): no answer, no exit
+                # notice, the process simply ends.
+                os._exit(3)
             send({"jsonrpc": "2.0", "id": msg["id"], "result": answer(method, p)})
 
 

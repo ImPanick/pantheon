@@ -1194,6 +1194,7 @@ Neither npm entry ships in anything:
 |---|---|---|
 | [`acorn`](https://github.com/acornjs/acorn) `8.19.0` | `package.json` — `dependencies` | MIT |
 | [`@antithesishq/bombadil`](https://github.com/antithesishq/bombadil) `^0.8.1` | `package.json` — `devDependencies` | MIT |
+| [`playwright`](https://github.com/microsoft/playwright) `1.66.1` | `package.json` — `devDependencies` | Apache-2.0 |
 
 *`acorn` is a build tool of the Docker image (`B1591`, `D-2026-10-29-02` §6):
 the `js-without-comments` stage installs it with `npm ci --omit=dev` and runs
@@ -1212,6 +1213,13 @@ dependencies, its JavaScript surface still types-only beside the fuzzer's
 native binaries. The range in each row is the one `package.json` declares:
 `check-licences.py` rule 9 fails when the two disagree, so a bump that moves
 one side and not the other is red in CI (`B623`).*
+
+*`playwright` (`B2604`, `code-ide` P38) drives a headless Chromium in the CI
+job that opens the Code page in a real browser. Read on 2026-12-19 from the
+registry: 1.66.1, Apache-2.0, its one dependency `playwright-core` 1.66.1, also
+Apache-2.0; pinned exactly, with both sha512s in `package-lock.json`. It is a
+dev dependency: the image installs with `--omit=dev`, so none of it ships, and
+the browser it downloads exists only on the CI runner.*
 
 ---
 

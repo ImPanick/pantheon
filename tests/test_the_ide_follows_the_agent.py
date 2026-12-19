@@ -185,7 +185,7 @@ def test_with_another_project_open_the_person_is_asked_to_switch():
 
 def test_a_project_can_be_closed_back_to_all_projects():
     assert "_ibtn('back', 'All projects', () => _closeProject(), 'cde-project-back')" in JS
-    assert "_win.backBtn.hidden = !_project;" in JS
+    assert "_prop(_win.backBtn, 'hidden', !_project);" in JS   # `B2605`: written only when it changes
     assert "['Close project (back to all projects)', '', () => _closeProject()]" in JS
     close = _fn("async function _closeProject(")
     assert "await _mayLeave()" in close and "_project = '';" in close and "_reset();" in close

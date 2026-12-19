@@ -261,7 +261,10 @@ logger = logging.getLogger(__name__)
 
 #: The largest file the editor opens as text. Past this a file is a log or a
 #: dump, and the editor says so rather than freeze the tab drawing it.
-EDITOR_MAX_BYTES = 5_000_000
+#: `B2603` (`code-ide` P38): 16 MB, so a 10 MB file opens with room to grow; it
+#: was 5 MB. The editor builds a file over `LARGE` (`codeEditor.js`) without
+#: the extras it can't afford, and the budget test holds the round trip.
+EDITOR_MAX_BYTES = 16_000_000
 #: Bytes read to tell text from binary: a NUL here, or bytes that are not
 #: UTF-8, and the file is shown as binary.
 _SNIFF = 8000

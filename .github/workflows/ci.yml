@@ -757,6 +757,37 @@ jobs:
       - run: python -m pytest -q
         if: steps.docs-check.outputs.docs_only != 'true'
 
+  # `B2604` (`code-ide` P38). The Code page in a real browser: the app booted
+  # with its workstation pointed at the real daemon, driven by a headless
+  # Chromium through Playwright, which the job above does not install (its
+  # `npm ci --omit=dev` leaves the dev dependencies out, so every browser test
+  # skips there). Playwright is pinned in `package.json` with its sha512 in
+  # `package-lock.json`; `npm ci` checks it. The browser it downloads exists
+  # only on this runner. `PANTHEON_REQUIRE_BROWSER` turns the file's
+  # "no browser here" skip into a failure, so this job can never pass by
+  # skipping.
+  code-browser:
+    name: Code page in a browser (Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "20"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: mkdir -p data
+      - run: python -m pytest -q -rs tests/test_the_code_page_in_a_browser.py
+        env:
+          PANTHEON_REQUIRE_BROWSER: "1"
+
   # `B2458`. More than one copy of the app shares one database, and that is
   # Postgres. `DATABASE_URL` always took one and no job ran it: this starts a
   # Postgres server beside the runner and runs the tests that make a database

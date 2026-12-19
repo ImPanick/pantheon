@@ -240,13 +240,34 @@ function _say(msg) {
   try { uiModule.showToast(msg); } catch (_) { /* no toast host */ }
 }
 
+/** `B2605`: write a property, an attribute or `hidden` only when it changes.
+ *  The bars are repainted on every keystroke, and a write of the same text
+ *  still replaces the node and makes the browser lay the page out again: the
+ *  Code page's first run in a real browser (`tests/test_the_code_page_in_a_browser.py`)
+ *  spent most of each key there. */
+function _put(el, text) {
+  const t = String(text ?? '');
+  if (el && el.textContent !== t) el.textContent = t;
+}
+function _prop(el, name, value) {
+  if (el && el[name] !== value) el[name] = value;
+}
+function _attr(el, name, value) {
+  if (el && el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
 function _status(text, tone = '') {
   if (!_win) return;
-  const was = _win.status.textContent;
-  _win.status.textContent = text || '';
-  _win.status.className = `cde-status${tone ? ` cde-tone-${tone}` : ''}`;
+  const el = _win.status;
+  const was = el.textContent;
+  const cls = `cde-status${tone ? ` cde-tone-${tone}` : ''}`;
+  if (text === was && el.className.replace(' is-new', '') === cls) return;
+  _put(el, text || '');
+  el.className = cls;
   // `B2581`: a new message fades in where it sits, rather than appearing with a jolt.
-  if (text && text !== was) { void _win.status.offsetWidth; _win.status.classList.add('is-new'); }
+  // `B2605`: started on the next frame, not by reading the layout now, which made
+  // the browser lay the page out in the middle of a keystroke.
+  if (text && text !== was) requestAnimationFrame(() => { if (el.textContent === text) el.classList.add('is-new'); });
 }
 
 class ApiError extends Error {
@@ -1130,7 +1151,12 @@ function _show(gi, path) {
   const g = _groups[gi];
   const doc = _docs.get(path);
   if (!doc) return;
-  if (g.active !== path) _leave(g);
+  // `B2606`: what the group shows is stored first even when it is this file.
+  // Shown again (hot exit reopening the files it kept, a link to the open
+  // file), the view was set back to the state stored when the file was first
+  // shown, and everything typed or merged in since left the screen: the Code
+  // page's browser test watched restored text vanish 40 ms after it came back.
+  _leave(g);
   if (!g.paths.includes(path)) g.paths.push(path);
   g.active = path;
   _focus = gi;
@@ -2779,7 +2805,9 @@ async function _replaceInFiles() {
 
 async function _fileList() {
   if (_files) return _files;
-  const got = await _api('/api/code/search', { method: 'POST', body: { project: _project, action: 'files', max_results: 50000 } });
+  // `B2603`: the workstation's whole cap (`SEARCH_MAX_FILES`), so every file of a
+  // 100,000-file project can be found by name, not the first 50,000.
+  const got = await _api('/api/code/search', { method: 'POST', body: { project: _project, action: 'files', max_results: 200000 } });
   _files = got.files || [];
   return _files;
 }
@@ -2838,13 +2866,14 @@ function _paintMode() {
   if (!b) return;
   const watch = _follow ? _follow.mode() === 'watch' : _settings.follow_mode === 'watch';
   const on = !!(_follow && _follow.following());
-  b.textContent = watch ? (on ? 'Watching' : 'Watching, paused') : 'Alongside';
-  b.setAttribute('aria-pressed', String(watch));
-  b.classList.toggle('is-on', watch);
-  b.title = watch
+  _put(b, watch ? (on ? 'Watching' : 'Watching, paused') : 'Alongside');
+  _attr(b, 'aria-pressed', String(watch));
+  if (b.classList.contains('is-on') !== watch) b.classList.toggle('is-on', watch);
+  const title = watch
     ? (on ? 'Watching the agent: the editor follows its changes. Type to take over. Click to work alongside.'
       : 'You typed, so the editor stopped following. Ctrl+Alt+F follows again. Click to work alongside.')
     : 'Working alongside the agent: its changes wait for you where they land. Click to watch it instead.';
+  _prop(b, 'title', title);
 }
 
 /** The model Ctrl+K uses: the one picked in the Code chat. */
@@ -4779,16 +4808,17 @@ function _syncBar() {
   const g = _groups[_focus];
   const doc = g && _docs.get(g.active);
   const text = doc && doc.kind === 'text' && g.view;
-  _win.cursor.textContent = text ? E.cursorLabel(g.view.state) : '';
-  _win.lang.textContent = text ? (doc.langOverride || E.languageFor(_cm, doc.path)).name : '';
-  _win.lang.hidden = !text;
-  _win.indent.textContent = `${_settings.indent_with_tabs ? 'Tabs' : 'Spaces'}: ${_settings.tab_size}`;
-  _win.keys.textContent = _settings.keymap === 'vim' ? 'Vim' : _settings.keymap === 'emacs' ? 'Emacs' : '';
-  _win.keys.hidden = !_win.keys.textContent;
+  // `B2605`: each written only when it changes (`_put`), since this runs on every key.
+  _put(_win.cursor, text ? E.cursorLabel(g.view.state) : '');
+  _put(_win.lang, text ? (doc.langOverride || E.languageFor(_cm, doc.path)).name : '');
+  _prop(_win.lang, 'hidden', !text);
+  _put(_win.indent, `${_settings.indent_with_tabs ? 'Tabs' : 'Spaces'}: ${_settings.tab_size}`);
+  _put(_win.keys, _settings.keymap === 'vim' ? 'Vim' : _settings.keymap === 'emacs' ? 'Emacs' : '');
+  _prop(_win.keys, 'hidden', !_win.keys.textContent);
   // `B2581`
-  _win.eol.textContent = text ? FL.eolLabel(doc.eol) : '';
-  _win.eol.title = text ? `Line endings: ${FL.eolLabel(doc.eol)}. The file is saved with the endings it came with.` : '';
-  _win.eol.hidden = !text;
+  _put(_win.eol, text ? FL.eolLabel(doc.eol) : '');
+  _prop(_win.eol, 'title', text ? `Line endings: ${FL.eolLabel(doc.eol)}. The file is saved with the endings it came with.` : '');
+  _prop(_win.eol, 'hidden', !text);
   _paintServer(text ? doc.path : '');
   _paintBranch();
   _paintBarProblems();
@@ -4801,21 +4831,21 @@ function _paintServer(path) {
   const el = _win && _win.server;
   if (!el) return;
   const name = path && _lspFor(path) ? _lspName(path) : '';
-  el.hidden = !name;
+  _prop(el, 'hidden', !name);
   if (!name) return;
   const running = (_problems.servers || []).some((x) => x.name === name);
-  el.textContent = name;
-  el.classList.toggle('is-on', running);
-  el.title = running ? `Language server: ${name}, running` : `Language server: ${name}, starting`;
-  el.setAttribute('aria-label', el.title);
+  _put(el, name);
+  if (el.classList.contains('is-on') !== running) el.classList.toggle('is-on', running);
+  _prop(el, 'title', running ? `Language server: ${name}, running` : `Language server: ${name}, starting`);
+  _attr(el, 'aria-label', el.title);
 }
 
 function _paintBranch() {
   const el = _win && _win.branch;
   if (!el) return;
-  el.hidden = !_branch;
-  el.querySelector('.cde-bar-branch-name').textContent = _branch;
-  el.setAttribute('aria-label', _branch ? `Branch ${_branch}. Open source control` : 'Source control');
+  _prop(el, 'hidden', !_branch);
+  _put(el.querySelector('.cde-bar-branch-name'), _branch);
+  _attr(el, 'aria-label', _branch ? `Branch ${_branch}. Open source control` : 'Source control');
 }
 
 function _paintBarProblems() {
@@ -4823,21 +4853,21 @@ function _paintBarProblems() {
   if (!el) return;
   const count = LS.problemCount(_problems.files);
   const any = count.errors + count.warnings > 0;
-  el.hidden = !any && !(_problems.servers || []).length;
-  el.querySelector('.cde-bar-problems-n').textContent = count.label || 'No problems';
-  el.classList.toggle('has-errors', count.errors > 0);
-  el.setAttribute('aria-label', `${count.label || 'No problems'}. Open Problems`);
+  _prop(el, 'hidden', !any && !(_problems.servers || []).length);
+  _put(el.querySelector('.cde-bar-problems-n'), count.label || 'No problems');
+  if (el.classList.contains('has-errors') !== count.errors > 0) el.classList.toggle('has-errors', count.errors > 0);
+  _attr(el, 'aria-label', `${count.label || 'No problems'}. Open Problems`);
 }
 
 function _syncTitle() {
   if (!_win) return;
   const g = _groups[_focus];
   const doc = g && _docs.get(g.active);
-  _win.file.textContent = doc ? _docLabel(doc) : '';
-  _win.projectName.textContent = _project ? _base(_project) : 'No project';
-  _win.projectName.title = _project ? `${_project}: switch project` : 'Open a project';
-  _win.backBtn.hidden = !_project;
-  _win.projectBtn.querySelector('.cde-project-label').textContent = _project ? _base(_project) : 'Open project';
+  _put(_win.file, doc ? _docLabel(doc) : '');
+  _put(_win.projectName, _project ? _base(_project) : 'No project');
+  _prop(_win.projectName, 'title', _project ? `${_project}: switch project` : 'Open a project');
+  _prop(_win.backBtn, 'hidden', !_project);
+  _put(_win.projectBtn.querySelector('.cde-project-label'), _project ? _base(_project) : 'Open project');
   codePage().follow({ project: _project, path: g && g.active && !_pseudo(g.active) ? g.active : '' });
   const dirty = [..._docs.values()].filter(_dirty).length;
   if (dirty && !_win.status.classList.contains('cde-tone-error') && !_win.status.classList.contains('cde-tone-warn')) {

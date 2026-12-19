@@ -330,7 +330,8 @@ def test_the_header_project_button_is_the_switcher():
     assert "_switchProject();" in head and "_pickProject" not in head
     assert "'Switch project (Ctrl+Alt+O)'" in head
     assert "cde-project-chev" in head and "cde-project-label" in head
-    assert "_win.projectBtn.querySelector('.cde-project-label').textContent" in JS
+    # `B2605`: written only when it changes.
+    assert "_put(_win.projectBtn.querySelector('.cde-project-label'), " in JS
     assert re.search(r"\.cde-project-chev \{[^}]*rotate\(90deg\)", CSS)
 
 
