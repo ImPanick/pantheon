@@ -41,6 +41,7 @@ import src.database as sdb  # noqa: E402
 from core.database import Document, DocumentVersion  # noqa: E402
 from src.agent_tools import document_tools as dt  # noqa: E402
 from src import phone_a_friend as paf  # noqa: E402
+from tests.helpers.js_source import js_function
 
 OWNER = "alice"
 ROOT = Path(__file__).resolve().parents[1]
@@ -203,17 +204,12 @@ node = pytest.mark.skipif(not shutil.which("node"), reason="node binary not on P
 
 
 def _js_function(src, signature):
+    """The whole function, signature and all: the shared extractor
+    (`tests.helpers.js_source.js_function`, `B876`) gives the body, and the
+    text from the signature up to that body is the head."""
+    body = js_function(src, signature)
     start = src.index(signature)
-    depth, i = 0, src.index("{", start)
-    while i < len(src):
-        if src[i] == "{":
-            depth += 1
-        elif src[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return src[start:i + 1]
-        i += 1
-    raise AssertionError(signature)
+    return src[start:src.index(body, start)] + body
 
 
 @node
