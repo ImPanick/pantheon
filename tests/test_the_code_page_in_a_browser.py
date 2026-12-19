@@ -190,8 +190,14 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   };
   // The editor's own focus, as a click on its text gives it; says whether it took.
   const focusEditor = async (needle, end = 'Control+End') => {
-    const el = page.locator('.cm-content', { hasText: needle }).first();
-    await el.focus();
+    let el = page.locator('.cm-content', { hasText: needle }).first();
+    if (!(await el.count())) {
+      // Say what the editors held instead, and focus the one there is.
+      out.focusMiss = (out.focusMiss || []).concat([{ needle, editors: await page.evaluate(
+        () => [...document.querySelectorAll('.cm-content')].map((e) => e.textContent.slice(-200))) }]);
+      el = page.locator('.cm-content').first();
+    }
+    await el.focus({ timeout: 10000 }).catch(() => {});
     await page.keyboard.press(end);
     return page.evaluate(() => !!(document.activeElement && document.activeElement.closest
       && document.activeElement.closest('.cm-content')));
@@ -337,6 +343,7 @@ def test_ctrl_s_writes_the_file_in_the_workstation(run, served):
 
 
 def test_unsaved_text_survives_a_reload(run):
+    assert not run.get("focusMiss"), run.get("focusMiss")
     assert run["refocused"] is True
     assert run["typedBeforeReload"] is True, run.get("focusBeforeReload")
     if run["keptThroughReload"] is not True:
