@@ -361,6 +361,55 @@ def pick_friend(spec: Any = "auto", *, owner: Optional[str] = None,
     return friend
 
 
+def cached_pick(spec: Any = "auto", *, owner: Optional[str] = None, student_url: str = "",
+                student_model: str = "") -> Tuple[bool, Optional[Friend]]:
+    """`(known, friend)` from the picks already made, touching nothing else:
+    the gate asks this on the event loop, where no database is opened
+    (`B1598`). `warm` makes the pick on a thread first."""
+    spec = str(spec or "").strip()
+    key = (owner, spec.lower(), student_url, student_model.lower())
+    with _picks_lock:
+        hit = _picks.get(key)
+    if hit and time.monotonic() - hit[0] < PICK_TTL_S:
+        return True, hit[1]
+    return False, None
+
+
+def _call_spec(tool: str, content: Any) -> Optional[str]:
+    """The model a call names: `ask_teacher`'s first line, or a `subtask`
+    start's `model` (`friend` is the one it would phone); None for a call that
+    names no other model."""
+    if tool == TOOL:
+        return parse_call(content)[0]
+    if tool == "subtask":
+        import json
+        try:
+            args = content if isinstance(content, dict) else json.loads(str(content or "").strip() or "{}")
+        except ValueError:
+            return None
+        if not isinstance(args, dict) or str(args.get("action") or "start").strip().lower() != "start":
+            return None
+        spec = str(args.get("model") or "").strip()
+        if not spec:
+            return None
+        return "auto" if spec.lower() == "friend" else spec
+    return None
+
+
+def warm(tool: str, content: Any, ctx: Optional[FriendContext] = None) -> None:
+    """Make the pick a call's gate will ask about, off the event loop."""
+    spec = _call_spec(tool, content)
+    if spec is None:
+        return
+    ctx = ctx or current_friend_context()
+    try:
+        pick_friend(spec, owner=ctx.owner if ctx else None,
+                    student_url=ctx.student_url if ctx else "",
+                    student_model=ctx.student_model if ctx else "")
+    except Exception:
+        logger.debug("could not pick a friend ahead of the gate", exc_info=True)
+
+
 def _resolve(spec: str, owner: Optional[str], why: str) -> Optional[Friend]:
     from src.ai_interaction import _resolve_model
     try:
@@ -421,67 +470,51 @@ def _pick(spec: str, *, owner: Optional[str], student_url: str,
 # ── consent ──────────────────────────────────────────────────────────────────
 
 
-def consent_escalation(content: Any):
-    """`tool_capabilities.self_escalation_for`'s answer for a call to phone a
-    friend: a card every time the friend is API-billed, `None` otherwise."""
+def _gate_escalation(tool: str, content: Any, what: str):
+    """The card for a call that reaches another model: every time that model
+    is API-billed, and whenever the gate can't yet tell (fails high). Read
+    from the picks already made only (`cached_pick`), never the database:
+    the gate runs on the event loop, and the loop warms the pick first
+    (`warm`)."""
     from src.tool_capabilities import SelfEscalation, ToolEffect
-    ctx = current_friend_context()
-    spec, _problem = parse_call(content)
-    try:
-        friend = pick_friend(
-            spec,
-            owner=ctx.owner if ctx else None,
-            student_url=ctx.student_url if ctx else "",
-            student_model=ctx.student_model if ctx else "",
-        )
-    except Exception:
-        logger.debug("could not pick a friend for the gate", exc_info=True)
-        friend = None
-    if friend is None or not friend.billed:
+    spec = _call_spec(tool, content)
+    if spec is None:
         return None
+    ctx = current_friend_context()
+    known, friend = cached_pick(
+        spec,
+        owner=ctx.owner if ctx else None,
+        student_url=ctx.student_url if ctx else "",
+        student_model=ctx.student_model if ctx else "",
+    )
+    if known and (friend is None or not friend.billed):
+        return None
+    if friend is not None:
+        words = what.format(who=friend.label, how="a paid API")
+    else:
+        words = what.format(who="another model", how="which may be a paid API")
     return SelfEscalation(
         switch="phone_a_friend",
-        words=(f"phone {friend.label} for help: a paid API, so what the run has "
-               f"done so far goes to that provider and the tokens are billed to you"),
+        words=words,
         grants=frozenset({ToolEffect.NETWORK_EGRESS}),
         only_you="Only you can spend on a paid model",
     )
+
+
+def consent_escalation(content: Any):
+    """`tool_capabilities.self_escalation_for`'s answer for a call to phone a
+    friend: a card every time the friend is API-billed, `None` otherwise."""
+    return _gate_escalation(TOOL, content, (
+        "phone {who} for help, {how}, so what the run has done so far goes to that "
+        "provider and the tokens are billed to you"))
 
 
 def subtask_escalation(content: Any):
     """`B2591`. A `subtask` started on a model of its own (`code_children`):
     a card every time that model is API-billed, as for phoning one."""
-    import json
-    from src.tool_capabilities import SelfEscalation, ToolEffect
-    try:
-        args = content if isinstance(content, dict) else json.loads(str(content or "").strip() or "{}")
-    except ValueError:
-        return None
-    if not isinstance(args, dict) or str(args.get("action") or "start").strip().lower() != "start":
-        return None
-    spec = str(args.get("model") or "").strip()
-    if not spec:
-        return None
-    ctx = current_friend_context()
-    try:
-        friend = pick_friend(
-            "auto" if spec.lower() == "friend" else spec,
-            owner=ctx.owner if ctx else None,
-            student_url=ctx.student_url if ctx else "",
-            student_model=ctx.student_model if ctx else "",
-        )
-    except Exception:
-        logger.debug("could not pick a model for the sub-task's gate", exc_info=True)
-        friend = None
-    if friend is None or not friend.billed:
-        return None
-    return SelfEscalation(
-        switch="phone_a_friend",
-        words=(f"start a sub-task on {friend.label}, a paid API: it works in this project "
-               f"with what the brief tells it, and its tokens are billed to you"),
-        grants=frozenset({ToolEffect.NETWORK_EGRESS}),
-        only_you="Only you can spend on a paid model",
-    )
+    return _gate_escalation("subtask", content, (
+        "start a sub-task on {who}, {how}: it works in this project with what the "
+        "brief tells it, and its tokens are billed to you"))
 
 
 # ── the call ─────────────────────────────────────────────────────────────────

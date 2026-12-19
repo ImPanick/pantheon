@@ -268,14 +268,21 @@ def test_a_model_nobody_has_is_refused_in_a_sentence(fleet_db, monkeypatch):
 def test_a_sub_task_on_a_paid_model_is_asked_about_every_time(monkeypatch):
     from src import phone_a_friend as paf
     from src.tool_capabilities import self_escalation_for
-    monkeypatch.setattr(paf, "pick_friend",
+    paf.forget_picks()
+    monkeypatch.setattr(paf, "_pick",
                         lambda spec, **k: _friend("frontier-large", "https://api.x.test/v1", True))
     call = json.dumps({"action": "start", "agent": "general", "description": "x", "prompt": "y",
                        "model": "frontier-large"})
+    paf.warm("subtask", call)
     esc = self_escalation_for("subtask", call)
     assert esc is not None and "start a sub-task on frontier-large on Box, a paid API" in esc.words
     assert self_escalation_for("subtask", json.dumps({"action": "start", "agent": "general",
                                                       "description": "x", "prompt": "y"})) is None
-    monkeypatch.setattr(paf, "pick_friend",
+    paf.forget_picks()
+    monkeypatch.setattr(paf, "_pick",
                         lambda spec, **k: _friend("gemma-27b", "http://127.0.0.1:1234/v1", False))
+    paf.warm("subtask", call)
     assert self_escalation_for("subtask", call) is None
+    # A pick the gate hasn't seen made fails high: it asks.
+    paf.forget_picks()
+    assert self_escalation_for("subtask", call) is not None

@@ -652,9 +652,12 @@ def test_the_javascript_uses_are_recorded_but_not_this_rows_work():
     # 62 -> 60, 60 -> 58 bare: 2026-11-01, the Working… steer bar and its
     # injected style left `chatStream.js` (the queue's row offers Steer now);
     # its hint and its sent list were two of `B391`'s six.
-    assert len(found) == 60, f"expected 60 --fg-muted uses outside the sheet, found {len(found)}"
+    # 60 -> 61, 58 -> 59 bare: `B2590` brought back the Teacher card as Phone
+    # a friend, whose status line is the Utility card's own (a bare use, read
+    # the way this scan reads every `color-mix` status line).
+    assert len(found) == 61, f"expected 61 --fg-muted uses outside the sheet, found {len(found)}"
     bare = [e for e in found if e == "var(--fg-muted)"]
-    assert len(bare) == 58, f"expected 58 of them bare, found {len(bare)}"
+    assert len(bare) == 59, f"expected 59 of them bare, found {len(bare)}"
     # Nothing under `static/js/theme.js` may declare it — that is the mirror
     # `B21` is about, and the reason this row put the token in `:root`.
     assert "--fg-muted" not in THEME_JS.read_text(encoding="utf-8"), (

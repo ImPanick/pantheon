@@ -150,12 +150,19 @@ def test_a_paid_friend_is_asked_about_every_time_and_a_local_one_is_not(monkeypa
     from src.tool_capabilities import self_escalation_for
     _settings(monkeypatch)
     _reachable(monkeypatch, [(CLOUD, "frontier-large", "Provider")])
+    paf.warm("ask_teacher", "auto\nstuck on foo.h")
     esc = self_escalation_for("ask_teacher", "auto\nstuck on foo.h")
     assert esc is not None and esc.only_you == "Only you can spend on a paid model"
     assert "frontier-large on Provider" in esc.words and "billed to you" in esc.words
     paf.forget_picks()
     _reachable(monkeypatch, [(LOCAL, "gemma-27b", "Cybertooth")])
+    paf.warm("ask_teacher", "auto\nstuck on foo.h")
     assert self_escalation_for("ask_teacher", "auto\nstuck on foo.h") is None
+    # The gate runs on the event loop and opens no database: a pick it hasn't
+    # seen made (no `warm`) fails high, and the card asks.
+    paf.forget_picks()
+    esc = self_escalation_for("ask_teacher", "auto\nstuck on foo.h")
+    assert esc is not None and "another model" in esc.words
 
 
 # ── the call ─────────────────────────────────────────────────────────────────
@@ -237,7 +244,7 @@ def _drive(monkeypatch, replies, *, friend, results=None, settings=None, session
     monkeypatch.setattr(agent_loop, "get_mcp_manager", lambda: None, raising=False)
     monkeypatch.setattr(agent_loop, "estimate_tokens", lambda *a, **k: 10, raising=False)
     monkeypatch.setattr(agent_loop, "blocked_tools_for_owner", lambda o: set(), raising=False)
-    monkeypatch.setattr(paf, "pick_friend", lambda *a, **k: friend)
+    monkeypatch.setattr(paf, "_pick", lambda *a, **k: friend)
     queue = list(replies)
     requests, executed = [], []
 

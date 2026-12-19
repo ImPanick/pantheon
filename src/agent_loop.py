@@ -155,6 +155,7 @@ from src.agent_tools.document_tools import normalize_document_language  # `B2026
 from src.run_files import RunFiles, bind_run_files   # `B1660`
 from src.phone_a_friend import FriendContext, bind_friend_context   # `B2590`
 from src.phone_a_friend import spend_frame as friend_spend_frame   # `B2590`
+from src.phone_a_friend import warm as _paf_warm   # `B2590`
 from src.agent_tools.computer_tools import (
     ACTIONS as _COMPUTER_ACTIONS,
     command_line as _computer_command_line,
@@ -10386,6 +10387,8 @@ async def stream_agent_loop(
     if exact_approval is not None:
         approved = exact_approval.pending
         approved_block = ToolBlock(approved.tool_name, approved.content)
+        # `B2590`: the seal re-derives the call's effects; the gate's pick first.
+        await asyncio.to_thread(_paf_warm, approved.tool_name, approved.content, _friend_ctx)
         approved_display = approved.content.strip()
         # `B1660`: a write in the workstation is asked about before it is read.
         await _run_files.look(approved.tool_name, approved.content)
@@ -10895,6 +10898,7 @@ async def stream_agent_loop(
         if friend is None:
             return
         content = _paf.stuck_call(reason, _friend_ctx, friend)
+        await asyncio.to_thread(_paf.warm, _paf.TOOL, content, _friend_ctx)
         decision = run_security.decision_for(_paf.TOOL, content)
         if not decision.allowed and (
             not session_id or decision.classification == TOOL_CLASSIFICATION_UNAVAILABLE
@@ -12614,6 +12618,10 @@ async def stream_agent_loop(
             # `B1660`. A write in the workstation: asked there whether its path
             # holds a file, before anything below classifies the call.
             await _run_files.look(block.tool_type, block.content)
+            if block.tool_type in ("ask_teacher", "subtask"):
+                # `B2590`. The model the call reaches, picked off the loop so
+                # the gate can say whether it is a paid one (`warm`).
+                await asyncio.to_thread(_paf_warm, block.tool_type, block.content, _friend_ctx)
             block_effects = _effect_fields(block.tool_type, block.content, block_runs_in,
                                            files=_run_files)
             if is_doc_tool:
