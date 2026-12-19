@@ -179,6 +179,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     const ev = await page.evaluate(() => { window.__po.disconnect(); return window.__ev; });
     const work = ev.map((e) => e.work).sort((a, b) => a - b);
     return { keys: text.length, slowWork: ev.filter((e) => e.work >= 16).length,
+             slow: ev.filter((e) => e.work >= 16).map((e) => `${e.name} ${e.work.toFixed(0)}ms`),
              worstWork: work.length ? work[work.length - 1] : 0,
              slowToPaint: ev.filter((e) => e.name === 'keydown').length,
              worstToPaint: Math.max(0, ...ev.map((e) => e.dur)) };
@@ -236,11 +237,22 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       });
     }
     await page.waitForTimeout(3000);
+    const live = [];
+    const onResp = async (r) => {
+      if (!r.url().includes('/api/code/live/')) return;
+      let body = '';
+      try { body = (await r.text()).slice(0, 400); } catch (_) { /* gone with the page */ }
+      live.push(`${r.request().method()} ${r.url().split('/api/code/')[1].split('?')[0]} ${r.status()} ${body}`);
+    };
+    page.on('response', onResp);
     await page.reload({ waitUntil: 'load' });
     out.keptThroughReload = await editorWith('# kept through a reload');
+    page.off('response', onResp);
     if (!out.keptThroughReload) {
-      out.afterReload = await page.evaluate(() => ({ hash: location.hash,
-        editors: [...document.querySelectorAll('.cm-content')].map((el) => el.textContent.slice(0, 300)) }));
+      out.afterReload = await page.evaluate(() => ({
+        editors: [...document.querySelectorAll('.cm-content')].map((el) => el.textContent.slice(-200)),
+        status: (document.querySelector('.cde-status') || {}).textContent || null }));
+      out.liveCalls = live;
       const r = await page.request.get(BASE + '/api/code/file?project=' + encodeURIComponent(PROJECT) + '&path=small.py');
       out.onDisk = (await r.json()).text;
       const k = await page.request.get(BASE + '/api/code/live/kept?project=' + encodeURIComponent(PROJECT));
@@ -299,7 +311,7 @@ def test_ctrl_s_writes_the_file_in_the_workstation(run, served):
 def test_unsaved_text_survives_a_reload(run):
     assert run["refocused"] is True
     assert run["typedBeforeReload"] is True, run.get("focusBeforeReload")
-    assert run["keptThroughReload"] is True, {k: run.get(k) for k in ("afterReload", "onDisk", "kept")}
+    assert run["keptThroughReload"] is True, {k: run.get(k) for k in ("afterReload", "kept", "liveCalls")}
 
 
 def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
