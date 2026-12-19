@@ -316,11 +316,11 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2447 tracked tasks, 2178 done.** Over the last ten waves, done went **88.9% → 89.0%** and open
-went **269 → 269**: 28 rows filed against 28 closed, a file-to-close ratio of **1.000**. That's new
+**2448 tracked tasks, 2179 done.** Over the last ten waves, done went **88.9% → 89.0%** and open
+went **269 → 269**: 29 rows filed against 29 closed, a file-to-close ratio of **1.000**. That's new
 work held open until it's been tested by hand, not a pile of defects; on 2026-11-11 I closed 177 rows
 on CI evidence, every test each one names passing. Of the last 40 rows filed
-(`B2560`–`B2605`), **none** is on the ship line, the short list of things that would stop a
+(`B2561`–`B2606`), **none** is on the ship line, the short list of things that would stop a
 stranger relying on this repository ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so
