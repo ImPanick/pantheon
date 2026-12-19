@@ -294,7 +294,11 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     };
     page.on('response', onResp);
     // Whether the kept line is ever on the page after the reload, and when it goes.
+    // Only on the one reload: its observer runs on every change to the page,
+    // and left on it would add its own work to the keys timed after it.
+    await page.evaluate(() => sessionStorage.setItem('watchReload', '1'));
     await page.addInitScript(() => {
+      if (!sessionStorage.getItem('watchReload')) return;
       window.__seen = [];
       const tick = () => {
         const els = [...document.querySelectorAll('.cm-content')];
@@ -306,8 +310,10 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
             status: (document.querySelector('.cde-status') || {}).textContent || '' });
         }
       };
-      new MutationObserver(tick).observe(document, { subtree: true, childList: true, characterData: true });
+      window.__mo = new MutationObserver(tick);
+      window.__mo.observe(document, { subtree: true, childList: true, characterData: true });
       const f = window.fetch.bind(window);
+      window.__fetch = f;
       window.fetch = (u, o) => {
         const url = String(u && u.url ? u.url : u).replace(/^https?:\/\/[^/]+/, '').split('?')[0];
         window.__seen.push({ t: Math.round(performance.now()), fetch: `${(o && o.method) || 'GET'} ${url}` });
@@ -317,12 +323,18 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     await page.reload({ waitUntil: 'load' });
     out.keptThroughReload = await editorWith('# kept through a reload');
     page.off('response', onResp);
+    const seen = await page.evaluate(() => {
+      sessionStorage.removeItem('watchReload');
+      if (window.__mo) window.__mo.disconnect();
+      if (window.__fetch) window.fetch = window.__fetch;
+      return (window.__seen || []).filter((x) => x.t > 1500).slice(0, 80);
+    });
     if (!out.keptThroughReload) {
       out.afterReload = await page.evaluate(() => ({
         editors: [...document.querySelectorAll('.cm-content')].map((el) => el.textContent.slice(-200)),
         status: (document.querySelector('.cde-status') || {}).textContent || null }));
       out.liveCalls = live.map((x) => x.slice(0, 160));
-      out.seen = await page.evaluate(() => window.__seen.filter((x) => x.t > 1500).slice(0, 80));
+      out.seen = seen;
       const r = await page.request.get(BASE + '/api/code/file?project=' + encodeURIComponent(PROJECT) + '&path=small.py');
       out.onDisk = (await r.json()).text;
       const k = await page.request.get(BASE + '/api/code/live/kept?project=' + encodeURIComponent(PROJECT));
@@ -333,6 +345,16 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   // A 10 MB file.
   await page.goto(route('huge.py'), { waitUntil: 'load' });
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
+  if (!out.hugeOpened) {
+    // What the page shows instead, and what the server said about the file.
+    out.hugeMiss = await page.evaluate(() => ({
+      url: location.hash,
+      editors: [...document.querySelectorAll('.cm-content')].map((el) => el.textContent.slice(0, 120)),
+      tabs: [...document.querySelectorAll('.cde-tab')].map((el) => el.textContent.trim()).slice(0, 10),
+      status: (document.querySelector('.cde-status') || {}).textContent || null }));
+    const r = await page.request.get(BASE + '/api/code/file?project=' + encodeURIComponent(PROJECT) + '&path=huge.py');
+    out.hugeMiss.server = `${r.status()} ${String(r.headers()['content-length'] || '')}`;
+  }
   if (out.hugeOpened) {
     out.focusedHuge = await focusEditor('value_0000000 = compute', 'Control+Home');
     out.huge = await timeKeys('# typed at the top of 10 MB, one key at a time, as a person types ');
@@ -393,7 +415,7 @@ def test_unsaved_text_survives_a_reload(run):
 
 
 def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
-    assert run["hugeOpened"] is True
+    assert run["hugeOpened"] is True, run.get("hugeMiss")
     assert run["focusedHuge"] is True
     assert run["hugeTyped"] is True, "every key landed"
     got = run["huge"]
