@@ -1151,7 +1151,12 @@ function _show(gi, path) {
   const g = _groups[gi];
   const doc = _docs.get(path);
   if (!doc) return;
-  if (g.active !== path) _leave(g);
+  // `B2606`: what the group shows is stored first even when it is this file.
+  // Shown again (hot exit reopening the files it kept, a link to the open
+  // file), the view was set back to the state stored when the file was first
+  // shown, and everything typed or merged in since left the screen: the Code
+  // page's browser test watched restored text vanish 40 ms after it came back.
+  _leave(g);
   if (!g.paths.includes(path)) g.paths.push(path);
   g.active = path;
   _focus = gi;
