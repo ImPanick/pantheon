@@ -690,7 +690,7 @@ def test_a_denied_or_waiting_tool_row_looks_its_own_and_plan_mode_leaves_the_com
 # ── fx-back's B1221: the opener beneath, dimmed and inert ───────────────────
 
 _OPENER = """
-<div id="memory-modal" class="modal" style="display:flex"><div class="modal-content memory-modal-content" id="brain">
+<div id="memory-modal" class="modal back-opener" style="display:flex"><div class="modal-content memory-modal-content" id="brain">
   <div class="modal-header"><h4>Brain</h4><button class="close-btn" id="brain-x">✖</button></div></div></div>
 <div id="skills-modal" class="modal" style="display:flex"><div class="modal-content" id="skills">
   <div class="modal-header"><button class="modal-back-btn" data-back-to="memory-modal">← Brain</button><h4>Skills</h4></div></div></div>
@@ -701,7 +701,10 @@ _OPENER_STEPS = r"""
   return await page.evaluate(() => {
     const look = (id) => { const cs = getComputedStyle(document.getElementById(id)); return [cs.filter !== 'none', cs.pointerEvents]; };
     const open = { brain: look('brain'), settings: look('settings'), skills: look('skills') };
+    // `B2611`: the stack (`backStack.js`) marks the opener while the pair
+    // holds and takes the mark off when the window above it closes.
     document.getElementById('skills-modal').classList.add('hidden');
+    document.getElementById('memory-modal').classList.remove('back-opener');
     return { open, closed: look('brain') };
   });
 """

@@ -232,6 +232,11 @@ function _drawBack(e) {
 // what this module set is taken off; an opener that holds the window opened
 // from it is never made inert (that would take the window too).
 const _inerted = new Set();     // ids this module made inert
+// `B2611`: and the class the stylesheet dims an opener by. The stylesheet read
+// the pair off the back button through `body:has(...)`, which made every change
+// anywhere on the page (an editor's cursor, a selection) restyle the whole page.
+const DIM_CLASS = 'back-opener';
+const _dimmed = new Set();      // ids this module dimmed
 
 function _holds(outer, inner) {
   for (let n = inner; n; n = n.parentNode) if (n === outer) return true;
@@ -247,6 +252,18 @@ function _syncInert() {
     const child = _el(e.id);
     if (!opener || _holds(opener, child)) continue;
     want.add(e.from);
+  }
+  for (const id of [..._dimmed]) {
+    if (want.has(id)) continue;
+    _dimmed.delete(id);
+    const el = _el(id);
+    if (el && el.classList) el.classList.remove(DIM_CLASS);
+  }
+  for (const id of want) {
+    const el = _el(id);
+    if (!el || !el.classList) continue;
+    el.classList.add(DIM_CLASS);
+    _dimmed.add(id);
   }
   for (const id of [..._inerted]) {
     if (want.has(id)) continue;
@@ -639,7 +656,7 @@ export function _reset() {
   _stack.length = 0; _pending.clear(); _closing.clear();
   _hooks = {}; _openers = {}; _expect = 0; _booted = false; _restoring = false; _idx = 0;
   _syncQueued = false; _lastEntry = null; _inited = false; _afterPop = null;
-  _inerted.clear();
+  _inerted.clear(); _dimmed.clear();
 }
 
 const backStack = {

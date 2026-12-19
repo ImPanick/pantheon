@@ -14915,10 +14915,13 @@ textarea.memory-add-input {
 .memory-toolbar-toggle .admin-switch {
   vertical-align: middle;
 }
+/* `B2611`: the struck-through label is named by its class, not as any
+   `span`: a `:has()` rule ending in a bare tag is tried on every span on
+   the page, an editor's thousands included, at each change. */
 .memory-toolbar-toggle:has(input:not(:checked)) {
   opacity: 0.7;
 }
-.memory-toolbar-toggle:has(input:not(:checked)) > span {
+.memory-toolbar-toggle:has(input:not(:checked)) > .memory-toolbar-toggle-label {
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--fg) 30%, transparent);
 }
@@ -23214,10 +23217,13 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
    via the detail element's inline `display:flex` so the grid / albums views
    keep sizing to their own content. Works on both desktop and the mobile
    full-screen sheet. */
-#gallery-images-container:has(> #gallery-detail[style*="flex"]) > *:not(#gallery-detail) {
+/* `B2611`: the class is set from the detail's display (`gallery.js`). Read
+   here through `:has()` on its inline style, it made every inline style change
+   on the page, such as an editor's cursor moving, restyle the page from the top. */
+#gallery-images-container.gallery-detail-open > *:not(#gallery-detail) {
   display: none !important;
 }
-#gallery-images-container:has(> #gallery-detail[style*="flex"]) > #gallery-detail {
+#gallery-images-container.gallery-detail-open > #gallery-detail {
   position: static;
 }
 /* Containing block for the photo-detail overlay — keeps it inside the body
@@ -50993,21 +50999,24 @@ body.plan-mode-active .chat-input-box {
    `← <opener>` (C-NAV, `modalManager.drawBackButton`, which writes `data-back-to`) — leaves its opener beneath it
    dimmed and inert to the pointer, so the opener's header and × are not live beside the window on top. Read off
    that button, so nothing else has to keep the pairs; the opener comes back as the button, ×, Escape or Back closes
-   the window above it. The keyboard half is `backStack.js`'s: it sets `inert` on the opener while the pair holds. */
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="memory-modal"]) #memory-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="skills-modal"]) #skills-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="workbench-modal"]) #workbench-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="settings-modal"]) #settings-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="cookbook-modal"]) #cookbook-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="calendar-modal"]) #calendar-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="gallery-modal"]) #gallery-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="tasks-modal"]) #tasks-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="doclib-modal"]) #doclib-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="email-lib-modal"]) #email-lib-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="research-overlay"]) #research-overlay > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="theme-modal"]) #theme-modal > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="compare-model-overlay"]) #compare-model-overlay > *,
-body:has(:is(.modal, .research-overlay):not(.hidden):not(.modal-minimized) .modal-back-btn[data-back-to="notes-panel"]) #notes-pane {
+   the window above it. The keyboard half is `backStack.js`'s: it sets `inert` on the opener while the pair holds.
+   `B2611`: the pair is now marked by `backStack.js` (`back-opener`), from the same stack that draws the button and
+   sets `inert`. Read here through `body:has(... :not(.hidden) ...)`, any change anywhere on the page, an editor's
+   cursor or selection included, made the browser check the whole page's styles again. */
+#memory-modal.back-opener > *,
+#skills-modal.back-opener > *,
+#workbench-modal.back-opener > *,
+#settings-modal.back-opener > *,
+#cookbook-modal.back-opener > *,
+#calendar-modal.back-opener > *,
+#gallery-modal.back-opener > *,
+#tasks-modal.back-opener > *,
+#doclib-modal.back-opener > *,
+#email-lib-modal.back-opener > *,
+#research-overlay.back-opener > *,
+#theme-modal.back-opener > *,
+#compare-model-overlay.back-opener > *,
+#notes-pane.back-opener {
   filter: brightness(0.72) saturate(0.85);
   pointer-events: none;
 }

@@ -2230,6 +2230,18 @@ export function openGallery() {
     </div>
   `;
   document.body.appendChild(modal);
+  // `B2611`: the photo's detail fills the images column by a class on the
+  // column, which this keeps in step with the detail's own display. The
+  // stylesheet read it from the detail's inline style through `:has()`,
+  // which made every inline style change anywhere on the page (an editor's
+  // cursor moves on every key) restyle the page from the top.
+  const _detailEl = document.getElementById('gallery-detail');
+  if (_detailEl) {
+    const _col = document.getElementById('gallery-images-container');
+    const _sync = () => _col && _col.classList.toggle('gallery-detail-open', _detailEl.style.display === 'flex');
+    new MutationObserver(_sync).observe(_detailEl, { attributes: true, attributeFilter: ['style'] });
+    _sync();
+  }
   Modals.register('gallery-modal', {
     railBtnId: 'rail-gallery',
     sidebarBtnId: 'tool-gallery-btn',

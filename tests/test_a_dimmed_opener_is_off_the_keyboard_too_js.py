@@ -105,3 +105,22 @@ def test_an_opener_that_holds_the_window_is_never_made_inert(box):
         out({ settings: inert('settings-modal') });
     """)
     assert o == {"settings": False}
+
+
+def test_the_opener_is_marked_dimmed_while_the_pair_holds_and_only_then(box):
+    """`B2611`: the stylesheet dims the opener by the class this stack sets,
+    no longer by a `body:has()` rule read off the back button, which made
+    every change on the page restyle all of it (the Code page's choppy
+    selection). The class comes and goes with the pair, as `inert` does, and
+    an opener that holds its window is not dimmed with it."""
+    o = _case(box, """
+        const dim = (id) => document.getElementById(id).classList.contains('back-opener');
+        up('settings-modal'); await step();
+        const before = dim('settings-modal');
+        B.noteOpener('workbench-modal', 'settings-modal');
+        up('workbench-modal'); await step();
+        const open = { settings: dim('settings-modal'), room: dim('workbench-modal') };
+        down('workbench-modal'); await step();
+        out({ before, open, after: dim('settings-modal') });
+    """)
+    assert o == {"before": False, "open": {"settings": True, "room": False}, "after": False}
