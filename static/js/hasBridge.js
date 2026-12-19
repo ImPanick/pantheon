@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// `B2612`. A few of the stylesheet's rules style a box by what it holds: an
+// expanded card hides the rest of its panel, a run's open canvas hides the
+// run list's details, a header's button group sits on its centre line. Written
+// as `X:has(…) > *` or `div:has(…)`, the browser has to ask that question again
+// whenever anything on the page changes, an editor's lines and cursor
+// included, and each time it worked out the styles of the whole page again:
+// selecting text in the Code page cost 60 ms a move (the browser test's
+// `:has()` build-up). Here each question is asked by script instead, only
+// when something outside an editor or a terminal changed, once a frame, and
+// its answer kept as a class on the box; the stylesheet reads the class.
+//
+// Each bridge: `anchor`, the boxes; `has`, what one must hold (relative to the
+// box, as `:has()` reads it); `cls`, the class it gets while it does.
+
+export const BRIDGES = Object.freeze([
+  // style.css: an expanded Library or Forge card hides the rest of its panel.
+  { anchor: '.admin-card', has: '.doclib-card-expanded', cls: 'has-card-expanded' },
+  { anchor: '.admin-card', has: '.doclib-chat-row.doclib-card-expanded', cls: 'has-chat-expanded' },
+  // style.css: a workflow run's open canvas, on a phone, leaves only its marks.
+  { anchor: '.wf-runs', has: ':scope > .wf-run-canvas.wb-panel-open', cls: 'has-run-panel' },
+  // style.css: the photo editor open pins the Gallery's height.
+  { anchor: '.gallery-modal-content', has: '#gallery-editor-container[style*="flex"]', cls: 'has-photo-editor' },
+  // cockpit.css: a window header's button group, and two rows of Settings and Compare.
+  { anchor: ':is(.modal-header, .notes-pane-header, .research-pane-header) > div',
+    has: ':scope > :is(.close-btn, .modal-close, .modal-minimize-btn, .minimize-btn)', cls: 'has-close-group' },
+  { anchor: '.admin-card > div:first-child', has: ':scope > h2 ~ .memory-toolbar-btn', cls: 'has-heading-buttons' },
+  { anchor: '#compare-model-overlay .modal-body > div', has: ':scope > input[type="number"]', cls: 'has-number-field' },
+  { anchor: '#set-forgeServers > div', has: ':scope > #set-forge-server-add', cls: 'has-server-add' },
+]);
+
+/** Where a change can't touch a bridge's answer: inside an editor or a terminal. */
+const QUIET = '.cm-editor, .xterm';
+
+/** Whether any of the observer's records is outside the quiet places. */
+export function matters(records) {
+  for (const r of records) {
+    const t = r.target;
+    const el = t && (t.nodeType === 1 ? t : t.parentElement);
+    if (!el || typeof el.closest !== 'function' || !el.closest(QUIET)) return true;
+  }
+  return false;
+}
+
+/** Bring every bridge's class in line with what the page holds now. */
+export function syncBridges(root = document) {
+  for (const b of BRIDGES) {
+    let boxes;
+    try { boxes = root.querySelectorAll(b.anchor); } catch (_) { continue; }
+    for (const box of boxes) {
+      let on = false;
+      try { on = !!box.querySelector(b.has); } catch (_) { on = false; }
+      if (box.classList.contains(b.cls) !== on) box.classList.toggle(b.cls, on);
+    }
+  }
+}
+
+let _frame = 0;
+function _later() {
+  if (_frame) return;
+  _frame = requestAnimationFrame(() => { _frame = 0; syncBridges(); });
+}
+
+export function initBridges() {
+  if (typeof document === 'undefined' || typeof MutationObserver !== 'function') return;
+  syncBridges();
+  new MutationObserver((records) => { if (matters(records)) _later(); })
+    .observe(document.body, { subtree: true, childList: true, attributes: true,
+                              attributeFilter: ['class', 'style', 'id', 'type'] });
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initBridges);
+  else initBridges();
+}

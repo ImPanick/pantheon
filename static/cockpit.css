@@ -1714,7 +1714,9 @@ html.cockpit :is(.modal-header, .notes-pane-header, .research-pane-header) > :is
 }
 html.cockpit :is(.modal-header, .notes-pane-header, .research-pane-header) > :is(.theme-opacity-toggle, .notes-header-text-btn) { margin-right: 6px !important; height: 28px !important; }
 html.cockpit .theme-opacity-toggle .theme-opacity-label { font-size: 12px !important; line-height: 1 !important; }
-html.cockpit :is(.modal-header, .notes-pane-header, .research-pane-header) > div:has(> :is(.close-btn, .modal-close, .modal-minimize-btn, .minimize-btn)) { gap: 4px !important; align-items: center !important; align-self: center !important; }
+/* `B2612`: the classes below come from `hasBridge.js`. As `div:has()` the browser asked every div on the page,
+   an editor's lines included, at every change. */
+html.cockpit :is(.modal-header, .notes-pane-header, .research-pane-header) > div.has-close-group { gap: 4px !important; align-items: center !important; align-self: center !important; }
 /* minimise: one dash on the centre line. Its two drawings (style.css's dash
    and the injected underscore) used to stack into "–_" and sat low. */
 html.cockpit :is(.modal-minimize-btn, .minimize-btn) { position: relative; display: inline-flex !important; align-items: center !important; justify-content: center !important; font-size: 0 !important; left: 0 !important; }
@@ -2384,10 +2386,10 @@ html.cockpit .research-library-link { height: auto; margin-top: 0; line-height: 
 }
 
 /* rail-14: a card heading and its header buttons share one centre line (Tasks, Library Documents) */
-html.cockpit .admin-card > div:first-child:has(> h2 ~ .memory-toolbar-btn) { align-items: center !important; }
-html.cockpit .admin-card > div:first-child:has(> h2 ~ .memory-toolbar-btn) > :is(h2, .memory-toolbar-btn) { top: 0 !important; margin-top: 0; }
+html.cockpit .admin-card > div:first-child.has-heading-buttons { align-items: center !important; }
+html.cockpit .admin-card > div:first-child.has-heading-buttons > :is(h2, .memory-toolbar-btn) { top: 0 !important; margin-top: 0; }
 /* rail-14: Compare's Scoreboard button drops its inline 5px lift beside the timeout field */
-html.cockpit #compare-model-overlay .modal-body > div:has(> input[type="number"]) > button { top: 0 !important; margin-top: 0; }
+html.cockpit #compare-model-overlay .modal-body > div.has-number-field > button { top: 0 !important; margin-top: 0; }
 /* rail-14: the model-folder "+ Add" (Forge and Settings) and the note's bell sit on their row's centre */
 html.cockpit .cookbook-modeldir-add { top: 0; margin-top: 0; }
 html.cockpit .note-form-header > .note-form-icon-btn { top: 0; }
@@ -2456,7 +2458,7 @@ html.cockpit #settings-modal .git-settings-field input[type="file"] { height: 32
 /* Forge: the two "+ Add" buttons drop their nudges and sit level with the tag and heading beside them. */
 html.cockpit #set-forgeServers .cookbook-modeldir-add { top: 0; }
 html.cockpit #set-forge-server-add { top: 0; }
-html.cockpit #set-forgeServers > div:has(> #set-forge-server-add) { align-items: center !important; }
+html.cockpit #set-forgeServers > div.has-server-add { align-items: center !important; }
 /* Forge server colour pill is wide enough for "Auto · Purple". */
 html.cockpit #set-forgeServers .cookbook-server-row .cookbook-srv-color-wrap { width: 114px; }
 /* …and the venv field beside it keeps room for its whole placeholder; the host field gives up the width instead. */

@@ -5846,6 +5846,8 @@
 <script type="module" src="/static/js/a11y.js"></script>
 <script type="module" src="/static/js/cockpit.js"></script>
 <script type="module" src="/static/js/cockpitWorkspace.js"></script>
+<!-- `B2612`: the stylesheet's parent-by-content questions, asked by script so an editor's changes stay cheap -->
+<script type="module" src="/static/js/hasBridge.js"></script>
 <!-- `P23-07` (PERF-M-1): scope '/' (the server sends Service-Worker-Allowed: /), so the worker controls the app; the
      registration the old scope left behind (/static/) is dropped. -->
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/static/sw.js',{scope:'/'}).then(()=>navigator.serviceWorker.getRegistrations()).then(rs=>rs.forEach(r=>{if(new URL(r.scope).pathname==='/static/')r.unregister();})).catch(()=>{});}</script>

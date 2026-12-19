@@ -21362,7 +21362,9 @@ body.right-dock-active:not(.email-doc-split-active) .doc-editor-pane {
   display: none;
 }
 /* Hide everything except the grid when a card is expanded */
-.admin-card:has(.doclib-card-expanded) > *:not(.doclib-grid):not(.hwfit-cached-list) {
+/* `B2612`: the class comes from `hasBridge.js`, which asks this question only when something outside an editor
+   changed. As `:has()` here the browser asked it at every change on the page and restyled all of it. */
+.admin-card.has-card-expanded > *:not(.doclib-grid):not(.hwfit-cached-list) {
   opacity: 0;
   max-height: 0;
   overflow: hidden;
@@ -22040,7 +22042,7 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
   .doclib-grid:has(.doclib-chat-row.doclib-card-expanded) > .doclib-chat-row:not(.doclib-card-expanded) {
     display: none;
   }
-  .admin-card:has(.doclib-chat-row.doclib-card-expanded) > *:not(.doclib-grid) {
+  .admin-card.has-chat-expanded > *:not(.doclib-grid) {  /* `B2612` (`hasBridge.js`) */
     display: none;
   }
   .admin-card:has(.doclib-chat-row.doclib-card-expanded) > .doclib-grid {
@@ -22115,7 +22117,7 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
   .doclib-grid:has(.doclib-chat-row.doclib-card-expanded) > .doclib-chat-row:not(.doclib-card-expanded) {
     display: none;
   }
-  .admin-card:has(.doclib-chat-row.doclib-card-expanded) > *:not(.doclib-grid) {
+  .admin-card.has-chat-expanded > *:not(.doclib-grid) {  /* `B2612` (`hasBridge.js`) */
     display: none;
   }
   .admin-card:has(.doclib-chat-row.doclib-card-expanded) > .doclib-grid {
@@ -23196,7 +23198,7 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
    here makes the panel bounded and scrollable as designed. Scoped to
    the editor view (matched via the container's inline `display:flex`)
    so the Photos/Albums views keep sizing to their content. */
-.gallery-modal-content:has(#gallery-editor-container[style*="flex"]) {
+.gallery-modal-content.has-photo-editor {  /* `B2612` (`hasBridge.js`): was `:has()` on an inline style */
   height: 92vh;
 }
 /* Photo-detail view sizing (issue #314).
@@ -25680,7 +25682,7 @@ body.gallery-selecting .gallery-dl-btn,
   text-align: right;
   padding-right: 0;
 }
-.hwfit-serve-row label:has(> .cookbook-serve-slots) > span {
+.hwfit-serve-row label > .cookbook-serve-slots ~ span {  /* `B2612`: a sibling, not `:has()` on the label */
   display: inline-block;
   position: relative;
   left: -33px;
@@ -31297,12 +31299,12 @@ details.hwfit-serve-advanced > .hwfit-serve-checks:last-of-type {
     font-size: 0;
   }
 
-  .cookbook-tab:has(svg) svg,
-  .memory-tab:has(svg) svg,
-  .admin-tab:has(svg) svg,
-  .lib-tab:has(svg) svg,
-  .gallery-tab:has(svg) svg,
-  .preset-tab:has(svg) svg {
+  .cookbook-tab svg,
+  .memory-tab svg,
+  .admin-tab svg,
+  .lib-tab svg,
+  .gallery-tab svg,
+  .preset-tab svg {
     width: 14px;
     height: 14px;
     margin-right: 0 !important;
@@ -34949,7 +34951,7 @@ button .spinner-whirlpool {
     align-items: stretch;
     gap: 2px;
   }
-  .ge-control-row:not(.ge-eraser-row):has(input[type="range"]) > input[type="range"] {
+  .ge-control-row:not(.ge-eraser-row) > input[type="range"] {  /* `B2612`: the same rows, without `:has()` */
     width: 100%;
   }
   /* More breathing room around lasso/wand sliders on mobile so they
@@ -35202,7 +35204,9 @@ button .spinner-whirlpool {
     padding-right: 6px;
     font-weight: 600;
   }
-  .ge-transform-field:not(:has(#ge-transform-rot)) > label {
+  /* `B2612`: the W and H labels, named by the field after them, not by `:has()` on their box. */
+  .ge-transform-field > label:has(+ #ge-transform-w),
+  .ge-transform-field > label:has(+ #ge-transform-h) {
     position: relative;
     top: -1px;
   }
@@ -50840,7 +50844,7 @@ button.task-card-toggle {
     justify-content: center;
     padding: 5px 0;
   }
-  .wf-runs:has(> .wf-run-canvas.wb-panel-open) .wf-run-item > :not(.wf-run-mark) {
+  .wf-runs.has-run-panel .wf-run-item > :not(.wf-run-mark) {  /* `B2612` (`hasBridge.js`) */
     display: none;
   }
 }
