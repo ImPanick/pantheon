@@ -2066,6 +2066,34 @@ A native install runs the store itself and names it with
 `PANTHEON_TELEMETRY_STORE`. The Swarm stack and the Helm chart do not carry it
 yet.
 
+#### Alerts — an alert becomes work
+
+One copy of Pantheon reads every enabled source's alerts every 30 seconds — the
+bundled store and each linked Prometheus or Grafana. An alert that starts or
+stops firing is a **server alert** event (`telemetry_alert`), which a scheduled
+task can run on like any other event. The first look after a restart only
+learns what is already firing, so a restart is not a burst of news.
+
+Settings → Telemetry → Alerts → *Open an Apollo goal for*: **No alerts** (the
+default), **Critical alerts**, or **Warning and critical alerts** (an alert with
+no `severity` label counts as a warning). The goal belongs to the install's
+first admin. Its temporary lead reads the host with `telemetry` (health,
+anomalies, the readings the alert is about), reports the cause and the fix, and
+asks you before anything that would change a host. One goal per alert every 6
+hours.
+
+The bundled store ships starter rules in `docker/prometheus/rules/hosts.yml`:
+`InstanceDown` and `DiskAlmostFull` (critical); `DiskWillFillIn24h`,
+`HighMemory`, `HighCPU` and `NetworkErrors` (warning). Edit them freely and
+check with `promtool check rules`.
+
+**Alertmanager and Grafana** hand alerts in at
+`POST /api/telemetry/alerts/incoming`, the Alertmanager webhook body (Grafana's
+webhook contact point sends the same). That reaches what the 30-second look
+cannot: Grafana-managed rules, and an Alertmanager's grouping and silences.
+Name it and press **Make an alert token** in the Alerts card; the token holds
+`alerts:write` and nothing else, and the card shows the receiver to paste.
+
 ---
 
 ### What self-hosted search does and does not mean

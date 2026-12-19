@@ -2034,6 +2034,8 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             # stored and then read as `ask`, a 200 for a setting that did
             # nothing.
             "remote_images": _IMAGE_MODES,
+            # `B2598`. Which alerts open an Apollo goal (`src/telemetry_alerts.GOAL_MODES`).
+            "server_alert_goals": ("off", "critical", "warning"),
         }
         # `P12-01` / `P12-05b`. The eighteen numeric limits, whose shipped value
         # is `None` — the third value an integer needs so the flat merged dict

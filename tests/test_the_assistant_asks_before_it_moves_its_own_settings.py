@@ -91,6 +91,11 @@ _WIDENINGS = [
     ("reminder_ntfy_topic", {}, _set("ntfy topic", "leaked-reminders"), "leaked-reminders"),
     ("search_provider", {}, _set("search engine", "duckduckgo"), "duckduckgo"),
     ("netagent_url", {}, _set("netagent_url", "http://10.9.9.9:7000"), "http://10.9.9.9:7000"),
+    # `B2597`, `B2598`: taking telemetry in, and alerts starting goals.
+    ("telemetry_receive", {}, _set("telemetry_receive", True), True),
+    ("server_alert_goals", {}, _set("server_alert_goals", "critical"), "critical"),
+    ("server_alert_goals", {"server_alert_goals": "critical"},
+     _set("server_alert_goals", "warning"), "warning"),
 ]
 _IDS = [f"{key}<-{json.loads(content)['value']}" for key, _, content, _ in _WIDENINGS]
 
@@ -184,6 +189,9 @@ _NARROWINGS = [
     ({}, _call(action="get", key="otlp_endpoint")),
     ({}, _call(action="list")),
     ({}, _set("tts_voice", "nova")),                   # not reach
+    ({"server_alert_goals": "warning"}, _set("server_alert_goals", "critical")),
+    ({"server_alert_goals": "critical"}, _set("server_alert_goals", "off")),
+    ({}, _set("server_alert_goals", "loud")),     # not a mode: moves nothing
 ]
 
 

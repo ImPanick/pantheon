@@ -814,6 +814,7 @@ _EVENT_WORDS = {
     "message_sent": "a message you send", "memory_added": "a new memory",
     "research_completed": "finished research", "skill_added": "a new skill",
     "report_filed": "another agent's report",
+    "telemetry_alert": "an alert from your servers",   # `B2598`
 }
 
 

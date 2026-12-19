@@ -76,6 +76,7 @@ ALLOWED = {
     "/api/workstation/phone/websockify": "the vendored KasmVNC client (src/desktop_client.page_url, PHONE_STREAM_PATH) connects to it (`B1751`)",
     "/api/diagnostics/": "the diagnostics panel plus `pantheon-*` CLI tooling",
     "/api/v1/write": "telemetry senders (B2597) — remote_write from Prometheus, Alloy, Telegraf; no UI caller by definition",
+    "/api/telemetry/alerts/incoming": "Alertmanager and Grafana's webhook contact point (B2598); no UI caller by definition",
     "/v1/metrics": "telemetry senders (B2597) — OTLP/HTTP from a collector or SDK; no UI caller by definition",
     "/api/webhooks/incoming": "external senders — a receiver has no caller here by definition",
     # P18-01/P18-04. The browser no longer holds this path: it reads it from

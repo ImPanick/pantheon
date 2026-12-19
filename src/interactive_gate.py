@@ -127,6 +127,8 @@ _PASSIVE_PATTERNS = (
     # `B2597`: a sender pushing telemetry every 15 seconds is not a person.
     ("POST", re.compile(r"^/api/v1/write/?$")),
     ("POST", re.compile(r"^/v1/metrics/?$")),
+    # `B2598`: nor is an Alertmanager handing in alerts.
+    ("POST", re.compile(r"^/api/telemetry/alerts/incoming/?$")),
     ("GET", re.compile(r"^/api/workflows/?$")),
     ("GET", re.compile(r"^/api/workflows/[^/]+/?$")),
     ("GET", re.compile(r"^/api/workflows/[^/]+/runs/[^/]+/?$")),

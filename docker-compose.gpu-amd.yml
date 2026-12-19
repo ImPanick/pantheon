@@ -324,6 +324,7 @@ services:
     volumes:
       - telemetry-data:/prometheus
       - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/prometheus/rules:/etc/prometheus/rules:ro
     restart: unless-stopped
 
   # The workstation's other kind — an Ubuntu container beside Pantheon, a Unix

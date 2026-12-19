@@ -52,6 +52,9 @@ EVENT_SKILL_ADDED = "skill_added"
 #: `P24-28`. A hired agent finished a run and its report was kept — the
 #: signal one agent's work is ready for another (`hands_to` in `AGENT.md`).
 EVENT_REPORT_FILED = "report_filed"
+#: `B2598`. An alert in the person's telemetry started or stopped firing
+#: (`src/telemetry_alerts.py`): the watcher over every source, or a webhook.
+EVENT_TELEMETRY_ALERT = "telemetry_alert"
 
 # `P8-23`. Each entry also declares WHAT THE TRIGGER HANDS THE TASK.
 #
@@ -117,6 +120,16 @@ EVENT_CATALOGUE = (
      "description": "Fires when a hired agent's run finishes and its report is kept",
      "payload": ("agent", "hire", "run_id", "title"),
      "payload_summary": "the agent's id, the hire's name, the run's id and the delivered document's title"},
+    # `B2598`. What it hands on is the alert as its source said it — whether
+    # it started or stopped, its name, severity and host, where it came from,
+    # its other labels, its summary and since when — and the fingerprint that
+    # pairs a firing with its resolved.
+    {"name": EVENT_TELEMETRY_ALERT,
+     "description": "Fires when an alert from your servers starts or stops firing",
+     "payload": ("status", "alertname", "severity", "instance", "source", "labels", "summary",
+                 "since", "fingerprint"),
+     "payload_summary": "firing or resolved, the alert's name, severity and host, its source, "
+                        "other labels, summary, since when and fingerprint"},
 )
 
 EVENT_NAMES = tuple(entry["name"] for entry in EVENT_CATALOGUE)

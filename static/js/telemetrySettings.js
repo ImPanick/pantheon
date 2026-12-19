@@ -15,6 +15,7 @@ const AUTH_WORDS = { none: 'no sign-in', bearer: 'bearer token', basic: 'user na
 let _wired = false;
 let _editing = null;   // the source being edited, or null when linking a new one
 let _senderToken = '';  // `B2597`: a token just made, shown in the snippet once
+let _alertToken = '';   // `B2598`: the same, for an Alertmanager or Grafana
 
 function _say(text, { error = false } = {}) {
   const out = $('telemetry-result');
@@ -190,6 +191,90 @@ async function _setReceive(on) {
   await _load();
 }
 
+// `B2598`. Where Alertmanager or Grafana hands alerts in.
+function _drawAlertSnippet() {
+  const box = $('telemetry-alert-snippet');
+  if (!box) return;
+  const url = `${window.location.origin}/api/telemetry/alerts/incoming`;
+  const token = _alertToken || 'pan_your_alert_token';
+  box.value = `# Alertmanager (alertmanager.yml)\nreceivers:\n  - name: pantheon\n    webhook_configs:\n      - url: ${url}\n        http_config:\n          authorization:\n            credentials: ${token}\n\n`
+    + `# Grafana: Alerting → Contact points → Webhook\n#   URL: ${url}\n#   Authorization header: Bearer ${token}\n`;
+}
+
+async function _loadAlerts() {
+  const r = await _call('GET', '/api/telemetry/alerts');
+  if (!r.ok) return;
+  const d = r.data;
+  const pick = $('telemetry-alert-goals');
+  if (pick) pick.value = d.mode || 'off';
+  const list = $('telemetry-alerts-firing');
+  if (!list) return;
+  list.textContent = '';
+  const firing = d.firing || [];
+  if (!firing.length) {
+    const when = d.last_round && d.last_round.at ? ' as of the last look' : '';
+    list.appendChild(_el('p', 'git-hosts-empty', `Nothing is firing${when}.`));
+  }
+  firing.forEach((a) => {
+    const row = _el('div', 'git-host-row');
+    row.appendChild(_el('span', 'git-host-name', a.alertname));
+    row.appendChild(_el('span', 'git-host-user', [a.severity, a.instance, a.source].filter(Boolean).join(' · ')));
+    if (a.summary) row.appendChild(_el('span', 'git-host-since', a.summary));
+    list.appendChild(row);
+  });
+  (d.last_round && d.last_round.problems || []).forEach((p) => {
+    list.appendChild(_el('p', 'git-hosts-empty', p));
+  });
+}
+
+async function _setAlertGoals(mode) {
+  let res;
+  try {
+    res = await fetch('/api/auth/settings', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ server_alert_goals: mode }),
+    });
+  } catch (_) {
+    _say("Pantheon's server did not answer. Nothing was changed.", { error: true });
+    return;
+  }
+  if (!res.ok) {
+    let data = null;
+    try { data = await res.json(); } catch (_) { data = null; }
+    _say((data && data.detail) || 'That was not done.', { error: true });
+  } else {
+    _say(mode === 'off' ? 'Alerts open no goals.' : 'Saved. The next alert of that kind opens a goal.');
+  }
+  await _loadAlerts();
+}
+
+async function _makeAlertSender() {
+  const name = ($('telemetry-alert-sender-name')?.value || '').trim();
+  if (!name) { _say('Name the Alertmanager or Grafana first.', { error: true }); return; }
+  const form = new FormData();
+  form.append('name', `alerts: ${name}`);
+  form.append('profile', 'alert_sender');
+  let res;
+  try {
+    res = await fetch('/api/tokens', { method: 'POST', credentials: 'same-origin', body: form });
+  } catch (_) {
+    _say("Pantheon's server did not answer. No token was made.", { error: true });
+    return;
+  }
+  let data = null;
+  try { data = await res.json(); } catch (_) { data = null; }
+  if (!res.ok || !data || !data.token) {
+    _say((data && data.detail) || 'No token was made.', { error: true });
+    return;
+  }
+  _alertToken = data.token;
+  $('telemetry-alert-sender-name').value = '';
+  _say(`Made an alert token for “${name}”. It is shown once, in the webhook below.`);
+  _drawAlertSnippet();
+}
+
 async function _makeSender() {
   const name = ($('telemetry-sender-name')?.value || '').trim();
   if (!name) { _say('Name the sender first, like “nas node_exporter”.', { error: true }); return; }
@@ -318,13 +403,16 @@ function _wire() {
   $('telemetry-receive')?.addEventListener('change', (e) => _setReceive(!!e.target.checked));
   $('telemetry-sender-make')?.addEventListener('click', _makeSender);
   $('telemetry-snippet-kind')?.addEventListener('change', _drawSnippet);
+  $('telemetry-alert-goals')?.addEventListener('change', (e) => _setAlertGoals(e.target.value));
+  $('telemetry-alert-sender-make')?.addEventListener('click', _makeAlertSender);
 }
 
 export async function open() {
   _wire();
   _showFields();
   _drawSnippet();
-  await Promise.all([_load(), _loadReceive()]);
+  _drawAlertSnippet();
+  await Promise.all([_load(), _loadReceive(), _loadAlerts()]);
 }
 
 export const _test = { _row, _showFields, _resetForm, SNIPPETS };

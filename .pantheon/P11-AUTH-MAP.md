@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 119 · Depends 14 · total 133
+derived: direct 120 · Depends 14 · total 134
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 112 |
+| `superuser` | 113 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **112 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **113 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -192,6 +192,7 @@ derived: direct 119 · Depends 14 · total 133
 | `routes/telemetry_routes.py` | `remove_telemetry_source` | `DELETE /api/telemetry/sources/{source_id}` | unlinks a source and its credential. `B2595` |
 | `routes/telemetry_routes.py` | `test_telemetry_source` | `POST /api/telemetry/sources/{source_id}/test` | asks the source's build info with its stored credential, from this server, at the admin's own address. `B2595` |
 | `routes/telemetry_routes.py` | `telemetry_receive_status` | `GET /api/telemetry/receive` | whether the bundled Prometheus answers, what it keeps, and which API tokens have pushed telemetry and when, by name. The whole install's senders. `B2597` |
+| `routes/telemetry_alert_routes.py` | `telemetry_alerts_status` | `GET /api/telemetry/alerts` | every host's firing alerts across every source, the newest changes and the watcher's last round. The whole install's infrastructure. `B2598` |
 | `routes/label_routes.py` | `admin_catalog` | `GET /api/admin/labels` | the sensitivity-label catalog with every control and where each label's key lives. `B2415` |
 | `routes/label_routes.py` | `admin_add` | `POST /api/admin/labels` | adds a sensitivity label, which decides how every user's chats under it are stored. `B2415` |
 | `routes/label_routes.py` | `admin_change` | `PUT /api/admin/labels/{key}` | changes any control of a label: cloud policy, storage, key mode and its external key, retention. `B2415` |
@@ -620,11 +621,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **112 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **113 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  112 superuser sites moved. The only way to let someone keep the instance up was to make
+  113 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

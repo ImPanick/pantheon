@@ -278,6 +278,7 @@ const _EVENT_WORDS = Object.freeze({
   email_received: ['email received', 'emails received'],
   skill_added: ['new skill', 'new skills'],
   report_filed: ['agent report filed', 'agent reports filed'],
+  telemetry_alert: ['server alert', 'server alerts'],   // `B2598`
 });
 
 const _DAY_WORDS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

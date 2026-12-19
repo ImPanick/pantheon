@@ -129,7 +129,8 @@ def test_the_app_runs_each_single_copy_duty_through_the_lease():
     for duty in ("_provision_all", "_hold_workstation_backend", "_refill_knowledge",
                  "_scheduled_work", "_null_owner_sweep_loop", "_skill_audit_nightly_loop",
                  "_label_key_health_loop", "_label_compartment_sweep",
-                 "_label_retention_nightly_loop", "cookbook_serve_lifecycle_loop"):
+                 "_label_retention_nightly_loop", "cookbook_serve_lifecycle_loop",
+                 "_telemetry_alert_watch_loop"):
         assert f"asyncio.create_task({duty}(" not in src, f"{duty} starts on every copy"
         assert duty in src
     assert "await _leader.stop()" in src, "a copy that stops keeps the lease until it runs out"

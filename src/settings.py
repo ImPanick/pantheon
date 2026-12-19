@@ -172,6 +172,11 @@ DEFAULT_SETTINGS = {
     # as `/metrics` does off. A plain boolean for the reason
     # `forge_model_hubs` gives; Settings → Telemetry → Receive is its control.
     "telemetry_receive": False,
+    # `B2598`, phase 4. Which alerts open an Apollo goal whose temporary lead
+    # looks into them: "off" (the default; alerts still fire the
+    # `telemetry_alert` event), "critical", or "warning" (warning and
+    # critical). Settings → Telemetry → Alerts is its control.
+    "server_alert_goals": "off",
     # Where the diagnostic bundle's "report this" link points (`P16-14`).
     #
     # Ships EMPTY, deliberately, and the emptiness is load-bearing twice over.

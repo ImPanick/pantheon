@@ -1457,6 +1457,9 @@ app.include_router(setup_telemetry_routes())
 # `B2597`: the doors telemetry is pushed through, to the bundled Prometheus.
 from routes.telemetry_ingest_routes import setup_telemetry_ingest_routes
 app.include_router(setup_telemetry_ingest_routes())
+# `B2598`: alerts handed in by Alertmanager or Grafana, and what is firing.
+from routes.telemetry_alert_routes import setup_telemetry_alert_routes
+app.include_router(setup_telemetry_alert_routes(auth_manager))
 
 # Contacts (CardDAV)
 from routes.contacts.contacts_routes import setup_contacts_routes
@@ -2248,6 +2251,12 @@ async def _startup_event():
     # copy runs it (the duties lease); a new or moved card nudges it at once.
     from src.boards.pulse import pulse_loop as _board_pulse_loop
     _as_leader(lambda: _board_pulse_loop(auth_manager))
+
+    # `B2598`. Every enabled telemetry source's alerts, read every 30 seconds;
+    # a change fires `telemetry_alert` and may open an Apollo goal. One copy
+    # runs it (the duties lease), or every copy would fire each alert.
+    from src.telemetry_alerts import watch_loop as _telemetry_alert_watch_loop
+    _as_leader(lambda: _telemetry_alert_watch_loop(auth_manager))
 
     # `B2555`. A notification held through someone's quiet hours goes out when
     # they end; old read ones are cleared. One copy runs it.

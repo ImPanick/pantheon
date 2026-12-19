@@ -41,6 +41,10 @@ ALLOWED_SCOPES = {
     # nothing else — it cannot read a single series back, nor reach the model.
     # One token per sender, so revoking a box is one delete.
     "metrics:write",
+    # `B2598`. Hand alerts in (`POST /api/telemetry/alerts/incoming`, the
+    # Alertmanager webhook body, which Grafana's contact point sends too) and
+    # nothing else.
+    "alerts:write",
     # `code-ide` P20 (`B2434`). The Code page's MCP server (`/api/mcp/code`):
     # read is the person's projects, files, review list, problems and tests;
     # write adds edits (each waiting for review), commands and settling a review.
@@ -51,6 +55,7 @@ TOKEN_PROFILES = {
     "chat": ["chat"],
     "metrics": ["metrics:read"],
     "telemetry_sender": ["metrics:write"],   # `B2597`
+    "alert_sender": ["alerts:write"],        # `B2598`
     "codex_todos": ["todos:read", "todos:write"],
     "codex_documents": ["documents:read", "documents:write"],
     "codex_email_drafts": ["email:read", "email:draft", "documents:read", "documents:write"],

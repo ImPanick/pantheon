@@ -772,6 +772,11 @@ _SETTING_SWITCHES: Mapping[str, tuple[str, frozenset[ToolEffect]]] = MappingProx
         "accept telemetry pushed to this instance into the bundled Prometheus",
         frozenset({ToolEffect.READ_PRIVATE}),
     ),
+    # `B2598`: each serious alert starts a goal that runs a model.
+    "server_alert_goals": (
+        "open an Apollo goal, with a run, for each new alert from the servers",
+        frozenset({ToolEffect.READ_PRIVATE}),
+    ),
     # `P16-10`: the retry that drops the pinned engines hands the query to
     # SearXNG's defaults.
     "searxng_widen_engines": (
@@ -883,6 +888,15 @@ def _settings_escalation(content: Any) -> SelfEscalation | None:
             widens = stored is None or new_rank > (old_rank if old_rank is not None else 1)
             if call.value is not None and str(call.value).strip().lower() == "ask":
                 words = "show remote images in content you did not write on a click"
+        elif key == "server_alert_goals":
+            # `B2598`. A word, not a bool: "off" is a truthy string. Widening
+            # is moving toward more goals: off < critical < warning.
+            ranks = {"off": 0, "critical": 1, "warning": 2}
+            new_rank = ranks.get(str(call.value or "off").strip().lower())
+            if new_rank is None:
+                return None  # refused by the route's enum: moves nothing
+            old_rank = ranks.get(str(before.get(key) or "off").strip().lower(), 0)
+            widens = new_rank > old_rank
         else:
             widens = _switch_is_on(key, after) and (stored is None or not _switch_is_on(key, before))
         if not widens:

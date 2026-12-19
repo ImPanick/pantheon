@@ -4495,6 +4495,31 @@
             <div class="admin-toggle-sub" id="telemetry-snippet-note"></div>
             <div id="telemetry-senders" class="git-hosts-list"></div>
           </div>
+          <!-- `B2598`. Alerts: what is firing across every source, and which
+               open an Apollo goal. Drawn by `static/js/telemetrySettings.js`
+               from `GET /api/telemetry/alerts`. -->
+          <div class="admin-card" style="margin-top:12px;">
+            <h2>Alerts</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
+              Pantheon reads every source's alerts every 30 seconds. Each alert that starts or stops firing is a <em>server alert</em> event a scheduled task can run on. The bundled store ships starter rules (host down, disk filling, memory, CPU, NIC errors).
+            </div>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>Open an Apollo goal for</span>
+                <select id="telemetry-alert-goals" aria-describedby="telemetry-alert-goals-why">
+                  <option value="off">No alerts</option>
+                  <option value="critical">Critical alerts</option>
+                  <option value="warning">Warning and critical alerts</option>
+                </select></label>
+            </div>
+            <div class="admin-toggle-sub" id="telemetry-alert-goals-why">The goal's lead looks into the alert with the telemetry tool and reports the cause and the fix. Anything that would change a host waits for you. One goal per alert every 6 hours.</div>
+            <div id="telemetry-alerts-firing" class="git-hosts-list"></div>
+            <div class="git-settings-row" style="margin-top:10px;">
+              <label class="git-settings-field"><span>Alertmanager or Grafana</span>
+                <input id="telemetry-alert-sender-name" type="text" maxlength="60" autocomplete="off" placeholder="Grafana on the R430"></label>
+              <button type="button" id="telemetry-alert-sender-make" class="memory-toolbar-btn">Make an alert token</button>
+            </div>
+            <textarea id="telemetry-alert-snippet" class="memory-add-input" rows="7" readonly spellcheck="false" aria-label="The webhook to give Alertmanager or Grafana"></textarea>
+          </div>
           <div class="admin-card" style="margin-top:12px;">
             <h2 id="telemetry-form-title">Link a source</h2>
             <div class="git-settings-row">

@@ -15,6 +15,11 @@ global:
   scrape_interval: 15s
   evaluation_interval: 30s
 
+# `B2598`. Starter alert rules; Pantheon reads the store's alerts and may
+# open an Apollo goal for a serious one (Settings -> Telemetry -> Alerts).
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
 otlp:
   # Resource attributes worth querying by, as labels on every series.
   promote_resource_attributes:
