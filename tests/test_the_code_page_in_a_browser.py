@@ -186,17 +186,20 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     return { n: keys.length, median: keys[Math.floor(keys.length / 2)] || null,
              p95: keys[Math.floor(keys.length * 0.95)] || null, max: keys[keys.length - 1] || null };
   };
-  const focusEditor = async (needle) => {
+  // The editor's own focus, as a click on its text gives it; says whether it took.
+  const focusEditor = async (needle, end = 'Control+End') => {
     const el = page.locator('.cm-content', { hasText: needle }).first();
-    await el.click({ position: { x: 5, y: 5 } });
-    await page.keyboard.press('Control+End');
+    await el.focus();
+    await page.keyboard.press(end);
+    return page.evaluate(() => !!(document.activeElement && document.activeElement.closest
+      && document.activeElement.closest('.cm-content')));
   };
 
   // An ordinary file, from the page's address.
   await page.goto(route('small.py'), { waitUntil: 'load' });
   out.opened = await editorWith('return w * h');
   if (out.opened) {
-    await focusEditor('return w * h');
+    out.focusedSmall = await focusEditor('return w * h');
     // The page's own profile while it types, so a slow key names its cause
     // in the failure (the top functions by their own time).
     const cdp = await context.newCDPSession(page);
@@ -224,7 +227,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     }, [BASE, PROJECT], { timeout: 20000, polling: 500 }).then(() => true, () => false);
 
     // Typed, not saved, and the page reloaded: the text is still there.
-    await focusEditor('# typed in a real browser');   // the save may have moved the focus
+    out.refocused = await focusEditor('# typed in a real browser');   // the save may have moved the focus
     await page.keyboard.press('Escape');   // no completion list takes the Enter
     await page.keyboard.press('Enter');
     await page.keyboard.type('# kept through a reload', { delay: 20 });
@@ -253,8 +256,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   await page.goto(route('huge.py'), { waitUntil: 'load' });
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
   if (out.hugeOpened) {
-    await focusEditor('value_0000000 = compute');
-    await page.keyboard.press('Control+Home');
+    out.focusedHuge = await focusEditor('value_0000000 = compute', 'Control+Home');
     out.huge = await timeKeys('# typed at the top of 10 MB ');
   }
   await browser.close();
@@ -283,6 +285,7 @@ def test_the_page_opens_a_file_from_its_address_with_no_script_error(run):
 
 
 def test_a_keystroke_lands_within_a_frame(run):
+    assert run["focusedSmall"] is True
     got = run["small"]
     assert got["n"] >= 20, got
     assert got["p95"] < FRAME_MS, f"input event to handled: {got}; profile: {run.get('profile')}"
@@ -294,12 +297,14 @@ def test_ctrl_s_writes_the_file_in_the_workstation(run, served):
 
 
 def test_unsaved_text_survives_a_reload(run):
+    assert run["refocused"] is True
     assert run["typedBeforeReload"] is True, run.get("focusBeforeReload")
     assert run["keptThroughReload"] is True, {k: run.get(k) for k in ("afterReload", "onDisk", "kept")}
 
 
 def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
     assert run["hugeOpened"] is True
+    assert run["focusedHuge"] is True
     got = run["huge"]
     assert got["n"] >= 20, got
     assert got["p95"] < FRAME_MS, f"input event to handled: {got}"
