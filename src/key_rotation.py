@@ -74,9 +74,13 @@ class RotationBusy(RuntimeError):
 
 
 def json_stores() -> List[str]:
+    from src import code_hot_exit, code_term_keep
     from src import constants as c
-    return [c.SETTINGS_FILE, c.USER_PREFS_FILE, c.INTEGRATIONS_FILE,
-            c.EMBEDDING_ENDPOINT_FILE, c.COOKBOOK_STATE_FILE]
+    # `B2573`: each unsaved file the Code page keeps through a restart;
+    # `B2575`: each terminal's tail kept through a workstation restart.
+    return ([c.SETTINGS_FILE, c.USER_PREFS_FILE, c.INTEGRATIONS_FILE,
+             c.EMBEDDING_ENDPOINT_FILE, c.COOKBOOK_STATE_FILE]
+            + code_hot_exit.store_files() + code_term_keep.store_files())
 
 
 # ── one value ────────────────────────────────────────────────────────────────

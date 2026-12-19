@@ -39,6 +39,11 @@ Terminals (`code-ide` P3, `B2322`) are the workstation's own processes
   POST /api/code/term/resize  a new size.
   POST /api/code/term/close   the process group killed and the process gone.
 
+A workstation restart ends every shell (`B2575`, `src/code_term_keep.py`):
+`/term/list` also answers `revive`, the terminals it ended, each with the
+tail of what it printed, and `/term/open` with `revive` (one's `key`) opens
+it again in its own folder.
+
 A process id from another account is `not_found` in the workstation itself,
 so there is nothing here to check twice.
 
@@ -174,6 +179,13 @@ and by agents, speaking `@codemirror/collab`'s protocol. Each takes
                                `wait_ms`, and the other editors' cursors.
   POST /api/code/live/save     write the document to disk now.
   POST /api/code/live/leave    this editor closed the file.
+  GET  /api/code/live/kept     the project's files with unsaved text kept
+                               through a restart (`B2573`).
+
+Each file's local timeline (`code-ide` P37, `B2574`, `src/code_history.py`):
+
+  GET  /api/code/history          the file's versions, newest first.
+  GET  /api/code/history/version  one version's text (`id`).
 
   In a shared project (`B2565`) every editor meets in one document per
   file, keyed by the project; a viewer joins, pulls and leaves, and is
@@ -226,6 +238,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 import posixpath
 import re
@@ -238,8 +251,11 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from src.auth_helpers import require_user
 from src import code_live as LV
+from src import code_term_keep as TK
 from src.workstation_client import WorkstationError
 from workstation import protocol as P
+
+logger = logging.getLogger(__name__)
 
 #: The largest file the editor opens as text. Past this a file is a log or a
 #: dump, and the editor says so rather than freeze the tab drawing it.
@@ -1053,6 +1069,7 @@ def setup_code_routes() -> APIRouter:
         place = await _place(request, body.get("project"))
         full = place.path(rel)
         await place.real(rel, full)   # `B2433`: never through a link into Pantheon's own
+        now = None
         if base is not None:
             now = await _current(place, full)
             if now is None or _sha256(now) != base:
@@ -1067,7 +1084,68 @@ def setup_code_routes() -> APIRouter:
             await place.client.write(place.account, full, data, make_dirs=True)
         except WorkstationError as e:
             raise _http(e)
+        await _into_timeline(place, full, data, before=now, who=require_user(request))
         return {"path": rel, "size": len(data), "sha256": _sha256(data)}
+
+    async def _into_timeline(place: "_Place", full: str, data: bytes, *, before: Optional[bytes],
+                             who: str) -> None:
+        """`B2574`: a save goes into the file's local timeline too
+        (`src/code_history.py`); a timeline that can't be written never fails
+        the save."""
+        from src import code_history as H
+        from src.agent_tools.workstation_tools import _home_path
+        try:
+            home = await _home_path(place.client, place.account)
+            await H.record(place.client, place.account, home, full, data, kind="save", who=who,
+                           before=before)
+        except Exception as e:  # noqa: BLE001 — the file is saved; its timeline misses a step
+            logger.info("code save: %s not put in its timeline: %s", full, type(e).__name__)
+
+    # ── each file's local timeline (`code-ide` P37, `B2574`, `src/code_history.py`) ──
+
+    async def _history_place(request: Request, project: str, path: str):
+        from src.agent_tools.workstation_tools import _home_path
+        rel = _rel(path)
+        if not rel:
+            raise HTTPException(400, "Name the file.")
+        place = await _place(request, project, read=True)
+        full = place.path(rel)
+        await place.real(rel, full)   # `B2433`
+        try:
+            home = await _home_path(place.client, place.account)
+        except WorkstationError as e:
+            raise _http(e)
+        return place, full, home
+
+    @router.get("/history")
+    async def code_history(request: Request, project: str = "", path: str = ""):
+        """The file's local timeline, newest first: when, what wrote it
+        (`before`, `save`, `auto`, `agent`) and, for an agent, which."""
+        from src import code_history as H
+        place, full, home = await _history_place(request, project, path)
+        try:
+            rows = await H.timeline(place.client, place.account, home, full)
+        except WorkstationError as e:
+            raise _http(e)
+        return {"path": _rel(path), "versions": rows}
+
+    @router.get("/history/version")
+    async def code_history_version(request: Request, project: str = "", path: str = "",
+                                   id: str = ""):
+        """One version's text, to show against the file and put back."""
+        from src import code_history as H
+        place, full, home = await _history_place(request, project, path)
+        try:
+            data = await H.version(place.client, place.account, home, full, id)
+        except H.HistoryError as e:
+            raise HTTPException(e.status, e.message)
+        except WorkstationError as e:
+            raise _http(e)
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise HTTPException(415, "That version isn't text the editor can show.")
+        return {"id": id, "text": text.replace("\r\n", "\n").replace("\r", "\n")}
 
     @router.post("/entry")
     async def code_entry(request: Request):
@@ -1166,6 +1244,17 @@ def setup_code_routes() -> APIRouter:
             raise HTTPException(400, f"A terminal's title is text, up to {TERM_TITLE_MAX} "
                                      "characters.")
         rel = _rel(body.get("path"))
+        revive = body.get("revive")
+        back = None
+        if revive is not None:
+            # `B2575`: a terminal a workstation restart ended, opened again in
+            # its own folder when that is still in this project.
+            back = await asyncio.to_thread(TK.take, place.account, revive)
+            if back is None:
+                raise HTTPException(404, "That terminal is no longer kept.")
+            cwd = back["cwd"]
+            if cwd == place.root or cwd.startswith(place.root.rstrip("/") + "/"):
+                rel = _rel(place.rel(cwd))
         # `B2433`: the terminal starts in the project, never through a link
         # into Pantheon's own folders.
         ask: Dict[str, Any] = {"kind": "pty", "cwd": await place.real(rel, place.path(rel)),
@@ -1174,9 +1263,13 @@ def setup_code_routes() -> APIRouter:
             if k in body:
                 ask[k] = body[k]
         try:
-            return await place.client.proc("proc_open", place.account, ask)
+            proc = await place.client.proc("proc_open", place.account, ask)
         except WorkstationError as e:
             raise _http(e)
+        if isinstance(proc, dict):
+            await asyncio.to_thread(TK.opened, place.account,
+                                    getattr(place.client, "daemon_run", None), proc)
+        return proc
 
     @router.get("/term/list")
     async def code_term_list(request: Request):
@@ -1193,6 +1286,14 @@ def setup_code_routes() -> APIRouter:
         if isinstance(got, dict) and isinstance(got.get("procs"), list):
             got = {**got, "procs": [p for p in got["procs"] if not str(
                 (p or {}).get("title") or "").startswith((TITLE_PREFIX, DAP_PREFIX))]}
+            # `B2575`: every terminal is kept from now on, and the ones a
+            # workstation restart ended are offered back.
+            run = getattr(client, "daemon_run", None)
+            procs = got["procs"]
+            await asyncio.to_thread(TK.seen, account, run, procs)
+            back = await asyncio.to_thread(TK.revivable, account, run,
+                                           [str((p or {}).get("id")) for p in procs])
+            got = {**got, "revive": back}
         return got
 
     @router.post("/term/read")
@@ -1204,9 +1305,12 @@ def setup_code_routes() -> APIRouter:
                 ask[k] = body[k]
         client, account = await _station(request)
         try:
-            return await client.proc("proc_read", account, ask)
+            got = await client.proc("proc_read", account, ask)
         except WorkstationError as e:
             raise _http(e)
+        if isinstance(got, dict) and ask.get("stream", "out") == "out":
+            TK.output(account, ask["id"], got)   # `B2575`: the tail a restart keeps
+        return got
 
     @router.post("/term/write")
     async def code_term_write(request: Request):
@@ -1237,9 +1341,11 @@ def setup_code_routes() -> APIRouter:
         ask = {"id": _proc_id(body)}
         client, account = await _station(request)
         try:
-            return await client.proc("proc_close", account, ask)
+            got = await client.proc("proc_close", account, ask)
         except WorkstationError as e:
             raise _http(e)
+        await asyncio.to_thread(TK.closed, account, ask["id"])   # `B2575`: nothing to bring back
+        return got
 
     @router.get("/checkpoints")
     async def code_checkpoints(request: Request, project: str = "", session: str = "",
@@ -2240,6 +2346,18 @@ def setup_code_routes() -> APIRouter:
             raise _live_http(e)
         except WorkstationError as e:
             raise _http(e)
+
+    @router.get("/live/kept")
+    async def code_live_kept(request: Request, project: str = ""):
+        """`B2573`: the files in this project with unsaved text kept through a
+        restart (`src/code_hot_exit.py`), newest first, so the Code page opens
+        them and the person sees it again. Paths only; the text comes back
+        when the file is opened."""
+        from src import code_hot_exit as HX
+        place = await _place(request, project, read=True)
+        room = f"project:{place.shared['id']}" if place.shared is not None else place.account
+        rows = await asyncio.to_thread(HX.kept_in, room, place.root)
+        return {"files": [{"path": place.rel(r["path"]), "at": r["at"]} for r in rows[:50]]}
 
     @router.post("/live/push")
     async def code_live_push(request: Request):

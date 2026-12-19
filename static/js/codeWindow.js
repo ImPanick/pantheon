@@ -1781,8 +1781,35 @@ async function _goLive(doc) {
   } else if (!st) {
     doc.initial = shared;
   }
-  doc.saved = _cm.state.Text.of(shared.split('\n'));
+  // `B2573`: unsaved text (someone's, or kept through a restart) is marked
+  // against what the file holds, not taken for saved.
+  const disk = got.unsaved && typeof got.disk === 'string' ? got.disk : shared;
+  doc.saved = _cm.state.Text.of(disk.split('\n'));
   _paintDirty(doc);
+  if (got.restored) _saidRestored(doc, got.restored);
+}
+
+/** `B2573`: hot exit. Unsaved text that outlived a restart is back, unsaved,
+ *  for the person to save or throw away. */
+function _saidRestored(doc, r) {
+  const when = new Date(Number(r.at) * 1000);
+  const at = Number.isNaN(when.getTime()) ? '' : ` from ${when.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
+  _status(`Brought back your unsaved changes to ${_base(doc.path)}${at}`
+    + (r.merged ? ', with what changed in the file since merged in. ' : '. ')
+    + 'Save to keep them.', 'warn');
+}
+
+/** `B2573`: open the files whose unsaved text was kept through a restart, so
+ *  nothing typed waits unseen behind a closed tab. */
+async function _openKept(gen) {
+  let got;
+  try { got = await _api(`/api/code/live/kept?project=${_q(_project)}`); } catch (_) { return; }
+  if (gen !== _gen || !got || !Array.isArray(got.files)) return;
+  const open = new Set(_groups.flatMap((g) => g.paths));
+  for (const f of got.files.slice(0, 12)) {
+    if (gen !== _gen) return;
+    if (f && typeof f.path === 'string' && f.path && !open.has(f.path)) await _open(f.path, 0);
+  }
 }
 
 /** What an agent's or the workstation's change is called on the status line. */
@@ -3167,6 +3194,7 @@ function _commands() {
     ['New terminal', 'Ctrl+Shift+`', () => _term && _term.newTerminal()],
     ['Focus the next region', 'F6', () => _nextRegion(1)],
     ['Clean up build and test output', '', () => _cleanUp()],
+    ['Show this file’s timeline (local history)…', '', () => _showTimeline()],
     ['Import a project from a .zip or tarball…', '', () => _importArchive()],
     ['Export the project as a .zip or tarball…', '', () => _exportArchive()],
     ['Focus the previous region', 'Shift+F6', () => _nextRegion(-1)],
@@ -3545,6 +3573,95 @@ async function _cleanUp() {
   } catch (e) {
     _status(e.message, 'error');
   }
+}
+
+/* ───────────── each file's local timeline (`code-ide` P37, `B2574`) ───────────── */
+
+const TIMELINE_KINDS = { before: 'Before the first save', save: 'Saved', auto: 'Autosaved', agent: 'Written by' };
+
+/** Every save, autosave and agent write of the open file, kept in the
+ *  workstation apart from git. Pick one to see it against the file now, and
+ *  put it back as an ordinary edit: unsaved, and Ctrl+Z takes it away. */
+async function _showTimeline() {
+  const active = _activeDoc();
+  if (!active) { _status('Open a file to see its timeline.', 'error'); return; }
+  const { doc } = active;
+  const project = _project;
+  let got;
+  try {
+    got = await _api(`/api/code/history?project=${_q(project)}&path=${_q(doc.path)}`);
+  } catch (e) { _status(e.message, 'error'); return; }
+  const versions = (got && got.versions) || [];
+  if (!versions.length) {
+    _status(`${_base(doc.path)} has no timeline yet: it starts with the next save.`, 'warn');
+    return;
+  }
+  const box = _el('div', 'cde-timeline');
+  const list = _el('ul', 'cde-timeline-list');
+  list.setAttribute('aria-label', 'Versions, newest first');
+  const host = _el('div', 'cde-merge cde-timeline-diff');
+  box.append(list, host);
+  const lang = (doc.langOverride || E.languageFor(_cm, doc.path)).extension;
+  const ro = [E.pantheonTheme(_cm), lang, _cm.view.lineNumbers(), _cm.view.EditorView.lineWrapping,
+    _cm.state.EditorState.readOnly.of(true), _cm.view.EditorView.editable.of(false)];
+  let mv = null;
+  let chosen = null;
+  const show = async (v, btn) => {
+    let body;
+    try {
+      body = await _api(`/api/code/history/version?project=${_q(project)}&path=${_q(doc.path)}&id=${_q(v.id)}`);
+    } catch (e) { _status(e.message, 'error'); return; }
+    chosen = { v, text: String(body.text) };
+    for (const b of list.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === btn));
+    if (mv) mv.destroy();
+    const st = _textState(doc);
+    mv = new _cm.merge.MergeView({
+      a: { doc: chosen.text, extensions: ro },
+      b: { doc: st ? st.doc.toString() : '', extensions: ro },
+      parent: host,
+      highlightChanges: true,
+      gutter: true,
+      collapseUnchanged: { margin: 3, minSize: 6 },
+    });
+  };
+  let first = null;
+  for (const v of versions) {
+    const li = _el('li', 'cde-timeline-row');
+    const when = new Date(Number(v.at) * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    const what = v.kind === 'agent' ? `${TIMELINE_KINDS.agent} ${v.who || 'an agent'}` : TIMELINE_KINDS[v.kind] || v.kind;
+    const btn = _el('button', 'cde-timeline-pick');
+    btn.type = 'button';
+    btn.append(_el('span', 'cde-timeline-when', when), _el('span', 'cde-timeline-what', what));
+    btn.addEventListener('click', () => show(v, btn));
+    li.appendChild(btn);
+    list.appendChild(li);
+    if (!first) first = [v, btn];
+  }
+  const asked = _dialog({
+    title: `Timeline of ${_base(doc.path)}`,
+    text: 'Left: the version you picked. Right: the file in the editor now. Putting a version back is an ordinary edit, so Ctrl+Z takes it away and nothing is saved until you save.',
+    node: box,
+    wide: true,
+    buttons: [{ id: 'restore', label: 'Put this version back', primary: true }, { id: 'close', label: 'Close' }],
+  });
+  if (first) await show(first[0], first[1]);
+  const res = await asked;
+  if (mv) mv.destroy();
+  if (!res || res.button !== 'restore' || !chosen || project !== _project) return;
+  await _putBack(doc, chosen.text, chosen.v);
+}
+
+async function _putBack(doc, text, v) {
+  await _open(doc.path, _focus);
+  const g = _groups.find((o) => o.active === doc.path && o.view);
+  if (!g) return;
+  const len = g.view.state.doc.length;
+  if (g.view.state.doc.toString() === text) { _status(`${_base(doc.path)} already reads like that version.`, 'ok'); return; }
+  // Typed, not synced: it goes to everyone in the file and into undo like any edit.
+  g.view.dispatch({ changes: { from: 0, to: len, insert: text }, userEvent: 'input.restore', scrollIntoView: true });
+  g.view.focus();
+  const when = new Date(Number(v.at) * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  _status(`Put back ${_base(doc.path)} as it was ${when}. Save to keep it; Ctrl+Z takes it away.`, 'ok');
 }
 
 /* ───────────── a project in and out as an archive ───────────── */
@@ -4153,6 +4270,7 @@ async function _setProject(path) {
   let tabs = [];
   try { tabs = JSON.parse(localStorage.getItem(TABS_LS + path) || '[]'); } catch (_) { tabs = []; }
   if (Array.isArray(tabs)) for (const t of tabs.slice(0, 12)) if (typeof t === 'string' && gen === _gen) await _open(t, 0);
+  if (gen === _gen) await _openKept(gen);
 }
 
 function _saveTabs() {
