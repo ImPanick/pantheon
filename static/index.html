@@ -4520,6 +4520,19 @@
             </div>
             <textarea id="telemetry-alert-snippet" class="memory-add-input" rows="7" readonly spellcheck="false" aria-label="The webhook to give Alertmanager or Grafana"></textarea>
           </div>
+          <!-- `B2599`. Hosts: every host's health, drawn from
+               `GET /api/telemetry/health` — the same numbers the agent reads,
+               and the data a dashboard will draw. -->
+          <div class="admin-card" style="margin-top:12px;">
+            <h2>Hosts</h2>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>Source</span>
+                <select id="telemetry-hosts-source"></select></label>
+              <button type="button" id="telemetry-hosts-refresh" class="memory-toolbar-btn">Refresh</button>
+            </div>
+            <div id="telemetry-hosts-summary" class="admin-toggle-sub" role="status"></div>
+            <div id="telemetry-hosts" class="git-hosts-list"></div>
+          </div>
           <div class="admin-card" style="margin-top:12px;">
             <h2 id="telemetry-form-title">Link a source</h2>
             <div class="git-settings-row">

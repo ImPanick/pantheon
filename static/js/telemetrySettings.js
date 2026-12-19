@@ -191,6 +191,61 @@ async function _setReceive(on) {
   await _load();
 }
 
+// `B2599`. Hosts: one row per host, problems first, from the data the agent
+// reads (`GET /api/telemetry/health`).
+function _hostLine(h) {
+  const r = h.readings || {};
+  const parts = [];
+  if (r.cpu != null) parts.push(`CPU ${Math.round(r.cpu)}%`);
+  if (r.mem != null) parts.push(`memory ${Math.round(r.mem)}%`);
+  if (h.fullest) parts.push(`${h.fullest[0]} ${Math.round(h.fullest[1])}%`);
+  if (r.load != null) parts.push(`load ${r.load.toFixed(2)}/core`);
+  if (r.temp != null) parts.push(`${Math.round(r.temp)}°C`);
+  if (r.uptime != null) parts.push(`up ${Math.max(1, Math.round(r.uptime / 86400))}d`);
+  return parts.join(' · ');
+}
+
+async function _loadHosts() {
+  const pick = $('telemetry-hosts-source');
+  const list = $('telemetry-hosts');
+  const summary = $('telemetry-hosts-summary');
+  if (!list) return;
+  const chosen = pick && pick.value ? pick.value : '';
+  const q = chosen ? `?source=${encodeURIComponent(chosen)}` : '';
+  if (summary) summary.textContent = 'Reading…';
+  const r = await _call('GET', `/api/telemetry/health${q}`);
+  list.textContent = '';
+  if (!r.ok) { if (summary) summary.textContent = r.sentence; return; }
+  const d = r.data;
+  if (pick) {
+    const keep = d.source.name;
+    pick.textContent = '';
+    (d.sources || []).forEach((s) => {
+      const o = document.createElement('option');
+      o.value = s.name;
+      o.textContent = s.name;
+      pick.appendChild(o);
+    });
+    pick.value = keep;
+  }
+  const hosts = d.hosts || [];
+  const down = hosts.filter((h) => h.up === false).length;
+  const flagged = hosts.filter((h) => (h.attention || []).length || (h.alerts || []).length).length;
+  if (summary) {
+    summary.textContent = hosts.length
+      ? `${hosts.length} hosts, ${down} down, ${flagged} needing attention.`
+      : 'No host answered with an instance label. Is node_exporter or windows_exporter scraped?';
+  }
+  hosts.forEach((h) => {
+    const reasons = (h.attention || []).concat((h.alerts || []).map((a) => `alert ${a.alertname}`));
+    const row = _el('div', `git-host-row${reasons.length ? ' telemetry-host-attention' : ''}`);
+    row.appendChild(_el('span', 'git-host-name', h.instance));
+    row.appendChild(_el('span', 'git-host-user', h.up === false ? 'down' : _hostLine(h) || 'up'));
+    if (reasons.length) row.appendChild(_el('span', 'git-host-since', reasons.join('; ')));
+    list.appendChild(row);
+  });
+}
+
 // `B2598`. Where Alertmanager or Grafana hands alerts in.
 function _drawAlertSnippet() {
   const box = $('telemetry-alert-snippet');
@@ -405,6 +460,8 @@ function _wire() {
   $('telemetry-snippet-kind')?.addEventListener('change', _drawSnippet);
   $('telemetry-alert-goals')?.addEventListener('change', (e) => _setAlertGoals(e.target.value));
   $('telemetry-alert-sender-make')?.addEventListener('click', _makeAlertSender);
+  $('telemetry-hosts-refresh')?.addEventListener('click', _loadHosts);
+  $('telemetry-hosts-source')?.addEventListener('change', _loadHosts);
 }
 
 export async function open() {
@@ -413,6 +470,7 @@ export async function open() {
   _drawSnippet();
   _drawAlertSnippet();
   await Promise.all([_load(), _loadReceive(), _loadAlerts()]);
+  await _loadHosts();
 }
 
 export const _test = { _row, _showFields, _resetForm, SNIPPETS };

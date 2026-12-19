@@ -397,6 +397,12 @@ loopback for a reason.
 - **Metrics:** `PANTHEON_METRICS_ENABLED=1` and `GET /metrics` in Prometheus format, scraped with
   an API token scoped `metrics:read`. Or push with `PANTHEON_OTLP_ENDPOINT`. See
   [metrics](setup.md#metrics--pointing-prometheus-and-grafana-at-pantheon).
+- **Telemetry in:** `docker compose --profile telemetry up -d` starts the bundled Prometheus
+  that pushed telemetry lands in (no published port; Settings → Telemetry → Receive turns the doors
+  on). Retention is `PANTHEON_TELEMETRY_RETENTION` (15d) and `PANTHEON_TELEMETRY_RETENTION_SIZE`
+  (10GB). The Swarm stack and the Helm chart do not carry it yet; there, run Prometheus yourself
+  and set `PANTHEON_TELEMETRY_STORE`. See
+  [telemetry](setup.md#telemetry--the-agent-reads-your-prometheus-or-grafana).
 - **As a systemd unit:** `pantheon-ui.service` for a native install, which waits for `/api/ready`
   before calling itself started.
 

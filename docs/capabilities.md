@@ -254,6 +254,12 @@ A real Android phone per person, not a desktop browser at phone width.
   `pantheon-backup` and more, the way `git` finds `git-foo`.
 - **Observability:** Prometheus at `/metrics`, OTLP push with `PANTHEON_OTLP_ENDPOINT`, and
   `/api/ready` for health.
+- **Telemetry in:** link your Prometheus or Grafana, or point senders at Pantheon itself
+  (remote_write to `/api/v1/write`, OTLP to `/v1/metrics`, kept in a bundled Prometheus behind a
+  `metrics:write` token). The agent's `telemetry` tool reads every host's health, what is unusual
+  now, PromQL, alerts and scrape targets; an alert fires a `telemetry_alert` event and can open
+  an Apollo goal. `GET /api/telemetry/health` answers the host readings as data. See
+  [telemetry](setup.md#telemetry--the-agent-reads-your-prometheus-or-grafana).
 
 ---
 

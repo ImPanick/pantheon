@@ -2087,6 +2087,13 @@ The bundled store ships starter rules in `docker/prometheus/rules/hosts.yml`:
 `HighMemory`, `HighCPU` and `NetworkErrors` (warning). Edit them freely and
 check with `promtool check rules`.
 
+**Hosts.** Settings → Telemetry → Hosts lists every host of a source, problems
+first, from the same numbers the agent reads. `GET /api/telemetry/health`
+(`?source=` a source's name, `?host=` part of a host's name) answers them as
+data — readings, the fullest disk, disks filling, what needs attention, and the
+alerts firing on each — for a signed-in person holding *Read telemetry*. It is
+what a dashboard will draw from.
+
 **Alertmanager and Grafana** hand alerts in at
 `POST /api/telemetry/alerts/incoming`, the Alertmanager webhook body (Grafana's
 webhook contact point sends the same). That reaches what the 30-second look

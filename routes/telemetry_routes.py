@@ -82,6 +82,46 @@ def setup_telemetry_routes() -> APIRouter:
             raise HTTPException(404, "That source is not here any more.")
         return {"sentence": await T.test_source(source)}
 
+    @router.get("/health")
+    async def telemetry_health(request: Request, source: str = "", host: str = ""):
+        """`B2599`, phase 5. Every host's health as data — the numbers the
+        agent's `health` reads, and what is firing on each — for the Hosts
+        card now and the dashboard later (the owner, 2026-12-19: *"The Agent
+        can ingest the raw data, while the user can ingest visual data"*).
+        A signed-in person holding `can_query_telemetry`; not a token."""
+        from src.auth_helpers import get_current_user
+        from src import telemetry_alerts as A
+        from src import telemetry_health as H
+        from src import telemetry_sources as T
+        if getattr(request.state, "api_token", False):
+            raise HTTPException(403, "Host health is read by a signed-in person, not a token.")
+        person = get_current_user(request)
+        if not await asyncio.to_thread(T.may_query, person):
+            raise HTTPException(403, "This account may not read telemetry. An admin allows it in "
+                                     "Settings → Users (“Read telemetry”).")
+        sources = await asyncio.to_thread(T.list_sources, include_disabled=False)
+        try:
+            if source:
+                chosen = await asyncio.to_thread(T.pick_source, source)
+            elif sources:
+                # The card opens on the first source (the received store when
+                # Receive is on) rather than asking which.
+                chosen = await asyncio.to_thread(T._load, sources[0]["id"])
+            else:
+                raise T.TelemetryError("No telemetry source is linked. Link one below, or turn "
+                                       "on Receive.")
+        except T.TelemetryError as exc:
+            raise HTTPException(400, str(exc))
+        hosts, failed = await H.health(chosen, host or None)
+        firing = (await asyncio.to_thread(A.status))["firing"]
+        by_host = {}
+        for alert in firing:
+            by_host.setdefault(alert.get("instance") or "", []).append(alert)
+        return {"source": {"id": chosen["id"], "name": chosen["name"]},
+                "sources": [{"id": s["id"], "name": s["name"]} for s in sources],
+                "hosts": [dict(h.as_dict(), alerts=by_host.get(h.instance, [])) for h in hosts],
+                "failed": failed, "thresholds": H.THRESHOLDS}
+
     @router.get("/receive")
     async def telemetry_receive_status(request: Request):
         """`B2597`. The Receive card: on or off, whether the bundled store
