@@ -751,6 +751,11 @@ export const DEFAULTS = Object.freeze({
   // `B2579`: a file opened with one press of the tree is a preview tab, which
   // the next one replaces, until it is edited or pressed twice.
   preview_tabs: true,
+  // `code-ide` P39 (`codeSmarts.js`): the language server's hints, reference
+  // counts, colours and fixes in the editor, and a preview before a rename or
+  // a refactor that reaches other files is applied.
+  inlay_hints: true, code_lens: true, semantic_colours: true, lightbulb: true,
+  refactor_preview: true,
 });
 
 /**

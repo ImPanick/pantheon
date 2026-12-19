@@ -40,6 +40,7 @@ import * as LV from './codeLive.js';
 import * as LS from './codeLsp.js';
 import * as PD from './codePending.js';
 import * as FL from './codeFeel.js';
+import * as SM from './codeSmarts.js';
 import { createFollow, takesOver } from './codeFollow.js';
 import * as IN from './codeInline.js';
 import * as CC from './codeComplete.js';
@@ -111,6 +112,8 @@ const SVG = {
   flask: '<path d="M9.5 3.5h5M10.5 3.5v6L5 18.5a1.5 1.5 0 001.3 2h11.4a1.5 1.5 0 001.3-2L13.5 9.5v-6"/><path d="M7.5 15h9"/>',
   // `B2582`: a file's local timeline, opened as a tab.
   history: '<path d="M4.5 12a7.5 7.5 0 102.2-5.3M4.5 4.5v4h4"/><path d="M12 8v4.5l3 2"/>',
+  // `B2586`: the open file's outline, as a side bar tab.
+  outline: '<path d="M4.5 6h4M4.5 12h4M4.5 18h4"/><path d="M11.5 6h8M13.5 12h6M13.5 18h6"/>',
   branch: '<circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8.5" r="2"/><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6"/>',
 };
 // `B2576`: each kind of file has its own icon (`codeFeel.js`), and an open folder looks open.
@@ -278,8 +281,8 @@ const _base = (p) => String(p).slice(String(p).lastIndexOf('/') + 1);
 const _dir = (p) => (String(p).includes('/') ? String(p).slice(0, String(p).lastIndexOf('/')) : '');
 const _ext = (p) => { const b = _base(p).toLowerCase(); const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i + 1) : ''; };
 const _phone = () => window.matchMedia && window.matchMedia(PHONE).matches;
-/** A tab that is not a file: a Markdown preview, or a file's timeline (`B2582`). */
-const _pseudo = (p) => String(p).startsWith('preview:') || String(p).startsWith('timeline:');
+/** A tab that is not a file: a Markdown preview, a file's timeline (`B2582`), or a refactor's preview (`B2588`). */
+const _pseudo = (p) => /^(preview|timeline|refactor):/.test(String(p));
 
 /* ───────────── building ───────────── */
 
@@ -345,12 +348,13 @@ function _build() {
   // screen reader and a tooltip.
   const filesTab = _sideTab('files', 'Files', 'Files', false);
   filesTab.classList.add('is-on');
+  const outlineTab = _sideTab('outline', 'Outline', 'The open file’s classes, functions and headings', false);
   const searchTab = _sideTab('search', 'Search', 'Find in files (Ctrl+Shift+F)', false);
   const scmTab = _sideTab('branch', 'Git', 'Source control (Ctrl+Shift+G)', true);
   const problemsTab = _sideTab('problems', 'Problems', 'What the language servers report (Ctrl+Shift+M)', true);
   const runTab = _sideTab('play', 'Run', 'Run and Debug (Ctrl+Shift+D)', false);
   const testsTab = _sideTab('flask', 'Testing', 'The project\'s tests', true);
-  for (const [b, which] of [[filesTab, 'files'], [searchTab, 'search'], [scmTab, 'scm'], [problemsTab, 'problems'],
+  for (const [b, which] of [[filesTab, 'files'], [outlineTab, 'outline'], [searchTab, 'search'], [scmTab, 'scm'], [problemsTab, 'problems'],
     [runTab, 'run'], [testsTab, 'tests']]) {
     b.type = 'button';
     b.setAttribute('role', 'tab');
@@ -413,13 +417,26 @@ function _build() {
   search.hidden = true;
   const problems = _el('div', 'cde-problems');
   problems.hidden = true;
+  // `B2586`: the open file's symbols, following the cursor.
+  const outline = _el('div', 'cde-outline');
+  outline.hidden = true;
+  const outlineFind = _el('input', 'cde-outline-find');
+  outlineFind.type = 'search';
+  outlineFind.placeholder = 'Filter the outline';
+  outlineFind.setAttribute('aria-label', 'Filter the outline');
+  outlineFind.addEventListener('input', () => _paintOutline());
+  const outlineList = _el('ul', 'cde-outline-list');
+  outlineList.setAttribute('role', 'tree');
+  outlineList.setAttribute('aria-label', 'Outline');
+  outline.append(outlineFind, outlineList);
   // `B2522`: each pane is the panel of its tab.
-  for (const [pane, name] of [[files, 'Files'], [search, 'Find in files'], [problems, 'Problems']]) {
+  for (const [pane, name] of [[files, 'Files'], [outline, 'Outline'], [search, 'Find in files'], [problems, 'Problems']]) {
     pane.setAttribute('role', 'tabpanel');
     pane.setAttribute('aria-label', name);
   }
   side.appendChild(sideTabs);
   side.appendChild(files);
+  side.appendChild(outline);
   side.appendChild(search);
   side.appendChild(problems);
 
@@ -500,8 +517,8 @@ function _build() {
   modal.appendChild(content);
   content.addEventListener('keydown', _keys, true);
   return {
-    modal, content, header, status, said, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
-    files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName, backBtn,
+    modal, content, header, status, said, file, main, side, sideTabs: { files: filesTab, outline: outlineTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
+    files, tree, search, problems, outline, outlineFind, outlineList, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName, backBtn,
     branch, problemsBtn, server, eol,
     termBtn, agentBtn, modeBtn, allBtn, pageBtns: [pageBtn, barPage],
   };
@@ -520,6 +537,8 @@ function _sidePane(which) {
   _win.search.hidden = which !== 'search';
   _win.problems.hidden = which !== 'problems';
   if (which === 'problems') _renderProblems();
+  _win.outline.hidden = which !== 'outline';
+  if (which === 'outline') _renderOutline();
   for (const [name, tab] of Object.entries(_win.sideTabs)) {
     tab.classList.toggle('is-on', which === name);
     tab.setAttribute('aria-selected', String(which === name));
@@ -642,6 +661,7 @@ function _leave(g) {
 
 function _docLabel(doc) {
   if (doc.kind === 'timeline') return `Timeline of ${_base(doc.of)}`;
+  if (doc.kind === 'refactor') return `Preview: ${doc.label}`;
   return doc.preview ? `Preview ${_base(doc.of)}` : _base(doc.path);
 }
 
@@ -731,7 +751,8 @@ function _drawTabs(g) {
     tab.classList.toggle('is-on', path === g.active);
     tab.classList.toggle('is-dirty', _dirty(doc));
     tab.classList.toggle('is-gone', !!doc.gone);
-    tab.title = doc.kind === 'timeline' ? `Timeline of ${doc.of}` : doc.preview ? `Preview of ${doc.of}` : path;
+    tab.title = doc.kind === 'timeline' ? `Timeline of ${doc.of}` : doc.kind === 'refactor' ? `Preview: ${doc.label}`
+      : doc.preview ? `Preview of ${doc.of}` : path;
     // `B2331`: an agent is writing this file now.
     const writer = _presence && !doc.pseudo ? _presence.writer(path) : '';
     tab.classList.toggle('is-agent', !!writer);
@@ -740,7 +761,7 @@ function _drawTabs(g) {
     name.type = 'button';
     // `B2576`: the file's kind at a glance, as in the tree.
     if (!_pseudo(path)) name.appendChild(_fileIcon(path, 14));
-    else name.appendChild(_svg(doc.kind === 'timeline' ? 'history' : 'preview', 14));
+    else name.appendChild(_svg(doc.kind === 'timeline' ? 'history' : doc.kind === 'refactor' ? 'review' : 'preview', 14));
     name.appendChild(_el('span', 'cde-tab-label', _docLabel(doc)));
     // `B2579`: the side's preview tab, which the next file opened from the tree replaces.
     const peek = g.peek === path;
@@ -1009,6 +1030,8 @@ function _edFor(doc, gi) {
     onBlur: () => { if (_settings.autosave === 'focus' && _dirty(doc)) _save(doc); },
     extra: [
       ...(_lspFor(doc.path) ? LS.lspExtensions(_cm, _lspBridge(doc)) : []),
+      // `code-ide` P39: inlay hints, reference counts, semantic colours, the fix lightbulb.
+      ...(_lspFor(doc.path) ? SM.smartsExtensions(_cm, _lspBridge(doc)) : []),
       // `B2565`: a viewer of a shared project reads it as the others type.
       ...(_readsOnly() ? [_cm.state.EditorState.readOnly.of(true)] : []),
       // `code-ide` P13: the others in the file, and where this person is.
@@ -1168,6 +1191,9 @@ function _otherView(doc) {
   } else if (doc.kind === 'timeline') {
     box.classList.add('cde-timeline-tab');
     _paintTimeline(doc, box);
+  } else if (doc.kind === 'refactor') {
+    box.classList.add('cde-refactor-tab');
+    _paintRefactor(doc, box);
   } else {
     box.appendChild(_el('p', 'cde-empty-t', doc.kind === 'large'
       ? `${_base(doc.path)} is too large for the editor.` : `${_base(doc.path)} is not text.`));
@@ -1261,6 +1287,8 @@ function _dropDoc(path) {
   if (!doc) return;
   if (doc.blob) URL.revokeObjectURL(doc.blob);
   if (doc.mv) { doc.mv.destroy(); doc.mv = null; }   // `B2582`: a timeline's comparison
+  for (const mv of doc.mvs || []) mv.destroy();      // `B2588`: a refactor preview's
+  if (doc.mvs) doc.mvs = [];
   if (doc.baseTimer) { clearTimeout(doc.baseTimer); doc.baseTimer = 0; _postBase(doc); }
   // `B2333`: what's typed goes first. `B2443`: unless they said Don't save, or
   // autosave is off and they didn't save it.
@@ -3032,6 +3060,10 @@ function _lspBridge(doc) {
     rename: (view, at) => _lspAct(view, 'rename', doc, at),
     format: (view) => _lspAct(view, 'format', doc),
     quickFix: (view, at) => _lspAct(view, 'quickFix', doc, at),
+    // `code-ide` P39: a smart is drawn while its setting is on; the two that
+    // cover a whole screen of text are left off for a file too large for the extras.
+    on: (feature) => !!_settings[feature]
+      && !(doc.saidLarge && (feature === 'semantic_colours' || feature === 'inlay_hints')),
   };
 }
 
@@ -3066,6 +3098,8 @@ async function _lspAct(view, action, doc = null, at = undefined) {
     doc = a.doc;
     view = view || a.view;
   }
+  // The keys hand in `{text, position}`; the window's own callers an offset.
+  if (at && typeof at === 'object') at = LS.toOffset(view.state.doc, at.position);
   if (action === 'rename') return _lspRename(view, doc, at);
   if (action === 'quickFix') return _lspQuickFix(view, doc, at);
   if (action === 'format') {
@@ -3077,16 +3111,22 @@ async function _lspAct(view, action, doc = null, at = undefined) {
   }
   const got = await _lspAsk(view, action, doc, at);
   if (!got) return;
-  const what = action.replace(/_/g, ' ');
-  const locs = action.endsWith('_calls') ? (got.calls || []) : (got.locations || []);
-  if (!locs.length) { _status(`${got.server} found no ${action === 'incoming_calls' ? 'callers' : what}`, ''); return; }
-  if (locs.length === 1 && action !== 'references' && action !== 'incoming_calls') { _lspGoto(locs[0]); return; }
+  const what = LIST_WORDS[action] || action.replace(/_/g, ' ');
+  const locs = action.endsWith('_calls') ? (got.calls || []) : action.endsWith('types') ? (got.types || [])
+    : (got.locations || []);
+  if (!locs.length) { _status(`${got.server} found no ${what}`, ''); return; }
+  // A list is a list even of one: the person asked who calls it, not to be taken there.
+  if (locs.length === 1 && !LIST_WORDS[action]) { _lspGoto(locs[0]); return; }
   _palette('', async (q) => locs
     .filter((l) => !q || `${l.name || ''} ${l.path}`.toLowerCase().includes(q.toLowerCase()))
     .map((l) => ({ label: l.name ? `${l.name}  ${_base(l.path)}` : _base(l.path),
       detail: `${l.inside === false ? '(outside the project) ' : ''}${l.path}:${((l.range || {}).start || {}).line + 1}`,
-      run: () => _lspGoto(l) })), `${locs.length} ${action === 'references' ? 'references' : what} — type to narrow`);
+      run: () => _lspGoto(l) })), `${locs.length} ${what} — type to narrow`);
 }
+
+/** What a list of the server's answers is called (`code-ide` P39: calls made, and the type tree). */
+const LIST_WORDS = { references: 'references', incoming_calls: 'callers', outgoing_calls: 'calls made',
+  supertypes: 'supertypes', subtypes: 'subtypes' };
 
 /** Open a location the server gave, at its place. */
 async function _lspGoto(loc) {
@@ -3151,8 +3191,10 @@ async function _lspRename(view, doc, at) {
   const got = await _lspAsk(view, 'rename', doc, pos, { new_name: answer.values.to.trim() });
   if (!got) return;
   if (!Object.keys(got.files || {}).length) { _status(`${got.server} found nothing to rename there`, 'warn'); return; }
+  const label = `rename ${old || 'symbol'} to ${answer.values.to.trim()}`;
+  if (_settings.refactor_preview) { await _previewEdit(got, label, 'Renamed'); return; }
   try {
-    const said = await _applyEdit(got, `rename ${old || 'symbol'} to ${answer.values.to.trim()}`);
+    const said = await _applyEdit(got, label);
     _status(`Renamed: ${said}`, 'ok');
   } catch (e) { _status(e.message, 'error'); }
   view.focus();
@@ -3172,8 +3214,99 @@ async function _lspQuickFix(view, doc, at) {
   _palette('', async (q) => acts
     .filter((a) => !q || a.title.toLowerCase().includes(q.toLowerCase()))
     .map((a) => ({ label: a.title, detail: a.preferred ? 'preferred' : (a.kind || ''), run: async () => {
+      // `B2588`: a refactor, or a fix that reaches other files, is read before it is applied.
+      if (_settings.refactor_preview && SM.wantsPreview(a, doc.path)) { await _previewEdit(a, a.title, a.title); return; }
       try { _status(`${a.title}: ${await _applyEdit(a, a.title)}`, 'ok'); } catch (e) { _status(e.message, 'error'); }
     } })), 'Quick fix — type to narrow');
+}
+
+/* ───────────── the refactor preview (`code-ide` P39, `B2588`) ───────────── */
+
+let _refactorN = 0;
+
+/** Open a tab with each file `edit` changes, before and after; nothing changes until Apply. */
+async function _previewEdit(edit, label, done) {
+  const texts = {};
+  for (const path of Object.keys(edit.files || {})) {
+    const d = _docs.get(path);
+    const st = d && d.kind === 'text' ? _textState(d) : null;
+    if (st) { texts[path] = st.doc.toString(); continue; }
+    try {
+      const got = await _fetchFile(path);
+      if (!got.binary && !got.too_large) texts[path] = String(got.text);
+    } catch (_) { /* said in the preview: "Could not be read." */ }
+  }
+  _refactorN += 1;
+  const key = `refactor:${_refactorN}`;
+  _docs.set(key, { path: key, kind: 'refactor', pseudo: true, ed: [], size: 0, edit, label, done,
+    files: SM.previewFiles(edit, texts), mvs: [] });
+  _show(_focus, key);
+}
+
+function _paintRefactor(rdoc, box) {
+  for (const mv of rdoc.mvs) mv.destroy();
+  rdoc.mvs = [];
+  const files = rdoc.files;
+  const broken = files.filter((f) => f.error);
+  const head = _el('div', 'cde-refactor-head');
+  head.appendChild(_el('p', 'cde-refactor-note', `${rdoc.label}: ${SM.previewSummary(files)}.`
+    + (broken.length ? ` ${broken.length} file${broken.length === 1 ? '' : 's'} could not be worked out, so nothing can be applied.`
+      : ' Left: the file now. Right: after. Open files change unsaved, so Ctrl+Z takes it back; the others are written with a checkpoint.')));
+  const apply = _btn('Apply', () => _applyPreview(rdoc), 'cde-btn-primary cde-refactor-apply');
+  apply.disabled = !!broken.length || !files.length || !!rdoc.applied;
+  const cancel = _btn(rdoc.applied ? 'Close' : 'Cancel', () => _closePseudo(rdoc.path), 'cde-refactor-cancel');
+  head.append(apply, cancel);
+  box.appendChild(head);
+  const list = _el('div', 'cde-refactor-files');
+  const ro = [E.pantheonTheme(_cm), _cm.view.lineNumbers(), _cm.state.EditorState.readOnly.of(true),
+    _cm.view.EditorView.editable.of(false)];
+  for (const f of files) {
+    const sec = _el('details', 'cde-refactor-file');
+    sec.open = files.length <= 6;
+    const sum = _el('summary', 'cde-refactor-sum');
+    sum.append(_fileIcon(f.path, 14), _el('span', 'cde-refactor-path', f.path),
+      _el('span', 'cde-refactor-n', f.error || `${f.edits} change${f.edits === 1 ? '' : 's'}`));
+    sec.appendChild(sum);
+    const host = _el('div', 'cde-merge cde-refactor-diff');
+    sec.appendChild(host);
+    const draw = () => {
+      if (host.firstChild || f.error) return;
+      const lang = E.languageFor(_cm, f.path).extension;
+      rdoc.mvs.push(new _cm.merge.MergeView({
+        a: { doc: f.before, extensions: [...ro, lang] }, b: { doc: f.after, extensions: [...ro, lang] },
+        parent: host, highlightChanges: true, gutter: true, collapseUnchanged: { margin: 2, minSize: 5 },
+      }));
+    };
+    // Drawn when opened: a rename across a hundred files builds only what is read.
+    sec.addEventListener('toggle', () => { if (sec.open) draw(); });
+    if (sec.open) draw();
+    list.appendChild(sec);
+  }
+  box.appendChild(list);
+}
+
+/** Close a tab that is not a file, in every group that shows it. */
+async function _closePseudo(path) {
+  for (let gi = _groups.length - 1; gi >= 0; gi -= 1) if (_groups[gi] && _groups[gi].paths.includes(path)) await _closeTab(gi, path);
+}
+
+/** Apply a preview's edits, if no file it covers changed since it was drawn. */
+async function _applyPreview(rdoc) {
+  if (rdoc.applied) return;
+  for (const f of rdoc.files) {
+    const d = _docs.get(f.path);
+    const st = d && d.kind === 'text' ? _textState(d) : null;
+    if (st && st.doc.toString() !== f.before) {
+      _status(`${_base(f.path)} changed since the preview, so nothing was applied; ask again`, 'error');
+      return;
+    }
+  }
+  try {
+    const said = await _applyEdit(rdoc.edit, rdoc.label);
+    rdoc.applied = true;
+    _status(`${rdoc.done}: ${said}`, 'ok');
+    _closePseudo(rdoc.path);
+  } catch (e) { _status(e.message, 'error'); }
 }
 
 /** The file's symbols (`@` in the palette) or the project's (`#`), as palette items. */
@@ -3215,6 +3348,7 @@ async function _restartLsp() {
     await _api('/api/code/lsp/restart', { method: 'POST', body: { project: _project } });
     _lspEnds = null;
     await _loadLsp(_gen);
+    _refreshSmarts();
     _status('Language servers restarted; they start again as files are opened', 'ok');
   } catch (e) { _status(e.message, 'error'); }
 }
@@ -3344,6 +3478,11 @@ function _commands() {
     ['Toggle indent guides', '', flip('indent_guides')],
     ['Toggle bracket colours', '', flip('bracket_colours')],
     ['Toggle preview tabs', '', flip('preview_tabs')],
+    ['Toggle inlay hints', '', flip('inlay_hints')],
+    ['Toggle reference counts (code lens)', '', flip('code_lens')],
+    ['Toggle semantic colours', '', flip('semantic_colours')],
+    ['Toggle the fix lightbulb', '', flip('lightbulb')],
+    ['Toggle the refactor preview', '', flip('refactor_preview')],
     ['Toggle bracket matching', '', flip('bracket_matching')],
     ['Toggle closing brackets and quotes', '', flip('close_brackets')],
     ['Toggle indenting with tabs', '', flip('indent_with_tabs')],
@@ -3411,6 +3550,11 @@ function _commands() {
     ['Format document', 'Shift+Alt+F', run((view) => _lspAct(view, 'format'))],
     ['Quick fix…', 'Ctrl+.', run((view) => _lspAct(view, 'quickFix'))],
     ['Show callers', '', run((view) => _lspAct(view, 'incoming_calls'))],
+    // `B2586`: the rest of the call and type hierarchy.
+    ['Show calls made', '', run((view) => _lspAct(view, 'outgoing_calls'))],
+    ['Show supertypes (what this type extends)', '', run((view) => _lspAct(view, 'supertypes'))],
+    ['Show subtypes (what extends this type)', '', run((view) => _lspAct(view, 'subtypes'))],
+    ['Outline of this file', '', () => _sidePane('outline')],
     ['Go to symbol in file…', 'Ctrl+Shift+O', () => _symbolsInFile()],
     ['Go to symbol in project…', 'Ctrl+Alt+T', () => _symbolsInProject()],
     ['Problems', 'Ctrl+Shift+M', () => _sidePane('problems')],
@@ -3757,6 +3901,105 @@ async function _cleanUp() {
   }
 }
 
+/* ───────────── the outline (`code-ide` P39, `B2586`) ───────────── */
+
+/** What the outline shows: `{path, doc, rows, said}`; `doc` is the text it was read from. */
+let _outline = null;
+let _outlineTimer = 0;
+
+/** The pane's rows for the active file, read again when the file changed since. */
+async function _renderOutline() {
+  if (!_win) return;
+  const a = _activeDoc();
+  if (!a || !a.view) { _outline = null; _paintOutline('Open a file to see its outline.'); return; }
+  const { doc, view } = a;
+  if (_outline && _outline.path === doc.path && _outline.doc === view.state.doc) { _outlineFollow(); return; }
+  const text = view.state.doc;
+  const want = { path: doc.path, doc: text, rows: [], said: '' };
+  if (_lspFor(doc.path)) {
+    if (!_outline || _outline.path !== doc.path) _paintOutline('Reading the outline…');
+    try {
+      const got = await _api('/api/code/lsp/request', { method: 'POST', body: {
+        project: _project, path: doc.path, action: 'symbols', text: text.toString() } });
+      want.rows = (got && got.symbols) || [];
+      if (!want.rows.length) want.said = `${got.server} found no symbols in ${_base(doc.path)}.`;
+    } catch (e) { want.said = e.message; }
+  } else if (/\.(md|markdown|mdx)$/i.test(doc.path)) {
+    want.rows = SM.headingSymbols(text.toString());
+    if (!want.rows.length) want.said = `${_base(doc.path)} has no headings.`;
+  } else {
+    want.said = `No language server reads ${_base(doc.path)} in this workstation.`;
+  }
+  const now = _activeDoc();
+  if (!now || now.doc.path !== doc.path) return;     // another file was opened meanwhile
+  _outline = want;
+  _paintOutline();
+}
+
+/** Called as the cursor moves or the file changes: follow, or read again after a pause. */
+function _outlineTick() {
+  const a = _activeDoc();
+  if (_outline && a && a.view && _outline.path === a.doc.path && _outline.doc !== a.view.state.doc) {
+    clearTimeout(_outlineTimer);
+    _outlineTimer = setTimeout(() => _renderOutline(), 700);
+    _outlineFollow();
+    return;
+  }
+  if (!_outline || !a || _outline.path !== a.doc.path) { clearTimeout(_outlineTimer); _outlineTimer = setTimeout(() => _renderOutline(), 50); return; }
+  _outlineFollow();
+}
+
+function _paintOutline(said) {
+  if (!_win) return;
+  const list = _win.outlineList;
+  list.textContent = '';
+  const o = _outline;
+  const msg = said || (o && o.said);
+  if (msg || !o) { list.appendChild(_el('li', 'cde-outline-none', msg || '')); return; }
+  const q = _win.outlineFind.value.trim().toLowerCase();
+  o.rows.forEach((s, i) => {
+    if (q && !s.name.toLowerCase().includes(q) && E.fuzzyScore(q, s.name) < 0) return;
+    const li = _el('li', 'cde-outline-row');
+    li.setAttribute('role', 'treeitem');
+    li.dataset.i = String(i);
+    li.style.setProperty('--d', String(q ? 0 : s.depth || 0));
+    const b = _el('button', 'cde-outline-btn');
+    b.type = 'button';
+    b.append(_el('span', `cde-outline-kind cde-ok-${OUTLINE_TONE[s.kind] || 'dim'}`, s.kind === 'heading' ? 'H' : (s.kind || '?').slice(0, 1).toUpperCase()),
+      _el('span', 'cde-outline-name', s.name), _el('span', 'cde-outline-what', s.kind || ''));
+    b.title = `${s.kind || 'symbol'} ${s.name}, line ${(((s.range || {}).start || {}).line || 0) + 1}`;
+    b.addEventListener('click', () => _outlineGo(s));
+    li.appendChild(b);
+    list.appendChild(li);
+  });
+  if (!list.children.length) list.appendChild(_el('li', 'cde-outline-none', 'Nothing in the outline matches.'));
+  _outlineFollow();
+}
+
+/** The theme tone each kind of symbol is marked with (the file icons' tones, `codeFeel.js`). */
+const OUTLINE_TONE = { class: 'bi', interface: 'bi', struct: 'bi', enum: 'bi', module: 'key', namespace: 'key',
+  function: 'fn', method: 'fn', constructor: 'fn', variable: 'var', field: 'var', property: 'var',
+  constant: 'num', 'enum member': 'num', heading: 'str', key: 'str' };
+
+async function _outlineGo(s) {
+  if (!_outline) return;
+  await _lspGoto({ path: _outline.path, range: s.range });
+}
+
+/** Mark the row the cursor sits in, and keep it in sight. */
+function _outlineFollow() {
+  const a = _activeDoc();
+  if (!_win || !_outline || !a || !a.view || a.doc.path !== _outline.path) return;
+  const line = a.view.state.doc.lineAt(a.view.state.selection.main.head).number - 1;
+  const at = SM.symbolAt(_outline.rows, line);
+  for (const li of _win.outlineList.querySelectorAll('.cde-outline-row')) {
+    const here = Number(li.dataset.i) === at;
+    li.classList.toggle('is-here', here);
+    li.setAttribute('aria-selected', String(here));
+    if (here) li.scrollIntoView({ block: 'nearest' });
+  }
+}
+
 /* ───────────── each file's local timeline (`code-ide` P37, `B2574`) ───────────── */
 
 const TIMELINE_KINDS = { before: 'Before the first save', save: 'Saved', auto: 'Autosaved', agent: 'Written by' };
@@ -4015,6 +4258,12 @@ const SETTING_FORM = [
   ['indent_guides', 'Indent guides'],
   ['bracket_colours', 'Colour brackets by depth'],
   ['preview_tabs', 'Preview tabs (one press of the tree opens a file the next one replaces)'],
+  // `code-ide` P39: what the language server adds to the editor.
+  ['inlay_hints', 'Inlay hints (the types and parameter names the language server infers)'],
+  ['code_lens', 'Reference counts over classes and functions'],
+  ['semantic_colours', 'Colour names by what the language server says they are'],
+  ['lightbulb', 'A lightbulb where the language server has a fix'],
+  ['refactor_preview', 'Preview a rename or a refactor before it is applied'],
   ['close_brackets', 'Close brackets and quotes as you type'],
   // `code-ide` P16: Tab completions.
   ['tab_complete', 'Tab completions (grey text at the cursor; Tab puts it in)'],
@@ -4201,8 +4450,17 @@ async function _saveSettings(next) {
   }
 }
 
+/** `code-ide` P39: every shown editor asks its server again (a setting or a server changed). */
+function _refreshSmarts() {
+  if (!_cm) return;
+  for (const g of _groups) if (g.view) g.view.dispatch({ effects: SM.refreshEffects(_cm) });
+}
+
+const SMART_SETTINGS = ['inlay_hints', 'code_lens', 'semantic_colours', 'lightbulb'];
+
 function _applySettings(value) {
   const followWas = _settings ? _settings.follow_mode : undefined;
+  const smartsWas = _settings ? SMART_SETTINGS.map((k) => _settings[k]).join() : '';
   _settings = { ...E.DEFAULTS, recent_projects: [], ...(value && typeof value === 'object' ? value : {}) };
   _settingsGen += 1;
   for (const g of _groups) {
@@ -4220,6 +4478,7 @@ function _applySettings(value) {
   if (_follow && _settings.follow_mode !== followWas && _follow.mode() !== _settings.follow_mode) {
     _follow.setMode(_settings.follow_mode, { quiet: true });
   }
+  if (_cm && SMART_SETTINGS.map((k) => _settings[k]).join() !== smartsWas) _refreshSmarts();
   _syncBar();
 }
 
@@ -4498,6 +4757,7 @@ function _reset() {
   _lspEnds = null;
   _lspNames = new Map();
   _branch = '';
+  _outline = null;          // `B2586`
   _problems = { files: {}, seq: 0, servers: [] };
   clearTimeout(_pendingTimer);
   _pending = { files: new Map(), mine: [], asks: [] };
@@ -4515,6 +4775,7 @@ function _reset() {
 
 function _syncBar() {
   if (!_win) return;
+  if (!_win.outline.hidden) _outlineTick();
   const g = _groups[_focus];
   const doc = g && _docs.get(g.active);
   const text = doc && doc.kind === 'text' && g.view;

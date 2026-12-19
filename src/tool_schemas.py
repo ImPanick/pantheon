@@ -1056,6 +1056,7 @@ FUNCTION_TOOL_SCHEMAS = [
                 "say where the name at path, line, column is defined; references lists every "
                 "place it is used; hover gives its type and documentation; incoming_calls "
                 "and outgoing_calls say who calls the function there and what it calls; "
+                "supertypes and subtypes say what the type there extends and what extends it; "
                 "symbols outlines path; workspace_symbols finds a name (query) across the "
                 "project; diagnostics lists the errors and warnings path has now. line and "
                 "column count from 1, as an editor shows them. It only reads: make a rename "
@@ -1068,7 +1069,8 @@ FUNCTION_TOOL_SCHEMAS = [
                     "action": {"type": "string",
                                "enum": ["definition", "references", "hover", "symbols",
                                         "workspace_symbols", "implementation", "type_definition",
-                                        "incoming_calls", "outgoing_calls", "diagnostics"],
+                                        "incoming_calls", "outgoing_calls", "supertypes",
+                                        "subtypes", "diagnostics"],
                                "description": "What to ask."},
                     "path": {"type": "string", "description": "The file, from the project's folder."},
                     "line": {"type": "integer", "description": "The line, from 1."},

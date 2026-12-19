@@ -25,17 +25,19 @@ logger = logging.getLogger(__name__)
 #: What the agent may ask (a subset of `code_lsp.ACTIONS`: the reading ones).
 ACTIONS = ("definition", "references", "hover", "symbols", "workspace_symbols",
            "implementation", "type_definition", "incoming_calls", "outgoing_calls",
-           "diagnostics")
+           "supertypes", "subtypes", "diagnostics")
 _ALIASES = {"def": "definition", "goto_definition": "definition", "go_to_definition": "definition",
             "refs": "references", "find_references": "references", "usages": "references",
             "type": "hover", "info": "hover", "document_symbols": "symbols", "outline": "symbols",
             "search_symbols": "workspace_symbols", "find_symbol": "workspace_symbols",
             "implementations": "implementation", "callers": "incoming_calls",
             "callees": "outgoing_calls", "call_hierarchy": "incoming_calls",
+            "parents": "supertypes", "base_classes": "supertypes", "extends": "supertypes",
+            "children": "subtypes", "subclasses": "subtypes", "type_hierarchy": "supertypes",
             "errors": "diagnostics", "problems": "diagnostics"}
 #: Actions that need a place in the file.
 _AT = {"definition", "references", "hover", "implementation", "type_definition",
-       "incoming_calls", "outgoing_calls"}
+       "incoming_calls", "outgoing_calls", "supertypes", "subtypes"}
 #: The most locations shown with their line's text.
 SHOWN = 60
 
@@ -232,6 +234,12 @@ async def _say(client, account: str, root: str, rel: str, text: str,
             return f"{server} found no {'callers' if action == 'incoming_calls' else 'calls'}."
         texts = await _lines(client, account, root, [c["path"] for c in calls])
         return "\n".join(f"{c['kind']} {c['name']}  {_at(texts, c)}" for c in calls[:SHOWN])
+    if action in ("supertypes", "subtypes"):
+        types = got.get("types") or []
+        if not types:
+            return f"{server} found no {action} for that type."
+        texts = await _lines(client, account, root, [t["path"] for t in types])
+        return "\n".join(f"{t['kind']} {t['name']}  {_at(texts, t)}" for t in types[:SHOWN])
     locs = got.get("locations") or []
     if not locs:
         return f"{server} found nothing for that ({action.replace('_', ' ')})."
