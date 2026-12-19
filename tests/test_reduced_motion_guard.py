@@ -412,9 +412,13 @@ def test_the_keyframe_census_is_not_the_number_on_the_row():
     # ending the pulse at once rather than with `none` (`code-ide` P26). 148
     # on 2026-12-09: `md-assist-pulse`, the writing assistant's ribbon button
     # while it works (`B2482`), with a `prefers-reduced-motion` companion that
-    # stops it and leaves the button's busy colour.
-    assert len(in_css) == 148, (
-        f"expected 148 `@keyframes` in static/style.css, found {len(in_css)}. "
+    # stops it and leaves the button's busy colour. 150 on 2026-12-15: the Code
+    # page's feel pass (`B2582`), `cde-slide-in` (the side bar easing in) and
+    # `cde-fade-in` (a status message, a tab's view), both used only inside
+    # `@media (prefers-reduced-motion: no-preference)`, so they never run for
+    # anyone who asked for less motion.
+    assert len(in_css) == 150, (
+        f"expected 150 `@keyframes` in static/style.css, found {len(in_css)}. "
         "The row says 160 (148 + 12) and `P1-12` says 149; both were measured "
         "on an older file and neither is today's number. 139 until 2026-09-19, "
         "when `P9-11` added `dock-work-pulse` \u2014 the dock chip that says a job "

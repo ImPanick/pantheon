@@ -62,7 +62,8 @@ export function branchLabel(st) {
  * `ask({title, text, fields})` → Promise<values|null>, `open(path)`,
  * `indexChanged(paths|null)` (a base the gutter compares against moved),
  * `filesChanged(paths|null)` (files on disk changed: a discard),
- * `onCount(n)` (the changed files, for the tab's badge).
+ * `onCount(n)` (the changed files, for the tab's badge), `onState(st)` (the
+ * repository's state as read, for the status bar's branch).
  */
 export function createScmPane(opts) {
   const { api } = opts;
@@ -171,6 +172,7 @@ export function createScmPane(opts) {
     form.hidden = !st || !st.repo;
     trees.hidden = !st || !st.repo;
     if (opts.onCount) opts.onCount(st && st.repo ? (st.files || []).length : 0);
+    if (opts.onState) opts.onState(st);
     if (!opts.project()) { lists.appendChild(_el('p', 'cde-results-h', 'Open a project first.')); return; }
     if (!st) return;
     if (st.error) { lists.appendChild(_el('p', 'cde-results-note', st.error)); return; }

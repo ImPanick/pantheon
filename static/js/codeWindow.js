@@ -32,13 +32,14 @@ import { createTerminalPanel } from './codeTerminal.js';
 import { createCodeLanes } from './codeLanes.js';   // `B2438`: several agent chats, each a `codeChat.js`
 import { createReviewPane } from './codeReview.js';
 import { createTryIt } from './codeTry.js';
-import { createScmPane } from './codeScm.js';
+import { createScmPane, branchLabel } from './codeScm.js';
 import { createDebugPane } from './codeDebug.js';
 import { createPresence } from './codePresence.js';
 import { codePage } from './codePage.js';
 import * as LV from './codeLive.js';
 import * as LS from './codeLsp.js';
 import * as PD from './codePending.js';
+import * as FL from './codeFeel.js';
 import { createFollow, takesOver } from './codeFollow.js';
 import * as IN from './codeInline.js';
 import * as CC from './codeComplete.js';
@@ -108,8 +109,21 @@ const SVG = {
   // `code-ide` P18: the side bar's Problems and Testing tabs.
   problems: '<path d="M12 4 3 19.5h18z"/><path d="M12 10v4.5M12 17v.01"/>',
   flask: '<path d="M9.5 3.5h5M10.5 3.5v6L5 18.5a1.5 1.5 0 001.3 2h11.4a1.5 1.5 0 001.3-2L13.5 9.5v-6"/><path d="M7.5 15h9"/>',
+  // `B2582`: a file's local timeline, opened as a tab.
+  history: '<path d="M4.5 12a7.5 7.5 0 102.2-5.3M4.5 4.5v4h4"/><path d="M12 8v4.5l3 2"/>',
   branch: '<circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8.5" r="2"/><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6"/>',
 };
+// `B2576`: each kind of file has its own icon (`codeFeel.js`), and an open folder looks open.
+Object.assign(SVG, FL.FILE_GLYPHS, {
+  folderOpen: '<path d="M3.5 17.5v-10a2 2 0 012-2h4l2 2h6a2 2 0 012 2v1"/><path d="M3.5 17.5l2.6-6.2a1.5 1.5 0 011.4-1h12.2a1 1 0 01.9 1.4l-2.5 6a2 2 0 01-1.8 1.3H5.5a2 2 0 01-2-1.5z"/>',
+});
+/** A file's icon, tinted for its kind; the tint is the theme's own syntax colour. */
+function _fileIcon(path, size = 15) {
+  const { glyph, tone } = FL.fileIcon(path);
+  const icon = _svg(glyph, size);
+  icon.classList.add('cde-fi', `cde-fi-${tone}`);
+  return icon;
+}
 function _svg(name, size = 16) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('width', String(size));
@@ -161,6 +175,8 @@ let _stopAt = null;      // where the program is paused: {path, line}
 // `code-ide` P6: the file endings a language server was found for in this
 // project (null until asked), and what the servers say, for the Problems tab.
 let _lspEnds = null;
+let _lspNames = new Map();   // `B2581`: a file ending → its server's name
+let _branch = '';            // `B2581`: "main ↑2", for the status bar
 let _problems = { files: {}, seq: 0, servers: [] };
 // `code-ide` P14 (`B2334`): what agents wrote that waits for the person's Accept
 // or Deny (`src/code_pending.py`): path → {base, base_sha, agents, names…}.
@@ -223,8 +239,11 @@ function _say(msg) {
 
 function _status(text, tone = '') {
   if (!_win) return;
+  const was = _win.status.textContent;
   _win.status.textContent = text || '';
   _win.status.className = `cde-status${tone ? ` cde-tone-${tone}` : ''}`;
+  // `B2581`: a new message fades in where it sits, rather than appearing with a jolt.
+  if (text && text !== was) { void _win.status.offsetWidth; _win.status.classList.add('is-new'); }
 }
 
 class ApiError extends Error {
@@ -259,6 +278,8 @@ const _base = (p) => String(p).slice(String(p).lastIndexOf('/') + 1);
 const _dir = (p) => (String(p).includes('/') ? String(p).slice(0, String(p).lastIndexOf('/')) : '');
 const _ext = (p) => { const b = _base(p).toLowerCase(); const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i + 1) : ''; };
 const _phone = () => window.matchMedia && window.matchMedia(PHONE).matches;
+/** A tab that is not a file: a Markdown preview, or a file's timeline (`B2582`). */
+const _pseudo = (p) => String(p).startsWith('preview:') || String(p).startsWith('timeline:');
 
 /* ───────────── building ───────────── */
 
@@ -306,7 +327,10 @@ function _build() {
   header.appendChild(acts);
   header.appendChild(close);
 
-  // The status sits under the header, so the dock's pane header can read it.
+  // The dock's pane header reads it (by its class, anywhere in the window).
+  // `B2581`: it sits in the status bar, beside the cursor's place, so a
+  // message coming and going ("Opening…", "Saved") no longer pushes the
+  // whole editor down and back up again.
   const status = _el('p', 'cde-status', '');
   status.setAttribute('aria-live', 'polite');
 
@@ -412,6 +436,22 @@ function _build() {
   const indent = _btn('', () => _openSettings(), 'cde-bar-item cde-bar-btn');
   const keys = _el('span', 'cde-bar-item cde-keys', '');
   const enc = _el('span', 'cde-bar-item', 'UTF-8');
+  // `B2581`: what a status bar is read for at a glance: the branch, the
+  // problems, the file's language server, and its line endings.
+  const branch = _btn('', () => _sidePane('scm'), 'cde-bar-item cde-bar-btn cde-bar-branch');
+  branch.appendChild(_svg('branch', 14));
+  branch.appendChild(_el('span', 'cde-bar-branch-name', ''));
+  branch.title = 'Source control (Ctrl+Shift+G)';
+  branch.hidden = true;
+  const problemsBtn = _btn('', () => _sidePane('problems'), 'cde-bar-item cde-bar-btn cde-bar-problems');
+  problemsBtn.appendChild(_svg('problems', 14));
+  problemsBtn.appendChild(_el('span', 'cde-bar-problems-n', ''));
+  problemsBtn.title = 'Problems (Ctrl+Shift+M)';
+  problemsBtn.hidden = true;
+  const server = _el('span', 'cde-bar-item cde-bar-server', '');
+  server.hidden = true;
+  const eol = _el('span', 'cde-bar-item cde-bar-eol', '');
+  eol.hidden = true;
   const grow = _el('span', 'cde-bar-grow');
   bar.appendChild(_ibtn('menu', 'Show or hide the files', () => _toggleSide(), 'cde-bar-ibtn'));
   const termBtn = _btn('', () => _term && _term.toggle(), 'cde-bar-item cde-bar-btn cde-term-btn');
@@ -430,10 +470,15 @@ function _build() {
   const modeBtn = _btn('', () => _flipMode(), 'cde-bar-item cde-bar-btn cde-mode-btn');
   modeBtn.setAttribute('aria-pressed', 'false');
   bar.appendChild(modeBtn);
+  bar.appendChild(branch);
+  bar.appendChild(problemsBtn);
   bar.appendChild(cursor);
+  bar.appendChild(status);
   bar.appendChild(grow);
   bar.appendChild(keys);
+  bar.appendChild(server);
   bar.appendChild(indent);
+  bar.appendChild(eol);
   bar.appendChild(enc);
   bar.appendChild(lang);
   bar.appendChild(_ibtn('gear', 'Editor settings', () => _openSettings(), 'cde-bar-ibtn'));
@@ -445,7 +490,6 @@ function _build() {
   layer.hidden = true;
 
   content.appendChild(header);
-  content.appendChild(status);
   // `B2337`: what a screen reader hears that the page doesn't paint (a Tab completion).
   const said = _el('p', 'a11y-visually-hidden');
   said.setAttribute('aria-live', 'polite');
@@ -458,6 +502,7 @@ function _build() {
   return {
     modal, content, header, status, said, file, main, side, sideTabs: { files: filesTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
     files, tree, search, problems, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName, backBtn,
+    branch, problemsBtn, server, eol,
     termBtn, agentBtn, modeBtn, allBtn, pageBtns: [pageBtn, barPage],
   };
 }
@@ -523,9 +568,14 @@ function _makeGroup() {
   const other = _el('div', 'cde-other');
   other.hidden = true;
   host.appendChild(other);
+  // `B2577`: where the file sits and where the cursor is in it.
+  const crumbs = _el('nav', 'cde-crumbs');
+  crumbs.setAttribute('aria-label', 'Breadcrumbs');
+  crumbs.hidden = true;
   el.appendChild(tabs);
+  el.appendChild(crumbs);
   el.appendChild(host);
-  const g = { el, tabs, host, other, view: null, paths: [], active: '', reuse: null };
+  const g = { el, tabs, crumbs, crumbKey: '', host, other, view: null, paths: [], active: '', peek: '', reuse: null };
   el.addEventListener('focusin', () => { _focus = _groups.indexOf(g); _syncBar(); });
   el.addEventListener('pointerdown', () => { _focus = _groups.indexOf(g); });
   return g;
@@ -591,6 +641,7 @@ function _leave(g) {
 }
 
 function _docLabel(doc) {
+  if (doc.kind === 'timeline') return `Timeline of ${_base(doc.of)}`;
   return doc.preview ? `Preview ${_base(doc.of)}` : _base(doc.path);
 }
 
@@ -612,6 +663,60 @@ function _renderTabs(g) {
     const again = [...g.tabs.querySelectorAll('[data-focus]')].find((b) => b.dataset.focus === had);
     if (again) again.focus();
   }
+  _paintCrumbs(g);
+}
+
+/* ───────────── `B2577`: breadcrumbs ───────────── */
+
+/**
+ * Over each editor: the file's folders (a press shows one in the files) and
+ * the symbols around the cursor (a press goes to it). Drawn again only when
+ * the file or the chain of symbols changes, not on every move of the cursor.
+ */
+function _paintCrumbs(g) {
+  if (!g || !g.crumbs) return;
+  const doc = _docs.get(g.active);
+  if (!doc || _pseudo(g.active)) { g.crumbs.hidden = true; g.crumbKey = ''; return; }
+  const view = doc.kind === 'text' && g.view && !g.view.dom.hidden ? g.view : null;
+  const syms = view ? FL.symbolChain(_cm, view.state, view.state.selection.main.head) : [];
+  const key = `${doc.path}\n${syms.map((x) => `${x.kind}:${x.name}:${x.from}`).join('\n')}`;
+  g.crumbs.hidden = false;
+  if (key === g.crumbKey) return;
+  g.crumbKey = key;
+  g.crumbs.textContent = '';
+  const list = _el('ol', 'cde-crumbs-list');
+  const sep = () => {
+    const c = _svg('chev', 12);
+    c.classList.add('cde-crumb-sep');
+    c.setAttribute('aria-hidden', 'true');
+    return c;
+  };
+  const parts = FL.pathCrumbs(doc.path);
+  parts.forEach((c, i) => {
+    const last = i === parts.length - 1;
+    const li = _el('li', last ? 'cde-crumb cde-crumb-file' : 'cde-crumb');
+    if (i) li.appendChild(sep());
+    const b = _btn('', () => { _sidePane('files'); revealInTree(c.path); }, 'cde-crumb-btn');
+    if (last) b.appendChild(_fileIcon(c.path, 14));
+    b.appendChild(_el('span', 'cde-crumb-name', c.name));
+    b.title = `Show ${c.path} in the files`;
+    li.appendChild(b);
+    list.appendChild(li);
+  });
+  for (const x of syms) {
+    const li = _el('li', `cde-crumb cde-crumb-sym cde-crumb-${x.kind}`);
+    li.appendChild(sep());
+    const b = _btn('', () => {
+      if (!g.view) return;
+      g.view.dispatch({ selection: { anchor: x.from }, effects: _cm.view.EditorView.scrollIntoView(x.from, { y: 'center' }) });
+      g.view.focus();
+    }, 'cde-crumb-btn');
+    b.appendChild(_el('span', 'cde-crumb-name', x.name));
+    b.title = `Go to the ${x.kind} ${x.name}`;
+    li.appendChild(b);
+    list.appendChild(li);
+  }
+  g.crumbs.appendChild(list);
 }
 
 function _drawTabs(g) {
@@ -626,19 +731,27 @@ function _drawTabs(g) {
     tab.classList.toggle('is-on', path === g.active);
     tab.classList.toggle('is-dirty', _dirty(doc));
     tab.classList.toggle('is-gone', !!doc.gone);
-    tab.title = doc.preview ? `Preview of ${doc.of}` : path;
+    tab.title = doc.kind === 'timeline' ? `Timeline of ${doc.of}` : doc.preview ? `Preview of ${doc.of}` : path;
     // `B2331`: an agent is writing this file now.
-    const writer = _presence && !doc.preview ? _presence.writer(path) : '';
+    const writer = _presence && !doc.pseudo ? _presence.writer(path) : '';
     tab.classList.toggle('is-agent', !!writer);
     if (writer) tab.title = `${path}: ${writer} is changing it`;
-    const name = _el('button', 'cde-tab-name', _docLabel(doc));
+    const name = _el('button', 'cde-tab-name');
     name.type = 'button';
+    // `B2576`: the file's kind at a glance, as in the tree.
+    if (!_pseudo(path)) name.appendChild(_fileIcon(path, 14));
+    else name.appendChild(_svg(doc.kind === 'timeline' ? 'history' : 'preview', 14));
+    name.appendChild(_el('span', 'cde-tab-label', _docLabel(doc)));
+    // `B2579`: the side's preview tab, which the next file opened from the tree replaces.
+    const peek = g.peek === path;
+    tab.classList.toggle('is-peek', peek);
+    if (peek) name.addEventListener('dblclick', () => _pin(path));
     name.setAttribute('role', 'tab');
     name.setAttribute('aria-selected', String(path === g.active));
     name.tabIndex = path === g.active ? 0 : -1;
     name.dataset.focus = `tab:${path}`;
     // What the dot, the strike-through and the badge show, in words.
-    const state = [_dirty(doc) ? 'unsaved' : '', doc.gone ? 'deleted' : '', writer ? `${writer} is changing it` : ''].filter(Boolean);
+    const state = [peek ? 'preview' : '', _dirty(doc) ? 'unsaved' : '', doc.gone ? 'deleted' : '', writer ? `${writer} is changing it` : ''].filter(Boolean);
     name.setAttribute('aria-label', [_docLabel(doc), ...state].join(', '));
     name.addEventListener('click', () => _show(gi, path));
     name.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); _closeTab(gi, path); } });
@@ -969,6 +1082,8 @@ function _changed(doc, gi, u) {
       clearTimeout(_autosave);
       _autosave = setTimeout(() => { if (_dirty(doc)) _save(doc); }, 1000);
     }
+    // `B2579`: typing in a preview tab keeps it.
+    if (u.transactions.some((tr) => tr.isUserEvent('input') || tr.isUserEvent('delete') || tr.isUserEvent('move'))) _pin(doc.path);
   }
   _paintDirty(doc);
 }
@@ -1050,6 +1165,9 @@ function _otherView(doc) {
   } else if (doc.kind === 'preview') {
     box.classList.add('cde-md');
     _paintPreview(doc, box);
+  } else if (doc.kind === 'timeline') {
+    box.classList.add('cde-timeline-tab');
+    _paintTimeline(doc, box);
   } else {
     box.appendChild(_el('p', 'cde-empty-t', doc.kind === 'large'
       ? `${_base(doc.path)} is too large for the editor.` : `${_base(doc.path)} is not text.`));
@@ -1075,7 +1193,7 @@ async function _paintPreview(doc, box) {
 
 function _preview(path) {
   const key = `preview:${path}`;
-  if (!_docs.has(key)) _docs.set(key, { path: key, of: path, kind: 'preview', preview: true, ed: [], size: 0 });
+  if (!_docs.has(key)) _docs.set(key, { path: key, of: path, kind: 'preview', preview: true, pseudo: true, ed: [], size: 0 });
   const gi = _phone() ? 0 : 1;
   if (!_phone()) _ensureGroups(2);
   _show(gi, key);
@@ -1142,6 +1260,7 @@ function _dropDoc(path) {
   const doc = _docs.get(path);
   if (!doc) return;
   if (doc.blob) URL.revokeObjectURL(doc.blob);
+  if (doc.mv) { doc.mv.destroy(); doc.mv = null; }   // `B2582`: a timeline's comparison
   if (doc.baseTimer) { clearTimeout(doc.baseTimer); doc.baseTimer = 0; _postBase(doc); }
   // `B2333`: what's typed goes first. `B2443`: unless they said Don't save, or
   // autosave is off and they didn't save it.
@@ -1168,7 +1287,7 @@ async function _fetchBytes(path) {
 }
 
 /** Open a file in the focused group (or `gi`), loading it first if needed. */
-async function _open(path, gi = _focus) {
+async function _open(path, gi = _focus, opts = {}) {
   if (!_project || !path) return null;
   const gen = _gen;
   let doc = _docs.get(path);
@@ -1208,8 +1327,52 @@ async function _open(path, gi = _focus) {
     else { _docs.set(path, doc); if (doc.kind === 'text') { _loadBase(doc); _goLive(doc); } }
     _status('');
   }
-  _show(Math.min(gi, Math.max(0, _groups.length - 1)), path);
+  const at = Math.min(gi, Math.max(0, _groups.length - 1));
+  if (opts.peek) _peekInto(at, path);
+  else if (_groups[at]) _unpeek(_groups[at], path);   // opened on purpose: kept
+  _show(at, path);
   return doc;
+}
+
+/* ───────────── `B2579`: preview tabs ───────────── */
+
+/**
+ * One press of the tree opens a file as the side's preview tab (its name in
+ * italics): the next file opened that way takes its place, so looking through
+ * a folder does not leave a tab per file. Typing in it, saving it, or a second
+ * press makes it an ordinary tab. A preview with unsaved text is never
+ * replaced: it is kept as an ordinary tab instead.
+ */
+function _peekInto(gi, path) {
+  _ensureGroups(gi + 1);
+  const g = _groups[gi];
+  if (!_settings.preview_tabs) { g.peek = ''; return; }
+  if (g.paths.includes(path)) return;   // already open, as preview or not
+  const was = g.peek;
+  const old = was && _docs.get(was);
+  if (old && g.paths.includes(was) && !_dirty(old) && !_groups.some((o, i) => i !== gi && o.paths.includes(was))) {
+    const i = g.paths.indexOf(was);
+    if (g.active === was) { _leave(g); g.active = ''; }
+    g.paths.splice(i, 0, path);
+    g.paths.splice(i + 1, 1);
+    old.ed[gi] = null;
+    _dropDoc(was);
+  }
+  g.peek = path;
+}
+
+/** Opened another way than one press of the tree: that file is kept. */
+function _unpeek(g, path) {
+  if (g.peek === path) g.peek = '';
+}
+
+/** Make a preview tab an ordinary one, wherever it is. */
+function _pin(path) {
+  for (const g of _groups) {
+    if (g.peek !== path) continue;
+    g.peek = '';
+    _renderTabs(g);
+  }
 }
 
 async function _save(doc) {
@@ -1229,6 +1392,7 @@ async function _save(doc) {
     doc.gone = false;
     doc.stale = false;
     _status(`Saved ${_base(doc.path)}`, 'ok');
+    _pin(doc.path);   // `B2579`: a saved preview is kept
     if (_scm) _scm.changed();
     if (_lspFor(doc.path)) _api('/api/code/lsp/saved', { method: 'POST', body: { project: _project, path: doc.path } }).catch(() => {});
     _paintDirty(doc);
@@ -1830,6 +1994,7 @@ async function _saveLive(doc) {
     doc.gone = false;
     doc.stale = false;
     _status(`Saved ${_base(doc.path)}`, 'ok');
+    _pin(doc.path);   // `B2579`: a saved preview is kept
     if (_scm) _scm.changed();
     if (_lspFor(doc.path)) _api('/api/code/lsp/saved', { method: 'POST', body: { project: _project, path: doc.path } }).catch(() => {});
     _paintDirty(doc);
@@ -2038,17 +2203,21 @@ function _renderTree() {
         chev.classList.add('cde-chev');
         if (open) chev.classList.add('is-open');
         row.appendChild(chev);
-        row.appendChild(_svg('folder', 15));
+        const folder = _svg(open ? 'folderOpen' : 'folder', 15);
+        folder.classList.add('cde-fi', 'cde-fi-folder');
+        row.appendChild(folder);
       } else {
         row.appendChild(_el('span', 'cde-chev-pad'));
-        row.appendChild(_svg('file', 15));
+        row.appendChild(_fileIcon(path));
         const d = _docs.get(path);
         if (d && _dirty(d)) row.classList.add('is-dirty');
       }
       row.appendChild(_el('span', 'cde-row-name', e.name));
       if (row.classList.contains('is-dirty')) row.appendChild(_el('span', 'a11y-visually-hidden', ', unsaved'));
       row.title = path;
-      row.addEventListener('click', () => _activate(path, e.type));
+      row.addEventListener('click', () => _activate(path, e.type, { peek: true }));
+      // `B2579`: a second press keeps the file open as an ordinary tab.
+      if (e.type !== 'dir') row.addEventListener('dblclick', () => _pin(path));
       li.appendChild(row);
       parent.appendChild(li);
       if (open) {
@@ -2082,7 +2251,7 @@ function _renderTree() {
   _paintTreeCounts();
 }
 
-async function _activate(path, type) {
+async function _activate(path, type, opts = {}) {
   _sel = path;
   if (type === 'dir') {
     const node = _tree.get(path);
@@ -2110,7 +2279,7 @@ async function _activate(path, type) {
     return;
   }
   _renderTree();
-  await _open(path);
+  await _open(path, _focus, { peek: !!opts.peek });
   if (_phone()) _toggleSide(false);
 }
 
@@ -2244,7 +2413,7 @@ async function _rename(path) {
   _files = null;
   // Open files under the old name follow it.
   for (const [p, doc] of [..._docs]) {
-    if (doc.preview) continue;
+    if (doc.pseudo) continue;
     if (p !== path && !p.startsWith(`${path}/`)) continue;
     const np = to + p.slice(path.length);
     _docs.delete(p);
@@ -2349,7 +2518,7 @@ async function _changedOutside(events, overflow) {
     if (loaded.length) _renderTree();
   }
   for (const doc of [..._docs.values()]) {
-    if (doc.preview || (!overflow && !paths.has(doc.path))) continue;
+    if (doc.pseudo || (!overflow && !paths.has(doc.path))) continue;
     await _recheck(doc);
   }
 }
@@ -2794,6 +2963,13 @@ async function _checkpointNow() {
 // the closed ones.
 
 /** Whether a found server reads this file, by its name or ending. */
+/** `B2581`: the name of the language server a file gets, for the status bar. */
+function _lspName(path) {
+  const base = _base(path);
+  const dot = base.lastIndexOf('.');
+  return _lspNames.get(base) || (dot > 0 ? _lspNames.get(base.slice(dot).toLowerCase()) : '') || '';
+}
+
 function _lspFor(path) {
   if (!_lspEnds || !path) return false;
   const base = _base(path);
@@ -2806,7 +2982,8 @@ async function _loadLsp(gen) {
     const got = await _api(`/api/code/lsp/servers?project=${_q(_project)}`);
     if (gen !== _gen) return;
     const ends = new Set();
-    for (const s of got.servers || []) if (s.found) for (const e of s.extensions || []) ends.add(e);
+    _lspNames = new Map();
+    for (const s of got.servers || []) if (s.found) for (const e of s.extensions || []) { ends.add(e); _lspNames.set(e, s.name); }
     _lspEnds = ends;
   } catch (_) {
     if (gen === _gen) _lspEnds = new Set();
@@ -3073,6 +3250,8 @@ function _renderProblems() {
   const count = LS.problemCount(_problems.files);
   const tab = _win.sideTabs.problems;
   tab.lastChild.textContent = count.errors + count.warnings ? String(count.errors + count.warnings) : '';
+  _paintBarProblems();   // `B2581`
+  _paintServer(_activeDoc()?.doc.path || '');
   tab.classList.toggle('has-errors', count.errors > 0);
   // `B2522`: the count is said when it changes, and the tab's name carries it
   // (the red is not the only sign of an error).
@@ -3162,6 +3341,9 @@ function _commands() {
     ['Toggle screen reader support', '', flip('screen_reader')],
     ['Toggle folding arrows', '', flip('fold_gutter')],
     ['Toggle the current line’s highlight', '', flip('highlight_active_line')],
+    ['Toggle indent guides', '', flip('indent_guides')],
+    ['Toggle bracket colours', '', flip('bracket_colours')],
+    ['Toggle preview tabs', '', flip('preview_tabs')],
     ['Toggle bracket matching', '', flip('bracket_matching')],
     ['Toggle closing brackets and quotes', '', flip('close_brackets')],
     ['Toggle indenting with tabs', '', flip('indent_with_tabs')],
@@ -3581,42 +3763,71 @@ const TIMELINE_KINDS = { before: 'Before the first save', save: 'Saved', auto: '
 
 /** Every save, autosave and agent write of the open file, kept in the
  *  workstation apart from git. Pick one to see it against the file now, and
- *  put it back as an ordinary edit: unsaved, and Ctrl+Z takes it away. */
+ *  put it back as an ordinary edit: unsaved, and Ctrl+Z takes it away.
+ *  `B2582`: it opens as a tab beside the file rather than a box over it, so
+ *  the file stays a click away while the versions are compared. */
 async function _showTimeline() {
   const active = _activeDoc();
   if (!active) { _status('Open a file to see its timeline.', 'error'); return; }
   const { doc } = active;
+  const key = `timeline:${doc.path}`;
+  if (!_docs.has(key)) _docs.set(key, { path: key, of: doc.path, kind: 'timeline', pseudo: true, ed: [], size: 0 });
+  else _docs.get(key).versions = null;   // asked again: read the versions again
+  _show(_focus, key);
+}
+
+async function _paintTimeline(tdoc, box) {
   const project = _project;
-  let got;
-  try {
-    got = await _api(`/api/code/history?project=${_q(project)}&path=${_q(doc.path)}`);
-  } catch (e) { _status(e.message, 'error'); return; }
-  const versions = (got && got.versions) || [];
-  if (!versions.length) {
-    _status(`${_base(doc.path)} has no timeline yet: it starts with the next save.`, 'warn');
-    return;
-  }
-  const box = _el('div', 'cde-timeline');
+  const path = tdoc.of;
+  if (tdoc.mv) { tdoc.mv.destroy(); tdoc.mv = null; }
+  const head = _el('div', 'cde-timeline-head');
+  head.appendChild(_el('p', 'cde-timeline-note', 'Left: the version you picked. Right: the file in the editor now. '
+    + 'Putting a version back is an ordinary edit, so Ctrl+Z takes it away and nothing is saved until you save.'));
+  const back = _btn('Put this version back', () => {
+    if (tdoc.chosen && project === _project) _putBack(_docs.get(path) || { path }, tdoc.chosen.text, tdoc.chosen.v);
+  }, 'cde-btn-primary cde-timeline-back');
+  back.disabled = true;
+  head.appendChild(back);
+  const body = _el('div', 'cde-timeline');
   const list = _el('ul', 'cde-timeline-list');
   list.setAttribute('aria-label', 'Versions, newest first');
   const host = _el('div', 'cde-merge cde-timeline-diff');
-  box.append(list, host);
-  const lang = (doc.langOverride || E.languageFor(_cm, doc.path)).extension;
+  body.append(list, host);
+  box.append(head, body);
+  let versions = tdoc.versions;
+  if (!versions) {
+    list.appendChild(_el('li', 'cde-timeline-row cde-tree-loading', 'Reading the versions…'));
+    try {
+      const got = await _api(`/api/code/history?project=${_q(project)}&path=${_q(path)}`);
+      versions = (got && got.versions) || [];
+    } catch (e) { list.textContent = ''; list.appendChild(_el('li', 'cde-timeline-row', e.message)); return; }
+    if (project !== _project) return;
+    tdoc.versions = versions;
+    list.textContent = '';
+  }
+  if (!versions.length) {
+    list.appendChild(_el('li', 'cde-timeline-row', `${_base(path)} has no timeline yet: it starts with the next save.`));
+    return;
+  }
+  const source = _docs.get(path);
+  const lang = (source && source.langOverride ? source.langOverride : E.languageFor(_cm, path)).extension;
   const ro = [E.pantheonTheme(_cm), lang, _cm.view.lineNumbers(), _cm.view.EditorView.lineWrapping,
     _cm.state.EditorState.readOnly.of(true), _cm.view.EditorView.editable.of(false)];
-  let mv = null;
-  let chosen = null;
   const show = async (v, btn) => {
-    let body;
+    let got;
     try {
-      body = await _api(`/api/code/history/version?project=${_q(project)}&path=${_q(doc.path)}&id=${_q(v.id)}`);
+      got = await _api(`/api/code/history/version?project=${_q(project)}&path=${_q(path)}&id=${_q(v.id)}`);
     } catch (e) { _status(e.message, 'error'); return; }
-    chosen = { v, text: String(body.text) };
+    if (!box.isConnected) return;
+    tdoc.chosen = { v, text: String(got.text) };
+    tdoc.picked = v.id;
+    back.disabled = false;
     for (const b of list.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === btn));
-    if (mv) mv.destroy();
-    const st = _textState(doc);
-    mv = new _cm.merge.MergeView({
-      a: { doc: chosen.text, extensions: ro },
+    if (tdoc.mv) tdoc.mv.destroy();
+    const now = _docs.get(path);
+    const st = now && _textState(now);
+    tdoc.mv = new _cm.merge.MergeView({
+      a: { doc: tdoc.chosen.text, extensions: ro },
       b: { doc: st ? st.doc.toString() : '', extensions: ro },
       parent: host,
       highlightChanges: true,
@@ -3635,20 +3846,9 @@ async function _showTimeline() {
     btn.addEventListener('click', () => show(v, btn));
     li.appendChild(btn);
     list.appendChild(li);
-    if (!first) first = [v, btn];
+    if (!first || v.id === tdoc.picked) first = [v, btn];
   }
-  const asked = _dialog({
-    title: `Timeline of ${_base(doc.path)}`,
-    text: 'Left: the version you picked. Right: the file in the editor now. Putting a version back is an ordinary edit, so Ctrl+Z takes it away and nothing is saved until you save.',
-    node: box,
-    wide: true,
-    buttons: [{ id: 'restore', label: 'Put this version back', primary: true }, { id: 'close', label: 'Close' }],
-  });
   if (first) await show(first[0], first[1]);
-  const res = await asked;
-  if (mv) mv.destroy();
-  if (!res || res.button !== 'restore' || !chosen || project !== _project) return;
-  await _putBack(doc, chosen.text, chosen.v);
 }
 
 async function _putBack(doc, text, v) {
@@ -3811,6 +4011,10 @@ const SETTING_FORM = [
   ['sticky_scroll', 'Sticky scroll (the enclosing lines stay on top)'],
   ['highlight_active_line', 'Highlight the current line'],
   ['bracket_matching', 'Match brackets'],
+  // `B2578`, `B2579`
+  ['indent_guides', 'Indent guides'],
+  ['bracket_colours', 'Colour brackets by depth'],
+  ['preview_tabs', 'Preview tabs (one press of the tree opens a file the next one replaces)'],
   ['close_brackets', 'Close brackets and quotes as you type'],
   // `code-ide` P16: Tab completions.
   ['tab_complete', 'Tab completions (grey text at the cursor; Tab puts it in)'],
@@ -4275,7 +4479,7 @@ async function _setProject(path) {
 
 function _saveTabs() {
   if (!_project) return;
-  const open = [...new Set(_groups.flatMap((g) => g.paths))].filter((p) => !p.startsWith('preview:'));
+  const open = [...new Set(_groups.flatMap((g) => g.paths))].filter((p) => !_pseudo(p));
   try { localStorage.setItem(TABS_LS + _project, JSON.stringify(open.slice(0, 12))); } catch (_) { /* private mode */ }
 }
 
@@ -4292,6 +4496,8 @@ function _reset() {
   _focus = 0;
   _searchState.results = null;
   _lspEnds = null;
+  _lspNames = new Map();
+  _branch = '';
   _problems = { files: {}, seq: 0, servers: [] };
   clearTimeout(_pendingTimer);
   _pending = { files: new Map(), mine: [], asks: [] };
@@ -4318,7 +4524,48 @@ function _syncBar() {
   _win.indent.textContent = `${_settings.indent_with_tabs ? 'Tabs' : 'Spaces'}: ${_settings.tab_size}`;
   _win.keys.textContent = _settings.keymap === 'vim' ? 'Vim' : _settings.keymap === 'emacs' ? 'Emacs' : '';
   _win.keys.hidden = !_win.keys.textContent;
+  // `B2581`
+  _win.eol.textContent = text ? FL.eolLabel(doc.eol) : '';
+  _win.eol.title = text ? `Line endings: ${FL.eolLabel(doc.eol)}. The file is saved with the endings it came with.` : '';
+  _win.eol.hidden = !text;
+  _paintServer(text ? doc.path : '');
+  _paintBranch();
+  _paintBarProblems();
   _paintMode();
+  if (g) _paintCrumbs(g);
+}
+
+/** `B2581`: the file's language server, and whether it is running yet. */
+function _paintServer(path) {
+  const el = _win && _win.server;
+  if (!el) return;
+  const name = path && _lspFor(path) ? _lspName(path) : '';
+  el.hidden = !name;
+  if (!name) return;
+  const running = (_problems.servers || []).some((x) => x.name === name);
+  el.textContent = name;
+  el.classList.toggle('is-on', running);
+  el.title = running ? `Language server: ${name}, running` : `Language server: ${name}, starting`;
+  el.setAttribute('aria-label', el.title);
+}
+
+function _paintBranch() {
+  const el = _win && _win.branch;
+  if (!el) return;
+  el.hidden = !_branch;
+  el.querySelector('.cde-bar-branch-name').textContent = _branch;
+  el.setAttribute('aria-label', _branch ? `Branch ${_branch}. Open source control` : 'Source control');
+}
+
+function _paintBarProblems() {
+  const el = _win && _win.problemsBtn;
+  if (!el) return;
+  const count = LS.problemCount(_problems.files);
+  const any = count.errors + count.warnings > 0;
+  el.hidden = !any && !(_problems.servers || []).length;
+  el.querySelector('.cde-bar-problems-n').textContent = count.label || 'No problems';
+  el.classList.toggle('has-errors', count.errors > 0);
+  el.setAttribute('aria-label', `${count.label || 'No problems'}. Open Problems`);
 }
 
 function _syncTitle() {
@@ -4330,7 +4577,7 @@ function _syncTitle() {
   _win.projectName.title = _project ? `${_project}: switch project` : 'Open a project';
   _win.backBtn.hidden = !_project;
   _win.projectBtn.querySelector('.cde-project-label').textContent = _project ? _base(_project) : 'Open project';
-  codePage().follow({ project: _project, path: g && g.active && !g.active.startsWith('preview:') ? g.active : '' });
+  codePage().follow({ project: _project, path: g && g.active && !_pseudo(g.active) ? g.active : '' });
   const dirty = [..._docs.values()].filter(_dirty).length;
   if (dirty && !_win.status.classList.contains('cde-tone-error') && !_win.status.classList.contains('cde-tone-warn')) {
     _status(`${dirty} ${dirty === 1 ? 'file has' : 'files have'} unsaved changes`);
@@ -4561,6 +4808,8 @@ export async function openCode(opts = {}) {
     indexChanged: _indexChanged,
     filesChanged: (paths) => _changedByAgent(paths),
     onCount: (n) => { if (_win) _win.sideTabs.scm.lastChild.textContent = n ? String(n) : ''; },
+    // `B2581`: the branch, for the status bar.
+    onState: (st) => { _branch = branchLabel(st); _paintBranch(); },
   });
   _win.side.appendChild(_scm.node);
   _debug = createDebugPane({
@@ -4803,7 +5052,7 @@ function _togglePage() {
   const page = codePage();
   if (page.isShown()) return page.dock();
   const g = _groups[_focus];
-  return page.go({ project: _project, path: g && g.active && !g.active.startsWith('preview:') ? g.active : '' });
+  return page.go({ project: _project, path: g && g.active && !_pseudo(g.active) ? g.active : '' });
 }
 
 function _paintShowAll() {
@@ -4836,7 +5085,7 @@ export async function revealInTree(path = '') {
   if (!_win || !_project) return false;
   const g = _groups[_focus];
   const want = String(path || (g && g.active) || '');
-  if (!want || want.startsWith('preview:')) return false;
+  if (!want || _pseudo(want)) return false;
   const parts = want.split('/').filter(Boolean);
   const name = parts[parts.length - 1];
   const dirs = parts.slice(0, -1).map((_p, i) => parts.slice(0, i + 1).join('/'));
@@ -5188,7 +5437,7 @@ export function state() {
   return {
     open: !!_win,
     project: _project,
-    files: [...new Set(_groups.flatMap((x) => x.paths))].filter((p) => !p.startsWith('preview:')),
+    files: [...new Set(_groups.flatMap((x) => x.paths))].filter((p) => !_pseudo(p)),
     active: g ? g.active : '',
     unsaved: [..._docs.values()].filter(_dirty).map((d) => d.path),
   };

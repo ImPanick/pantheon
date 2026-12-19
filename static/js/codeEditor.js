@@ -19,6 +19,8 @@
 // a person or a model says it) becomes a mark that follows the text as it is
 // edited and goes when Apollo, or the person, clears it.
 
+import * as FL from './codeFeel.js';
+
 export const CM_URL = '/static/lib/codemirror/codemirror.min.js';
 let _loading = null;
 
@@ -744,6 +746,11 @@ export const DEFAULTS = Object.freeze({
   tab_complete: true, complete_model: '', complete_delay: 400,
   font_family: 'default', editor_theme: 'app', format_on_save: false,
   screen_reader: false,
+  // `B2578`: indent guides and brackets coloured by depth (`codeFeel.js`).
+  indent_guides: true, bracket_colours: true,
+  // `B2579`: a file opened with one press of the tree is a preview tab, which
+  // the next one replaces, until it is edited or pressed twice.
+  preview_tabs: true,
 });
 
 /**
@@ -773,7 +780,8 @@ export function setThemeSource(fn) { _themeVars = typeof fn === 'function' ? fn 
 
 /**
  * `B2337`: a file big enough to make the editor's extras slow. Past any of
- * these, the minimap, sticky scroll, line wrapping, bracket matching and the
+ * these, the minimap, sticky scroll, line wrapping, bracket matching, the
+ * indent guides, the bracket colours and the
  * whitespace marks are off for that file, whatever the settings say.
  */
 export const LARGE = Object.freeze({ chars: 1_000_000, lines: 50_000, line: 5_000 });
@@ -799,7 +807,8 @@ export function isLarge(doc) {
 export function forSize(settings, doc) {
   const s = settled(settings);
   if (!isLarge(doc)) return s;
-  return { ...s, minimap: false, sticky_scroll: false, word_wrap: false, bracket_matching: false, whitespace: 'none' };
+  return { ...s, minimap: false, sticky_scroll: false, word_wrap: false, bracket_matching: false, whitespace: 'none',
+    indent_guides: false, bracket_colours: false };
 }
 
 /** `B2337`: VS Code's keys that the standard set lacks. */
@@ -844,6 +853,8 @@ const SLOTS = {
   close_brackets: (cm, s) => (s.close_brackets
     ? [cm.autocomplete.closeBrackets(), cm.view.keymap.of(cm.autocomplete.closeBracketsKeymap)] : []),
   highlight_active_line: (cm, s) => (s.highlight_active_line ? cm.view.highlightActiveLine() : []),
+  indent_guides: (cm, s) => (s.indent_guides ? FL.indentGuides(cm) : []),
+  bracket_colours: (cm, s) => (s.bracket_colours ? FL.bracketColours(cm) : []),
   fold_gutter: (cm, s) => (s.fold_gutter ? cm.language.foldGutter({ openText: '⌄', closedText: '›' }) : []),
   whitespace: (cm, s) => (s.whitespace === 'all' ? [cm.view.highlightWhitespace(), cm.view.highlightTrailingWhitespace()]
     : s.whitespace === 'trailing' ? cm.view.highlightTrailingWhitespace() : []),
