@@ -384,7 +384,8 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     const complete = new Promise((r) => cdp.once('Tracing.tracingComplete', r));
     await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: {
       recordMode: 'recordAsMuchAsPossible',
-      includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline'] } });
+      includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline',
+        'disabled-by-default-devtools.timeline.invalidationTracking'] } });
     const inputs = await fn();
     await page.waitForTimeout(300);
     await cdp.send('Tracing.end');
@@ -421,7 +422,24 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       if (!slow.some((t) => e.ts >= t.ts && e.ts < t.end)) continue;
       causes.set(k, (causes.get(k) || 0) + (e.dur || 0) / 1000);
     }
+    // What made the page work out its styles again: the elements each
+    // recalculation styled, and the changes that asked for it, by reason,
+    // element and selector.
+    const styled = mine.filter((e) => e.name === 'UpdateLayoutTree');
+    const counts = styled.map((e) => (e.args && (e.args.elementCount || (e.args.endData && e.args.endData.elementCount))) || 0);
+    const asked = new Map();
+    for (const e of events) {
+      if (e.pid !== pid || !/InvalidationTracking/.test(e.name)) continue;
+      const d = (e.args && e.args.data) || {};
+      const sel = (d.selectors || []).map((x) => x.selector || '').filter(Boolean).slice(0, 2).join(' | ')
+        || (d.invalidationList || []).map((x) => (x.classes || []).concat(x.id ? ['#' + x.id] : []).join('.')).join(' | ');
+      const k = `${e.name.replace('InvalidationTracking', '')} ${d.reason || ''} <${String(d.nodeName || '').slice(0, 60)}> ${String(sel).slice(0, 120)}`;
+      asked.set(k, (asked.get(k) || 0) + 1);
+    }
     return { inputs, tasks: tasks.length, slowWork: slow.length,
+             restyles: styled.length, styledMost: Math.max(0, ...counts),
+             styledAll: counts.reduce((a, b) => a + b, 0),
+             restyledBy: [...asked.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([k, n]) => `${n} ${k}`),
              worstWork: Math.max(0, ...tasks.map((t) => t.ms)),
              slow: slow.map((t) => `${t.ms.toFixed(0)}ms`).slice(0, 30),
              causes: [...causes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, ms]) => `${ms.toFixed(1)}ms ${k}`) };
