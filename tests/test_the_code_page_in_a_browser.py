@@ -516,8 +516,14 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
           try { list = sh.cssRules; } catch (_) { list = null; }
           if (list) walk(list);
         }
-        const content = [...document.querySelectorAll('.cm-content')].find((el) => el.textContent.includes('class Shape0'));
-        if (!content) return { rules: rules.length, error: 'no editor' };
+        // What runs an animation on the page now: each running one asks for
+        // the page's styles again on every frame.
+        const animations = document.getAnimations().filter((a) => a.playState === 'running').map((a) => {
+          const t = a.effect && a.effect.target;
+          return `${a.animationName || a.constructor.name} on <${t ? t.tagName.toLowerCase() : '?'} class="${t ? String(t.className && t.className.baseVal !== undefined ? t.className.baseVal : t.className).slice(0, 80) : ''}"> ${t && t.isConnected && t.getClientRects().length ? 'shown' : 'not shown'}`;
+        }).slice(0, 30);
+        const content = document.querySelector('.cm-focused .cm-content') || [...document.querySelectorAll('.cm-content')].find((el) => el.textContent.includes('Shape'));
+        if (!content) return { rules: rules.length, animations, error: 'no editor' };
         const lines = [...content.querySelectorAll('.cm-line')].slice(0, 20);
         const work = (n) => {
           const t0 = performance.now();
@@ -549,7 +555,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
         rules.forEach(on);
         lines.forEach((l) => l.classList.remove('cm-probeLine'));
         each.sort((a, b) => b[0] - a[0]);
-        return { rules: rules.length, msPerChangeAll: +all.toFixed(2), msPerChangeNone: +none.toFixed(2),
+        return { rules: rules.length, animations, msPerChangeAll: +all.toFixed(2), msPerChangeNone: +none.toFixed(2),
                  worst: each.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`) };
       });
     }
