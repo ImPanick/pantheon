@@ -245,6 +245,20 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       live.push(`${r.request().method()} ${r.url().split('/api/code/')[1].split('?')[0]} ${r.status()} ${body}`);
     };
     page.on('response', onResp);
+    // Whether the kept line is ever on the page after the reload, and when it goes.
+    await page.addInitScript(() => {
+      window.__seen = [];
+      const tick = () => {
+        const els = [...document.querySelectorAll('.cm-content')];
+        const has = els.some((e) => e.textContent.includes('# kept through a reload'));
+        const last = window.__seen[window.__seen.length - 1];
+        if (!last || last.has !== has || last.n !== els.length) {
+          window.__seen.push({ t: Math.round(performance.now()), has, n: els.length,
+            status: (document.querySelector('.cde-status') || {}).textContent || '' });
+        }
+      };
+      new MutationObserver(tick).observe(document, { subtree: true, childList: true, characterData: true });
+    });
     await page.reload({ waitUntil: 'load' });
     out.keptThroughReload = await editorWith('# kept through a reload');
     page.off('response', onResp);
@@ -252,7 +266,8 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       out.afterReload = await page.evaluate(() => ({
         editors: [...document.querySelectorAll('.cm-content')].map((el) => el.textContent.slice(-200)),
         status: (document.querySelector('.cde-status') || {}).textContent || null }));
-      out.liveCalls = live;
+      out.liveCalls = live.map((x) => x.slice(0, 160));
+      out.seen = await page.evaluate(() => window.__seen);
       const r = await page.request.get(BASE + '/api/code/file?project=' + encodeURIComponent(PROJECT) + '&path=small.py');
       out.onDisk = (await r.json()).text;
       const k = await page.request.get(BASE + '/api/code/live/kept?project=' + encodeURIComponent(PROJECT));
@@ -312,7 +327,7 @@ def test_unsaved_text_survives_a_reload(run):
     assert run["refocused"] is True
     assert run["typedBeforeReload"] is True, run.get("focusBeforeReload")
     if run["keptThroughReload"] is not True:
-        for k in ("afterReload", "kept", "liveCalls"):
+        for k in ("afterReload", "kept", "liveCalls", "seen"):
             print(k, json.dumps(run.get(k), indent=1))
     assert run["keptThroughReload"] is True
 
