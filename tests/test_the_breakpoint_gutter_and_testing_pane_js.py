@@ -99,6 +99,7 @@ console.log(JSON.stringify(out));
 def result(tmp_path_factory):
     d = tmp_path_factory.mktemp("code-debug")
     shutil.copy(ROOT / "static" / "js" / "codeEditor.js", d / "codeEditor.js")
+    shutil.copy(ROOT / "static" / "js" / "codeFeel.js", d / "codeFeel.js")
     shutil.copy(ROOT / "static" / "js" / "codeDebug.js", d / "codeDebug.js")
     shutil.copy(ROOT / "static" / "lib" / "codemirror" / "codemirror.min.js", d / "cm.js")
     (d / "run.mjs").write_text(SCRIPT, encoding="utf-8")

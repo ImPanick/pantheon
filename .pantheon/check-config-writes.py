@@ -168,6 +168,14 @@ STORES: dict[tuple[str, str], tuple[str, str]] = {
         REBUILDABLE, "cookbook serve state"),
     ("routes/cookbook_routes.py", "_cookbook_state_path"): (
         REBUILDABLE, "cookbook serve state"),
+    # `B2573`, `B2575`: each write is the whole copy, made from what is in
+    # memory (an open document's unsaved text, a terminal's tail), never merged
+    # with what the file held, so writing over a corrupt one is the repair. A
+    # corrupt copy is read as no copy.
+    ("src/code_hot_exit.py", "_file(room, path)"): (
+        REBUILDABLE, "an open file's unsaved text, written whole from the live document"),
+    ("src/code_term_keep.py", "fp"): (
+        REBUILDABLE, "a terminal's tail, written whole from memory"),
 }
 
 # ── `B1008` · a guarded store written with no writer at all ─────────────────

@@ -322,6 +322,9 @@ class LiveDoc:
         self._event: Optional[asyncio.Event] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._flush_task: Optional[asyncio.Task] = None
+        self._keep_task: Optional[asyncio.Task] = None   # `B2573`: hot exit
+        self.keep_at = 0.0
+        self.restored: Optional[Dict[str, Any]] = None    # `B2573`: what came back
 
     # Loop-bound objects are made on the loop that uses them.
     def _bind(self) -> None:
@@ -331,6 +334,7 @@ class LiveDoc:
             self._lock = asyncio.Lock()
             self._event = asyncio.Event()
             self._flush_task = None
+            self._keep_task = None
 
     @property
     def lock(self) -> asyncio.Lock:
@@ -451,6 +455,7 @@ class LiveDoc:
         at = _u16_len(self.text[: _map(edits, last[1], True)])
         peer.sel = {"anchor": at, "head": at, "version": self.version}
         self._bump()
+        _keep_soon(self)
         return True
 
 
@@ -528,20 +533,106 @@ async def _read_disk_eol(client, account: str, path: str) -> Optional[Tuple[str,
         return None
 
 
-async def flush(doc: LiveDoc) -> bool:
+# ── hot exit (`code-ide` P37, `B2573`, `src/code_hot_exit.py`) ───────────────
+
+def _forget_kept(doc: LiveDoc) -> None:
+    from src import code_hot_exit as HX
+    HX.drop(doc.room, doc.path)
+
+
+def _keep_soon(doc: LiveDoc) -> None:
+    """A moment after the text last changed, keep it in Pantheon's data folder
+    if it differs from the file, or let the kept copy go if it no longer does."""
+    try:
+        doc._bind()
+    except RuntimeError:
+        return   # no loop: nothing typed through the routes
+    doc.keep_at = time.monotonic()
+    if doc._keep_task is not None and not doc._keep_task.done():
+        return
+    from src import code_hot_exit as HX
+
+    async def later():
+        try:
+            while True:
+                await asyncio.sleep(HX.KEEP_DELAY_S)
+                if doc.gone:
+                    return
+                if time.monotonic() - doc.keep_at < HX.KEEP_DELAY_S:
+                    continue
+                if doc.unsaved():
+                    text, base, eol = doc.text, doc.disk_text, doc.eol
+                    await asyncio.to_thread(HX.keep, doc.room, doc.path, text=text, base=base, eol=eol)
+                    if not doc.unsaved() or doc.gone:
+                        # Saved, or let go, while it was being kept: no copy outlives that.
+                        await asyncio.to_thread(HX.drop, doc.room, doc.path)
+                else:
+                    await asyncio.to_thread(HX.drop, doc.room, doc.path)
+                if time.monotonic() - doc.keep_at >= HX.KEEP_DELAY_S:
+                    return
+        except Exception as e:  # noqa: BLE001 — the next change keeps it again
+            logger.warning("live document %s: unsaved text not kept: %s", doc.path, type(e).__name__)
+
+    doc._keep_task = asyncio.get_running_loop().create_task(later())
+
+
+def _restore_kept(doc: LiveDoc) -> None:
+    """A document just made from its file: put back unsaved text kept for it."""
+    from src import code_hot_exit as HX
+    kept = HX.recall(doc.room, doc.path)
+    if kept is None:
+        return
+    text = HX.restored_text(kept, doc.disk_text)
+    if text is None or len(text.encode("utf-8")) > LIVE_MAX_BYTES:
+        HX.drop(doc.room, doc.path)
+        return
+    doc.text = text
+    doc.restored = {"at": kept["at"], "merged": kept["base"] != doc.disk_text}
+
+
+def _record_soon(doc: LiveDoc, data: bytes, *, kind: str, who: str = "",
+                 before: Optional[bytes] = None) -> None:
+    """`B2574`: put what was just written in the file's local timeline, without
+    holding up the write (`src/code_history.py`)."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    client, account, path = doc.client, doc.account, doc.path
+
+    async def go():
+        from src import code_history as H
+        from src.agent_tools.workstation_tools import _home_path
+        try:
+            home = await _home_path(client, account)
+            await H.record(client, account, home, path, data, kind=kind, who=who, before=before)
+        except Exception as e:  # noqa: BLE001 — the file is written; only its timeline misses a step
+            logger.info("live document %s: not put in its timeline: %s", path, type(e).__name__)
+
+    _timeline_tasks.add(t := loop.create_task(go()))
+    t.add_done_callback(_timeline_tasks.discard)
+
+
+_timeline_tasks: "set[asyncio.Task]" = set()
+
+
+async def flush(doc: LiveDoc, *, kind: str = "auto", who: str = "") -> bool:
     """Write the document to disk if it differs; True when it wrote."""
     async with doc.lock:
-        return await _flush_locked(doc)
+        return await _flush_locked(doc, kind=kind, who=who)
 
 
-async def _flush_locked(doc: LiveDoc) -> bool:
+async def _flush_locked(doc: LiveDoc, *, kind: str = "auto", who: str = "") -> bool:
     doc.dirty_at = None
     if doc.text == doc.disk_text:
         return False
     text = doc.text
-    await doc.client.write(doc.account, doc.path, on_disk(text, doc.eol).encode("utf-8"), make_dirs=True)
+    data = on_disk(text, doc.eol).encode("utf-8")
+    await doc.client.write(doc.account, doc.path, data, make_dirs=True)
+    _record_soon(doc, data, kind=kind, who=who, before=on_disk(doc.disk_text, doc.eol).encode("utf-8"))
     doc.disk_text = text
     doc.disk_sha = _sha(text)
+    _forget_kept(doc)   # `B2573`: the file holds it now
     doc._bump()   # `B2443`: editors waiting on a pull see it saved
     return True
 
@@ -619,11 +710,17 @@ async def join(client, account: str, path: str, *, user: str, name: str, client_
         if got is None:
             raise LiveError(415, "This file isn't text the editor can share live.")
         text, eol = got
-        doc = _docs.setdefault((key, path), LiveDoc(account, path, client, text, room=key))
+        made = LiveDoc(account, path, client, text, room=key)
+        doc = _docs.setdefault((key, path), made)
         if doc.gone:
-            doc = _docs[(key, path)] = LiveDoc(account, path, client, text, room=key)
+            doc = _docs[(key, path)] = made
         if doc.version == 0:
             doc.eol = eol
+        if doc is made:
+            try:
+                await asyncio.to_thread(_restore_kept, doc)
+            except Exception as e:  # noqa: BLE001 — the file opens as it is; the copy stays
+                logger.warning("live document %s: unsaved text not restored: %s", path, type(e).__name__)
     async with doc.lock:
         doc._forget_old()
         peer = doc.peers.get(cid)
@@ -638,8 +735,13 @@ async def join(client, account: str, path: str, *, user: str, name: str, client_
             peer.autosave = auto
         doc._bump()
         _roster_soon()
-        return {"version": doc.version, "text": doc.text, "client": cid, "color": peer.color,
-                "peers": doc.peer_list(cid), "unsaved": doc.unsaved()}
+        out = {"version": doc.version, "text": doc.text, "client": cid, "color": peer.color,
+               "peers": doc.peer_list(cid), "unsaved": doc.unsaved()}
+        if doc.unsaved():
+            out["disk"] = doc.disk_text   # `B2573`: what the file holds, for the editor's marks
+        if doc.restored is not None:
+            out["restored"], doc.restored = doc.restored, None   # said once, to who opened it
+        return out
 
 
 def _peer(doc: LiveDoc, cid: str, user: str) -> Peer:
@@ -686,8 +788,10 @@ async def push(account: str, path: str, *, user: str, client_id: Any, version: A
             if s is not None:
                 peer.sel = s
                 doc._bump()
-    if ok and updates and doc.autosaves():
-        _schedule_flush(doc)
+    if ok and updates:
+        _keep_soon(doc)   # `B2573`
+        if doc.autosaves():
+            _schedule_flush(doc)
     return {"ok": ok, "version": doc.version, "unsaved": doc.unsaved()}
 
 
@@ -749,7 +853,7 @@ async def save(account: str, path: str, *, user: str, client_id: Any) -> Dict[st
     async with doc.lock:
         _peer(doc, _client_id(client_id), user)
         await check_disk_locked(doc)
-        await _flush_locked(doc)
+        await _flush_locked(doc, kind="save", who=user)
         # The file's own hash, endings and all, so a later plain save's base matches it.
         return {"version": doc.version, "sha256": _sha(on_disk(doc.disk_text, doc.eol)),
                 "unsaved": doc.unsaved()}
@@ -782,7 +886,10 @@ async def leave(account: str, path: str, *, user: str, client_id: Any,
         if not doc.people():
             try:
                 if keep:
-                    await _flush_locked(doc)
+                    await _flush_locked(doc, kind="save", who=user)
+                else:
+                    # `B2573`: Don't save, or autosave off and not saved: they let it go.
+                    await asyncio.to_thread(_forget_kept, doc)
             finally:
                 doc.gone = True
                 _docs.pop((doc.room, path), None)
@@ -827,6 +934,10 @@ class AgentTurn:
                     doc.last_check = time.monotonic()
                     if disk is not None and _sha(disk) != doc.disk_sha:
                         if doc.path in wrote:
+                            # `B2574`: what the agent wrote, as it wrote it, in the file's timeline.
+                            _record_soon(doc, on_disk(disk, doc.eol).encode("utf-8"), kind="agent",
+                                         who=self.name or self.key,
+                                         before=on_disk(before, doc.eol).encode("utf-8"))
                             doc.merge_disk(before, disk, client_id=f"agent-{_slug(self.key)}",
                                            who=f"agent:{self.key}", name=self.name, kind="agent")
                         else:
@@ -1076,6 +1187,8 @@ _listen()
 
 
 def _reset_for_tests() -> None:
+    from src import code_hot_exit
+    code_hot_exit._reset_for_tests()
     _docs.clear()
     _rooms_elsewhere.clear()
     _rooms_told.clear()

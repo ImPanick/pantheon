@@ -9,6 +9,9 @@
 // workstation read by offset, so reopening the window, or the page, lists the
 // processes again and replays what each printed; a process ends only when
 // its tab is closed (or the workstation is reset), never when the window is.
+// A workstation restart ends the shells; Pantheon keeps each one's tail
+// (`B2575`, `src/code_term_keep.py`) and it comes back as a new shell in the
+// same folder, what it printed before shown first.
 //
 // Processes that are not terminals (a language server, a debug adapter, a
 // long job started elsewhere) show as read-only tabs: their output, nothing
@@ -559,6 +562,7 @@ export function createTerminalPanel(opts) {
       added = true;
       await _attach(s);
     }
+    if (await _revive(got && got.revive)) added = true;
     if (added) {
       if (!_active) {
         const first = [...sessions.values()].find(_shown);
@@ -569,6 +573,35 @@ export function createTerminalPanel(opts) {
       }
       _renderTabs();
     }
+  }
+
+  // `B2575`: the terminals a workstation restart ended come back as new shells
+  // in the same folder, under the same title, with what they printed before
+  // shown first. Only this project's: another project's wait for it.
+  async function _revive(rows) {
+    const project = opts.project && opts.project();
+    if (!project || !Array.isArray(rows)) return false;
+    let added = false;
+    for (const r of rows) {
+      if (!r || !inProject(String(r.cwd || '').replace(/\/+$/, ''), _roots)) continue;
+      let proc;
+      try {
+        proc = await api('/api/code/term/open', {
+          method: 'POST',
+          body: { project, revive: r.key, title: String(r.title || 'Terminal'), ..._measure() },
+        });
+      } catch (_) { continue; }   // let go meanwhile, or the folder is gone: nothing to bring back
+      const s = _session(proc);
+      await _mount(s);
+      const tail = b64ToBytes(r.tail_b64);
+      if (tail.length) s.term.write(tail);
+      const when = r.at ? new Date(r.at * 1000).toLocaleString() : '';
+      s.term.write(`\r\n\x1b[0m\x1b[2m[The workstation restarted${when ? ` after ${when}` : ''}. `
+        + 'This is a new shell in the same folder; the output above is from before.]\x1b[0m\r\n');
+      await _attach(s);
+      added = true;
+    }
+    return added;
   }
 
   function show() {
