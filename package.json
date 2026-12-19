@@ -9,6 +9,7 @@
     "acorn": "8.19.0"
   },
   "devDependencies": {
-    "@antithesishq/bombadil": "^0.8.1"
+    "@antithesishq/bombadil": "^0.8.1",
+    "playwright": "1.66.1"
   }
 }

@@ -318,6 +318,7 @@ class LiveDoc:
         self.last_check = time.monotonic()
         self.dirty_at: Optional[float] = None
         self.gone = False
+        self.let_go = False   # `B2573`: Don't save; no kept copy outlives it
         self._lock: Optional[asyncio.Lock] = None
         self._event: Optional[asyncio.Event] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -563,8 +564,11 @@ def _keep_soon(doc: LiveDoc) -> None:
                 if doc.unsaved():
                     text, base, eol = doc.text, doc.disk_text, doc.eol
                     await asyncio.to_thread(HX.keep, doc.room, doc.path, text=text, base=base, eol=eol)
-                    if not doc.unsaved() or doc.gone:
+                    if not doc.unsaved() or doc.let_go:
                         # Saved, or let go, while it was being kept: no copy outlives that.
+                        # (`B2600`: not merely gone. A tab closed while its write was cut
+                        # leaves the document gone and its text unsaved, and that text
+                        # is exactly what hot exit is for.)
                         await asyncio.to_thread(HX.drop, doc.room, doc.path)
                 else:
                     await asyncio.to_thread(HX.drop, doc.room, doc.path)
@@ -574,6 +578,16 @@ def _keep_soon(doc: LiveDoc) -> None:
             logger.warning("live document %s: unsaved text not kept: %s", doc.path, type(e).__name__)
 
     doc._keep_task = asyncio.get_running_loop().create_task(later())
+
+
+def _keep_now(doc: LiveDoc) -> None:
+    """`B2600`: keep the unsaved text at once, without the keep delay. For a
+    write that was cut on the way to the file while the document is going: the
+    delayed keep would find it gone and the text typed in the last moment
+    would be lost."""
+    from src import code_hot_exit as HX
+    if doc.unsaved() and not doc.let_go:
+        HX.keep(doc.room, doc.path, text=doc.text, base=doc.disk_text, eol=doc.eol)
 
 
 def _restore_kept(doc: LiveDoc) -> None:
@@ -886,9 +900,17 @@ async def leave(account: str, path: str, *, user: str, client_id: Any,
         if not doc.people():
             try:
                 if keep:
-                    await _flush_locked(doc, kind="save", who=user)
+                    try:
+                        await _flush_locked(doc, kind="save", who=user)
+                    except BaseException:
+                        # `B2600`: the write was cut (the workstation went mid-save).
+                        # The document goes with this tab, so keep its text now: the
+                        # next open puts it back as unsaved.
+                        await asyncio.to_thread(_keep_now, doc)
+                        raise
                 else:
                     # `B2573`: Don't save, or autosave off and not saved: they let it go.
+                    doc.let_go = True
                     await asyncio.to_thread(_forget_kept, doc)
             finally:
                 doc.gone = True

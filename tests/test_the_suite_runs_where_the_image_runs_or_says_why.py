@@ -38,7 +38,9 @@ def contract():
 def test_the_tree_holds(contract):
     assert contract.image_python() == "3.14"
     # `B2458`: `postgres` runs the tests that need a Postgres server, on the image's Python too.
-    assert set(contract.suite_jobs()) == {"ci.yml:python-tests", "ci.yml:law16-egress", "ci.yml:postgres"}
+    # `B2604`: `code-browser` runs the Code page in a real browser, on it as well.
+    assert set(contract.suite_jobs()) == {"ci.yml:python-tests", "ci.yml:law16-egress", "ci.yml:postgres",
+                                          "ci.yml:code-browser"}
     assert contract.rule_suite_runs_where_the_image_runs() == []
 
 

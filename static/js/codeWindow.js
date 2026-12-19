@@ -2779,7 +2779,9 @@ async function _replaceInFiles() {
 
 async function _fileList() {
   if (_files) return _files;
-  const got = await _api('/api/code/search', { method: 'POST', body: { project: _project, action: 'files', max_results: 50000 } });
+  // `B2603`: the workstation's whole cap (`SEARCH_MAX_FILES`), so every file of a
+  // 100,000-file project can be found by name, not the first 50,000.
+  const got = await _api('/api/code/search', { method: 'POST', body: { project: _project, action: 'files', max_results: 200000 } });
   _files = got.files || [];
   return _files;
 }
