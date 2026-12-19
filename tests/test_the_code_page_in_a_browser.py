@@ -14,8 +14,8 @@ Chromium is missing.
 What a person would see break, each checked in the browser:
   * the page opens a project's file from its address, with the file's text in
     the editor and no script error;
-  * the page's own work on a keystroke fits in one frame (16 ms) for 95 keys
-    in 100, by the browser's Event Timing, in an ordinary file and in a 10 MB
+  * the page's own work on a keystroke fits in one frame (16 ms) for 9 keys
+    in 10, and no key's takes 50 ms (the owner's line for CI, 2026-12-19), by the browser's Event Timing, in an ordinary file and in a 10 MB
     one; the time to the next paint, which on a CI runner without a GPU is
     mostly drawing, is reported beside it (`B2603`, the budget's whole keystroke; its state half is held
     under node by `tests/test_the_code_editor_keeps_up_with_typing.py`);
@@ -44,6 +44,10 @@ from tests.helpers.workstation_daemon import running_workstation
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAME_MS = 16.0   # one frame at 60 Hz; the Event Timing threshold is the same 16 ms
+#: The owner, 2026-12-19, choosing how CI holds the keystroke budget on a
+#: runner that draws without a GPU: "9 in 10, none over 50".
+SLOW_SHARE = 0.10
+CAP_MS = 50.0
 USER = "coder"
 PASSWORD = "coder-pass-1"
 TEN_MB = 10 * 1024 * 1024
@@ -316,13 +320,15 @@ def test_the_page_opens_a_file_from_its_address_with_no_script_error(run):
 
 
 def test_a_keystroke_lands_within_a_frame(run):
-    """The page's own work on a key under a frame, for 95 keys in 100: every
-    key typed landed (the save after it found the text), and the key events
-    whose work took a frame or more are under one in twenty."""
+    """The page's own work on a key under a frame for 9 keys in 10, and none
+    over 50 ms: every key typed landed (the save after it found the text), the
+    key events whose work took a frame or more are at most one in ten, and
+    the slowest is under 50 ms."""
     assert run["focusedSmall"] is True
     got = run["small"]
     assert run["saved"] is True, "every key landed: the saved file has the typed text"
-    assert got["slowWork"] <= got["keys"] * 0.05, f"{got}; profile: {run.get('profile')}"
+    assert got["slowWork"] <= got["keys"] * SLOW_SHARE, f"{got}; profile: {run.get('profile')}"
+    assert got["worstWork"] < CAP_MS, f"{got}; profile: {run.get('profile')}"
 
 
 def test_ctrl_s_writes_the_file_in_the_workstation(run, served):
@@ -344,4 +350,5 @@ def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
     assert run["focusedHuge"] is True
     assert run["hugeTyped"] is True, "every key landed"
     got = run["huge"]
-    assert got["slowWork"] <= got["keys"] * 0.05, got
+    assert got["slowWork"] <= got["keys"] * SLOW_SHARE, got
+    assert got["worstWork"] < CAP_MS, got

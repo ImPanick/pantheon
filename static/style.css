@@ -54076,6 +54076,13 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-host { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--hl-bg, var(--panel)); }
 .cde-host > .cm-editor { flex: 1 1 auto; min-height: 0; }
 .cde-host > .cm-editor[hidden] { display: none; }
+/* `B2607` (`code-ide` P38): what is typed lays out the editor's scroller and
+   nothing around it. Without this, a keystroke that changed a line's width
+   dirtied the page around the editor and the editor's own measuring then laid
+   out the whole Code page: the browser test's profile put most of each slow
+   key in layout. The tooltips live beside the scroller, not in it, so they
+   keep their place on the page. */
+.cde-host .cm-scroller { contain: layout paint; }
 .cde-other { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .cde-other[hidden] { display: none; }
 .cde-other-in { padding: 16px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; height: 100%; box-sizing: border-box; }
