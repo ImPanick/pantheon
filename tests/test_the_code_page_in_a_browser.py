@@ -566,10 +566,18 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
           without.push([again - ms, x.sel]);
         }
         without.sort((a, b) => b[0] - a[0]);
+        // Rules whose \`:has()\` is asked of the page itself (\`html\`, \`:root\`,
+        // \`body\`) look through the whole page each time they are asked.
+        const top = rules.filter((x) => /(^|,\s*)(html|:root|body)[^\s,>+~]*:has\(/.test(x.sel));
+        top.forEach(off);
+        work(5);
+        const withoutTop = work(20);
+        top.forEach(on);
         lines.forEach((l) => l.classList.remove('cm-probeLine'));
         each.sort((a, b) => b[0] - a[0]);
         return { rules: rules.length, animations, msPerChangeAll: +all.toFixed(2), msPerChangeNone: +none.toFixed(2),
                  worst: each.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`),
+                 topRules: top.map((x) => x.sel.slice(0, 120)), msPerChangeWithoutTop: +withoutTop.toFixed(2),
                  savedWithout: without.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`) };
       });
     }
