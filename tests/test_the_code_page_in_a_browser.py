@@ -589,6 +589,33 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
           return out.some((a) => /\[style/.test(a) || /(^|[\s>+~(,])(\*|:not\()/.test(a)
             || /(^|[\s>+~(,])(div|span|svg|input|textarea|label|button)(?![\w-])/.test(a));
         };
+        // A fresh nest of elements in the editor, made while the page-wide
+        // rules are off: a \`:has()\` asked of the page marks every element it
+        // looked through, for good, so only a subtree they never saw shows
+        // what an editor change costs without them.
+        const fresh = (n) => {
+          let at = lines[0];
+          for (let d = 0; d < 6; d += 1) { const c = document.createElement('span'); c.className = 'cm-probeNest'; at.appendChild(c); at = c; }
+          const leaf = at;
+          const t0 = performance.now();
+          for (let i = 0; i < n; i += 1) {
+            const span = document.createElement('span');
+            span.className = 'cm-probe';
+            leaf.appendChild(span);
+            leaf.classList.toggle('cm-probeLine');
+            getComputedStyle(span).color;
+            span.remove();
+            getComputedStyle(leaf).color;
+          }
+          const ms = (performance.now() - t0) / n;
+          lines[0].querySelectorAll(':scope > .cm-probeNest').forEach((x) => x.remove());
+          return ms;
+        };
+        const freshAll = fresh(20);
+        top.forEach(off);
+        getComputedStyle(lines[0]).color;
+        const freshWithoutTop = fresh(20);
+        top.forEach(on);
         const broad = rules.filter((x) => watchAll(x.sel));
         broad.forEach(off);
         work(5);
@@ -599,6 +626,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
         return { rules: rules.length, animations, msPerChangeAll: +all.toFixed(2), msPerChangeNone: +none.toFixed(2),
                  worst: each.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`),
                  topRules: top.map((x) => x.sel.slice(0, 120)), msPerChangeWithoutTop: +withoutTop.toFixed(2),
+                 msFreshAll: +freshAll.toFixed(2), msFreshWithoutTop: +freshWithoutTop.toFixed(2),
                  broadRules: broad.map((x) => x.sel.slice(0, 120)), msPerChangeWithoutBroad: +withoutBroad.toFixed(2),
                  savedWithout: without.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`) };
       });
