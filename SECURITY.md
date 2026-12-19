@@ -82,7 +82,7 @@ Four automated things run without anyone starting them. [`docs/security-ci.md`](
 - **pip-audit** scans every pinned Python dependency against the advisory database, on pull requests and on pushes to `main`, and **blocks** — a finding with no entry in [`.pantheon/dependency-advisories.toml`](.pantheon/dependency-advisories.toml) fails the job, and so does an entry whose finding is no longer reported. What it reads is `requirements.txt`, `requirements-optional.txt`, `requirements-image.txt`, `requirements-voice.txt` (the image's speech set), `requirements-dev.txt` (the test runner CI installs, never the image) **and** the three Real-ESRGAN wheel pins, which live in a shell variable in `docker/build-realesrgan-wheels.sh` and are read out of it by `.pantheon/audit-dependencies.py` rather than copied into a second list. That last part is deliberate: those three packages go into every image and appear in no requirements file, which is how the `basicsr` advisory below came to be visible only to someone who thought to run `pip-audit` inside a running container by hand.
 - **Trivy** scans the built container image — everything installed into it, including anything a `pip install` at runtime dragged in that no requirements file names. Advisory, and findings land in the repository's Security tab.
 
-### One accepted risk: `basicsr` 1.4.2 (CVE-2024-27763)
+### Accepted risk: `basicsr` 1.4.2 (CVE-2024-27763)
 
 Stated here rather than left for you to find in a scan.
 
@@ -95,6 +95,16 @@ Stated here rather than left for you to find in a scan.
 **The decision.** Accepted, not mitigated, because there is nothing to upgrade to and vendoring a fork of a dormant 2022 package to patch a code path we never call would be a larger risk than the one it removes. Revisit if upstream releases again, if Real-ESRGAN gains a maintained replacement, or if anything in this tree ever calls `basicsr`'s distributed entry point — that last one changes the answer.
 
 **And the acceptance expires.** The register entry carries a `review_by` date and `.pantheon/check-pins.py` fails once it is past, so nobody renews this by not looking at it. The same checker fails if `docker/build-realesrgan-wheels.sh` stops pinning `basicsr==1.4.2` — a suppression that has outlived the dependency it excuses is exactly as misleading as one that never had a reason — so a future bump of that pin is noticed by the gate rather than by someone remembering this paragraph exists.
+
+### Accepted risk until 2027-01-19: `orjson` 3.13.0 (four advisories)
+
+**What ships.** `requirements.txt` pins `orjson==3.13.0`. Pantheon never imports it; `chromadb-client` does, on every call to the Chroma server: request bodies go through `orjson.dumps`, responses through `orjson.loads`.
+
+**What the bugs are.** PYSEC-2026-4404 and PYSEC-2026-4406 are heap overflows in `orjson.dumps()` for crafted lists and nested arrays. PYSEC-2026-4403 lets two keys with the same 64-bit hash swap fields in `orjson.loads()`. PYSEC-2026-4405 is a read of freed memory when `orjson.loads()` is given a released `memoryview`, which the Chroma client never passes.
+
+**Why it is not fixed.** 3.13.0 is the newest release and none of the four has a fixed version. Every release back to 3.9 carries two of them, so an older pin is no cleaner.
+
+**How far it reaches.** The `loads` bugs need a crafted response from your own Chroma server. The `dumps` bugs are reachable in principle, because documents, mail and web pages you index go into those request bodies. That is why this acceptance lasts thirty days (`D-2026-12-19-01`), not six months: on 2027-01-19 `.pantheon/check-pins.py` fails until someone checks for a fixed orjson again, and the blocking audit fails as soon as one of these advisories stops being reported.
 
 ## Deployment Guidance
 

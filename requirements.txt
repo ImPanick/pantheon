@@ -87,6 +87,11 @@ pydantic==2.14.4
 # the pin stays so the image resolves the version this tree is tested with
 # (`B1548`).
 pydantic-settings==2.16.4
+# `B2593`. Not imported: `chromadb-client` (>=3.9.12) requires it. Pinned so
+# the accepted risk in `.pantheon/dependency-advisories.toml` names the exact
+# version it reasons about (four advisories, no fixed release yet; reviewed by
+# 2027-01-19, `D-2026-12-19-01`).
+orjson==3.13.0
 SQLAlchemy==2.1.10
 # `B1743`. 6.19.0 carries eighteen advisories (crafted PDFs that loop forever
 # in the xref, trailer, outline and object-cloning readers), each reachable
