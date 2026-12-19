@@ -807,6 +807,34 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            # `B2595` (`src/agent_tools/telemetry_tools.py`).
+            "name": "telemetry",
+            "description": (
+                "How the person's servers and network are doing, read from the Prometheus or "
+                "Grafana an admin linked. sources lists them; query runs PromQL now; range runs "
+                "PromQL over the last minutes and answers min/max/mean/p95/last per series; "
+                "alerts lists firing and pending; targets lists scrape targets that are down. "
+                "Read-only."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": ["sources", "query", "range", "alerts", "targets"],
+                               "description": "What to read."},
+                    "promql": {"type": "string",
+                               "description": "query, range: PromQL, like up == 0."},
+                    "minutes": {"type": "integer", "description": "range: how far back (60)."},
+                    "source": {"type": "string",
+                               "description": "A source's name, when there is more than one."},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             # `P27-07`. A command with vault logins (`src/agent_tools/login_shell_tools.py`).
             "name": "shell_with_login",
             "description": (

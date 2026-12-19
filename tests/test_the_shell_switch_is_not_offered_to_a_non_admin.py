@@ -297,4 +297,6 @@ def test_users_offers_no_shell_switch_and_says_where_the_shell_is(auth, tmp_path
             # `B2553`: making groups of people, last for the same reason.
             "can_create_groups",
             # `B2559`: publishing templates for everyone, last for the same reason.
-            "can_publish_templates"]
+            "can_publish_templates",
+            # `B2595`: reading the linked telemetry, last for the same reason.
+            "can_query_telemetry"]

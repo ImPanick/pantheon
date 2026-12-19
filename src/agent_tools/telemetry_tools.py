@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""`telemetry` — how the person's servers and network are doing, read from the
+Prometheus or Grafana an admin linked. `B2595`, phase 1 of the telemetry plan.
+
+The owner, 2026-12-19: *"giving the agent a real actionable 'hows my
+network/servers etc' capability"*. Five actions, every one a read:
+
+  * **sources** — the linked sources the agent may ask, by name.
+  * **query** — a PromQL instant query; each series and its value, the
+    highest first.
+  * **range** — a PromQL range query over the last N minutes, answered as a
+    summary per series (min, max, mean, p95, last, change, missing steps)
+    worked out here, so a small local model reads facts and not hundreds of
+    points. `raw: true` adds a thinned list of points.
+  * **alerts** — what is firing and pending, with labels and the summary.
+  * **targets** — which scrape targets are up and which are not, and why.
+
+The tool reads; it never changes a host. Acting on what it finds goes through
+the tools that already do that, under their own approvals (the workstation
+shell, `shell_with_login`, `network reach`, a Board issue).
+
+Offered to a person who holds `can_query_telemetry` (every admin does) when
+at least one source is linked and on.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from typing import Any, Dict, Optional, Tuple
+
+TOOL_NAME = "telemetry"
+ACTIONS = ("sources", "query", "range", "alerts", "targets")
+
+MAX_SERIES = 50
+MAX_RANGE_SERIES = 20
+DEFAULT_MINUTES = 60
+MAX_MINUTES = 7 * 24 * 60
+MAX_POINTS = 240          # per series, when the step is left to us
+MIN_STEP = 15             # seconds; Prometheus's usual scrape interval
+
+
+def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
+    if isinstance(content, dict):
+        raw: Any = dict(content)
+    else:
+        text = str(content or "").strip()
+        if not text:
+            return {"action": "sources"}, None
+        if text.startswith("{"):
+            try:
+                raw = json.loads(text)
+            except ValueError:
+                return {}, ('`telemetry` arguments are a JSON object, such as '
+                            '{"action": "query", "promql": "up == 0"}.')
+        else:
+            parts = text.split(None, 1)
+            raw = {"action": parts[0]}
+            if len(parts) > 1:
+                raw["promql"] = parts[1]
+    if not isinstance(raw, dict):
+        return {}, "`telemetry` arguments are a JSON object."
+    action = str(raw.get("action") or "sources").strip().lower()
+    if action not in ACTIONS:
+        return {}, f"“{raw.get('action')}” is not a `telemetry` action. It is one of {', '.join(ACTIONS)}."
+    out: Dict[str, Any] = {"action": action}
+    source = str(raw.get("source") or "").strip()
+    if source:
+        out["source"] = source
+    if action in ("query", "range"):
+        from src.telemetry_sources import MAX_QUERY_CHARS
+        promql = str(raw.get("promql") or raw.get("query") or raw.get("expr") or "").strip()
+        if not promql:
+            return {}, f'`{action}` needs “promql”: a PromQL expression, like "up == 0".'
+        if len(promql) > MAX_QUERY_CHARS:
+            return {}, f"The PromQL is longer than {MAX_QUERY_CHARS} characters."
+        out["promql"] = promql
+    if action == "range":
+        minutes = raw.get("minutes", DEFAULT_MINUTES)
+        try:
+            minutes = int(minutes)
+        except (TypeError, ValueError):
+            return {}, "“minutes” is a whole number of minutes, like 60."
+        if not 1 <= minutes <= MAX_MINUTES:
+            return {}, f"“minutes” is between 1 and {MAX_MINUTES} (a week)."
+        out["minutes"] = minutes
+        if raw.get("step") is not None:
+            try:
+                step = int(raw["step"])
+            except (TypeError, ValueError):
+                return {}, "“step” is a whole number of seconds, like 60."
+            if step < MIN_STEP:
+                return {}, f"“step” is at least {MIN_STEP} seconds."
+            out["step"] = step
+        if raw.get("raw") in (True, "true", "yes", 1):
+            out["raw"] = True
+    if action == "targets" and raw.get("all") in (True, "true", "yes", 1):
+        out["all"] = True
+    return out, None
+
+
+def describe(args: Dict[str, Any]) -> str:
+    action = args.get("action")
+    where = f" on {args['source']}" if args.get("source") else ""
+    if action in ("query", "range"):
+        promql = args.get("promql", "")
+        shown = promql if len(promql) <= 80 else promql[:77] + "…"
+        window = f" over {args.get('minutes', DEFAULT_MINUTES)} min" if action == "range" else ""
+        return f"{action} {shown}{window}{where}"
+    if action == "sources":
+        return "list the telemetry sources"
+    return f"read the {action}{where}"
+
+
+def command_line(content: Any) -> str:
+    args, problem = parse_args(content)
+    return str(content or "").strip()[:200] if problem else describe(args)
+
+
+def _step_for(minutes: int, step: Optional[int]) -> int:
+    if step:
+        # Prometheus refuses more than 11,000 points a series; stay well under.
+        return max(step, -(-minutes * 60 // 11000))
+    return max(MIN_STEP, -(-minutes * 60 // MAX_POINTS))
+
+
+def sources_text(sources) -> str:
+    if not sources:
+        return ("No telemetry source is linked. An admin links a Prometheus or Grafana in "
+                "Settings → Telemetry.")
+    lines = ["Telemetry sources you may ask (name it as “source” when there is more than one):"]
+    for s in sources:
+        where = s["url"].split("://", 1)[-1].split("/", 1)[0]
+        lines.append(f"- “{s['name']}”: {s['kind']} at {where}")
+    lines.append("Ask with query (PromQL now), range (PromQL over the last minutes, summarised), "
+                 "alerts, or targets.")
+    return "\n".join(lines)
+
+
+async def run_telemetry(content: Any, *, owner: Optional[str],
+                        agent_id: Optional[str] = None) -> Dict[str, Any]:
+    from src import telemetry_sources as T
+
+    args, problem = parse_args(content)
+    if problem:
+        return {"error": problem, "exit_code": 1}
+    if not await asyncio.to_thread(T.may_query, owner):
+        return {"error": "This account may not read telemetry. An admin allows it in Settings → "
+                         "Users (“Read telemetry”).", "exit_code": 1}
+    action = args["action"]
+    if action == "sources":
+        listed = await asyncio.to_thread(T.list_sources, include_disabled=False)
+        return {"output": sources_text(listed), "exit_code": 0}
+    try:
+        source = await asyncio.to_thread(T.pick_source, args.get("source"))
+        if action == "query":
+            data = await T.ask(source, "query", {"query": args["promql"]})
+            text = T.instant_text(data, limit=MAX_SERIES)
+        elif action == "range":
+            minutes = args.get("minutes", DEFAULT_MINUTES)
+            step = _step_for(minutes, args.get("step"))
+            end = time.time()
+            start = end - minutes * 60
+            data = await T.ask(source, "query_range", {
+                "query": args["promql"], "start": f"{start:.3f}", "end": f"{end:.3f}",
+                "step": str(step)})
+            text = T.range_text(data, step=step, start=start, end=end,
+                                limit=MAX_RANGE_SERIES, raw=bool(args.get("raw")))
+        elif action == "alerts":
+            text = T.alerts_text(await T.ask(source, "alerts"), limit=MAX_SERIES)
+        else:
+            data = await T.ask(source, "targets", {"state": "active"})
+            text = T.targets_text(data, show_all=bool(args.get("all")), limit=MAX_SERIES)
+    except T.TelemetryError as exc:
+        return {"error": str(exc), "exit_code": 1}
+    return {"output": f"From “{source['name']}”:\n{text}", "exit_code": 0}
+
+
+class TelemetryTool:
+    """The registry's handler; the dispatcher calls `run_telemetry` with the
+    turn's owner."""
+
+    async def execute(self, content: str, ctx: Optional[dict] = None) -> Dict[str, Any]:
+        c = ctx or {}
+        return await run_telemetry(content, owner=c.get("owner"), agent_id=c.get("agent_id"))
+
+
+def withheld_because(owner) -> Optional[str]:
+    """`"feature"` when nothing is linked, `"privilege"` when this person may
+    not read, None when the tool is offered. Sync, for `asyncio.to_thread`:
+    the sources are a table (`B1598`)."""
+    from src import telemetry_sources as T
+    if not T.any_enabled():
+        return "feature"
+    if not T.may_query(owner):
+        return "privilege"
+    return None
+
+
+def unavailable_reason(owner, *, delegated_credential=False) -> Optional[str]:
+    """Why this turn is not offered the tool, or None. Withheld by feature
+    when nothing is linked, by privilege when this person may not read."""
+    from src import telemetry_sources as T
+    if not T.any_enabled():
+        return "No telemetry source is linked. An admin links one in Settings → Telemetry."
+    if not T.may_query(owner):
+        return "This account may not read telemetry; an admin can allow it."
+    return None

@@ -1451,6 +1451,10 @@ app.include_router(setup_vault_routes())
 from routes.person_network_routes import setup_person_network_routes
 app.include_router(setup_person_network_routes())
 
+# `B2595`: the Prometheus and Grafana sources the agent's telemetry tool reads.
+from routes.telemetry_routes import setup_telemetry_routes
+app.include_router(setup_telemetry_routes())
+
 # Contacts (CardDAV)
 from routes.contacts.contacts_routes import setup_contacts_routes
 app.include_router(setup_contacts_routes())

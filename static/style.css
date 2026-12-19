@@ -52844,6 +52844,12 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .vault-shown dd { margin: 0; font-family: var(--font-mono, monospace); overflow-wrap: anywhere; user-select: all; }
 #vault-settings-result.git-settings-error { color: var(--red); }
 
+/* ── `B2595` · Settings → Telemetry (the Git panel's rows) ─────────────────── */
+#telemetry-result.git-settings-error { color: var(--red); }
+.git-settings-field[hidden] { display: none; }
+.telemetry-source-off .git-host-name { color: var(--fg-muted); }
+.telemetry-test-line { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+
 /* ── `P26-04` / `P26-05` · the Design window ─────────────────────────────────
    No accent sites of its own: the cards and swatches are drawn from the theme's
    panel, border and fg tokens, and a design system's own colours. */

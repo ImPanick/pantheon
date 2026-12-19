@@ -31,6 +31,7 @@ from .browser_tools import BrowserTool
 from .login_shell_tools import LoginShellTool
 from .connections_tools import ConnectionsTool
 from .network_tools import NetworkTool
+from .telemetry_tools import TelemetryTool
 from .subprocess_tools import BashTool, PythonTool
 from .web_tools import WebSearchTool, WebFetchTool
 from .filesystem_tools import ReadFileTool, WriteFileTool, EditFileTool, ApplyPatchTool, LsTool, GlobTool, GrepTool, GetWorkspaceTool
@@ -118,6 +119,9 @@ TOOL_HANDLERS = {
     # `P16-20`. Looking at the network the workstation sits on. Dispatched by
     # name, as `agent_browser` is (it needs the owner).
     "network": NetworkTool().execute,
+    # `B2595`. The linked Prometheus or Grafana, read. Dispatched by name, as
+    # `network` is (it needs the owner).
+    "telemetry": TelemetryTool().execute,
 }
 # Config/integration admin tools (manage_endpoints/mcp/webhooks/tokens/settings).
 TOOL_HANDLERS.update(ADMIN_TOOL_HANDLERS)
@@ -198,6 +202,8 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              "connections",
              # `P16-20`. Looking at the network the workstation sits on.
              "network",
+             # `B2595`. Reading the linked Prometheus or Grafana.
+             "telemetry",
              # Email tool names come from BUILTIN_EMAIL_TOOLS (unioned below)
              # so the fence regex, dispatch, and non-admin blocklist all cover
              # the same set.

@@ -2753,6 +2753,8 @@ def setup_chat_routes(
                 "debug",              # `B2327`: runs the program, so a shell too
                 # `P16-20`: a network check is the same drift one tool wider.
                 "network",
+                # `B2595`: the linked Prometheus is not the web either.
+                "telemetry",
                 "search_chats", "read_chat", "manage_skills", "use_skill",
                 "manage_memory",
                 "read_file", "write_file", "edit_file",

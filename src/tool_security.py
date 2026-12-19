@@ -351,6 +351,8 @@ PLAN_MODE_READONLY_TOOLS = {
     "get_workspace",
     "web_search",
     "web_fetch",
+    # `B2595`: every action reads the linked Prometheus or Grafana.
+    "telemetry",
     "search_chats",
     "list_models",
     "list_sessions",

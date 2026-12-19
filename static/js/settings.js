@@ -169,6 +169,13 @@ function onSettingsPanelActivated(tab) {
       .catch((e) => console.error('Networks panel failed to load', e));
   }
 
+  // `B2595`. Same shape: the linked telemetry sources, read on activation.
+  if (tab === 'telemetry') {
+    import('./telemetrySettings.js')
+      .then((mod) => mod.open())
+      .catch((e) => console.error('Telemetry panel failed to load', e));
+  }
+
   // `P25-02`. Same shape: the person's git identity and hosts, read on activation.
   if (tab === 'git') {
     import('./gitSettings.js')

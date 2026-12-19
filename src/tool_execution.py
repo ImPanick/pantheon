@@ -1886,6 +1886,11 @@ async def _execute_tool_block_impl(
         result = await _direct_fallback(tool, content, session_id=session_id, owner=owner,
                                         agent_id=getattr(tool_policy, "agent_id", None)) \
             or {"error": "network: execution failed", "exit_code": 1}
+    elif tool == "telemetry":
+        # `B2595`. By name, with the owner: whether they may read telemetry.
+        from src.agent_tools.telemetry_tools import command_line as _tel_line, run_telemetry
+        desc = f"telemetry: {_tel_line(content)}"
+        result = await run_telemetry(content, owner=owner, agent_id=getattr(tool_policy, "agent_id", None))
     elif tool == "connections":
         # `P27-09`. By name, with the owner, the agent and the workspace: whose
         # vault, which agent's grants, and where a test runs.

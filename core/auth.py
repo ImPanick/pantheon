@@ -88,6 +88,11 @@ DEFAULT_PRIVILEGES = {
     # plan, phase 6b). Off for everyone but admins until granted. Publishing
     # to a group is for that group's owners and managers either way.
     "can_publish_templates": False,
+    # `B2595`. May this person's agent read the Prometheus or Grafana an admin
+    # linked in Settings → Telemetry: every host's metrics, alerts and scrape
+    # targets. Off for everyone but admins until granted per person or by a
+    # role, because what it reads is the whole install's infrastructure.
+    "can_query_telemetry": False,
     "max_messages_per_day": 0,
     "allowed_models": [],
     "allowed_models_restricted": False,

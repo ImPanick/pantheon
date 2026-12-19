@@ -1995,6 +1995,39 @@ limiter exists for.
 
 ---
 
+### Telemetry — the agent reads your Prometheus or Grafana
+
+The other direction from the two sections above: Pantheon asks **your**
+monitoring how **your** servers and network are doing, so the agent can answer
+"is anything down?" with evidence. Nothing is linked until an admin links it.
+
+**Link a source** in Settings → Telemetry:
+
+- **Prometheus API** — Prometheus, Thanos, Mimir or VictoriaMetrics, by its
+  base address (`http://192.168.1.20:9090`).
+- **Grafana** — the Grafana address and the **uid** of its Prometheus
+  datasource (Connections → Data sources, the end of the datasource's address).
+  Pantheon asks through Grafana's datasource proxy, so a Grafana service-account
+  token with the Viewer role is the whole credential.
+
+Sign-in is none, a bearer token or a user name and password. The secret is
+sealed at rest, sent once from the form and never shown again. A private CA is
+trusted through `SSL_CERT_FILE`; certificate checks are never turned off.
+**Test** asks the source's build info with the stored credential.
+
+**What the agent can do** with the `telemetry` tool, every action a read:
+`query` (PromQL now, highest value first), `range` (PromQL over the last N
+minutes, answered as min, max, mean, p95, last and change per series), `alerts`
+(firing and pending) and `targets` (scrape targets not up, and why). Only five
+GET paths are ever asked (`READ_PATHS` in `src/telemetry_sources.py`), so no
+PromQL can reach an admin endpoint.
+
+**Who may ask** is *Read telemetry* in Settings → Users (`can_query_telemetry`).
+Every admin holds it; anyone else gets it per person or through a role, since
+what it reads is the whole install's infrastructure.
+
+---
+
 ### What self-hosted search does and does not mean
 
 Worth being plain about, because the phrase promises more than it delivers.

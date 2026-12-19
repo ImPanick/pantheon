@@ -325,6 +325,19 @@ export const SETTINGS_PANELS = Object.freeze([
                'blocked', 'internet', 'offline'],
   }),
   definePanel({
+    id: 'telemetry',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>',
+    label: 'Telemetry',
+    group: 'administration',
+    adminOnly: true,
+    // `B2595`. The Prometheus and Grafana sources the agent's `telemetry` tool
+    // reads. `controller` stays 'settings' for the reason `networks` gives:
+    // `settings.js` activates it and lazy-imports `telemetrySettings.js`.
+    keywords: ['telemetry', 'prometheus', 'grafana', 'metrics', 'monitoring',
+               'promql', 'alerts', 'scrape', 'servers',
+               'observability', 'health'],
+  }),
+  definePanel({
     id: 'agents',
     icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/><circle cx="12" cy="3" r="1"/><path d="M9 13h.01M15 13h.01M9.5 16.5h5"/></svg>',
     label: 'Agents',

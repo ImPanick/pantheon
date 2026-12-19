@@ -101,6 +101,7 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "host_shell": "Run a shell command on the HOST machine, outside the Docker container, through the network agent the operator installed there. Use for anything that must act on the real computer itself — its files beyond what is mounted into the container, its processes and services, its own network configuration (addresses, routes, neighbour table) — which `bash` cannot do because it runs inside the container. Connecting to a service over the network, `bash` can often do itself (on Docker Desktop a container reaches the host and the LAN). Requires the host agent to be configured and shell to be enabled.",
     "computer": "Use the workstation's desktop (an Ubuntu machine with a browser) by looking at its screen and working its mouse and keyboard: take a screenshot, click, double/right/middle click, move, drag, scroll, type text, press keys, wait. Every action returns a screenshot of the result. Use for anything a person does at a computer — clicking through a web page or an app on the workstation, filling a form, changing a setting, checking what something looks like. It also works the person's phone, a real Android device such as a Pixel or a Galaxy (screen: phone): tap, swipe, type, test an app or how a website looks on a phone. Running commands and editing files is quicker with bash, python and the file tools.",
     "network": "What network the person's workstation is on, and whether it can reach a host: list its interfaces and the person's declared networks (and their trust), or check one host on one port (connected, refused, or no answer; whether it went through the gateway). For connectivity questions about the person's own networks.",
+    "telemetry": "How the person's servers and network are doing, from the Prometheus or Grafana an admin linked: run PromQL now or over the last minutes (answered as min/max/mean/p95/last per series), list firing and pending alerts, or list scrape targets that are down. Read-only.",
     "connections": "List what this agent may sign in to — the logins in the person's vault granted to it, by name, with their addresses and whether each asks first, and the git hosts they keep a token for — or test that a login's address answers. Never shows a password.",
     "shell_with_login": "Run one shell command with logins from the person's vault in its environment ($LOGIN_USER, $LOGIN_PASSWORD, $LOGIN_OTP, $LOGIN_URL, or $LOGIN_<NAME>_… for several) — the agent names the logins and never sees them; output is scrubbed. For APIs and CLIs that need a sign-in: curl, a service's CLI, a database client.",
     "git": "The person's own git, as them, where their shell runs: status, diff, log, branch, commit, pull, push (never forced), clone from https and opening a pull or merge request, one action per call, with their commit identity and their token for the host a command reaches. Use for version control instead of git through bash.",
@@ -791,6 +792,12 @@ class ToolIndex:
                    "can you reach", "is it reachable", "reachable", "connectivity",
                    "can't connect", "cannot connect", "my interfaces", "ip address"}):
             {"network"},
+        # `B2595`. How the person's servers and network are doing.
+        frozenset({"prometheus", "grafana", "promql", "metrics", "telemetry", "monitoring",
+                   "alerts firing", "alert firing", "my servers", "my server", "server health",
+                   "cpu usage", "memory usage", "disk usage", "disk space", "is it up",
+                   "is it down", "scrape", "exporter", "node_exporter", "uptime"}):
+            {"telemetry"},
         # `B2572`. Groups, notifications, shares, templates and signatures.
         frozenset({"group", "groups", "my group", "team members", "add to the group",
                    "who's in", "notification", "notifications", "share with", "shared with me",

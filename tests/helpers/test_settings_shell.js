@@ -296,6 +296,9 @@ function buildFixture(document) {
     // operator's network allowlist by any word. The fixture mirrors the
     // production set, so it gains it here too.
     'networks',
+    // `B2595`, 2026-12-19. Settings → Telemetry: the Prometheus and Grafana
+    // sources the agent reads, an admin's.
+    'telemetry',
     // `P24-15`, 2026-10-23. Settings → Agents: the two brakes on hired agents.
     'agents',
     // `B2554`, 2026-12-11. Settings → Access review: every share, an admin's.
@@ -436,6 +439,7 @@ function moduleSource(relativePath) {
       'users',
       'embeddings',
       'networks',   // `P9-02` — see the fixture list above
+      'telemetry',  // `B2595` — see the fixture list above
       'agents',     // `P24-15` — see the fixture list above
       'access',     // `B2554` — see the fixture list above
       'workstation', // `P20-02` — see the fixture list above
@@ -473,7 +477,7 @@ function moduleSource(relativePath) {
     // admin-only route. Integrations is still admin-controlled and not hidden.
     ['tools', 'users', 'embeddings', 'networks', 'system',
       'services', 'added-models', 'ai', 'voice', 'search', 'reminders',
-      'forge', 'access'].every(id => context.isAdminOnlySettingsTab(id))
+      'forge', 'access', 'telemetry'].every(id => context.isAdminOnlySettingsTab(id))
       // `B2555`: Notifications is everyone's, push card included.
       && ['integrations', 'workstation', 'appearance', 'account', 'notifications']
         .every(id => !context.isAdminOnlySettingsTab(id)),

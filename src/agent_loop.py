@@ -1964,6 +1964,16 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "through the gateway). One connection per call, in the person's workstation, within its "
         "network mode; an untrusted network is listed only."
     ),
+    # `B2595`. The fenced form of the `telemetry` schema.
+    "telemetry": (
+        "```telemetry\n"
+        '{"action": "query", "promql": "up == 0"}\n'
+        "```\n"
+        "How the person's servers and network are doing, from the Prometheus or Grafana an admin "
+        "linked — one action per block: sources, query (promql, now), range (promql over the last "
+        "minutes, summarised per series), alerts (firing and pending), targets (scrape targets "
+        "not up). Name a source when there is more than one. Read-only."
+    ),
     # `P27-09`. The fenced form of the `connections` schema.
     "connections": (
         "```connections\n"
@@ -2377,6 +2387,8 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
                     "person.") + " Tell the person; do not look for another way."
         return "the workstation is not available to this person."
     if WITHHELD_BY_FEATURE in why:
+        if name == "telemetry":
+            return "no telemetry source is linked; an admin links one in Settings → Telemetry."
         return "switched off in Settings by an admin."
     if WITHHELD_BY_STEP_TOOLS in why:
         return "not in this agent's own tools."
@@ -8328,6 +8340,20 @@ async def stream_agent_loop(
                 disabled_tools.withhold({"network"}, because=WITHHELD_BY_FEATURE)
         except Exception:
             logger.debug("[agent] could not read agent_lan_reach", exc_info=True)
+    # `B2595`. Telemetry is offered where a source is linked and this person
+    # may read it: nothing linked is the feature off, no grant is privilege.
+    # `B1598`: the sources are a table, so the question is asked off the loop.
+    if disabled_tools.allows("telemetry"):
+        try:
+            from src.agent_tools.telemetry_tools import withheld_because as _telemetry_withheld
+            _telemetry_gate = await asyncio.to_thread(_telemetry_withheld, owner)
+        except Exception:
+            logger.debug("[agent] could not read the telemetry sources", exc_info=True)
+            _telemetry_gate = "feature"
+        if _telemetry_gate == "privilege":
+            disabled_tools.withhold({"telemetry"}, because=WITHHELD_BY_PRIVILEGE)
+        elif _telemetry_gate:
+            disabled_tools.withhold({"telemetry"}, because=WITHHELD_BY_FEATURE)
     if disabled_tools.allows("computer") and _computer_unavailable_reason(
             owner, delegated_credential=bool(delegated_credential)):
         disabled_tools.withhold({"computer"}, because=WITHHELD_BY_WORKSTATION)

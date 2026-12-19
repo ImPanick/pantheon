@@ -1536,6 +1536,25 @@ class ProviderAuthSession(TimestampMixin, Base):
     last_refresh = Column(DateTime, nullable=True)
     auth_mode = Column(String, nullable=True)
 
+class TelemetrySource(TimestampMixin, Base):
+    """`B2595`. A Prometheus-compatible API an admin linked, which the agent's
+    `telemetry` tool reads (`src/telemetry_sources.py`). Instance-level: no
+    `owner`, so `account_data` leaves it alone; who may read it is the
+    `can_query_telemetry` privilege. The secret is sealed at rest like an
+    endpoint's API key, and `key_rotation` finds the column by its type."""
+    __tablename__ = "telemetry_sources"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    kind = Column(String, nullable=False, default="prometheus")  # prometheus | grafana
+    url = Column(String, nullable=False)
+    datasource_uid = Column(String, nullable=True)   # grafana: the Prometheus datasource
+    auth = Column(String, nullable=False, default="none")  # none | bearer | basic
+    username = Column(String, nullable=True)         # basic only
+    secret = Column(EncryptedText, nullable=True)    # bearer token or basic password
+    enabled = Column(Boolean, default=True, nullable=False)
+
+
 class McpServer(TimestampMixin, Base):
     """Admin-configured MCP (Model Context Protocol) tool servers."""
     __tablename__ = "mcp_servers"

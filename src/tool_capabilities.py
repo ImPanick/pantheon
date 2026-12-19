@@ -233,6 +233,15 @@ _register(
     result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
 )
 _register(
+    # `B2595`. Reading the Prometheus or Grafana an admin linked: the address
+    # is the admin's, never the model's, so it is a brokered read as a search
+    # is. What comes back carries labels and alert text whoever configured the
+    # far end wrote, so it is outside content.
+    {"telemetry"},
+    ToolEffect.BROKERED_NETWORK_READ,
+    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
+)
+_register(
     # `P16-20`. What network the workstation sits on: the tool as a whole
     # carries reading (its `list`) and reaching the network (a `reach`), each
     # call classified by its action below (`_ACTION_CAPABILITIES`).
@@ -1248,6 +1257,19 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
     "network": MappingProxyType({
         "list": _capabilities(ToolEffect.READ_WORKSPACE),
         "reach": _REACH,
+    }),
+    # `B2595`. Listing names the linked sources (this install's own
+    # settings); every other action asks one of them, at the admin's address.
+    "telemetry": MappingProxyType({
+        "sources": _capabilities(ToolEffect.READ_PRIVATE),
+        "query": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                               result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "range": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                               result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "alerts": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "targets": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                                 result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
     }),
     # Apollo's fleet (`src/apollo/fleet_tool.py`): a lead's own team on the
     # person's goal. It was registered with the tools that write the person's

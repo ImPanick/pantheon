@@ -83,6 +83,10 @@ TOOL_TOGGLE_ALIASES: Mapping[str, tuple[str, ...]] = MappingProxyType({
     # `P16-20`. What network the workstation is on, and reach checks.
     "network": ("network",),
     "connectivity": ("network",),
+    # `B2595`. The linked Prometheus or Grafana.
+    "telemetry": ("telemetry",),
+    "metrics": ("telemetry",),
+    "monitoring": ("telemetry",),
     "terminal": ("bash",),
     "search": ("web_search", "web_fetch"),
     "web": ("web_search", "web_fetch"),
