@@ -251,13 +251,20 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       const tick = () => {
         const els = [...document.querySelectorAll('.cm-content')];
         const has = els.some((e) => e.textContent.includes('# kept through a reload'));
-        const last = window.__seen[window.__seen.length - 1];
-        if (!last || last.has !== has || last.n !== els.length) {
+        const key = `${has}/${els.length}`;
+        if (window.__lastKey !== key) {
+          window.__lastKey = key;
           window.__seen.push({ t: Math.round(performance.now()), has, n: els.length,
             status: (document.querySelector('.cde-status') || {}).textContent || '' });
         }
       };
       new MutationObserver(tick).observe(document, { subtree: true, childList: true, characterData: true });
+      const f = window.fetch.bind(window);
+      window.fetch = (u, o) => {
+        const url = String(u && u.url ? u.url : u).replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+        window.__seen.push({ t: Math.round(performance.now()), fetch: `${(o && o.method) || 'GET'} ${url}` });
+        return f(u, o).then((r) => { window.__seen.push({ t: Math.round(performance.now()), done: url, status: r.status }); return r; });
+      };
     });
     await page.reload({ waitUntil: 'load' });
     out.keptThroughReload = await editorWith('# kept through a reload');
@@ -267,7 +274,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
         editors: [...document.querySelectorAll('.cm-content')].map((el) => el.textContent.slice(-200)),
         status: (document.querySelector('.cde-status') || {}).textContent || null }));
       out.liveCalls = live.map((x) => x.slice(0, 160));
-      out.seen = await page.evaluate(() => window.__seen);
+      out.seen = await page.evaluate(() => window.__seen.filter((x) => x.t > 1500).slice(0, 80));
       const r = await page.request.get(BASE + '/api/code/file?project=' + encodeURIComponent(PROJECT) + '&path=small.py');
       out.onDisk = (await r.json()).text;
       const k = await page.request.get(BASE + '/api/code/live/kept?project=' + encodeURIComponent(PROJECT));
