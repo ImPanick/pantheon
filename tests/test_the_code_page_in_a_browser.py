@@ -51,6 +51,26 @@ CAP_MS = 50.0
 USER = "coder"
 PASSWORD = "coder-pass-1"
 TEN_MB = 10 * 1024 * 1024
+LSP = ROOT / "tests" / "helpers" / "fake_lsp_server.py"
+
+
+def _medium_source() -> str:
+    """About 1,500 lines of ordinary code: classes, nested blocks, brackets
+    and calls, so sticky scroll, guides, bracket colours, breadcrumbs and the
+    language server all have work on every move."""
+    out = ["import math\n", "from dataclasses import dataclass\n", "\n"]
+    for c in range(30):
+        out.append(f"\n@dataclass\nclass Shape{c}:\n    width: float\n    height: float\n\n")
+        for m in range(6):
+            out.append(
+                f"    def measure_{m}(self, scale: float = 1.0) -> dict:\n"
+                f"        parts = [self.width * scale, self.height * scale, {m}]\n"
+                f"        if scale > {m}:\n"
+                f"            for i, part in enumerate(parts):\n"
+                f"                parts[i] = math.sqrt(abs(part)) + (i * {c})\n"
+                f"        return {{'area': parts[0] * parts[1], 'edge': (parts[0] + parts[1]) * 2}}\n\n")
+    out.append("\nprint(Shape0(2.0, 3.0).measure_0())\n")
+    return "".join(out)
 
 
 def _browser():
@@ -99,6 +119,15 @@ def served(tmp_path_factory):
         line = "value_%07d = compute(alpha, beta, gamma)  # a line of ordinary code\n"
         (project / "huge.py").write_text(
             "".join(line % n for n in range(TEN_MB // len(line % 0) + 1))[:TEN_MB])
+        (project / "medium.py").write_text(_medium_source())
+        # A language server, as a person who has one installed has: the small
+        # real one the tests use, found under pyright's name on the PATH where
+        # `pip install --user` puts it. It answers hints, semantic colours and
+        # fixes, so the editor does on screen what it does for the owner.
+        bin_dir = home / ".local" / "bin"
+        bin_dir.mkdir(parents=True)
+        shutil.copy(LSP, bin_dir / "pyright-langserver")
+        (bin_dir / "pyright-langserver").chmod(0o755)
 
         data = tmp / "app"
         data.mkdir()
@@ -342,6 +371,118 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     }
   }
 
+  // Pointer and cursor work: a person selecting, hovering and moving the
+  // cursor in an ordinary file with a language server attached. Continuous
+  // input (mouse moves) is outside Event Timing, so this reads the browser's
+  // own trace: every task the page's main thread ran while the input went
+  // on, and, inside the slow ones, what the time went to (script by function,
+  // style, layout, paint), so a slow run names its cause in the failure.
+  const traced = async (fn) => {
+    const cdp = await context.newCDPSession(page);
+    const events = [];
+    cdp.on('Tracing.dataCollected', (e) => { for (const v of e.value) events.push(v); });
+    const complete = new Promise((r) => cdp.once('Tracing.tracingComplete', r));
+    await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: {
+      recordMode: 'recordAsMuchAsPossible',
+      includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline'] } });
+    const inputs = await fn();
+    await page.waitForTimeout(300);
+    await cdp.send('Tracing.end');
+    await complete;
+    await cdp.detach();
+    // The page's main thread: the renderer main thread that worked the most.
+    const mains = events.filter((e) => e.ph === 'M' && e.name === 'thread_name'
+      && e.args && e.args.name === 'CrRendererMain').map((e) => `${e.pid}:${e.tid}`);
+    const busy = new Map();
+    for (const e of events) {
+      if (e.name !== 'RunTask' || e.ph !== 'X') continue;
+      const k = `${e.pid}:${e.tid}`;
+      if (mains.includes(k)) busy.set(k, (busy.get(k) || 0) + (e.dur || 0));
+    }
+    const main = [...busy.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (!main) return { inputs, tasks: 0, slowWork: 0, worstWork: 0, slow: [], causes: ['no main thread in the trace'] };
+    const [pid, tid] = main[0].split(':').map(Number);
+    const mine = events.filter((e) => e.pid === pid && e.tid === tid && e.ph === 'X');
+    const tasks = mine.filter((e) => e.name === 'RunTask').map((e) => ({ ts: e.ts, end: e.ts + (e.dur || 0), ms: (e.dur || 0) / 1000 }));
+    const slow = tasks.filter((t) => t.ms >= 16);
+    const causes = new Map();
+    const keyOf = (e) => {
+      const d = (e.args && e.args.data) || {};
+      if (e.name === 'FunctionCall') return `script ${d.functionName || '(anon)'} ${String(d.url || '').split('/').pop().split('?')[0]}:${(d.lineNumber || 0) + 1}`;
+      if (e.name === 'EventDispatch') return `event ${d.type || ''}`;
+      if (e.name === 'TimerFire' || e.name === 'FireAnimationFrame' || e.name === 'FireIdleCallback') return e.name;
+      if (['Layout', 'UpdateLayoutTree', 'Paint', 'PrePaint', 'Layerize', 'HitTest', 'ParseAuthorStyleSheet',
+           'IntersectionObserverController::computeIntersections', 'Commit', 'UpdateLayer', 'ScrollLayer'].includes(e.name)) return e.name;
+      return null;
+    };
+    for (const e of mine) {
+      const k = keyOf(e);
+      if (!k) continue;
+      if (!slow.some((t) => e.ts >= t.ts && e.ts < t.end)) continue;
+      causes.set(k, (causes.get(k) || 0) + (e.dur || 0) / 1000);
+    }
+    return { inputs, tasks: tasks.length, slowWork: slow.length,
+             worstWork: Math.max(0, ...tasks.map((t) => t.ms)),
+             slow: slow.map((t) => `${t.ms.toFixed(0)}ms`).slice(0, 30),
+             causes: [...causes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, ms]) => `${ms.toFixed(1)}ms ${k}`) };
+  };
+  const lineBoxes = () => page.evaluate(() => {
+    const content = [...document.querySelectorAll('.cm-content')].find((el) => el.textContent.includes('class Shape0'));
+    if (!content) return [];
+    const host = content.closest('.cm-scroller').getBoundingClientRect();
+    return [...content.querySelectorAll('.cm-line')].map((l) => l.getBoundingClientRect())
+      .filter((r) => r.height > 0 && r.top >= host.top && r.bottom <= host.bottom)
+      .map((r) => ({ x: r.left, y: r.top + r.height / 2, w: Math.min(r.width, 420) }));
+  });
+
+  await page.goto(route('medium.py'), { waitUntil: 'load' });
+  out.mediumOpened = await editorWith('class Shape0', 60000);
+  if (out.mediumOpened) {
+    out.focusedMedium = await focusEditor('class Shape0', 'Control+Home');
+    // The language server's colours and hints are on screen first.
+    out.mediumServer = await page.waitForFunction(() => !!document.querySelector('.cm-content [class*="cde-sem"], .cm-content .cde-hint, .cm-editor .cde-lens'),
+      null, { timeout: 20000 }).then(() => true, () => false);
+    await page.waitForTimeout(1500);
+    const boxes = await lineBoxes();
+    out.mediumLines = boxes.length;
+    if (boxes.length >= 12) {
+      const a = boxes[2];
+      const b = boxes[Math.min(boxes.length - 2, 24)];
+      // A selection dragged down the lines, across them and back.
+      out.drag = await traced(async () => {
+        await page.mouse.move(a.x + 4, a.y);
+        await page.mouse.down();
+        await page.mouse.move(b.x + b.w * 0.8, b.y, { steps: 50 });
+        await page.mouse.move(a.x + a.w * 0.6, boxes[6].y, { steps: 30 });
+        await page.mouse.up();
+        return 80;
+      });
+      // The pointer passing over the text with no button down.
+      out.hover = await traced(async () => {
+        await page.mouse.move(a.x + 2, a.y);
+        await page.mouse.move(b.x + b.w, b.y, { steps: 40 });
+        await page.mouse.move(a.x + a.w, boxes[4].y, { steps: 40 });
+        return 80;
+      });
+      // A click on a line, a triple click to take the whole line, then the
+      // arrows and Shift+arrows a person moves with.
+      out.cursor = await traced(async () => {
+        for (let i = 3; i < 13; i += 1) {
+          await page.mouse.click(boxes[i].x + 30, boxes[i].y);
+          await page.waitForTimeout(40);
+        }
+        for (let i = 3; i < 8; i += 1) {
+          await page.mouse.click(boxes[i].x + 30, boxes[i].y, { clickCount: 3 });
+          await page.waitForTimeout(40);
+        }
+        for (let i = 0; i < 30; i += 1) await page.keyboard.press('ArrowDown', { delay: 20 });
+        for (let i = 0; i < 25; i += 1) await page.keyboard.press('Shift+ArrowDown', { delay: 20 });
+        for (let i = 0; i < 10; i += 1) await page.keyboard.press('Shift+ArrowRight', { delay: 20 });
+        return 80;
+      });
+    }
+  }
+
   // A 10 MB file.
   await page.goto(route('huge.py'), { waitUntil: 'load' });
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
@@ -412,6 +553,24 @@ def test_unsaved_text_survives_a_reload(run):
         for k in ("afterReload", "kept", "liveCalls", "seen"):
             print(k, json.dumps(run.get(k), indent=1))
     assert run["keptThroughReload"] is True
+
+
+@pytest.mark.parametrize("what", ["drag", "hover", "cursor"])
+def test_selecting_and_moving_in_a_file_keeps_up(run, what):
+    """The owner, 2026-12-19: highlighting a line in the editor was "EXTREMELY
+    laggy... very very choppy". Selecting by drag, passing the pointer over
+    the text, clicking, triple-clicking and moving with the arrows, in an
+    ordinary file with a language server: the page's main thread holds the
+    keystroke line, a task of 16 ms or more for at most one input in ten,
+    and none of 50 ms or more."""
+    assert run["mediumOpened"] is True
+    assert run["focusedMedium"] is True
+    assert run["mediumLines"] >= 12, run["mediumLines"]
+    got = run[what]
+    print(what, json.dumps(got, indent=1), "server on screen:", run.get("mediumServer"))
+    assert got["tasks"] > 0, got
+    assert got["slowWork"] <= got["inputs"] * SLOW_SHARE, got
+    assert got["worstWork"] < CAP_MS, got
 
 
 def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
