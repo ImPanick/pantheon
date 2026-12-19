@@ -197,7 +197,25 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   out.opened = await editorWith('return w * h');
   if (out.opened) {
     await focusEditor('return w * h');
+    // The page's own profile while it types, so a slow key names its cause
+    // in the failure (the top functions by their own time).
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+    await cdp.send('Profiler.start');
     out.small = await timeKeys('# typed in a real browser ');
+    const { profile } = await cdp.send('Profiler.stop');
+    const self = new Map();
+    const dt = profile.timeDeltas || [];
+    const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+    (profile.samples || []).forEach((id, i) => {
+      const n = byId.get(id);
+      const f = n.callFrame;
+      const key = `${f.functionName || '(anon)'} ${(f.url || '').split('/').pop()}:${f.lineNumber + 1}`;
+      self.set(key, (self.get(key) || 0) + (dt[i] || 0) / 1000);
+    });
+    out.profile = [...self.entries()].filter(([k]) => !/^\(idle\)/.test(k))
+      .sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, ms]) => `${ms.toFixed(1)}ms ${k}`);
     await page.keyboard.press('Control+s');
     out.saved = await page.waitForFunction(async ([b, p]) => {
       const r = await fetch(b + '/api/code/file?project=' + encodeURIComponent(p) + '&path=small.py');
@@ -206,10 +224,18 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     }, [BASE, PROJECT], { timeout: 20000, polling: 500 }).then(() => true, () => false);
 
     // Typed, not saved, and the page reloaded: the text is still there.
+    await focusEditor('# typed in a real browser');   // the save may have moved the focus
     await page.keyboard.press('Escape');   // no completion list takes the Enter
     await page.keyboard.press('Enter');
     await page.keyboard.type('# kept through a reload', { delay: 20 });
     out.typedBeforeReload = await editorWith('# kept through a reload', 5000);
+    if (!out.typedBeforeReload) {
+      out.focusBeforeReload = await page.evaluate(() => {
+        const a = document.activeElement;
+        return { focus: a ? `${a.tagName}.${a.className}` : null,
+                 editors: [...document.querySelectorAll('.cm-content')].map((el) => el.textContent.slice(-200)) };
+      });
+    }
     await page.waitForTimeout(3000);
     await page.reload({ waitUntil: 'load' });
     out.keptThroughReload = await editorWith('# kept through a reload');
@@ -259,7 +285,7 @@ def test_the_page_opens_a_file_from_its_address_with_no_script_error(run):
 def test_a_keystroke_lands_within_a_frame(run):
     got = run["small"]
     assert got["n"] >= 20, got
-    assert got["p95"] < FRAME_MS, f"input event to handled: {got}"
+    assert got["p95"] < FRAME_MS, f"input event to handled: {got}; profile: {run.get('profile')}"
 
 
 def test_ctrl_s_writes_the_file_in_the_workstation(run, served):
@@ -268,7 +294,7 @@ def test_ctrl_s_writes_the_file_in_the_workstation(run, served):
 
 
 def test_unsaved_text_survives_a_reload(run):
-    assert run["typedBeforeReload"] is True
+    assert run["typedBeforeReload"] is True, run.get("focusBeforeReload")
     assert run["keptThroughReload"] is True, {k: run.get(k) for k in ("afterReload", "onDisk", "kept")}
 
 
