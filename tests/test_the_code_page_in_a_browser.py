@@ -498,6 +498,60 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
         for (let i = 0; i < 10; i += 1) await page.keyboard.press('Shift+ArrowRight', { delay: 20 });
         return 80;
       });
+      // Which of the page's \`:has()\` rules make a change inside the editor
+      // cost the page a restyle: the change an editor makes on each move (a
+      // span added to a line and taken off, a line's class, the cursor's
+      // place), timed with every \`:has()\` rule switched off, then with each
+      // one alone switched back on.
+      out.hasCost = await page.evaluate(() => {
+        const rules = [];
+        const walk = (list) => {
+          for (const r of list) {
+            if (r.cssRules && !(r instanceof CSSStyleRule)) walk(r.cssRules);
+            if (r instanceof CSSStyleRule && r.selectorText.includes(':has(')) rules.push({ r, sel: r.selectorText });
+          }
+        };
+        for (const sh of document.styleSheets) {
+          let list = null;
+          try { list = sh.cssRules; } catch (_) { list = null; }
+          if (list) walk(list);
+        }
+        const content = [...document.querySelectorAll('.cm-content')].find((el) => el.textContent.includes('class Shape0'));
+        if (!content) return { rules: rules.length, error: 'no editor' };
+        const lines = [...content.querySelectorAll('.cm-line')].slice(0, 20);
+        const work = (n) => {
+          const t0 = performance.now();
+          for (let i = 0; i < n; i += 1) {
+            const span = document.createElement('span');
+            span.className = 'cm-probe';
+            span.textContent = 'x';
+            lines[i % lines.length].appendChild(span);
+            lines[(i + 3) % lines.length].classList.toggle('cm-probeLine');
+            getComputedStyle(span).color;
+            span.remove();
+            getComputedStyle(lines[0]).color;
+          }
+          return (performance.now() - t0) / n;
+        };
+        const off = (x) => { x.r.selectorText = '.pantheon-probe-off'; };
+        const on = (x) => { x.r.selectorText = x.sel; };
+        work(10);
+        const all = work(40);
+        rules.forEach(off);
+        const none = work(40);
+        const each = [];
+        for (const x of rules) {
+          on(x);
+          const ms = work(15);
+          off(x);
+          each.push([ms - none, x.sel]);
+        }
+        rules.forEach(on);
+        lines.forEach((l) => l.classList.remove('cm-probeLine'));
+        each.sort((a, b) => b[0] - a[0]);
+        return { rules: rules.length, msPerChangeAll: +all.toFixed(2), msPerChangeNone: +none.toFixed(2),
+                 worst: each.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`) };
+      });
     }
   }
 
@@ -586,6 +640,7 @@ def test_selecting_and_moving_in_a_file_keeps_up(run, what):
     assert run["mediumLines"] >= 12, run["mediumLines"]
     got = run[what]
     print(what, json.dumps(got, indent=1), "server on screen:", run.get("mediumServer"))
+    print("has() cost", json.dumps(run.get("hasCost"), indent=1))
     assert got["tasks"] > 0, got
     assert got["slowWork"] <= got["inputs"] * SLOW_SHARE, got
     assert got["worstWork"] < CAP_MS, got
