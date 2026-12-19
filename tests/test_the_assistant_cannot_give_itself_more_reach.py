@@ -425,7 +425,14 @@ _UNCHANGED_CONTENTS = (
 )
 
 
-def test_every_other_decision_is_the_one_the_gate_made_before_this_row():
+def test_every_other_decision_is_the_one_the_gate_made_before_this_row(monkeypatch):
+    # `B2590`: `ask_teacher` phones another model, and asks every time when
+    # that model is a paid API (`tests/test_a_stuck_model_phones_a_friend.py`).
+    # With a local friend already picked, its decision is the one this sweep
+    # promises; the gate reads only the picks already made.
+    from src import phone_a_friend as paf
+    local = paf.Friend(url="http://127.0.0.1:1234/v1", model="local-friend", headers={})
+    monkeypatch.setattr(paf, "cached_pick", lambda *a, **k: (True, local))
     names = sorted(KNOWN_CAPABILITY_TOOLS) + ["not_a_tool_at_all"]
     compared = 0
     for tool_name in names:
