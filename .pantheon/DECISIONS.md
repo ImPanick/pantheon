@@ -4420,3 +4420,38 @@ removes no behaviour. How it was applied on `claude/dup-1124`:
    two names, `B2174`); and the pairs listed on `B2172`, which need a ruling or
    touch files open pull requests change.
 
+
+---
+
+## D-2026-12-19-01 — `orjson` 3.13.0 ships with four open advisories for thirty days
+
+*Row `B2593`. The owner, 2026-12-19, asked to pin a fixed orjson; when told none exists, he chose:
+"Record it for 30 days".*
+
+**Decided:** Pantheon pins `orjson==3.13.0` in `requirements.txt` and records
+PYSEC-2026-4403, PYSEC-2026-4404, PYSEC-2026-4405 and PYSEC-2026-4406 as accepted risks that expire
+on **2027-01-19**. On that day `.pantheon/check-pins.py` fails until somebody checks PyPI again.
+
+### What was measured
+
+`pip-audit (blocking)` failed on every open pull request, all four findings against `orjson`
+3.13.0, each with *"fixed in: none published"*. PyPI's own advisory data, read 2026-12-19, puts
+PYSEC-2026-4403 and PYSEC-2026-4405 on every release back to 3.9, and GHSA-hx9q-6w63-j58v on the
+older ones too, so no earlier pin is cleaner.
+
+Pantheon never imports orjson. It comes with `chromadb-client` 1.5.9, which serializes every
+request to the Chroma server with `orjson.dumps` and parses every response with `orjson.loads`.
+
+### Why accept rather than wait
+
+A blocking audit that is red on every pull request stops being read, and the next finding nobody
+has reasoned about would sit unseen in it. The two `loads` bugs need a crafted response from the
+operator's own Chroma server; `PYSEC-2026-4405` needs a released `memoryview`, which the client
+never passes. The two `dumps` bugs are reachable in principle, because request bodies carry text
+from documents, mail and web pages. That is why the window is thirty days, not the six months the
+`basicsr` entry carries.
+
+### What ends it
+
+A fixed orjson release (pin it, delete the entries; the audit fails on a stale entry), losing
+`chromadb-client`'s need for it, or the review date.

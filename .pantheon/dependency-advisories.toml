@@ -85,3 +85,168 @@ reviewed_by = """
 Whoever merges the next Real-ESRGAN or image-dependency change, and in any case
 at the review date above, when the gate goes red until somebody records what is
 true then."""
+
+[[advisory]]
+id = "PYSEC-2026-4403"
+aliases = []
+package = "orjson"
+version = "3.13.0"
+declared_in = "requirements.txt"
+what_it_is = """
+`orjson.loads()` caches object keys by a 64-bit hash and reuses a cached key
+when two hashes collide, without comparing the strings, so a crafted key can
+set the wrong field in the same document or in a later one decoded by the
+same process."""
+why_it_does_not_apply = """
+Partly, and this entry does not claim otherwise. Pantheon never imports orjson;
+it arrives with `chromadb-client` 1.5.9, which uses it on every call to the
+Chroma server. `chromadb/api/fastapi.py` serializes each request body with
+`orjson.dumps(..., option=OPT_SERIALIZE_NUMPY)` and parses each response with
+`orjson.loads(response.text)`. Request bodies carry text Pantheon did not
+write (RAG documents, mail, web pages), so the two `dumps` bugs are reachable
+in principle; the two `loads` bugs need a crafted response from the Chroma
+server, which is the operator's own service on the same host or network.
+Accepted for a short, dated window because no orjson release is unaffected
+(see fix_available) and chromadb-client cannot run without it."""
+fix_available = """
+Nothing yet. 3.13.0 is the newest release on PyPI (checked 2026-12-19) and the
+advisory lists no fixed version. Every release back to 3.9 carries
+PYSEC-2026-4403 and PYSEC-2026-4405, and the older ones carry
+GHSA-hx9q-6w63-j58v as well, so pinning backwards trades these for more."""
+what_would_change_this = """
+  * orjson publishes a release that fixes this advisory: pin it and delete
+    the four orjson entries (the audit fails on a stale entry, so it will say).
+  * chromadb-client drops orjson, or Pantheon replaces chromadb-client: the
+    pin and the entries go.
+  * Pantheon imports orjson itself, or the Chroma server is reached across a
+    network the operator does not control: the reasoning above no longer
+    holds and this is re-decided.
+  * A new advisory against orjson: a new id is a new decision."""
+decision = "D-2026-12-19-01"
+review_by = "2027-01-19"
+reviewed_by = """
+The owner, at the review date, when the gate goes red until somebody checks
+PyPI for a fixed orjson and records what is true then."""
+
+[[advisory]]
+id = "PYSEC-2026-4404"
+aliases = []
+package = "orjson"
+version = "3.13.0"
+declared_in = "requirements.txt"
+what_it_is = """
+`orjson.dumps()` in its default compact format lets strings in a list or
+tuple use the space reserved for the numbers after them; release builds then
+write those numbers without a bounds check, a heap buffer overflow."""
+why_it_does_not_apply = """
+Partly, and this entry does not claim otherwise. Pantheon never imports orjson;
+it arrives with `chromadb-client` 1.5.9, which uses it on every call to the
+Chroma server. `chromadb/api/fastapi.py` serializes each request body with
+`orjson.dumps(..., option=OPT_SERIALIZE_NUMPY)` and parses each response with
+`orjson.loads(response.text)`. Request bodies carry text Pantheon did not
+write (RAG documents, mail, web pages), so the two `dumps` bugs are reachable
+in principle; the two `loads` bugs need a crafted response from the Chroma
+server, which is the operator's own service on the same host or network.
+Accepted for a short, dated window because no orjson release is unaffected
+(see fix_available) and chromadb-client cannot run without it."""
+fix_available = """
+Nothing yet. 3.13.0 is the newest release on PyPI (checked 2026-12-19) and the
+advisory lists no fixed version. Every release back to 3.9 carries
+PYSEC-2026-4403 and PYSEC-2026-4405, and the older ones carry
+GHSA-hx9q-6w63-j58v as well, so pinning backwards trades these for more."""
+what_would_change_this = """
+  * orjson publishes a release that fixes this advisory: pin it and delete
+    the four orjson entries (the audit fails on a stale entry, so it will say).
+  * chromadb-client drops orjson, or Pantheon replaces chromadb-client: the
+    pin and the entries go.
+  * Pantheon imports orjson itself, or the Chroma server is reached across a
+    network the operator does not control: the reasoning above no longer
+    holds and this is re-decided.
+  * A new advisory against orjson: a new id is a new decision."""
+decision = "D-2026-12-19-01"
+review_by = "2027-01-19"
+reviewed_by = """
+The owner, at the review date, when the gate goes red until somebody checks
+PyPI for a fixed orjson and records what is true then."""
+
+[[advisory]]
+id = "PYSEC-2026-4405"
+aliases = []
+package = "orjson"
+version = "3.13.0"
+declared_in = "requirements.txt"
+what_it_is = """
+`orjson.loads()` reads a C-contiguous `memoryview`'s buffer without checking
+that the view was released, a read of freed memory. chromadb-client passes
+`response.text`, a `str`, never a `memoryview`."""
+why_it_does_not_apply = """
+Partly, and this entry does not claim otherwise. Pantheon never imports orjson;
+it arrives with `chromadb-client` 1.5.9, which uses it on every call to the
+Chroma server. `chromadb/api/fastapi.py` serializes each request body with
+`orjson.dumps(..., option=OPT_SERIALIZE_NUMPY)` and parses each response with
+`orjson.loads(response.text)`. Request bodies carry text Pantheon did not
+write (RAG documents, mail, web pages), so the two `dumps` bugs are reachable
+in principle; the two `loads` bugs need a crafted response from the Chroma
+server, which is the operator's own service on the same host or network.
+Accepted for a short, dated window because no orjson release is unaffected
+(see fix_available) and chromadb-client cannot run without it."""
+fix_available = """
+Nothing yet. 3.13.0 is the newest release on PyPI (checked 2026-12-19) and the
+advisory lists no fixed version. Every release back to 3.9 carries
+PYSEC-2026-4403 and PYSEC-2026-4405, and the older ones carry
+GHSA-hx9q-6w63-j58v as well, so pinning backwards trades these for more."""
+what_would_change_this = """
+  * orjson publishes a release that fixes this advisory: pin it and delete
+    the four orjson entries (the audit fails on a stale entry, so it will say).
+  * chromadb-client drops orjson, or Pantheon replaces chromadb-client: the
+    pin and the entries go.
+  * Pantheon imports orjson itself, or the Chroma server is reached across a
+    network the operator does not control: the reasoning above no longer
+    holds and this is re-decided.
+  * A new advisory against orjson: a new id is a new decision."""
+decision = "D-2026-12-19-01"
+review_by = "2027-01-19"
+reviewed_by = """
+The owner, at the review date, when the gate goes red until somebody checks
+PyPI for a fixed orjson and records what is true then."""
+
+[[advisory]]
+id = "PYSEC-2026-4406"
+aliases = []
+package = "orjson"
+version = "3.13.0"
+declared_in = "requirements.txt"
+what_it_is = """
+`orjson.dumps()` in its default compact format can let nested arrays use the
+space reserved for their closing brackets, so release builds write `]` past
+the end of the output buffer. 3.10.6 to 3.13.0 are affected."""
+why_it_does_not_apply = """
+Partly, and this entry does not claim otherwise. Pantheon never imports orjson;
+it arrives with `chromadb-client` 1.5.9, which uses it on every call to the
+Chroma server. `chromadb/api/fastapi.py` serializes each request body with
+`orjson.dumps(..., option=OPT_SERIALIZE_NUMPY)` and parses each response with
+`orjson.loads(response.text)`. Request bodies carry text Pantheon did not
+write (RAG documents, mail, web pages), so the two `dumps` bugs are reachable
+in principle; the two `loads` bugs need a crafted response from the Chroma
+server, which is the operator's own service on the same host or network.
+Accepted for a short, dated window because no orjson release is unaffected
+(see fix_available) and chromadb-client cannot run without it."""
+fix_available = """
+Nothing yet. 3.13.0 is the newest release on PyPI (checked 2026-12-19) and the
+advisory lists no fixed version. Every release back to 3.9 carries
+PYSEC-2026-4403 and PYSEC-2026-4405, and the older ones carry
+GHSA-hx9q-6w63-j58v as well, so pinning backwards trades these for more."""
+what_would_change_this = """
+  * orjson publishes a release that fixes this advisory: pin it and delete
+    the four orjson entries (the audit fails on a stale entry, so it will say).
+  * chromadb-client drops orjson, or Pantheon replaces chromadb-client: the
+    pin and the entries go.
+  * Pantheon imports orjson itself, or the Chroma server is reached across a
+    network the operator does not control: the reasoning above no longer
+    holds and this is re-decided.
+  * A new advisory against orjson: a new id is a new decision."""
+decision = "D-2026-12-19-01"
+review_by = "2027-01-19"
+reviewed_by = """
+The owner, at the review date, when the gate goes red until somebody checks
+PyPI for a fixed orjson and records what is true then."""
