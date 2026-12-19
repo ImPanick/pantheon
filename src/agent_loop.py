@@ -153,6 +153,8 @@ from src.failure_explain import FAILURE_KEY   # `B2340`
 from src.agent_tools.document_tools import bind_turn_document, new_turn_document  # `B1599`
 from src.agent_tools.document_tools import normalize_document_language  # `B2026`
 from src.run_files import RunFiles, bind_run_files   # `B1660`
+from src.phone_a_friend import FriendContext, bind_friend_context   # `B2590`
+from src.phone_a_friend import spend_frame as friend_spend_frame   # `B2590`
 from src.agent_tools.computer_tools import (
     ACTIONS as _COMPUTER_ACTIONS,
     command_line as _computer_command_line,
@@ -9998,6 +10000,15 @@ async def stream_agent_loop(
     # `B1606`: a hired run's holder never guesses the person's latest document.
     _doc_holder = new_turn_document(getattr(_prompt_active_document, "id", None),
                                     hired=bool(getattr(tool_policy, "hired", False)))
+    # `B2590`. What this run has done, for a friend it phones when stuck
+    # (`src/phone_a_friend.py`): its own message list, so the friend reads the
+    # request this run is answering, and each step's outcome as it lands. Bound
+    # here for the gate (`consent_escalation` reads the owner and the stuck
+    # model from it) and in each tool's task below, as the other holders are.
+    _friend_ctx = FriendContext(owner=owner, session_id=session_id,
+                                student_url=endpoint_url, student_model=model,
+                                messages=messages)
+    bind_friend_context(_friend_ctx)
     _effectful_ever = False
     _ticked_without_work = False
     # `P4-17`. Every verdict this turn, in order, for the metrics envelope —
@@ -10438,6 +10449,7 @@ async def stream_agent_loop(
             bind_active_plan(_plan_holder)       # `B1415`
             bind_turn_document(_doc_holder)      # `B1599`
             bind_run_files(_run_files)           # `B1660`
+            bind_friend_context(_friend_ctx)     # `B2590`
             try:
                 return await execute_tool_block(
                     approved_block,
@@ -10481,6 +10493,10 @@ async def stream_agent_loop(
                 except (asyncio.CancelledError, Exception):
                     pass
         total_tool_calls += 1
+        _friend_ctx.note(approved.tool_name, approved.content, approved_result)   # `B2590`
+        _spend = friend_spend_frame(approved_result)
+        if _spend:
+            yield f"data: {json.dumps(_spend)}\n\n"
 
         if tool_result_is_successful(approved_result):
             for doc_event in _document_stream_events(approved_block):
@@ -10841,6 +10857,149 @@ async def stream_agent_loop(
     # goes round again names itself here; a round that runs with none named is
     # recorded as `unlabelled`, so a new continuation shows up in the log as a
     # question rather than hiding behind a default.
+    async def _phone_a_friend(reason: str, round_num: int, round_text: str,
+                              outcome: Dict[str, Any]):
+        """`B2590`. The run is stuck: phone a friend for it, once a run.
+
+        Yields the step's frames. A friend the gate lets this run phone is
+        phoned now and its answer is handed to the model as that call's
+        result (untrusted, as every tool result is), with a note saying why;
+        `outcome["advised"]`. A friend it may not phone without the person
+        (an API-billed one, `phone_a_friend.consent_escalation`) becomes a
+        card, and the turn waits for it as for any card; `outcome["asked"]`.
+        Nothing to phone, the switch off, the tool switched off for this turn,
+        or no chat to put a card in: nothing happens, and the loop goes on as
+        it would have.
+        """
+        nonlocal full_response, _awaiting_user
+        from src import phone_a_friend as _paf
+        if _is_teacher_run or guide_only or not _friend_ctx.may_phone_by_itself():
+            return
+        if not get_setting("friend_when_stuck", True):
+            return
+        if disabled_tools.blocks(_paf.TOOL) or (tool_policy and tool_policy.blocks(_paf.TOOL)):
+            return
+        try:
+            friend = await asyncio.to_thread(
+                _paf.pick_friend, "auto", owner=owner,
+                student_url=endpoint_url, student_model=model)
+        except Exception:
+            logger.debug("[agent] B2590: no friend picked", exc_info=True)
+            friend = None
+        if friend is None:
+            return
+        content = _paf.stuck_call(reason, _friend_ctx, friend)
+        decision = run_security.decision_for(_paf.TOOL, content)
+        if not decision.allowed and (
+            not session_id or decision.classification == TOOL_CLASSIFICATION_UNAVAILABLE
+        ):
+            return
+        _friend_ctx.phoned_by_loop += 1
+        command = content.strip()
+        effects = _effect_fields(_paf.TOOL, content, _runs_in(_paf.TOOL, owner, content),
+                                 files=_run_files)
+        logger.info("[agent] B2590: run stuck on round %d (%s); phoning %s%s",
+                    round_num, reason, friend.label,
+                    "" if decision.allowed else " after the person's OK")
+        if not decision.allowed:
+            try:
+                _selected = set(_relevant_tools or ())
+                _selected.update(n for n in _tool_names_sent if n)
+            except NameError:
+                _selected = set(_relevant_tools or ())
+            _selected.add(_paf.TOOL)
+            pending = tool_approval_store.create(
+                owner=owner,
+                session_id=session_id,
+                origin_run_id=run_security.run_id,
+                tool_name=_paf.TOOL,
+                content=content,
+                workspace=workspace,
+                external_untrusted_context_seen=run_security.external_untrusted_context_seen,
+                selected_tools=disabled_tools.allowed_among(_selected),
+                continuation_query=_retrieval_query or _last_user,
+                requested_round=round_num,
+                capabilities=capabilities_for_action(_paf.TOOL, content, files=run_security.files),
+                gate_decision=decision,
+                taint_trail=run_security.taint_trail,
+                # What the run had gathered, so the model the card resumes
+                # reads the friend's answer after its own steps.
+                continuation_turn=_paused_turn(
+                    messages,
+                    round_response=round_text, round_reasoning="", used_native=False,
+                    calls=[], tool_results=[], tool_result_texts=[], tool_result_records=[],
+                    round_num=round_num, resumed_from=exact_approval,
+                    step_offset=_step_offset, files=_run_files,
+                ),
+                ttl_seconds=approval_ttl_seconds,
+                held_by_run=approval_held_by_run,
+            )
+            ask = pending.public_payload(reason=decision.reason)
+            said = (("\n\n" if full_response.strip() else "")
+                    + f"I'm stuck ({reason}). {friend.label} could help, and phoning "
+                      f"a paid model needs your OK.")
+            full_response += said
+            yield "data: " + json.dumps({"delta": said}) + "\n\n"
+            event = {
+                "round": round_num, **_step_fields(_step_offset),
+                "tool": _paf.TOOL, "desc": f"{_paf.TOOL}: APPROVAL REQUIRED",
+                "command": command, **_command_fields(command, command),
+                "output": "Waiting for an exact user approval.", "exit_code": None,
+                "status": tool_outcome({"approval_required": True}),
+                "ask_user": ask, "friend": True, **effects,
+            }
+            tool_events.append(event)
+            yield "data: " + json.dumps({"type": "tool_output", **event}) + "\n\n"
+            yield "data: " + json.dumps({"type": "ask_user", "data": ask}) + "\n\n"
+            _awaiting_user = True
+            outcome["asked"] = True
+            return
+        yield ("data: " + json.dumps({
+            "type": "tool_start", "tool": _paf.TOOL, "command": command, "round": round_num,
+            **_step_fields(_step_offset), **_command_fields(command, command),
+            "friend": True, **effects,
+        }) + "\n\n")
+        try:
+            desc, result = await execute_tool_block(
+                ToolBlock(_paf.TOOL, content),
+                session_id=session_id, disabled_tools=disabled_tools,
+                tool_policy=tool_policy, owner=owner, workspace=workspace,
+                security_context=run_security,
+            )
+        except Exception as e:  # noqa: BLE001 — the run goes on without help
+            desc, result = f"{_paf.TOOL}: failed", {"error": str(e), "exit_code": 1}
+        run_security.observe_tool_result(_paf.TOOL, result, content)
+        spend = friend_spend_frame(result)
+        if spend:
+            yield f"data: {json.dumps(spend)}\n\n"
+        answered = tool_result_is_successful(result)
+        output = (f"{result.get('model') or friend.model}: {result.get('response', '')}"
+                  if answered else str(result.get("error") or "No answer."))
+        event = {
+            "round": round_num, **_step_fields(_step_offset),
+            "tool": _paf.TOOL, "desc": desc, "command": command,
+            **_command_fields(command, command),
+            "output": _truncate(output), "exit_code": result.get("exit_code"),
+            "status": tool_outcome(result), "friend": True, **effects,
+        }
+        tool_events.append(event)
+        yield "data: " + json.dumps({"type": "tool_output", **event}) + "\n\n"
+        if not answered:
+            return
+        formatted = format_tool_result(desc, result)
+        _append_tool_results(
+            messages, round_text, [], [formatted], [formatted], False, round_num,
+            tool_result_records=[{"tool_name": _paf.TOOL, "content": content,
+                                  "result": result, "text": formatted}],
+            keep_all_reasoning=_keeps_every_reasoning(endpoint_url),
+        )
+        _loop_note(messages, (
+            f"You were stuck ({reason}), so Pantheon phoned {friend.label} for "
+            "help; its answer is the tool result above. Check it against what "
+            "you've seen, then carry on with the task using what helps."
+        ))
+        outcome["advised"] = True
+
     _next_round_reason = "first"
     for round_num in _round_numbers():
         yield _budget_frame(round_num)   # `P4-23`: a round only starts here
@@ -12284,6 +12443,28 @@ async def stream_agent_loop(
             reason = (f"calling {_runaway} with identical arguments over and over" if _runaway
                       else "repeating the same tool calls without new progress" if _stuck_rounds >= 4
                       else "bringing nothing new round after round")
+            # `B2590`. Before the run is stopped for going round in circles,
+            # it phones a friend once. This round's repeated calls don't run;
+            # the friend's answer is handed back instead, and the counters
+            # start again so the model gets a fair go with the help. A second
+            # trip stops the run as before.
+            _friend_outcome: Dict[str, Any] = {}
+            async for _friend_frame in _phone_a_friend(reason, round_num, cleaned_round,
+                                                        _friend_outcome):
+                yield _friend_frame
+            if _friend_outcome.get("asked"):
+                break
+            if _friend_outcome.get("advised"):
+                _stuck_rounds = 0
+                _rounds_without_news = 0
+                _recent_call_sigs.clear()
+                _call_freq.clear()
+                _next_round_reason = "friend"
+                full_response += "\n\n"
+                _step = _next_step_frame(round_num)
+                if _step:
+                    yield _step
+                continue
             _off = [t for t in ("web_search", "bash") if disabled_tools.blocks(t)]
             # `P4-10`. Which tool, how many times, with what, and what to do
             # next — instead of one fixed sentence for both conditions. The
@@ -12737,6 +12918,7 @@ async def stream_agent_loop(
                     bind_active_plan(_plan_holder)       # `B1415`
                     bind_turn_document(_doc_holder)      # `B1599`
                     bind_run_files(_run_files)           # `B1660`
+                    bind_friend_context(_friend_ctx)     # `B2590`
                     try:
                         return await execute_tool_block(
                             block,
@@ -12780,6 +12962,10 @@ async def stream_agent_loop(
                             pass
 
             run_security.observe_tool_result(block.tool_type, result, block.content)
+            _friend_ctx.note(block.tool_type, block.content, result)   # `B2590`
+            _spend = friend_spend_frame(result)
+            if _spend:
+                yield f"data: {json.dumps(_spend)}\n\n"
 
             # `P7-12`. A cap raised for this run by the call that just ran:
             # adopt it, and say so on the meter before the card lands.
@@ -13554,6 +13740,18 @@ async def stream_agent_loop(
                 f"You also called {_listed}, but no tool by that name "
                 "exists here, so nothing ran for it."
             ))
+
+        # `B2590`. Steps failing one after another: the run phones a friend.
+        _stuck_why = _friend_ctx.stuck()
+        if _stuck_why:
+            _friend_outcome = {}
+            async for _friend_frame in _phone_a_friend(_stuck_why, round_num, "",
+                                                        _friend_outcome):
+                yield _friend_frame
+            if _friend_outcome.get("asked"):
+                break
+            if _friend_outcome.get("advised"):
+                _next_round_reason = "tool_results+friend"
 
         # Emit agent_step event — only when there is a next step (`B906`)
         _step = _next_step_frame(round_num)

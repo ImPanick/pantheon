@@ -39,6 +39,9 @@ SETTING_ALIASES: Mapping[str, str] = MappingProxyType({
     "default endpoint": "default_endpoint_id",
     "task model": "task_model", "background model": "task_model",
     "teacher model": "teacher_model", "teacher": "teacher_enabled",
+    # `B2590`.
+    "friend model": "teacher_model", "phone a friend": "friend_when_stuck",
+    "friend when stuck": "friend_when_stuck",
     "utility model": "utility_model", "research model": "research_model",
     "research max tokens": "research_max_tokens",
     "vision model": "vision_model", "vision": "vision_enabled",

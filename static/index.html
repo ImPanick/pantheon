@@ -2769,12 +2769,32 @@
               <div id="set-imgSettingsMsg" style="font-size:11px;color:color-mix(in oklab, var(--fg) 45%, var(--fg-muted));"></div>
             </div>
           </div>
-          <!-- Teacher Model settings card hidden as part of the 2.0
-               "harden the core" pass. The escalation flow is dormant when
-               `teacher_model` is unset (its default), so the backend keeps
-               working for anyone who wired it via `manage_settings` /
-               settings backup. Re-add this card to surface the toggle
-               again once the core experience is faster. -->
+          <!-- `B2590`. Phone a friend (`src/phone_a_friend.py`). This was the
+               Teacher Model card, hidden in the 2.0 "harden the core" pass while
+               the teacher only ran when two settings were on; phoning a friend
+               works with none set, so the card is back with the friend first. -->
+          <div class="admin-card">
+            <h2 style="display:flex;align-items:center;gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:1px;opacity:0.6;flex-shrink:0"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>Phone a friend<span style="flex:1"></span><label class="admin-switch" title="A stuck model asks another model for help by itself"><input type="checkbox" id="set-friendWhenStuckToggle" checked><span class="admin-slider"></span></label></h2>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">When a model gets stuck, it asks another model for help and carries on. Local models are phoned freely; a paid API model is asked about first, every time. Blank = the best other model you have, local first.</div>
+            <div class="settings-col">
+              <div class="settings-row">
+                <label class="settings-label">Endpoint</label>
+                <span class="adm-model-logo" id="set-teacherEpSelect-logo" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;flex-shrink:0;opacity:0.9;color:var(--fg);"></span>
+                <select id="set-teacherEpSelect" class="settings-select"><option value="">—</option></select>
+              </div>
+              <div class="settings-row">
+                <label class="settings-label">Model</label>
+                <span class="adm-model-logo" id="set-teacherModelSelect-logo" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;flex-shrink:0;opacity:0.9;color:var(--fg);"></span>
+                <select id="set-teacherModelSelect" class="settings-select"><option value="">—</option></select>
+              </div>
+              <div class="settings-row">
+                <label class="settings-label" for="set-teacherEnabledToggle">Take over</label>
+                <label class="admin-switch" title="When a turn ends having failed, the friend takes the turn over with the same tools"><input type="checkbox" id="set-teacherEnabledToggle"><span class="admin-slider"></span></label>
+                <span class="admin-toggle-sub">Let the friend take over a turn that failed</span>
+              </div>
+              <div id="set-teacherChatMsg" style="font-size:11px;color:color-mix(in oklab, var(--fg) 45%, var(--fg-muted));"></div>
+            </div>
+          </div>
           <div class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>Writing Style</h2>
             <div class="admin-toggle-sub" style="margin-bottom:8px">Used when AI drafts email replies. Keep this email-specific: greetings, sign-off, tone, and length.</div>

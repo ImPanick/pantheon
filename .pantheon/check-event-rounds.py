@@ -60,6 +60,11 @@ INHERITS: dict[tuple[str, str, str], str] = {
         "re-sends the escalation's own persisted event, which sets "
         "`round: approval_round` two lines above"
     ),
+    # `B2590`. Both friend steps (`_phone_a_friend`, the card and the answer).
+    ("src/agent_loop.py", "tool_output", "event"): (
+        "re-sends the friend step's own persisted event, built a few lines "
+        "above with `round: round_num` as its first key"
+    ),
 }
 
 SKIP_PREFIXES = ("tests/", ".pantheon/", "scripts/")

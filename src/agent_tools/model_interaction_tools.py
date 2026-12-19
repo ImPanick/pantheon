@@ -18,6 +18,8 @@ from typing import Dict, Optional
 logger = logging.getLogger(__name__)
 
 
+# The mentor prompt `teacher_escalation._call_teacher` writes skills with.
+# Phoning a friend has its own (`phone_a_friend.FRIEND_SYSTEM_PROMPT`).
 _TEACHER_SYSTEM_PROMPT = (
     "You are a senior AI mentor. A less capable model is stuck on a problem and asking for help. "
     "Provide clear, actionable guidance:\n"
@@ -72,52 +74,20 @@ async def chat_with_model(content: str, session_id: Optional[str] = None, owner:
 
 
 async def ask_teacher(content: str, session_id: Optional[str] = None, owner: Optional[str] = None) -> Dict:
-    """Ask a more capable model for help.
+    """Phone a friend: ask another model for help when stuck (`B2590`).
 
     Content format:
-      Line 1: model_name (or 'auto')
-      Line 2+: the problem description
+      Line 1: model_name (or 'auto': the friend set in Settings, else the
+              best other model this person can reach, local first)
+      Line 2+: the problem
+
+    The body is `src.phone_a_friend.phone`, which the agent loop also runs for
+    a run that is stuck: the friend is told the person's request and the run's
+    last steps, not just the question, and an API-billed friend is asked about
+    first (`phone_a_friend.consent_escalation`).
     """
-    from src.ai_interaction import _resolve_model, AI_CHAT_TIMEOUT
-    from src.llm_core import llm_call_async
-    from src.settings import get_setting
-
-    lines = content.strip().split("\n", 1)
-    model_spec = lines[0].strip() if lines else "auto"
-    problem = lines[1].strip() if len(lines) > 1 else ""
-
-    if not problem:
-        return {"error": "No problem description provided"}
-
-    if model_spec.lower() in ("auto", ""):
-        model_spec = get_setting("teacher_model", "")
-        if not model_spec:
-            return {"error": "No teacher model configured. Specify a model name or set teacher_model in settings."}
-
-    try:
-        url, model, headers = await asyncio.to_thread(_resolve_model, model_spec, owner=owner)
-    except ValueError as e:
-        return {"error": str(e)}
-
-    try:
-        response = await llm_call_async(
-            url, model,
-            [
-                {"role": "system", "content": _TEACHER_SYSTEM_PROMPT},
-                {"role": "user", "content": f"Problem:\n{problem}"},
-            ],
-            headers=headers,
-            timeout=AI_CHAT_TIMEOUT,
-        )
-        if len(response) > 8000:
-            response = response[:8000] + "\n... (truncated)"
-        return {"model": model, "response": response, "teacher": True}
-    except Exception as e:
-        logger.error(f"ask_teacher failed: {e}")
-        return {
-            "error": f"Teacher call failed ({model_spec}): {e}",
-            "untrusted_content": True,
-        }
+    from src.phone_a_friend import phone
+    return await phone(content, owner=owner, session_id=session_id)
 
 
 async def list_models(content: str, session_id: Optional[str] = None, owner: Optional[str] = None) -> Dict:

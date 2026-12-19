@@ -636,6 +636,12 @@ def self_escalation_for(tool_name: Any, content: Any) -> SelfEscalation | None:
     """
     if tool_name == "manage_settings":
         return _loop_cap_escalation(content) or _settings_escalation(content)
+    if tool_name == "ask_teacher":
+        # `B2590`. Phoning an API-billed friend spends the person's money and
+        # sends the run's context to that provider: asked every time, like any
+        # reach only the person can give (`src/phone_a_friend.py`).
+        from src.phone_a_friend import consent_escalation
+        return consent_escalation(content)
     if tool_name != "ui_control":
         return None
     request = switch_request(content)

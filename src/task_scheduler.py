@@ -7190,6 +7190,19 @@ class TaskScheduler:
                                     _in = _out = 0
                                 _live["metered"] = True
                                 await self._note_apollo_run(_slot, tokens=(_in, _out), endpoint_url=endpoint_url)
+                            elif data.get("type") == "friend_spend":
+                                # `B2590`. A friend the run phoned is charged
+                                # where the run's own tokens are, asked of the
+                                # friend's address: a local friend costs the
+                                # goal nothing, a paid one counts.
+                                try:
+                                    _in = max(0, int(data.get("input_tokens") or 0))
+                                    _out = max(0, int(data.get("output_tokens") or 0))
+                                except (TypeError, ValueError):
+                                    _in = _out = 0
+                                await self._note_apollo_run(
+                                    _slot, tokens=(_in, _out),
+                                    endpoint_url=str(data.get("endpoint_url") or ""))
                             elif data.get("type") == "tool_start":
                                 # A tool call is the model's output too, and arrives
                                 # with no delta: counted here, so a run that only calls
