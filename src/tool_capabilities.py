@@ -642,6 +642,10 @@ def self_escalation_for(tool_name: Any, content: Any) -> SelfEscalation | None:
         # reach only the person can give (`src/phone_a_friend.py`).
         from src.phone_a_friend import consent_escalation
         return consent_escalation(content)
+    if tool_name == "subtask":
+        # `B2591`. The same for a child the chat starts on a friend's model.
+        from src.phone_a_friend import subtask_escalation
+        return subtask_escalation(content)
     if tool_name != "ui_control":
         return None
     request = switch_request(content)

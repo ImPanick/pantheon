@@ -191,10 +191,17 @@ def _clean(value: Any, limit: int, what: str, *, required: bool = True) -> str:
 
 def hand_off(db, owner: str, session_id: str, *, agent: Any, description: Any, prompt: Any,
              workspace: Optional[str], disabled: Iterable[str] = (), name: str = "",
-             kinds: Iterable[str] = AGENTS) -> Tuple[Any, Optional[str], str]:
+             kinds: Iterable[str] = AGENTS, model: Any = None) -> Tuple[Any, Optional[str], str]:
     """A child for the chat, on the fleet. Answers `(child, run id or None,
     why it can't start)`. Its run is the caller's to start. `kinds` is what
-    the caller may start: the agent's own `subtask` never starts a review."""
+    the caller may start: the agent's own `subtask` never starts a review.
+
+    `model` (`B2591`): the child runs on that model instead of the chat's own,
+    so a friend works beside the chat in the same project, each write merged
+    with the chat's (`src/code_claims.py`). `friend` or `auto` is the model
+    the chat would phone when stuck (`src/phone_a_friend.py`); a name is
+    that model. An API-billed one was asked about before this ran
+    (`tool_capabilities.self_escalation_for`)."""
     from core.database import CodeChildSession, ScheduledTask
     from src.apollo import fleet as F
     from src.apollo import runs
@@ -217,6 +224,7 @@ def hand_off(db, owner: str, session_id: str, *, agent: Any, description: Any, p
     description = _clean(description, DESCRIPTION_MAX, "a short description")
     prompt = _clean(prompt, PROMPT_MAX, "a prompt: what to do and what to bring back")
     sess = _chat(owner, session_id)
+    friend = _friend_for(owner, sess, model)
     goal = _goal(db, owner, session_id, name=name or getattr(sess, "name", "") or "", disabled=disabled)
     brief = prompt if not workspace else f"{prompt}\n\nThe project: {workspace}"
     try:
@@ -225,8 +233,9 @@ def hand_off(db, owner: str, session_id: str, *, agent: Any, description: Any, p
                                brief=brief, via="delegate", title=f"{saved.name}: {description}")
         else:
             tools = list({"explore": EXPLORE_TOOLS, REVIEW: REVIEW_TOOLS}.get(agent, GENERAL_TOOLS))
+            who = _NAME[agent] + (f" on {friend.model}" if friend is not None else "")
             child = F.hand_off(db, owner, goal, from_agent=goal.lead_agent, to_agent=None, brief=brief,
-                               via="delegate", title=f"{_NAME[agent]}: {description}",
+                               via="delegate", title=f"{who}: {description}",
                                lead={"name": _NAME[agent], "role": _ROLE[agent], "steps": _STEPS[agent],
                                      "tools": tools})
     except ApolloRefused as refused:
@@ -246,11 +255,29 @@ def hand_off(db, owner: str, session_id: str, *, agent: Any, description: Any, p
         run, why = None, refused.sentence
     if run:
         st = db.query(ScheduledTask).filter(ScheduledTask.id == run).first()
-        url, model = getattr(sess, "endpoint_url", None), getattr(sess, "model", None)
-        if st is not None and url and model:
-            st.endpoint_url, st.model = url, model    # the chat's own model
+        url, run_model = getattr(sess, "endpoint_url", None), getattr(sess, "model", None)
+        if friend is not None:
+            url, run_model = friend.url, friend.model   # `B2591`: the friend's
+        if st is not None and url and run_model:
+            st.endpoint_url, st.model = url, run_model    # the chat's own model, or the friend's
     db.flush()
     return child, run, why
+
+
+def _friend_for(owner: str, sess: Any, model: Any):
+    """`B2591`. The model a child is to run on instead of the chat's, or None
+    for the chat's own."""
+    spec = str(model or "").strip()
+    if not spec:
+        return None
+    from src import phone_a_friend as paf
+    friend = paf.pick_friend("auto" if spec.lower() == "friend" else spec, owner=owner,
+                             student_url=str(getattr(sess, "endpoint_url", "") or ""),
+                             student_model=str(getattr(sess, "model", "") or ""))
+    if friend is None:
+        raise ChildRefused(f"There is no model {spec!r} to run a sub-task on. "
+                           "list_models answers the names you can use; friend picks one.")
+    return friend
 
 
 def workspace_for_hire(db, hire_id: Optional[str]) -> Optional[str]:
@@ -658,7 +685,8 @@ def _sync(owner: str, session_id: str, args: Dict[str, Any], *, workspace: Optio
             raise ChildRefused(f"subtask's actions are {', '.join(ACTIONS)}.")
         child, run, why = hand_off(db, owner, session_id, agent=args.get("agent"),
                                    description=args.get("description"), prompt=args.get("prompt"),
-                                   workspace=workspace, disabled=disabled)
+                                   workspace=workspace, disabled=disabled,
+                                   model=args.get("model"))
         db.commit()
         said = f"Started {child.title}. It runs in the background in a chat of its own."
         if why:

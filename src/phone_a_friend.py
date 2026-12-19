@@ -448,6 +448,42 @@ def consent_escalation(content: Any):
     )
 
 
+def subtask_escalation(content: Any):
+    """`B2591`. A `subtask` started on a model of its own (`code_children`):
+    a card every time that model is API-billed, as for phoning one."""
+    import json
+    from src.tool_capabilities import SelfEscalation, ToolEffect
+    try:
+        args = content if isinstance(content, dict) else json.loads(str(content or "").strip() or "{}")
+    except ValueError:
+        return None
+    if not isinstance(args, dict) or str(args.get("action") or "start").strip().lower() != "start":
+        return None
+    spec = str(args.get("model") or "").strip()
+    if not spec:
+        return None
+    ctx = current_friend_context()
+    try:
+        friend = pick_friend(
+            "auto" if spec.lower() == "friend" else spec,
+            owner=ctx.owner if ctx else None,
+            student_url=ctx.student_url if ctx else "",
+            student_model=ctx.student_model if ctx else "",
+        )
+    except Exception:
+        logger.debug("could not pick a model for the sub-task's gate", exc_info=True)
+        friend = None
+    if friend is None or not friend.billed:
+        return None
+    return SelfEscalation(
+        switch="phone_a_friend",
+        words=(f"start a sub-task on {friend.label}, a paid API: it works in this project "
+               f"with what the brief tells it, and its tokens are billed to you"),
+        grants=frozenset({ToolEffect.NETWORK_EGRESS}),
+        only_you="Only you can spend on a paid model",
+    )
+
+
 # ── the call ─────────────────────────────────────────────────────────────────
 
 

@@ -13200,6 +13200,41 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   /** Handle SSE doc_update event from AI */
+  /** `B2592`. The person's typing since `base`, merged onto `theirs` (what a
+   *  model just saved) by the server's merge (`POST /api/document/{id}/merge`,
+   *  the Code window's own), then the update applied with the merged text and
+   *  saved, since the server holds `theirs` and the typing is not in it yet.
+   *  Typing that went on while the merge was asked is merged again. */
+  async function _mergeTypingInto(docId, base, theirs, data, tries = 0) {
+    const ta = document.getElementById('doc-editor-textarea');
+    const ours = ta ? ta.value : '';
+    let text = theirs;
+    try {
+      const res = await fetch(`${API_BASE}/api/document/${encodeURIComponent(docId)}/merge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ base, ours, theirs }),
+      });
+      if (res.ok) {
+        const got = await res.json();
+        if (typeof got.text === 'string') text = got.text;
+      }
+    } catch (e) {
+      console.warn('Your typing could not be merged with the update', e);
+    }
+    if (ta && ta.value !== ours && tries < 2 && docId === activeDocId) {
+      return _mergeTypingInto(docId, base, theirs, data, tries + 1);
+    }
+    handleDocUpdate({ ...data, content: text, _typingMerged: true });
+    const doc = docs.get(docId);
+    if (doc) doc.base = theirs;
+    if (text !== theirs && docId === activeDocId) {
+      await saveDocument({ silent: true });
+      if (uiModule) uiModule.showToast('Your typing was kept beside the model\u2019s changes');
+    }
+  }
+
   export function handleDocUpdate(data) {
     const streamingId = streamDocFinalize();
     // Discard any pending AI-edit diff before this update changes the active
@@ -13214,6 +13249,23 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (_diffModeActive) exitDiffMode(true);
     let docId = data.doc_id;
     let newContent = data.content || '';
+
+    // `B2592`. A model saved this document while the person was typing in it
+    // (another model in the chat, or one working beside it): the typing is
+    // merged onto what the model saved and the update goes on with that, so
+    // neither the person's words nor the model's are lost. The owner,
+    // 2026-12-19: "LLM + LLM + Human ... all at once ... documents etc."
+    if (!data._typingMerged && !streamingId && docId === activeDocId && docs.has(docId)) {
+      const openDoc = docs.get(docId);
+      const ta = document.getElementById('doc-editor-textarea');
+      const typed = ta ? ta.value : '';
+      const lang = ((openDoc.language || data.language || '') + '').toLowerCase();
+      if (ta && lang !== 'email' && typeof openDoc.base === 'string'
+          && typed !== openDoc.base && typed !== newContent && openDoc.base !== newContent) {
+        _mergeTypingInto(docId, openDoc.base, newContent, data);
+        return;
+      }
+    }
 
     // Migrate streaming temp doc to real ID
     if (streamingId && streamingId.startsWith('_streaming_') && docs.has(streamingId)) {
@@ -13372,7 +13424,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const markdownPreviewWasVisible = _isMarkdownPreviewVisible();
 
     // Animate content update for edits; apply directly for creates/streaming
-    const isEdit = !isEmailUpdate && isExistingDoc && oldContent && oldContent !== newContent && !streamingId;
+    // `B2592`: merged text goes straight in; it holds the person's own typing,
+    // which a review of "the model's changes" would offer to take back.
+    const isEdit = !data._typingMerged && !isEmailUpdate && isExistingDoc && oldContent
+      && oldContent !== newContent && !streamingId;
     if (isEdit && textarea) {
       // Count changed lines to decide between animation and diff mode
       const oldLines = oldContent.split('\n');

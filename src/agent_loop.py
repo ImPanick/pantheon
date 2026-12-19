@@ -10000,6 +10000,12 @@ async def stream_agent_loop(
     # `B1606`: a hired run's holder never guesses the person's latest document.
     _doc_holder = new_turn_document(getattr(_prompt_active_document, "id", None),
                                     hired=bool(getattr(tool_policy, "hired", False)))
+    # `B2592`. The editor's document as this turn first sees it, so a whole
+    # `update_document` the turn makes later is merged onto what was saved
+    # meanwhile (`document_tools.note_known`).
+    if getattr(_prompt_active_document, "id", None) is not None:
+        _doc_holder.known[str(_prompt_active_document.id)] = str(
+            getattr(_prompt_active_document, "current_content", "") or "")
     # `B2590`. What this run has done, for a friend it phones when stuck
     # (`src/phone_a_friend.py`): its own message list, so the friend reads the
     # request this run is answering, and each step's outcome as it lands. Bound
@@ -10993,10 +10999,16 @@ async def stream_agent_loop(
                                   "result": result, "text": formatted}],
             keep_all_reasoning=_keeps_every_reasoning(endpoint_url),
         )
+        _alongside = ""
+        if "subtask" in set(_relevant_tools or ()) and not disabled_tools.blocks("subtask"):
+            # `B2591`: in the Code window the friend can also work beside it.
+            _alongside = (f" If part of the work suits {friend.model} better, hand it that "
+                          f"part with subtask (model \"{friend.spec()}\"): it edits the same "
+                          "files beside you and your writes merge.")
         _loop_note(messages, (
             f"You were stuck ({reason}), so Pantheon phoned {friend.label} for "
             "help; its answer is the tool result above. Check it against what "
-            "you've seen, then carry on with the task using what helps."
+            "you've seen, then carry on with the task using what helps." + _alongside
         ))
         outcome["advised"] = True
 

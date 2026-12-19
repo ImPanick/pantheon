@@ -14,9 +14,13 @@ What it is:
   * lanes (`static/js/codeLanes.js`): a strip of tabs over the chat panel,
     each tab a whole chat with its own run, + for another, up to six;
   * a hold per file (`src/code_claims.py`): the first running chat to write
-    a file holds it until its run ends, and another chat's `write_file`,
-    `edit_file` or `apply_patch` on it is refused before anything is written,
-    with words that send its agent to other files;
+    a file holds it until its run ends, and another chat's `write_file` of
+    a file it never read is refused before anything is written, with words
+    that send its agent to read it first or edit it in place. `B2591` (the
+    owner, 2026-12-19: *"LLM + LLM + Human coding all at once"*): its
+    `edit_file`, `apply_patch` and a `write_file` after reading it go ahead
+    and are merged with the other chat's work
+    (`tests/test_two_models_and_a_person_edit_one_file.py`);
   * an undo, a redo or "back to before this message" in one lane leaves the
     files only the other lanes' chats wrote, and those they share with it
     (`keep_sessions`, `code_checkpoints.split_kept`);
@@ -111,7 +115,9 @@ def test_a_patch_names_its_files_and_the_refusal_says_what_to_do():
     r = C.refusal("edit_file", "src/a.py")
     assert r["exit_code"] == 1
     assert r["error"].startswith("edit_file: src/a.py is being changed by another of your chats")
-    assert "Nothing was written" in r["error"] and "other files" in r["error"]
+    # `B2591`: what to do is read it first, or edit it in place.
+    assert "Nothing was written" in r["error"]
+    assert "read_file" in r["error"] and "edit_file, which keeps their work" in r["error"]
 
 
 def test_which_files_an_undo_leaves_to_the_other_chats():
@@ -190,26 +196,28 @@ def _cat(who, root, rel):
     return asyncio.run(go())
 
 
-def test_another_running_chats_write_to_a_held_file_is_refused(code):
+def test_another_running_chats_blind_write_to_a_held_file_is_refused(code):
     root = _project("ann", {"a.py": "a = 0\n", "b.py": "b = 0\n"})
     code.running.update({"lane-1", "lane-2"})
     got = _run("ann", "write_file", "a.py\na = 1\n", root, "lane-1")
     assert not got.get("error"), got
-    # lane-2 cannot write, edit or patch the file lane-1's run is changing.
-    for tool, content in (
-            ("write_file", "a.py\na = 2\n"),
-            ("edit_file", json.dumps({"path": "a.py", "old_string": "a = 1", "new_string": "a = 2"})),
-            ("apply_patch", "*** Begin Patch\n*** Update File: b.py\n@@\n-b = 0\n+b = 2\n"
-                            "*** Update File: a.py\n@@\n-a = 1\n+a = 2\n*** End Patch\n")):
-        refused = _run("ann", tool, content, root, "lane-2")
-        assert refused.get("exit_code") == 1, (tool, refused)
-        assert "a.py is being changed by another of your chats" in refused["error"], (tool, refused)
+    # lane-2 never read a.py, so its whole new text would replace lane-1's.
+    refused = _run("ann", "write_file", "a.py\na = 2\n", root, "lane-2")
+    assert refused.get("exit_code") == 1, refused
+    assert "a.py is being changed by another of your chats" in refused["error"], refused
     assert _cat("ann", root, "a.py") == "a = 1\n"
-    assert _cat("ann", root, "b.py") == "b = 0\n", "a refused patch writes none of its files"
-    # Other files are free, and lane-1 carries on with its own.
-    assert not _run("ann", "write_file", "b.py\nb = 2\n", root, "lane-2").get("error")
-    assert not _run("ann", "write_file", "a.py\na = 3\n", root, "lane-1").get("error")
-    # Once lane-1's run has ended, lane-2 may change it.
+    # `B2591`. An edit or a patch changes the text as it stands, so it goes
+    # ahead beside lane-1 and says who else is on the file.
+    edited = _run("ann", "edit_file", json.dumps({"path": "a.py", "old_string": "a = 1",
+                                                  "new_string": "a = 2"}), root, "lane-2")
+    assert not edited.get("error"), edited
+    assert "also being changed by another of your chats" in edited.get("note", ""), edited
+    patched = _run("ann", "apply_patch", "*** Begin Patch\n*** Update File: b.py\n@@\n-b = 0\n+b = 2\n"
+                   "*** Update File: a.py\n@@\n-a = 2\n+a = 3\n*** End Patch\n", root, "lane-2")
+    assert not patched.get("error"), patched
+    assert _cat("ann", root, "a.py") == "a = 3\n"
+    assert _cat("ann", root, "b.py") == "b = 2\n"
+    # Once lane-1's run has ended, lane-2 may write it whole.
     code.running.discard("lane-1")
     assert not _run("ann", "write_file", "a.py\na = 4\n", root, "lane-2").get("error")
     assert _cat("ann", root, "a.py") == "a = 4\n"
