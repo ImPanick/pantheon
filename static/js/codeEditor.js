@@ -601,7 +601,16 @@ function _makeMinimap(cm) {
       view.scrollDOM.addEventListener('scroll', this.onScroll, { passive: true });
       this.schedule();
     }
-    update(u) { if (u.docChanged || u.viewportChanged || u.geometryChanged) this.schedule(); }
+    // `B2610`: the file's shape is drawn once into its own canvas and kept;
+    // a scroll, a resize or a moved cursor only copies it and draws where
+    // the view is. It is drawn again when the text changes, at most every
+    // quarter second while a person types. Drawn whole on every update, as
+    // it was, it took 10 ms of each key and each frame of a selection, and
+    // its colour read made the browser work out the page's styles there.
+    update(u) {
+      if (u.docChanged || u.transactions.some((tr) => tr.reconfigured)) this.stale = true;
+      if (u.docChanged || u.viewportChanged || u.geometryChanged) this.schedule();
+    }
     schedule() {
       if (this.frame) return;
       this.frame = requestAnimationFrame(() => { this.frame = 0; this.draw(); });
@@ -618,26 +627,23 @@ function _makeMinimap(cm) {
       const pos = doc.line(Math.min(Math.max(1, line), doc.lines)).from;
       this.view.dispatch({ effects: cm.view.EditorView.scrollIntoView(pos, { y: 'center' }) });
     }
-    draw() {
-      const c = this.canvas;
-      const w = c.clientWidth;
-      const h = c.clientHeight;
-      if (!w || !h) return;
-      const dpr = window.devicePixelRatio || 1;
-      if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
-        c.width = Math.round(w * dpr);
-        c.height = Math.round(h * dpr);
+    /** The file's shape, into the kept canvas. */
+    shape(w, h, dpr) {
+      const sheet = this.sheet || (this.sheet = document.createElement('canvas'));
+      if (sheet.width !== Math.round(w * dpr) || sheet.height !== Math.round(h * dpr)) {
+        sheet.width = Math.round(w * dpr);
+        sheet.height = Math.round(h * dpr);
       }
-      const g = c.getContext('2d');
+      const g = sheet.getContext('2d');
       if (!g) return;
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
-      const ink = getComputedStyle(this.view.contentDOM).color || '#888';
+      this.ink = getComputedStyle(this.view.contentDOM).color || '#888';
       const doc = this.view.state.doc;
       const s = this.scale();
       const most = Math.min(doc.lines, Math.ceil(h / s));
       const cw = (w - 6) / 120;
-      g.fillStyle = ink;
+      g.fillStyle = this.ink;
       g.globalAlpha = 0.38;
       const bar = Math.max(1, s * 0.7);
       let y = 0;
@@ -649,18 +655,52 @@ function _makeMinimap(cm) {
         if (len > 0) g.fillRect(3 + Math.min(lead, 120) * cw, y, len * cw, bar);
         y += s;
       }
+      this.drawn = { w, h, dpr };
+      this.stale = false;
+      this.shapedAt = performance.now();
+    }
+    draw() {
+      const c = this.canvas;
+      const w = c.clientWidth;
+      const h = c.clientHeight;
+      if (!w || !h) return;
+      const dpr = window.devicePixelRatio || 1;
+      const d = this.drawn;
+      const resized = !d || d.w !== w || d.h !== h || d.dpr !== dpr;
+      if (this.stale && !resized) {
+        // While a person types, the shape catches up four times a second.
+        const wait = 250 - (performance.now() - (this.shapedAt || 0));
+        if (wait > 0) {
+          clearTimeout(this.catchUp);
+          this.catchUp = setTimeout(() => this.schedule(), wait);
+        } else this.shape(w, h, dpr);
+      } else if (resized) this.shape(w, h, dpr);
+      if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+        c.width = Math.round(w * dpr);
+        c.height = Math.round(h * dpr);
+      }
+      const g = c.getContext('2d');
+      if (!g || !this.sheet) return;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, c.width, c.height);
+      g.drawImage(this.sheet, 0, 0);
       // The part of the file the editor shows.
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const doc = this.view.state.doc;
+      const s = this.scale();
       const sc = this.view.scrollDOM;
       const top = this.view.lineBlockAtHeight(sc.scrollTop).from;
       const bottom = this.view.lineBlockAtHeight(sc.scrollTop + sc.clientHeight).to;
-      const a = doc.lineAt(top).number - 1;
-      const b = doc.lineAt(bottom).number;
+      const a = doc.lineAt(Math.min(top, doc.length)).number - 1;
+      const b = doc.lineAt(Math.min(bottom, doc.length)).number;
+      g.fillStyle = this.ink;
       g.globalAlpha = 0.12;
       g.fillRect(0, a * s, w, Math.max(4, (b - a) * s));
       g.globalAlpha = 1;
     }
     destroy() {
       if (this.frame) cancelAnimationFrame(this.frame);
+      clearTimeout(this.catchUp);
       this.view.scrollDOM.removeEventListener('scroll', this.onScroll);
       this.view.dom.classList.remove('cde-has-minimap');
       this.canvas.remove();

@@ -80,6 +80,20 @@ let pendingFocus = '';   // a surface asked for from its tab, until its window l
 const panes = {};
 
 /** Is this surface open at all (docked or floating), and not minimized? */
+/**
+ * `B2609`: whether a change the observer saw is one the column shows: the
+ * page's own (a window added or taken off, a class on the page), a window's
+ * own state, or one of the parts its header reads (`syncHeader`). Anything
+ * deeper in a window, its editor or its terminal, is not.
+ */
+const HEADER_PARTS = '.doc-tab, #doc-stream-indicator, #doc-version-badge, #doc-title-input, .wsv-give, .ws-status-text, .modal-header, .phw-give, .phw-bezel, .phw-title, .cde-heading-file, .cde-status, .apo-status';
+export function shows(record) {
+  const t = record.target;
+  if (!t || t.nodeType !== 1) return false;
+  if (record.type === 'childList' || t === document.body || t.dataset?.ckWatched) return true;
+  return typeof t.matches === 'function' && t.matches(HEADER_PARTS);
+}
+
 function isOpen(key) {
   const n = SURFACES[key].node();
   if (!n || !n.isConnected) return false;
@@ -672,7 +686,17 @@ function build() {
 
   // A surface opened anywhere — the + menu, a slash command, an agent's door —
   // lands in the column; one closed anywhere leaves it.
-  const mo = new MutationObserver(() => { clearTimeout(mo._t); mo._t = setTimeout(render, 30); });
+  // `B2609`: only a change the column shows is a reason to lay it out again.
+  // The windows are watched to their depths for what their headers say (who
+  // has control, an agent at work, the status line), and the Code window's
+  // editor changes a class or a style on every key, selection and pointer
+  // move: taken as a reason, that laid the column out every 30 ms while a
+  // person selected text, which made the editor choppy.
+  const mo = new MutationObserver((records) => {
+    if (!records.some(shows)) return;
+    clearTimeout(mo._t);
+    mo._t = setTimeout(render, 30);
+  });
   mo.observe(document.body, { childList: true, attributes: true, attributeFilter: ['class'] });
   const cc2 = byId('chat-container');
   if (cc2) mo.observe(cc2, { childList: true });
