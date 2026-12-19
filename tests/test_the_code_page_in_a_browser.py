@@ -203,6 +203,43 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       && document.activeElement.closest('.cm-content')));
   };
 
+  // The page's own profile while it types, so a slow key names its cause in
+  // the failure: the top functions by their own time, and Pantheon's code
+  // modules by their whole time (with what they call).
+  const profiled = async (name, fn) => {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+    await cdp.send('Profiler.start');
+    const got = await fn();
+    const { profile } = await cdp.send('Profiler.stop');
+    const self = new Map();
+    const whole = new Map();
+    const dt = profile.timeDeltas || [];
+    const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+    const parent = new Map();
+    for (const n of profile.nodes) for (const c of n.children || []) parent.set(c, n.id);
+    const keyOf = (n) => `${n.callFrame.functionName || '(anon)'} ${(n.callFrame.url || '').split('/').pop().split('?')[0]}:${n.callFrame.lineNumber + 1}`;
+    (profile.samples || []).forEach((id, i) => {
+      const ms = (dt[i] || 0) / 1000;
+      const k = keyOf(byId.get(id));
+      self.set(k, (self.get(k) || 0) + ms);
+      const seen = new Set();
+      for (let at = id; at != null; at = parent.get(at)) {
+        const n = byId.get(at);
+        if (!/\/static\/js\/code[A-Z]/.test(n.callFrame.url || '')) continue;
+        const key = keyOf(n);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        whole.set(key, (whole.get(key) || 0) + ms);
+      }
+    });
+    const top = (m, n) => [...m.entries()].filter(([k]) => !/^\(idle\)/.test(k))
+      .sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, ms]) => `${ms.toFixed(1)}ms ${k}`);
+    out[name] = { self: top(self, 15), ours: top(whole, 15) };
+    return got;
+  };
+
   // An ordinary file, from the page's address.
   await page.goto(route('small.py'), { waitUntil: 'load' });
   out.opened = await editorWith('return w * h');
@@ -210,23 +247,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     out.focusedSmall = await focusEditor('return w * h');
     // The page's own profile while it types, so a slow key names its cause
     // in the failure (the top functions by their own time).
-    const cdp = await context.newCDPSession(page);
-    await cdp.send('Profiler.enable');
-    await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
-    await cdp.send('Profiler.start');
-    out.small = await timeKeys('# typed in a real browser, one key at a time, as a person types ');
-    const { profile } = await cdp.send('Profiler.stop');
-    const self = new Map();
-    const dt = profile.timeDeltas || [];
-    const byId = new Map(profile.nodes.map((n) => [n.id, n]));
-    (profile.samples || []).forEach((id, i) => {
-      const n = byId.get(id);
-      const f = n.callFrame;
-      const key = `${f.functionName || '(anon)'} ${(f.url || '').split('/').pop()}:${f.lineNumber + 1}`;
-      self.set(key, (self.get(key) || 0) + (dt[i] || 0) / 1000);
-    });
-    out.profile = [...self.entries()].filter(([k]) => !/^\(idle\)/.test(k))
-      .sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, ms]) => `${ms.toFixed(1)}ms ${k}`);
+    out.small = await profiled('profile', () => timeKeys('# typed in a real browser, one key at a time, as a person types '));
     await page.keyboard.press('Control+s');
     out.saved = await page.waitForFunction(async ([b, p]) => {
       const r = await fetch(b + '/api/code/file?project=' + encodeURIComponent(p) + '&path=small.py');
@@ -297,7 +318,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
   if (out.hugeOpened) {
     out.focusedHuge = await focusEditor('value_0000000 = compute', 'Control+Home');
-    out.huge = await timeKeys('# typed at the top of 10 MB, one key at a time, as a person types ');
+    out.huge = await profiled('hugeProfile', () => timeKeys('# typed at the top of 10 MB, one key at a time, as a person types '));
     out.hugeTyped = await editorWith('# typed at the top of 10 MB', 5000);
   }
   await browser.close();
@@ -357,5 +378,5 @@ def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
     assert run["focusedHuge"] is True
     assert run["hugeTyped"] is True, "every key landed"
     got = run["huge"]
-    assert got["slowWork"] <= got["keys"] * SLOW_SHARE, got
-    assert got["worstWork"] < CAP_MS, got
+    assert got["slowWork"] <= got["keys"] * SLOW_SHARE, f"{got}; profile: {run.get('hugeProfile')}"
+    assert got["worstWork"] < CAP_MS, f"{got}; profile: {run.get('hugeProfile')}"
