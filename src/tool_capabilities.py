@@ -1262,6 +1262,11 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
     # settings); every other action asks one of them, at the admin's address.
     "telemetry": MappingProxyType({
         "sources": _capabilities(ToolEffect.READ_PRIVATE),
+        # `B2596`: the fixed health and anomaly questions, asked the same way.
+        "health": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "anomalies": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                                   result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "query": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "range": _capabilities(ToolEffect.BROKERED_NETWORK_READ,

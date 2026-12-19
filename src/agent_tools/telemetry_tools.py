@@ -14,6 +14,12 @@ network/servers etc' capability"*. Five actions, every one a read:
     points. `raw: true` adds a thinned list of points.
   * **alerts** — what is firing and pending, with labels and the summary.
   * **targets** — which scrape targets are up and which are not, and why.
+  * **health** (`B2596`) — every host's CPU, memory, fullest disk and any disk
+    on course to fill within a day, load per core, NIC errors and drops,
+    hottest sensor and uptime, problem hosts first; no PromQL needed
+    (`src/telemetry_health.py`).
+  * **anomalies** (`B2596`) — readings whose last window stands out against
+    the same windows over the last days, most unusual first.
 
 The tool reads; it never changes a host. Acting on what it finds goes through
 the tools that already do that, under their own approvals (the workstation
@@ -30,7 +36,7 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 TOOL_NAME = "telemetry"
-ACTIONS = ("sources", "query", "range", "alerts", "targets")
+ACTIONS = ("sources", "health", "anomalies", "query", "range", "alerts", "targets")
 
 MAX_SERIES = 50
 MAX_RANGE_SERIES = 20
@@ -38,6 +44,8 @@ DEFAULT_MINUTES = 60
 MAX_MINUTES = 7 * 24 * 60
 MAX_POINTS = 240          # per series, when the step is left to us
 MIN_STEP = 15             # seconds; Prometheus's usual scrape interval
+DEFAULT_DAYS = 7          # anomalies: how much history is "usual"
+MAX_DAYS = 14
 
 
 def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
@@ -96,6 +104,22 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
             out["raw"] = True
     if action == "targets" and raw.get("all") in (True, "true", "yes", 1):
         out["all"] = True
+    if action in ("health", "anomalies"):
+        host = str(raw.get("host") or ("" if action == "anomalies" else raw.get("promql") or "")).strip()
+        if host:
+            out["host"] = host
+    if action == "anomalies":
+        try:
+            minutes = int(raw.get("minutes", DEFAULT_MINUTES))
+            days = int(raw.get("days", DEFAULT_DAYS))
+        except (TypeError, ValueError):
+            return {}, "“minutes” and “days” are whole numbers, like 60 and 7."
+        if not 15 <= minutes <= 360:
+            return {}, "“minutes” is between 15 and 360 for anomalies."
+        if not 1 <= days <= MAX_DAYS:
+            return {}, f"“days” is between 1 and {MAX_DAYS}."
+        out["minutes"] = minutes
+        out["days"] = days
     return out, None
 
 
@@ -109,6 +133,11 @@ def describe(args: Dict[str, Any]) -> str:
         return f"{action} {shown}{window}{where}"
     if action == "sources":
         return "list the telemetry sources"
+    if action == "health":
+        return f"read host health{' for ' + args['host'] if args.get('host') else ''}{where}"
+    if action == "anomalies":
+        return (f"look for anomalies over {args.get('minutes', DEFAULT_MINUTES)} min against "
+                f"{args.get('days', DEFAULT_DAYS)} days{where}")
     return f"read the {action}{where}"
 
 
@@ -132,8 +161,8 @@ def sources_text(sources) -> str:
     for s in sources:
         where = s["url"].split("://", 1)[-1].split("/", 1)[0]
         lines.append(f"- “{s['name']}”: {s['kind']} at {where}")
-    lines.append("Ask with query (PromQL now), range (PromQL over the last minutes, summarised), "
-                 "alerts, or targets.")
+    lines.append("Ask with health (every host, no PromQL), anomalies, query (PromQL now), range "
+                 "(PromQL over the last minutes, summarised), alerts, or targets.")
     return "\n".join(lines)
 
 
@@ -166,6 +195,15 @@ async def run_telemetry(content: Any, *, owner: Optional[str],
                 "step": str(step)})
             text = T.range_text(data, step=step, start=start, end=end,
                                 limit=MAX_RANGE_SERIES, raw=bool(args.get("raw")))
+        elif action == "health":
+            from src import telemetry_health as H
+            hosts, failed = await H.health(source, args.get("host"))
+            text = H.health_text(hosts, failed)
+        elif action == "anomalies":
+            from src import telemetry_health as H
+            found, scored = await H.anomalies(source, minutes=args["minutes"], days=args["days"],
+                                              host=args.get("host"))
+            text = H.anomalies_text(found, scored, minutes=args["minutes"], days=args["days"])
         elif action == "alerts":
             text = T.alerts_text(await T.ask(source, "alerts"), limit=MAX_SERIES)
         else:

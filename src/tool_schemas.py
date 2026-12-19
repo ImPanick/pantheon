@@ -811,20 +811,23 @@ FUNCTION_TOOL_SCHEMAS = [
             "name": "telemetry",
             "description": (
                 "How the person's servers and network are doing, read from the Prometheus or "
-                "Grafana an admin linked. sources lists them; query runs PromQL now; range runs "
-                "PromQL over the last minutes and answers min/max/mean/p95/last per series; "
-                "alerts lists firing and pending; targets lists scrape targets that are down. "
-                "Read-only."
+                "Grafana an admin linked. health: every host's CPU, memory, disks, load, NIC "
+                "errors, temperature, problems first (start here). anomalies: what is unusual "
+                "now against past days. query/range: PromQL. alerts, targets. Read-only."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
-                               "enum": ["sources", "query", "range", "alerts", "targets"],
+                               "enum": ["sources", "health", "anomalies", "query", "range",
+                                        "alerts", "targets"],
                                "description": "What to read."},
                     "promql": {"type": "string",
                                "description": "query, range: PromQL, like up == 0."},
-                    "minutes": {"type": "integer", "description": "range: how far back (60)."},
+                    "minutes": {"type": "integer",
+                                "description": "range: how far back; anomalies: the window (60)."},
+                    "host": {"type": "string",
+                             "description": "health, anomalies: part of a host's name."},
                     "source": {"type": "string",
                                "description": "A source's name, when there is more than one."},
                 },
