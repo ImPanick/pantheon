@@ -1004,7 +1004,12 @@ DEFAULT_SETTINGS = {
     # Ordered fallback chain for the Utility model (summarization, naming,
     # tidy actions, etc.).
     "utility_model_fallbacks": [],
+    # `B2590`. Phone a friend: the model a stuck one phones ("" picks the best
+    # other model this person can reach, local first), and whether a run that
+    # is stuck phones one by itself. `teacher_enabled` is the separate, older
+    # takeover of a turn that failed (`src/teacher_escalation.py`).
     "teacher_model": "",
+    "friend_when_stuck": True,
     "teacher_enabled": False,
     "teacher_tier2_enabled": False,
     # Skills: minimum self-reported confidence for an auto-written (LLM-authored)

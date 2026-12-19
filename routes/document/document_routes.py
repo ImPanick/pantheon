@@ -1728,6 +1728,47 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         finally:
             pdf_doc.close()
 
+    # ---- POST /api/document/{doc_id}/merge — `B2592` ----
+    @router.post("/api/document/{doc_id}/merge")
+    async def merge_document_text(doc_id: str, request: Request) -> Dict[str, Any]:
+        """A model saved the document while the writer was typing: their
+        typing merged onto what it saved, so neither is lost.
+
+        Body: `base` (the text the editor last had from the server), `ours`
+        (the editor's text now, with the typing) and `theirs` (what was just
+        saved). Answers `text`: `theirs` with the typing made since `base`
+        brought into it — the merge the Code window's live editor makes for
+        an agent's write beside a person's (`code_claims.merge_onto`,
+        `code_live.merge3`). Nothing is saved; the editor's next save is.
+        """
+        from src.code_claims import READ_MAX_BYTES, merge_onto
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "Send the request as JSON")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Send the request as JSON")
+        texts = [body.get(k) for k in ("base", "ours", "theirs")]
+        if not all(isinstance(t, str) for t in texts):
+            raise HTTPException(400, "base, ours and theirs are required")
+        if any(len(t.encode("utf-8", "replace")) > READ_MAX_BYTES for t in texts):
+            raise HTTPException(413, "That document is too long to merge here")
+        user = get_current_user(request)
+
+        def _check():
+            db = SessionLocal()
+            try:
+                doc = db.query(Document).filter(Document.id == doc_id).first()
+                if not doc:
+                    raise HTTPException(404, "Document not found")
+                _verify_doc_owner(db, doc, user)
+            finally:
+                db.close()
+        await asyncio.to_thread(_check)
+        base, ours, theirs = texts
+        text = await asyncio.to_thread(merge_onto, base, theirs, ours)
+        return {"text": text}
+
     # ---- POST /api/document/{doc_id}/ai-fill-annotations ----
     # ---- POST /api/document/{doc_id}/assist — `B2482` ----
     @router.post("/api/document/{doc_id}/assist")

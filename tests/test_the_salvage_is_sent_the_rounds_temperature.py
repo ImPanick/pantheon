@@ -90,6 +90,14 @@ def world(pantheon):
 
     client = httpx.Client(base_url=pantheon.base, timeout=180)
     seed.setup_admin(client, secrets.token_urlsafe(18))
+    # `B2590`. A run going round in circles now phones a friend before the
+    # loop breaker forces an answer, and this world has a second model to
+    # phone (it did: one non-streamed request at the default temperature, the
+    # friend's). These cases are about the salvage that follows a forced
+    # answer, so the person's switch for that is off here; the friend is
+    # `tests/test_a_stuck_model_phones_a_friend.py`'s.
+    r = client.post("/api/auth/settings", json={"friend_when_stuck": False})
+    assert r.status_code == 200, r.text[:300]
     log: list = []
     with contextlib.ExitStack() as models:
         endpoints = {}

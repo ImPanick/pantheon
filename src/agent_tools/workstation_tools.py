@@ -216,6 +216,9 @@ class _Station:
         # and which of the two to ask again after a command.
         self.refused_before: Optional[int] = None
         self.refused_by: Optional[str] = None
+        # `B2591`: the files this call writes beside another chat that is
+        # changing them too, and whether that chat is another person's.
+        self.co_editing: List[Tuple[str, bool]] = []
 
     async def home(self) -> str:
         if self._home is None:
@@ -789,6 +792,13 @@ async def _read_file(content: str, st: _Station) -> Dict:
                                        offset, limit, fs._read_cap())
     except _WorkstationIOError as e:
         return _file_answer("read_file", e.error)
+    if not offset and not limit:
+        # `B2591`: the chat now knows the file whole, so a `write_file` it
+        # makes from this is merged onto whatever another chat or the person
+        # changes meanwhile (`code_claims.merge_onto`).
+        from src import code_claims
+        whole = await asyncio.to_thread(fs._previous_text, st.text_opener(path, None))
+        code_claims.note_read(st.chat, path, whole if st.failure is None else None)
     return {"output": data, "exit_code": 0}
 
 
@@ -825,6 +835,21 @@ async def _write_file(content: str, st: _Station) -> Dict:
         old = await asyncio.to_thread(fs._previous_text, st.text_opener(existing, None))
         if st.failure is not None:
             return st.failure.as_result()
+    merged_note = ""
+    if existing is not None and not keep:
+        # `B2591`. The text this chat last knew the file as. When someone has
+        # changed it since (another chat, the person typing in the editor,
+        # a command), this whole new text is merged onto theirs rather than
+        # written over it.
+        from src import code_claims
+        base = code_claims.read_base(st.chat, existing)
+        if base is not None and base != old:
+            mine = body
+            body = await asyncio.to_thread(code_claims.merge_onto, base, old, mine)
+            if body != mine:
+                merged_note = (f"{await st.shown(raw_path)} changed after you read it, so your "
+                               "text was merged with those changes instead of replacing them. "
+                               "Read it again before you rely on exact lines.")
     try:
         # `B1672`: an append the daemon makes itself (`"append"`, in its
         # protocol from the start), keeping every byte the file had; `B1783`'s
@@ -844,13 +869,20 @@ async def _write_file(content: str, st: _Station) -> Dict:
         # over it is a plain write (`src/run_files.py`).
         from src.run_files import IN_WORKSTATION, note_made
         note_made(raw_path, IN_WORKSTATION)
+    from src import code_claims
+    # `B2591`: what it wrote is what it knows the file as now; an append's
+    # whole text it never saw.
+    code_claims.note_read(st.chat, written["path"], None if keep else body)
     # `B2501`: the host's readback (`src/file_readback.py`), through the
     # workstation's own reader.
     from src import file_readback
     readback = await asyncio.to_thread(
         file_readback.read_back, st.text_opener(written["path"], None), body, append=keep)
-    return _owner_note(file_readback.apply(fs._write_result(written["path"], old, body, append),
-                                           "write_file", written["path"], readback), written)
+    result = _owner_note(file_readback.apply(fs._write_result(written["path"], old, body, append),
+                                             "write_file", written["path"], readback), written)
+    if merged_note and isinstance(result, dict) and not result.get("error"):
+        sp.add_note(result, merged_note)
+    return result
 
 
 #: `B2528`. What a write's answer adds when the folder did not keep the
@@ -1107,6 +1139,9 @@ async def _edit_file(content: str, st: _Station) -> Dict:
     result = fs._edit_result(path, original, updated, status, old)
     if status != "ok":
         return result
+    from src import code_claims
+    if code_claims.read_base(st.chat, path) is not None:
+        code_claims.note_read(st.chat, path, updated)   # `B2591`: it knows its own edit
     # `B2501`: the host's readback, through the workstation's own reader.
     from src import file_readback
     readback = await asyncio.to_thread(
@@ -1175,6 +1210,10 @@ async def _apply_patch(content: str, st: _Station) -> Dict:
     result = await asyncio.to_thread(fs._run_patch, patch_text, _WorkstationFiles(st, home))
     if st.failure is not None:
         return st.failure.as_result()
+    from src import code_claims
+    for path in st.written:
+        # `B2591`: the chat's next whole write of these is read again first.
+        code_claims.forget_read(st.chat, path)
     return result
 
 
@@ -1313,11 +1352,20 @@ async def _held_by_another(st: "_Station", tool: str, content: Any,
     except WorkstationError:
         return None   # the tool itself says the workstation is not there
     full = [_absolute(home, r, st.workspace) for r in raw]
-    got = await asyncio.to_thread(code_claims.take, st.account, full, session_id)   # `B1223`
+    # `B2591`. A write that keeps the other chat's work goes ahead beside it:
+    # an edit or a patch changes the text as it stands, and a whole write is
+    # merged when this chat read the file (`_write_file`). Only a blind whole
+    # write is still turned away.
+    merging = tool != "write_file" or code_claims.read_base(st.chat, full[0]) is not None
+    got = await asyncio.to_thread(code_claims.take, st.account, full, session_id,   # `B1223`
+                                  merging=merging)
     if not got:
         return None
-    return code_claims.refusal(tool, await st.shown(raw[full.index(got["path"])]),
-                               theirs=bool(got.get("theirs")))
+    shown = await st.shown(raw[full.index(got["path"])])
+    if got.get("shared"):
+        st.co_editing.append((shown, bool(got.get("theirs"))))
+        return None
+    return code_claims.refusal(tool, shown, theirs=bool(got.get("theirs")))
 
 
 # ── the entry point ───────────────────────────────────────────────────────────
@@ -1575,6 +1623,10 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
         desc = result.get("output") or result.get("error") or "edit_file"
     if said:
         sp.add_note(result, said)
+    if st.co_editing and not result.get("error"):
+        from src import code_claims
+        for shown_path, theirs in st.co_editing:   # `B2591`
+            sp.add_note(result, code_claims.shared_note(shown_path, theirs))
     if session_id and tool in _LOOKS_AT_FILES:
         running = await asyncio.to_thread(_still_running_note, session_id)
         if running:

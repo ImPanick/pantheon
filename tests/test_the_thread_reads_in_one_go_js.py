@@ -133,8 +133,8 @@ def test_a_reloaded_card_never_falls_back_to_the_wire_name(thread_sandbox):
         }
         console.log(JSON.stringify({ count: ids.length, raw }));
     """)
-    # 22 since `P20-04` added `computer`.
-    assert out["count"] == 22
+    # 22 since `P20-04` added `computer`; 23 since `B2590` added `ask_teacher`.
+    assert out["count"] == 23
     assert out["raw"] == [], out["raw"]
 
 

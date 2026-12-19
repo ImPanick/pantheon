@@ -309,18 +309,9 @@ ABSENT_BY_DESIGN = [
     # `B1564`. Speech-to-text's nine `set-stt*` ids were declared here, behind
     # `initSttSettings`' `if (!provSel) return;`; the card is in AI Defaults
     # now (`D-2026-10-29-01` §3), so there is nothing left to declare.
-    {
-        "where": "static/js/settings.js",
-        "guard": "if (!epSel || !modelSel) return;",
-        "why": "The Teacher Model card is hidden by a decision written into "
-               "static/index.html:1948 — the escalation flow is dormant while "
-               "`teacher_model` is unset, and the card comes back when the "
-               "core experience is faster. `H18` left it deliberately.",
-        "ids": (
-            "set-teacherChatMsg", "set-teacherEnabledToggle",
-            "set-teacherEpSelect", "set-teacherModelSelect",
-        ),
-    },
+    # `B2590`. The Teacher Model card's four `set-teacher*` ids were declared
+    # here while the card was hidden; it is back as Phone a friend, so there
+    # is nothing left to declare.
     {
         "where": "static/js/settings.js",
         "guard": "el('set-email-save')?.addEventListener",

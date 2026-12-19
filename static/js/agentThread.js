@@ -94,6 +94,8 @@ export const TOOL_LABELS = {
   'ui_control':       { running: 'Adjusting',    done: 'Interface' },
   // `P20-04`. The workstation's screen, mouse and keyboard.
   'computer':         { running: 'Using computer', done: 'Computer' },
+  // `B2590`. Another model asked for help (`src/phone_a_friend.py`).
+  'ask_teacher':      { running: 'Phoning a friend', done: 'Phone a friend' },
 };
 
 /** `P23-04` (COPY-U-8). Tools with a name and no glyph of their own, so they
@@ -196,6 +198,11 @@ const PENCIL =
 
 export const TOOL_ICONS = {
   'web_search': SEARCH_ICON,
+  // `B2590`. A handset: phoning a friend.
+  'ask_teacher': icon('<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 '
+    + '19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72'
+    + 'c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 '
+    + '2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>'),
   // A terminal and a snake, from the module that already owns both.
   'bash': langGlyph('bash'),
   'python': langGlyph('python'),

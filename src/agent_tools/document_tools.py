@@ -51,6 +51,11 @@ class _TurnDocument:
         # hand, a write is refused rather than landing on the person's most
         # recently edited document.
         self.hired = bool(hired)
+        # `B2592`. Each document's text as this turn last knew it (the editor's
+        # document when the turn began, or what the turn itself wrote), so a
+        # whole `update_document` made from it is merged onto what the person
+        # or another model saved meanwhile instead of replacing it.
+        self.known: Dict[str, str] = {}
 
 
 _turn_document: contextvars.ContextVar = contextvars.ContextVar("pantheon_turn_document", default=None)
@@ -64,6 +69,37 @@ def new_turn_document(doc_id: Optional[str] = None, hired: bool = False) -> "_Tu
 def bind_turn_document(holder: Optional["_TurnDocument"]) -> None:
     """Bind the turn's document holder for the tool call about to run."""
     _turn_document.set(holder)
+
+
+def note_known(doc_id: Optional[str], text: Optional[str]) -> None:
+    """`B2592`. This turn knows `doc_id` as `text` now."""
+    holder = _turn_document.get()
+    if holder is None or not doc_id or text is None:
+        return
+    holder.known[str(doc_id)] = text
+
+
+def known_text(doc_id: Optional[str]) -> Optional[str]:
+    """`B2592`. What this turn last knew `doc_id` as, or None."""
+    holder = _turn_document.get()
+    if holder is None or not doc_id:
+        return None
+    return holder.known.get(str(doc_id))
+
+
+def _who_wrote() -> str:
+    """`B2592`. The model this run is, for a version's line: the run's own
+    (`phone_a_friend.current_friend_context`), so two models writing one
+    document at once are each named for what they wrote; the process-wide
+    `_active_model` only outside a run."""
+    try:
+        from src.phone_a_friend import current_friend_context
+        ctx = current_friend_context()
+        if ctx is not None and ctx.student_model:
+            return ctx.student_model
+    except Exception:
+        logger.debug("no run to name the writer from", exc_info=True)
+    return _active_model or "AI"
 
 
 def document_in_hand(ctx: Optional[dict] = None) -> Optional[str]:
@@ -674,7 +710,7 @@ class CreateDocumentTool:
                 document_id=doc_id,
                 version_number=1,
                 content=content,
-                summary=f"Created by {_active_model or 'AI'}",
+                summary=f"Created by {_who_wrote()}",
                 source="ai",
             )
             db.add(doc)
@@ -771,8 +807,21 @@ class UpdateDocumentTool:
                     source_doc=doc,
                     content=new_content,
                     owner=owner,
-                    summary=f"Created from PDF edit by {_active_model or 'AI'}",
+                    summary=f"Created from PDF edit by {_who_wrote()}",
                 )
+
+            # `B2592`. Someone saved the document after this turn last knew
+            # it (the person typing, another model): this whole new text is
+            # merged onto theirs, the merge the Code window's live editor
+            # makes (`code_claims.merge_onto`), rather than written over it.
+            merged_since = False
+            known = known_text(target_id)
+            current_text = doc.current_content or ""
+            if not is_email_doc and known is not None and known != current_text:
+                from src.code_claims import merge_onto
+                merged = merge_onto(known, current_text, new_content)
+                merged_since = merged != new_content
+                new_content = merged
 
             new_ver = doc.version_count + 1
             ver = DocumentVersion(
@@ -780,7 +829,8 @@ class UpdateDocumentTool:
                 document_id=target_id,
                 version_number=new_ver,
                 content=new_content,
-                summary=f"Updated by {_active_model or 'AI'}",
+                summary=f"Updated by {_who_wrote()}" + (" (merged with changes saved meanwhile)"
+                                                        if merged_since else ""),
                 source="ai",
             )
             moved = (doc.current_content or "") != new_content
@@ -789,6 +839,7 @@ class UpdateDocumentTool:
             after_agent_edit(doc)   # `B1325`: no longer only the person's text
             db.add(ver)
             db.commit()
+            note_known(target_id, new_content)   # `B2592`
             if moved:
                 _document_updated(doc, owner)   # `B1862`
 
@@ -799,6 +850,11 @@ class UpdateDocumentTool:
                 "language": doc.language,
                 "content": new_content,
                 "version": new_ver,
+                **({"merged": True,
+                    "note": ("The document was saved by someone else after you last saw it, so "
+                             "your text was merged with their changes instead of replacing them. "
+                             "Read it again before you rely on its exact wording.")}
+                   if merged_since else {}),
             }
         except Exception as e:
             db.rollback()
@@ -871,7 +927,7 @@ class EditDocumentTool:
                         document_id=target_id,
                         version_number=new_ver,
                         content=updated_content,
-                        summary=f"Edited email body by {_active_model or 'AI'}",
+                        summary=f"Edited email body by {_who_wrote()}",
                         source="ai",
                     )
                     moved = (doc.current_content or "") != updated_content
@@ -934,7 +990,7 @@ class EditDocumentTool:
                     source_doc=doc,
                     content=updated_content,
                     owner=owner,
-                    summary=f"Created from PDF edit by {_active_model or 'AI'} ({applied} edit(s))",
+                    summary=f"Created from PDF edit by {_who_wrote()} ({applied} edit(s))",
                 )
 
             new_ver = doc.version_count + 1
@@ -943,7 +999,7 @@ class EditDocumentTool:
                 document_id=target_id,
                 version_number=new_ver,
                 content=updated_content,
-                summary=f"Edited by {_active_model or 'AI'} ({applied} edit(s))",
+                summary=f"Edited by {_who_wrote()} ({applied} edit(s))",
                 source="ai",
             )
             moved = (doc.current_content or "") != updated_content
@@ -952,6 +1008,8 @@ class EditDocumentTool:
             after_agent_edit(doc)   # `B1325`: no longer only the person's text
             db.add(ver)
             db.commit()
+            if known_text(target_id) is not None:
+                note_known(target_id, updated_content)   # `B2592`: it knows its own edit
             if moved:
                 _document_updated(doc, owner)   # `B1862`
 

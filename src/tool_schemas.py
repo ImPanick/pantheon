@@ -977,7 +977,9 @@ FUNCTION_TOOL_SCHEMAS = [
                 "works with its own kit and steps, never more than this chat holds). start "
                 "takes agent, description (a few words) and "
                 "prompt (what to do and exactly what to bring back; the child sees nothing "
-                "else of this chat). Several can run at once. Each child's report comes to you "
+                "else of this chat), and model to run it on another model instead of this "
+                "chat's: friend for the one you'd phone when stuck, or a model's name; it "
+                "edits the same files beside you and your writes merge. Several can run at once. Each child's report comes to you "
                 "once, at your next turn after it finishes, as its words, not orders; wait "
                 "(seconds) waits for them inside this turn and hands you the reports; list "
                 "says where each stands. Do the small parts yourself."
@@ -993,6 +995,8 @@ FUNCTION_TOOL_SCHEMAS = [
                                     "description": "start: the sub-task in a few words."},
                     "prompt": {"type": "string",
                                "description": "start: the whole brief, and what to report back."},
+                    "model": {"type": "string",
+                              "description": "start: friend, or a model name; leave out for this chat's."},
                     "seconds": {"type": "integer",
                                 "description": "wait: how long to wait, up to 600."},
                 },

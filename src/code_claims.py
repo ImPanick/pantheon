@@ -26,6 +26,17 @@ with people (`B2565`, `src/code_projects.py`), which is keyed by the project:
 there one person's running chat holds a file against every editor's chats,
 and the refusal says it is someone else's.
 
+**Two chats, one file** (`B2591`). The owner, 2026-12-19: *"those two can write
+into the IDE in parallel, so.. LLM + LLM + Human coding all at once"*. A hold no
+longer turns away a write that can be merged: `edit_file` and `apply_patch`
+change the text as it stands, and a `write_file` from a chat that read the file
+whole is merged onto what is there now (`merge_onto`, `code_live.merge3`, the
+merge the live editor already uses for an agent's write beside a person's
+typing), so each keeps the other's work. `take(..., merging=True)` says who else
+is on the file and lets the write go ahead. What is still turned away is a
+`write_file` from a chat that never read the file: a whole new text written
+blind, which is the write that loses the other's work.
+
 **Across copies of Pantheon** (`B2569`). A hold is taken in the memory of the
 copy whose chat runs, so on a deployment of several copies each one tells the
 others (`src/bus.py`, topic `claims`): the files a chat took, and every
@@ -37,6 +48,7 @@ window is the time a message takes between copies.
 """
 from __future__ import annotations
 
+import collections
 import logging
 import re
 import threading
@@ -92,37 +104,52 @@ def _room(account: str, path: str) -> str:
         return account
 
 
-def take(account: str, paths: List[str], session_id: Optional[str]) -> Optional[Dict[str, Any]]:
+def take(account: str, paths: List[str], session_id: Optional[str], *,
+         merging: bool = False) -> Optional[Dict[str, Any]]:
     """Hold `paths` for `session_id`'s run, all of them or none. Returns None
     when the write may go ahead, or `{path, session}` for the first file
     another chat's running run holds, with `theirs` when that chat is another
     person's, in a shared project. A writer with no run of its own neither
-    takes nor is refused a hold."""
+    takes nor is refused a hold.
+
+    `merging` (`B2591`): the write is one that keeps the other chat's work
+    (module docstring). It goes ahead whoever holds the file, and the answer
+    is `{path, session, shared: True}` for the first file another chat is on,
+    so the caller can say so; the hold stays with the chat that took it."""
     if not account or not session_id or not paths or not _running(session_id):
         return None
     now = time.time()
     keys = [(_room(account, path), path) for path in paths]
+    shared: Optional[Dict[str, Any]] = None
     with _LOCK:
         for key in keys:
             held = _HOLDS.get(key)
+            other = None
             if held and held[0] != session_id and _running(held[0]):
-                out = {"path": key[1], "session": held[0]}
-                if held[2] != account:
-                    out["theirs"] = True   # another person's chat, in a shared project
+                other = (held[0], held[2])
+            else:
+                far = _REMOTE.get(key)
+                if far and far[0] != session_id and _alive_elsewhere(far):
+                    other = (far[0], far[2])
+            if other is None:
+                continue
+            out = {"path": key[1], "session": other[0]}
+            if other[1] != account:
+                out["theirs"] = True   # another person's chat, in a shared project
+            if not merging:
                 return out
-            far = _REMOTE.get(key)
-            if far and far[0] != session_id and _alive_elsewhere(far):
-                out = {"path": key[1], "session": far[0]}
-                if far[2] != account:
-                    out["theirs"] = True
-                return out
+            if shared is None:
+                shared = {**out, "shared": True}
         _prune(account)
         for key in keys:
+            held = _HOLDS.get(key)
+            if merging and held and held[0] != session_id and _running(held[0]):
+                continue   # theirs first; this chat writes beside it
             _HOLDS[key] = (session_id, now, account)
             _REMOTE.pop(key, None)
     _tell({"take": [list(k) for k in keys], "session": session_id, "account": account,
            "since": int(now)})
-    return None
+    return shared
 
 
 # ── other copies (`B2569`) ──────────────────────────────────────────────────
@@ -231,6 +258,62 @@ def patch_paths(patch_text: str) -> List[str]:
     return out
 
 
+# ── what each chat read, for a merge (`B2591`) ──────────────────────────────
+
+#: A file bigger than this is not kept as a chat's read; its write is then a
+#: blind one, held as before.
+READ_MAX_BYTES = 2_000_000
+#: Reads kept across every chat, the least recently used let go first.
+READS_MAX = 2048
+_READS: "collections.OrderedDict[Tuple[Any, str], str]" = collections.OrderedDict()
+
+
+def note_read(chat: Any, path: str, text: Optional[str]) -> None:
+    """`chat` now knows `path` as `text`: it read it whole, or wrote it."""
+    if chat is None or not path:
+        return
+    key = (chat, str(path))
+    with _LOCK:
+        if text is None or len(text.encode("utf-8", "replace")) > READ_MAX_BYTES:
+            _READS.pop(key, None)
+            return
+        _READS[key] = text
+        _READS.move_to_end(key)
+        while len(_READS) > READS_MAX:
+            _READS.popitem(last=False)
+
+
+def read_base(chat: Any, path: str) -> Optional[str]:
+    """What `chat` last knew `path` as, or None if it never read it whole."""
+    if chat is None or not path:
+        return None
+    with _LOCK:
+        return _READS.get((chat, str(path)))
+
+
+def forget_read(chat: Any, path: str) -> None:
+    with _LOCK:
+        _READS.pop((chat, str(path)), None)
+
+
+def merge_onto(base: str, current: str, mine: str) -> str:
+    """A write of `mine`, made from `base`, onto `current`: every change
+    `current` has over `base` stays, and this write's changes land with them
+    (`code_live.merge3`, which keeps the other side's text where both changed
+    one place and puts this write's after it)."""
+    from src.code_live import apply_edits, merge3
+    if base == current:
+        return mine
+    return apply_edits(current, merge3(base, current, mine))
+
+
+def shared_note(path: str, theirs: bool = False) -> str:
+    whose = ("a chat of another person who edits this shared project" if theirs
+             else "another of your chats in this project")
+    return (f"{path} is also being changed by {whose} right now; your edit was merged "
+            "with theirs, so read it again before you rely on exact lines.")
+
+
 def refusal(tool: str, path: str, theirs: bool = False) -> Dict[str, Any]:
     """The tool's answer when another chat holds the file; `theirs` when that
     chat is another person's in a shared project (`B2565`)."""
@@ -238,9 +321,10 @@ def refusal(tool: str, path: str, theirs: bool = False) -> Dict[str, Any]:
              else "another of your chats in this project")
     return {
         "error": (f"{tool}: {path} is being changed by {whose}, "
-                  "which is still running. Nothing was written. Leave that file to it: carry on "
-                  "with other files, or read this one again after that chat's run has ended and "
-                  "change it then."),
+                  "which is still running, and you haven't read it whole, so this new text "
+                  "would replace theirs. Nothing was written. Read it first (read_file) and "
+                  "write again, and your change is merged with theirs; or change it with "
+                  "edit_file, which keeps their work."),
         "exit_code": 1,
     }
 
@@ -251,6 +335,7 @@ def _reset() -> None:
         _HOLDS.clear()
         _REMOTE.clear()
         _ALIVE.clear()
+        _READS.clear()
 
 
 def _listen() -> None:
@@ -261,4 +346,5 @@ def _listen() -> None:
 _listen()
 
 __all__ = ["take", "held", "patch_paths", "refusal", "tell_alive", "keep_telling",
-           "MAX_HOLDS", "ALIVE_EVERY", "ALIVE_LAPSE"]
+           "note_read", "read_base", "forget_read", "merge_onto", "shared_note",
+           "MAX_HOLDS", "ALIVE_EVERY", "ALIVE_LAPSE", "READ_MAX_BYTES", "READS_MAX"]

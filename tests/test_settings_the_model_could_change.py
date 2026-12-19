@@ -148,14 +148,16 @@ def test_the_task_model_pair_falls_back_rather_than_forcing_a_choice():
 # ── the two that deliberately still have none ──
 
 def test_the_teacher_tier_stays_without_a_control():
-    """Its card is hidden by a decision recorded in `index.html`, not by an
-    oversight. Adding a switch for one field of a parked feature would be
-    re-opening that decision sideways."""
+    """`B2590` brought the Teacher card back as Phone a friend (the friend
+    model, `friend_when_stuck` and the takeover switch), and its Tier 2
+    self-check still has no control: the LLM self-evaluation is parked with
+    the takeover's TODO, and a switch for it would re-open that sideways. The
+    card says why it came back, where the reason it was hidden used to be."""
     assert "teacher_tier2_enabled" not in INDEX
     assert "teacher_tier2_enabled" not in JS
     text = re.sub(r"\s+", " ", INDEX)
-    assert "Teacher Model settings card hidden" in text, \
-        "the reason it has no control must stay written down"
+    assert "Teacher Model card, hidden in the 2.0" in text, \
+        "why the card is back, and what it was, must stay written down"
 
 
 def test_every_other_named_setting_now_has_one():

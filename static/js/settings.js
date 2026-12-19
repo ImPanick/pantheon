@@ -1052,15 +1052,15 @@ async function initUtilityModel() {
   });
 }
 
-/* ── Teacher Model ── */
-// SOTA model called automatically when a self-hosted student model
-// fails an agent-mode task. Stored as a single `teacher_model` string
-// in the form `model@endpoint_name` so the backend's _resolve_model
-// can dispatch directly. Master toggle is the separate
-// `teacher_enabled` flag so the user can pause the feature without
-// losing their endpoint+model selection.
+/* ── Phone a friend (`B2590`) ── */
+// The model a stuck one phones, stored as one `teacher_model` string,
+// `model@endpoint_name`, so the backend's `_resolve_model` reads it directly;
+// blank lets `src/phone_a_friend.py` pick the best other model, local first.
+// The header switch is `friend_when_stuck` (a stuck run phones by itself);
+// `teacher_enabled` is the older takeover of a turn that failed.
 async function initTeacherModel() {
-  var enabledToggle = el('set-teacherEnabledToggle');
+  var stuckToggle = el('set-friendWhenStuckToggle');
+  var takeoverToggle = el('set-teacherEnabledToggle');
   var epSel = el('set-teacherEpSelect');
   var modelSel = el('set-teacherModelSelect');
   var msg = el('set-teacherChatMsg');
@@ -1070,7 +1070,7 @@ async function initTeacherModel() {
   try {
     _endpoints = await _fetchModelEndpoints();
     _fillEndpointSelect(epSel, _endpoints, epSel.value, true);
-  } catch (e) { console.warn('Failed to load endpoints for teacher model', e); }
+  } catch (e) { console.warn('Failed to load endpoints for the friend model', e); }
 
   function refreshModels(selectedModel) {
     var epId = epSel.value;
@@ -1078,29 +1078,21 @@ async function initTeacherModel() {
     _fillModelSelect(modelSel, ep ? ep.models : [], selectedModel, true);
   }
 
-  // Disable / enable the endpoint+model dropdowns based on the
-  // master switch. Greys them out so users see at a glance that the
-  // selection is dormant.
+  // Dim the card while a stuck run won't phone by itself, as a "dormant"
+  // cue; the pickers stay usable, since the model can still phone on its own.
   function syncEnabled() {
-    var off = enabledToggle ? !enabledToggle.checked : true;
-    // Dim the card when off as a "dormant" cue, but keep the endpoint+model
-    // dropdowns INTERACTIVE — the toggle gates whether escalation runs, not
-    // whether you can configure it. (Previously the config was inert when off,
-    // so users couldn't pick an endpoint until they'd already enabled it.)
-    var card = enabledToggle ? enabledToggle.closest('.admin-card') : null;
+    var off = stuckToggle ? !stuckToggle.checked : false;
+    var card = stuckToggle ? stuckToggle.closest('.admin-card') : null;
     if (card) card.style.opacity = off ? '0.7' : '';
-    var wrap = card ? card.querySelector('.settings-col') : null;
-    if (wrap) wrap.style.pointerEvents = '';
-    epSel.disabled = false;
-    modelSel.disabled = false;
   }
 
   try {
     var res = await fetch('/api/auth/settings', { credentials: 'same-origin' });
     var settings = await res.json();
-    if (enabledToggle) enabledToggle.checked = !!settings.teacher_enabled;
-    // teacher_model is stored as "model@endpoint_name". Split on the
-    // LAST `@` so model ids that contain @ aren't mangled.
+    if (stuckToggle) stuckToggle.checked = settings.friend_when_stuck !== false;
+    if (takeoverToggle) takeoverToggle.checked = !!settings.teacher_enabled;
+    // `model@endpoint_name`, split on the LAST `@` so a model id that holds
+    // one isn't mangled.
     var spec = settings.teacher_model || '';
     var savedModel = spec;
     var savedEpName = '';
@@ -1117,31 +1109,30 @@ async function initTeacherModel() {
     }
     refreshModels(savedModel);
     syncEnabled();
-  } catch (e) { console.warn('Failed to load teacher model settings', e); }
+  } catch (e) { console.warn('Failed to load the friend settings', e); }
 
-  async function saveTeacher() {
+  async function saveFriend() {
     try {
       var spec = '';
       if (epSel.value && modelSel.value) {
         var ep = _endpoints.find(function(e) { return e.id === epSel.value; });
         spec = ep ? (modelSel.value + '@' + ep.name) : modelSel.value;
       }
-      var enabled = enabledToggle ? !!enabledToggle.checked : false;
-      await _postSettings({ teacher_enabled: enabled, teacher_model: spec });
-      msg.textContent = enabled ? (spec ? 'Saved' : 'Pick an endpoint + model') : 'Disabled';
-      msg.style.color = enabled && !spec ? 'var(--red)' : 'var(--fg)';
+      var stuck = stuckToggle ? !!stuckToggle.checked : true;
+      var takeover = takeoverToggle ? !!takeoverToggle.checked : false;
+      await _postSettings({ friend_when_stuck: stuck, teacher_model: spec, teacher_enabled: takeover });
+      msg.textContent = spec ? 'Saved' : 'Saved: the best other model is phoned';
+      msg.style.color = 'var(--fg)';
       setTimeout(function() { msg.textContent = ''; }, 2000);
     } catch (e) { msg.textContent = _notSaved(e); msg.style.color = 'var(--red)'; }
   }
 
-  if (enabledToggle) {
-    enabledToggle.addEventListener('change', function() {
-      syncEnabled();
-      saveTeacher();
-    });
+  if (stuckToggle) {
+    stuckToggle.addEventListener('change', function() { syncEnabled(); saveFriend(); });
   }
-  epSel.addEventListener('change', function() { refreshModels(''); saveTeacher(); });
-  modelSel.addEventListener('change', saveTeacher);
+  if (takeoverToggle) takeoverToggle.addEventListener('change', saveFriend);
+  epSel.addEventListener('change', function() { refreshModels(''); saveFriend(); });
+  modelSel.addEventListener('change', saveFriend);
 
   _registerAiEndpointRefresh(function(endpoints) {
     _endpoints = endpoints;

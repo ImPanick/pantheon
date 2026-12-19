@@ -2621,7 +2621,7 @@ const TOOL_META = {
   manage_rag:        { name: 'RAG / Docs',       desc: 'Query indexed documents',         cat: 'Knowledge',  ctx: '~150' },
   chat_with_model:   { name: 'Chat with Model',  desc: 'Talk to another AI model',        cat: 'Multi-Agent', ctx: '~200' },
   pipeline:          { name: 'Pipeline',         desc: 'Multi-step AI workflows',         cat: 'Multi-Agent', ctx: '~200' },
-  ask_teacher:       { name: 'Ask Teacher',      desc: 'Query a more capable model',      cat: 'Multi-Agent', ctx: '~150' },
+  ask_teacher:       { name: 'Phone a Friend',   desc: 'Ask another model when stuck',    cat: 'Multi-Agent', ctx: '~150' },
   send_to_session:   { name: 'Send to Chat',     desc: 'Send message to another chat',    cat: 'Chats',      ctx: '~100' },
   create_session:    { name: 'Create Chat',      desc: 'Start a new chat',                cat: 'Chats',      ctx: '~100' },
   list_sessions:     { name: 'List Chats',       desc: 'Browse existing chats',           cat: 'Chats',      ctx: '~100' },
