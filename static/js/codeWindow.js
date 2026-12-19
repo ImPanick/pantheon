@@ -1989,15 +1989,8 @@ async function _goLive(doc) {
   const shared = String(got.text);
   if (st && st.doc.toString() !== shared) {
     const T = _cm.state.Transaction;
-    // `B2606`: text that only people typed (this person's own, kept through a
-    // reload or a restart, or a colleague's) is not an agent's change waiting
-    // for a yes. Marked as one, the review put it back to the file's text a
-    // moment after it was shown: the Code page's browser test watched unsaved
-    // typing come back after a reload and vanish 40 ms later.
-    const agentHere = (got.peers || []).some((p) => p && p.kind && p.kind !== 'person');
-    const ann = [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)];
-    if (agentHere) ann.push(PD.kit(_cm).notTyped.of(true));
-    _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: shared }, annotations: ann });
+    _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: shared },
+      annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false), PD.kit(_cm).notTyped.of(true)] });
   } else if (!st) {
     doc.initial = shared;
   }
