@@ -573,11 +573,33 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
         work(5);
         const withoutTop = work(20);
         top.forEach(on);
+        // Rules whose \`:has()\` can match any element or any inline style
+        // (a bare \`*\` or \`:not()\`, \`[style\`, a bare tag): the browser then
+        // checks them on every change anywhere, an editor's included.
+        const watchAll = (sel) => {
+          const out = [];
+          let i = 0;
+          while ((i = sel.indexOf(':has(', i)) >= 0) {
+            let k = i + 5;
+            let d = 1;
+            while (d && k < sel.length) { if (sel[k] === '(') d += 1; else if (sel[k] === ')') d -= 1; k += 1; }
+            out.push(sel.slice(i + 5, k - 1));
+            i = k;
+          }
+          return out.some((a) => /\[style/.test(a) || /(^|[\s>+~(,])(\*|:not\()/.test(a)
+            || /(^|[\s>+~(,])(div|span|svg|input|textarea|label|button)(?![\w-])/.test(a));
+        };
+        const broad = rules.filter((x) => watchAll(x.sel));
+        broad.forEach(off);
+        work(5);
+        const withoutBroad = work(20);
+        broad.forEach(on);
         lines.forEach((l) => l.classList.remove('cm-probeLine'));
         each.sort((a, b) => b[0] - a[0]);
         return { rules: rules.length, animations, msPerChangeAll: +all.toFixed(2), msPerChangeNone: +none.toFixed(2),
                  worst: each.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`),
                  topRules: top.map((x) => x.sel.slice(0, 120)), msPerChangeWithoutTop: +withoutTop.toFixed(2),
+                 broadRules: broad.map((x) => x.sel.slice(0, 120)), msPerChangeWithoutBroad: +withoutBroad.toFixed(2),
                  savedWithout: without.slice(0, 25).map(([ms, sel]) => `${ms.toFixed(2)}ms ${sel.slice(0, 160)}`) };
       });
     }
