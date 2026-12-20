@@ -362,15 +362,22 @@ async function refreshKeysCrypto() {
   } catch (_) { /* the line keeps what it said */ }
 }
 
-/** How saved secrets are sealed, from `/api/auth/keys`'s `at_rest`. */
+/** How saved secrets are sealed and what key exchange connections get,
+ *  from `/api/auth/keys`'s `at_rest` and `key_exchange`. */
 function showKeysCrypto(s) {
   const line = el('adm-keysCrypto');
   const rest = s && s.at_rest;
   if (!line || !rest) return;
   const older = rest.older_format || 0;
-  line.textContent = older
+  const sealed = older
     ? `Saved secrets are sealed with ${rest.cipher}. ${older === 1 ? 'One is' : `${older} are`} still in the older ${rest.older_cipher} format; Rotate keys seals ${older === 1 ? 'it' : 'them'} again.`
     : `Every saved secret is sealed with ${rest.cipher}.`;
+  const kx = s.key_exchange;
+  const wire = !kx ? ''
+    : kx.hybrid
+      ? ` Connections offer post-quantum key exchange (${kx.group}, ${kx.library}).`
+      : ` Connections use classical key exchange only: ${kx.library} is older than OpenSSL 3.5. The Docker image has it; a native install needs a Python built on OpenSSL 3.5 or later.`;
+  line.textContent = sealed + wire;
 }
 
 function initKeys() {
