@@ -48,15 +48,18 @@ FRAME_MS = 16.0   # one frame at 60 Hz; the Event Timing threshold is the same 1
 #: runner that draws without a GPU: "9 in 10, none over 50".
 SLOW_SHARE = 0.10
 CAP_MS = 50.0
-#: `B2613`: selecting and moving. Hover holds the keystroke line. A drag and a
-#: click run the editor's own selection work (where the pointer is in the text,
-#: the selection drawn, the browser's own selection set), and on CI's runner,
-#: which draws without a GPU on two shared cores, that takes 16 to 35 ms a move
-#: against the page's 15,000 selectors. These hold where the page stands after
-#: `B2609`–`B2612` with room for the runner's spread, so it cannot slide back to
-#: where it was: a drag of 80 moves ran 148 slow tasks, worst 93 ms; clicks and
-#: arrows 189, worst 138 to 174 ms.
-POINTER = {"drag": (0.60, CAP_MS), "hover": (SLOW_SHARE, CAP_MS), "cursor": (0.35, 120.0)}
+#: `B2613`: selecting and moving, as (slow tasks per input, worst task in ms).
+#: Hover holds the keystroke line. A drag and a click run the editor's own
+#: selection work (where the pointer is in the text, the selection drawn, the
+#: browser's own selection set), and on CI's runner, which draws without a GPU
+#: on two shared cores, that takes 16 to 45 ms a move against the page's 15,000
+#: selectors, and swings widely from run to run: after `B2609`–`B2612`, six
+#: runs of the same drag gave 15 to 50 slow tasks in 80 moves, worst 29 to 45
+#: ms; clicks and arrows 8 to 21, worst 73 to 104 ms. These hold that with
+#: room for the spread, and fail it sliding back to where it was: a drag ran
+#: 148 slow tasks in 80 moves, worst 93 ms; clicks and arrows 189, worst 138
+#: to 174 ms.
+POINTER = {"drag": (0.90, 70.0), "hover": (SLOW_SHARE, CAP_MS), "cursor": (0.50, 120.0)}
 USER = "coder"
 PASSWORD = "coder-pass-1"
 TEN_MB = 10 * 1024 * 1024
@@ -447,6 +450,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       asked.set(k, (asked.get(k) || 0) + 1);
     }
     return { inputs, tasks: tasks.length, slowWork: slow.length,
+             busyPerInput: +(tasks.reduce((n, t) => n + t.ms, 0) / Math.max(1, inputs)).toFixed(1),
              restyles: styled.length, styledMost: Math.max(0, ...counts),
              styledAll: counts.reduce((a, b) => a + b, 0),
              restyledBy: [...asked.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([k, n]) => `${n} ${k}`),
