@@ -809,8 +809,12 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     await page.goto(route('src/App.jsx'), { waitUntil: 'load' });
     out.jsxOpened = await editorWith('Hello from React', 60000);
     if (out.jsxOpened) {
-      const designBtn = page.locator('[data-focus="design"]').first();
-      if (await designBtn.count()) {
+      // The Design button of the side showing App.jsx: the page's own design
+      // may still be open on the other side.
+      const designBtn = page.locator('.cde-group', { has: page.locator('.cm-content', { hasText: 'Hello from React' }) })
+        .locator('[data-focus="design"]').first();
+      out.jsxDesignButton = await designBtn.count() > 0;
+      if (out.jsxDesignButton) {
         await designBtn.click();
         const canvas = page.frameLocator('.cde-design-frame');
         out.jsxDrawn = await canvas.locator('main h2').waitFor({ timeout: 20000 }).then(() => true, () => false);
@@ -947,6 +951,7 @@ def test_the_design_tab_draws_a_react_component_and_adds_the_projects_own(run):
     the palette and added to the file with its import."""
     assert not run.get("jsxThrew"), run.get("jsxThrew")
     assert run.get("jsxOpened") is True
+    assert run.get("jsxDesignButton") is True, "the Design button shows for a .jsx file"
     assert run.get("jsxDrawn") is True, json.dumps(run.get("jsxMiss"))
     assert run.get("jsxStyled") == "rgb(0, 128, 128)", "the stylesheet the component imports is drawn"
     assert run.get("jsxComponentOffered") is True, "the project's Badge is in the palette"
