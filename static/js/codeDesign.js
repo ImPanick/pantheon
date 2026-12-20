@@ -148,14 +148,21 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
     fit();
   }
 
-  /** The frame at the chosen width, scaled down when the pane is narrower. */
+  /** The frame at the chosen width, scaled down when the pane is narrower.
+   *  The frame sits out of the stage's flow and the page scrolls inside it,
+   *  so its size never feeds back into the stage's (no scrollbars to come and
+   *  go, no resize loop). */
   let scale = 1;
+  let left = 0;
   function fit() {
     const room = stage.clientWidth || 1;
+    const high = stage.clientHeight || 600;
     const px = width.px || room;
     scale = px > room ? room / px : 1;
+    left = Math.max(0, Math.floor((room - px * scale) / 2));
     wrap.style.width = `${px}px`;
-    wrap.style.height = `${Math.max(200, (stage.clientHeight || 600) / scale)}px`;
+    wrap.style.height = `${Math.max(200, high / scale)}px`;
+    wrap.style.left = `${left}px`;
     wrap.style.transform = scale < 1 ? `scale(${scale})` : '';
     wrap.classList.toggle('is-device', !!width.px);
   }
