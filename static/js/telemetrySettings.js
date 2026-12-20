@@ -9,6 +9,7 @@
 // one keeps the secret already stored. Refusals are the server's sentences
 // (`routes/telemetry_routes.py`).
 
+import { invalidateSettings } from './appConfig.js';
 const $ = (id) => document.getElementById(id);
 const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana' };
 const AUTH_WORDS = { none: 'no sign-in', bearer: 'bearer token', basic: 'user name and password' };
@@ -176,6 +177,7 @@ async function _setReceive(on) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ telemetry_receive: on }),
     });
+    invalidateSettings();
   } catch (_) {
     _say("Pantheon's server did not answer. Nothing was changed.", { error: true });
     return;
@@ -291,6 +293,7 @@ async function _setAlertGoals(mode) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ server_alert_goals: mode }),
     });
+    invalidateSettings();
   } catch (_) {
     _say("Pantheon's server did not answer. Nothing was changed.", { error: true });
     return;

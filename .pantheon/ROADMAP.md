@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 1966 | 81 | 0 | **1717** |
-| **Total** | | **2461** | **98** | **3** | **2192** |
+| Backlog | Bugs and hardening found in flight | 1967 | 81 | 0 | **1718** |
+| **Total** | | **2462** | **98** | **3** | **2193** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Six tests the telemetry merge broke on dev (2026-12-20)
+
+**2462 tracked, 2193 done.** `B2614`. Dev's full run at `99a834f` failed six tests from the telemetry merge: two settings writes that kept a stale settings snapshot, the `--fg-muted` census, and three turn-cap tests that did not know `telemetry` is withheld with no source linked.
 
 ### Selecting text in the Code page keeps up (2026-12-20)
 
@@ -25083,3 +25087,4 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2611** **Three `:has()` rules each made an editor change cost 35 to 71 ms: the dimmed opener under a window opened from it (`body:has(... :not(.hidden) ...) #x > *`), the gallery's photo detail (`:has()` on an inline style) and the Brain's toggle label (any `span`).** Found by `B2613`, which timed each of the page's 152 `:has()` rules against the change an editor makes. `static/js/backStack.js` marks the opener (`back-opener`) from the same pairs it sets `inert` from; `static/js/gallery.js` keeps `gallery-detail-open` on the images column; the toggle rule names its label's class. `Verify:` `tests/test_a_dimmed_opener_is_off_the_keyboard_too_js.py::test_the_opener_is_marked_dimmed_while_the_pair_holds_and_only_then`. — agent:`code-ide`
 - [x] **B2612** **With those gone, the page's `:has()` rules still cost an editor change 60 ms together: a rule asking `:has()` of an ancestor and ending on any element (`X:has(...) > :not(.y)`), or asking it of a bare `div`, made the browser ask again at every change and restyle all it might reach.** Found by `B2613` switching the rules back on five at a time, both ways round: the cost stayed near 3 ms until one of that shape came in. `static/js/hasBridge.js` asks those questions by script, once a frame and only for a change outside an editor that could turn the answer, and keeps each answer as a class the sheets read (an expanded card's panel, a run's open canvas, the photo editor's height, four header and row layouts); four more rules name what they style without `:has()`. An editor change now costs 4 ms. `Verify:` `tests/test_no_has_rule_restyles_the_page_on_every_change.py` (on dev it finds 29 and 3 rules). — agent:`code-ide`
 - [x] **B2613** **Nothing held selecting, the pointer or the cursor to a budget: the browser job timed typing only, and its file had no language server.** The owner, 2026-12-19, on highlighting a line. `tests/test_the_code_page_in_a_browser.py`: a 1,500-line file with the tests' own language server found under pyright's name; a drag, a pass of the pointer, clicks, triple-clicks and arrows, each read from the browser's trace of the page's main thread. Hover holds the keystroke line (9 in 10 under 16 ms, none over 50). On CI's runner the editor's own selection work takes 16 to 45 ms a move and swings widely from run to run, so a drag holds at most 9 slow tasks in 10 moves and none over 70 ms, and clicks and arrows 1 in 2 and none over 120 ms: room for the spread, and a clear fail of where it was (148 and 189 slow tasks in 80 inputs). A run that misses names each slow task's input and its biggest part, profiles the run, and times the page's `:has()` rules. `Verify:` `tests/test_the_code_page_in_a_browser.py::test_selecting_and_moving_in_a_file_keeps_up` (in the CI job). — agent:`code-ide`
+- [x] **B2614** **Dev's full test run failed six tests that the telemetry merge (`B2595`–`B2599`) broke: the Telemetry settings card wrote two settings without dropping the shared settings snapshot, one muted source name moved the `--fg-muted` census, and three turn-cap tests did not know `telemetry` is withheld while no source is linked.** Seen on `dev` at `99a834f` and on PR 292. `static/js/telemetrySettings.js`: `invalidateSettings()` after the `telemetry_receive` and `server_alert_goals` writes, so the next read is fresh. `tests/test_fg_muted_and_backdrop_cascade_css.py`: 957 → 958 uses, 949 → 950 bare, `color` 938 → 939, with the site named. `tests/test_one_answer_to_what_a_turn_can_call.py`: `telemetry` in the anonymous, member and admin caps on an install with no source. Verify: those two tests and `tests/test_app_config_shared_fetch_js.py`. — agent:`telemetry`

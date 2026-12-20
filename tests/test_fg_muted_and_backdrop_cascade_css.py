@@ -516,11 +516,13 @@ def test_the_three_populations_hold_at_their_counts():
     # 955 -> 957, 947 -> 949 bare: templates (`B2559`), two `color:` rungs
     # mixed toward `--fg`: the picker's section headings and a template's
     # versions. Text, secondary on purpose.
-    assert len(uses) == 957, f"expected 957 uses of --fg-muted, found {len(uses)}"
+    # 957 -> 958, 949 -> 950 bare: telemetry (`B2595`), a source that is
+    # turned off shows its name in `color:` muted. Text, secondary on purpose.
+    assert len(uses) == 958, f"expected 958 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 949, (
-        f"expected 949 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 950, (
+        f"expected 950 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -608,7 +610,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 927 -> 935: sharing's eight (above).
     # 935 -> 936: page setup's labels (above).
     # 936 -> 938: the templates' two (above).
-    assert tally == {"color": 938, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 938 -> 939: telemetry's turned-off source (above).
+    assert tally == {"color": 939, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():

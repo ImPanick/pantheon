@@ -228,9 +228,11 @@ def test_the_anonymous_and_the_non_admin_cap_is_the_non_admin_register(monkeypat
     """
     # `P25-05`: `agent_browser` is offered to exactly whom `computer` is, and
     # `P16-20`'s `network` too — it runs in the person's workstation, so this
-    # install (no workstation) withholds all three.
+    # install (no workstation) withholds all three. `B2595`'s `telemetry` is
+    # withheld while no Prometheus or Grafana source is linked, and this
+    # install links none.
     expected = (set(ts.NON_ADMIN_BLOCKED_TOOLS)
-                | {"computer", "agent_browser", "network"}
+                | {"computer", "agent_browser", "network", "telemetry"}
                 | set(ts.setting_disabled_tools(lambda k, d=None: d)))
     anon = run_turn(monkeypatch, tmp_path / "a", owner=None)
     member = run_turn(monkeypatch, tmp_path / "b", owner=MEMBER)
@@ -238,13 +240,15 @@ def test_the_anonymous_and_the_non_admin_cap_is_the_non_admin_register(monkeypat
     assert member.cap == anon.cap, sorted(member.cap ^ anon.cap)
     # The brief's number, stated with its scope so a future reader can re-derive
     # it: the non-admin names + `computer` + `agent_browser` + `network` +
-    # `generate_image`.
-    assert len(anon.cap) == len(ts.NON_ADMIN_BLOCKED_TOOLS) + 4
+    # `generate_image` + `telemetry`.
+    assert len(anon.cap) == len(ts.NON_ADMIN_BLOCKED_TOOLS) + 5
 
 
 def test_an_admin_is_capped_only_by_what_this_install_cannot_do(monkeypatch, tmp_path):
     admin = run_turn(monkeypatch, tmp_path, owner=ADMIN)
-    assert admin.cap == {"computer", "agent_browser", "network", "generate_image"}, sorted(admin.cap)
+    # `telemetry` (`B2595`): no source linked here, so nothing to read.
+    assert admin.cap == {"computer", "agent_browser", "network", "generate_image",
+                         "telemetry"}, sorted(admin.cap)
     assert not (admin.cap & set(ts.NON_ADMIN_BLOCKED_TOOLS))
 
 
@@ -257,7 +261,7 @@ def test_with_pantheons_own_firefox_the_browser_is_offered_without_a_workstation
     monkeypatch.setattr(LB, "firefox_here", lambda: True)
     monkeypatch._pantheon_has_firefox = True
     admin = run_turn(monkeypatch, tmp_path / "a", owner=ADMIN)
-    assert admin.cap == {"computer", "network", "generate_image"}, sorted(admin.cap)
+    assert admin.cap == {"computer", "network", "generate_image", "telemetry"}, sorted(admin.cap)
     token = run_turn(monkeypatch, tmp_path / "t", owner=ADMIN, delegated=True)
     assert "agent_browser" in token.cap
 
