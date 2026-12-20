@@ -441,7 +441,15 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
              styledAll: counts.reduce((a, b) => a + b, 0),
              restyledBy: [...asked.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([k, n]) => `${n} ${k}`),
              worstWork: Math.max(0, ...tasks.map((t) => t.ms)),
-             slow: slow.map((t) => `${t.ms.toFixed(0)}ms`).slice(0, 30),
+             // Each slow task with the input it ran for and its biggest part.
+             slow: slow.map((t) => {
+               const inside = mine.filter((e) => e.ts >= t.ts && e.ts < t.end && e.name !== 'RunTask');
+               const kinds = [...new Set(inside.filter((e) => e.name === 'EventDispatch')
+                 .map((e) => ((e.args && e.args.data) || {}).type).filter(Boolean))].slice(0, 3).join('/');
+               const big = inside.map((e) => [keyOf(e), (e.dur || 0) / 1000]).filter(([k]) => k && !k.startsWith('event '))
+                 .sort((x, y) => y[1] - x[1])[0];
+               return `${t.ms.toFixed(0)}ms ${kinds || 'frame'}${big ? ` (${big[0]} ${big[1].toFixed(0)}ms)` : ''}`;
+             }).slice(0, 30),
              causes: [...causes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, ms]) => `${ms.toFixed(1)}ms ${k}`) };
   };
   const lineBoxes = () => page.evaluate(() => {
