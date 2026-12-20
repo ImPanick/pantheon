@@ -739,9 +739,13 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
                frames: document.querySelectorAll('.cde-design-frame').length,
                src: f ? f.getAttribute('src') : null, box: r ? [r.width, r.height] : null };
     });
-    const fr = page.frames().find((x) => x.url().includes('/api/code/design/page/'));
+    const frs = page.frames().filter((x) => x.url().includes('/api/code/design/page/'));
+    const fr = frs[frs.length - 1];
+    got.frameCount = frs.length;
     got.frameUrl = fr ? fr.url().replace(/^https?:\/\/[^/]+/, '') : null;
-    got.frameHtml = fr ? (await fr.content().catch((e) => String(e))).replace(/<script[\s\S]*?<\/script>/g, '').slice(0, 500) : null;
+    got.frameHtml = fr ? (await fr.content().catch((e) => String(e)))
+      .replace(/<(script|style)[\s\S]*?<\/\1>/g, '').slice(0, 900) : null;
+    if (fr) got.frameBox = await fr.evaluate(() => [innerWidth, innerHeight, document.body ? document.body.children.length : -1]).catch((e) => String(e));
     got.calls = designCalls.slice(-6);
     return got;
   };
@@ -766,6 +770,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
             return { tag: tag ? tag.textContent : null };
           });
           // A card from the palette, dropped below the paragraph.
+          await page.locator('.cde-design-item[data-item="card"]').scrollIntoViewIfNeeded();
           const item = await page.locator('.cde-design-item[data-item="card"]').boundingBox();
           const para = await canvas.locator('p').boundingBox();
           if (item && para) {
@@ -778,6 +783,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
             await page.mouse.up();
           }
           out.dropped = await editorWith('Card title', 5000);
+          if (!out.dropped) out.dropMiss = { item, para, ...(await designMiss()) };
           out.droppedDrawn = await canvas.locator('article h3').waitFor({ timeout: 5000 }).then(() => true, () => false);
           // A class on the heading, set in the properties panel.
           await canvas.locator('h1').click();
@@ -926,10 +932,10 @@ def test_the_design_tab_draws_the_page_and_edits_its_file(run):
     assert not run.get("designThrew"), run.get("designThrew")
     assert run.get("pageOpened") is True
     assert run.get("designButton") is True, "the Design button shows for an .html file"
-    assert run.get("canvasDrawn") is True, run.get("designMiss")
+    assert run.get("canvasDrawn") is True, json.dumps(run.get("designMiss"))
     assert run.get("canvasStyled") == "rgb(102, 51, 153)", "the project's stylesheet is drawn inline"
     assert (run.get("pickedSource") or {}).get("tag") == "<h1>", run.get("pickedSource")
-    assert run.get("dropped") is True, "the card dragged from the palette is in the file"
+    assert run.get("dropped") is True, json.dumps(run.get("dropMiss"))
     assert run.get("droppedDrawn") is True, "and on the canvas"
     assert run.get("classWritten") is True, "the class set in the panel is written into the tag"
     assert not run.get("designErrors"), run.get("designErrors")
@@ -941,7 +947,7 @@ def test_the_design_tab_draws_a_react_component_and_adds_the_projects_own(run):
     the palette and added to the file with its import."""
     assert not run.get("jsxThrew"), run.get("jsxThrew")
     assert run.get("jsxOpened") is True
-    assert run.get("jsxDrawn") is True, run.get("jsxMiss")
+    assert run.get("jsxDrawn") is True, json.dumps(run.get("jsxMiss"))
     assert run.get("jsxStyled") == "rgb(0, 128, 128)", "the stylesheet the component imports is drawn"
     assert run.get("jsxComponentOffered") is True, "the project's Badge is in the palette"
     assert run.get("jsxComponentAdded") is True
