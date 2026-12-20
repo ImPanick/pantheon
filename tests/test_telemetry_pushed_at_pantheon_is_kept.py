@@ -280,4 +280,7 @@ def test_the_receive_card_is_drawn_and_its_snippets_name_the_doors():
                "telemetry-sender-make", "telemetry-snippet-kind", "telemetry-snippet", "telemetry-senders"):
         assert f'id="{el}"' in html, el
     assert "'/api/telemetry/receive'" in js and "telemetry_sender" in js
-    assert js.count("/api/v1/write") == 3 and js.count("/v1/metrics") == 1
+    # `B2622`: the snippets live in the recipe catalogue now.
+    recipes = (ROOT / "static/js/telemetryRecipes.js").read_text(encoding="utf-8")
+    assert "from './telemetryRecipes.js'" in js
+    assert '/api/v1/write"' in recipes and "/v1/metrics" in recipes

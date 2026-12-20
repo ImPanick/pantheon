@@ -4483,15 +4483,14 @@
               <button type="button" id="telemetry-sender-make" class="memory-toolbar-btn">Make a sender token</button>
             </div>
             <div class="git-settings-row">
-              <label class="git-settings-field"><span>Sender software</span>
+              <label class="git-settings-field"><span>What you are adding</span>
+                <!-- `B2622`. Filled from `static/js/telemetryRecipes.js`, grouped:
+                     hosts, services, hardware, senders, gear to watch. -->
                 <select id="telemetry-snippet-kind">
                   <option value="prometheus">Prometheus (remote_write)</option>
-                  <option value="alloy">Grafana Alloy</option>
-                  <option value="telegraf">Telegraf</option>
-                  <option value="otel">OpenTelemetry Collector</option>
                 </select></label>
             </div>
-            <textarea id="telemetry-snippet" class="memory-add-input" rows="9" readonly spellcheck="false" aria-label="The sender's configuration"></textarea>
+            <textarea id="telemetry-snippet" class="memory-add-input" rows="14" readonly spellcheck="false" aria-label="The sender's configuration"></textarea>
             <div class="admin-toggle-sub" id="telemetry-snippet-note"></div>
             <div id="telemetry-senders" class="git-hosts-list"></div>
           </div>
@@ -4553,6 +4552,7 @@
                   <option value="redfish|">Server BMC over Redfish (iDRAC, iLO, XClarity)</option>
                   <option value="ipmi|">Server BMC over IPMI</option>
                   <option value="proxmox|">Proxmox VE</option>
+                  <option value="scrape|">A Prometheus endpoint (node_exporter, Netdata, an app)</option>
                 </select></label>
               <label class="git-settings-field"><span>Name</span>
                 <input id="telemetry-watch-name" type="text" maxlength="80" autocomplete="off" placeholder="S4048 leaf 1"></label>

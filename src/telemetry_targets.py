@@ -44,7 +44,7 @@ import re
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ class TargetError(ValueError):
     """A sentence for the admin: why a device was not saved."""
 
 
-WATCH_KINDS = ("snmp", "ping", "http", "tcp", "ipmi", "redfish", "proxmox")
+WATCH_KINDS = ("snmp", "ping", "http", "tcp", "ipmi", "redfish", "proxmox", "scrape")
 MAX_NAME_CHARS = 80
 MAX_TARGETS = 2000
 
@@ -84,6 +84,7 @@ WATCH_TITLES = {
     "ipmi": "Server BMC over IPMI",
     "redfish": "Server BMC over Redfish (iDRAC, iLO, XClarity)",
     "proxmox": "Proxmox VE (an API token)",
+    "scrape": "A Prometheus endpoint (anything with a /metrics page)",
 }
 
 # The collector each kind goes through, as the store reaches it, and the
@@ -96,6 +97,14 @@ COLLECTORS = {
     "proxmox": ("PANTHEON_TELEMETRY_PROXMOX", "pve-exporter:9221", "proxmox.json"),
 }
 _BLACKBOX_MODULE = {"ping": "icmp", "http": "http_2xx", "tcp": "tcp_connect"}
+
+# `B2622`. A Prometheus endpoint needs no collector: the store scrapes it
+# itself. One list for endpoints whose TLS certificate is checked and one for
+# those whose is not (a firewall's self-signed one), since the store sets
+# certificate checking per job, not per target.
+SCRAPE_FILES = ("scrape.json", "scrape-insecure.json")
+_SCRAPE_PATH = re.compile(r"^/[A-Za-z0-9._~/%+-]{0,200}$")
+_SCRAPE_PARAM = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
 # Where a collector reloads its credentials file; Proxmox has none (see above).
 _RELOAD = {"snmp": "/-/reload", "ipmi": "/-/reload", "redfish": "/reload"}
@@ -133,7 +142,8 @@ def _host_ok(host: str) -> None:
                           "no device is there to poll.")
 
 
-def _host_port(raw: str, *, need_port: bool = False) -> str:
+def _host_port(raw: str, *, need_port: bool = False,
+               what: str = "A TCP check needs a port, like 10.10.0.30:443.") -> str:
     text = str(raw or "").strip()
     if not text:
         raise TargetError("Give the device's address.")
@@ -153,7 +163,7 @@ def _host_port(raw: str, *, need_port: bool = False) -> str:
         if not port.isdigit() or not 1 <= int(port) <= 65535:
             raise TargetError("The port is a number from 1 to 65535.")
     elif need_port:
-        raise TargetError("A TCP check needs a port, like 10.10.0.30:443.")
+        raise TargetError(what)
     return text
 
 
@@ -166,6 +176,42 @@ def _url(raw: str) -> str:
         raise TargetError("Leave the user name and password out of the address.")
     _host_ok(parts.hostname)
     return text
+
+
+def _endpoint(raw: str, opts_in: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    """A Prometheus endpoint, given as host:port with the path and scheme in
+    the options, or pasted whole (https://10.10.0.1:9100/metrics). Returns
+    host:port and {scheme, path, params, verify_tls}; a query string becomes
+    the scrape's parameters (Netdata's ?format=prometheus)."""
+    text = str(raw or "").strip()
+    scheme = str(opts_in.get("scheme") or "http").lower()
+    path = str(opts_in.get("path") or "/metrics").strip() or "/metrics"
+    if "://" in text:
+        parts = urlsplit(text)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise TargetError("A Prometheus endpoint is host:port, or a full address starting "
+                              "with http:// or https://.")
+        if parts.username or parts.password:
+            raise TargetError("Leave the user name and password out of the address.")
+        scheme = parts.scheme
+        text = parts.netloc
+        if parts.port is None:  # a pasted address may lean on the scheme's port
+            text = f"{text}:{443 if scheme == 'https' else 80}"
+        path = (parts.path or "/metrics") + (f"?{parts.query}" if parts.query else "")
+    if scheme not in ("http", "https"):
+        raise TargetError("The scheme is http or https.")
+    path, _, query = path.partition("?")
+    if not _SCRAPE_PATH.match(path):
+        raise TargetError("The metrics path starts with / and has no spaces, like /metrics.")
+    params: Dict[str, str] = {}
+    for key, value in parse_qsl(query, keep_blank_values=True):
+        if not _SCRAPE_PARAM.match(key) or len(value) > 200 or any(c in value for c in '"\\\n'):
+            raise TargetError(f"The address's parameter {key!r} is not one the store can send.")
+        params[key] = value
+    address = _host_port(text, need_port=True, what="A Prometheus endpoint needs its port, "
+                         "like 10.10.0.1:9100.")
+    return address, {"scheme": scheme, "path": path, "params": params,
+                     "verify_tls": bool(opts_in.get("verify_tls", True))}
 
 
 # ── the store ────────────────────────────────────────────────────────────────
@@ -248,6 +294,8 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
 
     if kind == "http":
         address = _url(raw_address)
+    elif kind == "scrape":
+        address, opts_in = _endpoint(raw_address, opts_in)
     else:
         address = _host_port(raw_address, need_port=(kind == "tcp"))
 
@@ -305,6 +353,9 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
         if not has:
             raise TargetError("Give the API token's secret.")
         options = {"token_name": token_name, "verify_tls": bool(opts_in.get("verify_tls", True))}
+    elif kind == "scrape":
+        username = ""
+        options = opts_in
     else:
         username = ""
 
@@ -372,6 +423,7 @@ def render(targets: List[Dict[str, Any]]) -> Dict[str, Any]:
     file is written every time, empty lists and maps included, so a collector
     always finds its file and a deleted device is gone from it."""
     sd: Dict[str, List[Dict[str, Any]]] = {f: [] for _, _, f in COLLECTORS.values()}
+    sd.update({f: [] for f in SCRAPE_FILES})
     auths: Dict[str, Any] = {}
     ipmi: Dict[str, Any] = {}
     redfish: Dict[str, Any] = {}
@@ -414,6 +466,13 @@ def render(targets: List[Dict[str, Any]]) -> Dict[str, Any]:
                         "token_value": t.get("secret") or "", "verify_ssl": bool(o.get("verify_tls", True))}
             labels["__param_module"] = key
             sd["proxmox.json"].append({"targets": [t["address"]], "labels": labels})
+        elif t["kind"] == "scrape":
+            labels.update({"__scheme__": o.get("scheme") or "http",
+                           "__metrics_path__": o.get("path") or "/metrics"})
+            labels.update({f"__param_{k}": v for k, v in (o.get("params") or {}).items()})
+            verify = o.get("verify_tls", True) or o.get("scheme") != "https"
+            sd[SCRAPE_FILES[0] if verify else SCRAPE_FILES[1]].append(
+                {"targets": [t["address"]], "labels": labels})
     files: Dict[str, Any] = dict(sd)
     files["snmp-auths.yml"] = {"auths": auths}
     files["ipmi.yml"] = {"modules": ipmi or {"default": {"driver": "LAN_2_0", "privilege": "user"}}}
