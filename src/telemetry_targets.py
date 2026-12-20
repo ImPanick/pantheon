@@ -124,7 +124,9 @@ def _host_ok(host: str) -> None:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        if not _HOST.match(host) or host.lower() in ("localhost",):
+        from src.local_hosts import is_never_fetched_name
+        # `B2177`: the one list of loopback aliases and metadata names.
+        if not _HOST.match(host) or is_never_fetched_name(host):
             raise TargetError("The address is a host name or an IP address, like 192.168.1.20 "
                               "or s4048.lan.")
         return
