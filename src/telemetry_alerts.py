@@ -175,10 +175,12 @@ async def watch_once(auth_manager: Any = None) -> Dict[str, int]:
         if source is None:
             continue
         try:
-            if source.get("kind") in T.PROMQL_KINDS:
+            if source.get("kind") in T.ALERTS_API_KINDS:
                 firing = firing_from_api(source, await T.ask(source, "alerts"))
             else:
                 # `B2629`: a Zabbix's problems; InfluxDB and Graphite keep none.
+                # `B2630`, `B2631`: Datadog's monitors, New Relic's incidents,
+                # CloudWatch's alarms, Azure's fired alerts.
                 from src import telemetry_backends as B
                 found = await B.alerts(source)
                 if found is None:

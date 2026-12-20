@@ -2026,6 +2026,18 @@ monitoring how **your** servers and network are doing, so the agent can answer
   encoded form Kibana shows (sent as `ApiKey`).
 - **New Relic** — `https://api.newrelic.com` (or `api.eu.newrelic.com`), a
   user API key and the account id.
+- **Amazon CloudWatch** — the region's monitoring endpoint
+  (`https://monitoring.us-east-1.amazonaws.com`), the region, and an access key
+  pair (sign-in *User name and password*: the access key id, then the secret
+  access key) for an IAM user or role holding `CloudWatchReadOnlyAccess`.
+  Pantheon signs each request with Signature Version 4 itself; no SDK.
+- **Azure Monitor** — `https://management.azure.com`, the subscription id, and
+  an app registration with the *Monitoring Reader* role on the subscription:
+  its OAuth 2.0 token endpoint (v2) from the registration's *Endpoints*, and
+  its client id and a client secret as the user name and password.
+- **Google Cloud Monitoring** — `https://monitoring.googleapis.com`, sign-in
+  *Bearer token*, and a service account's whole JSON key (role *Monitoring
+  Viewer*) pasted as the secret; the project is the key's unless you name one.
 
 An InfluxDB, Graphite or Zabbix source is asked in its own language:
 `query` takes InfluxQL, Flux or SQL as linked, a Graphite render target (or
@@ -2046,6 +2058,18 @@ CPU, memory and fullest disk per host over the last 10 minutes; `query` is
 ES|QL or SQL, OpenSearch's SQL or PPL. New Relic's `query` is NRQL; `health`
 reads `SystemSample` per host, and its open incidents (`NrAiIncident`) are its
 `alerts`, critical and high as critical.
+
+CloudWatch's `query` and `range` take Metrics Insights SQL
+(`SELECT AVG(CPUUtilization) FROM SCHEMA("AWS/EC2", InstanceId) GROUP BY
+InstanceId`), summarised per series; its `health` and `alerts` are the alarms
+in ALARM (as warnings: Settings → Alerts → *Warning and critical* opens goals
+for them). Azure Monitor's `query` takes a resource id, a bar and metric names
+(`/subscriptions/…/virtualMachines/vm1 | Percentage CPU`); its `health` and
+`alerts` are the fired alerts in the subscription, Sev0 and Sev1 critical.
+Google Cloud Monitoring answers PromQL, so it is read like a Prometheus —
+`query`, `range`, `health`, `devices`, `anomalies` — and `health` falls back
+to Compute Engine's own CPU per instance when no host exporter reports. Tokens
+are kept in memory until shortly before they expire.
 
 Sign-in is none, a bearer token or a user name and password. The secret is
 sealed at rest, sent once from the form and never shown again. A private CA is

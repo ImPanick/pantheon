@@ -42,7 +42,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.telemetry_sources import TelemetryError
 
-KINDS = ("influxdb", "graphite", "zabbix", "datadog", "elasticsearch", "newrelic")
+KINDS = ("influxdb", "graphite", "zabbix", "datadog", "elasticsearch", "newrelic", "cloudwatch", "azuremonitor")
+_CLOUD = ("cloudwatch", "azuremonitor", "gcp")   # `B2631`: src/telemetry_clouds.py
 TITLES = {
     "influxdb": "InfluxDB (1.x InfluxQL, 2.x Flux, 3.x SQL or InfluxQL)",
     "graphite": "Graphite (render targets)",
@@ -50,6 +51,8 @@ TITLES = {
     "datadog": "Datadog (metrics queries and monitors)",
     "elasticsearch": "Elasticsearch or OpenSearch (Metricbeat, ES|QL, SQL or PPL)",
     "newrelic": "New Relic (NRQL through NerdGraph)",
+    "cloudwatch": "Amazon CloudWatch (Metrics Insights and alarms)",
+    "azuremonitor": "Azure Monitor (platform metrics and fired alerts)",
 }
 LANGUAGE = {"influxdb": "the source's query language (InfluxQL, Flux or SQL, as linked)",
             "graphite": "a Graphite render target, like servers.*.cpu.total.user",
@@ -84,6 +87,9 @@ ES_LANGUAGES = {"elasticsearch": ("esql", "sql"), "opensearch": ("sql", "ppl")}
 def validate_options(kind: str, raw: Dict[str, Any]) -> Dict[str, Any]:
     """The options a backend needs, cleaned, or `TelemetryError`."""
     raw = raw if isinstance(raw, dict) else {}
+    if kind in _CLOUD:
+        from src import telemetry_clouds as C
+        return C.validate_options(kind, raw)
     if kind == "elasticsearch":
         flavor = str(raw.get("flavor") or "elasticsearch").strip().lower()
         if flavor not in ES_FLAVORS:
@@ -119,7 +125,11 @@ def validate_options(kind: str, raw: Dict[str, Any]) -> Dict[str, Any]:
 
 def validate_secret(kind: str, auth: str, secret: str, keeps: bool) -> None:
     """A backend that signs in its own way: Datadog's two keys, New Relic's
-    user key."""
+    user key, the clouds' keys."""
+    if kind in _CLOUD:
+        from src import telemetry_clouds as C
+        C.validate_secret(kind, auth, secret, keeps)
+        return
     if kind == "datadog":
         if auth != "bearer":
             raise TelemetryError("Datadog signs in with its keys: pick Bearer token, then give the API "
@@ -131,6 +141,9 @@ def validate_secret(kind: str, auth: str, secret: str, keeps: bool) -> None:
 
 
 def language_of(source: Dict[str, Any]) -> str:
+    if source.get("kind") in _CLOUD:
+        from src import telemetry_clouds as C
+        return C.language_of(source)
     if source.get("kind") == "elasticsearch":
         return {"esql": "ES|QL", "sql": "SQL", "ppl": "PPL"}[(source.get("options") or {}).get("language", "esql")]
     if source.get("kind") != "influxdb":
@@ -577,6 +590,9 @@ async def alerts(source: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
     since); None for a backend with no alerts of its own."""
     from datetime import datetime, timezone
     kind = source.get("kind")
+    if kind in _CLOUD:
+        from src import telemetry_clouds as C
+        return await C.alerts(source)
     if kind == "datadog":
         return [{"labels": {"alertname": m["name"][:200], "severity": _DD_RANK[m["state"]],
                             "datadog_monitor": m["id"], "datadog_state": m["state"]},
@@ -807,6 +823,9 @@ async def _nr_incidents(source: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 async def health(source: Dict[str, Any], host: Optional[str] = None) -> str:
     kind = source.get("kind")
+    if kind in _CLOUD:
+        from src import telemetry_clouds as C
+        return await C.health(source, host)
     if kind == "datadog":
         return await _dd_health(source, host)
     if kind == "elasticsearch":
@@ -825,6 +844,9 @@ async def health(source: Dict[str, Any], host: Optional[str] = None) -> str:
 
 async def query(source: Dict[str, Any], text: str, *, minutes: int = 60, host: Optional[str] = None) -> str:
     kind = source.get("kind")
+    if kind in _CLOUD:
+        from src import telemetry_clouds as C
+        return await C.query(source, text, minutes=minutes)
     if kind == "influxdb":
         return rows_text(await _influx(source, text))
     if kind == "graphite":
@@ -838,7 +860,7 @@ async def query(source: Dict[str, Any], text: str, *, minutes: int = 60, host: O
     return await _zbx_items(source, text, host)
 
 
-ALERTING = ("zabbix", "datadog", "newrelic")
+ALERTING = ("zabbix", "datadog", "newrelic", "cloudwatch", "azuremonitor")
 
 
 async def alerts_text(source: Dict[str, Any]) -> str:
@@ -846,13 +868,14 @@ async def alerts_text(source: Dict[str, Any]) -> str:
     if kind not in ALERTING:
         return f"{TITLES.get(kind, 'This source')} keeps no alerts Pantheon can read."
     found = await alerts(source) or []
-    word = {"zabbix": "problems", "datadog": "monitors alerting or warning", "newrelic": "open incidents"}[kind]
+    word = {"zabbix": "problems", "datadog": "monitors alerting or warning", "newrelic": "open incidents",
+            "cloudwatch": "alarms in ALARM", "azuremonitor": "alerts fired"}[kind]
     if not found:
         return f"No {word}."
     lines = [f"{len(found)} {word}:"]
     for a in found[:MAX_ROWS]:
         detail = (a["labels"].get("zabbix_severity") or a["labels"].get("newrelic_priority")
-                  or a["labels"].get("severity"))
+                  or a["labels"].get("azure_severity") or a["labels"].get("severity"))
         lines.append(f"- {a['annotations']['summary']} ({detail}, since {a['since'] or 'unknown'})")
     return "\n".join(lines)
 
@@ -860,6 +883,9 @@ async def alerts_text(source: Dict[str, Any]) -> str:
 async def test(source: Dict[str, Any]) -> str:
     name = source.get("name") or "The source"
     kind = source.get("kind")
+    if kind in _CLOUD:
+        from src import telemetry_clouds as C
+        return await C.test(source)
     try:
         if kind == "influxdb":
             v = (source.get("options") or {}).get("version", "1")
