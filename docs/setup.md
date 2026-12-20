@@ -1609,17 +1609,27 @@ addresses are accepted — anything else is refused on save and draws no link. N
 fetched from that address: it is a link a person clicks, so it makes no request until they do.
 The setting is checked on every page load, so a change needs no restart.
 
-### Built-in MCP servers (optional setup)
+### Built-in MCP servers
 
-Pantheon auto-registers a few built-in MCP servers at startup. The npx-based ones (currently the browser server, `@playwright/mcp`) only start when their npm package is already in the local npx cache. If a package isn't cached, that server is skipped with a startup log message explaining what to do, so a fresh install does not block on a multi-minute npm download or hang if Playwright system deps are missing.
+Pantheon starts four built-in MCP servers at boot: RAG, Image Generation, Email
+and the browser (`@playwright/mcp`, page navigation, screenshots and vision).
+Nothing needs setting up for any of them.
 
-To enable the browser MCP (page navigation, screenshots, vision), run once:
+The browser server is pinned in `package.json` and installed from the lockfile:
+the Docker image installs it while it is built, and `launch-windows.ps1` and
+`start-macos.sh` run `npm ci --omit=dev --ignore-scripts` when the lockfile
+changes, so it is on disk from the first boot and runs with `node`, reaching no
+registry. It needs Node.js 20 or newer on a native install; without Node the
+rest of Pantheon runs and only browser automation waits. On a native install
+you started another way, run that once in the Pantheon folder:
 
 ```bash
-npx -y @playwright/mcp@latest --version
+npm ci --omit=dev --ignore-scripts
 ```
 
-That installs `@playwright/mcp` plus Playwright (~300MB total). Restart Pantheon and the server will register at startup.
+Pantheon never fetches it on its own at startup (`PANTHEON_BROWSER_MCP_REQUIRE_CACHE`,
+on by default); without it installed, the server is skipped with a startup log
+message saying what to run.
 
 
 ### Parallel networks — declaring segments and scoping a run to one

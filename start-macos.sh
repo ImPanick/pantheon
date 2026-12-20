@@ -153,6 +153,24 @@ else
   echo "▶ Python packages up to date — skipping install"
 fi
 
+# The built-in Browser MCP server (B2615), at the version package.json pins,
+# from the lockfile. Re-run only when the lockfile changes. Without Node.js the
+# rest of Pantheon still works; only browser automation waits for it.
+if command -v npm >/dev/null 2>&1; then
+  LOCK_HASH="$(md5 -q package-lock.json 2>/dev/null || md5sum package-lock.json | cut -d' ' -f1)"
+  LOCK_HASH_FILE="node_modules/.pantheon-lock-hash"
+  if [ ! -f node_modules/@playwright/mcp/cli.js ] || [ "$LOCK_HASH" != "$(cat "$LOCK_HASH_FILE" 2>/dev/null)" ]; then
+    echo "▶ Installing the built-in browser server (npm ci)…"
+    if npm ci --omit=dev --ignore-scripts --no-audit --no-fund; then
+      echo "$LOCK_HASH" > "$LOCK_HASH_FILE"
+    else
+      echo "  Browser automation was not installed (npm ci failed); the rest of Pantheon is unaffected."
+    fi
+  fi
+else
+  echo "▶ Node.js not found — the built-in browser server is not installed (brew install node, then re-run)."
+fi
+
 # chromadb-client (HTTP-only) conflicts with the full chromadb package. If
 # it got installed (e.g., from an older requirements-optional.txt), remove
 # it to prevent ChromaDB from silently failing in HTTP-only mode.

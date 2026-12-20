@@ -10,9 +10,9 @@ two, and the two halves disagree about every preset:
 * The Settings form saves through `POST /api/mcp/servers`, the administrator's
   route, which has **no command rule at all** — `P8-47` pins that it accepts
   what the agent path refuses. So on the path the picker fills, **no preset is
-  refused**: all fifteen are accepted, which the last case below drives.
+  refused**: all sixteen are accepted, which the last case below drives.
 * `manage_mcp add`, the assistant's path, runs `_validate_mcp_command`, and all
-  fifteen presets start `npx`, which is in `_MCP_DENIED_COMMANDS` — so there
+  sixteen presets start `npx`, which is in `_MCP_DENIED_COMMANDS` — so there
   **every preset is refused**, and `PANTHEON_MCP_ALLOWED_COMMANDS` cannot lift
   it (`FORBIDDEN.md` Part 2).
 
@@ -244,7 +244,7 @@ def test_a_non_admin_cannot_ask():
 
 
 def _catalogue():
-    """The fifteen presets, read from the module the browser imports."""
+    """The sixteen presets, read from the module the browser imports."""
     if not shutil.which("node"):
         pytest.skip("node binary not on PATH")
     script = (
@@ -259,14 +259,14 @@ def _catalogue():
 
 def test_every_preset_is_accepted_by_the_forms_own_route_and_refused_on_the_agent_path(monkeypatch):
     """Why the picker says what it says. With the person's values filled in,
-    `POST /api/mcp/servers` stores every one of the fifteen; asked about the
+    `POST /api/mcp/servers` stores every one of the sixteen (fifteen until `B2616` added Context7); asked about the
     same registration, `manage_mcp`'s rule refuses every one of them."""
     import unittest.mock as mock
     from core.database import McpServer
 
     monkeypatch.delenv("PANTHEON_MCP_ALLOWED_COMMANDS", raising=False)
     presets = _catalogue()
-    assert len(presets) == 15
+    assert len(presets) == 16
 
     Factory = _db()
     add = _endpoint("/api/mcp/servers", "POST")
@@ -288,6 +288,6 @@ def test_every_preset_is_accepted_by_the_forms_own_route_and_refused_on_the_agen
 
     db = Factory()
     try:
-        assert db.query(McpServer).count() == 15
+        assert db.query(McpServer).count() == 16
     finally:
         db.close()

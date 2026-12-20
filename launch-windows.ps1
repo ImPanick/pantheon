@@ -136,6 +136,26 @@ Write-Step "Installing dependencies (first run can take a few minutes)"
 & $venvPy -m pip install -r requirements.txt
 if ($LASTEXITCODE -ne 0) { Fail "Dependency install failed. Scroll up for the pip error." }
 
+# 3b. The built-in Browser MCP server (B2615), at the version package.json pins,
+#     from the lockfile. Re-run only when the lockfile changes. Without Node.js
+#     the rest of Pantheon still works; only browser automation waits for it.
+$npmCmd = Get-Command npm -ErrorAction SilentlyContinue
+$browserCli = Join-Path $PSScriptRoot "node_modules\@playwright\mcp\cli.js"
+$lockHashFile = Join-Path $PSScriptRoot "node_modules\.pantheon-lock-hash"
+$lockHash = (Get-FileHash (Join-Path $PSScriptRoot "package-lock.json") -Algorithm SHA256).Hash
+if ($npmCmd) {
+    $oldHash = if (Test-Path $lockHashFile) { Get-Content $lockHashFile -Raw } else { "" }
+    if (-not (Test-Path $browserCli) -or "$oldHash".Trim() -ne $lockHash) {
+        Write-Step "Installing the built-in browser server (npm ci)"
+        & $npmCmd.Source ci --omit=dev --ignore-scripts --no-audit --no-fund
+        if ($LASTEXITCODE -eq 0) { Set-Content -Path $lockHashFile -Value $lockHash -NoNewline }
+        else { Write-Host "Browser automation was not installed (npm ci failed); the rest of Pantheon is unaffected." -ForegroundColor Yellow }
+    }
+} else {
+    Write-Host "NOTE: Node.js was not found, so the built-in browser server is not installed." -ForegroundColor Yellow
+    Write-Host "      Install Node.js 20+ from https://nodejs.org and re-run this script to add it." -ForegroundColor Yellow
+}
+
 # 4. First-time setup (creates data dirs, DB, .env, admin user)
 Write-Step "Running first-time setup"
 & $venvPy setup.py

@@ -39,6 +39,56 @@ USE_SKILL_LIBRARY_NOTE = (
     "use the closest tool you have, and skip a step no tool of yours can do._"
 )
 
+#: `B2617`. The other harness's tool names the vendored skills use, and this
+#: product's tool for each. "Use the closest tool you have" asked a model to
+#: work out that `MultiEdit` is `edit_file` and `Task` is `subtask` — a fair
+#: ask of a frontier model and a coin toss for the small local ones Pantheon is
+#: built to run. 28 of the 286 name one of these in their own text or tool list.
+_FOREIGN_TOOL_NAMES = (
+    ("Read", "read_file"), ("Write", "write_file"), ("Edit", "edit_file"),
+    ("MultiEdit", "edit_file"), ("NotebookEdit", "edit_file"), ("Bash", "bash"),
+    ("Grep", "grep"), ("Glob", "glob"), ("LS", "ls"), ("WebFetch", "web_fetch"),
+    ("WebSearch", "web_search"), ("TodoWrite", "todowrite"), ("Task", "subtask"),
+    ("AskUserQuestion", "ask_user"),
+)
+#: Names no English sentence uses, matched wherever they stand.
+_DISTINCT_FOREIGN = frozenset({"MultiEdit", "NotebookEdit", "WebFetch", "WebSearch",
+                               "TodoWrite", "AskUserQuestion"})
+#: Another harness's MCP servers, and the tool here that does their job.
+_FOREIGN_MCP_PREFIXES = (("mcp__memory__", "manage_memory"),
+                         ("mcp__playwright__", "agent_browser"),
+                         ("mcp__browserbase__", "agent_browser"))
+
+
+def library_tool_names(md: str) -> str:
+    """`B2617`. One line naming this product's tool for each foreign tool name
+    *md* uses, or "" when it uses none.
+
+    A capitalised word is common prose ("Read the file first"), so a plain
+    name counts only where the skill plainly means the tool: its own
+    `tools:`/`allowed-tools:` line, called as `` `Task(` ``, or followed by
+    "tool". `` `Task` `` alone is C#'s type as often as the tool.
+    """
+    text = str(md or "")
+    head = "\n".join(line for line in text.splitlines()[:40]
+                     if re.match(r"^\s*(allowed-tools|tools)\s*:", line))
+    used = []
+    for foreign, ours in _FOREIGN_TOOL_NAMES:
+        word = re.escape(foreign)
+        if (re.search(rf"\b{word}\b", head)
+                or re.search(rf"`{word}\(", text)
+                or re.search(rf"\b{word} tool\b", text)
+                or (foreign in _DISTINCT_FOREIGN and re.search(rf"\b{word}\b", text))):
+            used.append((foreign, ours))
+    for prefix, ours in _FOREIGN_MCP_PREFIXES:
+        if prefix in text:
+            used.append((prefix + "*", ours))
+    if not used:
+        return ""
+    pairs = ", ".join(f"{foreign} → `{ours}`" for foreign, ours in used)
+    return f"_Its tool names here: {pairs}._"
+
+
 #: `B1737`. The most rows one `use_skill query=…` returns.
 USE_SKILL_SEARCH_LIMIT = 8
 
@@ -310,7 +360,11 @@ async def do_use_skill(content: str, owner: Optional[str] = None) -> Dict:
             sm.record_open(name, owner=None if row.get("bundled") else owner)
         except Exception:
             logger.debug("skill open not recorded", exc_info=True)
-        text = (USE_SKILL_LIBRARY_NOTE + "\n\n" + md) if vendored else md
+        if vendored:
+            names = library_tool_names(md)
+            text = USE_SKILL_LIBRARY_NOTE + ("\n" + names if names else "") + "\n\n" + md
+        else:
+            text = md
         return {"results": text, "skill": name}
 
     toolsets = _use_skill_toolsets(owner)

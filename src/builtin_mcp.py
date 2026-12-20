@@ -104,12 +104,66 @@ _BUILTIN_SERVERS = {
     "email":      ("mcp_servers/email_server.py",      "Built-in: Email"),
 }
 
-# NPX-based built-in servers (run via npx, not Python)
+# `B2615`. The browser server's package, as `package.json` pins it.
+#
+# It was `@playwright/mcp@latest`, and nothing put that package on disk: the
+# image installed node, npm and Chromium but not the server, and
+# `BROWSER_MCP_REQUIRE_CACHE` (below, `Law 16`) rightly refuses to fetch it at
+# boot. So on every fresh install, Docker and native alike, the built-in browser
+# was skipped with a warning before anyone had clicked anything — measured on
+# `89827c7` by booting a clean checkout: RAG, Image Generation and Email
+# connected, `Built-in: Browser is not available`. `@latest` also meant the
+# version was whatever the registry said that day (`B320`'s defect, in npm).
+#
+# Now the version is a reviewed line in `package.json` that Dependabot watches,
+# the image installs it with `npm ci` (lockfile, sha512) at build time, and the
+# launchers do the same, so the server is on disk from the first boot.
+BROWSER_MCP_PACKAGE = "@playwright/mcp"
+
+
+def _pinned_browser_package(base_dir: str | None = None) -> str:
+    """`@playwright/mcp@<version>` from `package.json`, or the bare name."""
+    path = os.path.join(base_dir or get_app_root(), "package.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            version = str((json.load(fh).get("dependencies") or {}).get(BROWSER_MCP_PACKAGE) or "").strip()
+    except (OSError, ValueError, AttributeError):
+        version = ""
+    return f"{BROWSER_MCP_PACKAGE}@{version}" if version else BROWSER_MCP_PACKAGE
+
+
+def _node_modules_roots(base_dir: str | None = None) -> list[str]:
+    """Where an installed `@playwright/mcp` may live, most specific first.
+
+    `PANTHEON_NODE_MODULES` is the image's (`/opt/pantheon/node/node_modules`,
+    outside `/app`, which compose may bind-mount over); the app root's own
+    `node_modules` is what the launchers' `npm ci` fills on a native install.
+    """
+    roots = []
+    configured = os.environ.get("PANTHEON_NODE_MODULES", "").strip()
+    if configured:
+        roots.append(configured)
+    roots.append(os.path.join(base_dir or get_app_root(), "node_modules"))
+    return list(dict.fromkeys(roots))
+
+
+def vendored_browser_cli(base_dir: str | None = None) -> str:
+    """The installed Playwright MCP entry point, or "" when none is on disk."""
+    for root in _node_modules_roots(base_dir):
+        cli = os.path.join(root, *BROWSER_MCP_PACKAGE.split("/"), "cli.js")
+        if os.path.isfile(cli):
+            return cli
+    return ""
+
+
+# NPX-based built-in servers (run via npx, not Python). The browser runs from
+# its installed copy with node when there is one (`builtin_connect_spec`); npx
+# is the fallback for an install that has not run `npm ci`.
 _BUILTIN_NPX_SERVERS = {
     "builtin_browser": {
         "name": "Built-in: Browser",
         "command": "npx",
-        "args": ["-y", "@playwright/mcp@latest", "--headless", "--caps", "vision"],
+        "args": ["-y", _pinned_browser_package(), "--headless", "--caps", "vision"],
     }
 }
 
@@ -239,6 +293,17 @@ def builtin_connect_spec(server_id: str, base_dir: str | None = None) -> dict | 
         return None
 
     args = _browser_mcp_args(cfg["args"]) if server_id == "builtin_browser" else list(cfg["args"])
+    command = _find_npx()
+    kind = "npx"
+    if server_id == "builtin_browser":
+        # `B2615`. The installed copy, run by node: no npx, no registry, no
+        # cache probe. The flags are the same ones npx would have passed.
+        cli = vendored_browser_cli(base_dir)
+        node = which_tool("node") if cli else None
+        if cli and node:
+            kind, command = "node", node
+            # `cfg["args"]` opens with `-y <package>`, which only npx reads.
+            args = [cli] + args[2:]
     env = None
     if server_id == "builtin_browser":
         cache_home = os.environ.get(
@@ -254,13 +319,14 @@ def builtin_connect_spec(server_id: str, base_dir: str | None = None) -> dict | 
             "PLAYWRIGHT_BROWSERS_PATH": os.path.join(cache_home, "browsers"),
         }
     return {
-        "kind": "npx",
+        "kind": kind,
         "name": cfg["name"],
-        "command": _find_npx(),
+        "command": command,
         "args": args,
         "env": env,
         "script_path": None,
-        "package": _npx_package_from_args(args),
+        # A node launch has no package to look for in npx's cache.
+        "package": _npx_package_from_args(args) if kind == "npx" else None,
     }
 
 
@@ -320,14 +386,15 @@ async def register_builtin_servers(mcp_manager):
                     f"{cfg['name']} is not available.\n"
                     f"  Reason: npm package {pkg_spec!r} is not installed in the npx cache.\n"
                     f"  Impact: tools provided by this MCP server will be unavailable.\n"
-                    f"  Fix:    {os.path.basename(npx_path)} -y {pkg_spec} --version\n"
-                    f"          (run once, then restart Pantheon)\n"
+                    f"  Fix:    in the Pantheon folder: npm ci --omit=dev --ignore-scripts\n"
+                    f"          (or {os.path.basename(npx_path)} -y {pkg_spec} --version),\n"
+                    f"          then restart Pantheon. The launchers and the image do this.\n"
                     f"  Notes:  PANTHEON_BROWSER_MCP_REQUIRE_CACHE=1 is set, "
                     f"so Pantheon will not install browser automation on startup."
                 )
                 continue
 
-            logger.info(f"Starting NPX server: {cfg['name']} ({npx_path} {' '.join(args)})")
+            logger.info(f"Starting built-in server: {cfg['name']} ({spec['command']} {' '.join(args)})")
             try:
                 ok = await mcp_manager.connect_server(
                     server_id=server_id,
