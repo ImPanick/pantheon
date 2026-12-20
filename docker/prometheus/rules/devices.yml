@@ -1,0 +1,979 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# `B2623`. Alert rules for devices: UPSes, BMCs, Proxmox, probes and
+# certificates, containers, Kubernetes, databases, GPUs and disks. Made from
+# the readings in `src/telemetry_kinds.py`, so an alert and the agent's
+# attention line use the same query and bound. Do not edit by hand:
+#   python -m src.telemetry_kinds --rules > docker/prometheus/rules/devices.yml
+# To change a bound for this install only, add your own file beside this one.
+# A rule over metrics no sender pushes stays quiet.
+{
+  "groups": [
+    {
+      "name": "devices-network",
+      "rules": [
+        {
+          "alert": "DeviceNetworkPortsDown",
+          "expr": "(count by (instance) (ifOperStatus == 2 and on (instance, ifIndex) ifAdminStatus == 1)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "network"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} port{{ if ne $value 1.0 }}s{{ end }} enabled but down",
+            "reading": "ports enabled but down"
+          }
+        },
+        {
+          "alert": "DeviceNetworkErrors",
+          "expr": "(sum by (instance) (rate(ifInErrors[5m]) + rate(ifOutErrors[5m]))) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "network"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: interface errors {{ $value | printf \"%.2f\" }}/s",
+            "reading": "interface errors"
+          }
+        },
+        {
+          "alert": "DeviceNetworkDiscards",
+          "expr": "(sum by (instance) (rate(ifInDiscards[5m]) + rate(ifOutDiscards[5m]))) > 1",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "network"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: interface discards {{ $value | printf \"%.2f\" }}/s",
+            "reading": "interface discards"
+          }
+        },
+        {
+          "alert": "DeviceNetworkBusiestIn",
+          "expr": "(max by (instance) (100 * 8 * rate(ifHCInOctets[5m]) / on (instance, ifIndex) (ifHighSpeed > 0) / 1e6)) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "network"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a port is {{ $value | printf \"%.0f\" }}% full inbound",
+            "reading": "busiest port in"
+          }
+        },
+        {
+          "alert": "DeviceNetworkBusiestOut",
+          "expr": "(max by (instance) (100 * 8 * rate(ifHCOutOctets[5m]) / on (instance, ifIndex) (ifHighSpeed > 0) / 1e6)) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "network"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a port is {{ $value | printf \"%.0f\" }}% full outbound",
+            "reading": "busiest port out"
+          }
+        },
+        {
+          "alert": "DeviceNetworkUptime",
+          "expr": "(max by (instance) (sysUpTime) / 100) < 3600",
+          "for": "1h",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "network"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: restarted {{ $value | humanizeDuration }} ago",
+            "reading": "up for"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-ups",
+      "rules": [
+        {
+          "alert": "DeviceUpsOnBattery",
+          "expr": "(max by (instance) (upsBasicOutputStatus{upsBasicOutputStatus=\"onBattery\"} or (upsOutputSource == bool 5) or network_ups_tools_ups_status{flag=\"OB\"})) == 1",
+          "for": "2m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "ups"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: on battery",
+            "reading": "on battery"
+          }
+        },
+        {
+          "alert": "DeviceUpsBatteryBad",
+          "expr": "(max by (instance) (upsBasicBatteryStatus{upsBasicBatteryStatus=~\"batteryLow|batteryInFaultCondition\"} or (upsBatteryStatus >= bool 3) or network_ups_tools_ups_status{flag=~\"LB|RB\"})) == 1",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "ups"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: battery low, faulted or due for replacement",
+            "reading": "battery low, faulted or due for replacement"
+          }
+        },
+        {
+          "alert": "DeviceUpsCharge",
+          "expr": "(min by (instance) (upsAdvBatteryCapacity or upsEstimatedChargeRemaining or network_ups_tools_battery_charge)) < 50",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "ups"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: battery at {{ $value | printf \"%.0f\" }}%",
+            "reading": "battery charge"
+          }
+        },
+        {
+          "alert": "DeviceUpsRuntime",
+          "expr": "(min by (instance) (upsAdvBatteryRunTimeRemaining_seconds / 60 or upsEstimatedMinutesRemaining or network_ups_tools_battery_runtime / 60)) < 10",
+          "for": "2m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "ups"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} minutes of runtime left",
+            "reading": "runtime left"
+          }
+        },
+        {
+          "alert": "DeviceUpsLoad",
+          "expr": "(max by (instance) (upsAdvOutputLoad or upsOutputPercentLoad or network_ups_tools_ups_load)) > 80",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "ups"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: load {{ $value | printf \"%.0f\" }}%",
+            "reading": "load"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-bmc_ipmi",
+      "rules": [
+        {
+          "alert": "DeviceBmcIpmiBmcUp",
+          "expr": "(min by (instance) (ipmi_up)) == 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "bmc_ipmi"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: the BMC did not answer every collector",
+            "reading": "BMC answering"
+          }
+        },
+        {
+          "alert": "DeviceBmcIpmiSensorsBad",
+          "expr": "(count by (instance) (ipmi_temperature_state > 0 or ipmi_fan_speed_state > 0 or ipmi_voltage_state > 0 or ipmi_current_state > 0 or ipmi_power_state > 0 or ipmi_sensor_state > 0)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "bmc_ipmi"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} sensor{{ if ne $value 1.0 }}s{{ end }} in warning or critical",
+            "reading": "sensors not nominal"
+          }
+        },
+        {
+          "alert": "DeviceBmcIpmiHottest",
+          "expr": "(max by (instance) (ipmi_temperature_celsius)) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "bmc_ipmi"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a sensor at {{ $value | printf \"%.0f\" }} °C",
+            "reading": "hottest sensor"
+          }
+        },
+        {
+          "alert": "DeviceBmcIpmiPoweredOff",
+          "expr": "(max by (instance) (ipmi_chassis_power_state == bool 0)) == 1",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "bmc_ipmi"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: chassis powered off",
+            "reading": "chassis off"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-bmc_redfish",
+      "rules": [
+        {
+          "alert": "DeviceBmcRedfishHealthWarning",
+          "expr": "(max by (instance) (idrac_system_health)) == 1",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "bmc_redfish"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: system health warning",
+            "reading": "system health"
+          }
+        },
+        {
+          "alert": "DeviceBmcRedfishHealthCritical",
+          "expr": "(max by (instance) (idrac_system_health)) == 2",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "bmc_redfish"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: system health critical",
+            "reading": "system health"
+          }
+        },
+        {
+          "alert": "DeviceBmcRedfishPartsBad",
+          "expr": "(count by (instance) (idrac_power_supply_health > 0 or idrac_sensors_fan_health > 0 or idrac_storage_drive_health > 0 or idrac_memory_module_health > 0 or idrac_cpu_health > 0 or idrac_storage_controller_health > 0 or idrac_storage_volume_health > 0)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "bmc_redfish"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} part{{ if ne $value 1.0 }}s{{ end }} in warning or critical (PSU, fan, drive, DIMM, CPU or controller)",
+            "reading": "parts not OK"
+          }
+        },
+        {
+          "alert": "DeviceBmcRedfishHottest",
+          "expr": "(max by (instance) (idrac_sensors_temperature)) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "bmc_redfish"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a sensor at {{ $value | printf \"%.0f\" }} °C",
+            "reading": "hottest sensor"
+          }
+        },
+        {
+          "alert": "DeviceBmcRedfishDriveLife",
+          "expr": "(min by (instance) (idrac_storage_drive_life_left_percent)) < 10",
+          "for": "1h",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "bmc_redfish"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a drive has {{ $value | printf \"%.0f\" }}% of its life left",
+            "reading": "most worn drive, life left"
+          }
+        },
+        {
+          "alert": "DeviceBmcRedfishPoweredOff",
+          "expr": "(max by (instance) (idrac_system_power_on == bool 0)) == 1",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "bmc_redfish"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: powered off",
+            "reading": "powered off"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-proxmox",
+      "rules": [
+        {
+          "alert": "DeviceProxmoxNodesDown",
+          "expr": "(count by (instance) (pve_up{id=~\"node/.*\"} == 0)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "proxmox"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} node{{ if ne $value 1.0 }}s{{ end }} down",
+            "reading": "nodes down"
+          }
+        },
+        {
+          "alert": "DeviceProxmoxOnbootStopped",
+          "expr": "(count by (instance) ((pve_up{id=~\"(qemu|lxc)/.*\"} == 0) and on (instance, id) (pve_onboot_status == 1))) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "proxmox"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} guest{{ if ne $value 1.0 }}s{{ end }} set to start at boot stopped",
+            "reading": "guests set to start at boot but stopped"
+          }
+        },
+        {
+          "alert": "DeviceProxmoxStorage",
+          "expr": "(max by (instance) (100 * pve_disk_usage_bytes{id=~\"storage/.*\"} / (pve_disk_size_bytes{id=~\"storage/.*\"} > 0))) > 85",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "proxmox"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a storage is {{ $value | printf \"%.0f\" }}% full",
+            "reading": "fullest storage"
+          }
+        },
+        {
+          "alert": "DeviceProxmoxNodeCpu",
+          "expr": "(max by (instance) (100 * pve_cpu_usage_ratio{id=~\"node/.*\"})) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "proxmox"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a node's CPU at {{ $value | printf \"%.0f\" }}%",
+            "reading": "busiest node CPU"
+          }
+        },
+        {
+          "alert": "DeviceProxmoxNodeMem",
+          "expr": "(max by (instance) (100 * pve_memory_usage_bytes{id=~\"node/.*\"} / (pve_memory_size_bytes{id=~\"node/.*\"} > 0))) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "proxmox"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a node's memory at {{ $value | printf \"%.0f\" }}%",
+            "reading": "fullest node memory"
+          }
+        },
+        {
+          "alert": "DeviceProxmoxNotBackedUp",
+          "expr": "(max by (instance) (pve_not_backed_up_total)) > 0",
+          "for": "1h",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "proxmox"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} guest{{ if ne $value 1.0 }}s{{ end }} in no backup job",
+            "reading": "guests in no backup job"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-probe",
+      "rules": [
+        {
+          "alert": "DeviceProbeFailing",
+          "expr": "(min by (instance) (probe_success)) == 0",
+          "for": "2m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "probe"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: not answering",
+            "reading": "answering"
+          }
+        },
+        {
+          "alert": "DeviceProbeLatency",
+          "expr": "(max by (instance) (probe_duration_seconds) * 1000) > 1000",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "probe"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: took {{ $value | printf \"%.0f\" }} ms",
+            "reading": "probe took"
+          }
+        },
+        {
+          "alert": "DeviceProbeCertDays",
+          "expr": "(min by (instance) ((probe_ssl_earliest_cert_expiry - time()) / 86400)) < 14",
+          "for": "1h",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "probe"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: TLS certificate expires in {{ $value | printf \"%.1f\" }} days",
+            "reading": "TLS certificate expires in"
+          }
+        },
+        {
+          "alert": "DeviceProbeHttpStatus",
+          "expr": "(max by (instance) (probe_http_status_code)) > 399",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "probe"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: HTTP {{ $value | printf \"%.0f\" }}",
+            "reading": "HTTP status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-containers",
+      "rules": [
+        {
+          "alert": "DeviceContainersRestarting",
+          "expr": "(count by (instance) (changes(container_start_time_seconds{name!=\"\"}[1h]) > 1)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "containers"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} container{{ if ne $value 1.0 }}s{{ end }} restarted more than once in the last hour",
+            "reading": "containers restarting"
+          }
+        },
+        {
+          "alert": "DeviceContainersNearLimit",
+          "expr": "(count by (instance) (container_memory_working_set_bytes{name!=\"\"} / (container_spec_memory_limit_bytes{name!=\"\"} > 0) > 0.9)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "containers"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} container{{ if ne $value 1.0 }}s{{ end }} above 90% of the memory limit",
+            "reading": "containers near their memory limit"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-kubernetes",
+      "rules": [
+        {
+          "alert": "DeviceKubernetesNodesNotReady",
+          "expr": "(count by (instance) (kube_node_status_condition{condition=\"Ready\",status=\"true\"} == 0)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "kubernetes"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} node{{ if ne $value 1.0 }}s{{ end }} not ready",
+            "reading": "nodes not ready"
+          }
+        },
+        {
+          "alert": "DeviceKubernetesCrashlooping",
+          "expr": "(count by (instance) (kube_pod_container_status_waiting_reason{reason=\"CrashLoopBackOff\"} == 1)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "kubernetes"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} container{{ if ne $value 1.0 }}s{{ end }} in CrashLoopBackOff",
+            "reading": "containers in CrashLoopBackOff"
+          }
+        },
+        {
+          "alert": "DeviceKubernetesPending",
+          "expr": "(count by (instance) (kube_pod_status_phase{phase=\"Pending\"} == 1)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "kubernetes"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} pod{{ if ne $value 1.0 }}s{{ end }} pending",
+            "reading": "pods pending"
+          }
+        },
+        {
+          "alert": "DeviceKubernetesUnavailable",
+          "expr": "(count by (instance) (kube_deployment_status_replicas_unavailable > 0)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "kubernetes"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} deployment{{ if ne $value 1.0 }}s{{ end }} short of replicas",
+            "reading": "deployments short of replicas"
+          }
+        },
+        {
+          "alert": "DeviceKubernetesRestarts",
+          "expr": "(sum by (instance) (increase(kube_pod_container_status_restarts_total[1h]))) > 3",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "kubernetes"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} container restart{{ if ne $value 1.0 }}s{{ end }} in the last hour",
+            "reading": "container restarts in the last hour"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-postgres",
+      "rules": [
+        {
+          "alert": "DevicePostgresDown",
+          "expr": "(min by (instance) (pg_up)) == 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "postgres"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: the exporter cannot reach it",
+            "reading": "answering"
+          }
+        },
+        {
+          "alert": "DevicePostgresConnections",
+          "expr": "(100 * sum by (instance) (pg_stat_activity_count) / max by (instance) (pg_settings_max_connections)) > 80",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "postgres"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }}% of max_connections in use",
+            "reading": "connections used"
+          }
+        },
+        {
+          "alert": "DevicePostgresLag",
+          "expr": "(max by (instance) (pg_replication_lag_seconds or pg_replication_lag)) > 60",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "postgres"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a replica is {{ $value | humanizeDuration }} behind",
+            "reading": "replication lag"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-mysql",
+      "rules": [
+        {
+          "alert": "DeviceMysqlDown",
+          "expr": "(min by (instance) (mysql_up)) == 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "mysql"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: the exporter cannot reach it",
+            "reading": "answering"
+          }
+        },
+        {
+          "alert": "DeviceMysqlConnections",
+          "expr": "(100 * max by (instance) (mysql_global_status_threads_connected) / max by (instance) (mysql_global_variables_max_connections)) > 80",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "mysql"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }}% of max_connections in use",
+            "reading": "connections used"
+          }
+        },
+        {
+          "alert": "DeviceMysqlLag",
+          "expr": "(max by (instance) (mysql_slave_status_seconds_behind_master)) > 60",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "mysql"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a replica is {{ $value | humanizeDuration }} behind",
+            "reading": "replication lag"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-redis",
+      "rules": [
+        {
+          "alert": "DeviceRedisDown",
+          "expr": "(min by (instance) (redis_up)) == 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "redis"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: the exporter cannot reach it",
+            "reading": "answering"
+          }
+        },
+        {
+          "alert": "DeviceRedisMemory",
+          "expr": "(max by (instance) (100 * redis_memory_used_bytes / (redis_memory_max_bytes > 0))) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "redis"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }}% of maxmemory used",
+            "reading": "memory used of maxmemory"
+          }
+        },
+        {
+          "alert": "DeviceRedisRejected",
+          "expr": "(sum by (instance) (rate(redis_rejected_connections_total[5m]))) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "redis"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: rejecting connections, {{ $value | printf \"%.2f\" }}/s",
+            "reading": "connections rejected"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-mongodb",
+      "rules": [
+        {
+          "alert": "DeviceMongodbDown",
+          "expr": "(min by (instance) (mongodb_up)) == 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "mongodb"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: the exporter cannot reach it",
+            "reading": "answering"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-elasticsearch",
+      "rules": [
+        {
+          "alert": "DeviceElasticsearchRed",
+          "expr": "(max by (instance) (elasticsearch_cluster_health_status{color=\"red\"})) == 1",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "elasticsearch"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: cluster is red",
+            "reading": "cluster red"
+          }
+        },
+        {
+          "alert": "DeviceElasticsearchYellow",
+          "expr": "(max by (instance) (elasticsearch_cluster_health_status{color=\"yellow\"})) == 1",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "elasticsearch"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: cluster is yellow",
+            "reading": "cluster yellow"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-web",
+      "rules": [
+        {
+          "alert": "DeviceWebDown",
+          "expr": "(min by (instance) (nginx_up or apache_up)) == 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "web"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: the exporter cannot reach it",
+            "reading": "answering"
+          }
+        },
+        {
+          "alert": "DeviceWebBackendsDown",
+          "expr": "(count by (instance) (traefik_service_server_up == 0)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "web"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} backend{{ if ne $value 1.0 }}s{{ end }} down",
+            "reading": "backends down"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-gpu_nvidia",
+      "rules": [
+        {
+          "alert": "DeviceGpuNvidiaHottest",
+          "expr": "(max by (instance) (DCGM_FI_DEV_GPU_TEMP_CELSIUS or DCGM_FI_DEV_GPU_TEMP or nvidia_smi_temperature_gpu)) > 85",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "gpu_nvidia"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a GPU at {{ $value | printf \"%.0f\" }} °C",
+            "reading": "hottest GPU"
+          }
+        },
+        {
+          "alert": "DeviceGpuNvidiaVram",
+          "expr": "(max by (instance) (100 * DCGM_FI_DEV_FB_USED_BYTES / (DCGM_FI_DEV_FB_USED_BYTES + DCGM_FI_DEV_FB_FREE_BYTES) or 100 * DCGM_FI_DEV_FB_USED / (DCGM_FI_DEV_FB_USED + DCGM_FI_DEV_FB_FREE))) > 95",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "gpu_nvidia"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a GPU's memory is {{ $value | printf \"%.0f\" }}% full",
+            "reading": "fullest GPU memory"
+          }
+        },
+        {
+          "alert": "DeviceGpuNvidiaXid",
+          "expr": "(max by (instance) (DCGM_FI_DEV_XID_ERRORS or DCGM_FI_DEV_XID_ERROR)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "gpu_nvidia"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a GPU reported XID error {{ $value | printf \"%.0f\" }}",
+            "reading": "last XID error"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-gpu_amd",
+      "rules": [
+        {
+          "alert": "DeviceGpuAmdHottest",
+          "expr": "(max by (instance) ({__name__=~\"(?i)gpu_edge_temperature|gpu_junction_temperature\"})) > 95",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "gpu_amd"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a GPU at {{ $value | printf \"%.0f\" }} °C",
+            "reading": "hottest GPU"
+          }
+        },
+        {
+          "alert": "DeviceGpuAmdVram",
+          "expr": "(max by (instance) (100 * {__name__=~\"(?i)gpu_used_vram\"} / {__name__=~\"(?i)gpu_total_vram\"})) > 95",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "gpu_amd"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a GPU's memory is {{ $value | printf \"%.0f\" }}% full",
+            "reading": "fullest GPU memory"
+          }
+        },
+        {
+          "alert": "DeviceGpuAmdEcc",
+          "expr": "(max by (instance) ({__name__=~\"(?i)gpu_ecc_uncorrect_total\"})) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "gpu_amd"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} uncorrectable ECC error{{ if ne $value 1.0 }}s{{ end }}",
+            "reading": "uncorrectable ECC errors"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-disks",
+      "rules": [
+        {
+          "alert": "DeviceDisksFailing",
+          "expr": "(count by (instance) (smartctl_device_smart_status == 0)) > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "device_kind": "disks"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: {{ $value | printf \"%.0f\" }} disk{{ if ne $value 1.0 }}s{{ end }} failing the SMART check",
+            "reading": "disks failing SMART"
+          }
+        },
+        {
+          "alert": "DeviceDisksHottest",
+          "expr": "(max by (instance) (smartctl_device_temperature{temperature_type=\"current\"})) > 60",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "disks"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: a disk at {{ $value | printf \"%.0f\" }} °C",
+            "reading": "hottest disk"
+          }
+        },
+        {
+          "alert": "DeviceDisksWorn",
+          "expr": "(max by (instance) (smartctl_device_percentage_used)) > 90",
+          "for": "1h",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "disks"
+          },
+          "annotations": {
+            "summary": "{{ $labels.instance }}: an SSD has used {{ $value | printf \"%.0f\" }}% of its rated life",
+            "reading": "most worn SSD"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-telegraf_host",
+      "rules": [
+        {
+          "alert": "DeviceTelegrafHostCpu",
+          "expr": "(100 - min by (host) (cpu_usage_idle{cpu=\"cpu-total\"})) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "telegraf_host"
+          },
+          "annotations": {
+            "summary": "{{ $labels.host }}: CPU {{ $value | printf \"%.0f\" }}%",
+            "reading": "CPU busy"
+          }
+        },
+        {
+          "alert": "DeviceTelegrafHostMem",
+          "expr": "(max by (host) (mem_used_percent)) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "telegraf_host"
+          },
+          "annotations": {
+            "summary": "{{ $labels.host }}: memory {{ $value | printf \"%.0f\" }}%",
+            "reading": "memory used"
+          }
+        },
+        {
+          "alert": "DeviceTelegrafHostDisk",
+          "expr": "(max by (host) (disk_used_percent)) > 85",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "telegraf_host"
+          },
+          "annotations": {
+            "summary": "{{ $labels.host }}: a disk is {{ $value | printf \"%.0f\" }}% full",
+            "reading": "fullest disk"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices-otel_host",
+      "rules": [
+        {
+          "alert": "DeviceOtelHostCpu",
+          "expr": "(100 * (1 - avg by (host_name) (rate(system_cpu_time_seconds_total{state=\"idle\"}[5m])))) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "otel_host"
+          },
+          "annotations": {
+            "summary": "{{ $labels.host_name }}: CPU {{ $value | printf \"%.0f\" }}%",
+            "reading": "CPU busy"
+          }
+        },
+        {
+          "alert": "DeviceOtelHostMem",
+          "expr": "(100 * sum by (host_name) (system_memory_usage_bytes{state=\"used\"}) / sum by (host_name) (system_memory_usage_bytes)) > 90",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "otel_host"
+          },
+          "annotations": {
+            "summary": "{{ $labels.host_name }}: memory {{ $value | printf \"%.0f\" }}%",
+            "reading": "memory used"
+          }
+        },
+        {
+          "alert": "DeviceOtelHostDisk",
+          "expr": "(max by (host_name) (100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state=\"used\"}) / sum by (host_name, mountpoint) (system_filesystem_usage_bytes))) > 85",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "device_kind": "otel_host"
+          },
+          "annotations": {
+            "summary": "{{ $labels.host_name }}: a disk is {{ $value | printf \"%.0f\" }}% full",
+            "reading": "fullest disk"
+          }
+        }
+      ]
+    }
+  ]
+}

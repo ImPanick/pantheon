@@ -458,3 +458,101 @@ def kinds_text(counts: Dict[str, int]) -> str:
             lines.append(f"- {k.id}: {k.title}, {counts[k.id]} devices")
     lines.append("Ask `devices` with `kind` for one of these.")
     return "\n".join(lines)
+
+
+# ── alert rules ──────────────────────────────────────────────────────────────
+# `B2623`, phase 9. The store's alert rules for devices are made from the
+# readings above, so an alert, the agent's attention line and the Hosts card
+# use one query and one bound. `python -m src.telemetry_kinds --rules` writes
+# `docker/prometheus/rules/devices.yml`; a test keeps that file equal to this.
+
+# Past these, someone should act now; every other bound is a warning.
+_CRITICAL = frozenset({
+    ("ups", "on_battery"), ("ups", "battery_bad"), ("ups", "runtime"),
+    ("bmc_ipmi", "sensors_bad"), ("bmc_redfish", "parts_bad"),
+    ("proxmox", "nodes_down"), ("probe", "failing"), ("kubernetes", "nodes_not_ready"),
+    ("postgres", "down"), ("mysql", "down"), ("redis", "down"), ("mongodb", "down"),
+    ("elasticsearch", "red"), ("web", "down"), ("disks", "failing"),
+    ("gpu_nvidia", "xid"), ("gpu_amd", "ecc"),
+})
+# How long a bound must hold before the alert fires.
+_FOR_FAST = frozenset({("ups", "on_battery"), ("ups", "runtime"), ("probe", "failing")})  # 2m
+_FOR_SLOW = frozenset({("probe", "cert_days"), ("proxmox", "not_backed_up"),    # 1h
+                       ("disks", "worn"), ("bmc_redfish", "drive_life"), ("network", "uptime")})
+_OPS = {"gt": ">", "lt": "<", "eq": "=="}
+_VALUE = {
+    "%": '{{ $value | printf "%.0f" }}%',
+    "°C": '{{ $value | printf "%.0f" }} °C',
+    "/s": '{{ $value | printf "%.2f" }}/s',
+    "s": "{{ $value | humanizeDuration }}",
+    "min": '{{ $value | printf "%.0f" }} minutes',
+    "ms": '{{ $value | printf "%.0f" }} ms',
+    "W": '{{ $value | printf "%.0f" }} W',
+    "days": '{{ $value | printf "%.1f" }} days',
+}
+
+
+def _alert_name(kind: Kind, reading: Reading) -> str:
+    return "Device" + "".join(w.capitalize() for w in f"{kind.id}_{reading.key}".split("_"))
+
+
+def alert_rules() -> Dict[str, Any]:
+    """Every flagged reading as a Prometheus alert rule, grouped by kind. A
+    "state" reading (0 OK, 1 warning, 2 critical) is two rules, one per
+    severity."""
+    groups = []
+    for kind in KINDS:
+        rules = []
+        for r in kind.readings:
+            if not r.flag:
+                continue
+            op, bound = r.flag
+            key = (kind.id, r.key)
+            text = (r.says.replace("{v}", "{{ $value | printf \"%.0f\" }}" if r.unit == "state"
+                                   else _VALUE.get(r.unit, '{{ $value | printf "%.0f" }}'))
+                    .replace("{s}", "{{ if ne $value 1.0 }}s{{ end }}"))
+            summary = f"{{{{ $labels.{kind.who} }}}}: {text}"
+            wait = "2m" if key in _FOR_FAST else "1h" if key in _FOR_SLOW else "10m"
+            levels = ((("== 1", "warning"), ("== 2", "critical")) if r.unit == "state"
+                      else ((f"{_OPS[op]} {bound:g}", "critical" if key in _CRITICAL else "warning"),))
+            for test, severity in levels:
+                summary_here = summary.replace("{{ $value | printf \"%.0f\" }}",
+                                               severity) if r.unit == "state" else summary
+                rules.append({
+                    "alert": _alert_name(kind, r) + (severity.capitalize() if r.unit == "state" else ""),
+                    "expr": f"({r.promql}) {test}",
+                    "for": wait,
+                    "labels": {"severity": severity, "device_kind": kind.id},
+                    "annotations": {"summary": summary_here, "reading": r.words},
+                })
+        if rules:
+            groups.append({"name": f"devices-{kind.id}", "rules": rules})
+    return {"groups": groups}
+
+
+RULES_HEADER = """\
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# `B2623`. Alert rules for devices: UPSes, BMCs, Proxmox, probes and
+# certificates, containers, Kubernetes, databases, GPUs and disks. Made from
+# the readings in `src/telemetry_kinds.py`, so an alert and the agent's
+# attention line use the same query and bound. Do not edit by hand:
+#   python -m src.telemetry_kinds --rules > docker/prometheus/rules/devices.yml
+# To change a bound for this install only, add your own file beside this one.
+# A rule over metrics no sender pushes stays quiet.
+"""
+
+
+def rules_yaml() -> str:
+    """The rules file: the header, then the rules as JSON (JSON is YAML), one
+    rule per block so a diff reads."""
+    import json
+    return RULES_HEADER + json.dumps(alert_rules(), indent=2, ensure_ascii=False) + "\n"
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["--rules"]:
+        sys.stdout.write(rules_yaml())
+    else:
+        sys.exit("usage: python -m src.telemetry_kinds --rules")
