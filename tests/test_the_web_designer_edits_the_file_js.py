@@ -100,7 +100,72 @@ out.svelte = { button: /<button data-pd="\d+"/.test(sh), script: sh.includes('le
 
 out.tokens = D.projectTokens({ 'site.css': ':root { --brand: #3b82f6; --gap: 12px; --font: Inter; }',
   'tailwind.config.js': "module.exports = { theme: { extend: { colors: { ink: '#111827' } } } }" });
-out.designable = ['a.html', 'b.vue', 'c.svelte', 'd.py'].map(D.designable);
+out.designable = ['a.html', 'b.vue', 'c.svelte', 'd.py', 'e.jsx', 'f.tsx', 'g.ts'].map(D.designable);
+out.twSizes = D.projectTokens({ 'tailwind.config.js': "module.exports = { theme: { spacing: { '18': '4.5rem' } } }" }).sizes;
+
+// JSX: read off the JavaScript tree, written back as JSX, drawn as its markup.
+const JSX = `import React from 'react';
+import './App.css';
+export default function App({ items, name }) {
+  return (
+    <main className="wrap" style={{ padding: 16, backgroundColor: 'red' }}>
+      <h1 id="top">Hello</h1>
+      <Card title="x" onClick={() => go()} />
+      {items.map((i) => <li key={i}>{i}</li>)}
+      <input disabled />
+    </main>
+  );
+}`;
+const j = make(JSX, 'src/App.jsx');
+const jfind = (st, tag) => D.elements(cm, st).find((e) => e.tag === tag);
+out.jsxTags = D.elements(cm, j).map((e) => (e.component ? `${e.tag}*` : e.tag));
+out.jsxRead = { cls: D.attr(jfind(j, 'main'), 'class'), style: D.styleOf(jfind(j, 'main')), h1: D.textOf(j, jfind(j, 'h1')) };
+let jt = apply(j, D.setAttr(jfind(j, 'main'), 'class', 'wrap wide'));
+jt = apply(jt, D.setStyle(jfind(jt, 'main'), 'font-size', '18px'));
+jt = apply(jt, D.setStyle(jfind(jt, 'main'), 'padding', ''));
+out.jsxMain = jt.doc.line(5).text;
+jt = apply(jt, D.setText(jt, jfind(jt, 'h1'), 'Hi {you}'));
+out.jsxText = jt.doc.line(6).text;
+jt = apply(jt, D.setAttr(jfind(jt, 'h1'), 'className', '{styles.title}'));
+out.jsxExpr = jt.doc.line(6).text;
+out.jsxCodeStyle = D.styleOf(D.elements(cm, make('const a = <div style={box}>x</div>;', 'a.jsx'))[0]);
+const jh = D.canvasHtml(cm, j, 'src/App.jsx');
+out.jsxCanvas = {
+  main: /<main data-pd="\d+" class="wrap" style="padding: 16px; background-color: red">/.test(jh),
+  card: /<div data-pd="\d+" data-pd-component="Card"><\/div>/.test(jh),
+  li: /<li data-pd="\d+"><span data-pd-expr>\{i\}<\/span><\/li>/.test(jh),
+  input: /<input data-pd="\d+" disabled>/.test(jh),
+  css: jh.includes('<link rel="stylesheet" href="./App.css">'),
+  handler: jh.includes('onClick') || jh.includes('go()'),
+};
+out.jsxSnippets = ['card', 'checkbox'].map((id) => D.snippetFor(D.paletteItem(id).html, 'jsx'));
+const jput = D.insert(j, jfind(j, 'main'), 'inside', D.snippetFor(D.paletteItem('p').html, 'jsx'));
+out.jsxDrop = apply(j, jput.changes).doc.toString().split('\n').slice(8, 11);
+
+// The project's components, and the import a drop of one adds.
+out.reactComps = D.components(['src/App.jsx', 'src/components/Card.jsx', 'src/components/Card.test.jsx',
+  'node_modules/x/Y.jsx', 'src/utils.jsx', 'src/ui/Button.tsx', '.storybook/Z.jsx'], 'src/App.jsx', 'jsx');
+const withBtn = D.withImport(cm, j, 'jsx', 'src/App.jsx', out.reactComps[0], D.insert(j, jfind(j, 'main'), 'inside', '<Button />'));
+const jb = apply(j, withBtn.changes);
+out.reactImport = jb.doc.toString().split('\n').slice(0, 3);
+out.reactAnchor = jb.doc.sliceString(withBtn.anchor, withBtn.anchor + 10);
+out.reactAgain = D.withImport(cm, jb, 'jsx', 'src/App.jsx', out.reactComps[0], { changes: { from: 0, insert: '' }, anchor: 0 }).changes;
+
+const VUE = '<template>\n  <div class="a">\n    <MyCard title="a" />\n    <p>x</p>\n  </div>\n</template>\n\n<script setup>\nimport X from \'./X.vue\'\n</script>\n';
+const v = make(VUE, 'src/pages/Home.vue');
+out.vueSelfClosing = D.elements(cm, v).map((e) => `${e.tag}${e.selfClosing ? '/' : ''}`);
+out.vueCanvasCard = /<MyCard data-pd="\d+" data-pd-component="MyCard" title="a" ><\/MyCard>\s*<p data-pd/.test(D.canvasHtml(cm, v, 'src/pages/Home.vue'));
+out.vueComps = D.components(['src/components/my-card.vue', 'src/pages/Home.vue', 'src/components/big-thing.vue'], 'src/pages/Home.vue', 'vue');
+const vput = D.withImport(cm, v, 'vue', 'src/pages/Home.vue', out.vueComps[0],
+  D.insert(v, D.elements(cm, v).find((e) => e.tag === 'div'), 'inside', '<BigThing />'));
+const v2 = apply(v, vput.changes);
+out.vueImport = v2.doc.toString().split('\n').slice(4, 12);
+out.vueAnchor = v2.doc.sliceString(vput.anchor, vput.anchor + 9);
+const svp = make('<div>\n  <p>hi</p>\n</div>\n', 'A.svelte');
+const sput = D.withImport(cm, svp, 'svelte', 'src/A.svelte', { name: 'Card', path: 'src/lib/Card.svelte' },
+  D.insert(svp, D.elements(cm, svp)[0], 'inside', '<Card />'));
+out.svelteImport = apply(svp, sput.changes).doc.toString().split('\n').slice(0, 8);
+out.htmlComps = D.components(['a/Card.vue'], 'index.html', 'html');
 console.log(JSON.stringify(out));
 """
 
@@ -174,4 +239,43 @@ def test_the_projects_own_tokens_are_offered(result):
     assert {"name": "--brand", "value": "var(--brand)", "shows": "#3b82f6"} in t["colors"]
     assert {"name": "ink", "value": "#111827", "shows": "#111827"} in t["colors"]
     assert {"name": "--gap", "value": "var(--gap)", "shows": "12px"} in t["sizes"]
-    assert result["designable"] == [True, True, True, False]
+    assert result["designable"] == [True, True, True, False, True, True, False]
+    assert result["twSizes"] == [{"name": "18", "value": "4.5rem", "shows": "4.5rem"}]
+
+
+def test_jsx_is_read_and_written_as_jsx(result):
+    assert result["jsxTags"] == ["main", "h1", "Card*", "li", "input"]
+    assert result["jsxRead"] == {"cls": "wrap", "style": {"padding": "16", "background-color": "red"}, "h1": "Hello"}
+    assert result["jsxMain"] == "    <main className=\"wrap wide\" style={{ backgroundColor: 'red', fontSize: '18px' }}>"
+    assert result["jsxText"] == "      <h1 id=\"top\">Hi &#123;you&#125;</h1>"
+    assert result["jsxExpr"] == "      <h1 id=\"top\" className={styles.title}>Hi &#123;you&#125;</h1>"
+    assert result["jsxCodeStyle"] is None, "a style worked out in code is left to the code"
+    assert result["jsxSnippets"] == [
+        "<article style={{ padding: '16px', border: '1px solid #d0d7de', borderRadius: '8px' }}>\n"
+        "  <h3>Card title</h3>\n  <p>A short description.</p>\n</article>",
+        '<label><input type="checkbox" name="agree" /> I agree</label>',
+    ]
+    assert result["jsxDrop"] == ["      <input disabled />", "      <p>A paragraph of text.</p>", "    </main>"]
+
+
+def test_jsx_draws_the_markup_it_returns_without_running_it(result):
+    assert result["jsxCanvas"] == {"main": True, "card": True, "li": True, "input": True, "css": True, "handler": False}
+
+
+def test_the_projects_components_join_the_palette_with_their_import(result):
+    assert result["reactComps"] == [{"name": "Button", "path": "src/ui/Button.tsx"},
+                                    {"name": "Card", "path": "src/components/Card.jsx"}]
+    assert result["reactImport"] == ["import React from 'react';", "import './App.css';",
+                                     "import Button from './ui/Button';"]
+    assert result["reactAnchor"] == "<Button />"
+    assert result["reactAgain"] == {"from": 0, "insert": ""}, "an import already there is not added twice"
+    assert result["vueSelfClosing"] == ["template", "div", "mycard/", "p", "script"]
+    assert result["vueCanvasCard"] is True, "a component's <Card /> is closed for the canvas, not left swallowing what follows"
+    assert result["vueComps"] == [{"name": "BigThing", "path": "src/components/big-thing.vue"},
+                                  {"name": "MyCard", "path": "src/components/my-card.vue"}]
+    assert result["vueImport"] == ["    <BigThing />", "  </div>", "</template>", "", "<script setup>",
+                                   "import BigThing from '../components/big-thing.vue';", "import X from './X.vue'", "</script>"]
+    assert result["vueAnchor"] == "<BigThing"
+    assert result["svelteImport"] == ["<script>", "  import Card from './lib/Card.svelte';", "</script>", "",
+                                      "<div>", "  <p>hi</p>", "  <Card />", "</div>"]
+    assert result["htmlComps"] == [], "a plain page cannot use a component"

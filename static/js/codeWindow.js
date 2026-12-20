@@ -1293,6 +1293,7 @@ function _designerOf(doc) {
       source: () => _sourceView(doc.of),
       api: (p, o) => _api(p, o),
       ask: (view) => { if (source) _inlineAt(source, view); },
+      files: () => _fileList(),
       ui: { el: _el, btn: (t, f, c) => _btn(t, f, c), ibtn: (i, l, f, c) => _ibtn(i, l, f, c) },
       announce: _announce,
     });

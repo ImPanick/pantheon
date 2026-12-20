@@ -42,7 +42,10 @@ const LEZER = [
   [['ts', 'mts', 'cts'], 'TypeScript', (cm) => cm.javascript({ typescript: true })],
   [['tsx'], 'TypeScript JSX', (cm) => cm.javascript({ typescript: true, jsx: true })],
   [['py', 'pyw', 'pyi'], 'Python', (cm) => cm.python()],
-  [['html', 'htm', 'xhtml', 'vue', 'svelte'], 'HTML', (cm) => cm.html()],
+  [['html', 'htm', 'xhtml'], 'HTML', (cm) => cm.html()],
+  // `code-ide` P32: a component's `<Card />` closes itself in a Vue or Svelte
+  // file; read as HTML it would swallow everything after it.
+  [['vue', 'svelte'], 'HTML', (cm) => cm.html({ selfClosingTags: true })],
   [['css', 'scss', 'less'], 'CSS', (cm) => cm.css()],
   [['json', 'jsonc', 'json5', 'webmanifest', 'ipynb'], 'JSON', (cm) => cm.json()],
   [['md', 'markdown', 'mdx'], 'Markdown', (cm) => cm.markdown()],

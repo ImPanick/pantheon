@@ -6,7 +6,9 @@ The canvas draws the text the editor holds. Its frame fetches nothing, so the
 stylesheets, scripts and small images a page names in the project are read
 from the person's workstation and put inline; a reference that leaves the
 project, or names the web, is left as written. The page is kept for its
-owner alone and served sandboxed, with the one bridge script added.
+owner alone and served sandboxed, with the one bridge script added. A
+picture dropped on the canvas is drafted as markup by the model set in
+Settings → Vision, and comes back without scripts or handlers.
 
 Driven (`Law 20`): the pure half directly, and the routes against the real
 workstation daemon, with the project's files on its disk.
@@ -14,7 +16,9 @@ workstation daemon, with the project's files on its disk.
 from __future__ import annotations
 
 import asyncio
+import base64
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src import code_design as CD
@@ -104,3 +108,70 @@ def test_the_frame_is_served_in_an_opaque_origin_that_fetches_nothing():
             assert need in csp, need
         assert "connect-src" not in csp
         assert "sandbox" not in c.post("/api/code/design/page").headers.get("content-security-policy", "")
+
+
+def test_the_projects_tailwind_config_is_read_with_the_page(station):  # noqa: F811
+    (station.home / "proj" / "tailwind.config.js").write_text(
+        "module.exports = { theme: { extend: { colors: { ink: '#111827' } } } }")
+    CD._tailwind.clear()
+    with TestClient(station.app) as c:
+        r = c.post("/api/code/design/page", json={"project": station.root, "path": "index.html",
+                                                  "html": "<html><body><p>Hi</p></body></html>"},
+                   headers={"x-test-user": "ann"})
+        assert r.status_code == 200, r.text
+        assert "ink: '#111827'" in r.json()["tailwind"]
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+PNG_URL = "data:image/png;base64," + base64.b64encode(PNG).decode()
+
+
+def test_a_picture_is_taken_only_as_a_picture():
+    assert CD.picture(PNG_URL) == (PNG, "image/png")
+    for bad in (None, "", "data:text/html;base64,PGI+", "https://x.example/a.png",
+                "data:image/svg+xml;base64," + base64.b64encode(b"<svg/>").decode()):
+        with pytest.raises(ValueError):
+            CD.picture(bad)
+    with pytest.raises(ValueError):
+        CD.picture("data:image/png;base64," + "A" * (CD.SKETCH_BYTES * 4 // 3 + 400))
+
+
+def test_a_models_draft_is_cut_to_markup_with_no_code_in_it():
+    answer = ("Here is the layout:\n```html\n<!doctype html><html><body>"
+              "<div class=\"hero\" onclick=\"steal()\"><h1>Shop</h1>"
+              "<script>steal()</script><style>h1{}</style>"
+              "<a href=\"javascript:steal()\">Buy</a><img src=\"\" alt=\"Shoe\" onerror='x()'></div>"
+              "</body></html>\n```\nHope it helps.")
+    assert CD.clean_markup(answer) == '<div class="hero"><h1>Shop</h1><a href="#">Buy</a><img src="" alt="Shoe"></div>'
+    assert CD.clean_markup("<section><p>Plain</p></section>") == "<section><p>Plain</p></section>"
+    assert CD.clean_markup("I cannot read this picture.") == ""
+
+
+def test_the_picture_goes_to_the_vision_model_and_its_markup_comes_back(station, monkeypatch):  # noqa: F811
+    asked = []
+
+    def fake_call(url, model, messages, **kw):
+        asked.append((url, model, messages))
+        if model == "down":
+            raise ConnectionError("no route")
+        return "```html\n<section style=\"padding: 16px\"><h2>Sign in</h2><script>x()</script></section>\n```"
+
+    import src.llm_core
+    monkeypatch.setattr(src.llm_core, "llm_call", fake_call)
+    monkeypatch.setattr(CD, "_seeing_models", lambda owner: [("http://a", "down", None), ("http://b", "sees", None)])
+    body = {"project": station.root, "path": "index.html", "image": PNG_URL}
+    with TestClient(station.app) as c:
+        r = c.post("/api/code/design/sketch", json=body, headers={"x-test-user": "ann"})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"markup": '<section style="padding: 16px"><h2>Sign in</h2></section>', "model": "sees"}
+        content = asked[-1][2][0]["content"]
+        assert content[1]["image_url"]["url"] == PNG_URL, "the picture itself goes to the model"
+        assert [m for _, m, _ in asked] == ["down", "sees"], "a model that fails hands on to the next"
+
+        r = c.post("/api/code/design/sketch", json={**body, "image": "data:text/plain;base64,aGk="},
+                   headers={"x-test-user": "ann"})
+        assert r.status_code == 400
+
+        monkeypatch.setattr(CD, "_seeing_models", lambda owner: [])
+        r = c.post("/api/code/design/sketch", json=body, headers={"x-test-user": "ann"})
+        assert r.status_code == 409 and "Settings → Vision" in r.json()["detail"]

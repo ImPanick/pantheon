@@ -29,6 +29,8 @@ asked and held again by the workstation's own jail.
                           page the editor holds with its project files inline,
                           kept briefly; `GET .../design/page/{token}` serves it
                           to the sandboxed frame (`src/code_design.py`).
+  POST /api/code/design/sketch a screenshot or sketch drafted as markup by
+                          the Vision model, for the Design tab to put in.
 
 Terminals (`code-ide` P3, `B2322`) are the workstation's own processes
 (`ROUTES["proc_open"]` and the five beside it), relayed as the caller:
@@ -1162,7 +1164,29 @@ def setup_code_routes() -> APIRouter:
             place.landed(p, str(got.get("path") or ""))
             return got["data"]
 
-        return await CD.draw(require_user(request), rel, html, read)
+        owner = require_user(request)
+        got = await CD.draw(owner, rel, html, read)
+        got["tailwind"] = await CD.tailwind(owner, str(body.get("project") or ""), read)
+        return got
+
+    @router.post("/design/sketch")
+    async def code_design_sketch(request: Request):
+        """A screenshot or sketch drafted as markup by the model set in
+        Settings → Vision: `{markup, model}`. The Design tab puts it in the
+        file at the selection, as an edit the person can undo."""
+        from src import code_design as CD
+        body = await _json(request)
+        if not _rel(body.get("path")):
+            raise HTTPException(400, "Name the file the picture is for.")
+        await _place(request, body.get("project"), read=True)
+        try:
+            raw, media = CD.picture(body.get("image"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        try:
+            return await asyncio.to_thread(CD.sketch, raw, media, require_user(request))
+        except CD.SketchRefused as e:
+            raise HTTPException(409, str(e))
 
     @router.get("/design/page/{token}")
     async def code_design_frame(request: Request, token: str):

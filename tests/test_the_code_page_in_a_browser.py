@@ -75,6 +75,18 @@ PAGE = """<!doctype html>
 </body>
 </html>
 """
+#: A React component for the Design tab, with a stylesheet it imports and a
+#: component of the project's own beside it.
+APP_JSX = """import './App.css';
+
+export default function App() {
+  return (
+    <main className="shop">
+      <h2>Hello from React</h2>
+    </main>
+  );
+}
+"""
 
 
 def _medium_source() -> str:
@@ -147,6 +159,11 @@ def served(tmp_path_factory):
         (project / "css").mkdir()
         (project / "css" / "site.css").write_text("h1 { color: rebeccapurple; }\n")
         (project / "page.html").write_text(PAGE)
+        (project / "src" / "components").mkdir(parents=True)
+        (project / "src" / "App.jsx").write_text(APP_JSX)
+        (project / "src" / "App.css").write_text(".shop h2 { color: teal; }\n")
+        (project / "src" / "components" / "Badge.jsx").write_text(
+            "export default function Badge() { return <span>New</span>; }\n")
         # A language server, as a person who has one installed has: the small
         # real one the tests use, found under pyright's name on the PATH where
         # `pip install --user` puts it. It answers hints, semantic colours and
@@ -752,6 +769,33 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     }
   }
 
+  // A React component: drawn as the markup it returns, with the stylesheet it
+  // imports, and a component of the project's own added from the palette
+  // with its import.
+  await page.goto(route('src/App.jsx'), { waitUntil: 'load' });
+  out.jsxOpened = await editorWith('Hello from React', 60000);
+  if (out.jsxOpened) {
+    const designBtn = page.locator('[data-focus="design"]').first();
+    if (await designBtn.count()) {
+      await designBtn.click();
+      const canvas = page.frameLocator('.cde-design-frame');
+      out.jsxDrawn = await canvas.locator('main h2').waitFor({ timeout: 20000 }).then(() => true, () => false);
+      if (out.jsxDrawn) out.jsxStyled = await canvas.locator('main h2').evaluate((h) => getComputedStyle(h).color);
+      const badge = page.locator('.cde-design-item[data-item="c:Badge"]');
+      out.jsxComponentOffered = await badge.waitFor({ timeout: 10000 }).then(() => true, () => false);
+      if (out.jsxComponentOffered) {
+        await canvas.locator('main').click({ position: { x: 4, y: 4 } });
+        await page.waitForTimeout(300);
+        await badge.click();
+        out.jsxComponentAdded = await editorWith('<Badge />', 5000);
+        out.jsxImportAdded = await editorWith("import Badge from './components/Badge';", 5000);
+        out.jsxComponentDrawn = await canvas.locator('[data-pd-component="Badge"]').waitFor({ timeout: 5000 })
+          .then(() => true, () => false);
+      }
+    }
+    out.jsxErrors = errors.slice();
+  }
+
   // A 10 MB file.
   await page.goto(route('huge.py'), { waitUntil: 'load' });
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
@@ -856,6 +900,20 @@ def test_the_design_tab_draws_the_page_and_edits_its_file(run):
     assert run.get("droppedDrawn") is True, "and on the canvas"
     assert run.get("classWritten") is True, "the class set in the panel is written into the tag"
     assert not run.get("designErrors"), run.get("designErrors")
+
+
+def test_the_design_tab_draws_a_react_component_and_adds_the_projects_own(run):
+    """`code-ide` P32: a `.jsx` file drawn as the markup it returns, with the
+    stylesheet it imports, and a component of the project's own offered in
+    the palette and added to the file with its import."""
+    assert run.get("jsxOpened") is True
+    assert run.get("jsxDrawn") is True, run
+    assert run.get("jsxStyled") == "rgb(0, 128, 128)", "the stylesheet the component imports is drawn"
+    assert run.get("jsxComponentOffered") is True, "the project's Badge is in the palette"
+    assert run.get("jsxComponentAdded") is True
+    assert run.get("jsxImportAdded") is True, "and its import with it"
+    assert run.get("jsxComponentDrawn") is True, "drawn as a labelled box"
+    assert not run.get("jsxErrors"), run.get("jsxErrors")
 
 
 def test_a_10mb_file_opens_and_keeps_up_with_typing(run):

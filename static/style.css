@@ -54898,6 +54898,7 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-design-wrap.is-device { box-shadow: 0 0 0 1px var(--ctl-edge); }
 .cde-design-frame { display: block; width: 100%; height: 100%; border: 0; background: Canvas; }
 .cde-design-shield { position: absolute; inset: 0; cursor: copy; }
+.cde-design-stage.is-picture .cde-design-shield { outline: 2px dashed var(--ctl-accent); outline-offset: -6px; border-radius: 8px; }
 .cde-design-ghost { position: fixed; z-index: var(--ctl-z-pop); pointer-events: none; padding: 4px 8px; border-radius: 6px; font-size: 12px; background: var(--ctl-accent); color: var(--ctl-on-accent); }
 .cde-design-sel { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cde-design-tag { font-size: 12.5px; color: var(--ctl-accent); }

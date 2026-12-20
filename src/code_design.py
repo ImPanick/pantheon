@@ -236,3 +236,144 @@ def kept(owner: str, token: str) -> Optional[str]:
     if not got or got[0] != owner or time.time() - got[1] > KEEP_SECONDS:
         return None
     return got[2]
+
+
+# ── a project's Tailwind config, for the panel's colours and sizes ──
+
+TAILWIND_NAMES = ("tailwind.config.js", "tailwind.config.cjs", "tailwind.config.mjs", "tailwind.config.ts")
+TAILWIND_BYTES = 200_000
+TAILWIND_SECONDS = 60
+_tailwind: Dict[Tuple[str, str], Tuple[float, str]] = {}
+
+
+async def tailwind(owner: str, project: str, read: Callable[[str], Awaitable[Optional[bytes]]]) -> str:
+    """The text of the project's Tailwind config at its root, or "": read at
+    most once a minute per person and project, since the canvas draws again
+    on every pause in typing."""
+    key = (owner, project or "")
+    now = time.time()
+    got = _tailwind.get(key)
+    if got and now - got[0] < TAILWIND_SECONDS:
+        return got[1]
+    text = ""
+    for name in TAILWIND_NAMES:
+        data = await read(name)
+        if data is not None and len(data) <= TAILWIND_BYTES:
+            text = data.decode("utf-8", "replace")
+            break
+    if len(_tailwind) > 256:
+        _tailwind.clear()
+    _tailwind[key] = (now, text)
+    return text
+
+
+# ── a picture drafted as markup, by the model that can see ──
+
+SKETCH_BYTES = 8 * 1024 * 1024
+SKETCH_MARKUP_MOST = 60_000
+_SKETCH_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+_SKETCH_PROMPT = (
+    "Write this picture as HTML markup for a web page: a screenshot to rebuild, or a sketch of a "
+    "layout to make real. Reply with the markup alone, no words before or after it. "
+    "One root element holding everything shown; plain HTML elements; inline style attributes for "
+    "layout, spacing, colours and type; real text where the picture shows text, short placeholder "
+    "text where it only shows lines; an img with an empty src and a fitting alt where it shows a "
+    "picture. No script, no style element, no event handlers, no html, head or body tags."
+)
+
+
+class SketchRefused(Exception):
+    """No model can see, or the one asked gave nothing usable: said to the person."""
+
+
+def picture(data_url: object) -> Tuple[bytes, str]:
+    """A `data:image/…;base64,…` URL as its bytes and media type; ValueError
+    for anything else, or one over `SKETCH_BYTES`."""
+    if not isinstance(data_url, str):
+        raise ValueError("Send the picture.")
+    m = re.match(r"^data:(image/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$", data_url, re.I)
+    if not m:
+        raise ValueError("Send the picture as a PNG, JPEG, GIF or WebP.")
+    if len(m.group(2)) > SKETCH_BYTES * 4 // 3 + 16:
+        raise ValueError("That picture is over 8 MB.")
+    try:
+        raw = base64.b64decode(m.group(2), validate=False)
+    except Exception as err:  # noqa: BLE001 — any bad base64 is "not a picture"
+        raise ValueError("That picture could not be read.") from err
+    from src.document_processor import image_media_type
+    media = image_media_type(raw, declared=m.group(1))
+    if media not in _SKETCH_TYPES or len(raw) > SKETCH_BYTES:
+        raise ValueError("Send the picture as a PNG, JPEG, GIF or WebP under 8 MB.")
+    return raw, media
+
+
+_FENCE = re.compile(r"```[a-zA-Z]*\s*\n([\s\S]*?)```")
+_STRIP_BLOCKS = re.compile(r"<(script|style|iframe|object|embed)\b[\s\S]*?</\1\s*>|<(script|style|iframe|object|embed)\b[^>]*/?>", re.I)
+_WRAPPERS = re.compile(r"<!doctype[^>]*>|</?(html|head|body)\b[^>]*>|<meta\b[^>]*>|<title>[\s\S]*?</title>", re.I)
+_HANDLERS = re.compile(r"\s+on[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", re.I)
+_JS_URLS = re.compile(r"""((?:href|src|action|formaction)\s*=\s*["']?)\s*javascript:[^"'\s>]*""", re.I)
+
+
+def clean_markup(text: str) -> str:
+    """A model's answer as markup to put in a file: its fenced block if it
+    wrote one, without scripts, styles, frames, event handlers, javascript:
+    links or page wrappers, and only from its first tag to its last."""
+    t = str(text or "")
+    m = _FENCE.search(t)
+    if m:
+        t = m.group(1)
+    t = _STRIP_BLOCKS.sub("", t)
+    t = _WRAPPERS.sub("", t)
+    t = _HANDLERS.sub("", t)
+    t = _JS_URLS.sub(r"\1#", t)
+    a, b = t.find("<"), t.rfind(">")
+    if a < 0 or b < a:
+        return ""
+    return t[a:b + 1].strip()[:SKETCH_MARKUP_MOST]
+
+
+def _seeing_models(owner: str) -> List[Tuple[str, str, Optional[dict]]]:
+    """Settings → Vision's model, then its fallbacks, as (url, model, headers)."""
+    from src.settings import load_settings
+    settings = load_settings() or {}
+    if not settings.get("vision_enabled", True):
+        raise SketchRefused("Vision is switched off in Settings → Vision, so no model can read the picture.")
+    found: List[Tuple[str, str, Optional[dict]]] = []
+    try:
+        from src.document_processor import _resolve_vl_model
+        found.append(_resolve_vl_model(settings.get("vision_model", "") or "", owner=owner))
+    except Exception:  # noqa: BLE001 — none set and none found: the fallbacks may still have one
+        pass
+    try:
+        from src.endpoint_resolver import resolve_vision_fallback_candidates
+        found += [c for c in resolve_vision_fallback_candidates(owner=owner) if c]
+    except Exception:  # noqa: BLE001 — no fallbacks to read: the model above still counts
+        pass
+    return [c for c in found if c and c[0] and c[1]]
+
+
+def sketch(raw: bytes, media: str, owner: str) -> Dict[str, str]:
+    """The picture drafted as markup by the first model that can see and
+    answers: `{markup, model}`. SketchRefused when none is set up, or none
+    answered with markup. Blocking: run it off the event loop."""
+    from src.llm_core import llm_call
+    models = _seeing_models(owner)
+    if not models:
+        raise SketchRefused("No model that can see is set up. Set one in Settings → Vision.")
+    data = base64.b64encode(raw).decode("ascii")
+    messages = [{"role": "user", "content": [
+        {"type": "text", "text": _SKETCH_PROMPT},
+        {"type": "image_url", "image_url": {"url": f"data:{media};base64,{data}"}},
+    ]}]
+    tried = []
+    for url, model, headers in models:
+        try:
+            answer = llm_call(url, model, messages, headers=headers, timeout=180, thinking=False)
+        except Exception as err:  # noqa: BLE001 — a model that fails hands on to the next
+            tried.append(f"{model} ({type(err).__name__})")
+            continue
+        markup = clean_markup(answer)
+        if markup:
+            return {"markup": markup, "model": model}
+        tried.append(f"{model} (no markup)")
+    raise SketchRefused("No model that can see drafted the picture: " + ", ".join(tried) + ".")

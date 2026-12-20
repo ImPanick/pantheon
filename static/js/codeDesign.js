@@ -1,33 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // `code-ide` P32: the Code page's Design tab, beside the editor, for a page
-// (`.html`), a Vue or a Svelte file. The page is drawn live in a sandboxed
+// (`.html`), a Vue, a Svelte or a JSX file. The page is drawn live in a sandboxed
 // frame from the text the editor holds; a palette of elements drags onto it,
 // with a guide where the drop will land; picking an element on the canvas
 // selects its source, and moving the cursor in the source selects it on the
 // canvas; a properties panel edits its text, attributes, classes and common
 // CSS, offering the project's own colours and sizes first; the canvas takes a
 // phone's, a tablet's or a desktop's width; and the agent can be asked to
-// change what is selected (Ctrl+K on its source).
+// change what is selected (Ctrl+K on its source). In a component file the
+// project's own components join the palette, and a drop of one adds its
+// import. A picture (a screenshot or a sketch) dropped on the canvas, or
+// opened with From a picture, is drafted as markup by the model set in
+// Settings → Vision and put in at the selection.
 //
 // The file is the source of truth (plan § 13): every change here is a change
 // to the editor's text, through the editor (`codeDesignModel.js`), so undo,
 // live co-editing, checkpoints and review all see it.
 //
 // The window hands in what it owns: `source()`, the editor view of the file;
-// `api(path, opts)`; `ask(view)`, Ctrl+K on the selection; and `ui`, its own
-// element helpers, so the panel looks like the rest of the window.
+// `api(path, opts)`; `ask(view)`, Ctrl+K on the selection; `files()`, the
+// project's paths; and `ui`, its own element helpers, so the panel looks like
+// the rest of the window.
 
 import * as D from './codeDesignModel.js';
 
 const DRAW_AFTER_MS = 200;
+const PICTURE_MOST = 8 * 1024 * 1024;   // the server's own limit (`src/code_design.SKETCH_BYTES`)
 
 /**
  * The Design tab's node and its handles: `update()` after the source
  * changed, `follow(state)` after its cursor moved, `dispose()`.
  */
-export function designView({ cm, path, project, source, api, ask, ui, announce }) {
+export function designView({ cm, path, project, source, api, ask, files, ui, announce }) {
   const { el, ibtn, btn } = ui;
+  const kind = D.kindOf(path);
   const root = el('div', 'cde-design');
   root.setAttribute('role', 'region');
   root.setAttribute('aria-label', `Design of ${path}`);
@@ -51,6 +58,15 @@ export function designView({ cm, path, project, source, api, ask, ui, announce }
   bar.appendChild(widths);
   const again = ibtn('refresh', 'Draw the page again (runs its scripts)', () => load(), 'cde-design-again');
   bar.appendChild(again);
+  const picture = document.createElement('input');
+  picture.type = 'file';
+  picture.accept = 'image/png,image/jpeg,image/gif,image/webp';
+  picture.hidden = true;
+  picture.addEventListener('change', () => { const f = picture.files && picture.files[0]; picture.value = ''; if (f) sketch(f); });
+  const fromPicture = btn('From a picture', () => picture.click(), 'cde-design-sketch');
+  fromPicture.title = 'Draft a screenshot or a sketch as markup, with the model set in Settings → Vision; or drop the picture on the canvas';
+  bar.appendChild(fromPicture);
+  bar.appendChild(picture);
   const note = el('span', 'cde-design-note');
   note.setAttribute('role', 'status');
   bar.appendChild(note);
@@ -60,17 +76,32 @@ export function designView({ cm, path, project, source, api, ask, ui, announce }
   const body = el('div', 'cde-design-body');
   const palette = el('aside', 'cde-design-palette');
   palette.setAttribute('aria-label', 'Elements to add');
-  for (const g of D.PALETTE) {
-    palette.appendChild(el('h3', 'cde-design-h', g.group));
+  function paletteGroup(group, items, at) {
+    const h = el('h3', 'cde-design-h', group);
     const list = el('div', 'cde-design-items');
-    for (const it of g.items) {
+    for (const it of items) {
       const b = btn(it.label, () => insertAtSelection(it), 'cde-design-item');
-      b.title = `Drag onto the canvas, or press to add it after the selection`;
+      b.title = it.comp ? `${it.comp.path}: drag onto the canvas, or press to add it; its import is added too`
+        : 'Drag onto the canvas, or press to add it after the selection';
       b.dataset.item = it.id;
       b.addEventListener('pointerdown', (e) => startDrag(e, { item: it }));
       list.appendChild(b);
     }
-    palette.appendChild(list);
+    palette.insertBefore(h, at || null);
+    palette.insertBefore(list, at || null);
+  }
+  for (const g of D.PALETTE) {
+    paletteGroup(g.group, g.items.map((it) => ({ ...it, html: D.snippetFor(it.html, kind) })));
+  }
+  // The project's own components, first, for a file that can use them.
+  if (kind !== 'html' && typeof files === 'function') {
+    Promise.resolve().then(() => files()).then((list) => {
+      if (!alive) return;
+      const found = D.components(list, path, kind);
+      if (!found.length) return;
+      paletteGroup('This project', found.map((c) => ({ id: `c:${c.name}`, label: c.name, html: `<${c.name} />`, comp: c })),
+        palette.firstChild);
+    }).catch(() => { /* the plain elements are still there */ });
   }
   const stage = el('div', 'cde-design-stage');
   const wrap = el('div', 'cde-design-wrap');
@@ -139,7 +170,7 @@ export function designView({ cm, path, project, source, api, ask, ui, announce }
     const n = ++drawing;
     const got = await api('/api/code/design/page', { method: 'POST', body: { project, path, html } });
     if (!alive || n !== drawing) return null;
-    if (got && got.page) tokens = D.projectTokens({ 'page.css': got.page });
+    if (got && got.page) tokens = D.projectTokens({ 'page.css': got.page, 'tailwind.config.js': got.tailwind || '' });
     if (got && got.missing && got.missing.length) say(`Not in the project: ${got.missing.slice(0, 3).join(', ')}`);
     else say('');
     return got;
@@ -233,18 +264,80 @@ export function designView({ cm, path, project, source, api, ask, ui, announce }
     return st && selectedAt != null ? D.elementFrom(cm, st, selectedAt) : null;
   }
 
+  /** Where an addition goes with nothing selected: the page's body, a Vue
+   *  file's template, or the file's first element. */
+  function home(st) {
+    const all = D.elements(cm, st);
+    if (kind === 'html') return all.find((x) => x.tag === 'body');
+    if (kind === 'vue') return all.find((x) => x.tag === 'template');
+    return all.find((x) => !['script', 'style'].includes(x.tag) && !x.selfClosing);
+  }
+
+  /** The change a drop of `item` at `target` makes: with its import, for a component. */
+  function dropOf(st, item, target, place) {
+    const put = D.insert(st, target, place, item.html);
+    return item.comp ? D.withImport(cm, st, kind, path, item.comp, put) : put;
+  }
+
   function insertAtSelection(item) {
     const st = state();
-    if (!st) return;
+    if (!st) return false;
     let target = selected();
-    let place = target && !D.isVoid(target.tag) && ['body', 'main', 'section', 'div', 'article', 'form', 'ul', 'ol', 'nav', 'header', 'footer', 'aside'].includes(target.tag) ? 'inside' : 'after';
+    let place = target && !D.isVoid(target.tag) && !target.component && ['body', 'main', 'section', 'div', 'article', 'form', 'ul', 'ol', 'nav', 'header', 'footer', 'aside', 'template'].includes(target.tag) ? 'inside' : 'after';
     if (!target) {
-      target = D.elements(cm, st).find((x) => x.tag === 'body') || D.elements(cm, st).find((x) => x.tag === 'template');
+      target = home(st);
       place = 'inside';
     }
-    if (!target) { say('Pick where it goes on the canvas first.'); return; }
-    change(D.insert(st, target, place, item.html), `${item.label} added`);
+    if (!target) { say('Pick where it goes on the canvas first.'); return false; }
+    return change(dropOf(st, item, target, place), `${item.label} added`);
   }
+
+  // ── a picture drafted as markup ──
+  let sketching = false;
+  async function sketch(file) {
+    if (sketching) return;
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type || '')) { say('That is not a picture the model can read: use a PNG, JPEG, GIF or WebP.'); return; }
+    if (file.size > PICTURE_MOST) { say('That picture is over 8 MB.'); return; }
+    sketching = true;
+    fromPicture.disabled = true;
+    say('Drafting the picture as markup…');
+    try {
+      const image = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ''));
+        r.onerror = () => reject(r.error || new Error('The picture could not be read.'));
+        r.readAsDataURL(file);
+      });
+      const got = await api('/api/code/design/sketch', { method: 'POST', body: { project, path, image } });
+      if (!alive) return;
+      const markup = got && typeof got.markup === 'string' ? got.markup.trim() : '';
+      if (!markup) { say('The model drew no markup from that picture.'); return; }
+      const by = got.model ? ` by ${got.model}` : '';
+      if (insertAtSelection({ label: 'The picture', html: D.snippetFor(markup, kind) })) say(`Drafted${by}. Undo takes it out.`);
+    } catch (e) {
+      if (alive) say(String((e && e.message) || e).slice(0, 160));
+    } finally {
+      sketching = false;
+      fromPicture.disabled = false;
+    }
+  }
+  function pictureIn(e) {
+    const items = e.dataTransfer && e.dataTransfer.items;
+    return !!items && [...items].some((it) => it.kind === 'file' && /^image\//.test(it.type || ''));
+  }
+  // A picture dragged in from outside: the shield takes it from the frame.
+  root.addEventListener('dragenter', (e) => { if (pictureIn(e)) { shield.hidden = false; stage.classList.add('is-picture'); } });
+  shield.addEventListener('dragover', (e) => { if (pictureIn(e)) e.preventDefault(); });
+  shield.addEventListener('dragleave', (e) => {
+    if (e.target === shield && !drag) { shield.hidden = true; stage.classList.remove('is-picture'); }
+  });
+  shield.addEventListener('drop', (e) => {
+    e.preventDefault();
+    shield.hidden = true;
+    stage.classList.remove('is-picture');
+    const f = e.dataTransfer && [...(e.dataTransfer.files || [])].find((x) => /^image\//.test(x.type || ''));
+    if (f) sketch(f);
+  });
 
   // ── dragging from the palette, or the selection, onto the canvas ──
   let drag = null;
@@ -290,7 +383,7 @@ export function designView({ cm, path, project, source, api, ask, ui, announce }
       if (!w || !st) return;
       const target = D.elementFrom(cm, st, w.at);
       if (!target) return;
-      if (d.what.item) change(D.insert(st, target, w.place, d.what.item.html), `${d.what.item.label} added`);
+      if (d.what.item) change(dropOf(st, d.what.item, target, w.place), `${d.what.item.label} added`);
       else {
         const el0 = D.elementFrom(cm, st, d.what.at);
         const mv = D.move(cm, st, el0, target, w.place);
@@ -386,7 +479,11 @@ export function designView({ cm, path, project, source, api, ask, ui, announce }
     }, 'cde-design-add-btn'));
     props.appendChild(add);
 
-    const style = D.parseStyle(D.attr(e, 'style'));
+    const style = D.styleOf(e);
+    if (!style) {
+      props.appendChild(el('p', 'cde-design-empty', 'Its style is worked out in code; change it there, or ask the agent.'));
+      return;
+    }
     for (const g of D.STYLE_GROUPS) {
       props.appendChild(el('h3', 'cde-design-h', g.group));
       for (const p of g.props) {
