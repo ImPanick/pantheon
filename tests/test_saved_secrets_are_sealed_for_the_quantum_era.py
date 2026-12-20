@@ -9,7 +9,6 @@ rotation seals them again in the new format, and Admin > Keys counts what is
 left.
 """
 import json
-import os
 from types import SimpleNamespace
 
 import pytest

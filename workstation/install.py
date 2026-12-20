@@ -267,7 +267,7 @@ def install(args: argparse.Namespace, plan: Plan) -> int:
     say(f"  Pantheon uses  {url}")
     if tls:
         # `B2628`: the link is post-quantum when both ends' OpenSSL is 3.5 or later.
-        say(f"  key exchange   " + (f"post-quantum hybrid ({P.HYBRID_GROUP}), {ssl.OPENSSL_VERSION}"
+        say("  key exchange   " + (f"post-quantum hybrid ({P.HYBRID_GROUP}), {ssl.OPENSSL_VERSION}"
                                     if P.hybrid_key_exchange() else
                                     f"classical only: {ssl.OPENSSL_VERSION} is older than 3.5, so "
                                     "this end cannot offer ML-KEM"))
