@@ -378,6 +378,9 @@ SECURE_COOKIES=true
 OAUTH_REDIRECT_BASE_URL=https://pantheon.example.com   # only for remote MCP OAuth
 ```
 
+For post-quantum key exchange between browsers and the proxy, see
+[HIPAA-ready controls](hipaa-ready.md#post-quantum-readiness).
+
 The live desktop and phone streams are WebSockets, so the proxy has to pass `Upgrade` and
 `Connection` headers. Path prefixes, HTTP/2 and LAN or tailnet HTTPS are in the
 [setup guide](setup.md#private-or-proxied-deployments).
