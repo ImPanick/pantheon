@@ -132,7 +132,7 @@ def test_a_contacts_password_is_still_stored_encrypted(store, tmp_path, monkeypa
     before it is saved, and `GET /api/contacts/config` still masks it."""
     import src.secret_storage as SS
     monkeypatch.setattr(SS, "_KEY_PATH", tmp_path / ".app_key")
-    monkeypatch.setattr(SS, "_fernet", None)
+    monkeypatch.setattr(SS, "_ring", None)
     S = store
     client = _contacts_client()
     r = client.put("/api/contacts/config", json={"carddav_password": "s3cret"})

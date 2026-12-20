@@ -118,6 +118,10 @@ function _labelCard(label, keyInfo, onSaved) {
         : `Strict key missing: ${keyInfo.detail || 'not found'}.`)
       : 'Simple key: derived from the app key.';
     card.appendChild(_el('p', 'labels-admin-key', k));
+    if (keyInfo.mode === 'strict' && keyInfo.present && keyInfo.short) {
+      card.appendChild(_el('p', 'labels-admin-blocker',
+        'This key is shorter than 32 bytes, so a quantum computer would need less work to find it. Give new strict labels at least 32 random bytes; moving this label to a longer key is not possible yet.'));
+    }
     if (keyInfo.locked) {
       card.appendChild(_el('p', 'labels-admin-blocker',
         'Its chats are locked until the key is back. Nothing in them is lost, and purges wait.'));

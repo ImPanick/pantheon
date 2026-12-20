@@ -200,8 +200,11 @@ def test_only_an_admin_with_their_password_rotates_and_signs_everyone_out(inst, 
     r = _client(am, "root").post("/api/auth/keys/rotate", json={"password": "password1", "which": "data"})
     assert r.status_code == 200, r.text
     assert r.json()["data"]["finished"] and _plain(inst) == EXPECTED
+    # `B2625`: and every value the rotation touched is AES-256-GCM now.
     assert _client(am, "root").get("/api/auth/keys").json() == {
-        "app_key_rotation_open": False, "webhook_key_rotation_open": False}
+        "app_key_rotation_open": False, "webhook_key_rotation_open": False,
+        "at_rest": {"cipher": "AES-256-GCM", "older_cipher": "AES-128-CBC (Fernet)",
+                    "older_format": 0}}
 
     t1 = am.create_session_trusted("bob")
     t2 = am.create_session_trusted("root")

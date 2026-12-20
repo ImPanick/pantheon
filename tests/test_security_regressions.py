@@ -54,7 +54,7 @@ def _import_secret_storage(tmp_path, monkeypatch):
     drop_for_fresh_import(monkeypatch, "src.secret_storage")
     from src import secret_storage  # noqa: WPS433
     monkeypatch.setattr(secret_storage, "_KEY_PATH", tmp_path / ".app_key")
-    monkeypatch.setattr(secret_storage, "_fernet", None)
+    monkeypatch.setattr(secret_storage, "_ring", None)
     return secret_storage
 
 
