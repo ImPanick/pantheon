@@ -509,6 +509,8 @@ class _ZabbixSession:
             try:
                 await self.call("user.logout", [])
             except TelemetryError:
+                # The read is done and its answer stands; a session Zabbix would
+                # not end expires on its own, so a refused logout changes nothing.
                 pass
 
 

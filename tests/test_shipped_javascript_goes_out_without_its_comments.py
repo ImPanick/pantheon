@@ -192,7 +192,12 @@ def test_the_stage_brings_no_new_image_and_installs_acorn_from_the_lock():
 
 def test_acorn_is_pinned_exactly_with_its_integrity():
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
-    assert package["dependencies"] == {"acorn": "8.19.0"}, package.get("dependencies")
+    # `B2632`: `@playwright/mcp`, the built-in browser server, is the other
+    # runtime dependency; the stage installs it too and copies none of it out.
+    assert package["dependencies"].get("acorn") == "8.19.0", package.get("dependencies")
+    assert set(package["dependencies"]) == {"acorn", "@playwright/mcp"}, package.get("dependencies")
+    for name, version in package["dependencies"].items():
+        assert re.fullmatch(r"\d+\.\d+\.\d+", version), (name, version)
     entry = _lock()["packages"]["node_modules/acorn"]
     assert entry["version"] == "8.19.0" and not entry.get("dev")
     assert entry["resolved"] == "https://registry.npmjs.org/acorn/-/acorn-8.19.0.tgz"

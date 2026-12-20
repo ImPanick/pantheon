@@ -1194,13 +1194,25 @@ MIME sniffing in `src/upload_handler.py`.
 
 Pantheon has no bundler and no framework — ES modules load directly, and
 everything a browser needs is vendored under `static/lib/` and credited above.
-Neither npm entry ships in anything:
+One npm entry ships, `@playwright/mcp` (the built-in browser server); the
+others ship in nothing:
 
 | Package | Where | Licence |
 |---|---|---|
+| [`@playwright/mcp`](https://github.com/microsoft/playwright-mcp) `0.0.88` | `package.json` — `dependencies` | Apache-2.0 |
 | [`acorn`](https://github.com/acornjs/acorn) `8.19.0` | `package.json` — `dependencies` | MIT |
 | [`@antithesishq/bombadil`](https://github.com/antithesishq/bombadil) `^0.8.1` | `package.json` — `devDependencies` | MIT |
 | [`playwright`](https://github.com/microsoft/playwright) `1.66.1` | `package.json` — `devDependencies` | Apache-2.0 |
+
+*`@playwright/mcp` (`B2632`) is the built-in Browser MCP server. The image
+installs it with `npm ci --omit=dev --ignore-scripts` into
+`/opt/pantheon/node/`, and the Windows and macOS launchers into the app's own
+`node_modules/`, so it is on disk from the first boot and runs with node,
+reaching no registry. Read on 2026-12-20 from the registry: 0.0.88, Apache-2.0,
+its dependencies `playwright` and `playwright-core` 1.67.0-alpha-2026-12-17,
+both Apache-2.0 (this release pins Playwright's own pre-release build); all
+three pinned exactly, with their sha512s in `package-lock.json`. It drives the
+image's Debian Chromium (`--executable-path`) and downloads no browser.*
 
 *`acorn` is a build tool of the Docker image (`B1591`, `D-2026-10-29-02` §6):
 the `js-without-comments` stage installs it with `npm ci --omit=dev` and runs

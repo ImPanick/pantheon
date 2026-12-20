@@ -90,7 +90,10 @@ def run(sandbox: Path, script: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_the_catalogue_is_the_fifteen_the_row_counted(sandbox):
+def test_the_catalogue_is_the_sixteen_it_now_holds(sandbox):
+    """Fifteen when `P8-45` counted them; `B2633` added Context7 (library docs
+    for the Code page and coding agents) when it moved five presets off
+    packages their publishers had retired."""
     out = run(sandbox, """
         console.log(JSON.stringify({
           names: P.MCP_PRESETS.map((p) => p.name),
@@ -98,8 +101,8 @@ def test_the_catalogue_is_the_fifteen_the_row_counted(sandbox):
           commands: Array.from(new Set(P.MCP_PRESETS.map((p) => p.command))),
         }));
     """)
-    assert len(out["names"]) == 15
-    assert out["withHelp"] == 14, "fourteen walkthroughs; Memory has none"
+    assert len(out["names"]) == 16
+    assert out["withHelp"] == 15, "fifteen walkthroughs; Memory has none"
     assert out["names"][0] == "Gmail" and out["names"][-1] == "Todoist"
     assert out["commands"] == ["npx"], "every preset starts npx — the check below depends on it"
 
@@ -125,8 +128,8 @@ def test_no_preset_ships_a_secret_that_looks_filled_in(sandbox):
             if value == "":
                 assert key in preset["needs"]["env"], f"{preset['name']}: {key} is empty and unmarked"
     postgres = next(p for p in out if p["name"] == "Postgres")
-    assert postgres["args"][2] == "" and postgres["needs"]["args"] == {
-        "2": "postgresql://USER:PASSWORD@HOST:5432/DATABASE"}
+    assert postgres["args"][3] == "" and postgres["needs"]["args"] == {
+        "3": "postgresql://USER:PASSWORD@HOST:5432/DATABASE"}
 
 
 def test_the_walkthroughs_name_this_forms_button_and_boxes(sandbox):
@@ -167,13 +170,15 @@ def test_choosing_a_preset_fills_the_forms_own_fields(sandbox):
     # The form's own listeners heard it: the transport toggle and the live
     # "Pantheon will run:" line both run off these two events.
     assert "transport:change" in out["events"] and "command:input" in out["events"]
-    assert out["args"] == [["-y"], ["@modelcontextprotocol/server-github"]]
+    assert out["args"] == [["-y"], ["mcp-remote"], ["https://api.githubcopilot.com/mcp/"],
+                           ["--header"], ["Authorization:Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"],
+                           ["--no-oauth"]]
     assert out["env"] == [["GITHUB_PERSONAL_ACCESS_TOKEN", ""]]
     assert out["needs"] and out["required"] == "true"
     assert out["placeholder"] == "Yours to fill in — see Setup above"
     assert out["active"] == "GitHub"
     assert out["options"][0] == "Nothing — fill in the fields yourself"
-    assert len(out["options"]) == 16
+    assert len(out["options"]) == 17
 
 
 def test_the_setup_steps_are_shown_in_place_as_text(sandbox):
@@ -218,32 +223,32 @@ def test_the_postgres_url_is_an_empty_marked_argument_until_it_is_given(sandbox)
         const rows = Array.from(f.args.element.querySelectorAll('.mcp-field-row'));
         const marked = rows.map((r) => r.getAttribute('data-mcp-needs'));
         const refused = F.collectMcpStdioFields(f.args, f.env);
-        rows[2].querySelectorAll('input')[0].value = 'postgresql://me:pw@db.lan/app';
+        rows[3].querySelectorAll('input')[0].value = 'postgresql://me:pw@db.lan/app';
         const accepted = F.collectMcpStdioFields(f.args, f.env);
         console.log(JSON.stringify(plain({ marked, refused, accepted,
-          placeholder: rows[2].querySelectorAll('input')[0].placeholder,
+          placeholder: rows[3].querySelectorAll('input')[0].placeholder,
           preview: F.formatCommandLine(f.command.value, f.args.peek()) })));
     """)
-    assert out["marked"] == [None, None, "postgresql://USER:PASSWORD@HOST:5432/DATABASE"]
+    assert out["marked"] == [None, None, None, "postgresql://USER:PASSWORD@HOST:5432/DATABASE"]
     assert out["placeholder"] == "postgresql://USER:PASSWORD@HOST:5432/DATABASE"
     assert out["refused"]["ok"] is False and out["refused"]["field"] == "args"
-    assert out["refused"]["problem"]["title"] == "Argument 3 needs your value"
+    assert out["refused"]["problem"]["title"] == "Argument 4 needs your value"
     assert json.loads(out["accepted"]["args"]) == [
-        "-y", "@modelcontextprotocol/server-postgres", "postgresql://me:pw@db.lan/app"]
+        "-y", "@henkey/postgres-mcp-server", "--connection-string", "postgresql://me:pw@db.lan/app"]
 
 
 def test_a_needed_row_the_person_removed_is_not_demanded(sandbox):
     """× is deliberate. The form refuses an empty box, not an absent one."""
     out = run(sandbox, """
         const f = form();
-        f.picker.choose(index('Slack'));
+        f.picker.choose(index('Gmail'));
         const rows = f.env.element.querySelectorAll('.mcp-field-row');
-        rows[0].querySelectorAll('input')[1].value = 'xoxb-1';
+        rows[0].querySelectorAll('input')[1].value = 'client-1';
         click(rows[1].querySelector('[data-mcp-drop]'));
         console.log(JSON.stringify(plain(F.collectMcpStdioFields(f.args, f.env))));
     """)
     assert out["ok"] is True
-    assert json.loads(out["env"]) == {"SLACK_BOT_TOKEN": "xoxb-1"}
+    assert json.loads(out["env"]) == {"GOOGLE_CLIENT_ID": "client-1"}
 
 
 def test_a_needed_variable_is_still_needed_in_the_json_mode(sandbox):
@@ -252,12 +257,12 @@ def test_a_needed_variable_is_still_needed_in_the_json_mode(sandbox):
         f.picker.choose(index('Linear'));
         f.env.setMode('json');
         const refused = f.env.read();
-        f.env.element.querySelector('[data-mcp-json]').value = '{"LINEAR_API_KEY": "lin_api_1"}';
+        f.env.element.querySelector('[data-mcp-json]').value = '{"LINEAR_API_TOKEN": "lin_api_1"}';
         console.log(JSON.stringify(plain({ refused, accepted: f.env.read() })));
     """)
     assert out["refused"]["ok"] is False
-    assert out["refused"]["problem"]["title"] == "LINEAR_API_KEY needs your value"
-    assert out["accepted"] == {"ok": True, "value": {"LINEAR_API_KEY": "lin_api_1"}}
+    assert out["refused"]["problem"]["title"] == "LINEAR_API_TOKEN needs your value"
+    assert out["accepted"] == {"ok": True, "value": {"LINEAR_API_TOKEN": "lin_api_1"}}
 
 
 def test_a_plain_set_value_carries_no_marks(sandbox):
@@ -396,7 +401,7 @@ def test_the_install_is_asked_the_moment_a_preset_is_chosen(sandbox):
         await settle();
         console.log(JSON.stringify({{ asked, pending, done: checks(f) }}));
     """)
-    assert out["asked"] == [{"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"],
+    assert out["asked"] == [{"command": "npx", "args": ["-y", "mcp-remote", "https://api.githubcopilot.com/mcp/", "--header", "Authorization:Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}", "--no-oauth"],
                              "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": ""}}]
     assert out["pending"] == [["pending", "note", "Checking this install…"]]
     assert out["done"] == [
@@ -566,7 +571,7 @@ def test_the_live_form_builds_the_picker_on_its_own_controls(sandbox):
         }}));
     """)
     assert out["posted"] == [["/api/mcp/check", "POST", {
-        "command": "npx", "args": ["-y", "@modelcontextprotocol/server-brave-search"],
+        "command": "npx", "args": ["-y", "@brave/brave-search-mcp-server"],
         "env": {"BRAVE_API_KEY": ""}}]]
     assert out["name"] == "Brave Search" and out["cmd"] == "npx" and out["transport"] == "stdio"
     assert out["env"] == [["BRAVE_API_KEY", ""]]
