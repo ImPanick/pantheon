@@ -2009,6 +2009,25 @@ monitoring how **your** servers and network are doing, so the agent can answer
   datasource (Connections → Data sources, the end of the datasource's address).
   Pantheon asks through Grafana's datasource proxy, so a Grafana service-account
   token with the Viewer role is the whole credential.
+- **InfluxDB** — 1.x (InfluxQL; give the database, Telegraf's is `telegraf`),
+  2.x (Flux; give the organization and bucket, sign in with a read token) or
+  3.x (SQL or InfluxQL; give the database and a token).
+- **Graphite** — graphite-web or carbonapi, by its base address.
+- **Zabbix** — the frontend's address (`https://zabbix.lan/zabbix`) or the
+  API's `.php`. Sign in with an API token (6.4 and later in the header, 5.4 to
+  6.2 in the request; Pantheon tries both), or a user name and password, which
+  signs in and out for each read. A user in a read-only role is enough.
+
+An InfluxDB, Graphite or Zabbix source is asked in its own language:
+`query` takes InfluxQL, Flux or SQL as linked, a Graphite render target (or
+`range`, over the last minutes, summarised per series), or words in a Zabbix
+item's name or key with their last value. `health` reads Telegraf's `cpu`,
+`mem` and `disk` per host from an InfluxDB with the device bounds, lists a
+Zabbix's problems by host with hosts whose interface Zabbix cannot reach, and
+shows the top of a Graphite's tree. A Zabbix's problems are its `alerts`, and
+the alert watcher reads them like a Prometheus's: high and disaster count as
+critical, warning and average as warning, so a Zabbix disaster can open an
+Apollo goal.
 
 Sign-in is none, a bearer token or a user name and password. The secret is
 sealed at rest, sent once from the form and never shown again. A private CA is

@@ -54878,3 +54878,6 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .mention-list[hidden] { display: none; }
 .mention-list li { padding: 5px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mention-list li[aria-selected="true"], .mention-list li:hover { background: color-mix(in srgb, var(--fg) 9%, transparent); }
+
+/* `B2629`. An InfluxDB, Graphite or Zabbix source on the Hosts card, as the agent reads it. */
+.telemetry-backend-summary { white-space: pre-wrap; font: inherit; font-size: 12px; margin: 6px 0 0; }

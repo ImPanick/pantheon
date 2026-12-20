@@ -28,6 +28,12 @@ network/servers etc' capability"*. Five actions, every one a read:
     need attention, so one call answers "how is everything".
   * **kinds** (`B2620`) — which of those exporters a source carries.
 
+`B2629`: a source may also be InfluxDB, Graphite or Zabbix
+(`src/telemetry_backends.py`). There `query` takes the source's own language
+(InfluxQL, Flux or SQL; a Graphite render target; words in a Zabbix item's
+name or key), `health` reads Telegraf's hosts or Zabbix's problems, and
+`alerts` reads Zabbix's problems.
+
 The tool reads; it never changes a host. Acting on what it finds goes through
 the tools that already do that, under their own approvals (the workstation
 shell, `shell_with_login`, `network reach`, a Board issue).
@@ -86,9 +92,10 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
         from src.telemetry_sources import MAX_QUERY_CHARS
         promql = str(raw.get("promql") or raw.get("query") or raw.get("expr") or "").strip()
         if not promql:
-            return {}, f'`{action}` needs “promql”: a PromQL expression, like "up == 0".'
+            return {}, (f'`{action}` needs “promql”: a PromQL expression, like "up == 0" (or, for an '
+                        "InfluxDB, Graphite or Zabbix source, a query in its own language).")
         if len(promql) > MAX_QUERY_CHARS:
-            return {}, f"The PromQL is longer than {MAX_QUERY_CHARS} characters."
+            return {}, f"The query is longer than {MAX_QUERY_CHARS} characters."
         out["promql"] = promql
     if action == "range":
         minutes = raw.get("minutes", DEFAULT_MINUTES)
@@ -111,8 +118,17 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
             out["raw"] = True
     if action == "targets" and raw.get("all") in (True, "true", "yes", 1):
         out["all"] = True
-    if action in ("health", "anomalies", "devices"):
-        host = str(raw.get("host") or raw.get("name") or ("" if action == "anomalies" else raw.get("promql") or "")).strip()
+    if action == "query" and raw.get("minutes") is not None:
+        try:
+            minutes = int(raw["minutes"])
+        except (TypeError, ValueError):
+            return {}, "“minutes” is a whole number of minutes, like 60."
+        if not 1 <= minutes <= MAX_MINUTES:
+            return {}, f"“minutes” is between 1 and {MAX_MINUTES} (a week)."
+        out["minutes"] = minutes
+    if action in ("health", "anomalies", "devices", "query"):
+        host = str(raw.get("host") or raw.get("name")
+                   or ("" if action in ("anomalies", "query") else raw.get("promql") or "")).strip()
         if host:
             out["host"] = host
     if action == "devices" and raw.get("kind"):
@@ -176,13 +192,22 @@ def sources_text(sources) -> str:
         return ("No telemetry source is linked. An admin links a Prometheus or Grafana in "
                 "Settings → Telemetry.")
     lines = ["Telemetry sources you may ask (name it as “source” when there is more than one):"]
+    from src import telemetry_backends as B
+    other = False
     for s in sources:
         where = s["url"].split("://", 1)[-1].split("/", 1)[0]
-        lines.append(f"- “{s['name']}”: {s['kind']} at {where}")
+        said = s["kind"]
+        if s["kind"] in B.KINDS:
+            other = True
+            said = f"{s['kind']}, asked in {B.language_of(s)}"
+        lines.append(f"- “{s['name']}”: {said} at {where}")
     lines.append("Ask with health (every host, and the devices needing attention; no PromQL), devices "
                  "(switches, UPSes, BMCs, Proxmox, probes, containers, databases, GPUs, disks), kinds, "
                  "anomalies, query (PromQL now), range (PromQL over the last minutes, summarised), "
                  "alerts, or targets.")
+    if other:
+        lines.append("An InfluxDB, Graphite or Zabbix source answers health, query (in its own language, "
+                     "given as promql) and alerts (Zabbix's problems); range takes a Graphite target.")
     return "\n".join(lines)
 
 
@@ -202,7 +227,9 @@ async def run_telemetry(content: Any, *, owner: Optional[str],
         return {"output": sources_text(listed), "exit_code": 0}
     try:
         source = await asyncio.to_thread(T.pick_source, args.get("source"))
-        if action == "query":
+        if source.get("kind") not in T.PROMQL_KINDS:
+            text = await _other_backend(source, args)
+        elif action == "query":
             data = await T.ask(source, "query", {"query": args["promql"]})
             text = T.instant_text(data, limit=MAX_SERIES)
         elif action == "range":
@@ -246,6 +273,25 @@ async def run_telemetry(content: Any, *, owner: Optional[str],
     except T.TelemetryError as exc:
         return {"error": str(exc), "exit_code": 1}
     return {"output": f"From “{source['name']}”:\n{text}", "exit_code": 0}
+
+
+async def _other_backend(source: Dict[str, Any], args: Dict[str, Any]) -> str:
+    """`B2629`. An InfluxDB, Graphite or Zabbix source, asked its own way."""
+    from src import telemetry_backends as B
+    from src import telemetry_sources as T
+    action = args["action"]
+    kind = source.get("kind")
+    if action == "health":
+        return await B.health(source, args.get("host"))
+    if action == "query" or (action == "range" and kind == "graphite"):
+        return await B.query(source, args["promql"], minutes=args.get("minutes", DEFAULT_MINUTES),
+                             host=args.get("host"))
+    if action == "alerts":
+        return await B.alerts_text(source)
+    raise T.TelemetryError(
+        f"“{source['name']}” is {B.TITLES[kind]}: ask it with health, query ({B.language_of(source)})"
+        + (", range (a target over minutes)" if kind == "graphite" else "")
+        + (", or alerts" if kind == "zabbix" else "") + f". {action} reads a Prometheus.")
 
 
 class TelemetryTool:

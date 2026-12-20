@@ -4598,13 +4598,26 @@
               <label class="git-settings-field"><span>Name</span>
                 <input id="telemetry-name" type="text" maxlength="60" autocomplete="off" placeholder="R430 Prometheus"></label>
               <label class="git-settings-field"><span>Kind</span>
-                <select id="telemetry-kind"><option value="prometheus">Prometheus API</option><option value="grafana">Grafana</option></select></label>
+                <select id="telemetry-kind"><option value="prometheus">Prometheus API (Prometheus, Thanos, Mimir, VictoriaMetrics, Cortex)</option><option value="grafana">Grafana</option><option value="influxdb">InfluxDB</option><option value="graphite">Graphite</option><option value="zabbix">Zabbix</option></select></label>
               <label class="git-settings-field"><span>Address</span>
                 <input id="telemetry-url" type="text" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:9090"></label>
             </div>
             <div class="git-settings-row" id="telemetry-uid-row" hidden>
               <label class="git-settings-field"><span>Prometheus datasource uid</span>
                 <input id="telemetry-uid" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="From Connections &rarr; Data sources"></label>
+            </div>
+            <!-- `B2629`. What an InfluxDB needs: its version and where Telegraf writes. -->
+            <div class="git-settings-row" id="telemetry-influx-row" hidden>
+              <label class="git-settings-field"><span>InfluxDB version</span>
+                <select id="telemetry-influx-version"><option value="1">1.x (InfluxQL)</option><option value="2">2.x (Flux)</option><option value="3">3.x (SQL or InfluxQL)</option></select></label>
+              <label class="git-settings-field" id="telemetry-influx-db-field"><span>Database</span>
+                <input id="telemetry-influx-db" type="text" maxlength="128" autocomplete="off" spellcheck="false" placeholder="telegraf"></label>
+              <label class="git-settings-field" id="telemetry-influx-org-field" hidden><span>Organization</span>
+                <input id="telemetry-influx-org" type="text" maxlength="128" autocomplete="off" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-influx-bucket-field" hidden><span>Bucket</span>
+                <input id="telemetry-influx-bucket" type="text" maxlength="128" autocomplete="off" spellcheck="false" placeholder="telegraf"></label>
+              <label class="git-settings-field" id="telemetry-influx-lang-field" hidden><span>Asked in</span>
+                <select id="telemetry-influx-lang"><option value="sql">SQL</option><option value="influxql">InfluxQL</option></select></label>
             </div>
             <div class="git-settings-row">
               <label class="git-settings-field"><span>Sign-in</span>

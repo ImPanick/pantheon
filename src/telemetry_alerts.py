@@ -175,11 +175,19 @@ async def watch_once(auth_manager: Any = None) -> Dict[str, int]:
         if source is None:
             continue
         try:
-            data = await T.ask(source, "alerts")
+            if source.get("kind") in T.PROMQL_KINDS:
+                firing = firing_from_api(source, await T.ask(source, "alerts"))
+            else:
+                # `B2629`: a Zabbix's problems; InfluxDB and Graphite keep none.
+                from src import telemetry_backends as B
+                found = await B.alerts(source)
+                if found is None:
+                    continue
+                firing = [_alert(source, a["labels"], a["annotations"], a["since"]) for a in found]
         except T.TelemetryError as exc:
             problems.append(str(exc))
             continue
-        started, stopped = apply_round(source, firing_from_api(source, data))
+        started, stopped = apply_round(source, firing)
         counts["started"] += len(started)
         counts["stopped"] += len(stopped)
         for alert in announce(started, stopped):
