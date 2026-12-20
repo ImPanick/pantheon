@@ -112,7 +112,9 @@ def setup_telemetry_routes() -> APIRouter:
                                        "on Receive.")
         except T.TelemetryError as exc:
             raise HTTPException(400, str(exc))
-        hosts, failed = await H.health(chosen, host or None)
+        from src import telemetry_kinds as K
+        (hosts, failed), (devices, dfailed) = await asyncio.gather(
+            H.health(chosen, host or None), K.devices(chosen, name=host or None))
         firing = (await asyncio.to_thread(A.status))["firing"]
         by_host = {}
         for alert in firing:
@@ -120,7 +122,11 @@ def setup_telemetry_routes() -> APIRouter:
         return {"source": {"id": chosen["id"], "name": chosen["name"]},
                 "sources": [{"id": s["id"], "name": s["name"]} for s in sources],
                 "hosts": [dict(h.as_dict(), alerts=by_host.get(h.instance, [])) for h in hosts],
-                "failed": failed, "thresholds": H.THRESHOLDS}
+                # `B2620`: switches, UPSes, BMCs, Proxmox, probes and the rest,
+                # with the line the model reads.
+                "devices": [dict(d.as_dict(), line=K.line_for(d), alerts=by_host.get(d.name, []))
+                            for d in devices],
+                "failed": failed + dfailed, "thresholds": H.THRESHOLDS}
 
     @router.get("/receive")
     async def telemetry_receive_status(request: Request):

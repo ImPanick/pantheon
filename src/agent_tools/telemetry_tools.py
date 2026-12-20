@@ -20,6 +20,13 @@ network/servers etc' capability"*. Five actions, every one a read:
     (`src/telemetry_health.py`).
   * **anomalies** (`B2596`) — readings whose last window stands out against
     the same windows over the last days, most unusual first.
+  * **devices** (`B2620`) — everything that is not a host: switches and
+    routers (SNMP), UPSes, server BMCs (IPMI, Redfish), Proxmox, blackbox
+    probes, containers, Kubernetes, databases, GPUs, SMART disks, and hosts
+    that report through Telegraf or OpenTelemetry; problem devices first
+    (`src/telemetry_kinds.py`). `health` ends with the same devices that
+    need attention, so one call answers "how is everything".
+  * **kinds** (`B2620`) — which of those exporters a source carries.
 
 The tool reads; it never changes a host. Acting on what it finds goes through
 the tools that already do that, under their own approvals (the workstation
@@ -36,7 +43,7 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 TOOL_NAME = "telemetry"
-ACTIONS = ("sources", "health", "anomalies", "query", "range", "alerts", "targets")
+ACTIONS = ("sources", "health", "devices", "kinds", "anomalies", "query", "range", "alerts", "targets")
 
 MAX_SERIES = 50
 MAX_RANGE_SERIES = 20
@@ -104,10 +111,16 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
             out["raw"] = True
     if action == "targets" and raw.get("all") in (True, "true", "yes", 1):
         out["all"] = True
-    if action in ("health", "anomalies"):
-        host = str(raw.get("host") or ("" if action == "anomalies" else raw.get("promql") or "")).strip()
+    if action in ("health", "anomalies", "devices"):
+        host = str(raw.get("host") or raw.get("name") or ("" if action == "anomalies" else raw.get("promql") or "")).strip()
         if host:
             out["host"] = host
+    if action == "devices" and raw.get("kind"):
+        from src.telemetry_kinds import KIND_IDS
+        kind = str(raw.get("kind")).strip().lower()
+        if kind not in KIND_IDS:
+            return {}, f"“{raw.get('kind')}” is not a device kind. It is one of {', '.join(KIND_IDS)}."
+        out["kind"] = kind
     if action == "anomalies":
         try:
             minutes = int(raw.get("minutes", DEFAULT_MINUTES))
@@ -135,6 +148,11 @@ def describe(args: Dict[str, Any]) -> str:
         return "list the telemetry sources"
     if action == "health":
         return f"read host health{' for ' + args['host'] if args.get('host') else ''}{where}"
+    if action == "devices":
+        what = args.get("kind") or "every kind"
+        return f"read device health ({what}){' for ' + args['host'] if args.get('host') else ''}{where}"
+    if action == "kinds":
+        return f"list the device kinds{where}"
     if action == "anomalies":
         return (f"look for anomalies over {args.get('minutes', DEFAULT_MINUTES)} min against "
                 f"{args.get('days', DEFAULT_DAYS)} days{where}")
@@ -161,8 +179,10 @@ def sources_text(sources) -> str:
     for s in sources:
         where = s["url"].split("://", 1)[-1].split("/", 1)[0]
         lines.append(f"- “{s['name']}”: {s['kind']} at {where}")
-    lines.append("Ask with health (every host, no PromQL), anomalies, query (PromQL now), range "
-                 "(PromQL over the last minutes, summarised), alerts, or targets.")
+    lines.append("Ask with health (every host, and the devices needing attention; no PromQL), devices "
+                 "(switches, UPSes, BMCs, Proxmox, probes, containers, databases, GPUs, disks), kinds, "
+                 "anomalies, query (PromQL now), range (PromQL over the last minutes, summarised), "
+                 "alerts, or targets.")
     return "\n".join(lines)
 
 
@@ -197,8 +217,22 @@ async def run_telemetry(content: Any, *, owner: Optional[str],
                                 limit=MAX_RANGE_SERIES, raw=bool(args.get("raw")))
         elif action == "health":
             from src import telemetry_health as H
-            hosts, failed = await H.health(source, args.get("host"))
-            text = H.health_text(hosts, failed)
+            from src import telemetry_kinds as K
+            (hosts, failed), (devs, dfailed) = await asyncio.gather(
+                H.health(source, args.get("host")), K.devices(source, name=args.get("host")))
+            text = H.health_text(hosts, failed) if hosts or not devs else ""
+            needing = [d for d in devs if d.attention]
+            if needing:
+                text += ("\n\n" if text else "") + "Devices needing attention:\n" + K.devices_text(needing, 0).split("\n", 1)[1]
+            elif devs:
+                text += ("\n\n" if text else "") + f"{len(devs)} other devices (switches, UPSes, BMCs and the like), none needing attention."
+        elif action == "devices":
+            from src import telemetry_kinds as K
+            devs, failed = await K.devices(source, kind=args.get("kind"), name=args.get("host"))
+            text = K.devices_text(devs, failed)
+        elif action == "kinds":
+            from src import telemetry_kinds as K
+            text = K.kinds_text(await K.present(source))
         elif action == "anomalies":
             from src import telemetry_health as H
             found, scored = await H.anomalies(source, minutes=args["minutes"], days=args["days"],

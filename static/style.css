@@ -52863,6 +52863,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .telemetry-source-off .git-host-name { color: var(--fg-muted); }
 .telemetry-test-line { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 .telemetry-host-attention .git-host-since { color: var(--red); }
+.telemetry-kind-title { margin: 10px 0 4px; font-size: 12px; font-weight: 600; }
 #telemetry-alert-snippet,
 #telemetry-snippet { width: 100%; box-sizing: border-box; font-family: var(--font-mono, monospace); font-size: 12px; resize: vertical; margin-top: 8px; }
 

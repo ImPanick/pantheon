@@ -236,7 +236,9 @@ async function _loadHosts() {
   if (summary) {
     summary.textContent = hosts.length
       ? `${hosts.length} hosts, ${down} down, ${flagged} needing attention.`
-      : 'No host answered with an instance label. Is node_exporter or windows_exporter scraped?';
+      : ((d.devices || []).length
+        ? 'No host answered with an instance label; the devices below did.'
+        : 'No host answered with an instance label. Is node_exporter or windows_exporter scraped?');
   }
   hosts.forEach((h) => {
     const reasons = (h.attention || []).concat((h.alerts || []).map((a) => `alert ${a.alertname}`));
@@ -246,6 +248,26 @@ async function _loadHosts() {
     if (reasons.length) row.appendChild(_el('span', 'git-host-since', reasons.join('; ')));
     list.appendChild(row);
   });
+  // `B2620`: everything that is not a host, grouped by kind, problems first.
+  const devices = d.devices || [];
+  if (devices.length) {
+    const needing = devices.filter((v) => (v.attention || []).length || (v.alerts || []).length).length;
+    list.appendChild(_el('p', 'git-hosts-empty',
+      `${devices.length} devices beyond hosts, ${needing} needing attention.`));
+    let title = '';
+    devices.slice().sort((a, b) => a.title.localeCompare(b.title)).forEach((v) => {
+      if (v.title !== title) {
+        title = v.title;
+        list.appendChild(_el('p', 'telemetry-kind-title', title));
+      }
+      const reasons = (v.attention || []).concat((v.alerts || []).map((a) => `alert ${a.alertname}`));
+      const row = _el('div', `git-host-row${reasons.length ? ' telemetry-host-attention' : ''}`);
+      row.appendChild(_el('span', 'git-host-name', v.name));
+      row.appendChild(_el('span', 'git-host-user', v.line || 'no readings'));
+      if (reasons.length) row.appendChild(_el('span', 'git-host-since', reasons.join('; ')));
+      list.appendChild(row);
+    });
+  }
 }
 
 // `B2598`. Where Alertmanager or Grafana hands alerts in.
