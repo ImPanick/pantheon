@@ -372,7 +372,12 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     // and left on it would add its own work to the keys timed after it.
     await page.evaluate(() => sessionStorage.setItem('watchReload', '1'));
     await page.addInitScript(() => {
-      if (!sessionStorage.getItem('watchReload')) return;
+      // The page itself only: a sandboxed frame (the Design tab's canvas) has
+      // no storage, and reading it there throws.
+      if (window !== window.top) return;
+      let on = false;
+      try { on = !!sessionStorage.getItem('watchReload'); } catch (_) { return; }
+      if (!on) return;
       window.__seen = [];
       const tick = () => {
         const els = [...document.querySelectorAll('.cm-content')];
@@ -723,6 +728,23 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   // `code-ide` P32: the Design tab. The page drawn beside its code, an
   // element picked on the canvas selects its source, a card dragged from the
   // palette lands in the file, and a class set in the panel is written there.
+  const designCalls = [];
+  page.on('response', (r) => { if (r.url().includes('/api/code/design/')) designCalls.push(`${r.request().method()} ${r.url().replace(/^https?:\/\/[^/]+/, '').slice(0, 60)} ${r.status()}`); });
+  /** What the Design tab shows when its canvas did not draw. */
+  const designMiss = async () => {
+    const got = await page.evaluate(() => {
+      const f = document.querySelector('.cde-design-frame');
+      const r = f ? f.getBoundingClientRect() : null;
+      return { note: (document.querySelector('.cde-design-note') || {}).textContent || '',
+               frames: document.querySelectorAll('.cde-design-frame').length,
+               src: f ? f.getAttribute('src') : null, box: r ? [r.width, r.height] : null };
+    });
+    const fr = page.frames().find((x) => x.url().includes('/api/code/design/page/'));
+    got.frameUrl = fr ? fr.url().replace(/^https?:\/\/[^/]+/, '') : null;
+    got.frameHtml = fr ? (await fr.content().catch((e) => String(e))).replace(/<script[\s\S]*?<\/script>/g, '').slice(0, 500) : null;
+    got.calls = designCalls.slice(-6);
+    return got;
+  };
   await page.goto(route('page.html'), { waitUntil: 'load' });
   out.pageOpened = await editorWith('Welcome to the shop', 60000);
   if (out.pageOpened) {
@@ -732,6 +754,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       await designBtn.click();
       const canvas = page.frameLocator('.cde-design-frame');
       out.canvasDrawn = await canvas.locator('h1').waitFor({ timeout: 20000 }).then(() => true, () => false);
+      if (!out.canvasDrawn) out.designMiss = await designMiss();
       if (out.canvasDrawn) {
         out.canvasStyled = await canvas.locator('h1').evaluate((h) => getComputedStyle(h).color);
         await canvas.locator('h1').click();
@@ -780,6 +803,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       await designBtn.click();
       const canvas = page.frameLocator('.cde-design-frame');
       out.jsxDrawn = await canvas.locator('main h2').waitFor({ timeout: 20000 }).then(() => true, () => false);
+      if (!out.jsxDrawn) out.jsxMiss = await designMiss();
       if (out.jsxDrawn) out.jsxStyled = await canvas.locator('main h2').evaluate((h) => getComputedStyle(h).color);
       const badge = page.locator('.cde-design-item[data-item="c:Badge"]');
       out.jsxComponentOffered = await badge.waitFor({ timeout: 10000 }).then(() => true, () => false);
@@ -893,7 +917,7 @@ def test_the_design_tab_draws_the_page_and_edits_its_file(run):
     file, and a class from the properties panel written into the tag."""
     assert run.get("pageOpened") is True
     assert run.get("designButton") is True, "the Design button shows for an .html file"
-    assert run.get("canvasDrawn") is True, run
+    assert run.get("canvasDrawn") is True, run.get("designMiss")
     assert run.get("canvasStyled") == "rgb(102, 51, 153)", "the project's stylesheet is drawn inline"
     assert (run.get("pickedSource") or {}).get("tag") == "<h1>", run.get("pickedSource")
     assert run.get("dropped") is True, "the card dragged from the palette is in the file"
@@ -907,7 +931,7 @@ def test_the_design_tab_draws_a_react_component_and_adds_the_projects_own(run):
     stylesheet it imports, and a component of the project's own offered in
     the palette and added to the file with its import."""
     assert run.get("jsxOpened") is True
-    assert run.get("jsxDrawn") is True, run
+    assert run.get("jsxDrawn") is True, run.get("jsxMiss")
     assert run.get("jsxStyled") == "rgb(0, 128, 128)", "the stylesheet the component imports is drawn"
     assert run.get("jsxComponentOffered") is True, "the project's Badge is in the palette"
     assert run.get("jsxComponentAdded") is True
