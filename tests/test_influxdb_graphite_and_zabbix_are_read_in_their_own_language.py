@@ -424,7 +424,8 @@ def test_sources_says_how_each_backend_is_asked(world, fake):
     assert "“gr”: graphite, asked in a Graphite render target" in text
     assert "“tele”: influxdb, asked in Flux" in text
     assert "“zbx”: zabbix, asked in words in an item's name or key" in text
-    assert "An InfluxDB, Graphite or Zabbix source answers health, query" in text
+    # `B2630` widened the line to the hosted backends.
+    assert "A source that is not a Prometheus answers health and query" in text
 
 
 def test_a_prometheus_only_action_says_what_the_backend_answers(world, fake):

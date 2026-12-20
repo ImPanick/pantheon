@@ -45,7 +45,7 @@ from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("prometheus", "grafana", "influxdb", "graphite", "zabbix")
+KINDS = ("prometheus", "grafana", "influxdb", "graphite", "zabbix", "datadog", "elasticsearch", "newrelic")
 # Asked in PromQL through the Prometheus API. `B2629`: the rest are read by
 # `src/telemetry_backends.py` in their own language.
 PROMQL_KINDS = ("prometheus", "grafana")
@@ -231,6 +231,7 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
         username = ""
     enabled = data.get("enabled", (existing or {}).get("enabled", True))
     from src import telemetry_backends as B
+    B.validate_secret(kind, auth, secret, keeps_secret)
     options = B.validate_options(kind, data.get("options") if isinstance(data.get("options"), dict)
                                  else (existing or {}).get("options") or {})
     return {"name": name, "kind": kind, "url": url, "datasource_uid": uid or None,

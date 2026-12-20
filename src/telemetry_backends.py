@@ -42,15 +42,20 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.telemetry_sources import TelemetryError
 
-KINDS = ("influxdb", "graphite", "zabbix")
+KINDS = ("influxdb", "graphite", "zabbix", "datadog", "elasticsearch", "newrelic")
 TITLES = {
     "influxdb": "InfluxDB (1.x InfluxQL, 2.x Flux, 3.x SQL or InfluxQL)",
     "graphite": "Graphite (render targets)",
     "zabbix": "Zabbix (JSON-RPC API, 5.4 and later)",
+    "datadog": "Datadog (metrics queries and monitors)",
+    "elasticsearch": "Elasticsearch or OpenSearch (Metricbeat, ES|QL, SQL or PPL)",
+    "newrelic": "New Relic (NRQL through NerdGraph)",
 }
 LANGUAGE = {"influxdb": "the source's query language (InfluxQL, Flux or SQL, as linked)",
             "graphite": "a Graphite render target, like servers.*.cpu.total.user",
-            "zabbix": "words in an item's name or key, like CPU utilization or vfs.fs.size"}
+            "zabbix": "words in an item's name or key, like CPU utilization or vfs.fs.size",
+            "datadog": "a Datadog metrics query, like avg:system.cpu.user{*} by {host}",
+            "newrelic": "NRQL, like SELECT average(cpuPercent) FROM SystemSample FACET hostname"}
 INFLUX_VERSIONS = ("1", "2", "3")
 INFLUX_V3_LANGUAGES = ("sql", "influxql")
 MAX_ROWS = 50
@@ -72,9 +77,29 @@ def _ident(value: Any, what: str) -> str:
     return text
 
 
+ES_FLAVORS = ("elasticsearch", "opensearch")
+ES_LANGUAGES = {"elasticsearch": ("esql", "sql"), "opensearch": ("sql", "ppl")}
+
+
 def validate_options(kind: str, raw: Dict[str, Any]) -> Dict[str, Any]:
     """The options a backend needs, cleaned, or `TelemetryError`."""
     raw = raw if isinstance(raw, dict) else {}
+    if kind == "elasticsearch":
+        flavor = str(raw.get("flavor") or "elasticsearch").strip().lower()
+        if flavor not in ES_FLAVORS:
+            raise TelemetryError("The cluster is elasticsearch or opensearch.")
+        language = str(raw.get("language") or ES_LANGUAGES[flavor][0]).strip().lower()
+        if language not in ES_LANGUAGES[flavor]:
+            raise TelemetryError(f"{flavor.capitalize()} is asked in {' or '.join(ES_LANGUAGES[flavor])}.")
+        index = str(raw.get("index") or "metricbeat-*").strip()
+        if not index or len(index) > 200 or any(c in index for c in ' "\\\n/?#'):
+            raise TelemetryError("Give Metricbeat's index pattern, like metricbeat-*.")
+        return {"flavor": flavor, "language": language, "index": index}
+    if kind == "newrelic":
+        account = str(raw.get("account_id") or "").strip()
+        if not account.isdigit() or len(account) > 20:
+            raise TelemetryError("Give the New Relic account id (a number, on the account's API keys page).")
+        return {"account_id": account}
     if kind != "influxdb":
         return {}
     version = str(raw.get("version") or "1").strip()
@@ -92,7 +117,22 @@ def validate_options(kind: str, raw: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def validate_secret(kind: str, auth: str, secret: str, keeps: bool) -> None:
+    """A backend that signs in its own way: Datadog's two keys, New Relic's
+    user key."""
+    if kind == "datadog":
+        if auth != "bearer":
+            raise TelemetryError("Datadog signs in with its keys: pick Bearer token, then give the API "
+                                 "key and the application key.")
+        if secret and (secret.count(":") != 1 or not all(secret.split(":"))):
+            raise TelemetryError("Give both Datadog keys: the API key and the application key.")
+    if kind == "newrelic" and auth != "bearer":
+        raise TelemetryError("New Relic signs in with a user API key: pick Bearer token.")
+
+
 def language_of(source: Dict[str, Any]) -> str:
+    if source.get("kind") == "elasticsearch":
+        return {"esql": "ES|QL", "sql": "SQL", "ppl": "PPL"}[(source.get("options") or {}).get("language", "esql")]
     if source.get("kind") != "influxdb":
         return LANGUAGE.get(source.get("kind"), "PromQL")
     o = source.get("options") or {}
@@ -535,9 +575,21 @@ async def _zbx_items(source: Dict[str, Any], words: str, host: Optional[str]) ->
 async def alerts(source: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
     """A Zabbix's problems in the alert watcher's shape (labels, annotations,
     since); None for a backend with no alerts of its own."""
-    if source.get("kind") != "zabbix":
-        return None
     from datetime import datetime, timezone
+    kind = source.get("kind")
+    if kind == "datadog":
+        return [{"labels": {"alertname": m["name"][:200], "severity": _DD_RANK[m["state"]],
+                            "datadog_monitor": m["id"], "datadog_state": m["state"]},
+                 "annotations": {"summary": f"{m['name']} ({m['state']})"}, "since": m["since"]}
+                for m in await _dd_monitors(source)]
+    if kind == "newrelic":
+        return [{"labels": {"alertname": i["title"][:200], "severity": _NR_RANK.get(i["priority"], "warning"),
+                            "instance": i["entity"], "newrelic_incident": i["id"], "newrelic_priority": i["priority"]},
+                 "annotations": {"summary": f"{i['entity']}: {i['title']}" if i["entity"] else i["title"]},
+                 "since": datetime.fromtimestamp(i["opened"], timezone.utc).isoformat() if i["opened"] else ""}
+                for i in await _nr_incidents(source)]
+    if kind != "zabbix":
+        return None
     async with _ZabbixSession(source) as z:
         problems = await _zbx_problems(z)
     return [{"labels": {"alertname": p["what"][:200], "severity": _ZBX_RANK.get(p["priority"], "warning"),
@@ -548,10 +600,219 @@ async def alerts(source: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
             for p in problems]
 
 
+# ── Datadog ──────────────────────────────────────────────────────────────────
+# `B2630`, phase 11. The address is the API of the person's Datadog site,
+# which they type (no Datadog host is named in shipped code: Law 16); the
+# secret is "API key:app key".
+
+def _dd_headers(source: Dict[str, Any]) -> Dict[str, str]:
+    api, _, app = (source.get("secret") or "").partition(":")
+    return {"DD-API-KEY": api, "DD-APPLICATION-KEY": app}
+
+
+async def _dd_get(source: Dict[str, Any], path: str, params: Dict[str, Any]) -> Any:
+    from src import telemetry_sources as T
+    status, raw = await T.request(source, "GET", path, params=params, headers=_dd_headers(source), signed=False)
+    try:
+        payload = json.loads(raw.decode("utf-8", "replace")) if raw else None
+    except ValueError:
+        payload = None
+    if status >= 400 or payload is None:
+        said = "; ".join(map(str, (payload or {}).get("errors") or [])) if isinstance(payload, dict) else ""
+        raise TelemetryError(f"{source.get('name') or 'Datadog'} said: {said or f'HTTP {status}'}")
+    return payload
+
+
+async def _dd_query(source: Dict[str, Any], text: str, minutes: int) -> str:
+    end = int(time.time())
+    data = await _dd_get(source, "/api/v1/query", {"from": end - minutes * 60, "to": end, "query": text})
+    if data.get("status") == "error":
+        raise TelemetryError(f"{source.get('name')} said: {data.get('error')}")
+    series = [{"target": s.get("expression") or f"{s.get('metric')}{{{s.get('scope')}}}",
+               "datapoints": [[p[1], p[0]] for p in s.get("pointlist") or [] if len(p) > 1]}
+              for s in data.get("series") or []]
+    return series_text(series, minutes=minutes)
+
+
+_DD_RANK = {"Alert": "critical", "Warn": "warning", "No Data": "warning"}
+
+
+async def _dd_monitors(source: Dict[str, Any]) -> List[Dict[str, Any]]:
+    found = await _dd_get(source, "/api/v1/monitor", {"group_states": "alert,warn,no data",
+                                                       "page_size": "1000"})
+    out = []
+    for m in found if isinstance(found, list) else []:
+        state = m.get("overall_state")
+        if state in _DD_RANK:
+            out.append({"id": str(m.get("id")), "name": str(m.get("name") or ""), "state": state,
+                        "tags": [t for t in m.get("tags") or [] if isinstance(t, str)][:6],
+                        "since": str(m.get("overall_state_modified") or "")})
+    out.sort(key=lambda m: (_DD_RANK[m["state"]] != "critical", m["name"]))
+    return out
+
+
+async def _dd_health(source: Dict[str, Any], host: Optional[str]) -> str:
+    import asyncio
+    monitors, totals = await asyncio.gather(_dd_monitors(source), _dd_get(source, "/api/v1/hosts/totals", {}))
+    if host:
+        monitors = [m for m in monitors if host.lower() in (m["name"] + " ".join(m["tags"])).lower()]
+    lines = [f"{totals.get('total_up', '?')} of {totals.get('total_active', '?')} active hosts reporting; "
+             f"{len(monitors)} monitors alerting or warning" + (":" if monitors else ".")]
+    for m in monitors[:60]:
+        lines.append(f"- {m['name']} ({m['state']}" + (f", since {m['since']}" if m["since"] else "") + ")")
+    return "\n".join(lines)
+
+
+# ── Elasticsearch and OpenSearch ─────────────────────────────────────────────
+# `B2630`. Signed in with a user name and password, or an API key (the
+# encoded form Kibana shows), sent as `ApiKey`.
+
+def _es_auth(source: Dict[str, Any]) -> Tuple[Dict[str, str], bool]:
+    if source.get("auth") == "bearer" and source.get("secret"):
+        return {"Authorization": f"ApiKey {source['secret']}"}, False
+    return {}, True
+
+
+async def _es(source: Dict[str, Any], method: str, path: str, body: Optional[Dict[str, Any]] = None,
+              params: Optional[Dict[str, Any]] = None) -> Any:
+    from src import telemetry_sources as T
+    headers, signed = _es_auth(source)
+    headers["Content-Type"] = "application/json"
+    status, raw = await T.request(source, method, path, params=params, headers=headers, signed=signed,
+                                  content=json.dumps(body).encode() if body is not None else None)
+    try:
+        payload = json.loads(raw.decode("utf-8", "replace")) if raw else None
+    except ValueError:
+        payload = None
+    if status >= 400 or not isinstance(payload, (dict, list)):
+        err = (payload or {}).get("error") if isinstance(payload, dict) else None
+        said = (err.get("reason") or err.get("type")) if isinstance(err, dict) else err
+        raise TelemetryError(f"{source.get('name') or 'The cluster'} said: {said or f'HTTP {status}'}")
+    return payload
+
+
+def _columns_rows(columns: List[Any], values: List[List[Any]]) -> List[Dict[str, Any]]:
+    names = [c.get("name") if isinstance(c, dict) else str(c) for c in columns]
+    return [dict(zip(names, v)) for v in values]
+
+
+async def _es_query(source: Dict[str, Any], text: str) -> str:
+    o = source.get("options") or {}
+    language, flavor = o.get("language", "esql"), o.get("flavor", "elasticsearch")
+    if language == "esql":
+        data = await _es(source, "POST", "/_query", {"query": text})
+        return rows_text(_columns_rows(data.get("columns") or [], data.get("values") or []))
+    if flavor == "opensearch":
+        path = "/_plugins/_ppl" if language == "ppl" else "/_plugins/_sql"
+        data = await _es(source, "POST", path, {"query": text}, params={"format": "jdbc"})
+        return rows_text(_columns_rows(data.get("schema") or [], data.get("datarows") or []))
+    data = await _es(source, "POST", "/_sql", {"query": text}, params={"format": "json"})
+    return rows_text(_columns_rows(data.get("columns") or [], data.get("rows") or []))
+
+
+_ES_HOSTS = {
+    "size": 0,
+    "query": {"range": {"@timestamp": {"gte": "now-10m"}}},
+    "aggs": {"hosts": {"terms": {"field": "host.name", "size": 500}, "aggs": {
+        "cpu": {"max": {"field": "system.cpu.total.norm.pct"}},
+        "mem": {"max": {"field": "system.memory.actual.used.pct"}},
+        "disk": {"max": {"field": "system.filesystem.used.pct"}}}}},
+}
+
+
+async def _es_health(source: Dict[str, Any], host: Optional[str]) -> str:
+    o = source.get("options") or {}
+    cluster = await _es(source, "GET", "/_cluster/health")
+    head = (f"Cluster {cluster.get('cluster_name', '?')} is {cluster.get('status', '?')}: "
+            f"{cluster.get('number_of_nodes', '?')} nodes, {cluster.get('unassigned_shards', 0)} unassigned shards.")
+    try:
+        data = await _es(source, "POST", f"/{o.get('index', 'metricbeat-*')}/_search", _ES_HOSTS)
+    except TelemetryError as exc:
+        return f"{head}\nMetricbeat's hosts could not be read: {exc}"
+    readings: Dict[str, Dict[str, float]] = {"cpu": {}, "mem": {}, "disk": {}}
+    for b in ((data.get("aggregations") or {}).get("hosts") or {}).get("buckets") or []:
+        for key in readings:
+            v = _num(((b.get(key) or {}).get("value")))
+            if not math.isnan(v):
+                readings[key][str(b.get("key"))] = 100.0 * v
+    return head + "\n" + hosts_text(readings, host, [], empty=(
+        f"No Metricbeat host wrote to {o.get('index', 'metricbeat-*')} in the last 10 minutes."))
+
+
+# ── New Relic ────────────────────────────────────────────────────────────────
+# `B2630`. NerdGraph at the address the person types (their region's; no
+# New Relic host is named in shipped code), a user API key, and the account
+# NRQL runs in.
+
+_NERDGRAPH = "query($id: Int!, $nrql: Nrql!) { actor { account(id: $id) { nrql(query: $nrql) { results } } } }"
+
+
+async def _nrql(source: Dict[str, Any], nrql: str) -> List[Dict[str, Any]]:
+    from src import telemetry_sources as T
+    url = source["url"].rstrip("/")
+    url = url if url.endswith("/graphql") else url + "/graphql"
+    body = {"query": _NERDGRAPH, "variables": {"id": int((source.get("options") or {}).get("account_id", 0)),
+                                               "nrql": nrql}}
+    status, raw = await T.request(source, "POST", "", url=url, content=json.dumps(body).encode(), signed=False,
+                                  headers={"API-Key": source.get("secret") or "", "Content-Type": "application/json"})
+    try:
+        payload = json.loads(raw.decode("utf-8", "replace")) if raw else None
+    except ValueError:
+        payload = None
+    name = source.get("name") or "New Relic"
+    if not isinstance(payload, dict):
+        raise TelemetryError(f"{name} answered HTTP {status} with something that is not NerdGraph.")
+    if payload.get("errors"):
+        raise TelemetryError(f"{name} said: " + "; ".join(str(e.get("message")) for e in payload["errors"][:3]))
+    try:
+        results = payload["data"]["actor"]["account"]["nrql"]["results"]
+    except (KeyError, TypeError):
+        raise TelemetryError(f"{name} answered without NRQL results. Check the account id.") from None
+    return [r for r in results or [] if isinstance(r, dict)]
+
+
+_NR_HOSTS = ("SELECT latest(cpuPercent) AS cpu, latest(memoryUsedPercent) AS mem, max(diskUsedPercent) AS disk "
+             "FROM SystemSample FACET hostname SINCE 10 minutes ago LIMIT MAX")
+_NR_INCIDENTS = ("SELECT latest(event) AS state, latest(priority) AS priority, latest(title) AS title, "
+                 "latest(entity.name) AS entity, earliest(timestamp) AS opened FROM NrAiIncident "
+                 "FACET incidentId SINCE 1 day ago LIMIT MAX")
+_NR_RANK = {"critical": "critical", "high": "critical", "medium": "warning", "low": "info"}
+
+
+async def _nr_health(source: Dict[str, Any], host: Optional[str]) -> str:
+    rows = await _nrql(source, _NR_HOSTS)
+    readings: Dict[str, Dict[str, float]] = {"cpu": {}, "mem": {}, "disk": {}}
+    for r in rows:
+        h = r.get("hostname") or r.get("facet")
+        for key in readings:
+            v = _num(r.get(key))
+            if h and not math.isnan(v):
+                readings[key][str(h)] = v
+    return hosts_text(readings, host, [], empty="No host sent SystemSample (the infrastructure agent) in "
+                                                "the last 10 minutes.")
+
+
+async def _nr_incidents(source: Dict[str, Any]) -> List[Dict[str, Any]]:
+    out = []
+    for r in await _nrql(source, _NR_INCIDENTS):
+        if str(r.get("state")) != "open":
+            continue
+        out.append({"id": str(r.get("incidentId") or r.get("facet") or ""), "title": str(r.get("title") or ""),
+                    "priority": str(r.get("priority") or "").lower(), "entity": str(r.get("entity") or ""),
+                    "opened": int(_num(r.get("opened")) / 1000) if not math.isnan(_num(r.get("opened"))) else 0})
+    return out
+
+
 # ── the tool's actions ───────────────────────────────────────────────────────
 
 async def health(source: Dict[str, Any], host: Optional[str] = None) -> str:
     kind = source.get("kind")
+    if kind == "datadog":
+        return await _dd_health(source, host)
+    if kind == "elasticsearch":
+        return await _es_health(source, host)
+    if kind == "newrelic":
+        return await _nr_health(source, host)
     if kind == "influxdb":
         return await _influx_health(source, host)
     if kind == "zabbix":
@@ -568,19 +829,31 @@ async def query(source: Dict[str, Any], text: str, *, minutes: int = 60, host: O
         return rows_text(await _influx(source, text))
     if kind == "graphite":
         return await _graphite_query(source, text, minutes)
+    if kind == "datadog":
+        return await _dd_query(source, text, minutes)
+    if kind == "elasticsearch":
+        return await _es_query(source, text)
+    if kind == "newrelic":
+        return rows_text(await _nrql(source, text))
     return await _zbx_items(source, text, host)
 
 
+ALERTING = ("zabbix", "datadog", "newrelic")
+
+
 async def alerts_text(source: Dict[str, Any]) -> str:
-    if source.get("kind") != "zabbix":
-        return f"{TITLES.get(source.get('kind'), 'This source')} keeps no alerts Pantheon can read."
+    kind = source.get("kind")
+    if kind not in ALERTING:
+        return f"{TITLES.get(kind, 'This source')} keeps no alerts Pantheon can read."
     found = await alerts(source) or []
+    word = {"zabbix": "problems", "datadog": "monitors alerting or warning", "newrelic": "open incidents"}[kind]
     if not found:
-        return "No problems in Zabbix."
-    lines = [f"{len(found)} problems:"]
+        return f"No {word}."
+    lines = [f"{len(found)} {word}:"]
     for a in found[:MAX_ROWS]:
-        lines.append(f"- {a['annotations']['summary']} ({a['labels']['zabbix_severity']}, "
-                     f"since {a['since'] or 'unknown'})")
+        detail = (a["labels"].get("zabbix_severity") or a["labels"].get("newrelic_priority")
+                  or a["labels"].get("severity"))
+        lines.append(f"- {a['annotations']['summary']} ({detail}, since {a['since'] or 'unknown'})")
     return "\n".join(lines)
 
 
@@ -598,6 +871,18 @@ async def test(source: Dict[str, Any]) -> str:
         if kind == "graphite":
             tree = await _graphite_tree(source)
             return f"{name} answered: {len(tree)} names at the top of the tree."
+        if kind == "datadog":
+            await _dd_get(source, "/api/v1/validate", {})
+            totals = await _dd_get(source, "/api/v1/hosts/totals", {})
+            return f"{name} answered: both keys valid, {totals.get('total_active', '?')} active hosts."
+        if kind == "elasticsearch":
+            info = await _es(source, "GET", "/")
+            v = (info.get("version") or {}) if isinstance(info, dict) else {}
+            return (f"{name} answered: {v.get('distribution', 'elasticsearch')} {v.get('number', '?')}, "
+                    f"cluster {info.get('cluster_name', '?')}.")
+        if kind == "newrelic":
+            rows = await _nrql(source, "SELECT count(*) FROM SystemSample SINCE 1 hour ago")
+            return f"{name} answered: {_fmt((rows or [{}])[0].get('count', 0))} host samples in the last hour."
         version = await _zbx_call(source, "apiinfo.version", [], token=None)
         async with _ZabbixSession(source) as z:
             count = await z.call("host.get", {"countOutput": True})

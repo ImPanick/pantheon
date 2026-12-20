@@ -12,7 +12,7 @@
 import { invalidateSettings } from './appConfig.js';
 import { RECIPES, recipe } from './telemetryRecipes.js';
 const $ = (id) => document.getElementById(id);
-const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana', influxdb: 'InfluxDB', graphite: 'Graphite', zabbix: 'Zabbix' };
+const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana', influxdb: 'InfluxDB', graphite: 'Graphite', zabbix: 'Zabbix', datadog: 'Datadog', elasticsearch: 'Elasticsearch / OpenSearch', newrelic: 'New Relic' };
 const AUTH_WORDS = { none: 'no sign-in', bearer: 'bearer token', basic: 'user name and password' };
 let _wired = false;
 let _editing = null;   // the source being edited, or null when linking a new one
@@ -75,10 +75,27 @@ function _showFields() {
   show('telemetry-influx-org-field', version === '2');
   show('telemetry-influx-bucket-field', version === '2');
   show('telemetry-influx-lang-field', version === '3');
+  // `B2630`: Elasticsearch's flavour and index, New Relic's account, Datadog's second key.
+  show('telemetry-es-row', kind === 'elasticsearch');
+  show('telemetry-nr-row', kind === 'newrelic');
+  show('telemetry-appkey-field', kind === 'datadog' && auth === 'bearer');
+  const esLang = $('telemetry-es-lang');
+  if (esLang) {
+    const flavor = $('telemetry-es-flavor')?.value || 'elasticsearch';
+    const allowed = flavor === 'opensearch' ? ['sql', 'ppl'] : ['esql', 'sql'];
+    [...esLang.options].forEach((o) => { o.hidden = !allowed.includes(o.value); });
+    if (!allowed.includes(esLang.value)) esLang.value = allowed[0];
+  }
+  const secretLabel = $('telemetry-secret-label');
+  if (secretLabel) {
+    secretLabel.textContent = { datadog: 'API key', newrelic: 'User API key',
+      elasticsearch: auth === 'bearer' ? 'API key (encoded)' : 'Password' }[kind] || 'Token or password';
+  }
   const url = $('telemetry-url');
   if (url) {
     url.placeholder = { influxdb: 'http://192.168.1.20:8086', graphite: 'http://192.168.1.20:8080',
-      zabbix: 'https://zabbix.lan/zabbix' }[kind] || 'http://192.168.1.20:9090';
+      zabbix: 'https://zabbix.lan/zabbix', datadog: "Your Datadog site's API address",
+      elasticsearch: 'https://es.lan:9200', newrelic: "Your region's NerdGraph address" }[kind] || 'http://192.168.1.20:9090';
   }
   const userField = $('telemetry-username-field');
   if (userField) userField.hidden = auth !== 'basic';
@@ -94,7 +111,8 @@ function _showFields() {
 function _resetForm() {
   _editing = null;
   ['telemetry-name', 'telemetry-url', 'telemetry-uid', 'telemetry-username', 'telemetry-secret',
-    'telemetry-influx-db', 'telemetry-influx-org', 'telemetry-influx-bucket']
+    'telemetry-influx-db', 'telemetry-influx-org', 'telemetry-influx-bucket', 'telemetry-es-index',
+    'telemetry-nr-account', 'telemetry-appkey']
     .forEach((id) => { const n = $(id); if (n) n.value = ''; });
   const iv = $('telemetry-influx-version'); if (iv) iv.value = '1';
   const kind = $('telemetry-kind'); if (kind) kind.value = 'prometheus';
@@ -114,7 +132,9 @@ function _edit(source) {
   const o = source.options || {};
   [['telemetry-influx-version', o.version || '1'], ['telemetry-influx-db', o.database || ''],
     ['telemetry-influx-org', o.org || ''], ['telemetry-influx-bucket', o.bucket || ''],
-    ['telemetry-influx-lang', o.language || 'sql']].forEach(([id, v]) => { const n = $(id); if (n) n.value = v; });
+    ['telemetry-influx-lang', o.language || 'sql'], ['telemetry-es-flavor', o.flavor || 'elasticsearch'],
+    ['telemetry-es-lang', o.language || 'esql'], ['telemetry-es-index', o.index || ''],
+    ['telemetry-nr-account', o.account_id || '']].forEach(([id, v]) => { const n = $(id); if (n) n.value = v; });
   $('telemetry-auth').value = source.auth;
   $('telemetry-username').value = source.username || '';
   $('telemetry-secret').value = '';
@@ -509,14 +529,23 @@ async function _save() {
     auth,
     username: $('telemetry-username').value.trim(),
   };
+  const v = (id) => (($(id) || {}).value || '').trim();
   if (body.kind === 'influxdb') {
-    const v = (id) => (($(id) || {}).value || '').trim();
     body.options = { version: v('telemetry-influx-version') || '1', database: v('telemetry-influx-db'),
       org: v('telemetry-influx-org'), bucket: v('telemetry-influx-bucket'), language: v('telemetry-influx-lang') };
   }
+  if (body.kind === 'elasticsearch') {
+    body.options = { flavor: v('telemetry-es-flavor'), language: v('telemetry-es-lang'), index: v('telemetry-es-index') };
+  }
+  if (body.kind === 'newrelic') body.options = { account_id: v('telemetry-nr-account') };
   const secretBox = $('telemetry-secret');
-  if (secretBox.value) body.secret = secretBox.value;
+  const appKey = $('telemetry-appkey');
+  // Datadog signs with two keys, kept as one secret: "API key:application key".
+  if (body.kind === 'datadog' && (secretBox.value || (appKey && appKey.value))) {
+    body.secret = `${secretBox.value}:${appKey ? appKey.value : ''}`;
+  } else if (secretBox.value) body.secret = secretBox.value;
   secretBox.value = '';
+  if (appKey) appKey.value = '';
   const save = $('telemetry-save');
   save.disabled = true;
   const r = _editing
@@ -673,6 +702,7 @@ function _wire() {
   _wired = true;
   $('telemetry-kind')?.addEventListener('change', _showFields);
   $('telemetry-influx-version')?.addEventListener('change', _showFields);
+  $('telemetry-es-flavor')?.addEventListener('change', _showFields);
   $('telemetry-auth')?.addEventListener('change', _showFields);
   $('telemetry-save')?.addEventListener('click', _save);
   $('telemetry-cancel')?.addEventListener('click', () => { _resetForm(); _say(''); });
