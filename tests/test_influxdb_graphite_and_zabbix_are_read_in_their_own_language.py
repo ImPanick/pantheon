@@ -45,7 +45,10 @@ from src import telemetry_backends as B
 from src import telemetry_sources as T
 from src.agent_tools import telemetry_tools as TT
 
-NOW = int(time.time())
+def _now() -> int:
+    """The fake servers' clock, read when they answer. A module constant was
+    read at collection, so in a long run "10 min ago" came out "40 min ago"."""
+    return int(time.time())
 
 
 def _run(coro):
@@ -116,7 +119,7 @@ class _Fake:
                             {"name": "measurements", "columns": ["name"], "values": [["cpu"]]}]}]})
                     return self._send(200, {"results": [{"statement_id": 0, "series": [
                         {"name": "cpu" if key == "usage_idle" else "mem", "tags": {"host": h},
-                         "columns": ["time", "v"], "values": [[NOW, v]]} for h, v in rows]}]})
+                         "columns": ["time", "v"], "values": [[_now(), v]]} for h, v in rows]}]})
                 if p.path in ("/api/v3/query_sql", "/api/v3/query_influxql"):
                     if p.path.endswith("influxql"):
                         key = "cpu" if '"cpu"' in q["q"] else "mem"
@@ -126,8 +129,8 @@ class _Fake:
                     return self._send(200, [{"host": "web1", "usage_user": 12.5}, {"host": "db1", "usage_user": 3}])
                 if p.path == "/render":                     # Graphite
                     return self._send(200, [
-                        {"target": "servers.web1.cpu", "tags": {}, "datapoints": [[1, NOW - 120], [None, NOW - 60], [5, NOW]]},
-                        {"target": "servers.db1.cpu", "tags": {}, "datapoints": [[50, NOW - 120], [70, NOW - 60], [60, NOW]]}])
+                        {"target": "servers.web1.cpu", "tags": {}, "datapoints": [[1, _now() - 120], [None, _now() - 60], [5, _now()]]},
+                        {"target": "servers.db1.cpu", "tags": {}, "datapoints": [[50, _now() - 120], [70, _now() - 60], [60, _now()]]}])
                 if p.path == "/metrics/find":
                     return self._send(200, [{"id": "servers", "text": "servers", "leaf": 0},
                                             {"id": "carbon", "text": "carbon", "leaf": 0},
@@ -173,9 +176,9 @@ class _Fake:
                     if m == "trigger.get":
                         return self._send(200, {"jsonrpc": "2.0", "id": 1, "result": [
                             {"triggerid": "101", "description": "Disk space is critically low on /", "priority": "5",
-                             "lastchange": str(NOW - 600), "hosts": [{"hostid": "1", "name": "nas"}]},
+                             "lastchange": str(_now() - 600), "hosts": [{"hostid": "1", "name": "nas"}]},
                             {"triggerid": "102", "description": "High CPU utilization", "priority": "2",
-                             "lastchange": str(NOW - 7200), "hosts": [{"hostid": "2", "name": "web1"}]}]})
+                             "lastchange": str(_now() - 7200), "hosts": [{"hostid": "2", "name": "web1"}]}]})
                     if m == "host.get":
                         if call["params"].get("countOutput"):
                             return self._send(200, {"jsonrpc": "2.0", "result": "3", "id": 1})
@@ -188,7 +191,7 @@ class _Fake:
                     if m == "item.get":
                         return self._send(200, {"jsonrpc": "2.0", "id": 1, "result": [
                             {"name": "CPU utilization", "key_": "system.cpu.util", "lastvalue": "12.3456",
-                             "units": "%", "lastclock": str(NOW - 30), "hosts": [{"name": "web1"}]}]})
+                             "units": "%", "lastclock": str(_now() - 30), "hosts": [{"name": "web1"}]}]})
                 return self._send(404, {"error": "not found"})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
