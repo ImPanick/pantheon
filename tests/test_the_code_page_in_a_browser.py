@@ -64,6 +64,17 @@ USER = "coder"
 PASSWORD = "coder-pass-1"
 TEN_MB = 10 * 1024 * 1024
 LSP = ROOT / "tests" / "helpers" / "fake_lsp_server.py"
+PAGE = """<!doctype html>
+<html>
+<head><link rel="stylesheet" href="css/site.css"><title>Shop</title></head>
+<body>
+  <main class="wrap">
+    <h1 id="top">Welcome to the shop</h1>
+    <p>Fresh every morning.</p>
+  </main>
+</body>
+</html>
+"""
 
 
 def _medium_source() -> str:
@@ -132,6 +143,10 @@ def served(tmp_path_factory):
         (project / "huge.py").write_text(
             "".join(line % n for n in range(TEN_MB // len(line % 0) + 1))[:TEN_MB])
         (project / "medium.py").write_text(_medium_source())
+        # `code-ide` P32: a page for the Design tab, with a stylesheet of its own.
+        (project / "css").mkdir()
+        (project / "css" / "site.css").write_text("h1 { color: rebeccapurple; }\n")
+        (project / "page.html").write_text(PAGE)
         # A language server, as a person who has one installed has: the small
         # real one the tests use, found under pyright's name on the PATH where
         # `pip install --user` puts it. It answers hints, semantic colours and
@@ -688,6 +703,55 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     }
   }
 
+  // `code-ide` P32: the Design tab. The page drawn beside its code, an
+  // element picked on the canvas selects its source, a card dragged from the
+  // palette lands in the file, and a class set in the panel is written there.
+  await page.goto(route('page.html'), { waitUntil: 'load' });
+  out.pageOpened = await editorWith('Welcome to the shop', 60000);
+  if (out.pageOpened) {
+    const designBtn = page.locator('[data-focus="design"]').first();
+    out.designButton = await designBtn.count() > 0;
+    if (out.designButton) {
+      await designBtn.click();
+      const canvas = page.frameLocator('.cde-design-frame');
+      out.canvasDrawn = await canvas.locator('h1').waitFor({ timeout: 20000 }).then(() => true, () => false);
+      if (out.canvasDrawn) {
+        out.canvasStyled = await canvas.locator('h1').evaluate((h) => getComputedStyle(h).color);
+        await canvas.locator('h1').click();
+        await page.waitForTimeout(400);
+        out.pickedSource = await page.evaluate(() => {
+          const sel = window.getSelection();
+          const tag = document.querySelector('.cde-design-tag');
+          return { tag: tag ? tag.textContent : null };
+        });
+        // A card from the palette, dropped below the paragraph.
+        const item = await page.locator('.cde-design-item[data-item="card"]').boundingBox();
+        const para = await canvas.locator('p').boundingBox();
+        if (item && para) {
+          await page.mouse.move(item.x + item.width / 2, item.y + item.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(para.x + para.width / 2, para.y + para.height - 2, { steps: 12 });
+          await page.waitForTimeout(150);
+          await page.mouse.move(para.x + para.width / 2, para.y + para.height - 1, { steps: 2 });
+          await page.waitForTimeout(150);
+          await page.mouse.up();
+        }
+        out.dropped = await editorWith('Card title', 5000);
+        out.droppedDrawn = await canvas.locator('article h3').waitFor({ timeout: 5000 }).then(() => true, () => false);
+        // A class on the heading, set in the properties panel.
+        await canvas.locator('h1').click();
+        await page.waitForTimeout(300);
+        const classes = page.locator('.cde-design-field', { hasText: 'Classes' }).locator('input');
+        if (await classes.count()) {
+          await classes.fill('hero');
+          await classes.press('Enter');
+        }
+        out.classWritten = await editorWith('<h1 id="top" class="hero">', 5000);
+        out.designErrors = errors.slice();
+      }
+    }
+  }
+
   // A 10 MB file.
   await page.goto(route('huge.py'), { waitUntil: 'load' });
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
@@ -777,6 +841,21 @@ def test_selecting_and_moving_in_a_file_keeps_up(run, what):
     share, cap = POINTER[what]
     assert got["slowWork"] <= got["inputs"] * share, got
     assert got["worstWork"] < cap, got
+
+
+def test_the_design_tab_draws_the_page_and_edits_its_file(run):
+    """`code-ide` P32: the page drawn beside its code with its own stylesheet,
+    a pick on the canvas selecting its source, a palette card dropped into the
+    file, and a class from the properties panel written into the tag."""
+    assert run.get("pageOpened") is True
+    assert run.get("designButton") is True, "the Design button shows for an .html file"
+    assert run.get("canvasDrawn") is True, run
+    assert run.get("canvasStyled") == "rgb(102, 51, 153)", "the project's stylesheet is drawn inline"
+    assert (run.get("pickedSource") or {}).get("tag") == "<h1>", run.get("pickedSource")
+    assert run.get("dropped") is True, "the card dragged from the palette is in the file"
+    assert run.get("droppedDrawn") is True, "and on the canvas"
+    assert run.get("classWritten") is True, "the class set in the panel is written into the tag"
+    assert not run.get("designErrors"), run.get("designErrors")
 
 
 def test_a_10mb_file_opens_and_keeps_up_with_typing(run):

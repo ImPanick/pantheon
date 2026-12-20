@@ -44,6 +44,8 @@ import * as SM from './codeSmarts.js';
 import { createFollow, takesOver } from './codeFollow.js';
 import * as IN from './codeInline.js';
 import * as CC from './codeComplete.js';
+import * as DM from './codeDesignModel.js';   // `code-ide` P32: the web designer
+import { designView } from './codeDesign.js';
 import { getAuthStatus, getSettings, invalidateSettings } from './appConfig.js';
 import { syntaxVarsFor, themeChoices } from './theme.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
@@ -62,6 +64,8 @@ const PHONE = '(max-width: 768px)';
 
 const SVG = {
   code: '<path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/>',
+  // `code-ide` P32: the Design tab, a page laid out in blocks.
+  design: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M10 9v10.5"/>',
   folder: '<path d="M3.5 7.5a2 2 0 012-2h4l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/>',
   file: '<path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M14 3.5V8h4.5"/>',
   chev: '<path d="M9.5 6.5L15 12l-5.5 5.5"/>',
@@ -303,7 +307,7 @@ const _dir = (p) => (String(p).includes('/') ? String(p).slice(0, String(p).last
 const _ext = (p) => { const b = _base(p).toLowerCase(); const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i + 1) : ''; };
 const _phone = () => window.matchMedia && window.matchMedia(PHONE).matches;
 /** A tab that is not a file: a Markdown preview, a file's timeline (`B2582`), or a refactor's preview (`B2588`). */
-const _pseudo = (p) => /^(preview|timeline|refactor):/.test(String(p));
+const _pseudo = (p) => /^(preview|timeline|refactor|design):/.test(String(p));
 
 /* ───────────── building ───────────── */
 
@@ -773,7 +777,7 @@ function _drawTabs(g) {
     tab.classList.toggle('is-dirty', _dirty(doc));
     tab.classList.toggle('is-gone', !!doc.gone);
     tab.title = doc.kind === 'timeline' ? `Timeline of ${doc.of}` : doc.kind === 'refactor' ? `Preview: ${doc.label}`
-      : doc.preview ? `Preview of ${doc.of}` : path;
+      : doc.kind === 'design' ? `Design of ${doc.of}` : doc.preview ? `Preview of ${doc.of}` : path;
     // `B2331`: an agent is writing this file now.
     const writer = _presence && !doc.pseudo ? _presence.writer(path) : '';
     tab.classList.toggle('is-agent', !!writer);
@@ -782,7 +786,7 @@ function _drawTabs(g) {
     name.type = 'button';
     // `B2576`: the file's kind at a glance, as in the tree.
     if (!_pseudo(path)) name.appendChild(_fileIcon(path, 14));
-    else name.appendChild(_svg(doc.kind === 'timeline' ? 'history' : doc.kind === 'refactor' ? 'review' : 'preview', 14));
+    else name.appendChild(_svg(doc.kind === 'timeline' ? 'history' : doc.kind === 'refactor' ? 'review' : doc.kind === 'design' ? 'design' : 'preview', 14));
     name.appendChild(_el('span', 'cde-tab-label', _docLabel(doc)));
     // `B2579`: the side's preview tab, which the next file opened from the tree replaces.
     const peek = g.peek === path;
@@ -844,6 +848,11 @@ function _drawTabs(g) {
   if (_docs.get(g.active)?.kind === 'text' && _ext(g.active) === 'md') {
     const pv = _ibtn('preview', 'Preview Markdown', () => _preview(g.active), 'cde-tab-act');
     g.tabs.appendChild(pv);
+  }
+  if (_docs.get(g.active)?.kind === 'text' && DM.designable(g.active)) {
+    const dz = _ibtn('design', 'Design: draw this page beside the code', () => _design(g.active), 'cde-tab-act');
+    dz.dataset.focus = 'design';
+    g.tabs.appendChild(dz);
   }
   if (!_phone()) {
     if (_groups.length > 1) {
@@ -1059,6 +1068,8 @@ function _edFor(doc, gi) {
       LV.peersField(_cm).field,
       _cm.view.EditorView.updateListener.of((u) => {
         if (u.selectionSet && doc.live) { const r = u.state.selection.main; doc.live.select(r.anchor, r.head); }
+        // `code-ide` P32: a Design tab of this file follows its text and its cursor.
+        if ((u.docChanged || u.selectionSet) && _docs.has(`design:${doc.path}`)) _designFollow(doc.path, u);
       }),
       // `code-ide` P14: the agent's pending hunks, inline, and the person's own lines.
       PD.kit(_cm).comp.of(_pendingExt(doc)),
@@ -1214,6 +1225,9 @@ function _otherView(doc) {
   } else if (doc.kind === 'preview') {
     box.classList.add('cde-md');
     _paintPreview(doc, box);
+  } else if (doc.kind === 'design') {
+    box.classList.add('cde-design-tab');
+    box.appendChild(_designerOf(doc).node);
   } else if (doc.kind === 'timeline') {
     box.classList.add('cde-timeline-tab');
     _paintTimeline(doc, box);
@@ -1249,6 +1263,49 @@ function _preview(path) {
   const gi = _phone() ? 0 : 1;
   if (!_phone()) _ensureGroups(2);
   _show(gi, key);
+}
+
+/* ───────────── `code-ide` P32: the Design tab ───────────── */
+
+/** The view of a page's design, beside its code (the code on the left). */
+function _design(path) {
+  if (!DM.designable(path)) return;
+  const key = `design:${path}`;
+  if (!_docs.has(key)) _docs.set(key, { path: key, of: path, kind: 'design', design: true, pseudo: true, ed: [], size: 0 });
+  if (_phone()) { _show(0, key); return; }
+  _ensureGroups(2);
+  if (_groups[0].active !== path) _show(0, path);
+  _show(1, key);
+}
+
+/** The editor view of `path` on screen, the one the designer changes. */
+function _sourceView(path) {
+  for (const g of _groups) if (g.active === path && g.view && !g.view.dom.hidden) return g.view;
+  return null;
+}
+
+/** One designer per Design tab, kept while the tab is open. */
+function _designerOf(doc) {
+  if (!doc.designer) {
+    const source = _docs.get(doc.of);
+    doc.designer = designView({
+      cm: _cm, path: doc.of, project: _project,
+      source: () => _sourceView(doc.of),
+      api: (p, o) => _api(p, o),
+      ask: (view) => { if (source) _inlineAt(source, view); },
+      ui: { el: _el, btn: (t, f, c) => _btn(t, f, c), ibtn: (i, l, f, c) => _ibtn(i, l, f, c) },
+      announce: _announce,
+    });
+  }
+  return doc.designer;
+}
+
+/** The source changed or its cursor moved: the designs of it follow. */
+function _designFollow(path, u) {
+  const d = _docs.get(`design:${path}`);
+  if (!d || !d.designer) return;
+  if (u.docChanged) d.designer.update();
+  if (u.selectionSet && !u.transactions.some((tr) => tr.isUserEvent('select.design'))) d.designer.follow(u.state);
 }
 
 function _refreshPreviews(path) {
@@ -1313,6 +1370,7 @@ function _dropDoc(path) {
   if (!doc) return;
   if (doc.blob) URL.revokeObjectURL(doc.blob);
   if (doc.mv) { doc.mv.destroy(); doc.mv = null; }   // `B2582`: a timeline's comparison
+  if (doc.designer) { doc.designer.dispose(); doc.designer = null; }   // `code-ide` P32
   for (const mv of doc.mvs || []) mv.destroy();      // `B2588`: a refactor preview's
   if (doc.mvs) doc.mvs = [];
   if (doc.baseTimer) { clearTimeout(doc.baseTimer); doc.baseTimer = 0; _postBase(doc); }
@@ -3531,6 +3589,7 @@ function _commands() {
     ['Redo', 'Ctrl+Shift+Z', run((view) => _cm.commands.redo(view))],
     ['Next problem', 'F8', run((view) => _cm.lint.nextDiagnostic(view))],
     ['Markdown preview', '', () => { if (_ext(g()?.active || '') === 'md') _preview(g().active); }],
+    ['Design view of this page', '', () => { if (DM.designable(g()?.active || '')) _design(g().active); }],
     ['Find in file', 'Ctrl+F', run((view) => _cm.search.openSearchPanel(view))],
     ['Toggle comment', 'Ctrl+/', run((view) => _cm.commands.toggleComment(view))],
     ['Fold all', 'Ctrl+Alt+[', run((view) => _cm.language.foldAll(view))],

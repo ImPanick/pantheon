@@ -54877,3 +54877,34 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .mention-list[hidden] { display: none; }
 .mention-list li { padding: 5px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mention-list li[aria-selected="true"], .mention-list li:hover { background: color-mix(in srgb, var(--fg) 9%, transparent); }
+
+/* `code-ide` P32: the Design tab, beside the editor. The canvas is the page's own document in a sandboxed frame; its
+   width is a device's or the pane's, scaled down to fit. Existing tokens only. */
+.cde-other-in.cde-design-tab { padding: 0; align-items: stretch; gap: 0; overflow: hidden; }
+.cde-design { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--ctl-text); }
+.cde-design-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--ctl-edge); flex-wrap: wrap; }
+.cde-design-widths { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--ctl-tint); }
+.cde-design-width[aria-pressed="true"], .cde-design-pick[aria-pressed="true"] { background: var(--ctl-accent); color: var(--ctl-on-accent); }
+.cde-design-note { font-size: 12px; color: var(--ctl-text-3); margin-left: auto; }
+.cde-design-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 148px minmax(0, 1fr) 236px; }
+.cde-design-palette, .cde-design-props { overflow: auto; padding: 8px 10px; font-size: 12.5px; }
+.cde-design-palette { border-right: 1px solid var(--ctl-edge); }
+.cde-design-props { border-left: 1px solid var(--ctl-edge); display: flex; flex-direction: column; gap: 6px; }
+.cde-design-h { margin: 10px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ctl-text-3); }
+.cde-design-items { display: flex; flex-direction: column; gap: 4px; }
+.cde-design-item { justify-content: flex-start; cursor: grab; touch-action: none; }
+.cde-design-stage { position: relative; overflow: auto; background: var(--ctl-tint); }
+.cde-design-wrap { position: relative; margin: 0 auto; transform-origin: top left; background: Canvas; }
+.cde-design-wrap.is-device { box-shadow: 0 0 0 1px var(--ctl-edge); }
+.cde-design-frame { display: block; width: 100%; height: 100%; border: 0; background: Canvas; }
+.cde-design-shield { position: absolute; inset: 0; cursor: copy; }
+.cde-design-ghost { position: fixed; z-index: var(--ctl-z-pop); pointer-events: none; padding: 4px 8px; border-radius: 6px; font-size: 12px; background: var(--ctl-accent); color: var(--ctl-on-accent); }
+.cde-design-sel { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cde-design-tag { font-size: 12.5px; color: var(--ctl-accent); }
+.cde-design-move { cursor: grab; touch-action: none; }
+.cde-design-field { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 6px; }
+.cde-design-label { color: var(--ctl-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cde-design-input { min-width: 0; font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--ctl-edge); background: var(--ctl-tint); color: var(--ctl-text); }
+textarea.cde-design-input { min-height: 56px; resize: vertical; }
+.cde-design-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; }
+.cde-design-empty { margin: 8px 0; color: var(--ctl-text-3); }
