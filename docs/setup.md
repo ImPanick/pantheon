@@ -2021,6 +2021,67 @@ monitoring how **your** servers and network are doing, so the agent can answer
   datasource (Connections → Data sources, the end of the datasource's address).
   Pantheon asks through Grafana's datasource proxy, so a Grafana service-account
   token with the Viewer role is the whole credential.
+- **InfluxDB** — 1.x (InfluxQL; give the database, Telegraf's is `telegraf`),
+  2.x (Flux; give the organization and bucket, sign in with a read token) or
+  3.x (SQL or InfluxQL; give the database and a token).
+- **Graphite** — graphite-web or carbonapi, by its base address.
+- **Zabbix** — the frontend's address (`https://zabbix.lan/zabbix`) or the
+  API's `.php`. Sign in with an API token (6.4 and later in the header, 5.4 to
+  6.2 in the request; Pantheon tries both), or a user name and password, which
+  signs in and out for each read. A user in a read-only role is enough.
+- **Datadog** — the site's API address (`https://api.datadoghq.com`,
+  `api.datadoghq.eu`, `api.us5.datadoghq.com`…), sign-in Bearer token, then the
+  API key and an application key (scoped read-only if you like).
+- **Elasticsearch or OpenSearch** — the cluster's address, which of the two,
+  how it is asked (ES|QL or SQL; SQL or PPL), and Metricbeat's index pattern
+  (`metricbeat-*`). Sign in with a user name and password, or an API key in the
+  encoded form Kibana shows (sent as `ApiKey`).
+- **New Relic** — `https://api.newrelic.com` (or `api.eu.newrelic.com`), a
+  user API key and the account id.
+- **Amazon CloudWatch** — the region's monitoring endpoint
+  (`https://monitoring.us-east-1.amazonaws.com`), the region, and an access key
+  pair (sign-in *User name and password*: the access key id, then the secret
+  access key) for an IAM user or role holding `CloudWatchReadOnlyAccess`.
+  Pantheon signs each request with Signature Version 4 itself; no SDK.
+- **Azure Monitor** — `https://management.azure.com`, the subscription id, and
+  an app registration with the *Monitoring Reader* role on the subscription:
+  its OAuth 2.0 token endpoint (v2) from the registration's *Endpoints*, and
+  its client id and a client secret as the user name and password.
+- **Google Cloud Monitoring** — `https://monitoring.googleapis.com`, sign-in
+  *Bearer token*, and a service account's whole JSON key (role *Monitoring
+  Viewer*) pasted as the secret; the project is the key's unless you name one.
+
+An InfluxDB, Graphite or Zabbix source is asked in its own language:
+`query` takes InfluxQL, Flux or SQL as linked, a Graphite render target (or
+`range`, over the last minutes, summarised per series), or words in a Zabbix
+item's name or key with their last value. `health` reads Telegraf's `cpu`,
+`mem` and `disk` per host from an InfluxDB with the device bounds, lists a
+Zabbix's problems by host with hosts whose interface Zabbix cannot reach, and
+shows the top of a Graphite's tree. A Zabbix's problems are its `alerts`, and
+the alert watcher reads them like a Prometheus's: high and disaster count as
+critical, warning and average as warning, so a Zabbix disaster can open an
+Apollo goal.
+
+Datadog's `query` and `range` take a metrics query (`avg:system.cpu.user{*} by
+{host}`), summarised per series; its `health` is how many hosts report and the
+monitors alerting or warning, and those monitors are its `alerts` (Alert is
+critical). Elasticsearch's `health` is the cluster's status and Metricbeat's
+CPU, memory and fullest disk per host over the last 10 minutes; `query` is
+ES|QL or SQL, OpenSearch's SQL or PPL. New Relic's `query` is NRQL; `health`
+reads `SystemSample` per host, and its open incidents (`NrAiIncident`) are its
+`alerts`, critical and high as critical.
+
+CloudWatch's `query` and `range` take Metrics Insights SQL
+(`SELECT AVG(CPUUtilization) FROM SCHEMA("AWS/EC2", InstanceId) GROUP BY
+InstanceId`), summarised per series; its `health` and `alerts` are the alarms
+in ALARM (as warnings: Settings → Alerts → *Warning and critical* opens goals
+for them). Azure Monitor's `query` takes a resource id, a bar and metric names
+(`/subscriptions/…/virtualMachines/vm1 | Percentage CPU`); its `health` and
+`alerts` are the fired alerts in the subscription, Sev0 and Sev1 critical.
+Google Cloud Monitoring answers PromQL, so it is read like a Prometheus —
+`query`, `range`, `health`, `devices`, `anomalies` — and `health` falls back
+to Compute Engine's own CPU per instance when no host exporter reports. Tokens
+are kept in memory until shortly before they expire.
 
 Sign-in is none, a bearer token or a user name and password. The secret is
 sealed at rest, sent once from the form and never shown again. A private CA is
@@ -2078,6 +2139,61 @@ A native install runs the store itself and names it with
 `PANTHEON_TELEMETRY_STORE`. The Swarm stack and the Helm chart do not carry it
 yet.
 
+#### Watch a device — gear with nothing to install
+
+Switches, routers, firewalls, UPSes, PDUs, server BMCs, Proxmox and websites
+cannot push. The `telemetry` profile also runs the industry's collectors beside
+the store, unpublished, and the store polls through them:
+
+| Collector | For |
+|---|---|
+| `snmp_exporter` 0.31.0 | anything SNMP: switches, routers, firewalls, APs, UPSes, PDUs, NAS, printers. v1, v2c or v3, with any of the 47 modules it ships (`if_mib` and `system` by default; `apcups` and `ups_mib` for UPSes; `dell_network`, `arista_sw`, `cisco_device`, `mikrotik`, `synology`, `paloalto_fw`, `ubiquiti_unifi` and the rest) |
+| `blackbox_exporter` 0.30.0 | ping, HTTP(S) status, latency and TLS expiry, and TCP ports. It holds `NET_RAW` and no other capability |
+| `ipmi_exporter` 1.11.1 | a server's BMC over IPMI: sensors, fans, PSUs, power draw, chassis state |
+| `idrac_exporter` 3.1.0 | a server's BMC over Redfish: Dell iDRAC, HPE iLO, Lenovo XClarity |
+| `prometheus-pve-exporter` 3.12.0 | Proxmox VE through an API token |
+
+1. Start them with the store: `docker compose --profile telemetry up -d`.
+2. Settings → Telemetry → Watch a device: pick what it is, name it, give its
+   address and its read-only credentials, and press **Watch it**. The first poll
+   lands within a minute, and the list shows whether each device answers.
+3. Ask the agent how things are (`telemetry health` or `devices`). It names
+   the device the way you did.
+
+Give read-only accounts: SNMPv3 with a read-only view (or a read-only
+community), a user-level BMC login, a Proxmox API token with the `PVEAuditor`
+role. Pantheon keeps the credentials sealed and writes them, with the device
+lists, to `data/telemetry-targets/`, which the collectors mount read-only. A
+watched device makes the bundled store a source even with Receive off. Nothing
+is polled until you add a device.
+
+**A Prometheus endpoint** is anything that already serves a `/metrics` page:
+an OPNsense or pfSense `node_exporter` plugin, Netdata, an app. The store
+scrapes it itself, with no collector. Give `host:port`, or paste the whole
+address (`http://10.10.0.1:19999/api/v1/allmetrics?format=prometheus`): the
+scheme, the path and any parameters are kept. Untick *Check its TLS
+certificate* for a self-signed one; that endpoint goes in a second list whose
+job skips the check. An endpoint that needs a sign-in cannot be scraped this
+way; push it with a sender instead.
+
+#### Add a device — a setup to paste for every kind
+
+Settings → Telemetry → Receive → *What you are adding* holds a setup for each
+common thing, already holding this Pantheon's address and the sender token
+just made:
+
+| Group | Setups |
+|---|---|
+| Hosts | Linux (Grafana Alloy in Docker, reading the host's `/proc`, `/sys` and disks), a Docker host with every container (Alloy's cAdvisor), Windows (Alloy, PowerShell), macOS (Homebrew), Kubernetes (`kube-prometheus-stack` with the token in a Secret) |
+| Databases and services | PostgreSQL, MySQL or MariaDB, Redis or Valkey, MongoDB (each inside Alloy), nginx (`stub_status` exporter) |
+| Hardware on a host | NVIDIA GPUs, AMD GPUs (ROCm), disks' SMART health, a UPS on USB through NUT; each exporter listens on loopback and Alloy sends it |
+| A sender you already run | Prometheus, Grafana Alloy, Telegraf, the OpenTelemetry Collector or an OTel SDK, Vector, Fluent Bit |
+| Gear with nothing to install | Proxmox (a `PVEAuditor` token), Dell iDRAC (a read-only user), a switch or router (SNMPv3 view, group and user), an APC UPS card, OPNsense or pfSense, a website, any `/metrics` page. Picking one also sets Watch a device to that kind |
+
+Alloy carries the industry exporters inside it, so one container replaces an
+exporter plus a sender, and it names the device by its host name. Every image
+a setup runs is pinned.
+
 #### Alerts — an alert becomes work
 
 One copy of Pantheon reads every enabled source's alerts every 30 seconds — the
@@ -2098,6 +2214,21 @@ The bundled store ships starter rules in `docker/prometheus/rules/hosts.yml`:
 `InstanceDown` and `DiskAlmostFull` (critical); `DiskWillFillIn24h`,
 `HighMemory`, `HighCPU` and `NetworkErrors` (warning). Edit them freely and
 check with `promtool check rules`.
+
+`docker/prometheus/rules/devices.yml` adds 67 device rules, made from the same
+queries and bounds the agent reads with `devices`, so an alert and the agent
+agree. Critical: a UPS on battery (after 2 minutes), with under 10 minutes of
+runtime, or with a bad battery; a sensor, PSU, fan, drive, DIMM or controller
+in warning or critical behind a BMC; a Proxmox node or Kubernetes node down; a
+probe failing (2 minutes); a database or web server unreachable; a disk failing
+SMART; an NVIDIA XID or AMD uncorrectable ECC error. Warning: a certificate
+under 14 days (after an hour), ports enabled but down, interface errors,
+crash-looping containers, hot GPUs and disks, worn SSDs, full storage, guests
+in no backup job, and the rest. Each carries `device_kind`, so the alert lead
+reads that kind first. The file is generated; regenerate it with
+`python -m src.telemetry_kinds --rules > docker/prometheus/rules/devices.yml`,
+and put an install's own bounds in a file beside it. A rule over metrics no
+sender pushes stays quiet.
 
 **Hosts.** Settings → Telemetry → Hosts lists every host of a source, problems
 first, from the same numbers the agent reads. `GET /api/telemetry/health`

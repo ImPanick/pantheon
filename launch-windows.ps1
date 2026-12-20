@@ -136,7 +136,7 @@ Write-Step "Installing dependencies (first run can take a few minutes)"
 & $venvPy -m pip install -r requirements.txt
 if ($LASTEXITCODE -ne 0) { Fail "Dependency install failed. Scroll up for the pip error." }
 
-# 3b. The built-in Browser MCP server (B2615), at the version package.json pins,
+# 3b. The built-in Browser MCP server (B2632), at the version package.json pins,
 #     from the lockfile. Re-run only when the lockfile changes. Without Node.js
 #     the rest of Pantheon still works; only browser automation waits for it.
 $npmCmd = Get-Command npm -ErrorAction SilentlyContinue
@@ -161,7 +161,7 @@ Write-Step "Running first-time setup"
 & $venvPy setup.py
 if ($LASTEXITCODE -ne 0) { Fail "setup.py failed." }
 
-# 4b. The local embedding model (B2618), downloaded once so memory and document
+# 4b. The local embedding model (B2635), downloaded once so memory and document
 #     search are semantic from the first start, as in the Docker image. Skipped
 #     when it is already on disk; a failed download never stops the launch.
 Write-Step "Checking the local embedding model"

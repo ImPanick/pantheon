@@ -405,6 +405,11 @@ composed.
 | [ChromaDB](https://github.com/chroma-core/chroma) | `docker.io/chromadb/chroma:latest` | Vector store for memory / RAG | Apache-2.0 |
 | [ntfy](https://github.com/binwiederhier/ntfy) | `docker.io/binwiederhier/ntfy` | Push notifications (self-hosted reminders) | Apache-2.0 / GPL-2.0 (dual) |
 | [Prometheus](https://github.com/prometheus/prometheus) | `docker.io/prom/prometheus:v3.17.0` (profile `telemetry`, off by default) | The store for telemetry pushed at Pantheon (`B2597`) | Apache-2.0 |
+| [snmp_exporter](https://github.com/prometheus/snmp_exporter) | `docker.io/prom/snmp-exporter:v0.31.0` (profile `telemetry`) | Polls SNMP devices for the store (`B2621`) | Apache-2.0 |
+| [blackbox_exporter](https://github.com/prometheus/blackbox_exporter) | `docker.io/prom/blackbox-exporter:v0.30.0` (profile `telemetry`) | Ping, HTTP(S) and TCP probes for the store (`B2621`) | Apache-2.0 |
+| [ipmi_exporter](https://github.com/prometheus-community/ipmi_exporter) | `docker.io/prometheuscommunity/ipmi-exporter:v1.11.1` (profile `telemetry`) | Polls server BMCs over IPMI (`B2621`) | MIT |
+| [idrac_exporter](https://github.com/mrlhansen/idrac_exporter) | `ghcr.io/mrlhansen/idrac_exporter:3.1.0` (profile `telemetry`) | Polls server BMCs over Redfish: iDRAC, iLO, XClarity (`B2621`) | MIT |
+| [prometheus-pve-exporter](https://github.com/prometheus-pve/prometheus-pve-exporter) | `docker.io/prompve/prometheus-pve-exporter:3.12.0` (profile `telemetry`) | Polls Proxmox VE through an API token (`B2621`) | Apache-2.0 |
 
 *Image references measured from `docker-compose.yml:92, 107, 157` on 2026-08-27.
 SearXNG is pinned rather than tracking `latest` because Pantheon waits on its
@@ -1199,7 +1204,7 @@ others ship in nothing:
 | [`@antithesishq/bombadil`](https://github.com/antithesishq/bombadil) `^0.8.1` | `package.json` — `devDependencies` | MIT |
 | [`playwright`](https://github.com/microsoft/playwright) `1.66.1` | `package.json` — `devDependencies` | Apache-2.0 |
 
-*`@playwright/mcp` (`B2615`) is the built-in Browser MCP server. The image
+*`@playwright/mcp` (`B2632`) is the built-in Browser MCP server. The image
 installs it with `npm ci --omit=dev --ignore-scripts` into
 `/opt/pantheon/node/`, and the Windows and macOS launchers into the app's own
 `node_modules/`, so it is on disk from the first boot and runs with node,

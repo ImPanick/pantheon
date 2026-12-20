@@ -104,7 +104,7 @@ _BUILTIN_SERVERS = {
     "email":      ("mcp_servers/email_server.py",      "Built-in: Email"),
 }
 
-# `B2615`. The browser server's package, as `package.json` pins it.
+# `B2632`. The browser server's package, as `package.json` pins it.
 #
 # It was `@playwright/mcp@latest`, and nothing put that package on disk: the
 # image installed node, npm and Chromium but not the server, and
@@ -296,7 +296,7 @@ def builtin_connect_spec(server_id: str, base_dir: str | None = None) -> dict | 
     command = _find_npx()
     kind = "npx"
     if server_id == "builtin_browser":
-        # `B2615`. The installed copy, run by node: no npx, no registry, no
+        # `B2632`. The installed copy, run by node: no npx, no registry, no
         # cache probe. The flags are the same ones npx would have passed.
         cli = vendored_browser_cli(base_dir)
         node = which_tool("node") if cli else None

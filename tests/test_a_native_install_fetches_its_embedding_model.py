@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2618`. A native install downloads the local embedding model, as the image carries it.
+"""`B2635`. A native install downloads the local embedding model, as the image carries it.
 
 Booted from a clean checkout of `89827c7` with no `data/`, a native install
 logged *"FastEmbed init failed: the local embedding model is not downloaded,

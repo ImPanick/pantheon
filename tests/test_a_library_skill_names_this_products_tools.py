@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2617`. A bundled skill written for another harness names this product's tools.
+"""`B2634`. A bundled skill written for another harness names this product's tools.
 
 The 286 vendored skills (`library/ecc/`) were written for Claude Code. When the
 model opened one, `use_skill` put one line above it: *"where it names a tool you

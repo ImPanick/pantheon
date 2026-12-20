@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2618`. Put the local embedding model on disk during a native install.
+"""`B2635`. Put the local embedding model on disk during a native install.
 
 The Docker image bakes it while it is built (`B1712`), so memory and document
 search are semantic on a fresh container. A native install had no such step:

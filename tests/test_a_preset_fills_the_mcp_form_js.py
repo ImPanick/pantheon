@@ -91,7 +91,7 @@ def run(sandbox: Path, script: str) -> dict:
 
 
 def test_the_catalogue_is_the_sixteen_it_now_holds(sandbox):
-    """Fifteen when `P8-45` counted them; `B2616` added Context7 (library docs
+    """Fifteen when `P8-45` counted them; `B2633` added Context7 (library docs
     for the Code page and coding agents) when it moved five presets off
     packages their publishers had retired."""
     out = run(sandbox, """

@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 120 · Depends 14 · total 134
+derived: direct 124 · Depends 14 · total 138
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 113 |
+| `superuser` | 117 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **113 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **117 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -192,6 +192,10 @@ derived: direct 120 · Depends 14 · total 134
 | `routes/telemetry_routes.py` | `remove_telemetry_source` | `DELETE /api/telemetry/sources/{source_id}` | unlinks a source and its credential. `B2595` |
 | `routes/telemetry_routes.py` | `test_telemetry_source` | `POST /api/telemetry/sources/{source_id}/test` | asks the source's build info with its stored credential, from this server, at the admin's own address. `B2595` |
 | `routes/telemetry_routes.py` | `telemetry_receive_status` | `GET /api/telemetry/receive` | whether the bundled Prometheus answers, what it keeps, and which API tokens have pushed telemetry and when, by name. The whole install's senders. `B2597` |
+| `routes/telemetry_routes.py` | `list_watched_devices` | `GET /api/telemetry/watch` | every device the bundled store polls (switches, UPSes, BMCs, Proxmox, websites), its address and whether each answers; of a credential only that one is set. `B2621` |
+| `routes/telemetry_routes.py` | `watch_a_device` | `POST /api/telemetry/watch` | adds a device with its SNMP community, SNMPv3 passwords, BMC login or Proxmox token, written for the collectors that poll it from this server. A credential. `B2621` |
+| `routes/telemetry_routes.py` | `edit_watched_device` | `PATCH /api/telemetry/watch/{target_id}` | changes a watched device's address or credential, or turns its polling off. `B2621` |
+| `routes/telemetry_routes.py` | `stop_watching_a_device` | `DELETE /api/telemetry/watch/{target_id}` | stops polling a device and removes its credential. `B2621` |
 | `routes/telemetry_alert_routes.py` | `telemetry_alerts_status` | `GET /api/telemetry/alerts` | every host's firing alerts across every source, the newest changes and the watcher's last round. The whole install's infrastructure. `B2598` |
 | `routes/label_routes.py` | `admin_catalog` | `GET /api/admin/labels` | the sensitivity-label catalog with every control and where each label's key lives. `B2415` |
 | `routes/label_routes.py` | `admin_add` | `POST /api/admin/labels` | adds a sensitivity label, which decides how every user's chats under it are stored. `B2415` |
@@ -621,11 +625,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **113 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **117 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  113 superuser sites moved. The only way to let someone keep the instance up was to make
+  117 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

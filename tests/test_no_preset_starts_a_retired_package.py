@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2616`. No MCP preset starts a package its publisher has retired.
+"""`B2633`. No MCP preset starts a package its publisher has retired.
 
 **What was measured.** `npm view <package> deprecated` on 2026-12-20 for each of
 the fifteen presets in `static/js/settings/mcpPresets.js`. Five answered with a

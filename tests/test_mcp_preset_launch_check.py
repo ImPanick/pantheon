@@ -259,7 +259,7 @@ def _catalogue():
 
 def test_every_preset_is_accepted_by_the_forms_own_route_and_refused_on_the_agent_path(monkeypatch):
     """Why the picker says what it says. With the person's values filled in,
-    `POST /api/mcp/servers` stores every one of the sixteen (fifteen until `B2616` added Context7); asked about the
+    `POST /api/mcp/servers` stores every one of the sixteen (fifteen until `B2633` added Context7); asked about the
     same registration, `manage_mcp`'s rule refuses every one of them."""
     import unittest.mock as mock
     from core.database import McpServer

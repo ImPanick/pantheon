@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2615`. The built-in browser server is installed, pinned, from the first boot.
+"""`B2632`. The built-in browser server is installed, pinned, from the first boot.
 
 **What was measured.** A clean checkout of `dev` at `89827c7`, its requirements
 installed, booted with no `data/`: RAG, Image Generation and Email connected,

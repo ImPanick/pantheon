@@ -153,7 +153,7 @@ else
   echo "▶ Python packages up to date — skipping install"
 fi
 
-# The built-in Browser MCP server (B2615), at the version package.json pins,
+# The built-in Browser MCP server (B2632), at the version package.json pins,
 # from the lockfile. Re-run only when the lockfile changes. Without Node.js the
 # rest of Pantheon still works; only browser automation waits for it.
 if command -v npm >/dev/null 2>&1; then
@@ -186,7 +186,7 @@ fi
 echo "▶ Preparing Pantheon…"
 PANTHEON_SKIP_RUN_HINT=1 ./venv/bin/python setup.py
 
-# The local embedding model (B2618), downloaded once so memory and document
+# The local embedding model (B2635), downloaded once so memory and document
 # search are semantic from the first start, as in the Docker image. Skipped when
 # it is already on disk; a failed download never stops the launch.
 ./venv/bin/python scripts/fetch-embedding-model.py || true

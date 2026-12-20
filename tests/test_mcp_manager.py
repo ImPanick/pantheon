@@ -15,7 +15,7 @@ def test_playwright_mcp_connection_error_includes_install_hint():
 
     assert "package not found" in msg
     assert "Browser MCP could not start" in msg
-    # `B2615`: the fix is the pinned install the launchers and image run.
+    # `B2632`: the fix is the pinned install the launchers and image run.
     assert "npm ci --omit=dev --ignore-scripts" in msg
     assert "restart Pantheon" in msg
 

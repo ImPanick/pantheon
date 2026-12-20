@@ -38,7 +38,7 @@ RUN bash /usr/local/bin/build-realesrgan-wheels.sh /wheels
 # each file is the same token stream before it writes it — a file it cannot
 # prove stops the build. acorn is the `dependencies` entry it needs, at an
 # exact version whose sha512 `npm ci` checks (`@playwright/mcp`, the other one,
-# is installed again in the app's stage, `B2615`). The
+# is installed again in the app's stage, `B2632`). The
 # stage runs on the base the other two use, with Debian's node (the one the
 # app's stage installs below), so no new image enters the build.
 FROM python:3.14.10-slim AS js-without-comments
@@ -134,7 +134,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* /tmp/kasmvncserver.deb \
     && install -d -m 1777 /tmp/.X11-unix
 
-# `B2615`. The built-in Browser MCP server, installed from the lockfile at the
+# `B2632`. The built-in Browser MCP server, installed from the lockfile at the
 # version `package.json` pins (`@playwright/mcp`), so it is on disk from the
 # first boot. Before this nothing installed it, `BROWSER_MCP_REQUIRE_CACHE`
 # (`Law 16`) would not fetch it at boot, and every fresh container skipped the

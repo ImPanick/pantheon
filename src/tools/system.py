@@ -39,7 +39,7 @@ USE_SKILL_LIBRARY_NOTE = (
     "use the closest tool you have, and skip a step no tool of yours can do._"
 )
 
-#: `B2617`. The other harness's tool names the vendored skills use, and this
+#: `B2634`. The other harness's tool names the vendored skills use, and this
 #: product's tool for each. "Use the closest tool you have" asked a model to
 #: work out that `MultiEdit` is `edit_file` and `Task` is `subtask` — a fair
 #: ask of a frontier model and a coin toss for the small local ones Pantheon is
@@ -61,7 +61,7 @@ _FOREIGN_MCP_PREFIXES = (("mcp__memory__", "manage_memory"),
 
 
 def library_tool_names(md: str) -> str:
-    """`B2617`. One line naming this product's tool for each foreign tool name
+    """`B2634`. One line naming this product's tool for each foreign tool name
     *md* uses, or "" when it uses none.
 
     A capitalised word is common prose ("Read the file first"), so a plain

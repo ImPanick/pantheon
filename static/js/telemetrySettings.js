@@ -10,8 +10,9 @@
 // (`routes/telemetry_routes.py`).
 
 import { invalidateSettings } from './appConfig.js';
+import { RECIPES, recipe } from './telemetryRecipes.js';
 const $ = (id) => document.getElementById(id);
-const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana' };
+const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana', influxdb: 'InfluxDB', graphite: 'Graphite', zabbix: 'Zabbix', datadog: 'Datadog', elasticsearch: 'Elasticsearch / OpenSearch', newrelic: 'New Relic', cloudwatch: 'Amazon CloudWatch', azuremonitor: 'Azure Monitor', gcp: 'Google Cloud Monitoring' };
 const AUTH_WORDS = { none: 'no sign-in', bearer: 'bearer token', basic: 'user name and password' };
 let _wired = false;
 let _editing = null;   // the source being edited, or null when linking a new one
@@ -66,6 +67,50 @@ function _showFields() {
   const auth = $('telemetry-auth')?.value || 'none';
   const uidRow = $('telemetry-uid-row');
   if (uidRow) uidRow.hidden = kind !== 'grafana';
+  // `B2629`: an InfluxDB's version decides which of its fields show.
+  const version = $('telemetry-influx-version')?.value || '1';
+  const show = (id, on) => { const n = $(id); if (n) n.hidden = !on; };
+  show('telemetry-influx-row', kind === 'influxdb');
+  show('telemetry-influx-db-field', version !== '2');
+  show('telemetry-influx-org-field', version === '2');
+  show('telemetry-influx-bucket-field', version === '2');
+  show('telemetry-influx-lang-field', version === '3');
+  // `B2630`: Elasticsearch's flavour and index, New Relic's account, Datadog's second key.
+  show('telemetry-es-row', kind === 'elasticsearch');
+  show('telemetry-nr-row', kind === 'newrelic');
+  show('telemetry-appkey-field', kind === 'datadog' && auth === 'bearer');
+  const esLang = $('telemetry-es-lang');
+  if (esLang) {
+    const flavor = $('telemetry-es-flavor')?.value || 'elasticsearch';
+    const allowed = flavor === 'opensearch' ? ['sql', 'ppl'] : ['esql', 'sql'];
+    [...esLang.options].forEach((o) => { o.hidden = !allowed.includes(o.value); });
+    if (!allowed.includes(esLang.value)) esLang.value = allowed[0];
+  }
+  // `B2631`: the clouds' own fields and names for their keys.
+  show('telemetry-cloud-row', ['cloudwatch', 'azuremonitor', 'gcp'].includes(kind));
+  show('telemetry-aws-region-field', kind === 'cloudwatch');
+  show('telemetry-az-sub-field', kind === 'azuremonitor');
+  show('telemetry-az-token-field', kind === 'azuremonitor');
+  show('telemetry-gcp-project-field', kind === 'gcp');
+  const userLabel = $('telemetry-username-label');
+  if (userLabel) {
+    userLabel.textContent = { cloudwatch: 'Access key id', azuremonitor: 'Client (application) id' }[kind] || 'User name';
+  }
+  const secretLabel = $('telemetry-secret-label');
+  if (secretLabel) {
+    secretLabel.textContent = { datadog: 'API key', newrelic: 'User API key',
+      elasticsearch: auth === 'bearer' ? 'API key (encoded)' : 'Password',
+      cloudwatch: 'Secret access key', azuremonitor: 'Client secret',
+      gcp: 'Service account JSON key' }[kind] || 'Token or password';
+  }
+  const url = $('telemetry-url');
+  if (url) {
+    url.placeholder = { influxdb: 'http://192.168.1.20:8086', graphite: 'http://192.168.1.20:8080',
+      zabbix: 'https://zabbix.lan/zabbix', datadog: "Your Datadog site's API address",
+      elasticsearch: 'https://es.lan:9200', newrelic: "Your region's NerdGraph address",
+      cloudwatch: "Your region's CloudWatch monitoring endpoint", azuremonitor: 'Azure Resource Manager address',
+      gcp: 'Cloud Monitoring API address' }[kind] || 'http://192.168.1.20:9090';
+  }
   const userField = $('telemetry-username-field');
   if (userField) userField.hidden = auth !== 'basic';
   const secretField = $('telemetry-secret-field');
@@ -79,8 +124,12 @@ function _showFields() {
 
 function _resetForm() {
   _editing = null;
-  ['telemetry-name', 'telemetry-url', 'telemetry-uid', 'telemetry-username', 'telemetry-secret']
+  ['telemetry-name', 'telemetry-url', 'telemetry-uid', 'telemetry-username', 'telemetry-secret',
+    'telemetry-influx-db', 'telemetry-influx-org', 'telemetry-influx-bucket', 'telemetry-es-index',
+    'telemetry-nr-account', 'telemetry-appkey', 'telemetry-aws-region', 'telemetry-az-sub', 'telemetry-az-token',
+    'telemetry-gcp-project']
     .forEach((id) => { const n = $(id); if (n) n.value = ''; });
+  const iv = $('telemetry-influx-version'); if (iv) iv.value = '1';
   const kind = $('telemetry-kind'); if (kind) kind.value = 'prometheus';
   const auth = $('telemetry-auth'); if (auth) auth.value = 'none';
   const title = $('telemetry-form-title'); if (title) title.textContent = 'Link a source';
@@ -95,6 +144,14 @@ function _edit(source) {
   $('telemetry-kind').value = source.kind;
   $('telemetry-url').value = source.url;
   $('telemetry-uid').value = source.datasource_uid || '';
+  const o = source.options || {};
+  [['telemetry-influx-version', o.version || '1'], ['telemetry-influx-db', o.database || ''],
+    ['telemetry-influx-org', o.org || ''], ['telemetry-influx-bucket', o.bucket || ''],
+    ['telemetry-influx-lang', o.language || 'sql'], ['telemetry-es-flavor', o.flavor || 'elasticsearch'],
+    ['telemetry-es-lang', o.language || 'esql'], ['telemetry-es-index', o.index || ''],
+    ['telemetry-nr-account', o.account_id || ''], ['telemetry-aws-region', o.region || ''],
+    ['telemetry-az-sub', o.subscription_id || ''], ['telemetry-az-token', o.token_endpoint || ''],
+    ['telemetry-gcp-project', o.project_id || '']].forEach(([id, v]) => { const n = $(id); if (n) n.value = v; });
   $('telemetry-auth').value = source.auth;
   $('telemetry-username').value = source.username || '';
   $('telemetry-secret').value = '';
@@ -106,22 +163,48 @@ function _edit(source) {
   $('telemetry-name').focus();
 }
 
-// `B2597`. What each sender's configuration says, with this Pantheon's own
-// address and the token just made (or a place to put one).
-const SNIPPETS = {
-  prometheus: (o, t) => `remote_write:\n  - url: ${o}/api/v1/write\n    authorization:\n      credentials: ${t}\n`,
-  alloy: (o, t) => `prometheus.remote_write "pantheon" {\n  endpoint {\n    url          = "${o}/api/v1/write"\n    bearer_token = "${t}"\n  }\n}\n`,
-  telegraf: (o, t) => `[[outputs.http]]\n  url = "${o}/api/v1/write"\n  method = "POST"\n  data_format = "prometheusremotewrite"\n  [outputs.http.headers]\n    Content-Type = "application/x-protobuf"\n    Content-Encoding = "snappy"\n    X-Prometheus-Remote-Write-Version = "0.1.0"\n    Authorization = "Bearer ${t}"\n`,
-  otel: (o, t) => `exporters:\n  otlphttp/pantheon:\n    metrics_endpoint: ${o}/v1/metrics\n    headers:\n      Authorization: "Bearer ${t}"\n\nservice:\n  pipelines:\n    metrics:\n      exporters: [otlphttp/pantheon]\n`,
-};
+// `B2597`, `B2622`. What to paste: a recipe from `telemetryRecipes.js`, with
+// this Pantheon's own address and the token just made (or a place to put
+// one). A recipe for gear with nothing to install also picks that kind under
+// Watch a device.
+function _fillRecipes() {
+  const sel = $('telemetry-snippet-kind');
+  if (!sel || sel.dataset.filled) return;
+  const keep = sel.value;
+  sel.textContent = '';
+  const groups = new Map();
+  RECIPES.forEach((r) => {
+    if (!groups.has(r.group)) {
+      const g = document.createElement('optgroup');
+      g.label = r.group;
+      groups.set(r.group, g);
+      sel.appendChild(g);
+    }
+    const o = document.createElement('option');
+    o.value = r.id;
+    o.textContent = r.title;
+    groups.get(r.group).appendChild(o);
+  });
+  sel.value = RECIPES.some((r) => r.id === keep) ? keep : RECIPES[0].id;
+  sel.dataset.filled = '1';
+}
 
 function _drawSnippet() {
   const box = $('telemetry-snippet');
-  const kind = $('telemetry-snippet-kind')?.value || 'prometheus';
   if (!box) return;
+  const r = recipe($('telemetry-snippet-kind')?.value);
   const token = _senderToken || 'pan_your_sender_token';
-  box.value = (SNIPPETS[kind] || SNIPPETS.prometheus)(window.location.origin, token);
+  box.value = r.setup(window.location.origin, token);
   const note = $('telemetry-snippet-note');
+  if (r.kind === 'watch') {
+    const preset = $('telemetry-watch-preset');
+    if (preset && r.watch && [...preset.options].some((o) => o.value === r.watch)) {
+      preset.value = r.watch;
+      _showWatchFields();
+    }
+    if (note) note.textContent = 'Nothing to install on it. Do the steps above on the device, then add it under Watch a device, which is set to this kind now.';
+    return;
+  }
   if (note) {
     note.textContent = _senderToken
       ? 'This token is shown once. Copy the configuration now; Settings → API tokens can delete it.'
@@ -230,13 +313,22 @@ async function _loadHosts() {
     });
     pick.value = keep;
   }
+  if (d.summary) {
+    // `B2629`: an InfluxDB, Graphite or Zabbix source, as the agent reads it.
+    if (summary) summary.textContent = '';
+    const pre = _el('pre', 'telemetry-backend-summary', d.summary);
+    list.appendChild(pre);
+    return;
+  }
   const hosts = d.hosts || [];
   const down = hosts.filter((h) => h.up === false).length;
   const flagged = hosts.filter((h) => (h.attention || []).length || (h.alerts || []).length).length;
   if (summary) {
     summary.textContent = hosts.length
       ? `${hosts.length} hosts, ${down} down, ${flagged} needing attention.`
-      : 'No host answered with an instance label. Is node_exporter or windows_exporter scraped?';
+      : ((d.devices || []).length
+        ? 'No host answered with an instance label; the devices below did.'
+        : 'No host answered with an instance label. Is node_exporter or windows_exporter scraped?');
   }
   hosts.forEach((h) => {
     const reasons = (h.attention || []).concat((h.alerts || []).map((a) => `alert ${a.alertname}`));
@@ -246,6 +338,26 @@ async function _loadHosts() {
     if (reasons.length) row.appendChild(_el('span', 'git-host-since', reasons.join('; ')));
     list.appendChild(row);
   });
+  // `B2620`: everything that is not a host, grouped by kind, problems first.
+  const devices = d.devices || [];
+  if (devices.length) {
+    const needing = devices.filter((v) => (v.attention || []).length || (v.alerts || []).length).length;
+    list.appendChild(_el('p', 'git-hosts-empty',
+      `${devices.length} devices beyond hosts, ${needing} needing attention.`));
+    let title = '';
+    devices.slice().sort((a, b) => a.title.localeCompare(b.title)).forEach((v) => {
+      if (v.title !== title) {
+        title = v.title;
+        list.appendChild(_el('p', 'telemetry-kind-title', title));
+      }
+      const reasons = (v.attention || []).concat((v.alerts || []).map((a) => `alert ${a.alertname}`));
+      const row = _el('div', `git-host-row${reasons.length ? ' telemetry-host-attention' : ''}`);
+      row.appendChild(_el('span', 'git-host-name', v.name));
+      row.appendChild(_el('span', 'git-host-user', v.line || 'no readings'));
+      if (reasons.length) row.appendChild(_el('span', 'git-host-since', reasons.join('; ')));
+      list.appendChild(row);
+    });
+  }
 }
 
 // `B2598`. Where Alertmanager or Grafana hands alerts in.
@@ -434,9 +546,28 @@ async function _save() {
     auth,
     username: $('telemetry-username').value.trim(),
   };
+  const v = (id) => (($(id) || {}).value || '').trim();
+  if (body.kind === 'influxdb') {
+    body.options = { version: v('telemetry-influx-version') || '1', database: v('telemetry-influx-db'),
+      org: v('telemetry-influx-org'), bucket: v('telemetry-influx-bucket'), language: v('telemetry-influx-lang') };
+  }
+  if (body.kind === 'elasticsearch') {
+    body.options = { flavor: v('telemetry-es-flavor'), language: v('telemetry-es-lang'), index: v('telemetry-es-index') };
+  }
+  if (body.kind === 'newrelic') body.options = { account_id: v('telemetry-nr-account') };
+  if (body.kind === 'cloudwatch') body.options = { region: v('telemetry-aws-region') };
+  if (body.kind === 'azuremonitor') {
+    body.options = { subscription_id: v('telemetry-az-sub'), token_endpoint: v('telemetry-az-token') };
+  }
+  if (body.kind === 'gcp') body.options = { project_id: v('telemetry-gcp-project') };
   const secretBox = $('telemetry-secret');
-  if (secretBox.value) body.secret = secretBox.value;
+  const appKey = $('telemetry-appkey');
+  // Datadog signs with two keys, kept as one secret: "API key:application key".
+  if (body.kind === 'datadog' && (secretBox.value || (appKey && appKey.value))) {
+    body.secret = `${secretBox.value}:${appKey ? appKey.value : ''}`;
+  } else if (secretBox.value) body.secret = secretBox.value;
   secretBox.value = '';
+  if (appKey) appKey.value = '';
   const save = $('telemetry-save');
   save.disabled = true;
   const r = _editing
@@ -451,10 +582,149 @@ async function _save() {
   await _load();
 }
 
+// `B2621`. Watch a device: gear with nothing to install, polled by the
+// bundled store's collectors (`GET/POST/PATCH/DELETE /api/telemetry/watch`).
+// A password or token is sent once and the field is emptied whatever the
+// answer; it never comes back from the server.
+let _watchKinds = {};
+
+function _watchPreset() {
+  const [kind, modules] = (($('telemetry-watch-preset') || {}).value || 'snmp|').split('|');
+  return { kind, modules };
+}
+
+function _showWatchFields() {
+  const { kind, modules } = _watchPreset();
+  const v3 = kind === 'snmp' && ($('telemetry-watch-version') || {}).value === '3';
+  const level = ($('telemetry-watch-level') || {}).value || 'authPriv';
+  const show = (id, on) => { const n = $(id); if (n) n.hidden = !on; };
+  show('telemetry-watch-snmp', kind === 'snmp');
+  show('telemetry-watch-v3', v3);
+  show('telemetry-watch-login', ['snmp', 'ipmi', 'redfish', 'proxmox', 'scrape'].includes(kind));
+  show('telemetry-watch-user-field', (kind !== 'snmp' && kind !== 'scrape') || v3);
+  show('telemetry-watch-token-field', kind === 'proxmox');
+  show('telemetry-watch-tls-field', kind === 'proxmox' || kind === 'scrape');
+  show('telemetry-watch-secret-field', kind !== 'scrape' && !(v3 && level === 'noAuthNoPriv'));
+  show('telemetry-watch-secret2-field', v3 && level === 'authPriv');
+  const userLabel = $('telemetry-watch-user-label');
+  if (userLabel) userLabel.textContent = kind === 'proxmox' ? 'User (user@realm)' : 'User name';
+  const secretLabel = $('telemetry-watch-secret-label');
+  if (secretLabel) {
+    secretLabel.textContent = kind === 'proxmox' ? 'Token secret'
+      : kind === 'snmp' ? (v3 ? 'Auth password' : 'Community (read-only)') : 'Password';
+  }
+  const mods = $('telemetry-watch-modules');
+  if (mods && modules) mods.value = modules;
+  const address = $('telemetry-watch-address');
+  if (address) {
+    address.placeholder = kind === 'http' ? 'https://cyberknox.net'
+      : kind === 'tcp' ? '10.10.0.30:443' : kind === 'proxmox' ? '10.10.0.10:8006'
+      : kind === 'scrape' ? 'http://10.10.0.1:9100/metrics' : '10.10.0.2';
+  }
+}
+
+function _fillWatchLists(d) {
+  _watchKinds = d.kinds || {};
+  const list = $('telemetry-watch-module-list');
+  if (list && !list.childElementCount) {
+    (d.snmp_modules || []).forEach((m) => { const o = document.createElement('option'); o.value = m; list.appendChild(o); });
+  }
+  [['telemetry-watch-authproto', d.snmp_auth || [], 'SHA'], ['telemetry-watch-privproto', d.snmp_priv || [], 'AES']]
+    .forEach(([id, values, pick]) => {
+      const sel = $(id);
+      if (!sel || sel.childElementCount) return;
+      values.forEach((v) => { const o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); });
+      sel.value = pick;
+    });
+}
+
+function _sayWatch(text, { error = false } = {}) {
+  const out = $('telemetry-watch-result');
+  if (!out) return;
+  out.textContent = text || '';
+  out.classList.toggle('git-settings-error', !!error);
+}
+
+function _appliedWords(applied) {
+  if (!applied) return '';
+  if (!applied.written) return applied.problem || '';
+  const stopped = Object.entries(applied.collectors || {}).filter(([, v]) => v === 'not running').length;
+  return stopped ? 'The collectors are not running yet; start them with docker compose --profile telemetry up -d.' : '';
+}
+
+async function _loadWatch() {
+  const list = $('telemetry-watch-list');
+  if (!list) return;
+  const r = await _call('GET', '/api/telemetry/watch');
+  list.textContent = '';
+  if (!r.ok) { _sayWatch(r.sentence, { error: true }); return; }
+  _fillWatchLists(r.data);
+  const targets = r.data.targets || [];
+  if (!targets.length) {
+    list.appendChild(_el('p', 'git-hosts-empty', 'No device is watched.'));
+    return;
+  }
+  targets.forEach((t) => {
+    const scrape = t.scrape;
+    const state = !t.enabled ? 'off'
+      : !scrape ? 'waiting for the first poll'
+      : scrape.health === 'up' ? 'answering' : `not answering: ${scrape.last_error || scrape.health}`;
+    const row = _el('div', `git-host-row${t.enabled && scrape && scrape.health !== 'up' ? ' telemetry-host-attention' : ''}`);
+    row.appendChild(_el('span', 'git-host-name', t.name));
+    row.appendChild(_el('span', 'git-host-user', `${_watchKinds[t.kind] || t.kind} · ${t.address}`));
+    row.appendChild(_el('span', 'git-host-since', state));
+    row.appendChild(_btn(t.enabled ? 'Turn off' : 'Turn on', async () => {
+      const res = await _call('PATCH', `/api/telemetry/watch/${encodeURIComponent(t.id)}`, { enabled: !t.enabled });
+      _sayWatch(res.ok ? _appliedWords(res.data.applied) : res.sentence, { error: !res.ok });
+      await _loadWatch();
+    }));
+    row.appendChild(_btn('Remove', async () => {
+      const res = await _call('DELETE', `/api/telemetry/watch/${encodeURIComponent(t.id)}`);
+      _sayWatch(res.ok ? `Stopped watching ${t.name}.` : res.sentence, { error: !res.ok });
+      await _loadWatch();
+    }));
+    list.appendChild(row);
+  });
+}
+
+async function _addWatch() {
+  const { kind } = _watchPreset();
+  const val = (id) => (($(id) || {}).value || '').trim();
+  const options = {};
+  if (kind === 'snmp') {
+    options.version = val('telemetry-watch-version') || '2c';
+    options.modules = val('telemetry-watch-modules') || 'if_mib,system';
+    if (options.version === '3') {
+      options.security_level = val('telemetry-watch-level');
+      options.auth_protocol = val('telemetry-watch-authproto');
+      options.priv_protocol = val('telemetry-watch-privproto');
+    }
+  }
+  if (kind === 'proxmox') {
+    options.token_name = val('telemetry-watch-token');
+    options.verify_tls = !!($('telemetry-watch-tls') || {}).checked;
+  }
+  if (kind === 'scrape') options.verify_tls = !!($('telemetry-watch-tls') || {}).checked;
+  const body = {
+    kind, name: val('telemetry-watch-name'), address: val('telemetry-watch-address'),
+    username: val('telemetry-watch-user'), secret: ($('telemetry-watch-secret') || {}).value || '',
+    secret2: ($('telemetry-watch-secret2') || {}).value || '', options,
+  };
+  ['telemetry-watch-secret', 'telemetry-watch-secret2'].forEach((id) => { const n = $(id); if (n) n.value = ''; });
+  const r = await _call('POST', '/api/telemetry/watch', body);
+  if (!r.ok) { _sayWatch(r.sentence, { error: true }); return; }
+  const more = _appliedWords(r.data.applied);
+  _sayWatch(`Watching ${r.data.target.name}. The first poll lands within a minute.${more ? ' ' + more : ''}`);
+  ['telemetry-watch-name', 'telemetry-watch-address'].forEach((id) => { const n = $(id); if (n) n.value = ''; });
+  await _loadWatch();
+}
+
 function _wire() {
   if (_wired) return;
   _wired = true;
   $('telemetry-kind')?.addEventListener('change', _showFields);
+  $('telemetry-influx-version')?.addEventListener('change', _showFields);
+  $('telemetry-es-flavor')?.addEventListener('change', _showFields);
   $('telemetry-auth')?.addEventListener('change', _showFields);
   $('telemetry-save')?.addEventListener('click', _save);
   $('telemetry-cancel')?.addEventListener('click', () => { _resetForm(); _say(''); });
@@ -465,15 +735,21 @@ function _wire() {
   $('telemetry-alert-sender-make')?.addEventListener('click', _makeAlertSender);
   $('telemetry-hosts-refresh')?.addEventListener('click', _loadHosts);
   $('telemetry-hosts-source')?.addEventListener('change', _loadHosts);
+  $('telemetry-watch-preset')?.addEventListener('change', _showWatchFields);
+  $('telemetry-watch-version')?.addEventListener('change', _showWatchFields);
+  $('telemetry-watch-level')?.addEventListener('change', _showWatchFields);
+  $('telemetry-watch-add')?.addEventListener('click', _addWatch);
 }
 
 export async function open() {
   _wire();
   _showFields();
+  _fillRecipes();
   _drawSnippet();
   _drawAlertSnippet();
-  await Promise.all([_load(), _loadReceive(), _loadAlerts()]);
+  _showWatchFields();
+  await Promise.all([_load(), _loadReceive(), _loadAlerts(), _loadWatch()]);
   await _loadHosts();
 }
 
-export const _test = { _row, _showFields, _resetForm, SNIPPETS };
+export const _test = { _row, _showFields, _resetForm, RECIPES };

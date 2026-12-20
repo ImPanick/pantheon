@@ -262,8 +262,15 @@ def test_the_store_ships_in_every_compose_file_off_internal_and_receiving():
         seen.append(svc)
     assert seen[0] == seen[1] == seen[2]
     config = yaml.safe_load((ROOT / "docker/prometheus/prometheus.yml").read_text(encoding="utf-8"))
-    targets = [t for job in config["scrape_configs"] for sc in job["static_configs"] for t in sc["targets"]]
+    targets = [t for job in config["scrape_configs"] for sc in job.get("static_configs", [])
+               for t in sc["targets"]]
     assert targets == ["localhost:9090"], "a fresh store scrapes nothing but itself"
+    # `B2621`: the device jobs read only the lists Pantheon writes, which are
+    # empty until an admin adds a device.
+    for job in config["scrape_configs"]:
+        if "static_configs" not in job:
+            assert set(job) >= {"file_sd_configs"} and all(
+                f.startswith("/etc/prometheus/targets/") for sd in job["file_sd_configs"] for f in sd["files"]), job
 
 
 def test_the_receive_card_is_drawn_and_its_snippets_name_the_doors():
@@ -273,4 +280,7 @@ def test_the_receive_card_is_drawn_and_its_snippets_name_the_doors():
                "telemetry-sender-make", "telemetry-snippet-kind", "telemetry-snippet", "telemetry-senders"):
         assert f'id="{el}"' in html, el
     assert "'/api/telemetry/receive'" in js and "telemetry_sender" in js
-    assert js.count("/api/v1/write") == 3 and js.count("/v1/metrics") == 1
+    # `B2622`: the snippets live in the recipe catalogue now.
+    recipes = (ROOT / "static/js/telemetryRecipes.js").read_text(encoding="utf-8")
+    assert "from './telemetryRecipes.js'" in js
+    assert '/api/v1/write"' in recipes and "/v1/metrics" in recipes
