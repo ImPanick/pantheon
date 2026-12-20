@@ -33,12 +33,33 @@ export const BRIDGES = Object.freeze([
 /** Where a change can't touch a bridge's answer: inside an editor or a terminal. */
 const QUIET = '.cm-editor, .xterm';
 
-/** Whether any of the observer's records is outside the quiet places. */
+/**
+ * What a bridge's answer can turn on: an element of these added, taken away,
+ * or given or relieved of a class (or, for the photo editor, a style). A
+ * line of text rewritten, as a status bar does on every cursor move, is not.
+ */
+const WATCH = ['doclib-card-expanded', 'doclib-chat-row', 'wf-run-canvas', 'wb-panel-open',
+  'close-btn', 'modal-close', 'modal-minimize-btn', 'minimize-btn', 'memory-toolbar-btn',
+  'gallery-editor-container', 'set-forge-server-add'];
+const _watched = (text) => !!text && WATCH.some((w) => text.includes(w));
+
+/** Whether any of the observer's records could change a bridge's answer. */
 export function matters(records) {
   for (const r of records) {
     const t = r.target;
     const el = t && (t.nodeType === 1 ? t : t.parentElement);
-    if (!el || typeof el.closest !== 'function' || !el.closest(QUIET)) return true;
+    if (!el) continue;
+    if (typeof el.closest === 'function' && el.closest(QUIET)) continue;
+    if (r.type === 'childList') {
+      const nodes = [...(r.addedNodes || []), ...(r.removedNodes || [])];
+      if (nodes.some((n) => n && n.nodeType === 1)) return true;
+      continue;
+    }
+    if (r.type === 'attributes') {
+      if (r.attributeName === 'type' || r.attributeName === 'id') return true;
+      if (_watched(String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className))
+          || _watched(r.oldValue) || _watched(el.id)) return true;
+    }
   }
   return false;
 }
@@ -66,7 +87,7 @@ export function initBridges() {
   if (typeof document === 'undefined' || typeof MutationObserver !== 'function') return;
   syncBridges();
   new MutationObserver((records) => { if (matters(records)) _later(); })
-    .observe(document.body, { subtree: true, childList: true, attributes: true,
+    .observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true,
                               attributeFilter: ['class', 'style', 'id', 'type'] });
 }
 
