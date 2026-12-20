@@ -528,7 +528,7 @@ def _pinned_context(pin: str) -> ssl.SSLContext:
     method every TLS stack calls until it completes), so a certificate that
     does not match fails the connection before the request is written."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.minimum_version = P.TLS_MINIMUM   # `B2628`: the post-quantum key exchange's version
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
 

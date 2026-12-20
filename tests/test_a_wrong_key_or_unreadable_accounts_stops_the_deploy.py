@@ -32,11 +32,11 @@ def key_at(tmp_path, monkeypatch):
     """Point the key store at a file of the test's own; return a writer."""
     path = tmp_path / ".app_key"
     monkeypatch.setattr(SS, "_KEY_PATH", path)
-    monkeypatch.setattr(SS, "_fernet", None)
+    monkeypatch.setattr(SS, "_ring", None)
 
     def write(key: bytes):
         path.write_bytes(key)
-        monkeypatch.setattr(SS, "_fernet", None)
+        monkeypatch.setattr(SS, "_ring", None)
         return key
     return write
 
@@ -94,10 +94,10 @@ def test_a_key_file_that_cannot_be_read_is_named_not_turned_into_empty_secrets(
     unreadable = tmp_path / "keydir"
     unreadable.mkdir()           # reading a directory fails the way a denied file does
     monkeypatch.setattr(SS, "_KEY_PATH", unreadable)
-    monkeypatch.setattr(SS, "_fernet", None)
+    monkeypatch.setattr(SS, "_ring", None)
 
     with pytest.raises(SS.KeyUnavailable):
-        SS._get_fernet()
+        SS.get_ring()
     with caplog.at_level(logging.ERROR, logger=SS.logger.name):
         assert SS.decrypt(_sealed_with(Fernet.generate_key())) == ""
     assert "can't read it" in caplog.text
@@ -111,7 +111,7 @@ def test_a_key_file_that_cannot_be_read_is_named_not_turned_into_empty_secrets(
 def test_a_damaged_key_is_refused_rather_than_used(key_at):
     key_at(b"not a fernet key")
     with pytest.raises(SS.KeyUnavailable, match="not a usable key"):
-        SS._get_fernet()
+        SS.get_ring()
 
 
 def test_a_repaired_key_is_used_without_a_restart(key_at):
@@ -129,7 +129,7 @@ def test_the_verdict_is_cached_so_a_health_probe_stays_cheap(key_at, secrets_db,
     secrets_db(_sealed_with(key))
     assert R.check_secrets(fresh=True)["ok"] is True
 
-    monkeypatch.setattr(SS, "_get_fernet", lambda: pytest.fail("cached verdict should be reused"))
+    monkeypatch.setattr(SS, "get_ring", lambda: pytest.fail("cached verdict should be reused"))
     assert R.check_secrets()["ok"] is True
 
 

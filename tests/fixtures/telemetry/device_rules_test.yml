@@ -1,0 +1,57 @@
+rule_files: [../../../docker/prometheus/rules/devices.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'upsBasicOutputStatus{instance="Rack UPS",upsBasicOutputStatus="onBattery"}'
+        values: '1x20'
+      - series: 'upsAdvBatteryRunTimeRemaining_seconds{instance="Rack UPS"}'
+        values: '420x20'
+      - series: 'probe_ssl_earliest_cert_expiry{instance="Shop site"}'
+        values: '432000x90'
+      - series: 'idrac_system_health{instance="r630a"}'
+        values: '2x20'
+      - series: 'ifOperStatus{instance="leaf1",ifIndex="1"}'
+        values: '2x20'
+      - series: 'ifAdminStatus{instance="leaf1",ifIndex="1"}'
+        values: '1x20'
+      - series: 'ifOperStatus{instance="leaf1",ifIndex="2"}'
+        values: '2x20'
+      - series: 'ifAdminStatus{instance="leaf1",ifIndex="2"}'
+        values: '1x20'
+      - series: 'mem_used_percent{host="nas"}'
+        values: '97x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DeviceUpsOnBattery
+        exp_alerts:
+          - exp_labels: {severity: critical, device_kind: ups, instance: Rack UPS}
+            exp_annotations: {summary: "Rack UPS: on battery", reading: on battery}
+      - eval_time: 3m
+        alertname: DeviceUpsRuntime
+        exp_alerts:
+          - exp_labels: {severity: critical, device_kind: ups, instance: Rack UPS}
+            exp_annotations: {summary: "Rack UPS: 7 minutes of runtime left", reading: runtime left}
+      - eval_time: 70m
+        alertname: DeviceProbeCertDays
+        exp_alerts:
+          - exp_labels: {severity: warning, device_kind: probe, instance: Shop site}
+            exp_annotations: {summary: "Shop site: TLS certificate expires in 5.0 days", reading: TLS certificate expires in}
+      - eval_time: 12m
+        alertname: DeviceBmcRedfishHealthCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, device_kind: bmc_redfish, instance: r630a}
+            exp_annotations: {summary: "r630a: system health critical", reading: system health}
+      - eval_time: 12m
+        alertname: DeviceBmcRedfishHealthWarning
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: DeviceNetworkPortsDown
+        exp_alerts:
+          - exp_labels: {severity: warning, device_kind: network, instance: leaf1}
+            exp_annotations: {summary: "leaf1: 2 ports enabled but down", reading: ports enabled but down}
+      - eval_time: 12m
+        alertname: DeviceTelegrafHostMem
+        exp_alerts:
+          - exp_labels: {severity: warning, device_kind: telegraf_host, host: nas}
+            exp_annotations: {summary: "nas: memory 97%", reading: memory used}

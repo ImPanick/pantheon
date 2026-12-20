@@ -350,7 +350,34 @@ async function loadKeys() {
     const s = await res.json();
     msg.textContent = (s.app_key_rotation_open || s.webhook_key_rotation_open)
       ? 'A rotation was left part way. Everything still opens; rotate again to finish it.' : '';
+    showKeysCrypto(s);
   } catch (_) { /* the buttons still say what happened */ }
+}
+
+/** The sealing line again after a rotation, leaving its report in place. */
+async function refreshKeysCrypto() {
+  try {
+    const res = await fetch('/api/auth/keys', { credentials: 'same-origin' });
+    if (res.ok) showKeysCrypto(await res.json());
+  } catch (_) { /* the line keeps what it said */ }
+}
+
+/** How saved secrets are sealed and what key exchange connections get,
+ *  from `/api/auth/keys`'s `at_rest` and `key_exchange`. */
+function showKeysCrypto(s) {
+  const line = el('adm-keysCrypto');
+  const rest = s && s.at_rest;
+  if (!line || !rest) return;
+  const older = rest.older_format || 0;
+  const sealed = older
+    ? `Saved secrets are sealed with ${rest.cipher}. ${older === 1 ? 'One is' : `${older} are`} still in the older ${rest.older_cipher} format; Rotate keys seals ${older === 1 ? 'it' : 'them'} again.`
+    : `Every saved secret is sealed with ${rest.cipher}.`;
+  const kx = s.key_exchange;
+  const wire = !kx ? ''
+    : kx.hybrid
+      ? ` Connections offer post-quantum key exchange (${kx.group}, ${kx.library}).`
+      : ` Connections use classical key exchange only: ${kx.library} is older than OpenSSL 3.5. The Docker image has it; a native install needs a Python built on OpenSSL 3.5 or later.`;
+  line.textContent = sealed + wire;
 }
 
 function initKeys() {
@@ -377,9 +404,10 @@ function initKeys() {
       const sealed = Object.values(data.database || {}).concat(Object.values(data.files || {}))
         .reduce((n, t) => n + (t.resealed || 0), 0);
       const lost = data.unreadable ? ` ${data.unreadable} saved secrets couldn't be opened before the rotation either and were left as they were.` : '';
-      msg.textContent = `Rotated. ${sealed} secrets and ${data.label_keys || 0} label keys sealed under the new data key, ${(r.webhook || {}).webhooks || 0} webhook secrets under the new webhook key.${lost}`;
+      msg.textContent = `Rotated. ${sealed} secrets, ${data.vault_items || 0} vault items and ${data.label_keys || 0} label keys sealed under the new data key, ${(r.webhook || {}).webhooks || 0} webhook secrets under the new webhook key.${lost}`;
       el('adm-keysPassword').value = '';
       loadLeftBehind();
+      refreshKeysCrypto();
     } catch (_) {
       msg.textContent = 'Pantheon did not answer. Both keys still open everything; rotate again to finish.';
     } finally {

@@ -118,7 +118,10 @@ def test_the_restart_uses_the_same_launch_line_as_the_start():
     assert got["name"] == spec["name"] == "Built-in: Browser"
     assert got["transport"] == "stdio"
     # The two browser-specific things the old path could not have known.
-    assert "@playwright/mcp@latest" in got["args"]
+    # `B2632`: the pinned package, by its installed copy or by npx — never
+    # `@latest`, which was whatever the registry said that day.
+    assert any("@playwright/mcp" in a for a in got["args"])
+    assert not any(a.endswith("@latest") for a in got["args"])
     assert set(got["env"]) == {"XDG_CACHE_HOME", "PLAYWRIGHT_BROWSERS_PATH"}
 
 

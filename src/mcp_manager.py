@@ -29,8 +29,9 @@ def _format_mcp_connection_error(name: str, command: str = "", args: Optional[Li
     if "@playwright/mcp" in lower_command:
         return (
             f"{raw_error}\n\n"
-            "Browser MCP could not start. On fresh installs, cache the Playwright MCP package once before connecting:\n\n"
-            "npx -y @playwright/mcp@latest --version\n\n"
+            "Browser MCP could not start. Install its pinned package once, in the Pantheon folder "
+            "(the launchers and the Docker image already do):\n\n"
+            "npm ci --omit=dev --ignore-scripts\n\n"
             "Then restart Pantheon and reconnect the Browser MCP server."
         )
 

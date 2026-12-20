@@ -33,7 +33,7 @@ person types. The server keeps neither the passphrase nor the key; without
 the passphrase the file is the count of items and the day it was made. The
 envelope's parameters are bound into the seal, so a file whose parameters were
 changed does not open either. The cryptography is the `cryptography` package
-the vault already uses (`Fernet`); no new dependency.
+the vault already uses (`src.sealing`); no new dependency.
 """
 
 from __future__ import annotations
@@ -249,7 +249,7 @@ def bring_in(db, owner: Optional[str], items: List[Dict[str, Any]]) -> Dict[str,
     if V.is_locked(db, owner):
         raise TransferRefused("Your vault is locked. Unlock it, then bring the file in again. "
                               "Nothing was brought in.", 423)
-    f = V._fernet(db, acct, create=True)
+    f = V._vault_ring(db, acct, create=True)
     existing = V._rows(db, acct)
     # The same login is known by what it is, under its name or the *Name (2)*
     # an earlier import gave it — so bringing one file in twice adds nothing.
@@ -407,7 +407,7 @@ def export(db, owner: Optional[str], passphrase: Any) -> Dict[str, Any]:
     if V.is_locked(db, owner):
         raise TransferRefused("Your vault is locked. Unlock it, then export again.", 423)
     rows = V._rows(db, acct)
-    f = V._fernet(db, acct, create=False)
+    f = V._vault_ring(db, acct, create=False)
     items = [_as_bitwarden(r, V._open(f, r.sealed)) for r in rows] if f else []
     plain = json.dumps({"encrypted": False, "folders": [], "items": items}, separators=(",", ":")).encode()
     salt, nonce = os.urandom(16), os.urandom(12)

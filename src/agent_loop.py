@@ -1971,7 +1971,9 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "```\n"
         "How the person's servers and network are doing, from the Prometheus or Grafana an admin "
         "linked — one action per block: health (every host's CPU, memory, disks, load, NIC "
-        "errors, temperature; host to narrow), anomalies (what is unusual now against past days), "
+        "errors, temperature, and the devices needing attention; host to narrow), devices "
+        "(switches, UPSes, BMCs, Proxmox, probes, containers, databases, GPUs, disks; kind to "
+        "narrow), kinds, anomalies (what is unusual now against past days), "
         "query (promql, now), range (promql over the last minutes, summarised), alerts, targets, "
         "sources. Start with health. Name a source when there is more than one. Read-only."
     ),

@@ -1553,6 +1553,27 @@ class TelemetrySource(TimestampMixin, Base):
     username = Column(String, nullable=True)         # basic only
     secret = Column(EncryptedText, nullable=True)    # bearer token or basic password
     enabled = Column(Boolean, default=True, nullable=False)
+    # `B2629`: what a backend that is not a Prometheus API needs (InfluxDB's
+    # version, database, org and bucket), as JSON. No secret goes here.
+    options = Column(Text, nullable=True)
+
+
+class TelemetryTarget(TimestampMixin, Base):
+    """`B2621`. A device the bundled store polls through a collector (SNMP,
+    blackbox, IPMI, Redfish, Proxmox) because it cannot push its own
+    telemetry (`src/telemetry_targets.py`). Instance-level like a source. The
+    credentials are sealed at rest; `key_rotation` finds them by type."""
+    __tablename__ = "telemetry_targets"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)   # its `instance` in the store
+    kind = Column(String, nullable=False)    # snmp | ping | http | tcp | ipmi | redfish | proxmox
+    address = Column(String, nullable=False)
+    options = Column(Text, nullable=True)    # JSON: SNMP version and modules, IPMI privilege, …
+    username = Column(String, nullable=True)
+    secret = Column(EncryptedText, nullable=True)    # community, v3 auth or BMC password, PVE token
+    secret2 = Column(EncryptedText, nullable=True)   # SNMPv3 privacy password
+    enabled = Column(Boolean, default=True, nullable=False)
 
 
 class McpServer(TimestampMixin, Base):
@@ -3619,6 +3640,35 @@ def _migrate_add_apollo_space_columns():
             conn.close()
 
 
+def _migrate_add_telemetry_source_options():
+    """Add `options` to `telemetry_sources` (`B2629`). The table shipped in
+    `B2595` without it, and `create_all` never alters an existing table.
+    Guarded on the column list, so it is a no-op on a database made after
+    this. NULL reads as no options, which is right for every source linked
+    before: Prometheus and Grafana need none."""
+    import sqlite3
+    db_path = DATABASE_URL.replace("sqlite:///", "")
+    if not os.path.exists(db_path):
+        return
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path)
+        table = "telemetry_sources"
+        if not list(conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,))):
+            return              # create_all will build it complete
+        columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+        if "options" not in columns:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN options TEXT")
+            logging.getLogger(__name__).info(f"Migrated: added 'options' to {table}")
+        conn.commit()
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"telemetry source column migration failed: {e}")
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def _migrate_add_reasoning_cache_model_columns():
     """Add `embedder` and `target_model` to `reasoning_cache_entries`
     (`B2242`). The table shipped in `B2241` a commit before them, so an
@@ -5662,6 +5712,7 @@ def init_db():
     _migrate_add_events_name_column()
     _migrate_add_apollo_space_columns()          # Apollo phase 3, Spaces
     _migrate_add_reasoning_cache_model_columns() # B2242, B2241's model-swap columns
+    _migrate_add_telemetry_source_options()      # B2629, a non-Prometheus source's options
     _migrate_tool_allow_rule_effects()           # `B2328`, code-ide P8: deny, ask, per project
     _migrate_add_folder_column()
     _migrate_add_token_columns()

@@ -164,7 +164,7 @@ def db(tmp_path, monkeypatch):
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(cdb, "SessionLocal", factory)
     monkeypatch.setattr(ss, "_KEY_PATH", tmp_path / ".app_key")
-    monkeypatch.setattr(ss, "_fernet", None)
+    monkeypatch.setattr(ss, "_ring", None)
     from src import vault as V
     V._unlocked_until.clear()
     from src import vault_names

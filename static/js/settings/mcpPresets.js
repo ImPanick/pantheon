@@ -95,28 +95,37 @@ export const MCP_PRESETS = [
 4. Application type: Desktop App > Create
 5. Click "Download JSON" on the credential you just created
 6. Set GOOGLE_OAUTH_CREDENTIALS to the full path of that JSON file on the machine Pantheon runs on` },
-  { name: "Google Drive",    command: "npx", args: ["-y", "@modelcontextprotocol/server-gdrive"],        env: {},
-    help: "Google Drive signs in through the browser the first time it runs. Nothing to fill in here — press Save, then authorize when you are asked to." },
-  { name: "GitHub",          command: "npx", args: ["-y", "@modelcontextprotocol/server-github"],        env: { GITHUB_PERSONAL_ACCESS_TOKEN: "" },
-    help: "1. Go to github.com > Settings > Developer Settings > Personal Access Tokens > Fine-grained tokens\n2. Generate a new token with the repo permissions you need\n3. Paste it as the value of GITHUB_PERSONAL_ACCESS_TOKEN below" },
-  { name: "Slack",           command: "npx", args: ["-y", "@modelcontextprotocol/server-slack"],         env: { SLACK_BOT_TOKEN: "", SLACK_TEAM_ID: "" },
-    help: "1. Go to api.slack.com/apps > Create New App > From Scratch\n2. Add Bot Token Scopes (channels:read, chat:write, etc.)\n3. Install to workspace, copy the Bot User OAuth Token (xoxb-...) into SLACK_BOT_TOKEN\n4. Put your Team ID in SLACK_TEAM_ID — it is in your workspace URL or Slack admin settings" },
+  { name: "Google Drive",    command: "npx", args: ["-y", "@piotr-agier/google-drive-mcp"],             env: { GOOGLE_DRIVE_OAUTH_CREDENTIALS: "" },
+    help: `Setup:
+1. Go to console.cloud.google.com > create/select a project
+2. APIs & Services > Library > enable Google Drive API (and Docs, Sheets, Slides if you want those)
+3. APIs & Services > Credentials > + Create Credentials > OAuth Client ID
+4. Application type: Desktop App > Create, then click "Download JSON"
+5. Set GOOGLE_DRIVE_OAUTH_CREDENTIALS to the full path of that JSON file on the machine Pantheon runs on
+6. Sign in once on that machine: npx -y @piotr-agier/google-drive-mcp auth
+7. Press Save` },
+  { name: "GitHub",          command: "npx", args: ["-y", "mcp-remote", "https://api.githubcopilot.com/mcp/", "--header", "Authorization:Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}", "--no-oauth"], env: { GITHUB_PERSONAL_ACCESS_TOKEN: "" },
+    help: "GitHub's own MCP server, reached through mcp-remote. The token stays in the environment, never in the process list.\n1. Go to github.com > Settings > Developer Settings > Personal Access Tokens > Fine-grained tokens\n2. Generate a new token with the repo permissions you need\n3. Paste it as the value of GITHUB_PERSONAL_ACCESS_TOKEN below" },
+  { name: "Slack",           command: "npx", args: ["-y", "slack-mcp-server", "--transport", "stdio"],    env: { SLACK_MCP_XOXB_TOKEN: "" },
+    help: "1. Go to api.slack.com/apps > Create New App > From Scratch\n2. Add Bot Token Scopes (channels:read, channels:history, users:read, chat:write)\n3. Install to workspace, copy the Bot User OAuth Token (xoxb-...) into SLACK_MCP_XOXB_TOKEN\n4. Invite the bot to the channels it should read\nPosting is off until you add SLACK_MCP_ADD_MESSAGE_TOOL (true, or a comma-separated list of channel IDs)." },
   { name: "Notion",          command: "npx", args: ["-y", "@notionhq/notion-mcp-server"],               env: { OPENAPI_MCP_HEADERS: "" },
     help: "1. Go to notion.so/my-integrations\n2. Create a new integration\n3. Copy the Internal Integration Secret\n4. Share the Notion pages/databases you want accessible with the integration\n5. Set OPENAPI_MCP_HEADERS to:\n   {\"Authorization\": \"Bearer YOUR_SECRET\", \"Notion-Version\": \"2022-06-28\"}" },
-  { name: "Linear",          command: "npx", args: ["-y", "mcp-linear"],                                env: { LINEAR_API_KEY: "" },
-    help: "1. Go to linear.app > Settings > API\n2. Create a Personal API Key\n3. Paste it as the value of LINEAR_API_KEY below" },
-  { name: "Brave Search",    command: "npx", args: ["-y", "@modelcontextprotocol/server-brave-search"], env: { BRAVE_API_KEY: "" },
+  { name: "Linear",          command: "npx", args: ["-y", "@tacticlaunch/mcp-linear"],                  env: { LINEAR_API_TOKEN: "" },
+    help: "1. Go to linear.app > Settings > Security & access > Personal API keys\n2. Create a key\n3. Paste it as the value of LINEAR_API_TOKEN below" },
+  { name: "Brave Search",    command: "npx", args: ["-y", "@brave/brave-search-mcp-server"],            env: { BRAVE_API_KEY: "" },
     help: "1. Go to brave.com/search/api\n2. Sign up for a free plan (2000 queries/month)\n3. Paste your API key as the value of BRAVE_API_KEY below" },
-  { name: "Browser (Playwright)", command: "npx", args: ["-y", "@playwright/mcp@latest", "--headless"],  env: {},
+  { name: "Context7 (library docs)", command: "npx", args: ["-y", "@upstash/context7-mcp"],             env: {},
+    help: "Current documentation and code examples for the libraries a model is coding against, so the Code page and agents write against today's APIs.\nWorks with no key. For higher limits, get a free key at context7.com/dashboard and add CONTEXT7_API_KEY." },
+  { name: "Browser (Playwright)", command: "npx", args: ["-y", "@playwright/mcp", "--headless"],        env: {},
     help: "Browser automation via Playwright. The AI can navigate pages, click, fill forms, and read content.\nRuns headless by default. Remove the --headless argument to see the browser window.\nFirst run installs Chromium automatically." },
   { name: "Filesystem",      command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/home"], env: {},
     help: "The last argument is the folder the server may read and write. Change it to the one you mean." },
   { name: "Memory",          command: "npx", args: ["-y", "@modelcontextprotocol/server-memory"],        env: {} },
-  { name: "Postgres",        command: "npx", args: ["-y", "@modelcontextprotocol/server-postgres", ""], env: {},
-    needs: { args: { 2: "postgresql://USER:PASSWORD@HOST:5432/DATABASE" } },
-    help: "Put your database's connection URL in the empty argument box, e.g. postgresql://USER:PASSWORD@HOST:5432/DATABASE.\nThis package takes it as an argument, so it shows in the machine's process list." },
-  { name: "Todoist",         command: "npx", args: ["-y", "todoist-mcp-server"],                         env: { TODOIST_API_TOKEN: "" },
-    help: "1. Go to todoist.com > Settings > Integrations > Developer\n2. Copy your API token into TODOIST_API_TOKEN below" },
+  { name: "Postgres",        command: "npx", args: ["-y", "@henkey/postgres-mcp-server", "--connection-string", ""], env: {},
+    needs: { args: { 3: "postgresql://USER:PASSWORD@HOST:5432/DATABASE" } },
+    help: "Put your database's connection URL in the empty argument box, e.g. postgresql://USER:PASSWORD@HOST:5432/DATABASE.\nThis package takes it as an argument, so it shows in the machine's process list. To keep it out, remove the last two arguments and set POSTGRES_CONNECTION_STRING instead." },
+  { name: "Todoist",         command: "npx", args: ["-y", "-p", "@todoist/mcp", "todoist-mcp"],         env: { TODOIST_API_KEY: "" },
+    help: "Todoist's own MCP server.\n1. Go to todoist.com > Settings > Integrations > Developer\n2. Copy your API token into TODOIST_API_KEY below" },
 ];
 
 /** What a marked box says while it is still empty. */

@@ -490,6 +490,7 @@ def test_two_editors_converge_and_undo_is_each_persons_own(tmp_path):
 def test_the_window_goes_live_and_keeps_remote_changes_out_of_undo():
     src = (ROOT / "static" / "js" / "codeWindow.js").read_text(encoding="utf-8")
     for needle in ("import * as LV from './codeLive.js'", "_goLive(doc)", "doc.live.local(u.changes)",
+                   "got = await live.start(asked ? asked.doc.toString()", "if (st && got.typed) {",
                    "T.addToHistory.of(false)", "T.remote.of(true)", "LV.peersField(_cm).field",
                    "doc.live.leave({ save: ", "return _saveLive(doc)", "cde-tab-peers"):
         assert needle in src, needle
@@ -519,3 +520,75 @@ def test_every_workstation_tool_runs_inside_the_live_documents_hold():
     routes = (ROOT / "routes" / "code_routes.py").read_text(encoding="utf-8")
     for verb in ("join", "push", "pull", "save", "leave"):
         assert f'@router.post("/live/{verb}")' in routes, verb
+
+
+# ── `B2619`: keys typed while the join is on its way ────────────────────────
+
+_EARLY = r"""
+import * as cm from './cm.js';
+import { createLive } from './codeLive.js';
+import { writeFileSync } from 'node:fs';
+
+const S = cm.state;
+const out = {};
+for (const [name, disk, shared] of [
+  ['same', 'def area(w, h):\n    return w * h\n', 'def area(w, h):\n    return w * h\n'],
+  // Someone else's unsaved line is in the server's text already.
+  ['moved', 'def area(w, h):\n    return w * h\n', '# theirs\ndef area(w, h):\n    return w * h\n'],
+]) {
+  const log = [];
+  let release;
+  const joined = new Promise((r) => { release = r; });
+  const server = async (path, init) => {
+    const b = init.body;
+    if (path.endsWith('/join')) { await joined; return { text: shared, version: 0, peers: [] }; }
+    if (path.endsWith('/push')) {
+      if (b.version !== log.length) return { ok: false, version: log.length };
+      for (const u of b.updates) log.push(u);
+      return { ok: true, version: log.length };
+    }
+    if (path.endsWith('/pull')) { await new Promise((r) => setTimeout(r, 30)); return { updates: log.slice(b.version), version: log.length, peers: [], peers_sig: '' }; }
+    return {};
+  };
+  let state = S.EditorState.create({ doc: disk });
+  const live = createLive({ cm, api: server, project: '/p', path: 'f.py', clientId: 'e1',
+    onRemote: (changes) => { state = state.update({ changes }).state; } });
+  const base = state.doc.toString();
+  const starting = live.start(base);
+  // Keys at the end of the file before the join answers, as a person types
+  // straight after opening it.
+  for (const ch of '# typed') {
+    const tr = state.update({ changes: { from: state.doc.length, insert: ch } });
+    state = tr.state;
+    live.local(tr.changes);
+  }
+  release();
+  const got = await starting;
+  if (got.typed) state = state.update({ changes: got.typed }).state;
+  for (let i = 0; i < 100 && live.pending(); i += 1) await new Promise((r) => setTimeout(r, 20));
+  let text = shared;
+  for (const u of log) text = S.ChangeSet.fromJSON(u.changes).apply(S.Text.of(text.split('\n'))).toString();
+  live.stop();
+  out[name] = { editor: state.doc.toString(), server: text, typed: !!got.typed };
+}
+writeFileSync('out.json', JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node binary not on PATH")
+def test_keys_typed_while_the_join_is_on_its_way_are_kept(tmp_path):
+    """`B2619`: the editor joins the file's live document as it opens. Keys
+    typed before the join answered were dropped by the live side (it had no
+    document yet) and then wiped from the editor, which took the server's
+    text in place of its own: the first key of a line typed straight after
+    opening a file was lost, as dev's browser job saw."""
+    shutil.copy(ROOT / "static" / "lib" / "codemirror" / "codemirror.min.js", tmp_path / "cm.js")
+    shutil.copy(ROOT / "static" / "js" / "codeLive.js", tmp_path / "codeLive.js")
+    (tmp_path / "run.mjs").write_text(_EARLY, encoding="utf-8")
+    done = subprocess.run(["node", "run.mjs"], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    out = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert out["same"] == {"editor": "def area(w, h):\n    return w * h\n# typed",
+                           "server": "def area(w, h):\n    return w * h\n# typed", "typed": True}
+    assert out["moved"] == {"editor": "# theirs\ndef area(w, h):\n    return w * h\n# typed",
+                            "server": "# theirs\ndef area(w, h):\n    return w * h\n# typed", "typed": True}

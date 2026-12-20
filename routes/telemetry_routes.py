@@ -36,7 +36,9 @@ def setup_telemetry_routes() -> APIRouter:
     async def list_telemetry_sources(request: Request):
         require_admin(request)
         from src import telemetry_sources as T
-        return {"sources": await asyncio.to_thread(T.list_sources), "kinds": list(T.KINDS), "auths": list(T.AUTHS)}
+        from src import telemetry_backends as B
+        return {"sources": await asyncio.to_thread(T.list_sources), "kinds": list(T.KINDS), "auths": list(T.AUTHS),
+                "influx_versions": list(B.INFLUX_VERSIONS)}
 
     @router.post("/sources")
     async def add_telemetry_source(request: Request):
@@ -112,7 +114,21 @@ def setup_telemetry_routes() -> APIRouter:
                                        "on Receive.")
         except T.TelemetryError as exc:
             raise HTTPException(400, str(exc))
-        hosts, failed = await H.health(chosen, host or None)
+        if chosen.get("kind") not in T.PROMQL_KINDS:
+            # `B2629`: an InfluxDB, Graphite or Zabbix source has no host
+            # model here; the card shows what the agent reads.
+            from src import telemetry_backends as B
+            try:
+                summary = await B.health(chosen, host or None)
+            except T.TelemetryError as exc:
+                summary = str(exc)
+            return {"source": {"id": chosen["id"], "name": chosen["name"]},
+                    "sources": [{"id": s["id"], "name": s["name"]} for s in sources],
+                    "hosts": [], "devices": [], "failed": 0, "thresholds": H.THRESHOLDS,
+                    "summary": summary}
+        from src import telemetry_kinds as K
+        (hosts, failed), (devices, dfailed) = await asyncio.gather(
+            H.health(chosen, host or None), K.devices(chosen, name=host or None))
         firing = (await asyncio.to_thread(A.status))["firing"]
         by_host = {}
         for alert in firing:
@@ -120,7 +136,54 @@ def setup_telemetry_routes() -> APIRouter:
         return {"source": {"id": chosen["id"], "name": chosen["name"]},
                 "sources": [{"id": s["id"], "name": s["name"]} for s in sources],
                 "hosts": [dict(h.as_dict(), alerts=by_host.get(h.instance, [])) for h in hosts],
-                "failed": failed, "thresholds": H.THRESHOLDS}
+                # `B2620`: switches, UPSes, BMCs, Proxmox, probes and the rest,
+                # with the line the model reads.
+                "devices": [dict(d.as_dict(), line=K.line_for(d), alerts=by_host.get(d.name, []))
+                            for d in devices],
+                "failed": failed + dfailed, "thresholds": H.THRESHOLDS}
+
+    # `B2621`. Devices the bundled store polls: switches, UPSes, BMCs,
+    # Proxmox, websites. Admin only; a secret goes in and never comes back.
+    @router.get("/watch")
+    async def list_watched_devices(request: Request):
+        require_admin(request)
+        from src import telemetry_targets as W
+        targets = await asyncio.to_thread(W.list_targets)
+        seen = await W.status() if targets else {}
+        return {"targets": [dict(t, scrape=seen.get(t["name"])) for t in targets],
+                "kinds": W.WATCH_TITLES, "snmp_modules": list(W.SNMP_MODULES),
+                "snmp_auth": list(W.SNMP_AUTH), "snmp_priv": list(W.SNMP_PRIV)}
+
+    @router.post("/watch")
+    async def watch_a_device(request: Request):
+        require_admin(request)
+        from src import telemetry_targets as W
+        data = await _body(request)
+        try:
+            saved = await asyncio.to_thread(W.save_target, data)
+        except W.TargetError as exc:
+            raise HTTPException(400, str(exc))
+        logger.info("telemetry: watching %r (%s)", saved["name"], saved["kind"])
+        return {"target": saved, "applied": await W.apply()}
+
+    @router.patch("/watch/{target_id}")
+    async def edit_watched_device(target_id: str, request: Request):
+        require_admin(request)
+        from src import telemetry_targets as W
+        data = await _body(request)
+        try:
+            saved = await asyncio.to_thread(W.save_target, data, target_id)
+        except W.TargetError as exc:
+            raise HTTPException(400, str(exc))
+        return {"target": saved, "applied": await W.apply()}
+
+    @router.delete("/watch/{target_id}")
+    async def stop_watching_a_device(target_id: str, request: Request):
+        require_admin(request)
+        from src import telemetry_targets as W
+        if not await asyncio.to_thread(W.delete_target, target_id):
+            raise HTTPException(404, "That device is not here any more.")
+        return {"removed": True, "applied": await W.apply()}
 
     @router.get("/receive")
     async def telemetry_receive_status(request: Request):

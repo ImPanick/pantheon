@@ -45,7 +45,14 @@ from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("prometheus", "grafana")
+KINDS = ("prometheus", "grafana", "influxdb", "graphite", "zabbix", "datadog", "elasticsearch", "newrelic",
+         "cloudwatch", "azuremonitor", "gcp")
+# Asked in PromQL through the Prometheus API. `B2629`: the rest are read by
+# `src/telemetry_backends.py` in their own language. `B2631`: Google Cloud
+# Monitoring answers PromQL too, signed with a token (`telemetry_clouds`).
+PROMQL_KINDS = ("prometheus", "grafana", "gcp")
+# Those whose `/api/v1/alerts` the alert watcher reads.
+ALERTS_API_KINDS = ("prometheus", "grafana")
 AUTHS = ("none", "bearer", "basic")
 PRIVILEGE = "can_query_telemetry"
 
@@ -80,6 +87,15 @@ def receive_on() -> bool:
     except Exception:  # noqa: BLE001 — unreadable settings are off
         logger.debug("telemetry_receive unreadable", exc_info=True)
         return False
+
+
+def store_in_use() -> bool:
+    """The bundled store is a source when it receives pushes (Receive) or
+    polls a device (`B2621`, Watch a device)."""
+    if receive_on():
+        return True
+    from src import telemetry_targets
+    return telemetry_targets.any_enabled()
 
 
 def bundled_source() -> Dict[str, Any]:
@@ -117,7 +133,16 @@ def _row_dict(row) -> Dict[str, Any]:
         "username": row.username or "",
         "has_secret": bool(row.secret),
         "enabled": bool(row.enabled),
+        "options": _options(row),
     }
+
+
+def _options(row) -> Dict[str, Any]:
+    try:
+        value = json.loads(getattr(row, "options", None) or "{}")
+    except ValueError:
+        value = {}
+    return value if isinstance(value, dict) else {}
 
 
 def list_sources(*, include_disabled: bool = True) -> List[Dict[str, Any]]:
@@ -130,7 +155,7 @@ def list_sources(*, include_disabled: bool = True) -> List[Dict[str, Any]]:
         rows = [_row_dict(r) for r in q.order_by(TelemetrySource.name).all()]
     finally:
         db.close()
-    return ([bundled_source()] if receive_on() else []) + rows
+    return ([bundled_source()] if store_in_use() else []) + rows
 
 
 def any_enabled() -> bool:
@@ -145,7 +170,7 @@ def _load(source_id: str):
     """The row with its secret, for asking. Detached, so its values outlive
     the session."""
     if source_id == BUNDLED_ID:
-        return dict(bundled_source(), secret="") if receive_on() else None
+        return dict(bundled_source(), secret="") if store_in_use() else None
     from core.database import TelemetrySource
     db = _session()
     try:
@@ -184,7 +209,7 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
         raise TelemetryError(f"“{BUNDLED_NAME}” is the bundled store's name; pick another.")
     kind = str(data.get("kind") or (existing or {}).get("kind") or "prometheus").strip().lower()
     if kind not in KINDS:
-        raise TelemetryError("The kind is prometheus or grafana.")
+        raise TelemetryError(f"The kind is one of {', '.join(KINDS)}.")
     url = _clean_url(data.get("url") if "url" in data else (existing or {}).get("url"))
     uid = str(data.get("datasource_uid") if "datasource_uid" in data
               else (existing or {}).get("datasource_uid") or "").strip()
@@ -209,8 +234,14 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
     if auth != "basic":
         username = ""
     enabled = data.get("enabled", (existing or {}).get("enabled", True))
+    from src import telemetry_backends as B
+    B.validate_secret(kind, auth, secret, keeps_secret)
+    if kind == "gcp" and keeps_secret is False and not secret:
+        raise TelemetryError("Paste the service account's whole JSON key as the secret.")
+    options = B.validate_options(kind, data.get("options") if isinstance(data.get("options"), dict)
+                                 else (existing or {}).get("options") or {})
     return {"name": name, "kind": kind, "url": url, "datasource_uid": uid or None,
-            "auth": auth, "username": username or None,
+            "auth": auth, "username": username or None, "options": options,
             "secret": None if auth == "none" else (secret or None),
             "keeps_secret": keeps_secret, "enabled": bool(enabled)}
 
@@ -244,6 +275,7 @@ def save_source(data: Dict[str, Any], source_id: Optional[str] = None) -> Dict[s
         row.kind = clean["kind"]
         row.url = clean["url"]
         row.datasource_uid = clean["datasource_uid"]
+        row.options = json.dumps(clean["options"], sort_keys=True)
         row.auth = clean["auth"]
         row.username = clean["username"]
         if not clean["keeps_secret"]:
@@ -312,6 +344,9 @@ def may_query(owner: Optional[str]) -> bool:
 
 def base_url(source: Dict[str, Any]) -> str:
     url = source["url"].rstrip("/")
+    if source.get("kind") == "gcp":
+        from src import telemetry_clouds as C
+        return C.gcp_base(source)
     if source.get("kind") == "grafana":
         return f"{url}/api/datasources/proxy/uid/{source['datasource_uid']}"
     return url
@@ -328,9 +363,15 @@ def _credentials(source: Dict[str, Any]) -> Tuple[Dict[str, str], Any]:
     return {}, None
 
 
-async def ask(source: Dict[str, Any], op: str, params: Optional[Dict[str, Any]] = None) -> Any:
-    """GET one of `READ_PATHS` from `source`; the API's `data`, or
-    `TelemetryError` with the source's own words when it said no."""
+async def request(source: Dict[str, Any], method: str, path: str, *,
+                  params: Optional[Dict[str, Any]] = None, content: Optional[bytes] = None,
+                  headers: Optional[Dict[str, str]] = None, signed: bool = True,
+                  url: Optional[str] = None) -> Tuple[int, bytes]:
+    """One read from `source`: (HTTP status, body), through the same outbound
+    checks, address pinning, pacing and size cap for every kind. `signed`
+    adds the source's own sign-in; a backend that signs another way passes
+    its own header and False. `B2629`: Prometheus and the other backends
+    (`src/telemetry_backends.py`) share this."""
     import httpx
     from src import paced_http
     from src.integrations import _validated_ips
@@ -339,8 +380,7 @@ async def ask(source: Dict[str, Any], op: str, params: Optional[Dict[str, Any]] 
     from src.rate_limiter import OutboundRateLimited
     from src.url_safety import _default_resolver, check_outbound_url
 
-    path = READ_PATHS[op]
-    url = base_url(source) + path
+    url = url or (base_url(source) + path)
     name = source.get("name") or "the source"
     resolved: List[str] = []
 
@@ -356,15 +396,17 @@ async def ask(source: Dict[str, Any], op: str, params: Optional[Dict[str, Any]] 
     pinned = _validated_ips(resolved)
     if not pinned:
         raise TelemetryError(f"{name}: the address did not resolve to a usable address.")
-    headers, basic = _credentials(source)
-    headers["Accept"] = "application/json"
+    sent, basic = _credentials(source) if signed else ({}, None)
+    sent.update(headers or {})
+    sent.setdefault("Accept", "application/json")
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS,
                                      transport=PinnedAsyncTransport(pinned)) as client:
             response = await paced_http.request(
-                "GET", url, client=client,
-                authenticated=(source.get("auth") or "none") != "none",
-                params=params or None, headers=headers, auth=basic)
+                method, url, client=client,
+                authenticated=signed and (source.get("auth") or "none") != "none" or "Authorization" in sent,
+                params=params or None, headers=sent, auth=basic,
+                **({"content": content} if content is not None else {}))
     except OutboundRateLimited as exc:
         raise TelemetryError(f"{name}: {exc}") from exc
     except NetworkScopeViolation as exc:
@@ -381,16 +423,33 @@ async def ask(source: Dict[str, Any], op: str, params: Optional[Dict[str, Any]] 
     if response.status_code in (401, 403):
         raise TelemetryError(f"{name} refused the sign-in (HTTP {response.status_code}). "
                              "An admin checks the token or password in Settings → Telemetry.")
+    return response.status_code, body
+
+
+async def ask(source: Dict[str, Any], op: str, params: Optional[Dict[str, Any]] = None) -> Any:
+    """GET one of `READ_PATHS` from `source`; the API's `data`, or
+    `TelemetryError` with the source's own words when it said no."""
+    if source.get("kind") not in PROMQL_KINDS:
+        raise TelemetryError(f"{source.get('name') or 'The source'} is {source.get('kind')}, "
+                             "not a Prometheus API; ask it with health, query or alerts.")
+    name = source.get("name") or "the source"
+    if source.get("kind") == "gcp":
+        from src import telemetry_clouds as C
+        token = await C.gcp_token(source)
+        status, body = await request(source, "GET", READ_PATHS[op], params=params, signed=False,
+                                     headers={"Authorization": f"Bearer {token}"})
+    else:
+        status, body = await request(source, "GET", READ_PATHS[op], params=params)
     try:
         payload = json.loads(body.decode("utf-8", "replace")) if body else {}
     except ValueError:
         payload = None
     if not isinstance(payload, dict):
-        raise TelemetryError(f"{name} answered HTTP {response.status_code} with something that "
+        raise TelemetryError(f"{name} answered HTTP {status} with something that "
                              "is not the Prometheus API. Check the address (and, for Grafana, "
                              "the datasource uid).")
     if payload.get("status") != "success":
-        said = payload.get("error") or payload.get("message") or f"HTTP {response.status_code}"
+        said = payload.get("error") or payload.get("message") or f"HTTP {status}"
         kind = payload.get("errorType")
         raise TelemetryError(f"{name} said: {said}" + (f" ({kind})" if kind else ""))
     return payload.get("data")
@@ -398,6 +457,9 @@ async def ask(source: Dict[str, Any], op: str, params: Optional[Dict[str, Any]] 
 
 async def test_source(source: Dict[str, Any]) -> str:
     """One sentence: what answered, or why nothing did."""
+    if source.get("kind") not in PROMQL_KINDS:
+        from src import telemetry_backends as B
+        return await B.test(source)
     try:
         data = await ask(source, "buildinfo")
     except TelemetryError as exc:

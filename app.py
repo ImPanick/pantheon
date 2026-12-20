@@ -2258,6 +2258,17 @@ async def _startup_event():
     from src.telemetry_alerts import watch_loop as _telemetry_alert_watch_loop
     _as_leader(lambda: _telemetry_alert_watch_loop(auth_manager))
 
+    # `B2621`. The device lists and credentials the store's collectors read,
+    # written before the collectors start (compose waits on this app being
+    # healthy), so each finds its file; empty until an admin adds a device.
+    try:
+        from src.telemetry_targets import write_files as _write_telemetry_targets
+        _ok, _problem = await asyncio.to_thread(_write_telemetry_targets)
+        if not _ok:
+            logger.warning("Telemetry: %s", _problem)
+    except Exception:  # noqa: BLE001 — telemetry never stops a start
+        logger.warning("Telemetry: the device lists were not written", exc_info=True)
+
     # `B2555`. A notification held through someone's quiet hours goes out when
     # they end; old read ones are cleared. One copy runs it.
     from src.notifications import delivery_loop as _notification_delivery_loop

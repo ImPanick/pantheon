@@ -306,6 +306,80 @@ services:
       - telemetry-data:/prometheus
       - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./docker/prometheus/rules:/etc/prometheus/rules:ro
+      - ${APP_DATA_DIR:-./data}/telemetry-targets:/etc/prometheus/targets:ro,z
+    restart: unless-stopped
+
+  # `B2621`. The collectors that poll gear which cannot push its own telemetry
+  # (switches, UPSes, BMCs, Proxmox, websites), for the store above. Same
+  # profile, no published port: only the store reaches them. They read the
+  # device lists and credentials Pantheon writes under
+  # ${APP_DATA_DIR:-./data}/telemetry-targets (read-only here), and nothing is
+  # polled until an admin adds a device in Settings -> Telemetry -> Watch a
+  # device. Pinned to the release current on 2026-12-20.
+  snmp-exporter:
+    image: docker.io/prom/snmp-exporter:v0.31.0
+    profiles: ["telemetry"]
+    command:
+      - --config.file=/etc/snmp_exporter/snmp.yml
+      - --config.file=/targets/snmp-auths.yml
+    volumes:
+      - ${APP_DATA_DIR:-./data}/telemetry-targets:/targets:ro,z
+    depends_on:
+      pantheon:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Ping, HTTP(S) and TCP checks. ICMP needs a raw socket, and nothing else.
+  blackbox-exporter:
+    image: docker.io/prom/blackbox-exporter:v0.30.0
+    profiles: ["telemetry"]
+    cap_drop: ["ALL"]
+    cap_add: ["NET_RAW"]
+    restart: unless-stopped
+
+  ipmi-exporter:
+    image: docker.io/prometheuscommunity/ipmi-exporter:v1.11.1
+    profiles: ["telemetry"]
+    command:
+      - --config.file=/targets/ipmi.yml
+    volumes:
+      - ${APP_DATA_DIR:-./data}/telemetry-targets:/targets:ro,z
+    depends_on:
+      pantheon:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Redfish: Dell iDRAC, HPE iLO, Lenovo XClarity.
+  idrac-exporter:
+    image: ghcr.io/mrlhansen/idrac_exporter:3.1.0
+    profiles: ["telemetry"]
+    command: ["-config", "/targets/idrac.yml"]
+    volumes:
+      - ${APP_DATA_DIR:-./data}/telemetry-targets:/targets:ro,z
+    depends_on:
+      pantheon:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The Proxmox exporter reads its tokens once, at start, and has no reload,
+  # so this restarts it whenever Pantheon rewrites the file.
+  pve-exporter:
+    image: docker.io/prompve/prometheus-pve-exporter:3.12.0
+    profiles: ["telemetry"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        while :; do
+        seen=$$(md5sum /targets/pve.yml);
+        pve_exporter --config.file /targets/pve.yml & pid=$$!;
+        while [ "$$(md5sum /targets/pve.yml)" = "$$seen" ] && kill -0 $$pid 2>/dev/null; do sleep 10; done;
+        kill $$pid 2>/dev/null; wait $$pid; sleep 1;
+        done
+    volumes:
+      - ${APP_DATA_DIR:-./data}/telemetry-targets:/targets:ro,z
+    depends_on:
+      pantheon:
+        condition: service_healthy
     restart: unless-stopped
 
   # The workstation's other kind — an Ubuntu container beside Pantheon, a Unix

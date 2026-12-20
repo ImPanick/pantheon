@@ -2042,7 +2042,10 @@ async function _goLive(doc) {
   doc.live = live;
   let got;
   try {
-    got = await live.start();
+    // `B2619`: the text the editor showed when it asked, so what is typed
+    // while the join is on its way is kept, not replaced by the server's.
+    const asked = _textState(doc);
+    got = await live.start(asked ? asked.doc.toString() : (typeof doc.initial === 'string' ? doc.initial.replace(/\r\n?/g, '\n') : undefined));
   } catch (_) {
     if (doc.live === live) doc.live = null;   // too big, not text, or no workstation: as before
     return;
@@ -2051,7 +2054,14 @@ async function _goLive(doc) {
   // What the editor shows becomes the shared text (someone else may have it open already).
   const st = _textState(doc);
   const shared = String(got.text);
-  if (st && st.doc.toString() !== shared) {
+  if (st && got.typed) {
+    // Typed meanwhile: the server's difference goes over the typing.
+    if (!got.typed.empty) {
+      const T = _cm.state.Transaction;
+      _toEveryGroup(doc, { changes: got.typed,
+        annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false), PD.kit(_cm).notTyped.of(true)] });
+    }
+  } else if (st && st.doc.toString() !== shared) {
     const T = _cm.state.Transaction;
     _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: shared },
       annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false), PD.kit(_cm).notTyped.of(true)] });

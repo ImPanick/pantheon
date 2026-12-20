@@ -3,7 +3,7 @@ import os
 import json
 import logging
 from typing import Dict
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from src import sealing
 
 from core.platform_compat import safe_chmod
 
@@ -27,7 +27,7 @@ class APIKeyManager:
             with open(self.key_file, 'rb') as f:
                 return f.read()
         else:
-            key = Fernet.generate_key()
+            key = sealing.new_key()
             with open(self.key_file, 'wb') as f:
                 f.write(key)
             # This key decrypts every stored provider credential, so restrict it
@@ -36,31 +36,35 @@ class APIKeyManager:
             safe_chmod(self.key_file, 0o600)
             return key
     
-    def _fernet(self):
+    #: What this key's values are sealed for (`src.sealing`).
+    PURPOSE = "provider-key"
+
+    def ring(self) -> sealing.Ring:
         """The key, or while a rotation of it is open (`B2454`, `.key.next`)
         the new key to seal with and both to open with."""
-        current = Fernet(self.get_or_create_key())
+        current = self.get_or_create_key()
         nxt = self.key_file + ".next"
         if os.path.exists(nxt):
             try:
                 with open(nxt, "rb") as f:
-                    return MultiFernet([Fernet(f.read()), current])
+                    return sealing.Ring([f.read(), current], self.PURPOSE)
             except (OSError, ValueError) as e:
                 logger.warning("Ignoring an unusable %s: %s", nxt, e)
-        return current
+        return sealing.Ring([current], self.PURPOSE)
 
     def encrypt_api_key(self, api_key: str) -> str:
-        """Encrypt an API key"""
+        """Seal an API key (AES-256-GCM, `src.sealing`)."""
         if not api_key:
             return ""
-        return self._fernet().encrypt(api_key.encode()).decode()
+        return self.ring().seal_text(api_key)
 
     def decrypt_api_key(self, encrypted_key: str) -> str:
-        """Decrypt an API key"""
+        """Open an API key sealed in either format. Raises
+        `sealing.Unsealable` (a ValueError) when the key does not open it."""
         if not encrypted_key:
             return ""
-        return self._fernet().decrypt(encrypted_key.encode()).decode()
-    
+        return self.ring().open_text(encrypted_key)
+
     def _load_raw(self) -> Dict[str, str]:
         """Load the raw, still-encrypted keys dict from disk.
 
@@ -121,6 +125,6 @@ class APIKeyManager:
         for provider, key in encrypted_keys.items():
             try:
                 decrypted[provider] = self.decrypt_api_key(key)
-            except (InvalidToken, ValueError) as e:
+            except ValueError as e:
                 logger.warning("Failed to decrypt API key for %s: %s", provider, e)
         return decrypted
