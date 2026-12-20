@@ -161,6 +161,12 @@ Write-Step "Running first-time setup"
 & $venvPy setup.py
 if ($LASTEXITCODE -ne 0) { Fail "setup.py failed." }
 
+# 4b. The local embedding model (B2618), downloaded once so memory and document
+#     search are semantic from the first start, as in the Docker image. Skipped
+#     when it is already on disk; a failed download never stops the launch.
+Write-Step "Checking the local embedding model"
+& $venvPy scripts\fetch-embedding-model.py
+
 # 5. Friendly note about Git Bash (full Forge / agent-shell parity)
 if (-not (Find-GitBash)) {
     Write-Host ""

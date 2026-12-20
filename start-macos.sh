@@ -186,6 +186,11 @@ fi
 echo "▶ Preparing Pantheon…"
 PANTHEON_SKIP_RUN_HINT=1 ./venv/bin/python setup.py
 
+# The local embedding model (B2618), downloaded once so memory and document
+# search are semantic from the first start, as in the Docker image. Skipped when
+# it is already on disk; a failed download never stops the launch.
+./venv/bin/python scripts/fetch-embedding-model.py || true
+
 # Local provider bootstrap.
 #     On Apple Silicon macOS, Apfel is treated as a sibling local model server
 #     to Ollama: if Homebrew has it installed, we start its OpenAI-compatible

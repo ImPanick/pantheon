@@ -1139,7 +1139,8 @@ docker compose logs pantheon | grep -E 'ChromaDB|MemoryVectorStore|DEGRADED'
 ```
 
 **macOS details.** `start-macos.sh` installs Homebrew deps, creates the venv,
-runs setup, and starts uvicorn on port `7860` because AirPlay often holds
+runs setup, downloads the local embedding model once (about 90 MB, as the Docker
+image carries it), and starts uvicorn on port `7860` because AirPlay often holds
 `7000`. It uses llama.cpp/Ollama for Metal. vLLM/SGLang are CUDA/ROCm-only and
 do not run on macOS. MLX-only models are not served by Pantheon.
 
@@ -1147,8 +1148,9 @@ do not run on macOS. MLX-only models are not served by Pantheon.
 
 ### Native Windows
 
-**One-command launcher** (creates the venv, installs deps, runs setup, starts the
-server; safe to re-run):
+**One-command launcher** (creates the venv, installs deps, runs setup, downloads
+the local embedding model once (about 90 MB, as the Docker image carries it) so
+memory and document search work by meaning, starts the server; safe to re-run):
 
 ```powershell
 git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
