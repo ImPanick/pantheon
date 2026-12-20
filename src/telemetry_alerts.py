@@ -81,7 +81,9 @@ def _alert(source: Dict[str, Any], labels: Dict[str, Any], annotations: Dict[str
         "source_id": source["id"],
         "alertname": labels.get("alertname", "(no name)"),
         "severity": labels.get("severity", ""),
-        "instance": labels.get("instance", ""),
+        # `B2623`: a Telegraf or OpenTelemetry host is named by `host` or
+        # `host_name`, not `instance`.
+        "instance": labels.get("instance") or labels.get("host") or labels.get("host_name") or "",
         "labels": labels,
         "summary": str(ann.get("summary") or ann.get("description") or "").strip()[:500],
         "description": str(ann.get("description") or "").strip()[:1500],
@@ -282,7 +284,9 @@ def goal_brief(alert: Dict[str, Any]) -> str:
     return (
         "An alert started firing. Find out why and say what to do about it.\n\n"
         "1. Read the host with the telemetry tool: health for it, then anomalies, then query or "
-        "range for the readings the alert is about. Name the source when there is more than one.\n"
+        "range for the readings the alert is about. Name the source when there is more than one. "
+        "When the labels carry device_kind (a UPS, a BMC, a switch, a probe, a database, a GPU, "
+        "a disk), read devices with that kind first.\n"
         "2. Report what you found: what is wrong, since when, how bad, and the likely cause, "
         "with the numbers you read.\n"
         "3. Propose the fix. Anything that would change a host, a service or a setting is the "

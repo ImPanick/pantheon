@@ -2142,6 +2142,21 @@ The bundled store ships starter rules in `docker/prometheus/rules/hosts.yml`:
 `HighMemory`, `HighCPU` and `NetworkErrors` (warning). Edit them freely and
 check with `promtool check rules`.
 
+`docker/prometheus/rules/devices.yml` adds 67 device rules, made from the same
+queries and bounds the agent reads with `devices`, so an alert and the agent
+agree. Critical: a UPS on battery (after 2 minutes), with under 10 minutes of
+runtime, or with a bad battery; a sensor, PSU, fan, drive, DIMM or controller
+in warning or critical behind a BMC; a Proxmox node or Kubernetes node down; a
+probe failing (2 minutes); a database or web server unreachable; a disk failing
+SMART; an NVIDIA XID or AMD uncorrectable ECC error. Warning: a certificate
+under 14 days (after an hour), ports enabled but down, interface errors,
+crash-looping containers, hot GPUs and disks, worn SSDs, full storage, guests
+in no backup job, and the rest. Each carries `device_kind`, so the alert lead
+reads that kind first. The file is generated; regenerate it with
+`python -m src.telemetry_kinds --rules > docker/prometheus/rules/devices.yml`,
+and put an install's own bounds in a file beside it. A rule over metrics no
+sender pushes stays quiet.
+
 **Hosts.** Settings → Telemetry → Hosts lists every host of a source, problems
 first, from the same numbers the agent reads. `GET /api/telemetry/health`
 (`?source=` a source's name, `?host=` part of a host's name) answers them as
