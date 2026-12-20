@@ -166,6 +166,10 @@ def _app_keys() -> list:
     return ring
 
 
+#: A strict key this long or longer keeps 128 bits against a quantum search.
+STRICT_KEY_FULL_BYTES = 32
+
+
 def _read_strict_material(kek_ref: Optional[str]) -> Tuple[Optional[bytes], str]:
     """The external key a strict label names, and a reason when there is
     none. ``env:NAME`` reads an environment variable; anything else is a file
@@ -202,9 +206,12 @@ def strict_kek_status(kek_ref: Optional[str]) -> Dict[str, Any]:
     fingerprint (never the key) when it is."""
     material, why = _read_strict_material(kek_ref)
     if material is None:
-        return {"present": False, "fingerprint": None, "detail": why}
+        return {"present": False, "fingerprint": None, "detail": why, "short": False}
     fp = hashlib.sha256(_hkdf(material, "pantheon-kek-fingerprint")).hexdigest()[:16]
-    return {"present": True, "fingerprint": fp, "detail": "present"}
+    # A key opens with as little as 16 bytes, so no label already on locks.
+    # Under 32, a quantum search (Grover) leaves it under 128 bits of work.
+    return {"present": True, "fingerprint": fp, "detail": "present",
+            "short": len(material) < STRICT_KEY_FULL_BYTES}
 
 
 def recovery_copy(label_key: str, label_name: str, kek_ref: Optional[str]) -> Optional[str]:
@@ -563,7 +570,7 @@ def kek_status(db) -> Dict[str, Any]:
             st = strict_kek_status(r.kek_ref)
             labels.append({"key": r.key, "name": r.name, "mode": "strict",
                            "present": st["present"], "detail": st["detail"],
-                           "fingerprint": st["fingerprint"],
+                           "fingerprint": st["fingerprint"], "short": st["short"],
                            "fingerprint_matches": (not r.kek_fingerprint
                                                    or r.kek_fingerprint == st["fingerprint"]),
                            # `B2424` / `B2425`

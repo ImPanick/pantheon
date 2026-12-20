@@ -52,9 +52,9 @@ def keyed(tmp_path, monkeypatch):
     from src import secret_storage
 
     monkeypatch.setattr(secret_storage, "_KEY_PATH", tmp_path / ".app_key")
-    monkeypatch.setattr(secret_storage, "_fernet", None)
+    monkeypatch.setattr(secret_storage, "_ring", None)
     yield
-    monkeypatch.setattr(secret_storage, "_fernet", None)
+    monkeypatch.setattr(secret_storage, "_ring", None)
 
 
 @pytest.fixture
@@ -231,7 +231,7 @@ def test_an_unreadable_row_degrades_to_unconfigured(db, monkeypatch, tmp_path):
 
     from src import secret_storage
     monkeypatch.setattr(secret_storage, "_KEY_PATH", tmp_path / ".other_key")
-    monkeypatch.setattr(secret_storage, "_fernet", None)
+    monkeypatch.setattr(secret_storage, "_ring", None)
 
     value = _get(Factory)
     assert value == ""

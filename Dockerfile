@@ -36,8 +36,9 @@ RUN bash /usr/local/bin/build-realesrgan-wheels.sh /wheels
 # line and column so a stack trace still points into the repository's file,
 # keeps the licence notices, never touches static/lib/ (vendored), and proves
 # each file is the same token stream before it writes it — a file it cannot
-# prove stops the build. acorn is the one `dependencies` entry in
-# package-lock.json, at an exact version whose sha512 `npm ci` checks. The
+# prove stops the build. acorn is the `dependencies` entry it needs, at an
+# exact version whose sha512 `npm ci` checks (`@playwright/mcp`, the other one,
+# is installed again in the app's stage, `B2632`). The
 # stage runs on the base the other two use, with Debian's node (the one the
 # app's stage installs below), so no new image enters the build.
 FROM python:3.14.10-slim AS js-without-comments
@@ -132,6 +133,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     /tmp/kasmvncserver.deb \
     && rm -rf /var/lib/apt/lists/* /tmp/kasmvncserver.deb \
     && install -d -m 1777 /tmp/.X11-unix
+
+# `B2632`. The built-in Browser MCP server, installed from the lockfile at the
+# version `package.json` pins (`@playwright/mcp`), so it is on disk from the
+# first boot. Before this nothing installed it, `BROWSER_MCP_REQUIRE_CACHE`
+# (`Law 16`) would not fetch it at boot, and every fresh container skipped the
+# built-in browser. It lives outside /app, which compose may bind-mount over;
+# `src/builtin_mcp.py` finds it through PANTHEON_NODE_MODULES and runs it with
+# node, so a running container reaches no registry. The build reaching npm is
+# the build reaching PyPI.
+COPY package.json package-lock.json /opt/pantheon/node/
+RUN npm ci --prefix /opt/pantheon/node --omit=dev --ignore-scripts --no-audit --no-fund \
+    && test -f /opt/pantheon/node/node_modules/@playwright/mcp/cli.js \
+    && chmod -R a+rX /opt/pantheon/node
+ENV PANTHEON_NODE_MODULES=/opt/pantheon/node/node_modules
 
 # `G3` (`D-2026-11-01-04`). tesseract-ocr reads the text on a workstation
 # screenshot that the desktop's accessibility tree does not describe, so the

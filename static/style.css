@@ -52863,6 +52863,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .telemetry-source-off .git-host-name { color: var(--fg-muted); }
 .telemetry-test-line { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 .telemetry-host-attention .git-host-since { color: var(--red); }
+.telemetry-kind-title { margin: 10px 0 4px; font-size: 12px; font-weight: 600; }
 #telemetry-alert-snippet,
 #telemetry-snippet { width: 100%; box-sizing: border-box; font-family: var(--font-mono, monospace); font-size: 12px; resize: vertical; margin-top: 8px; }
 
@@ -54877,3 +54878,6 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .mention-list[hidden] { display: none; }
 .mention-list li { padding: 5px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mention-list li[aria-selected="true"], .mention-list li:hover { background: color-mix(in srgb, var(--fg) 9%, transparent); }
+
+/* `B2629`. An InfluxDB, Graphite or Zabbix source on the Hosts card, as the agent reads it. */
+.telemetry-backend-summary { white-space: pre-wrap; font: inherit; font-size: 12px; margin: 6px 0 0; }

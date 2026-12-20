@@ -8,7 +8,12 @@
 # `POST /v1/metrics` (OTLP/HTTP). Settings -> Telemetry -> Receive gives the
 # snippets.
 #
-# It scrapes nothing but itself, so a fresh install reaches no address.
+# It scrapes nothing but itself until an admin adds a device in Settings ->
+# Telemetry -> Watch a device (`B2621`): then the jobs below poll it through
+# the collector for its kind. Pantheon writes the device lists
+# (`<data>/telemetry-targets/*.json`, mounted at /etc/prometheus/targets) and
+# the store rereads them by itself. A fresh install's lists are empty, so it
+# reaches no address.
 # Retention is set on its command line (`PANTHEON_TELEMETRY_RETENTION`,
 # `PANTHEON_TELEMETRY_RETENTION_SIZE`).
 global:
@@ -31,3 +36,118 @@ scrape_configs:
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]
+
+  # `B2621`. Devices that cannot push, polled through their collector. The
+  # device's name in Settings is its `instance`; its address is `address`.
+  - job_name: snmp
+    metrics_path: /snmp
+    scrape_interval: 60s
+    scrape_timeout: 50s
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/snmp.json]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__address__]
+        target_label: address
+      - source_labels: [pantheon_name]
+        target_label: instance
+      - target_label: __address__
+        replacement: snmp-exporter:9116
+      - regex: pantheon_name
+        action: labeldrop
+  - job_name: blackbox
+    metrics_path: /probe
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/blackbox.json]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__address__]
+        target_label: address
+      - source_labels: [pantheon_name]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+      - regex: pantheon_name
+        action: labeldrop
+  - job_name: ipmi
+    metrics_path: /ipmi
+    scrape_interval: 60s
+    scrape_timeout: 50s
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/ipmi.json]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__address__]
+        target_label: address
+      - source_labels: [pantheon_name]
+        target_label: instance
+      - target_label: __address__
+        replacement: ipmi-exporter:9290
+      - regex: pantheon_name
+        action: labeldrop
+  - job_name: redfish
+    metrics_path: /metrics
+    scrape_interval: 60s
+    scrape_timeout: 50s
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/redfish.json]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__address__]
+        target_label: address
+      - source_labels: [pantheon_name]
+        target_label: instance
+      - target_label: __address__
+        replacement: idrac-exporter:9348
+      - regex: pantheon_name
+        action: labeldrop
+  - job_name: proxmox
+    metrics_path: /pve
+    scrape_interval: 60s
+    scrape_timeout: 50s
+    params:
+      cluster: ["1"]
+      node: ["1"]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/proxmox.json]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__address__]
+        target_label: address
+      - source_labels: [pantheon_name]
+        target_label: instance
+      - target_label: __address__
+        replacement: pve-exporter:9221
+      - regex: pantheon_name
+        action: labeldrop
+  # `B2622`. Anything with a Prometheus /metrics page, scraped straight by
+  # the store: Settings → Telemetry → Watch a device → A Prometheus endpoint.
+  # Each target carries its own scheme, path and parameters. The second job
+  # is for an endpoint whose TLS certificate the admin chose not to check.
+  - job_name: scrape
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/scrape.json]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: address
+      - source_labels: [pantheon_name]
+        target_label: instance
+      - regex: pantheon_name
+        action: labeldrop
+  - job_name: scrape-insecure
+    tls_config:
+      insecure_skip_verify: true
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/scrape-insecure.json]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: address
+      - source_labels: [pantheon_name]
+        target_label: instance
+      - regex: pantheon_name
+        action: labeldrop

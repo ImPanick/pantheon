@@ -11,8 +11,9 @@ git and the workstation use). No function here takes a second account: every
 read and write is the caller's own, and another person's item is *not found*,
 never *forbidden* — its existence is not theirs to learn.
 
-**How it is kept.** Each account has its own key (`VaultKey`), a Fernet key
-wrapped by the server's (`secret_storage`). An item's label and addresses are
+**How it is kept.** Each account has its own key (`VaultKey`), 32 random bytes
+wrapped by the server's (`secret_storage`), and items are sealed under it with
+AES-256-GCM (`src.sealing`). An item's label and addresses are
 in the clear — they are how it is named and how a page's origin is checked —
 and everything else (user name, password, one-time-code secret, notes, a key)
 is one sealed JSON blob under the person's key.
@@ -139,31 +140,63 @@ def _clean_addresses(raw: Any) -> List[str]:
 
 # ── keys ────────────────────────────────────────────────────────────────────
 
-def _fernet(db, acct: str, *, create: bool):
-    from cryptography.fernet import Fernet
+#: What a vault's items are sealed for (`src.sealing`).
+PURPOSE = "vault-item"
+
+
+def _vault_ring(db, acct: str, *, create: bool):
+    """*acct*'s vault ring (`src.sealing`, AES-256-GCM), or None when it has no
+    key and *create* is off. The key itself is 32 random bytes in Fernet's
+    form, so items sealed before the move to AES-256 still open with it."""
     from core.database import VaultKey
+    from src import sealing
     from src.secret_storage import decrypt, encrypt
     row = db.query(VaultKey).filter(VaultKey.account == acct).first()
     if row is None:
         if not create:
             return None
-        key = Fernet.generate_key().decode()
+        key = sealing.new_key().decode()
         row = VaultKey(account=acct, wrapped=encrypt(key), idle_minutes=0)
         db.add(row)
         db.flush()
-        return Fernet(key.encode())
-    return Fernet(decrypt(row.wrapped).encode())
+        return sealing.Ring([key.encode()], PURPOSE)
+    return sealing.Ring([decrypt(row.wrapped).encode()], PURPOSE)
 
 
 def _seal(f, data: Dict[str, Any]) -> str:
-    return f.encrypt(json.dumps(data, separators=(",", ":")).encode()).decode()
+    return f.seal(json.dumps(data, separators=(",", ":")).encode())
 
 
 def _open(f, sealed: str) -> Dict[str, Any]:
     try:
-        return json.loads(f.decrypt(sealed.encode()).decode())
+        return json.loads(f.open(sealed).decode())
     except Exception:  # noqa: BLE001 — a blob this key cannot open is no item at all
         raise VaultRefused("That item could not be opened with your vault's key.", 500) from None
+
+
+def upgrade_sealed(db) -> Dict[str, int]:
+    """Seal every vault item still in the older format (Fernet, AES-128) again
+    as AES-256-GCM under its own account's key. Run by a key rotation; the
+    caller commits. Items no key opens are counted and left as they were."""
+    from core.database import VaultItem
+    tally = {"current": 0, "resealed": 0, "unreadable": 0}
+    rings: Dict[str, Any] = {}
+    for item in db.query(VaultItem).all():
+        if item.account not in rings:
+            try:
+                rings[item.account] = _vault_ring(db, item.account, create=False)
+            except Exception:  # noqa: BLE001 — a vault key the data key cannot open
+                rings[item.account] = None
+        ring = rings[item.account]
+        if ring is None or not item.sealed:
+            tally["unreadable"] += 1
+            continue
+        state = ring.state(item.sealed)
+        if state == "stale":
+            item.sealed = ring.reseal(item.sealed)
+        tally["resealed" if state == "stale" else state] += 1
+    db.flush()
+    return tally
 
 
 # ── lock ────────────────────────────────────────────────────────────────────
@@ -214,7 +247,7 @@ def set_idle(db, owner: Optional[str], minutes: Any) -> None:
     if isinstance(minutes, bool) or not isinstance(minutes, int) or not 0 <= minutes <= IDLE_MAX_MINUTES:
         raise VaultRefused(f"“idle_minutes” is a whole number from 0 (never lock) to {IDLE_MAX_MINUTES}.")
     acct = account(owner)
-    _fernet(db, acct, create=True)
+    _vault_ring(db, acct, create=True)
     row = db.query(VaultKey).filter(VaultKey.account == acct).first()
     row.idle_minutes = minutes
     db.commit()
@@ -360,7 +393,7 @@ def _rows(db, acct: str):
 def listing(db, owner: Optional[str]) -> Dict[str, Any]:
     acct = account(owner)
     locked = is_locked(db, owner)
-    f = None if locked else _fernet(db, acct, create=False)
+    f = None if locked else _vault_ring(db, acct, create=False)
     items = []
     for r in _rows(db, acct):
         items.append(public(r, _open(f, r.sealed) if f else None))
@@ -480,7 +513,7 @@ def create(db, owner: Optional[str], body: Dict[str, Any]) -> Dict[str, Any]:
     sealed = _apply({}, body)
     if kind == "login" and not sealed.get("secret"):
         raise VaultRefused("A login needs its password.")
-    f = _fernet(db, acct, create=True)
+    f = _vault_ring(db, acct, create=True)
     row = VaultItem(id=uuid.uuid4().hex, account=acct, kind=kind, label=label,
                     addresses=json.dumps(addresses), sealed=_seal(f, sealed),
                     agent_account=bool(body.get("agent_account")), use=use,
@@ -499,7 +532,7 @@ def update(db, owner: Optional[str], item_id: str, body: Dict[str, Any]) -> Dict
     row = _find(db, acct, item_id)
     if row is None or row.id != item_id:
         raise VaultRefused("There is no such item in your vault.", 404)
-    f = _fernet(db, acct, create=True)
+    f = _vault_ring(db, acct, create=True)
     sealed = _apply(_open(f, row.sealed), body)
     if "label" in body:
         label = _clean_label(body.get("label"))
@@ -550,7 +583,7 @@ def reveal(db, owner: Optional[str], item_id: str) -> Dict[str, Any]:
     row = _find(db, acct, item_id)
     if row is None or row.id != item_id:
         raise VaultRefused("There is no such item in your vault.", 404)
-    sealed = _open(_fernet(db, acct, create=True), row.sealed)
+    sealed = _open(_vault_ring(db, acct, create=True), row.sealed)
     logger.info("vault: %s revealed item %s", acct, row.id)
     touch(db, owner)
     return {"username": sealed.get("username") or "", "secret": sealed.get("secret") or "",
@@ -576,7 +609,7 @@ def for_use(db, owner: Optional[str], ref: Any, *, by: str = "agent",
         raise VaultRefused(f"There is no item “{str(ref)[:80]}” in the vault. {have}", 404)
     if is_locked(db, owner):
         raise VaultRefused(LOCKED_SENTENCE, 423)
-    sealed = _open(_fernet(db, acct, create=True), row.sealed)
+    sealed = _open(_vault_ring(db, acct, create=True), row.sealed)
     otp = ""
     if sealed.get("totp"):
         otp = _code_now(sealed["totp"])

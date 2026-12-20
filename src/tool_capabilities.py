@@ -1286,6 +1286,11 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
                                 result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "anomalies": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        # `B2620`: the device kinds, asked the same fixed way.
+        "devices": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                                 result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "kinds": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                               result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "query": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "range": _capabilities(ToolEffect.BROKERED_NETWORK_READ,

@@ -81,7 +81,9 @@ def _alert(source: Dict[str, Any], labels: Dict[str, Any], annotations: Dict[str
         "source_id": source["id"],
         "alertname": labels.get("alertname", "(no name)"),
         "severity": labels.get("severity", ""),
-        "instance": labels.get("instance", ""),
+        # `B2623`: a Telegraf or OpenTelemetry host is named by `host` or
+        # `host_name`, not `instance`.
+        "instance": labels.get("instance") or labels.get("host") or labels.get("host_name") or "",
         "labels": labels,
         "summary": str(ann.get("summary") or ann.get("description") or "").strip()[:500],
         "description": str(ann.get("description") or "").strip()[:1500],
@@ -173,11 +175,21 @@ async def watch_once(auth_manager: Any = None) -> Dict[str, int]:
         if source is None:
             continue
         try:
-            data = await T.ask(source, "alerts")
+            if source.get("kind") in T.ALERTS_API_KINDS:
+                firing = firing_from_api(source, await T.ask(source, "alerts"))
+            else:
+                # `B2629`: a Zabbix's problems; InfluxDB and Graphite keep none.
+                # `B2630`, `B2631`: Datadog's monitors, New Relic's incidents,
+                # CloudWatch's alarms, Azure's fired alerts.
+                from src import telemetry_backends as B
+                found = await B.alerts(source)
+                if found is None:
+                    continue
+                firing = [_alert(source, a["labels"], a["annotations"], a["since"]) for a in found]
         except T.TelemetryError as exc:
             problems.append(str(exc))
             continue
-        started, stopped = apply_round(source, firing_from_api(source, data))
+        started, stopped = apply_round(source, firing)
         counts["started"] += len(started)
         counts["stopped"] += len(stopped)
         for alert in announce(started, stopped):
@@ -282,7 +294,9 @@ def goal_brief(alert: Dict[str, Any]) -> str:
     return (
         "An alert started firing. Find out why and say what to do about it.\n\n"
         "1. Read the host with the telemetry tool: health for it, then anomalies, then query or "
-        "range for the readings the alert is about. Name the source when there is more than one.\n"
+        "range for the readings the alert is about. Name the source when there is more than one. "
+        "When the labels carry device_kind (a UPS, a BMC, a switch, a probe, a database, a GPU, "
+        "a disk), read devices with that kind first.\n"
         "2. Report what you found: what is wrong, since when, how bad, and the likely cause, "
         "with the numbers you read.\n"
         "3. Propose the fix. Anything that would change a host, a service or a setting is the "

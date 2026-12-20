@@ -2422,11 +2422,12 @@ def make_server(system: System, token: str, *, bind: str = "0.0.0.0",
 
 
 def server_context(cert: Path, key: Path) -> "ssl.SSLContext":
-    """A TLS server context from a certificate and its key (`P20-07`): TLS 1.2
-    at least, the standard library's defaults otherwise. A file that will not
-    load is a sentence, not a trace."""
+    """A TLS server context from a certificate and its key (`P20-07`): TLS 1.3
+    (`P.TLS_MINIMUM`, `B2628`, for the post-quantum key exchange), the
+    standard library's defaults otherwise. A file that will not load is a
+    sentence, not a trace."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.minimum_version = P.TLS_MINIMUM
     try:
         ctx.load_cert_chain(str(cert), str(key))
     except (OSError, ssl.SSLError) as e:

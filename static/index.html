@@ -3939,6 +3939,7 @@
               <button type="button" class="admin-btn-sm admin-btn-danger" id="adm-signEveryoneOut" style="font-size:11px;">Sign everyone out</button>
             </div>
             <div id="adm-keysMsg" class="admin-toggle-sub" style="margin:8px 0 0 2px;" role="status"></div>
+            <div id="adm-keysCrypto" class="admin-toggle-sub" style="margin:8px 0 0 2px;"></div>
           </div>
           <div class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>Add User</h2>
@@ -4483,15 +4484,14 @@
               <button type="button" id="telemetry-sender-make" class="memory-toolbar-btn">Make a sender token</button>
             </div>
             <div class="git-settings-row">
-              <label class="git-settings-field"><span>Sender software</span>
+              <label class="git-settings-field"><span>What you are adding</span>
+                <!-- `B2622`. Filled from `static/js/telemetryRecipes.js`, grouped:
+                     hosts, services, hardware, senders, gear to watch. -->
                 <select id="telemetry-snippet-kind">
                   <option value="prometheus">Prometheus (remote_write)</option>
-                  <option value="alloy">Grafana Alloy</option>
-                  <option value="telegraf">Telegraf</option>
-                  <option value="otel">OpenTelemetry Collector</option>
                 </select></label>
             </div>
-            <textarea id="telemetry-snippet" class="memory-add-input" rows="9" readonly spellcheck="false" aria-label="The sender's configuration"></textarea>
+            <textarea id="telemetry-snippet" class="memory-add-input" rows="14" readonly spellcheck="false" aria-label="The sender's configuration"></textarea>
             <div class="admin-toggle-sub" id="telemetry-snippet-note"></div>
             <div id="telemetry-senders" class="git-hosts-list"></div>
           </div>
@@ -4533,13 +4533,73 @@
             <div id="telemetry-hosts-summary" class="admin-toggle-sub" role="status"></div>
             <div id="telemetry-hosts" class="git-hosts-list"></div>
           </div>
+          <!-- `B2621`. Watch a device: gear that cannot push (switches, UPSes,
+               BMCs, Proxmox, websites), polled by the bundled store's
+               collectors. Drawn by `static/js/telemetrySettings.js` from
+               `GET /api/telemetry/watch`. -->
+          <div class="admin-card" style="margin-top:12px;">
+            <h2>Watch a device</h2>
+            <div class="admin-toggle-sub">For gear with nothing to install: Pantheon's collectors poll it and the agent reads it as &ldquo;Pantheon (received)&rdquo;. Start them with the store: <code>docker compose --profile telemetry up -d</code>. Give read-only accounts: SNMPv3 with a read-only view (or a read-only community), a user-level BMC login, a Proxmox API token with the PVEAuditor role. Nothing is polled until you add a device.</div>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>What it is</span>
+                <select id="telemetry-watch-preset">
+                  <option value="snmp|if_mib,system">Switch, router, firewall or AP (SNMP)</option>
+                  <option value="snmp|apcups,system">APC UPS (SNMP)</option>
+                  <option value="snmp|ups_mib,system">Other UPS, standard UPS-MIB (SNMP)</option>
+                  <option value="snmp|">Another SNMP device (PDU, NAS, printer&hellip;)</option>
+                  <option value="ping|">Anything that answers ping</option>
+                  <option value="http|">Website or HTTP endpoint</option>
+                  <option value="tcp|">A TCP port</option>
+                  <option value="redfish|">Server BMC over Redfish (iDRAC, iLO, XClarity)</option>
+                  <option value="ipmi|">Server BMC over IPMI</option>
+                  <option value="proxmox|">Proxmox VE</option>
+                  <option value="scrape|">A Prometheus endpoint (node_exporter, Netdata, an app)</option>
+                </select></label>
+              <label class="git-settings-field"><span>Name</span>
+                <input id="telemetry-watch-name" type="text" maxlength="80" autocomplete="off" placeholder="S4048 leaf 1"></label>
+              <label class="git-settings-field"><span>Address</span>
+                <input id="telemetry-watch-address" type="text" autocomplete="off" spellcheck="false" placeholder="10.10.0.2"></label>
+            </div>
+            <div class="git-settings-row" id="telemetry-watch-snmp" hidden>
+              <label class="git-settings-field"><span>SNMP version</span>
+                <select id="telemetry-watch-version"><option value="2c">v2c</option><option value="3">v3</option><option value="1">v1</option></select></label>
+              <label class="git-settings-field"><span>Modules</span>
+                <input id="telemetry-watch-modules" type="text" autocomplete="off" spellcheck="false" list="telemetry-watch-module-list" placeholder="if_mib,system"></label>
+              <datalist id="telemetry-watch-module-list"></datalist>
+            </div>
+            <div class="git-settings-row" id="telemetry-watch-v3" hidden>
+              <label class="git-settings-field"><span>Security</span>
+                <select id="telemetry-watch-level"><option value="authPriv">Auth and privacy</option><option value="authNoPriv">Auth only</option><option value="noAuthNoPriv">Neither</option></select></label>
+              <label class="git-settings-field"><span>Auth protocol</span>
+                <select id="telemetry-watch-authproto"></select></label>
+              <label class="git-settings-field"><span>Privacy protocol</span>
+                <select id="telemetry-watch-privproto"></select></label>
+            </div>
+            <div class="git-settings-row" id="telemetry-watch-login" hidden>
+              <label class="git-settings-field" id="telemetry-watch-user-field"><span id="telemetry-watch-user-label">User name</span>
+                <input id="telemetry-watch-user" type="text" autocomplete="off" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-watch-token-field" hidden><span>Token id</span>
+                <input id="telemetry-watch-token" type="text" autocomplete="off" spellcheck="false" placeholder="monitoring"></label>
+              <label class="git-settings-field" id="telemetry-watch-secret-field"><span id="telemetry-watch-secret-label">Password</span>
+                <input id="telemetry-watch-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-watch-secret2-field" hidden><span>Privacy password</span>
+                <input id="telemetry-watch-secret2" type="password" autocomplete="new-password" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-watch-tls-field" hidden><span>Check its TLS certificate</span>
+                <input id="telemetry-watch-tls" type="checkbox" checked></label>
+            </div>
+            <div class="git-settings-row">
+              <button type="button" id="telemetry-watch-add" class="memory-toolbar-btn">Watch it</button>
+            </div>
+            <div id="telemetry-watch-result" class="admin-toggle-sub" role="status"></div>
+            <div id="telemetry-watch-list" class="git-hosts-list"></div>
+          </div>
           <div class="admin-card" style="margin-top:12px;">
             <h2 id="telemetry-form-title">Link a source</h2>
             <div class="git-settings-row">
               <label class="git-settings-field"><span>Name</span>
                 <input id="telemetry-name" type="text" maxlength="60" autocomplete="off" placeholder="R430 Prometheus"></label>
               <label class="git-settings-field"><span>Kind</span>
-                <select id="telemetry-kind"><option value="prometheus">Prometheus API</option><option value="grafana">Grafana</option></select></label>
+                <select id="telemetry-kind"><option value="prometheus">Prometheus API (Prometheus, Thanos, Mimir, VictoriaMetrics, Cortex)</option><option value="grafana">Grafana</option><option value="influxdb">InfluxDB</option><option value="graphite">Graphite</option><option value="zabbix">Zabbix</option><option value="datadog">Datadog</option><option value="elasticsearch">Elasticsearch or OpenSearch</option><option value="newrelic">New Relic</option><option value="cloudwatch">Amazon CloudWatch</option><option value="azuremonitor">Azure Monitor</option><option value="gcp">Google Cloud Monitoring</option></select></label>
               <label class="git-settings-field"><span>Address</span>
                 <input id="telemetry-url" type="text" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:9090"></label>
             </div>
@@ -4547,13 +4607,52 @@
               <label class="git-settings-field"><span>Prometheus datasource uid</span>
                 <input id="telemetry-uid" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="From Connections &rarr; Data sources"></label>
             </div>
+            <!-- `B2629`. What an InfluxDB needs: its version and where Telegraf writes. -->
+            <div class="git-settings-row" id="telemetry-influx-row" hidden>
+              <label class="git-settings-field"><span>InfluxDB version</span>
+                <select id="telemetry-influx-version"><option value="1">1.x (InfluxQL)</option><option value="2">2.x (Flux)</option><option value="3">3.x (SQL or InfluxQL)</option></select></label>
+              <label class="git-settings-field" id="telemetry-influx-db-field"><span>Database</span>
+                <input id="telemetry-influx-db" type="text" maxlength="128" autocomplete="off" spellcheck="false" placeholder="telegraf"></label>
+              <label class="git-settings-field" id="telemetry-influx-org-field" hidden><span>Organization</span>
+                <input id="telemetry-influx-org" type="text" maxlength="128" autocomplete="off" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-influx-bucket-field" hidden><span>Bucket</span>
+                <input id="telemetry-influx-bucket" type="text" maxlength="128" autocomplete="off" spellcheck="false" placeholder="telegraf"></label>
+              <label class="git-settings-field" id="telemetry-influx-lang-field" hidden><span>Asked in</span>
+                <select id="telemetry-influx-lang"><option value="sql">SQL</option><option value="influxql">InfluxQL</option></select></label>
+            </div>
+            <!-- `B2630`. Elasticsearch or OpenSearch: which, how it is asked, and Metricbeat's index. -->
+            <div class="git-settings-row" id="telemetry-es-row" hidden>
+              <label class="git-settings-field"><span>Cluster</span>
+                <select id="telemetry-es-flavor"><option value="elasticsearch">Elasticsearch</option><option value="opensearch">OpenSearch</option></select></label>
+              <label class="git-settings-field"><span>Asked in</span>
+                <select id="telemetry-es-lang"><option value="esql">ES|QL</option><option value="sql">SQL</option><option value="ppl">PPL</option></select></label>
+              <label class="git-settings-field"><span>Metricbeat index</span>
+                <input id="telemetry-es-index" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="metricbeat-*"></label>
+            </div>
+            <!-- `B2631`. What each cloud needs besides its sign-in. -->
+            <div class="git-settings-row" id="telemetry-cloud-row" hidden>
+              <label class="git-settings-field" id="telemetry-aws-region-field" hidden><span>AWS region</span>
+                <input id="telemetry-aws-region" type="text" maxlength="30" autocomplete="off" spellcheck="false" placeholder="us-east-1"></label>
+              <label class="git-settings-field" id="telemetry-az-sub-field" hidden><span>Subscription id</span>
+                <input id="telemetry-az-sub" type="text" maxlength="36" autocomplete="off" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-az-token-field" hidden><span>Token endpoint (v2, from the app registration's Endpoints)</span>
+                <input id="telemetry-az-token" type="text" autocomplete="off" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-gcp-project-field" hidden><span>Project id (blank: the key's)</span>
+                <input id="telemetry-gcp-project" type="text" maxlength="30" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <div class="git-settings-row" id="telemetry-nr-row" hidden>
+              <label class="git-settings-field"><span>New Relic account id</span>
+                <input id="telemetry-nr-account" type="text" maxlength="20" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+            </div>
             <div class="git-settings-row">
               <label class="git-settings-field"><span>Sign-in</span>
                 <select id="telemetry-auth"><option value="none">None</option><option value="bearer">Bearer token</option><option value="basic">User name and password</option></select></label>
-              <label class="git-settings-field" id="telemetry-username-field" hidden><span>User name</span>
+              <label class="git-settings-field" id="telemetry-username-field" hidden><span id="telemetry-username-label">User name</span>
                 <input id="telemetry-username" type="text" autocomplete="off" spellcheck="false"></label>
-              <label class="git-settings-field" id="telemetry-secret-field" hidden><span>Token or password</span>
+              <label class="git-settings-field" id="telemetry-secret-field" hidden><span id="telemetry-secret-label">Token or password</span>
                 <input id="telemetry-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-appkey-field" hidden><span>Application key</span>
+                <input id="telemetry-appkey" type="password" autocomplete="new-password" spellcheck="false"></label>
             </div>
             <div class="git-settings-row">
               <button type="button" id="telemetry-save" class="memory-toolbar-btn">Link it</button>

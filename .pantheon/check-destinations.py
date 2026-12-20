@@ -68,6 +68,8 @@ LOCAL_NAMES = {
     "workstation-vm", "android-vm",   # compose services
     "chatterbox",       # `B1729`: the NVIDIA overlay's voice sidecar, profile "chatterbox"
     "prometheus",       # `B2597`: the bundled telemetry store, profile "telemetry"
+    # `B2621`: the store's collectors, the same profile.
+    "snmp-exporter", "blackbox-exporter", "ipmi-exporter", "idrac-exporter", "pve-exporter",
 }
 LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".localdomain", ".home.arpa")
 

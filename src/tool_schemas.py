@@ -812,22 +812,30 @@ FUNCTION_TOOL_SCHEMAS = [
             "description": (
                 "How the person's servers and network are doing, read from the Prometheus or "
                 "Grafana an admin linked. health: every host's CPU, memory, disks, load, NIC "
-                "errors, temperature, problems first (start here). anomalies: what is unusual "
-                "now against past days. query/range: PromQL. alerts, targets. Read-only."
+                "errors, temperature, and any device needing attention, problems first (start "
+                "here). devices: switches, UPSes, server BMCs, Proxmox, probes, containers, "
+                "databases, GPUs, disks (kind to narrow). kinds: which a source carries. "
+                "anomalies: what is unusual now against past days. query/range: PromQL. alerts, "
+                "targets. An InfluxDB, Graphite, Zabbix, Datadog, Elasticsearch or New Relic "
+                "source takes query in its own language "
+                "(sources says which). Read-only."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
-                               "enum": ["sources", "health", "anomalies", "query", "range",
-                                        "alerts", "targets"],
+                               "enum": ["sources", "health", "devices", "kinds", "anomalies",
+                                        "query", "range", "alerts", "targets"],
                                "description": "What to read."},
                     "promql": {"type": "string",
-                               "description": "query, range: PromQL, like up == 0."},
+                               "description": "query, range: PromQL, like up == 0; for a source that "
+                                              "is not a Prometheus, its own query (sources says)."},
                     "minutes": {"type": "integer",
                                 "description": "range: how far back; anomalies: the window (60)."},
                     "host": {"type": "string",
-                             "description": "health, anomalies: part of a host's name."},
+                             "description": "health, devices, anomalies: part of a host's or device's name."},
+                    "kind": {"type": "string",
+                             "description": "devices: one kind, like ups, network, proxmox, bmc_redfish."},
                     "source": {"type": "string",
                                "description": "A source's name, when there is more than one."},
                 },

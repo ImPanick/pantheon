@@ -185,7 +185,7 @@ def _describe_own(owner: Optional[str], ref: str, agent: Optional[str]) -> Optio
         row = V._find(db, V.account(owner), ref)
         if row is None or not V.may_use(row, agent):
             return None
-        sealed = {} if V.is_locked(db, owner) else V._open(V._fernet(db, V.account(owner), create=True), row.sealed)
+        sealed = {} if V.is_locked(db, owner) else V._open(V._vault_ring(db, V.account(owner), create=True), row.sealed)
         item = V.public(row, sealed)
         locked = V.is_locked(db, owner)
     finally:
