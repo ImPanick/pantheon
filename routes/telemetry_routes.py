@@ -36,7 +36,9 @@ def setup_telemetry_routes() -> APIRouter:
     async def list_telemetry_sources(request: Request):
         require_admin(request)
         from src import telemetry_sources as T
-        return {"sources": await asyncio.to_thread(T.list_sources), "kinds": list(T.KINDS), "auths": list(T.AUTHS)}
+        from src import telemetry_backends as B
+        return {"sources": await asyncio.to_thread(T.list_sources), "kinds": list(T.KINDS), "auths": list(T.AUTHS),
+                "influx_versions": list(B.INFLUX_VERSIONS)}
 
     @router.post("/sources")
     async def add_telemetry_source(request: Request):
@@ -112,6 +114,18 @@ def setup_telemetry_routes() -> APIRouter:
                                        "on Receive.")
         except T.TelemetryError as exc:
             raise HTTPException(400, str(exc))
+        if chosen.get("kind") not in T.PROMQL_KINDS:
+            # `B2629`: an InfluxDB, Graphite or Zabbix source has no host
+            # model here; the card shows what the agent reads.
+            from src import telemetry_backends as B
+            try:
+                summary = await B.health(chosen, host or None)
+            except T.TelemetryError as exc:
+                summary = str(exc)
+            return {"source": {"id": chosen["id"], "name": chosen["name"]},
+                    "sources": [{"id": s["id"], "name": s["name"]} for s in sources],
+                    "hosts": [], "devices": [], "failed": 0, "thresholds": H.THRESHOLDS,
+                    "summary": summary}
         from src import telemetry_kinds as K
         (hosts, failed), (devices, dfailed) = await asyncio.gather(
             H.health(chosen, host or None), K.devices(chosen, name=host or None))

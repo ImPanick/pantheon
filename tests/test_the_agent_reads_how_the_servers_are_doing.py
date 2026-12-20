@@ -154,7 +154,7 @@ def test_a_source_is_refused_in_words_when_it_is_not_one(world):
         ({"name": "a", "kind": "grafana", "url": "http://g:3000"}, "uid"),
         ({"name": "a", "url": "http://x", "auth": "basic", "secret": "s"}, "user name"),
         ({"name": "a", "url": "http://x", "auth": "bearer"}, "token or password"),
-        ({"name": "a", "url": "http://x", "kind": "influx"}, "prometheus or grafana"),
+        ({"name": "a", "url": "http://x", "kind": "influx"}, "one of prometheus, grafana, influxdb"),
     ]:
         with pytest.raises(T.TelemetryError) as e:
             T.save_source(bad)

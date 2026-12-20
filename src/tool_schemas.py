@@ -816,7 +816,8 @@ FUNCTION_TOOL_SCHEMAS = [
                 "here). devices: switches, UPSes, server BMCs, Proxmox, probes, containers, "
                 "databases, GPUs, disks (kind to narrow). kinds: which a source carries. "
                 "anomalies: what is unusual now against past days. query/range: PromQL. alerts, "
-                "targets. Read-only."
+                "targets. An InfluxDB, Graphite or Zabbix source takes query in its own language "
+                "(sources says which). Read-only."
             ),
             "parameters": {
                 "type": "object",
@@ -826,7 +827,8 @@ FUNCTION_TOOL_SCHEMAS = [
                                         "query", "range", "alerts", "targets"],
                                "description": "What to read."},
                     "promql": {"type": "string",
-                               "description": "query, range: PromQL, like up == 0."},
+                               "description": "query, range: PromQL, like up == 0; for an InfluxDB, "
+                                              "Graphite or Zabbix source, its own query (sources says)."},
                     "minutes": {"type": "integer",
                                 "description": "range: how far back; anomalies: the window (60)."},
                     "host": {"type": "string",

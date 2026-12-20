@@ -12,7 +12,7 @@
 import { invalidateSettings } from './appConfig.js';
 import { RECIPES, recipe } from './telemetryRecipes.js';
 const $ = (id) => document.getElementById(id);
-const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana' };
+const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana', influxdb: 'InfluxDB', graphite: 'Graphite', zabbix: 'Zabbix' };
 const AUTH_WORDS = { none: 'no sign-in', bearer: 'bearer token', basic: 'user name and password' };
 let _wired = false;
 let _editing = null;   // the source being edited, or null when linking a new one
@@ -67,6 +67,19 @@ function _showFields() {
   const auth = $('telemetry-auth')?.value || 'none';
   const uidRow = $('telemetry-uid-row');
   if (uidRow) uidRow.hidden = kind !== 'grafana';
+  // `B2629`: an InfluxDB's version decides which of its fields show.
+  const version = $('telemetry-influx-version')?.value || '1';
+  const show = (id, on) => { const n = $(id); if (n) n.hidden = !on; };
+  show('telemetry-influx-row', kind === 'influxdb');
+  show('telemetry-influx-db-field', version !== '2');
+  show('telemetry-influx-org-field', version === '2');
+  show('telemetry-influx-bucket-field', version === '2');
+  show('telemetry-influx-lang-field', version === '3');
+  const url = $('telemetry-url');
+  if (url) {
+    url.placeholder = { influxdb: 'http://192.168.1.20:8086', graphite: 'http://192.168.1.20:8080',
+      zabbix: 'https://zabbix.lan/zabbix' }[kind] || 'http://192.168.1.20:9090';
+  }
   const userField = $('telemetry-username-field');
   if (userField) userField.hidden = auth !== 'basic';
   const secretField = $('telemetry-secret-field');
@@ -80,8 +93,10 @@ function _showFields() {
 
 function _resetForm() {
   _editing = null;
-  ['telemetry-name', 'telemetry-url', 'telemetry-uid', 'telemetry-username', 'telemetry-secret']
+  ['telemetry-name', 'telemetry-url', 'telemetry-uid', 'telemetry-username', 'telemetry-secret',
+    'telemetry-influx-db', 'telemetry-influx-org', 'telemetry-influx-bucket']
     .forEach((id) => { const n = $(id); if (n) n.value = ''; });
+  const iv = $('telemetry-influx-version'); if (iv) iv.value = '1';
   const kind = $('telemetry-kind'); if (kind) kind.value = 'prometheus';
   const auth = $('telemetry-auth'); if (auth) auth.value = 'none';
   const title = $('telemetry-form-title'); if (title) title.textContent = 'Link a source';
@@ -96,6 +111,10 @@ function _edit(source) {
   $('telemetry-kind').value = source.kind;
   $('telemetry-url').value = source.url;
   $('telemetry-uid').value = source.datasource_uid || '';
+  const o = source.options || {};
+  [['telemetry-influx-version', o.version || '1'], ['telemetry-influx-db', o.database || ''],
+    ['telemetry-influx-org', o.org || ''], ['telemetry-influx-bucket', o.bucket || ''],
+    ['telemetry-influx-lang', o.language || 'sql']].forEach(([id, v]) => { const n = $(id); if (n) n.value = v; });
   $('telemetry-auth').value = source.auth;
   $('telemetry-username').value = source.username || '';
   $('telemetry-secret').value = '';
@@ -256,6 +275,13 @@ async function _loadHosts() {
       pick.appendChild(o);
     });
     pick.value = keep;
+  }
+  if (d.summary) {
+    // `B2629`: an InfluxDB, Graphite or Zabbix source, as the agent reads it.
+    if (summary) summary.textContent = '';
+    const pre = _el('pre', 'telemetry-backend-summary', d.summary);
+    list.appendChild(pre);
+    return;
   }
   const hosts = d.hosts || [];
   const down = hosts.filter((h) => h.up === false).length;
@@ -483,6 +509,11 @@ async function _save() {
     auth,
     username: $('telemetry-username').value.trim(),
   };
+  if (body.kind === 'influxdb') {
+    const v = (id) => (($(id) || {}).value || '').trim();
+    body.options = { version: v('telemetry-influx-version') || '1', database: v('telemetry-influx-db'),
+      org: v('telemetry-influx-org'), bucket: v('telemetry-influx-bucket'), language: v('telemetry-influx-lang') };
+  }
   const secretBox = $('telemetry-secret');
   if (secretBox.value) body.secret = secretBox.value;
   secretBox.value = '';
@@ -641,6 +672,7 @@ function _wire() {
   if (_wired) return;
   _wired = true;
   $('telemetry-kind')?.addEventListener('change', _showFields);
+  $('telemetry-influx-version')?.addEventListener('change', _showFields);
   $('telemetry-auth')?.addEventListener('change', _showFields);
   $('telemetry-save')?.addEventListener('click', _save);
   $('telemetry-cancel')?.addEventListener('click', () => { _resetForm(); _say(''); });
