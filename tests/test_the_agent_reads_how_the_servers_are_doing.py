@@ -53,7 +53,7 @@ def world(tmp_path, monkeypatch):
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(cdb, "SessionLocal", factory)
     monkeypatch.setattr(ss, "_KEY_PATH", tmp_path / ".app_key")
-    monkeypatch.setattr(ss, "_fernet", None)
+    monkeypatch.setattr(ss, "_ring", None)
     factory.engine = engine
     return factory
 

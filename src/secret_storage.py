@@ -2,10 +2,13 @@
 """
 secret_storage.py
 
-Fernet-based symmetric encryption for secrets stored in the SQLite DB
-(IMAP / SMTP passwords today; safe to extend). The key lives at
-`data/.app_key`, mode 0o600, generated on first call. `data/` is
-gitignored so the key never ships with the repo.
+Symmetric encryption for secrets stored in the database and the JSON
+stores. The key lives at `data/.app_key`, mode 0o600, generated on first
+call. `data/` is gitignored so the key never ships with the repo.
+
+Sealed with AES-256-GCM (`src.sealing`, post-quantum ready); values sealed
+before that are Fernet (AES-128) and still open, until a key rotation seals
+them again.
 
 Threat model: protects against SQLite-file exfiltration (stolen
 backup, leaked container layer, sibling-tenant read). Does **not**
@@ -23,7 +26,7 @@ import os
 import logging
 from pathlib import Path
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from src import sealing
 
 from core.platform_compat import safe_chmod
 from src.constants import APP_KEY_FILE
@@ -32,7 +35,9 @@ logger = logging.getLogger(__name__)
 
 _KEY_PATH = Path(APP_KEY_FILE)
 _PREFIX = "enc:"
-_fernet: "Fernet | MultiFernet | None" = None
+_ring: "sealing.Ring | None" = None
+#: Each store sealed under `.app_key` gets keys of its own from it.
+PURPOSE = "app-secret"
 # `B2454`: a rotation writes the new key here first. While it is there, new
 # secrets are sealed with it and old ones still open with `.app_key`; when
 # every secret is under it, it replaces `.app_key` and the old key is retired.
@@ -65,7 +70,7 @@ def _read_key(path: Path) -> bytes:
             "the database: give the app's user read access to that file."
         ) from e
     try:
-        Fernet(key)
+        sealing._raw(key)
     except (ValueError, TypeError) as e:
         raise KeyUnavailable(
             f"{path} is not a usable key ({e}). Restore it from a backup "
@@ -85,7 +90,7 @@ def _load_or_create_key() -> bytes:
     if _KEY_PATH.exists():
         return _read_key(_KEY_PATH)
     _KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    key = Fernet.generate_key()
+    key = sealing.new_key()
     _KEY_PATH.write_bytes(key)
     # POSIX: lock the key to 0o600. Windows: no-op (the user-profile data dir is
     # already ACL-restricted); safe_chmod swallows both cases.
@@ -112,16 +117,16 @@ def rotation_pending() -> bool:
 
 def reset_cache() -> None:
     """Forget the loaded keys, so the next call reads the files again."""
-    global _fernet
-    _fernet = None
+    global _ring
+    _ring = None
 
 
-def _get_fernet() -> "Fernet | MultiFernet":
-    global _fernet
-    if _fernet is None:
-        ring = key_ring()
-        _fernet = Fernet(ring[0]) if len(ring) == 1 else MultiFernet([Fernet(k) for k in ring])
-    return _fernet
+def get_ring() -> "sealing.Ring":
+    """The ring every `enc:` value opens with. Raises `KeyUnavailable`."""
+    global _ring
+    if _ring is None:
+        _ring = sealing.Ring(key_ring(), PURPOSE)
+    return _ring
 
 
 def encrypt(plaintext: str) -> str:
@@ -131,8 +136,7 @@ def encrypt(plaintext: str) -> str:
         return plaintext or ""
     if plaintext.startswith(_PREFIX):
         return plaintext
-    token = _get_fernet().encrypt(plaintext.encode("utf-8")).decode("ascii")
-    return _PREFIX + token
+    return _PREFIX + get_ring().seal_text(plaintext)
 
 
 def decrypt(value: str) -> str:
@@ -144,8 +148,8 @@ def decrypt(value: str) -> str:
     if not value.startswith(_PREFIX):
         return value
     try:
-        return _get_fernet().decrypt(value[len(_PREFIX):].encode("ascii")).decode("utf-8")
-    except InvalidToken:
+        return get_ring().open_text(value[len(_PREFIX):])
+    except sealing.Unsealable:
         logger.error(
             "A saved secret can't be decrypted with %s: that key file is not the "
             "one it was saved with (replaced, regenerated, or this database came "

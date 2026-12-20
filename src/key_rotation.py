@@ -47,7 +47,7 @@ import os
 import threading
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from src import sealing
 
 from core.atomic_io import atomic_write_json
 from core.platform_compat import safe_chmod
@@ -85,19 +85,15 @@ def json_stores() -> List[str]:
 
 # ── one value ────────────────────────────────────────────────────────────────
 
-def _reseal(value: str, newest: Fernet, ring: MultiFernet) -> Tuple[Optional[str], str]:
-    """(new value or None, "current" | "resealed" | "unreadable")."""
-    token = value[len(PREFIX):].encode("ascii", "ignore")
-    try:
-        newest.decrypt(token)
-        return None, "current"
-    except InvalidToken:
-        pass  # not under the newest key yet; the ring below tries the old one
-    try:
-        plain = ring.decrypt(token)
-    except InvalidToken:
-        return None, "unreadable"
-    return PREFIX + newest.encrypt(plain).decode("ascii"), "resealed"
+def _reseal(value: str, ring: sealing.Ring) -> Tuple[Optional[str], str]:
+    """(new value or None, "current" | "resealed" | "unreadable"). Anything
+    not AES-256-GCM under the newest key is sealed again: an older key, or
+    the Fernet (AES-128) format every value had before `src.sealing`."""
+    token = value[len(PREFIX):]
+    state = ring.state(token)
+    if state != "stale":
+        return None, state
+    return PREFIX + ring.reseal(token), "resealed"
 
 
 # ── the database ─────────────────────────────────────────────────────────────
@@ -117,7 +113,7 @@ def _sealed_columns() -> List[Tuple[Any, str]]:
     return out
 
 
-def _sql_pass(newest: Fernet, ring: MultiFernet, *, write: bool) -> Dict[str, Dict[str, int]]:
+def _sql_pass(ring: sealing.Ring, *, write: bool) -> Dict[str, Dict[str, int]]:
     """Read every sealed column as stored (no decryption on the way out) and,
     with *write*, seal again whatever is not under the newest key. One
     transaction."""
@@ -141,7 +137,7 @@ def _sql_pass(newest: Fernet, ring: MultiFernet, *, write: bool) -> Dict[str, Di
             tally = counts.setdefault(f"{table.name}.{col}",
                                       {"current": 0, "resealed": 0, "unreadable": 0})
             for row in rows:
-                new, state = _reseal(row[-1], newest, ring)
+                new, state = _reseal(row[-1], ring)
                 tally[state] += 1
                 if write and new is not None:
                     where = " AND ".join(f'"{p}" = :k{i}' for i, p in enumerate(pks))
@@ -160,19 +156,19 @@ def _sql_pass(newest: Fernet, ring: MultiFernet, *, write: bool) -> Dict[str, Di
 
 # ── the JSON stores ──────────────────────────────────────────────────────────
 
-def _walk(node: Any, newest: Fernet, ring: MultiFernet, tally: Dict[str, int]) -> Any:
+def _walk(node: Any, ring: sealing.Ring, tally: Dict[str, int]) -> Any:
     if isinstance(node, str) and node.startswith(PREFIX):
-        new, state = _reseal(node, newest, ring)
+        new, state = _reseal(node, ring)
         tally[state] += 1
         return new if new is not None else node
     if isinstance(node, dict):
-        return {k: _walk(v, newest, ring, tally) for k, v in node.items()}
+        return {k: _walk(v, ring, tally) for k, v in node.items()}
     if isinstance(node, list):
-        return [_walk(v, newest, ring, tally) for v in node]
+        return [_walk(v, ring, tally) for v in node]
     return node
 
 
-def _json_pass(newest: Fernet, ring: MultiFernet, *, write: bool) -> Dict[str, Dict[str, int]]:
+def _json_pass(ring: sealing.Ring, *, write: bool) -> Dict[str, Dict[str, int]]:
     counts: Dict[str, Dict[str, int]] = {}
     for path in json_stores():
         if not os.path.isfile(path):
@@ -180,7 +176,7 @@ def _json_pass(newest: Fernet, ring: MultiFernet, *, write: bool) -> Dict[str, D
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)  # an unreadable store stops the rotation, not reads as empty
         tally = {"current": 0, "resealed": 0, "unreadable": 0}
-        out = _walk(data, newest, ring, tally)
+        out = _walk(data, ring, tally)
         if write and tally["resealed"]:
             atomic_write_json(path, out, indent=2, preserve_unreadable=True)
         if any(tally.values()):
@@ -191,6 +187,20 @@ def _json_pass(newest: Fernet, ring: MultiFernet, *, write: bool) -> Dict[str, D
 def _old_left(*passes: Dict[str, Dict[str, int]]) -> int:
     # In a read-only pass "resealed" counts what would still need it.
     return sum(t["resealed"] for p in passes for t in p.values())
+
+
+def _vault_pass(db) -> Dict[str, int]:
+    """Vault items are sealed under each account's own key, which the data key
+    wraps; the key's wrapping is a sealed column (`_sql_pass`), and the items
+    still in the Fernet format are sealed again as AES-256-GCM here."""
+    from src import vault
+    try:
+        tally = vault.upgrade_sealed(db)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return tally
 
 
 # ── the app key ──────────────────────────────────────────────────────────────
@@ -215,20 +225,20 @@ def rotate_app_key(data_dir: str) -> Dict[str, Any]:
         resumed = os.path.exists(nxt)
         secret_storage._load_or_create_key()  # a fresh install still gets its first key
         if not resumed:
-            _write_key(nxt, Fernet.generate_key())
+            _write_key(nxt, sealing.new_key())
         secret_storage.reset_cache()
         label_crypto.forget_cached_keys()
 
         ring_keys = secret_storage.key_ring()
-        newest = Fernet(ring_keys[0])
-        ring = MultiFernet([Fernet(k) for k in ring_keys])
+        ring = secret_storage.get_ring()
 
         from core.database import SessionLocal
-        sql = _sql_pass(newest, ring, write=True)
-        stores = _json_pass(newest, ring, write=True)
+        sql = _sql_pass(ring, write=True)
+        stores = _json_pass(ring, write=True)
         db = SessionLocal()
         try:
             labels = label_crypto.rewrap_for_app_key(db)
+            vault = _vault_pass(db)
         finally:
             db.close()
 
@@ -236,8 +246,8 @@ def rotate_app_key(data_dir: str) -> Dict[str, Any]:
         # before and wrote after) is sealed again here; then it must be none.
         left = 0
         for _ in range(3):
-            left = _old_left(_sql_pass(newest, ring, write=False),
-                             _json_pass(newest, ring, write=False))
+            left = _old_left(_sql_pass(ring, write=False),
+                             _json_pass(ring, write=False))
             db = SessionLocal()
             try:
                 labels_done = label_crypto.simple_keys_all_under(db, ring_keys[0])
@@ -245,8 +255,8 @@ def rotate_app_key(data_dir: str) -> Dict[str, Any]:
                 db.close()
             if not left and labels_done:
                 break
-            _sql_pass(newest, ring, write=True)
-            _json_pass(newest, ring, write=True)
+            _sql_pass(ring, write=True)
+            _json_pass(ring, write=True)
             db = SessionLocal()
             try:
                 label_crypto.rewrap_for_app_key(db)
@@ -255,7 +265,7 @@ def rotate_app_key(data_dir: str) -> Dict[str, Any]:
         else:
             return {"ok": False, "finished": False, "resumed": resumed,
                     "database": sql, "files": stores, "label_keys": labels["rewrapped"],
-                    "left": left,
+                    "vault_items": vault["resealed"], "left": left,
                     "detail": "Some secrets are still under the old key. Both keys "
                               "still work; rotate again to finish."}
 
@@ -276,6 +286,7 @@ def rotate_app_key(data_dir: str) -> Dict[str, Any]:
                        labels["rewrapped"], unreadable, retired)
         return {"ok": True, "finished": True, "resumed": resumed, "database": sql,
                 "files": stores, "label_keys": labels["rewrapped"],
+                "vault_items": vault["resealed"],
                 "unreadable": unreadable, "retired": retired}
     finally:
         _LOCK.release()
@@ -313,28 +324,25 @@ def rotate_webhook_key(data_dir: str) -> Dict[str, Any]:
     if not _LOCK.acquire(blocking=False):
         raise RotationBusy("A key rotation is already running.")
     try:
+        from src.api_key_manager import APIKeyManager
         with open(key_path, "rb") as fh:
-            old = Fernet(fh.read())
+            old = fh.read()
         if os.path.exists(nxt):
             with open(nxt, "rb") as fh:
-                new = Fernet(fh.read())
+                new = fh.read()
         else:
-            raw = Fernet.generate_key()
-            _write_key(nxt, raw)
-            new = Fernet(raw)
-        ring = MultiFernet([new, old])
+            new = sealing.new_key()
+            _write_key(nxt, new)
+        ring = sealing.Ring([new, old], APIKeyManager.PURPOSE)
 
         def seal(value: str) -> Optional[str]:
-            try:
-                new.decrypt(value.encode())
+            if ring.state(value) == "current":
                 return None
-            except (InvalidToken, ValueError):
-                pass  # not under the new key yet; the ring below tries the old one
             try:
-                plain = ring.decrypt(value.encode())
-            except (InvalidToken, ValueError):
+                plain = ring.open(value)
+            except sealing.Unsealable:
                 plain = value.encode()  # used as the secret today; keep it
-            return new.encrypt(plain).decode()
+            return ring.seal(plain)
 
         hooks = 0
         db = SessionLocal()
@@ -364,14 +372,11 @@ def rotate_webhook_key(data_dir: str) -> Dict[str, Any]:
                         out[provider] = value
                         continue
                     try:
-                        new.decrypt(value.encode())
-                        out[provider] = value
-                    except (InvalidToken, ValueError):
-                        try:
-                            out[provider] = new.encrypt(ring.decrypt(value.encode())).decode()
-                            api_keys += 1
-                        except (InvalidToken, ValueError):
-                            out[provider] = value  # dropped on load today; left as it was
+                        sealed = ring.reseal(value)
+                    except sealing.Unsealable:
+                        sealed = None  # dropped on load today; left as it was
+                    out[provider] = sealed or value
+                    api_keys += 1 if sealed else 0
                 if api_keys:
                     atomic_write_json(keys_file, out, preserve_unreadable=True)
 
@@ -384,7 +389,64 @@ def rotate_webhook_key(data_dir: str) -> Dict[str, Any]:
         _LOCK.release()
 
 
+def _older_format(data_dir: str) -> int:
+    """How many saved values are still Fernet (AES-128): sealed columns, the
+    JSON stores, vault items, webhook secrets and `api_keys.json`. Read from
+    the format alone, so nothing is opened to count it."""
+    from sqlalchemy import text
+    from core.database import SessionLocal
+    n = 0
+    db = SessionLocal()
+    try:
+        for table, col in _sealed_columns():
+            try:
+                n += db.execute(text(
+                    f'SELECT COUNT(*) FROM "{table.name}" WHERE "{col}" LIKE :p AND "{col}" NOT LIKE :v'),
+                    {"p": PREFIX + "%", "v": PREFIX + sealing.V2 + "%"}).scalar() or 0
+            except Exception:  # noqa: BLE001 — a table an old database lacks
+                db.rollback()
+        for table, col in (("vault_items", "sealed"), ("webhooks", "secret")):
+            try:
+                n += db.execute(text(
+                    f'SELECT COUNT(*) FROM "{table}" WHERE "{col}" IS NOT NULL AND "{col}" != \'\' '
+                    f'AND "{col}" NOT LIKE :v'), {"v": sealing.V2 + "%"}).scalar() or 0
+            except Exception:  # noqa: BLE001
+                db.rollback()
+    finally:
+        db.close()
+
+    def walk(node: Any) -> int:
+        if isinstance(node, str):
+            return int(node.startswith(PREFIX) and not sealing.is_current_format(node[len(PREFIX):]))
+        if isinstance(node, dict):
+            return sum(walk(v) for v in node.values())
+        if isinstance(node, list):
+            return sum(walk(v) for v in node)
+        return 0
+
+    for path in json_stores():
+        try:
+            with open(path, encoding="utf-8") as fh:
+                n += walk(json.load(fh))
+        except (OSError, ValueError):
+            continue
+    try:
+        with open(os.path.join(data_dir, "api_keys.json"), encoding="utf-8") as fh:
+            stored = json.load(fh)
+        if isinstance(stored, dict):
+            n += sum(1 for v in stored.values() if isinstance(v, str) and v
+                     and not sealing.is_current_format(v))
+    except (OSError, ValueError):
+        pass
+    return n
+
+
 def status(data_dir: str) -> Dict[str, Any]:
+    """Whether a rotation was left open, and how saved secrets are sealed:
+    `older_format` counts values still in Fernet's AES-128, which a rotation
+    seals again as AES-256-GCM."""
     from src import secret_storage
     return {"app_key_rotation_open": secret_storage.rotation_pending(),
-            "webhook_key_rotation_open": os.path.exists(os.path.join(data_dir, ".key.next"))}
+            "webhook_key_rotation_open": os.path.exists(os.path.join(data_dir, ".key.next")),
+            "at_rest": {"cipher": sealing.CIPHER, "older_cipher": sealing.LEGACY_CIPHER,
+                        "older_format": _older_format(data_dir)}}

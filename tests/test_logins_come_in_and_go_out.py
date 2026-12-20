@@ -74,7 +74,7 @@ def db(tmp_path, monkeypatch):
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(cdb, "SessionLocal", factory)
     monkeypatch.setattr(ss, "_KEY_PATH", tmp_path / ".app_key")
-    monkeypatch.setattr(ss, "_fernet", None)
+    monkeypatch.setattr(ss, "_ring", None)
     V._unlocked_until.clear()
     factory.engine_path = tmp_path / "vault.db"
     return factory

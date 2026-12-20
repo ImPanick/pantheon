@@ -46,17 +46,16 @@ def check_secrets(fresh: bool = False) -> Dict[str, object]:
         if not fresh and cached and time.monotonic() - float(_secrets_cache.get("at", 0)) < _SECRETS_TTL_S:
             return dict(cached)  # type: ignore[arg-type]
 
-    from cryptography.fernet import InvalidToken
     from sqlalchemy import text as sql_text
     from sqlalchemy.exc import SQLAlchemyError
 
     from core.database import Base, EncryptedText, engine
-    from src import secret_storage
+    from src import sealing, secret_storage
 
     key_path = str(secret_storage._KEY_PATH)
     result: Dict[str, object] = {"ok": True, "key_file": key_path}
     try:
-        fernet = secret_storage._get_fernet()
+        ring = secret_storage.get_ring()
     except secret_storage.KeyUnavailable as e:
         result.update(ok=False, error=str(e))
     else:
@@ -77,8 +76,8 @@ def check_secrets(fresh: bool = False) -> Dict[str, object]:
                     for (value,) in rows:
                         checked += 1
                         try:
-                            fernet.decrypt(str(value)[4:].encode("ascii"))
-                        except (InvalidToken, ValueError):
+                            ring.open(str(value)[4:])
+                        except sealing.Unsealable:
                             name = f"{table.name}.{col.name}"
                             bad[name] = bad.get(name, 0) + 1
         result["checked"] = checked
