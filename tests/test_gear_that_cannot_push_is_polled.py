@@ -58,7 +58,7 @@ def store(tmp_path, monkeypatch):
     cdb.Base.metadata.create_all(engine, tables=[cdb.TelemetryTarget.__table__, cdb.TelemetrySource.__table__])
     monkeypatch.setattr(cdb, "SessionLocal", sessionmaker(bind=engine, autoflush=False, autocommit=False))
     monkeypatch.setattr(ss, "_KEY_PATH", tmp_path / ".app_key")
-    monkeypatch.setattr(ss, "_fernet", None)
+    monkeypatch.setattr(ss, "_ring", None)
     monkeypatch.setenv("PANTHEON_TELEMETRY_TARGETS_DIR", str(tmp_path / "targets"))
     return tmp_path
 

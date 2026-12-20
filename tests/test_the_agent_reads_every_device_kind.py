@@ -123,7 +123,7 @@ def world(tmp_path, monkeypatch):
     cdb.Base.metadata.create_all(engine, tables=[cdb.TelemetrySource.__table__])
     monkeypatch.setattr(cdb, "SessionLocal", sessionmaker(bind=engine, autoflush=False, autocommit=False))
     monkeypatch.setattr(ss, "_KEY_PATH", tmp_path / ".app_key")
-    monkeypatch.setattr(ss, "_fernet", None)
+    monkeypatch.setattr(ss, "_ring", None)
     monkeypatch.setattr(T, "receive_on", lambda: False)
     monkeypatch.setattr(T, "may_query", lambda owner: owner == "ada")
 
