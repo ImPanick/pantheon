@@ -437,6 +437,8 @@ def _older_format(data_dir: str) -> int:
             n += sum(1 for v in stored.values() if isinstance(v, str) and v
                      and not sealing.is_current_format(v))
     except (OSError, ValueError):
+        # A missing or unreadable api_keys.json holds nothing to count here;
+        # `APIKeyManager.load` is what reports an unreadable one.
         pass
     return n
 
