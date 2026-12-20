@@ -145,6 +145,8 @@ def test_a_models_draft_is_cut_to_markup_with_no_code_in_it():
     assert CD.clean_markup(answer) == '<div class="hero"><h1>Shop</h1><a href="#">Buy</a><img src="" alt="Shoe"></div>'
     assert CD.clean_markup("<section><p>Plain</p></section>") == "<section><p>Plain</p></section>"
     assert CD.clean_markup("I cannot read this picture.") == ""
+    joined = CD.clean_markup("<div><scr<script>x</script>ipt>alert(1)</script></div>")
+    assert "<script" not in joined.lower(), joined
 
 
 def test_the_picture_goes_to_the_vision_model_and_its_markup_comes_back(station, monkeypatch):  # noqa: F811

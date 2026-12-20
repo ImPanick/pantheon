@@ -139,6 +139,7 @@ out.jsxCanvas = {
   handler: jh.includes('onClick') || jh.includes('go()'),
 };
 out.jsxSnippets = ['card', 'checkbox'].map((id) => D.snippetFor(D.paletteItem(id).html, 'jsx'));
+out.jsxComments = [D.toJsx('<p><!<!---->--x--></p>'), D.toJsx('<p>a <!-- b</p>')];
 const jput = D.insert(j, jfind(j, 'main'), 'inside', D.snippetFor(D.paletteItem('p').html, 'jsx'));
 out.jsxDrop = apply(j, jput.changes).doc.toString().split('\n').slice(8, 11);
 
@@ -255,6 +256,7 @@ def test_jsx_is_read_and_written_as_jsx(result):
         "  <h3>Card title</h3>\n  <p>A short description.</p>\n</article>",
         '<label><input type="checkbox" name="agree" /> I agree</label>',
     ]
+    assert result["jsxComments"] == ["<p></p>", "<p>a &lt;!-- b</p>"], "no comment survives, even one a cut puts together"
     assert result["jsxDrop"] == ["      <input disabled />", "      <p>A paragraph of text.</p>", "    </main>"]
 
 

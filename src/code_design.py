@@ -322,10 +322,14 @@ def clean_markup(text: str) -> str:
     m = _FENCE.search(t)
     if m:
         t = m.group(1)
-    t = _STRIP_BLOCKS.sub("", t)
-    t = _WRAPPERS.sub("", t)
-    t = _HANDLERS.sub("", t)
-    t = _JS_URLS.sub(r"\1#", t)
+    # Again until nothing changes: one cut can join two halves into a new tag.
+    prev = None
+    while prev != t:
+        prev = t
+        t = _STRIP_BLOCKS.sub("", t)
+        t = _WRAPPERS.sub("", t)
+        t = _HANDLERS.sub("", t)
+        t = _JS_URLS.sub(r"\1#", t)
     a, b = t.find("<"), t.rfind(">")
     if a < 0 or b < a:
         return ""

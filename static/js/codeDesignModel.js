@@ -661,7 +661,12 @@ export function projectTokens(files) {
  * markup with no code in them.
  */
 export function toJsx(html) {
-  return String(html || '').replace(/<!--[\s\S]*?-->/g, '')
+  // Comments out, again until none is left (one cut can join two halves into
+  // a new one), and an unclosed opener written as text.
+  let text = String(html || '');
+  for (let prev = null; prev !== text;) { prev = text; text = text.replace(/<!--[\s\S]*?-->/g, ''); }
+  text = text.replace(/<!--/g, '&lt;!--');
+  return text
     .replace(/<([a-zA-Z][\w-]*)((?:\s+[^\s=<>/"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*)\s*(\/?)>/g,
       (m, tag, attrs, slash) => {
         const a = attrs
