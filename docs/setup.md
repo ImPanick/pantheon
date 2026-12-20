@@ -2094,6 +2094,33 @@ lists, to `data/telemetry-targets/`, which the collectors mount read-only. A
 watched device makes the bundled store a source even with Receive off. Nothing
 is polled until you add a device.
 
+**A Prometheus endpoint** is anything that already serves a `/metrics` page:
+an OPNsense or pfSense `node_exporter` plugin, Netdata, an app. The store
+scrapes it itself, with no collector. Give `host:port`, or paste the whole
+address (`http://10.10.0.1:19999/api/v1/allmetrics?format=prometheus`): the
+scheme, the path and any parameters are kept. Untick *Check its TLS
+certificate* for a self-signed one; that endpoint goes in a second list whose
+job skips the check. An endpoint that needs a sign-in cannot be scraped this
+way; push it with a sender instead.
+
+#### Add a device — a setup to paste for every kind
+
+Settings → Telemetry → Receive → *What you are adding* holds a setup for each
+common thing, already holding this Pantheon's address and the sender token
+just made:
+
+| Group | Setups |
+|---|---|
+| Hosts | Linux (Grafana Alloy in Docker, reading the host's `/proc`, `/sys` and disks), a Docker host with every container (Alloy's cAdvisor), Windows (Alloy, PowerShell), macOS (Homebrew), Kubernetes (`kube-prometheus-stack` with the token in a Secret) |
+| Databases and services | PostgreSQL, MySQL or MariaDB, Redis or Valkey, MongoDB (each inside Alloy), nginx (`stub_status` exporter) |
+| Hardware on a host | NVIDIA GPUs, AMD GPUs (ROCm), disks' SMART health, a UPS on USB through NUT; each exporter listens on loopback and Alloy sends it |
+| A sender you already run | Prometheus, Grafana Alloy, Telegraf, the OpenTelemetry Collector or an OTel SDK, Vector, Fluent Bit |
+| Gear with nothing to install | Proxmox (a `PVEAuditor` token), Dell iDRAC (a read-only user), a switch or router (SNMPv3 view, group and user), an APC UPS card, OPNsense or pfSense, a website, any `/metrics` page. Picking one also sets Watch a device to that kind |
+
+Alloy carries the industry exporters inside it, so one container replaces an
+exporter plus a sender, and it names the device by its host name. Every image
+a setup runs is pinned.
+
 #### Alerts — an alert becomes work
 
 One copy of Pantheon reads every enabled source's alerts every 30 seconds — the

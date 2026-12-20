@@ -125,3 +125,29 @@ scrape_configs:
         replacement: pve-exporter:9221
       - regex: pantheon_name
         action: labeldrop
+  # `B2622`. Anything with a Prometheus /metrics page, scraped straight by
+  # the store: Settings → Telemetry → Watch a device → A Prometheus endpoint.
+  # Each target carries its own scheme, path and parameters. The second job
+  # is for an endpoint whose TLS certificate the admin chose not to check.
+  - job_name: scrape
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/scrape.json]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: address
+      - source_labels: [pantheon_name]
+        target_label: instance
+      - regex: pantheon_name
+        action: labeldrop
+  - job_name: scrape-insecure
+    tls_config:
+      insecure_skip_verify: true
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/scrape-insecure.json]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: address
+      - source_labels: [pantheon_name]
+        target_label: instance
+      - regex: pantheon_name
+        action: labeldrop

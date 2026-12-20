@@ -10,6 +10,7 @@
 // (`routes/telemetry_routes.py`).
 
 import { invalidateSettings } from './appConfig.js';
+import { RECIPES, recipe } from './telemetryRecipes.js';
 const $ = (id) => document.getElementById(id);
 const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana' };
 const AUTH_WORDS = { none: 'no sign-in', bearer: 'bearer token', basic: 'user name and password' };
@@ -106,22 +107,48 @@ function _edit(source) {
   $('telemetry-name').focus();
 }
 
-// `B2597`. What each sender's configuration says, with this Pantheon's own
-// address and the token just made (or a place to put one).
-const SNIPPETS = {
-  prometheus: (o, t) => `remote_write:\n  - url: ${o}/api/v1/write\n    authorization:\n      credentials: ${t}\n`,
-  alloy: (o, t) => `prometheus.remote_write "pantheon" {\n  endpoint {\n    url          = "${o}/api/v1/write"\n    bearer_token = "${t}"\n  }\n}\n`,
-  telegraf: (o, t) => `[[outputs.http]]\n  url = "${o}/api/v1/write"\n  method = "POST"\n  data_format = "prometheusremotewrite"\n  [outputs.http.headers]\n    Content-Type = "application/x-protobuf"\n    Content-Encoding = "snappy"\n    X-Prometheus-Remote-Write-Version = "0.1.0"\n    Authorization = "Bearer ${t}"\n`,
-  otel: (o, t) => `exporters:\n  otlphttp/pantheon:\n    metrics_endpoint: ${o}/v1/metrics\n    headers:\n      Authorization: "Bearer ${t}"\n\nservice:\n  pipelines:\n    metrics:\n      exporters: [otlphttp/pantheon]\n`,
-};
+// `B2597`, `B2622`. What to paste: a recipe from `telemetryRecipes.js`, with
+// this Pantheon's own address and the token just made (or a place to put
+// one). A recipe for gear with nothing to install also picks that kind under
+// Watch a device.
+function _fillRecipes() {
+  const sel = $('telemetry-snippet-kind');
+  if (!sel || sel.dataset.filled) return;
+  const keep = sel.value;
+  sel.textContent = '';
+  const groups = new Map();
+  RECIPES.forEach((r) => {
+    if (!groups.has(r.group)) {
+      const g = document.createElement('optgroup');
+      g.label = r.group;
+      groups.set(r.group, g);
+      sel.appendChild(g);
+    }
+    const o = document.createElement('option');
+    o.value = r.id;
+    o.textContent = r.title;
+    groups.get(r.group).appendChild(o);
+  });
+  sel.value = RECIPES.some((r) => r.id === keep) ? keep : RECIPES[0].id;
+  sel.dataset.filled = '1';
+}
 
 function _drawSnippet() {
   const box = $('telemetry-snippet');
-  const kind = $('telemetry-snippet-kind')?.value || 'prometheus';
   if (!box) return;
+  const r = recipe($('telemetry-snippet-kind')?.value);
   const token = _senderToken || 'pan_your_sender_token';
-  box.value = (SNIPPETS[kind] || SNIPPETS.prometheus)(window.location.origin, token);
+  box.value = r.setup(window.location.origin, token);
   const note = $('telemetry-snippet-note');
+  if (r.kind === 'watch') {
+    const preset = $('telemetry-watch-preset');
+    if (preset && r.watch && [...preset.options].some((o) => o.value === r.watch)) {
+      preset.value = r.watch;
+      _showWatchFields();
+    }
+    if (note) note.textContent = 'Nothing to install on it. Do the steps above on the device, then add it under Watch a device, which is set to this kind now.';
+    return;
+  }
   if (note) {
     note.textContent = _senderToken
       ? 'This token is shown once. Copy the configuration now; Settings → API tokens can delete it.'
@@ -491,11 +518,11 @@ function _showWatchFields() {
   const show = (id, on) => { const n = $(id); if (n) n.hidden = !on; };
   show('telemetry-watch-snmp', kind === 'snmp');
   show('telemetry-watch-v3', v3);
-  show('telemetry-watch-login', ['snmp', 'ipmi', 'redfish', 'proxmox'].includes(kind));
-  show('telemetry-watch-user-field', kind !== 'snmp' || v3);
+  show('telemetry-watch-login', ['snmp', 'ipmi', 'redfish', 'proxmox', 'scrape'].includes(kind));
+  show('telemetry-watch-user-field', (kind !== 'snmp' && kind !== 'scrape') || v3);
   show('telemetry-watch-token-field', kind === 'proxmox');
-  show('telemetry-watch-tls-field', kind === 'proxmox');
-  show('telemetry-watch-secret-field', !(v3 && level === 'noAuthNoPriv'));
+  show('telemetry-watch-tls-field', kind === 'proxmox' || kind === 'scrape');
+  show('telemetry-watch-secret-field', kind !== 'scrape' && !(v3 && level === 'noAuthNoPriv'));
   show('telemetry-watch-secret2-field', v3 && level === 'authPriv');
   const userLabel = $('telemetry-watch-user-label');
   if (userLabel) userLabel.textContent = kind === 'proxmox' ? 'User (user@realm)' : 'User name';
@@ -509,7 +536,8 @@ function _showWatchFields() {
   const address = $('telemetry-watch-address');
   if (address) {
     address.placeholder = kind === 'http' ? 'https://cyberknox.net'
-      : kind === 'tcp' ? '10.10.0.30:443' : kind === 'proxmox' ? '10.10.0.10:8006' : '10.10.0.2';
+      : kind === 'tcp' ? '10.10.0.30:443' : kind === 'proxmox' ? '10.10.0.10:8006'
+      : kind === 'scrape' ? 'http://10.10.0.1:9100/metrics' : '10.10.0.2';
   }
 }
 
@@ -594,6 +622,7 @@ async function _addWatch() {
     options.token_name = val('telemetry-watch-token');
     options.verify_tls = !!($('telemetry-watch-tls') || {}).checked;
   }
+  if (kind === 'scrape') options.verify_tls = !!($('telemetry-watch-tls') || {}).checked;
   const body = {
     kind, name: val('telemetry-watch-name'), address: val('telemetry-watch-address'),
     username: val('telemetry-watch-user'), secret: ($('telemetry-watch-secret') || {}).value || '',
@@ -631,6 +660,7 @@ function _wire() {
 export async function open() {
   _wire();
   _showFields();
+  _fillRecipes();
   _drawSnippet();
   _drawAlertSnippet();
   _showWatchFields();
@@ -638,4 +668,4 @@ export async function open() {
   await _loadHosts();
 }
 
-export const _test = { _row, _showFields, _resetForm, SNIPPETS };
+export const _test = { _row, _showFields, _resetForm, RECIPES };
