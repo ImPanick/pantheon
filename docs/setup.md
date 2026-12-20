@@ -2017,6 +2017,15 @@ monitoring how **your** servers and network are doing, so the agent can answer
   API's `.php`. Sign in with an API token (6.4 and later in the header, 5.4 to
   6.2 in the request; Pantheon tries both), or a user name and password, which
   signs in and out for each read. A user in a read-only role is enough.
+- **Datadog** — the site's API address (`https://api.datadoghq.com`,
+  `api.datadoghq.eu`, `api.us5.datadoghq.com`…), sign-in Bearer token, then the
+  API key and an application key (scoped read-only if you like).
+- **Elasticsearch or OpenSearch** — the cluster's address, which of the two,
+  how it is asked (ES|QL or SQL; SQL or PPL), and Metricbeat's index pattern
+  (`metricbeat-*`). Sign in with a user name and password, or an API key in the
+  encoded form Kibana shows (sent as `ApiKey`).
+- **New Relic** — `https://api.newrelic.com` (or `api.eu.newrelic.com`), a
+  user API key and the account id.
 
 An InfluxDB, Graphite or Zabbix source is asked in its own language:
 `query` takes InfluxQL, Flux or SQL as linked, a Graphite render target (or
@@ -2028,6 +2037,15 @@ shows the top of a Graphite's tree. A Zabbix's problems are its `alerts`, and
 the alert watcher reads them like a Prometheus's: high and disaster count as
 critical, warning and average as warning, so a Zabbix disaster can open an
 Apollo goal.
+
+Datadog's `query` and `range` take a metrics query (`avg:system.cpu.user{*} by
+{host}`), summarised per series; its `health` is how many hosts report and the
+monitors alerting or warning, and those monitors are its `alerts` (Alert is
+critical). Elasticsearch's `health` is the cluster's status and Metricbeat's
+CPU, memory and fullest disk per host over the last 10 minutes; `query` is
+ES|QL or SQL, OpenSearch's SQL or PPL. New Relic's `query` is NRQL; `health`
+reads `SystemSample` per host, and its open incidents (`NrAiIncident`) are its
+`alerts`, critical and high as critical.
 
 Sign-in is none, a bearer token or a user name and password. The secret is
 sealed at rest, sent once from the form and never shown again. A private CA is

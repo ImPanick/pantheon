@@ -28,8 +28,8 @@ network/servers etc' capability"*. Five actions, every one a read:
     need attention, so one call answers "how is everything".
   * **kinds** (`B2620`) — which of those exporters a source carries.
 
-`B2629`: a source may also be InfluxDB, Graphite or Zabbix
-(`src/telemetry_backends.py`). There `query` takes the source's own language
+`B2629`, `B2630`: a source may also be InfluxDB, Graphite, Zabbix, Datadog,
+Elasticsearch or OpenSearch, or New Relic (`src/telemetry_backends.py`). There `query` takes the source's own language
 (InfluxQL, Flux or SQL; a Graphite render target; words in a Zabbix item's
 name or key), `health` reads Telegraf's hosts or Zabbix's problems, and
 `alerts` reads Zabbix's problems.
@@ -92,8 +92,8 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
         from src.telemetry_sources import MAX_QUERY_CHARS
         promql = str(raw.get("promql") or raw.get("query") or raw.get("expr") or "").strip()
         if not promql:
-            return {}, (f'`{action}` needs “promql”: a PromQL expression, like "up == 0" (or, for an '
-                        "InfluxDB, Graphite or Zabbix source, a query in its own language).")
+            return {}, (f'`{action}` needs “promql”: a PromQL expression, like "up == 0" (or, for a '
+                        "source that is not a Prometheus, a query in its own language).")
         if len(promql) > MAX_QUERY_CHARS:
             return {}, f"The query is longer than {MAX_QUERY_CHARS} characters."
         out["promql"] = promql
@@ -206,8 +206,9 @@ def sources_text(sources) -> str:
                  "anomalies, query (PromQL now), range (PromQL over the last minutes, summarised), "
                  "alerts, or targets.")
     if other:
-        lines.append("An InfluxDB, Graphite or Zabbix source answers health, query (in its own language, "
-                     "given as promql) and alerts (Zabbix's problems); range takes a Graphite target.")
+        lines.append("A source that is not a Prometheus answers health and query (in its own language, "
+                     "given as promql); Zabbix, Datadog and New Relic also answer alerts, and Graphite and "
+                     "Datadog take range.")
     return "\n".join(lines)
 
 
@@ -283,15 +284,15 @@ async def _other_backend(source: Dict[str, Any], args: Dict[str, Any]) -> str:
     kind = source.get("kind")
     if action == "health":
         return await B.health(source, args.get("host"))
-    if action == "query" or (action == "range" and kind == "graphite"):
+    if action == "query" or (action == "range" and kind in ("graphite", "datadog")):
         return await B.query(source, args["promql"], minutes=args.get("minutes", DEFAULT_MINUTES),
                              host=args.get("host"))
     if action == "alerts":
         return await B.alerts_text(source)
     raise T.TelemetryError(
         f"“{source['name']}” is {B.TITLES[kind]}: ask it with health, query ({B.language_of(source)})"
-        + (", range (a target over minutes)" if kind == "graphite" else "")
-        + (", or alerts" if kind == "zabbix" else "") + f". {action} reads a Prometheus.")
+        + (", range (over minutes)" if kind in ("graphite", "datadog") else "")
+        + (", or alerts" if kind in B.ALERTING else "") + f". {action} reads a Prometheus.")
 
 
 class TelemetryTool:

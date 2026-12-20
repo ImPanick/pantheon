@@ -4598,7 +4598,7 @@
               <label class="git-settings-field"><span>Name</span>
                 <input id="telemetry-name" type="text" maxlength="60" autocomplete="off" placeholder="R430 Prometheus"></label>
               <label class="git-settings-field"><span>Kind</span>
-                <select id="telemetry-kind"><option value="prometheus">Prometheus API (Prometheus, Thanos, Mimir, VictoriaMetrics, Cortex)</option><option value="grafana">Grafana</option><option value="influxdb">InfluxDB</option><option value="graphite">Graphite</option><option value="zabbix">Zabbix</option></select></label>
+                <select id="telemetry-kind"><option value="prometheus">Prometheus API (Prometheus, Thanos, Mimir, VictoriaMetrics, Cortex)</option><option value="grafana">Grafana</option><option value="influxdb">InfluxDB</option><option value="graphite">Graphite</option><option value="zabbix">Zabbix</option><option value="datadog">Datadog</option><option value="elasticsearch">Elasticsearch or OpenSearch</option><option value="newrelic">New Relic</option></select></label>
               <label class="git-settings-field"><span>Address</span>
                 <input id="telemetry-url" type="text" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:9090"></label>
             </div>
@@ -4619,13 +4619,28 @@
               <label class="git-settings-field" id="telemetry-influx-lang-field" hidden><span>Asked in</span>
                 <select id="telemetry-influx-lang"><option value="sql">SQL</option><option value="influxql">InfluxQL</option></select></label>
             </div>
+            <!-- `B2630`. Elasticsearch or OpenSearch: which, how it is asked, and Metricbeat's index. -->
+            <div class="git-settings-row" id="telemetry-es-row" hidden>
+              <label class="git-settings-field"><span>Cluster</span>
+                <select id="telemetry-es-flavor"><option value="elasticsearch">Elasticsearch</option><option value="opensearch">OpenSearch</option></select></label>
+              <label class="git-settings-field"><span>Asked in</span>
+                <select id="telemetry-es-lang"><option value="esql">ES|QL</option><option value="sql">SQL</option><option value="ppl">PPL</option></select></label>
+              <label class="git-settings-field"><span>Metricbeat index</span>
+                <input id="telemetry-es-index" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="metricbeat-*"></label>
+            </div>
+            <div class="git-settings-row" id="telemetry-nr-row" hidden>
+              <label class="git-settings-field"><span>New Relic account id</span>
+                <input id="telemetry-nr-account" type="text" maxlength="20" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+            </div>
             <div class="git-settings-row">
               <label class="git-settings-field"><span>Sign-in</span>
                 <select id="telemetry-auth"><option value="none">None</option><option value="bearer">Bearer token</option><option value="basic">User name and password</option></select></label>
               <label class="git-settings-field" id="telemetry-username-field" hidden><span>User name</span>
                 <input id="telemetry-username" type="text" autocomplete="off" spellcheck="false"></label>
-              <label class="git-settings-field" id="telemetry-secret-field" hidden><span>Token or password</span>
+              <label class="git-settings-field" id="telemetry-secret-field" hidden><span id="telemetry-secret-label">Token or password</span>
                 <input id="telemetry-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-appkey-field" hidden><span>Application key</span>
+                <input id="telemetry-appkey" type="password" autocomplete="new-password" spellcheck="false"></label>
             </div>
             <div class="git-settings-row">
               <button type="button" id="telemetry-save" class="memory-toolbar-btn">Link it</button>
