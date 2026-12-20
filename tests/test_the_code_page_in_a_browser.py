@@ -467,14 +467,19 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       const a = boxes[2];
       const b = boxes[Math.min(boxes.length - 2, 24)];
       // A selection dragged down the lines, across them and back.
-      out.drag = await traced(async () => {
+      const drag = async () => {
         await page.mouse.move(a.x + 4, a.y);
         await page.mouse.down();
         await page.mouse.move(b.x + b.w * 0.8, b.y, { steps: 50 });
         await page.mouse.move(a.x + a.w * 0.6, boxes[6].y, { steps: 30 });
         await page.mouse.up();
         return 80;
-      });
+      };
+      out.drag = await traced(drag);
+      if (missed({ keys: 80, slowWork: out.drag.slowWork, worstWork: out.drag.worstWork })) {
+        await profiled('dragProfile', drag);
+        out.drag.profile = out.dragProfile;
+      }
       // The pointer passing over the text with no button down.
       out.hover = await traced(async () => {
         await page.mouse.move(a.x + 2, a.y);
@@ -484,7 +489,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       });
       // A click on a line, a triple click to take the whole line, then the
       // arrows and Shift+arrows a person moves with.
-      out.cursor = await traced(async () => {
+      const cursor = async () => {
         for (let i = 3; i < 13; i += 1) {
           await page.mouse.click(boxes[i].x + 30, boxes[i].y);
           await page.waitForTimeout(40);
@@ -497,13 +502,20 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
         for (let i = 0; i < 25; i += 1) await page.keyboard.press('Shift+ArrowDown', { delay: 20 });
         for (let i = 0; i < 10; i += 1) await page.keyboard.press('Shift+ArrowRight', { delay: 20 });
         return 80;
-      });
+      };
+      out.cursor = await traced(cursor);
+      if (missed({ keys: 80, slowWork: out.cursor.slowWork, worstWork: out.cursor.worstWork })) {
+        await page.keyboard.press('Control+Home');
+        await profiled('cursorProfile', cursor);
+        out.cursor.profile = out.cursorProfile;
+      }
       // Which of the page's \`:has()\` rules make a change inside the editor
       // cost the page a restyle: the change an editor makes on each move (a
       // span added to a line and taken off, a line's class, the cursor's
       // place), timed with every \`:has()\` rule switched off, then with each
       // one alone switched back on.
-      out.hasCost = await page.evaluate(() => {
+      const anyMissed = [out.drag, out.cursor].some((t) => missed({ keys: 80, slowWork: t.slowWork, worstWork: t.worstWork }));
+      if (anyMissed) out.hasCost = await page.evaluate(() => {
         const rules = [];
         const walk = (list) => {
           for (const r of list) {
