@@ -143,8 +143,9 @@ def test_boot_starts_the_installed_browser_with_the_cache_rule_on(tmp_path, monk
 def test_the_image_installs_it_from_the_lockfile_outside_app():
     docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY package.json package-lock.json /opt/pantheon/node/" in docker
-    assert "npm ci --omit=dev --ignore-scripts" in docker
-    assert "test -f node_modules/@playwright/mcp/cli.js" in docker, "a build without it must fail"
+    assert "npm ci --prefix /opt/pantheon/node --omit=dev --ignore-scripts" in docker
+    assert "test -f /opt/pantheon/node/node_modules/@playwright/mcp/cli.js" in docker, (
+        "a build without it must fail")
     assert "ENV PANTHEON_NODE_MODULES=/opt/pantheon/node/node_modules" in docker
     # Before `COPY . .`, so a new commit does not reinstall it.
     assert docker.index("/opt/pantheon/node/") < docker.index("\nCOPY . .\n")

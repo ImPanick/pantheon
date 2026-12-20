@@ -143,9 +143,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # node, so a running container reaches no registry. The build reaching npm is
 # the build reaching PyPI.
 COPY package.json package-lock.json /opt/pantheon/node/
-RUN cd /opt/pantheon/node \
-    && npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
-    && test -f node_modules/@playwright/mcp/cli.js \
+RUN npm ci --prefix /opt/pantheon/node --omit=dev --ignore-scripts --no-audit --no-fund \
+    && test -f /opt/pantheon/node/node_modules/@playwright/mcp/cli.js \
     && chmod -R a+rX /opt/pantheon/node
 ENV PANTHEON_NODE_MODULES=/opt/pantheon/node/node_modules
 
