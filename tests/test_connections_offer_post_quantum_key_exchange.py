@@ -118,12 +118,14 @@ def hybrid_only_server(tmp_path, cert):
 @needs_ml_kem
 def test_a_default_client_offers_ml_kem(hybrid_only_server, cert):
     ctx = ssl.create_default_context(cafile=str(cert[0]))
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     assert _handshake(ctx, hybrid_only_server) == b"ok"
 
 
 @needs_ml_kem
 def test_a_client_held_to_x25519_is_refused_so_this_test_can_fail(hybrid_only_server, cert):
     ctx = ssl.create_default_context(cafile=str(cert[0]))
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.set_ecdh_curve("X25519")
     with pytest.raises(ssl.SSLError):
         _handshake(ctx, hybrid_only_server)
@@ -165,6 +167,7 @@ def test_the_workstation_daemon_accepts_ml_kem_and_only_tls_1_3(tmp_path, cert, 
                              env={**os.environ, "OPENSSL_CONF": str(conf)}, timeout=30)
         assert out.stdout.split() == ["ok", "TLSv1.3"], out.stderr
         old = ssl.create_default_context(cafile=str(cert[0]))
+        old.minimum_version = ssl.TLSVersion.TLSv1_2
         old.maximum_version = ssl.TLSVersion.TLSv1_2
         with pytest.raises(ssl.SSLError):
             _handshake(old, port)

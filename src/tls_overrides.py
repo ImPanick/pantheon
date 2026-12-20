@@ -63,6 +63,7 @@ def _build_ssl_context() -> Optional[ssl.SSLContext]:
         )
         return None
     ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2   # stated, not left to the interpreter's default
     try:
         ctx.load_verify_locations(cafile=_extra_bundle_path)
     except (ssl.SSLError, OSError) as e:
