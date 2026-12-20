@@ -12,7 +12,7 @@
 import { invalidateSettings } from './appConfig.js';
 import { RECIPES, recipe } from './telemetryRecipes.js';
 const $ = (id) => document.getElementById(id);
-const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana', influxdb: 'InfluxDB', graphite: 'Graphite', zabbix: 'Zabbix', datadog: 'Datadog', elasticsearch: 'Elasticsearch / OpenSearch', newrelic: 'New Relic' };
+const KIND_WORDS = { prometheus: 'Prometheus API', grafana: 'Grafana', influxdb: 'InfluxDB', graphite: 'Graphite', zabbix: 'Zabbix', datadog: 'Datadog', elasticsearch: 'Elasticsearch / OpenSearch', newrelic: 'New Relic', cloudwatch: 'Amazon CloudWatch', azuremonitor: 'Azure Monitor', gcp: 'Google Cloud Monitoring' };
 const AUTH_WORDS = { none: 'no sign-in', bearer: 'bearer token', basic: 'user name and password' };
 let _wired = false;
 let _editing = null;   // the source being edited, or null when linking a new one
@@ -86,16 +86,30 @@ function _showFields() {
     [...esLang.options].forEach((o) => { o.hidden = !allowed.includes(o.value); });
     if (!allowed.includes(esLang.value)) esLang.value = allowed[0];
   }
+  // `B2631`: the clouds' own fields and names for their keys.
+  show('telemetry-cloud-row', ['cloudwatch', 'azuremonitor', 'gcp'].includes(kind));
+  show('telemetry-aws-region-field', kind === 'cloudwatch');
+  show('telemetry-az-sub-field', kind === 'azuremonitor');
+  show('telemetry-az-token-field', kind === 'azuremonitor');
+  show('telemetry-gcp-project-field', kind === 'gcp');
+  const userLabel = $('telemetry-username-label');
+  if (userLabel) {
+    userLabel.textContent = { cloudwatch: 'Access key id', azuremonitor: 'Client (application) id' }[kind] || 'User name';
+  }
   const secretLabel = $('telemetry-secret-label');
   if (secretLabel) {
     secretLabel.textContent = { datadog: 'API key', newrelic: 'User API key',
-      elasticsearch: auth === 'bearer' ? 'API key (encoded)' : 'Password' }[kind] || 'Token or password';
+      elasticsearch: auth === 'bearer' ? 'API key (encoded)' : 'Password',
+      cloudwatch: 'Secret access key', azuremonitor: 'Client secret',
+      gcp: 'Service account JSON key' }[kind] || 'Token or password';
   }
   const url = $('telemetry-url');
   if (url) {
     url.placeholder = { influxdb: 'http://192.168.1.20:8086', graphite: 'http://192.168.1.20:8080',
       zabbix: 'https://zabbix.lan/zabbix', datadog: "Your Datadog site's API address",
-      elasticsearch: 'https://es.lan:9200', newrelic: "Your region's NerdGraph address" }[kind] || 'http://192.168.1.20:9090';
+      elasticsearch: 'https://es.lan:9200', newrelic: "Your region's NerdGraph address",
+      cloudwatch: "Your region's CloudWatch monitoring endpoint", azuremonitor: 'Azure Resource Manager address',
+      gcp: 'Cloud Monitoring API address' }[kind] || 'http://192.168.1.20:9090';
   }
   const userField = $('telemetry-username-field');
   if (userField) userField.hidden = auth !== 'basic';
@@ -112,7 +126,8 @@ function _resetForm() {
   _editing = null;
   ['telemetry-name', 'telemetry-url', 'telemetry-uid', 'telemetry-username', 'telemetry-secret',
     'telemetry-influx-db', 'telemetry-influx-org', 'telemetry-influx-bucket', 'telemetry-es-index',
-    'telemetry-nr-account', 'telemetry-appkey']
+    'telemetry-nr-account', 'telemetry-appkey', 'telemetry-aws-region', 'telemetry-az-sub', 'telemetry-az-token',
+    'telemetry-gcp-project']
     .forEach((id) => { const n = $(id); if (n) n.value = ''; });
   const iv = $('telemetry-influx-version'); if (iv) iv.value = '1';
   const kind = $('telemetry-kind'); if (kind) kind.value = 'prometheus';
@@ -134,7 +149,9 @@ function _edit(source) {
     ['telemetry-influx-org', o.org || ''], ['telemetry-influx-bucket', o.bucket || ''],
     ['telemetry-influx-lang', o.language || 'sql'], ['telemetry-es-flavor', o.flavor || 'elasticsearch'],
     ['telemetry-es-lang', o.language || 'esql'], ['telemetry-es-index', o.index || ''],
-    ['telemetry-nr-account', o.account_id || '']].forEach(([id, v]) => { const n = $(id); if (n) n.value = v; });
+    ['telemetry-nr-account', o.account_id || ''], ['telemetry-aws-region', o.region || ''],
+    ['telemetry-az-sub', o.subscription_id || ''], ['telemetry-az-token', o.token_endpoint || ''],
+    ['telemetry-gcp-project', o.project_id || '']].forEach(([id, v]) => { const n = $(id); if (n) n.value = v; });
   $('telemetry-auth').value = source.auth;
   $('telemetry-username').value = source.username || '';
   $('telemetry-secret').value = '';
@@ -538,6 +555,11 @@ async function _save() {
     body.options = { flavor: v('telemetry-es-flavor'), language: v('telemetry-es-lang'), index: v('telemetry-es-index') };
   }
   if (body.kind === 'newrelic') body.options = { account_id: v('telemetry-nr-account') };
+  if (body.kind === 'cloudwatch') body.options = { region: v('telemetry-aws-region') };
+  if (body.kind === 'azuremonitor') {
+    body.options = { subscription_id: v('telemetry-az-sub'), token_endpoint: v('telemetry-az-token') };
+  }
+  if (body.kind === 'gcp') body.options = { project_id: v('telemetry-gcp-project') };
   const secretBox = $('telemetry-secret');
   const appKey = $('telemetry-appkey');
   // Datadog signs with two keys, kept as one secret: "API key:application key".

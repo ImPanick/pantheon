@@ -45,10 +45,14 @@ from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("prometheus", "grafana", "influxdb", "graphite", "zabbix", "datadog", "elasticsearch", "newrelic")
+KINDS = ("prometheus", "grafana", "influxdb", "graphite", "zabbix", "datadog", "elasticsearch", "newrelic",
+         "cloudwatch", "azuremonitor", "gcp")
 # Asked in PromQL through the Prometheus API. `B2629`: the rest are read by
-# `src/telemetry_backends.py` in their own language.
-PROMQL_KINDS = ("prometheus", "grafana")
+# `src/telemetry_backends.py` in their own language. `B2631`: Google Cloud
+# Monitoring answers PromQL too, signed with a token (`telemetry_clouds`).
+PROMQL_KINDS = ("prometheus", "grafana", "gcp")
+# Those whose `/api/v1/alerts` the alert watcher reads.
+ALERTS_API_KINDS = ("prometheus", "grafana")
 AUTHS = ("none", "bearer", "basic")
 PRIVILEGE = "can_query_telemetry"
 
@@ -232,6 +236,8 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
     enabled = data.get("enabled", (existing or {}).get("enabled", True))
     from src import telemetry_backends as B
     B.validate_secret(kind, auth, secret, keeps_secret)
+    if kind == "gcp" and keeps_secret is False and not secret:
+        raise TelemetryError("Paste the service account's whole JSON key as the secret.")
     options = B.validate_options(kind, data.get("options") if isinstance(data.get("options"), dict)
                                  else (existing or {}).get("options") or {})
     return {"name": name, "kind": kind, "url": url, "datasource_uid": uid or None,
@@ -338,6 +344,9 @@ def may_query(owner: Optional[str]) -> bool:
 
 def base_url(source: Dict[str, Any]) -> str:
     url = source["url"].rstrip("/")
+    if source.get("kind") == "gcp":
+        from src import telemetry_clouds as C
+        return C.gcp_base(source)
     if source.get("kind") == "grafana":
         return f"{url}/api/datasources/proxy/uid/{source['datasource_uid']}"
     return url
@@ -424,7 +433,13 @@ async def ask(source: Dict[str, Any], op: str, params: Optional[Dict[str, Any]] 
         raise TelemetryError(f"{source.get('name') or 'The source'} is {source.get('kind')}, "
                              "not a Prometheus API; ask it with health, query or alerts.")
     name = source.get("name") or "the source"
-    status, body = await request(source, "GET", READ_PATHS[op], params=params)
+    if source.get("kind") == "gcp":
+        from src import telemetry_clouds as C
+        token = await C.gcp_token(source)
+        status, body = await request(source, "GET", READ_PATHS[op], params=params, signed=False,
+                                     headers={"Authorization": f"Bearer {token}"})
+    else:
+        status, body = await request(source, "GET", READ_PATHS[op], params=params)
     try:
         payload = json.loads(body.decode("utf-8", "replace")) if body else {}
     except ValueError:

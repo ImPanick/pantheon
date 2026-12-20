@@ -28,8 +28,10 @@ network/servers etc' capability"*. Five actions, every one a read:
     need attention, so one call answers "how is everything".
   * **kinds** (`B2620`) — which of those exporters a source carries.
 
-`B2629`, `B2630`: a source may also be InfluxDB, Graphite, Zabbix, Datadog,
-Elasticsearch or OpenSearch, or New Relic (`src/telemetry_backends.py`). There `query` takes the source's own language
+`B2629`, `B2630`, `B2631`: a source may also be InfluxDB, Graphite, Zabbix,
+Datadog, Elasticsearch or OpenSearch, New Relic, Amazon CloudWatch or Azure
+Monitor (`src/telemetry_backends.py`, `src/telemetry_clouds.py`), or Google
+Cloud Monitoring, which answers PromQL. There `query` takes the source's own language
 (InfluxQL, Flux or SQL; a Graphite render target; words in a Zabbix item's
 name or key), `health` reads Telegraf's hosts or Zabbix's problems, and
 `alerts` reads Zabbix's problems.
@@ -207,8 +209,9 @@ def sources_text(sources) -> str:
                  "alerts, or targets.")
     if other:
         lines.append("A source that is not a Prometheus answers health and query (in its own language, "
-                     "given as promql); Zabbix, Datadog and New Relic also answer alerts, and Graphite and "
-                     "Datadog take range.")
+                     "given as promql); Zabbix, Datadog, New Relic, CloudWatch and Azure also answer "
+                     "alerts, and Graphite, Datadog, CloudWatch and Azure take range. Google Cloud is "
+                     "asked in PromQL like a Prometheus.")
     return "\n".join(lines)
 
 
@@ -249,6 +252,10 @@ async def run_telemetry(content: Any, *, owner: Optional[str],
             (hosts, failed), (devs, dfailed) = await asyncio.gather(
                 H.health(source, args.get("host")), K.devices(source, name=args.get("host")))
             text = H.health_text(hosts, failed) if hosts or not devs else ""
+            if source.get("kind") == "gcp" and not hosts and not devs:
+                # `B2631`: no host exporter in the project; Compute Engine's own CPU.
+                from src import telemetry_clouds as C
+                text = await C.gcp_instances(source, args.get("host"))
             needing = [d for d in devs if d.attention]
             if needing:
                 text += ("\n\n" if text else "") + "Devices needing attention:\n" + K.devices_text(needing, 0).split("\n", 1)[1]
@@ -267,6 +274,9 @@ async def run_telemetry(content: Any, *, owner: Optional[str],
                                               host=args.get("host"))
             text = H.anomalies_text(found, scored, minutes=args["minutes"], days=args["days"])
         elif action == "alerts":
+            if source.get("kind") not in T.ALERTS_API_KINDS:
+                raise T.TelemetryError(f"“{source['name']}” is Google Cloud Monitoring, whose alerting "
+                                       "policies Pantheon does not read; ask health or query.")
             text = T.alerts_text(await T.ask(source, "alerts"), limit=MAX_SERIES)
         else:
             data = await T.ask(source, "targets", {"state": "active"})
@@ -274,6 +284,10 @@ async def run_telemetry(content: Any, *, owner: Optional[str],
     except T.TelemetryError as exc:
         return {"error": str(exc), "exit_code": 1}
     return {"output": f"From “{source['name']}”:\n{text}", "exit_code": 0}
+
+
+# Backends whose query covers a window of minutes.
+_RANGED = ("graphite", "datadog", "cloudwatch", "azuremonitor")
 
 
 async def _other_backend(source: Dict[str, Any], args: Dict[str, Any]) -> str:
@@ -284,14 +298,14 @@ async def _other_backend(source: Dict[str, Any], args: Dict[str, Any]) -> str:
     kind = source.get("kind")
     if action == "health":
         return await B.health(source, args.get("host"))
-    if action == "query" or (action == "range" and kind in ("graphite", "datadog")):
+    if action == "query" or (action == "range" and kind in _RANGED):
         return await B.query(source, args["promql"], minutes=args.get("minutes", DEFAULT_MINUTES),
                              host=args.get("host"))
     if action == "alerts":
         return await B.alerts_text(source)
     raise T.TelemetryError(
         f"“{source['name']}” is {B.TITLES[kind]}: ask it with health, query ({B.language_of(source)})"
-        + (", range (over minutes)" if kind in ("graphite", "datadog") else "")
+        + (", range (over minutes)" if kind in _RANGED else "")
         + (", or alerts" if kind in B.ALERTING else "") + f". {action} reads a Prometheus.")
 
 
