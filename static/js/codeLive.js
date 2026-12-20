@@ -36,6 +36,18 @@ export function newClientId() {
   return `e${a[0].toString(36)}${a[1].toString(36)}`;
 }
 
+/** The change from `a` to `b` as one replaced span (their common start and
+ *  end kept), as a CodeMirror ChangeSet on `a`. */
+function _diff(S, a, b) {
+  if (a === b) return S.ChangeSet.empty(a.length);
+  const n = Math.min(a.length, b.length);
+  let s = 0;
+  while (s < n && a.charCodeAt(s) === b.charCodeAt(s)) s += 1;
+  let e = 0;
+  while (e < n - s && a.charCodeAt(a.length - 1 - e) === b.charCodeAt(b.length - 1 - e)) e += 1;
+  return S.ChangeSet.of([{ from: s, to: a.length - e, insert: b.slice(s, b.length - e) }], a.length);
+}
+
 /**
  * One editor's connection to a file's live document. `deps`: `cm` (the
  * CodeMirror bundle), `api(path, init)` (the window's fetch, which throws an
@@ -54,6 +66,7 @@ export function createLive(deps) {
   const C = cm.collab;
   const clientID = deps.clientId || newClientId();
   let shadow = null;          // the document as this editor has it, with what isn't confirmed yet
+  let early = null;           // what was typed while the join was on its way (a ChangeSet)
   let sel = null;             // { anchor, head } to show the others
   let pushing = false;
   let pushTimer = 0;
@@ -80,10 +93,28 @@ export function createLive(deps) {
     shadow = S.EditorState.create({ doc: text, extensions: [C.collab({ startVersion: version, clientID })] });
   }
 
-  /** Join the file's document: `{ text, version, peers, color }`. */
-  async function start() {
+  /**
+   * Join the file's document: `{ text, version, peers, color, typed }`.
+   * `base` is the editor's text when it asked to join. What was typed while
+   * the join was on its way is kept: it goes to the server over the server's
+   * text, and `typed` is the change that brings the editor to the same text
+   * (the server's difference from `base`, over the typing), so the window
+   * applies it in place of the server's text. `typed` is null when nothing
+   * was typed, or `base` is not what the typing was made on.
+   */
+  async function start(base) {
     const got = await api('/api/code/live/join', { method: 'POST', body: body({ autosave: autosave() }) });
-    _shadow(String(got.text), got.version);
+    const text = String(got.text);
+    _shadow(text, got.version);
+    got.typed = null;
+    if (early && typeof base === 'string' && early.length === base.length) {
+      const server = _diff(S, base, text);
+      shadow = shadow.update({ changes: early.map(server) }).state;
+      got.typed = server.map(early, true);
+      unsavedNow = true;
+      _schedulePush();
+    }
+    early = null;
     _heard(got);
     if (deps.onPeers) deps.onPeers(got.peers || []);
     _pullLoop();
@@ -92,7 +123,9 @@ export function createLive(deps) {
 
   /** A change typed in this editor (a ChangeSet on the document as it was). */
   function local(changes) {
-    if (!shadow || stopped || changes.empty) return;
+    if (stopped || changes.empty) return;
+    // `B2619`: typed before the join came back. Kept, and sent once it has.
+    if (!shadow) { early = early ? early.compose(changes) : changes; return; }
     shadow = shadow.update({ changes }).state;
     if (!unsavedNow) { unsavedNow = true; if (deps.onSaved) deps.onSaved(true); }
     _schedulePush();
