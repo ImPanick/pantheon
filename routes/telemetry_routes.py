@@ -128,6 +128,49 @@ def setup_telemetry_routes() -> APIRouter:
                             for d in devices],
                 "failed": failed + dfailed, "thresholds": H.THRESHOLDS}
 
+    # `B2621`. Devices the bundled store polls: switches, UPSes, BMCs,
+    # Proxmox, websites. Admin only; a secret goes in and never comes back.
+    @router.get("/watch")
+    async def list_watched_devices(request: Request):
+        require_admin(request)
+        from src import telemetry_targets as W
+        targets = await asyncio.to_thread(W.list_targets)
+        seen = await W.status() if targets else {}
+        return {"targets": [dict(t, scrape=seen.get(t["name"])) for t in targets],
+                "kinds": W.WATCH_TITLES, "snmp_modules": list(W.SNMP_MODULES),
+                "snmp_auth": list(W.SNMP_AUTH), "snmp_priv": list(W.SNMP_PRIV)}
+
+    @router.post("/watch")
+    async def watch_a_device(request: Request):
+        require_admin(request)
+        from src import telemetry_targets as W
+        data = await _body(request)
+        try:
+            saved = await asyncio.to_thread(W.save_target, data)
+        except W.TargetError as exc:
+            raise HTTPException(400, str(exc))
+        logger.info("telemetry: watching %r (%s)", saved["name"], saved["kind"])
+        return {"target": saved, "applied": await W.apply()}
+
+    @router.patch("/watch/{target_id}")
+    async def edit_watched_device(target_id: str, request: Request):
+        require_admin(request)
+        from src import telemetry_targets as W
+        data = await _body(request)
+        try:
+            saved = await asyncio.to_thread(W.save_target, data, target_id)
+        except W.TargetError as exc:
+            raise HTTPException(400, str(exc))
+        return {"target": saved, "applied": await W.apply()}
+
+    @router.delete("/watch/{target_id}")
+    async def stop_watching_a_device(target_id: str, request: Request):
+        require_admin(request)
+        from src import telemetry_targets as W
+        if not await asyncio.to_thread(W.delete_target, target_id):
+            raise HTTPException(404, "That device is not here any more.")
+        return {"removed": True, "applied": await W.apply()}
+
     @router.get("/receive")
     async def telemetry_receive_status(request: Request):
         """`B2597`. The Receive card: on or off, whether the bundled store

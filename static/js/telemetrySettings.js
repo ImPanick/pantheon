@@ -473,6 +473,141 @@ async function _save() {
   await _load();
 }
 
+// `B2621`. Watch a device: gear with nothing to install, polled by the
+// bundled store's collectors (`GET/POST/PATCH/DELETE /api/telemetry/watch`).
+// A password or token is sent once and the field is emptied whatever the
+// answer; it never comes back from the server.
+let _watchKinds = {};
+
+function _watchPreset() {
+  const [kind, modules] = (($('telemetry-watch-preset') || {}).value || 'snmp|').split('|');
+  return { kind, modules };
+}
+
+function _showWatchFields() {
+  const { kind, modules } = _watchPreset();
+  const v3 = kind === 'snmp' && ($('telemetry-watch-version') || {}).value === '3';
+  const level = ($('telemetry-watch-level') || {}).value || 'authPriv';
+  const show = (id, on) => { const n = $(id); if (n) n.hidden = !on; };
+  show('telemetry-watch-snmp', kind === 'snmp');
+  show('telemetry-watch-v3', v3);
+  show('telemetry-watch-login', ['snmp', 'ipmi', 'redfish', 'proxmox'].includes(kind));
+  show('telemetry-watch-user-field', kind !== 'snmp' || v3);
+  show('telemetry-watch-token-field', kind === 'proxmox');
+  show('telemetry-watch-tls-field', kind === 'proxmox');
+  show('telemetry-watch-secret-field', !(v3 && level === 'noAuthNoPriv'));
+  show('telemetry-watch-secret2-field', v3 && level === 'authPriv');
+  const userLabel = $('telemetry-watch-user-label');
+  if (userLabel) userLabel.textContent = kind === 'proxmox' ? 'User (user@realm)' : 'User name';
+  const secretLabel = $('telemetry-watch-secret-label');
+  if (secretLabel) {
+    secretLabel.textContent = kind === 'proxmox' ? 'Token secret'
+      : kind === 'snmp' ? (v3 ? 'Auth password' : 'Community (read-only)') : 'Password';
+  }
+  const mods = $('telemetry-watch-modules');
+  if (mods && modules) mods.value = modules;
+  const address = $('telemetry-watch-address');
+  if (address) {
+    address.placeholder = kind === 'http' ? 'https://cyberknox.net'
+      : kind === 'tcp' ? '10.10.0.30:443' : kind === 'proxmox' ? '10.10.0.10:8006' : '10.10.0.2';
+  }
+}
+
+function _fillWatchLists(d) {
+  _watchKinds = d.kinds || {};
+  const list = $('telemetry-watch-module-list');
+  if (list && !list.childElementCount) {
+    (d.snmp_modules || []).forEach((m) => { const o = document.createElement('option'); o.value = m; list.appendChild(o); });
+  }
+  [['telemetry-watch-authproto', d.snmp_auth || [], 'SHA'], ['telemetry-watch-privproto', d.snmp_priv || [], 'AES']]
+    .forEach(([id, values, pick]) => {
+      const sel = $(id);
+      if (!sel || sel.childElementCount) return;
+      values.forEach((v) => { const o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); });
+      sel.value = pick;
+    });
+}
+
+function _sayWatch(text, { error = false } = {}) {
+  const out = $('telemetry-watch-result');
+  if (!out) return;
+  out.textContent = text || '';
+  out.classList.toggle('git-settings-error', !!error);
+}
+
+function _appliedWords(applied) {
+  if (!applied) return '';
+  if (!applied.written) return applied.problem || '';
+  const stopped = Object.entries(applied.collectors || {}).filter(([, v]) => v === 'not running').length;
+  return stopped ? 'The collectors are not running yet; start them with docker compose --profile telemetry up -d.' : '';
+}
+
+async function _loadWatch() {
+  const list = $('telemetry-watch-list');
+  if (!list) return;
+  const r = await _call('GET', '/api/telemetry/watch');
+  list.textContent = '';
+  if (!r.ok) { _sayWatch(r.sentence, { error: true }); return; }
+  _fillWatchLists(r.data);
+  const targets = r.data.targets || [];
+  if (!targets.length) {
+    list.appendChild(_el('p', 'git-hosts-empty', 'No device is watched.'));
+    return;
+  }
+  targets.forEach((t) => {
+    const scrape = t.scrape;
+    const state = !t.enabled ? 'off'
+      : !scrape ? 'waiting for the first poll'
+      : scrape.health === 'up' ? 'answering' : `not answering: ${scrape.last_error || scrape.health}`;
+    const row = _el('div', `git-host-row${t.enabled && scrape && scrape.health !== 'up' ? ' telemetry-host-attention' : ''}`);
+    row.appendChild(_el('span', 'git-host-name', t.name));
+    row.appendChild(_el('span', 'git-host-user', `${_watchKinds[t.kind] || t.kind} · ${t.address}`));
+    row.appendChild(_el('span', 'git-host-since', state));
+    row.appendChild(_btn(t.enabled ? 'Turn off' : 'Turn on', async () => {
+      const res = await _call('PATCH', `/api/telemetry/watch/${encodeURIComponent(t.id)}`, { enabled: !t.enabled });
+      _sayWatch(res.ok ? _appliedWords(res.data.applied) : res.sentence, { error: !res.ok });
+      await _loadWatch();
+    }));
+    row.appendChild(_btn('Remove', async () => {
+      const res = await _call('DELETE', `/api/telemetry/watch/${encodeURIComponent(t.id)}`);
+      _sayWatch(res.ok ? `Stopped watching ${t.name}.` : res.sentence, { error: !res.ok });
+      await _loadWatch();
+    }));
+    list.appendChild(row);
+  });
+}
+
+async function _addWatch() {
+  const { kind } = _watchPreset();
+  const val = (id) => (($(id) || {}).value || '').trim();
+  const options = {};
+  if (kind === 'snmp') {
+    options.version = val('telemetry-watch-version') || '2c';
+    options.modules = val('telemetry-watch-modules') || 'if_mib,system';
+    if (options.version === '3') {
+      options.security_level = val('telemetry-watch-level');
+      options.auth_protocol = val('telemetry-watch-authproto');
+      options.priv_protocol = val('telemetry-watch-privproto');
+    }
+  }
+  if (kind === 'proxmox') {
+    options.token_name = val('telemetry-watch-token');
+    options.verify_tls = !!($('telemetry-watch-tls') || {}).checked;
+  }
+  const body = {
+    kind, name: val('telemetry-watch-name'), address: val('telemetry-watch-address'),
+    username: val('telemetry-watch-user'), secret: ($('telemetry-watch-secret') || {}).value || '',
+    secret2: ($('telemetry-watch-secret2') || {}).value || '', options,
+  };
+  ['telemetry-watch-secret', 'telemetry-watch-secret2'].forEach((id) => { const n = $(id); if (n) n.value = ''; });
+  const r = await _call('POST', '/api/telemetry/watch', body);
+  if (!r.ok) { _sayWatch(r.sentence, { error: true }); return; }
+  const more = _appliedWords(r.data.applied);
+  _sayWatch(`Watching ${r.data.target.name}. The first poll lands within a minute.${more ? ' ' + more : ''}`);
+  ['telemetry-watch-name', 'telemetry-watch-address'].forEach((id) => { const n = $(id); if (n) n.value = ''; });
+  await _loadWatch();
+}
+
 function _wire() {
   if (_wired) return;
   _wired = true;
@@ -487,6 +622,10 @@ function _wire() {
   $('telemetry-alert-sender-make')?.addEventListener('click', _makeAlertSender);
   $('telemetry-hosts-refresh')?.addEventListener('click', _loadHosts);
   $('telemetry-hosts-source')?.addEventListener('change', _loadHosts);
+  $('telemetry-watch-preset')?.addEventListener('change', _showWatchFields);
+  $('telemetry-watch-version')?.addEventListener('change', _showWatchFields);
+  $('telemetry-watch-level')?.addEventListener('change', _showWatchFields);
+  $('telemetry-watch-add')?.addEventListener('click', _addWatch);
 }
 
 export async function open() {
@@ -494,7 +633,8 @@ export async function open() {
   _showFields();
   _drawSnippet();
   _drawAlertSnippet();
-  await Promise.all([_load(), _loadReceive(), _loadAlerts()]);
+  _showWatchFields();
+  await Promise.all([_load(), _loadReceive(), _loadAlerts(), _loadWatch()]);
   await _loadHosts();
 }
 

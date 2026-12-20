@@ -1555,6 +1555,24 @@ class TelemetrySource(TimestampMixin, Base):
     enabled = Column(Boolean, default=True, nullable=False)
 
 
+class TelemetryTarget(TimestampMixin, Base):
+    """`B2621`. A device the bundled store polls through a collector (SNMP,
+    blackbox, IPMI, Redfish, Proxmox) because it cannot push its own
+    telemetry (`src/telemetry_targets.py`). Instance-level like a source. The
+    credentials are sealed at rest; `key_rotation` finds them by type."""
+    __tablename__ = "telemetry_targets"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)   # its `instance` in the store
+    kind = Column(String, nullable=False)    # snmp | ping | http | tcp | ipmi | redfish | proxmox
+    address = Column(String, nullable=False)
+    options = Column(Text, nullable=True)    # JSON: SNMP version and modules, IPMI privilege, …
+    username = Column(String, nullable=True)
+    secret = Column(EncryptedText, nullable=True)    # community, v3 auth or BMC password, PVE token
+    secret2 = Column(EncryptedText, nullable=True)   # SNMPv3 privacy password
+    enabled = Column(Boolean, default=True, nullable=False)
+
+
 class McpServer(TimestampMixin, Base):
     """Admin-configured MCP (Model Context Protocol) tool servers."""
     __tablename__ = "mcp_servers"

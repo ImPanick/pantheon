@@ -87,6 +87,8 @@ OPERATOR_SERVICE_NAMES = frozenset({
     "workstation", "workstation-net", "workstation-vm",
     # `B2597`: the bundled telemetry store, profile "telemetry".
     "prometheus",
+    # `B2621`: its collectors, the same profile.
+    "snmp-exporter", "blackbox-exporter", "ipmi-exporter", "idrac-exporter", "pve-exporter",
 })
 OPERATOR_SERVICE_SUFFIXES = (".local", ".lan", ".internal", ".localdomain", ".home.arpa")
 

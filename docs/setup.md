@@ -2066,6 +2066,34 @@ A native install runs the store itself and names it with
 `PANTHEON_TELEMETRY_STORE`. The Swarm stack and the Helm chart do not carry it
 yet.
 
+#### Watch a device — gear with nothing to install
+
+Switches, routers, firewalls, UPSes, PDUs, server BMCs, Proxmox and websites
+cannot push. The `telemetry` profile also runs the industry's collectors beside
+the store, unpublished, and the store polls through them:
+
+| Collector | For |
+|---|---|
+| `snmp_exporter` 0.31.0 | anything SNMP: switches, routers, firewalls, APs, UPSes, PDUs, NAS, printers. v1, v2c or v3, with any of the 47 modules it ships (`if_mib` and `system` by default; `apcups` and `ups_mib` for UPSes; `dell_network`, `arista_sw`, `cisco_device`, `mikrotik`, `synology`, `paloalto_fw`, `ubiquiti_unifi` and the rest) |
+| `blackbox_exporter` 0.30.0 | ping, HTTP(S) status, latency and TLS expiry, and TCP ports. It holds `NET_RAW` and no other capability |
+| `ipmi_exporter` 1.11.1 | a server's BMC over IPMI: sensors, fans, PSUs, power draw, chassis state |
+| `idrac_exporter` 3.1.0 | a server's BMC over Redfish: Dell iDRAC, HPE iLO, Lenovo XClarity |
+| `prometheus-pve-exporter` 3.12.0 | Proxmox VE through an API token |
+
+1. Start them with the store: `docker compose --profile telemetry up -d`.
+2. Settings → Telemetry → Watch a device: pick what it is, name it, give its
+   address and its read-only credentials, and press **Watch it**. The first poll
+   lands within a minute, and the list shows whether each device answers.
+3. Ask the agent how things are (`telemetry health` or `devices`). It names
+   the device the way you did.
+
+Give read-only accounts: SNMPv3 with a read-only view (or a read-only
+community), a user-level BMC login, a Proxmox API token with the `PVEAuditor`
+role. Pantheon keeps the credentials sealed and writes them, with the device
+lists, to `data/telemetry-targets/`, which the collectors mount read-only. A
+watched device makes the bundled store a source even with Receive off. Nothing
+is polled until you add a device.
+
 #### Alerts — an alert becomes work
 
 One copy of Pantheon reads every enabled source's alerts every 30 seconds — the

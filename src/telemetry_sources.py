@@ -82,6 +82,15 @@ def receive_on() -> bool:
         return False
 
 
+def store_in_use() -> bool:
+    """The bundled store is a source when it receives pushes (Receive) or
+    polls a device (`B2621`, Watch a device)."""
+    if receive_on():
+        return True
+    from src import telemetry_targets
+    return telemetry_targets.any_enabled()
+
+
 def bundled_source() -> Dict[str, Any]:
     return {"id": BUNDLED_ID, "name": BUNDLED_NAME, "kind": "prometheus", "url": store_url(),
             "datasource_uid": "", "auth": "none", "username": "", "has_secret": False,
@@ -130,7 +139,7 @@ def list_sources(*, include_disabled: bool = True) -> List[Dict[str, Any]]:
         rows = [_row_dict(r) for r in q.order_by(TelemetrySource.name).all()]
     finally:
         db.close()
-    return ([bundled_source()] if receive_on() else []) + rows
+    return ([bundled_source()] if store_in_use() else []) + rows
 
 
 def any_enabled() -> bool:
@@ -145,7 +154,7 @@ def _load(source_id: str):
     """The row with its secret, for asking. Detached, so its values outlive
     the session."""
     if source_id == BUNDLED_ID:
-        return dict(bundled_source(), secret="") if receive_on() else None
+        return dict(bundled_source(), secret="") if store_in_use() else None
     from core.database import TelemetrySource
     db = _session()
     try:

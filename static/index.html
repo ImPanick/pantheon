@@ -4533,6 +4533,65 @@
             <div id="telemetry-hosts-summary" class="admin-toggle-sub" role="status"></div>
             <div id="telemetry-hosts" class="git-hosts-list"></div>
           </div>
+          <!-- `B2621`. Watch a device: gear that cannot push (switches, UPSes,
+               BMCs, Proxmox, websites), polled by the bundled store's
+               collectors. Drawn by `static/js/telemetrySettings.js` from
+               `GET /api/telemetry/watch`. -->
+          <div class="admin-card" style="margin-top:12px;">
+            <h2>Watch a device</h2>
+            <div class="admin-toggle-sub">For gear with nothing to install: Pantheon's collectors poll it and the agent reads it as &ldquo;Pantheon (received)&rdquo;. Start them with the store: <code>docker compose --profile telemetry up -d</code>. Give read-only accounts: SNMPv3 with a read-only view (or a read-only community), a user-level BMC login, a Proxmox API token with the PVEAuditor role. Nothing is polled until you add a device.</div>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>What it is</span>
+                <select id="telemetry-watch-preset">
+                  <option value="snmp|if_mib,system">Switch, router, firewall or AP (SNMP)</option>
+                  <option value="snmp|apcups,system">APC UPS (SNMP)</option>
+                  <option value="snmp|ups_mib,system">Other UPS, standard UPS-MIB (SNMP)</option>
+                  <option value="snmp|">Another SNMP device (PDU, NAS, printer&hellip;)</option>
+                  <option value="ping|">Anything that answers ping</option>
+                  <option value="http|">Website or HTTP endpoint</option>
+                  <option value="tcp|">A TCP port</option>
+                  <option value="redfish|">Server BMC over Redfish (iDRAC, iLO, XClarity)</option>
+                  <option value="ipmi|">Server BMC over IPMI</option>
+                  <option value="proxmox|">Proxmox VE</option>
+                </select></label>
+              <label class="git-settings-field"><span>Name</span>
+                <input id="telemetry-watch-name" type="text" maxlength="80" autocomplete="off" placeholder="S4048 leaf 1"></label>
+              <label class="git-settings-field"><span>Address</span>
+                <input id="telemetry-watch-address" type="text" autocomplete="off" spellcheck="false" placeholder="10.10.0.2"></label>
+            </div>
+            <div class="git-settings-row" id="telemetry-watch-snmp" hidden>
+              <label class="git-settings-field"><span>SNMP version</span>
+                <select id="telemetry-watch-version"><option value="2c">v2c</option><option value="3">v3</option><option value="1">v1</option></select></label>
+              <label class="git-settings-field"><span>Modules</span>
+                <input id="telemetry-watch-modules" type="text" autocomplete="off" spellcheck="false" list="telemetry-watch-module-list" placeholder="if_mib,system"></label>
+              <datalist id="telemetry-watch-module-list"></datalist>
+            </div>
+            <div class="git-settings-row" id="telemetry-watch-v3" hidden>
+              <label class="git-settings-field"><span>Security</span>
+                <select id="telemetry-watch-level"><option value="authPriv">Auth and privacy</option><option value="authNoPriv">Auth only</option><option value="noAuthNoPriv">Neither</option></select></label>
+              <label class="git-settings-field"><span>Auth protocol</span>
+                <select id="telemetry-watch-authproto"></select></label>
+              <label class="git-settings-field"><span>Privacy protocol</span>
+                <select id="telemetry-watch-privproto"></select></label>
+            </div>
+            <div class="git-settings-row" id="telemetry-watch-login" hidden>
+              <label class="git-settings-field" id="telemetry-watch-user-field"><span id="telemetry-watch-user-label">User name</span>
+                <input id="telemetry-watch-user" type="text" autocomplete="off" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-watch-token-field" hidden><span>Token id</span>
+                <input id="telemetry-watch-token" type="text" autocomplete="off" spellcheck="false" placeholder="monitoring"></label>
+              <label class="git-settings-field" id="telemetry-watch-secret-field"><span id="telemetry-watch-secret-label">Password</span>
+                <input id="telemetry-watch-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-watch-secret2-field" hidden><span>Privacy password</span>
+                <input id="telemetry-watch-secret2" type="password" autocomplete="new-password" spellcheck="false"></label>
+              <label class="git-settings-field" id="telemetry-watch-tls-field" hidden><span>Check its TLS certificate</span>
+                <input id="telemetry-watch-tls" type="checkbox" checked></label>
+            </div>
+            <div class="git-settings-row">
+              <button type="button" id="telemetry-watch-add" class="memory-toolbar-btn">Watch it</button>
+            </div>
+            <div id="telemetry-watch-result" class="admin-toggle-sub" role="status"></div>
+            <div id="telemetry-watch-list" class="git-hosts-list"></div>
+          </div>
           <div class="admin-card" style="margin-top:12px;">
             <h2 id="telemetry-form-title">Link a source</h2>
             <div class="git-settings-row">
