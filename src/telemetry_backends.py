@@ -232,10 +232,10 @@ async def _influx(source: Dict[str, Any], text: str, *, language: Optional[str] 
         rows = []
         for r in payload:
             if isinstance(r, dict):
-                r = dict(r)
                 if "iox::measurement" in r:
-                    r["measurement"] = r.pop("iox::measurement")
-                rows.append(r)
+                    r = {"measurement": r["iox::measurement"],
+                         **{k: v for k, v in r.items() if k != "iox::measurement"}}
+                rows.append(dict(r))
         return rows
     if not isinstance(payload, dict):
         raise TelemetryError(f"{name} answered with something that is not InfluxDB's JSON. "
