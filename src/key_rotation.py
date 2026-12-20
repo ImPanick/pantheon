@@ -442,11 +442,14 @@ def _older_format(data_dir: str) -> int:
 
 
 def status(data_dir: str) -> Dict[str, Any]:
-    """Whether a rotation was left open, and how saved secrets are sealed:
-    `older_format` counts values still in Fernet's AES-128, which a rotation
-    seals again as AES-256-GCM."""
-    from src import secret_storage
+    """Whether a rotation was left open, how saved secrets are sealed
+    (`older_format` counts values still in Fernet's AES-128, which a rotation
+    seals again as AES-256-GCM), and the key exchange this install's TLS
+    offers (`src.pq_tls`)."""
+    from src import pq_tls, secret_storage
     return {"app_key_rotation_open": secret_storage.rotation_pending(),
             "webhook_key_rotation_open": os.path.exists(os.path.join(data_dir, ".key.next")),
             "at_rest": {"cipher": sealing.CIPHER, "older_cipher": sealing.LEGACY_CIPHER,
-                        "older_format": _older_format(data_dir)}}
+                        "older_format": _older_format(data_dir)},
+            # `B2628`: and whether this install's connections are post-quantum.
+            "key_exchange": pq_tls.report()}

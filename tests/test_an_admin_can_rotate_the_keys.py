@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from cryptography.fernet import Fernet
 
+from src import pq_tls
 from tests.helpers.sqlite_db import make_temp_sqlite
 
 
@@ -204,7 +205,8 @@ def test_only_an_admin_with_their_password_rotates_and_signs_everyone_out(inst, 
     assert _client(am, "root").get("/api/auth/keys").json() == {
         "app_key_rotation_open": False, "webhook_key_rotation_open": False,
         "at_rest": {"cipher": "AES-256-GCM", "older_cipher": "AES-128-CBC (Fernet)",
-                    "older_format": 0}}
+                    "older_format": 0},
+        "key_exchange": pq_tls.report()}
 
     t1 = am.create_session_trusted("bob")
     t2 = am.create_session_trusted("root")

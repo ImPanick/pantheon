@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import ssl
 from typing import Dict, Optional, Tuple
 
 PROTOCOL_VERSION = 1
@@ -155,6 +156,30 @@ PROJECTS_ENV = "PANTHEON_PROJECTS"
 #     fingerprint in `TLS_PIN_ENV`, compared on the handshake, before the
 #     request (and so the token) is written.
 TLS_PIN_ENV = "PANTHEON_WORKSTATION_CERT_SHA256"
+
+#   * `B2628`. TLS 1.3 at both ends, the only version that carries the hybrid
+#     post-quantum group X25519MLKEM768 (ML-KEM-768 with X25519). Every
+#     OpenSSL from 3.5 offers it first by default, so the link's key exchange
+#     is post-quantum whenever both machines' Pythons are built on one; the
+#     installer and Admin > Keys say whether that is so here.
+TLS_MINIMUM = ssl.TLSVersion.TLSv1_3
+HYBRID_GROUP = "X25519MLKEM768"
+_HYBRID_OPENSSL = (3, 5, 0)
+
+
+def hybrid_key_exchange() -> bool:
+    """Whether this process's TLS offers `HYBRID_GROUP`. Python 3.15 names the
+    groups outright; before it, the OpenSSL release decides (LibreSSL and
+    others are not claimed)."""
+    ctx = ssl.create_default_context()
+    groups = getattr(ctx, "get_groups", None)
+    if groups is not None:
+        try:
+            return HYBRID_GROUP in groups()
+        except (ssl.SSLError, ValueError):
+            return False
+    return (ssl.OPENSSL_VERSION.startswith("OpenSSL ")
+            and tuple(ssl.OPENSSL_VERSION_INFO[:3]) >= _HYBRID_OPENSSL)
 
 # ── the routes ────────────────────────────────────────────────────────────────
 # name -> (method, path template). Declared, not derived: a client that
