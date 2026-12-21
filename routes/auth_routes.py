@@ -2301,6 +2301,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                             "issue_tracker_url: must be an absolute http:// or https:// URL "
                             "(empty means PANTHEON_ISSUE_TRACKER_URL, or else this project's "
                             "own issues page)")
+            if key == "elevenlabs_api_key":
+                # `B2636`. Sealed as `POST /api/tts/elevenlabs/key` seals it,
+                # so a key written here is not kept in the clear either.
+                from src.secret_storage import encrypt
+                val = encrypt(val.strip()) if isinstance(val, str) else ""
             current[key] = val
         _save_settings(current)
         return _settings_for_browser(current)

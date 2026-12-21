@@ -75,6 +75,10 @@ ALLOWED = {
     "/api/workstation/browser/websockify": "the vendored KasmVNC client (src/desktop_client.page_url, BROWSER_STREAM_PATH) connects to it",
     "/api/workstation/phone/websockify": "the vendored KasmVNC client (src/desktop_client.page_url, PHONE_STREAM_PATH) connects to it (`B1751`)",
     "/api/diagnostics/": "the diagnostics panel plus `pantheon-*` CLI tooling",
+    # `B2638`. A sound, not a fetch: a voice call's audio element plays the
+    # address `POST /api/tts/stream` answers (`static/js/voiceCall.js`
+    # `STREAM_PATH`), so no literal of it with its ticket is in `static/`.
+    "/api/tts/stream/": "a voice call's audio element plays the address POST /api/tts/stream answers (`B2638`)",
     "/api/v1/write": "telemetry senders (B2597) — remote_write from Prometheus, Alloy, Telegraf; no UI caller by definition",
     "/api/telemetry/alerts/incoming": "Alertmanager and Grafana's webhook contact point (B2598); no UI caller by definition",
     "/v1/metrics": "telemetry senders (B2597) — OTLP/HTTP from a collector or SDK; no UI caller by definition",

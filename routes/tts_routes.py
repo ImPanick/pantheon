@@ -2,18 +2,19 @@
 # routes/tts_routes.py
 """
 TTS API routes — multi-provider (Kokoro, Chatterbox, Piper, local Kokoro on a
-GPU, API endpoint, browser), in the voice each person chose for themselves.
+GPU, ElevenLabs, API endpoint, browser), in the voice each person chose for
+themselves.
 """
 
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 import asyncio
 import logging
 
-from core.middleware import require_operator
+from core.middleware import require_admin, require_operator
 from src.auth_helpers import get_current_user
 from src.env_flags import request_flag
 
@@ -177,6 +178,121 @@ def setup_tts_routes(tts_service):
                 status_code=500,
                 detail={"message": f"Synthesis failed: {str(e)}"}
             )
+
+    @router.post("/stream")
+    async def open_speech_stream(request: TTSRequest, http: Request):
+        """`B2638`. Start saying `text` and answer the address its sound plays
+        from (`GET /api/tts/stream/<ticket>`) once the first of it is here:
+        ElevenLabs a piece at a time, any other voice whole
+        (`services/tts/speech_stream.py`)."""
+        from src import nobody_mode
+        from services.tts import speech_stream
+        if not callable(getattr(tts_service, "stream", None)):
+            raise HTTPException(status_code=404, detail={"message": "This server does not stream speech."})
+        with nobody_mode.turn_scope(request.incognito):
+            choice = await asyncio.to_thread(_choice_of, http, request) if personal else None
+            if choice and choice.get("engine") == "browser":
+                raise HTTPException(status_code=400, detail={
+                    "message": "The browser's own voices speak in the browser, not on this server."})
+            if not await asyncio.to_thread(tts_service.can_speak, choice):
+                reason = await asyncio.to_thread(tts_service.unavailable_reason, choice)
+                raise HTTPException(status_code=503, detail={"message": reason or "TTS service not available"})
+            owner = get_current_user(http)
+            try:
+                opened = await asyncio.to_thread(
+                    speech_stream.open_stream, tts_service, request.text, choice, owner)
+            except RuntimeError as e:
+                raise HTTPException(status_code=500, detail={"message": str(e) or "Synthesis failed"})
+        body = {"url": f"/api/tts/stream/{opened['ticket']}", "media_type": opened["media_type"]}
+        fell_back = getattr(tts_service, "fallback_reason", None)
+        if callable(fell_back) and fell_back():
+            body["fallback_reason"] = fell_back()
+        return body
+
+    @router.get("/stream/{ticket}")
+    async def read_speech_stream(ticket: str, http: Request):
+        """`B2638`. The sound a `POST /api/tts/stream` started, for its own
+        person, once, played as it arrives."""
+        from services.tts import speech_stream
+        held = speech_stream.take(ticket, get_current_user(http))
+        if held is None:
+            raise HTTPException(status_code=404, detail={"message": "That sound has been played or has expired."})
+        return StreamingResponse(speech_stream.read(held, ticket), media_type=speech_stream.media_type(held),
+                                 headers={"Cache-Control": "no-store"})
+
+    # ── `B2636`. ElevenLabs: the key, and what it can speak with ──
+    # An admin's, as the rest of Settings → Voice is (`POST /api/auth/settings`).
+    # The key is written here and never read back: `key` says only whether
+    # one is saved.
+
+    class ElevenLabsKey(BaseModel):
+        api_key: str
+
+    def _elevenlabs_error(e) -> HTTPException:
+        status = 400 if e.kind in ("bad_key", "no_key", "permission") else 502
+        return HTTPException(status_code=status, detail={"message": e.reason, "kind": e.kind})
+
+    @router.get("/elevenlabs")
+    async def elevenlabs_state(request: Request):
+        require_admin(request)
+        from services.tts import elevenlabs
+        return {"key": await asyncio.to_thread(elevenlabs.key_state)}
+
+    @router.post("/elevenlabs/key")
+    async def save_elevenlabs_key(body: ElevenLabsKey, request: Request):
+        """Check the key with ElevenLabs, then keep it sealed. A key it does
+        not accept is not kept; one it accepts but that may not list voices
+        is kept, and the answer says what it may not do."""
+        require_admin(request)
+        from services.tts import elevenlabs
+        try:
+            key = elevenlabs.checked_key(body.api_key)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail={"message": str(e)})
+        warning = None
+        try:
+            await asyncio.to_thread(elevenlabs.list_voices, key, True)
+        except elevenlabs.ElevenLabsError as e:
+            if e.kind == "bad_key":
+                raise _elevenlabs_error(e)
+            # Kept: a key allowed to speak but not to list voices, or a check
+            # ElevenLabs did not answer, is still the key the person gave.
+            warning = e.reason
+        await asyncio.to_thread(elevenlabs.save_key, key)
+        answer = {"key": await asyncio.to_thread(elevenlabs.key_state)}
+        if warning:
+            answer["warning"] = warning
+        return answer
+
+    @router.delete("/elevenlabs/key")
+    async def clear_elevenlabs_key(request: Request):
+        require_admin(request)
+        from services.tts import elevenlabs
+        await asyncio.to_thread(elevenlabs.clear_key)
+        return {"key": await asyncio.to_thread(elevenlabs.key_state)}
+
+    @router.get("/elevenlabs/voices")
+    async def elevenlabs_voices(request: Request):
+        """Every voice the key's account can speak with, its own first;
+        `?fresh=1` asks ElevenLabs again (a voice cloned a minute ago)."""
+        require_admin(request)
+        from services.tts import elevenlabs
+        try:
+            voices = await asyncio.to_thread(
+                elevenlabs.list_voices, None, request_flag(request.query_params.get("fresh")))
+        except elevenlabs.ElevenLabsError as e:
+            raise _elevenlabs_error(e)
+        return {"voices": voices}
+
+    @router.get("/elevenlabs/models")
+    async def elevenlabs_models(request: Request):
+        require_admin(request)
+        from services.tts import elevenlabs
+        try:
+            models = await asyncio.to_thread(elevenlabs.list_models, None)
+        except elevenlabs.ElevenLabsError as e:
+            raise _elevenlabs_error(e)
+        return {"models": models, "default_model": elevenlabs.DEFAULT_MODEL}
 
     @router.post("/clear-cache")
     async def clear_tts_cache(request: Request):
