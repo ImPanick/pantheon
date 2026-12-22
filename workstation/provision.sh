@@ -105,7 +105,7 @@ KASMVNC_VERSION=1.5.2
 KASMVNC_SHA256_AMD64=89a5d1fbe9e032b122202be158a2b25f15c97e0a5b8dcf92a5e6835c7b7b2acd
 KASMVNC_SHA256_ARM64=4d680f3d1eb77fb155ae67af7f9fa25d7fbd38a7f69ae146784c7f738e2eed1a
 # `D-2026-11-01-01`. The same release's Debian 13 (trixie) build, for Pantheon's own
-# image (`python:3.14.10-slim` is trixie): the X server its browser screen runs on.
+# image (`python:3.14.11-slim` is trixie): the X server its browser screen runs on.
 # Read from the two packages on 2026-11-01, as above.
 KASMVNC_SHA256_TRIXIE_AMD64=6ed957163275088a5ce52b525f82f145014e3289699d576ce26745a4249407f8
 KASMVNC_SHA256_TRIXIE_ARM64=904615b506c517242f3da3ff2eacd349013fc8cdb2dc205e5e4dad4ec6f62fa9

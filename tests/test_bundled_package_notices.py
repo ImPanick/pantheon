@@ -353,7 +353,7 @@ def test_the_bundle_and_its_one_string_deviation_are_history_now():
 @pytest.mark.parametrize("file,marker,credited", [
     ("jspdf.umd.min.js", "Version 4.2.1", "jsPDF](https://github.com/parallax/jsPDF) v4.2.1"),
     ("html2canvas.min.js", "html2canvas 1.4.1", "html2canvas](https://github.com/niklasvh/html2canvas) v1.4.1"),
-    ("purify.min.js", "DOMPurify 3.5.0", "DOMPurify](https://github.com/cure53/DOMPurify) v3.5.0"),
+    ("purify.min.js", "DOMPurify 3.5.2", "DOMPurify](https://github.com/cure53/DOMPurify) v3.5.2"),
 ])
 def test_the_pdf_files_carry_the_versions_credits_claims(file, marker, credited):
     """`B421`. Each of the three files states its own release in its banner, so

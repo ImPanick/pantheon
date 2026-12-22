@@ -294,7 +294,8 @@ services:
     # `B445`: pinned; this line carried no tag at all, which is :latest written
     # shorter. v2.38.2 is the tag `latest` resolved to when this was pinned
     # (both sha256:ca35419d…5e716, pushed 2026-11-24, read 2026-11-24; `B2214`).
-    image: docker.io/binwiederhier/ntfy:v2.38.2
+    # `B2664`, 2026-12-22: v2.38.4, the newest release on Docker Hub that day.
+    image: docker.io/binwiederhier/ntfy:v2.38.4
     command: serve
     ports:
       - "${NTFY_BIND:-127.0.0.1}:8091:80"

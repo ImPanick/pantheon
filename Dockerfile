@@ -11,7 +11,10 @@
 # share the base on purpose). tests/test_searxng_image_pinned.py holds every
 # Dockerfile to it.
 #
-# `D-2026-11-24-03`. 3.14.10 is still the newest 3.14, and 3.15 (#92) is not
+# `B2664`, 2026-12-22 (the monthly dependency audit): moved to 3.14.11, the
+# newest 3.14 on Docker Hub that day (index sha256:f184ac05…19f76).
+#
+# `D-2026-11-24-03`. 3.14 stays the line, and 3.15 (#92, #281) is not
 # taken: onnxruntime, which the embeddings and both CPU voices run on, has no
 # wheel for 3.15 and no source to build one from (1.32.0, 2026-11-13). Move
 # every `FROM` to 3.15 with the onnxruntime release that publishes cp315.
@@ -21,7 +24,7 @@
 # which raises KeyError on Python 3.13+ (PEP 667). Build patched wheels here so
 # the final image / the Forge never has to compile the broken sdists. See
 # docker/build-realesrgan-wheels.sh for the full rationale.
-FROM python:3.14.10-slim AS realesrgan-wheels
+FROM python:3.14.11-slim AS realesrgan-wheels
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 COPY docker/build-realesrgan-wheels.sh /usr/local/bin/build-realesrgan-wheels.sh
@@ -41,7 +44,7 @@ RUN bash /usr/local/bin/build-realesrgan-wheels.sh /wheels
 # is installed again in the app's stage, `B2632`). The
 # stage runs on the base the other two use, with Debian's node (the one the
 # app's stage installs below), so no new image enters the build.
-FROM python:3.14.10-slim AS js-without-comments
+FROM python:3.14.11-slim AS js-without-comments
 RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
@@ -71,7 +74,7 @@ RUN node scripts/strip-js-comments.mjs /build /out
 # refused on a mismatch), for the final stage to install — the screen Pantheon's
 # own browser runs on for a person without a workstation, which the same
 # client draws.
-FROM python:3.14.10-slim AS desktop-client
+FROM python:3.14.11-slim AS desktop-client
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 COPY workstation/provision.sh /build/provision.sh
@@ -81,7 +84,7 @@ RUN --mount=type=secret,id=build-ca,required=false,mode=0444 \
     && sh /build/provision.sh server /server \
     && rm -f /out/LICENSES/README.md
 
-FROM python:3.14.10-slim
+FROM python:3.14.11-slim
 
 # P0-18. A published image is a distribution, and this one declared no licence
 # anywhere in its metadata — the same failure class as P0-30, where the desktop
@@ -172,15 +175,25 @@ ENV PANTHEON_NODE_MODULES=/opt/pantheon/node/node_modules
 # /var/run/docker.sock mount). The Debian `docker.io` package ships
 # dockerd but not the client binary on slim, so grab the static client
 # tarball from download.docker.com instead.
-ARG DOCKER_CLI_VERSION=29.10.0
+#
+# `B2665`, 2026-12-22 (the monthly dependency audit): 29.10.2, and the tarball is
+# checked against its SHA-256 before it is unpacked. Until now this was the one
+# download in the image taken on the word of the connection alone. Docker
+# publishes no checksum file beside the static tarballs, so the two hashes are
+# the bytes download.docker.com served on 2026-12-22; move the version and both
+# hashes together.
+ARG DOCKER_CLI_VERSION=29.10.2
+ARG DOCKER_CLI_SHA256_AMD64=6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9
+ARG DOCKER_CLI_SHA256_ARM64=99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f
 RUN ARCH="$(dpkg --print-architecture)" \
     && case "$ARCH" in \
-         amd64) DARCH=x86_64 ;; \
-         arm64) DARCH=aarch64 ;; \
+         amd64) DARCH=x86_64; DSHA="$DOCKER_CLI_SHA256_AMD64" ;; \
+         arm64) DARCH=aarch64; DSHA="$DOCKER_CLI_SHA256_ARM64" ;; \
          *) echo "unsupported arch $ARCH"; exit 1 ;; \
        esac \
     && curl -fsSL "https://download.docker.com/linux/static/stable/${DARCH}/docker-${DOCKER_CLI_VERSION}.tgz" \
        -o /tmp/docker.tgz \
+    && echo "${DSHA}  /tmp/docker.tgz" | sha256sum -c - \
     && tar -xzf /tmp/docker.tgz -C /tmp \
     && install -m 0755 /tmp/docker/docker /usr/local/bin/docker \
     && rm -rf /tmp/docker /tmp/docker.tgz

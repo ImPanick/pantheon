@@ -426,13 +426,13 @@ embedded licence banner.
 
 | Library | File | Purpose | Licence |
 |---|---|---|---|
-| [highlight.js](https://github.com/highlightjs/highlight.js) v11.12.0 | `highlight.min.js` | Code syntax highlighting | BSD-3-Clause ([`licenses/highlight.js-BSD-3-Clause.txt`](licenses/highlight.js-BSD-3-Clause.txt)) |
+| [highlight.js](https://github.com/highlightjs/highlight.js) v11.13.0 | `highlight.min.js` | Code syntax highlighting | BSD-3-Clause ([`licenses/highlight.js-BSD-3-Clause.txt`](licenses/highlight.js-BSD-3-Clause.txt)) |
 | [SheetJS / xlsx](https://github.com/SheetJS/sheetjs) v0.20.3 | `xlsx.full.min.js` | Spreadsheet (`.xlsx`) read/write | Apache-2.0 ([`licenses/SheetJS-Apache-2.0.txt`](licenses/SheetJS-Apache-2.0.txt)) |
-| [docx](https://github.com/dolanmiu/docx) v9.16.0 | `docx.umd.min.js` (upstream's `dist/index.umd.cjs`, byte for byte; v8.5.0 through 2026-10-29, v9.7.1 through 2026-11-24) | Generate `.docx` documents | MIT ([`licenses/docx-MIT-LICENSE.txt`](licenses/docx-MIT-LICENSE.txt)) |
-| [mammoth.js](https://github.com/mwilliamson/mammoth.js) v1.13.0 | `mammoth.browser.min.js` | Convert `.docx` → HTML | BSD-2-Clause ([`licenses/mammoth.js-BSD-2-Clause.txt`](licenses/mammoth.js-BSD-2-Clause.txt)) |
+| [docx](https://github.com/dolanmiu/docx) v9.19.0 | `docx.umd.min.js` (upstream's `dist/index.umd.cjs`, byte for byte; v8.5.0 through 2026-10-29, v9.7.1 through 2026-11-24) | Generate `.docx` documents | MIT ([`licenses/docx-MIT-LICENSE.txt`](licenses/docx-MIT-LICENSE.txt)) |
+| [mammoth.js](https://github.com/mwilliamson/mammoth.js) v1.13.1 | `mammoth.browser.min.js` | Convert `.docx` → HTML | BSD-2-Clause ([`licenses/mammoth.js-BSD-2-Clause.txt`](licenses/mammoth.js-BSD-2-Clause.txt)) |
 | [jsPDF](https://github.com/parallax/jsPDF) v4.2.1 | `jspdf.umd.min.js` (inside `html2pdf.bundle.min.js` at v4.0.0 through 2026-10-29) | The PDF a document exports as where the browser cannot print it — its own `html()` (`B421`) | MIT ([`licenses/jsPDF-MIT-LICENSE.txt`](licenses/jsPDF-MIT-LICENSE.txt)) |
 | [html2canvas](https://github.com/niklasvh/html2canvas) v1.4.1 | `html2canvas.min.js` (inside `html2pdf.bundle.min.js` through 2026-10-29) | Lays the document out and draws it into jsPDF's canvas | MIT ([`licenses/html2canvas-MIT-LICENSE.txt`](licenses/html2canvas-MIT-LICENSE.txt)) |
-| [DOMPurify](https://github.com/cure53/DOMPurify) v3.5.0 | `purify.min.js` (inside `html2pdf.bundle.min.js` at v3.3.1 through 2026-10-29) | Sanitises the HTML jsPDF's `html()` is handed | **Apache-2.0**, chosen from a dual offer (or MPL-2.0) — D-2026-09-07-01 ([`licenses/DOMPurify-Apache-2.0-or-MPL-2.0.txt`](licenses/DOMPurify-Apache-2.0-or-MPL-2.0.txt)) |
+| [DOMPurify](https://github.com/cure53/DOMPurify) v3.5.2 | `purify.min.js` (inside `html2pdf.bundle.min.js` at v3.3.1 through 2026-10-29) | Sanitises the HTML jsPDF's `html()` is handed | **Apache-2.0**, chosen from a dual offer (or MPL-2.0) — D-2026-09-07-01 ([`licenses/DOMPurify-Apache-2.0-or-MPL-2.0.txt`](licenses/DOMPurify-Apache-2.0-or-MPL-2.0.txt)) |
 | [css-line-break](https://github.com/niklasvh/css-line-break) | bundled inside `html2canvas.min.js` | Line-break opportunities (UAX #14) inside html2canvas | MIT ([`licenses/css-line-break-MIT-LICENSE.txt`](licenses/css-line-break-MIT-LICENSE.txt)) |
 | [text-segmentation](https://github.com/niklasvh/text-segmentation) | bundled inside `html2canvas.min.js` | Grapheme clusters (UAX #29) inside html2canvas | MIT ([`licenses/text-segmentation-MIT-LICENSE.txt`](licenses/text-segmentation-MIT-LICENSE.txt)) |
 | [utrie](https://github.com/niklasvh/utrie) | bundled inside `html2canvas.min.js` | Unicode trie lookups behind the two above | MIT ([`licenses/utrie-MIT-LICENSE.txt`](licenses/utrie-MIT-LICENSE.txt)) |
@@ -526,7 +526,7 @@ embedded licence banner.
 | [Lodash](https://github.com/lodash/lodash) (`lodash-es`) | bundled inside `mermaid.min.js` | Utility library behind Mermaid's config merge | MIT ([`licenses/lodash-MIT-LICENSE.txt`](licenses/lodash-MIT-LICENSE.txt)) |
 | [Cytoscape](https://github.com/cytoscape/cytoscape.js) | bundled inside `mermaid.min.js` | Graph layout behind Mermaid's mindmap/architecture diagrams | MIT ([`licenses/cytoscape-MIT-LICENSE.txt`](licenses/cytoscape-MIT-LICENSE.txt)) |
 | [elkjs](https://github.com/kieler/elkjs) v0.12.0 (the Eclipse Layout Kernel) | bundled inside `mermaid.min.js` from Mermaid 12.0 | The ELK graph layouts Mermaid 12 registers; Pantheon asks Mermaid for `dagre`, so ELK draws only a diagram whose own front matter asks for it | EPL-2.0 or GPL-3.0-or-later ([`licenses/elkjs-EPL-2.0-LICENSE.txt`](licenses/elkjs-EPL-2.0-LICENSE.txt); see *Licence scope*) |
-| [CodeMirror](https://codemirror.net/) 6 — `@codemirror/view` v6.44.2 with state, commands, language, search, autocomplete, lint, merge, lsp-client, fourteen language packs and legacy-modes; the Lezer parsers; `@replit/codemirror-vim` and `-emacs` (full list and versions in `.pantheon/vendored-builds/codemirror.json`) | `codemirror/codemirror.min.js`, built by esbuild from `scripts/codemirror/` | The Code surface's editor | MIT ([`licenses/codemirror-MIT-LICENSE.txt`](licenses/codemirror-MIT-LICENSE.txt)) |
+| [CodeMirror](https://codemirror.net/) 6 — `@codemirror/view` v6.44.4 with state, commands, language, search, autocomplete, lint, merge, lsp-client, fourteen language packs and legacy-modes; the Lezer parsers; `@replit/codemirror-vim` and `-emacs` (full list and versions in `.pantheon/vendored-builds/codemirror.json`) | `codemirror/codemirror.min.js`, built by esbuild from `scripts/codemirror/` | The Code surface's editor | MIT ([`licenses/codemirror-MIT-LICENSE.txt`](licenses/codemirror-MIT-LICENSE.txt)) |
 | [marked](https://github.com/markedjs/marked) v18.4.0 | bundled inside `codemirror/codemirror.min.js` | Renders a language server's hover and completion docs (through `@codemirror/lsp-client`) | MIT ([`licenses/marked-MIT-LICENSE.txt`](licenses/marked-MIT-LICENSE.txt)) |
 | [xterm.js](https://github.com/xtermjs/xterm.js) v6.0.0 with `@xterm/addon-fit`, `-search`, `-unicode11` and `-webgl` | `xterm/xterm.min.js`, built by esbuild from `scripts/xterm/`, and `xterm/xterm.css` | The Code surface's terminal | MIT ([`licenses/xterm-MIT-LICENSE.txt`](licenses/xterm-MIT-LICENSE.txt)) |
 | [Pyodide](https://github.com/pyodide/pyodide) 314.0.8 | `pyodide/{pyodide.js,pyodide.asm.mjs,pyodide.asm.wasm,python_stdlib.zip,pyodide-lock.json}` | In-browser Python runtime for `” ```python ”` code blocks | MPL-2.0 ([`licenses/Pyodide-MPL-2.0.txt`](licenses/Pyodide-MPL-2.0.txt)) |
@@ -553,18 +553,18 @@ obligation is the notice and the licence text, both above, and §4(d) is why
 upstream's own `NOTICE` travels with it.
 
 *Versions read out of the shipped bundles, not carried from a document:
-`highlight.min.js` v11.12.0 from its own banner, `katex.min.js`
+`highlight.min.js` v11.13.0 from its own banner, `katex.min.js`
 `version:"0.19.1"`, `mermaid.min.js` `12.3.0`. (Measured 2026-08-27; re-read
 2026-09-16 after the bumps in `B331`, `B332`, `B334` and `B337`, and again
-2026-09-17 after `B335`, and 2026-11-24 after `B2217` and `B2220`.)*
+2026-09-17 after `B335`, 2026-11-24 after `B2217` and `B2220`, and 2026-12-22 after `B2662`.)*
 
 **Every version in the table above is now checked against the shipped bytes.**
 See [How these stay current](#how-these-stay-current) — the versions here are no
 longer prose that a reader has to trust.
 
 **Where each notice currently lives.** Two of the eight bundles carry their
-notice inline — `highlight.min.js` opens with *"Highlight.js v11.12.0 (git:
-f7f7d3803b) (c) 2006-2026 Josh Goebel and other contributors License:
+notice inline — `highlight.min.js` opens with *"Highlight.js v11.13.0 (git:
+8c9ed72808) (c) 2006-2026 Josh Goebel and other contributors License:
 BSD-3-Clause"*, and `xlsx.full.min.js` opens with *"xlsx.js (C) 2013-present
 SheetJS -- http://sheetjs.com"*. So do the three files the PDF export runs on
 since 2026-10-29 (`B421`): `jspdf.umd.min.js` opens with jsPDF's own
@@ -1200,8 +1200,8 @@ others ship in nothing:
 | Package | Where | Licence |
 |---|---|---|
 | [`@playwright/mcp`](https://github.com/microsoft/playwright-mcp) `0.0.88` | `package.json` — `dependencies` | Apache-2.0 |
-| [`acorn`](https://github.com/acornjs/acorn) `8.19.0` | `package.json` — `dependencies` | MIT |
-| [`@antithesishq/bombadil`](https://github.com/antithesishq/bombadil) `^0.8.1` | `package.json` — `devDependencies` | MIT |
+| [`acorn`](https://github.com/acornjs/acorn) `8.19.2` | `package.json` — `dependencies` | MIT |
+| [`@antithesishq/bombadil`](https://github.com/antithesishq/bombadil) `^0.9.0` | `package.json` — `devDependencies` | MIT |
 | [`playwright`](https://github.com/microsoft/playwright) `1.66.1` | `package.json` — `devDependencies` | Apache-2.0 |
 
 *`@playwright/mcp` (`B2632`) is the built-in Browser MCP server. The image
@@ -1223,7 +1223,9 @@ modules; no byte of acorn reaches the image. Pinned exactly, with its sha512 in
 dependencies, published 2026-10-05. The CI suite installs it the same way to
 drive the stage's command.*
 
-*`bombadil` re-read on 2026-12-05 (`B2431`) from `package.json`, from
+*`bombadil` re-read on 2026-12-22 (`B2667`, the monthly dependency audit) at
+0.9.0: `npm view` still says MIT with no dependencies. Read on 2026-12-05
+(`B2431`) from `package.json`, from
 `package-lock.json`'s recorded `"license": "MIT"` for the pinned 0.8.1, and
 from the registry's record of the 0.8.1 package (`npm view`: MIT, no
 dependencies; first read on 2026-11-24, `B2213`, from the 0.8.0 tarball's own `package.json`) — still MIT, still zero runtime

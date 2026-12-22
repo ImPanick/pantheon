@@ -308,7 +308,8 @@ def test_the_container_is_pinned_bakes_its_weights_and_runs_offline_as_nobody():
 # it in voice/chatterbox/requirements.txt that say why. chatterbox-tts 0.1.7
 # pins gradio 6.8.0, which holds Starlette below 1.0; FastAPI 0.164 onward
 # needs Starlette 1.6.
-HELD_BELOW_PANTHEON = {"fastapi": "`B2190`: not Pantheon's FastAPI pin"}
+HELD_BELOW_PANTHEON = {"fastapi": "`B2190`: not Pantheon's FastAPI pin",
+                       "huggingface-hub": "`B2661`: held below Pantheon's pin"}
 
 
 def test_its_requirements_are_pinned_and_keep_the_images_torch():

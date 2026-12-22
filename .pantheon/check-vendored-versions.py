@@ -196,12 +196,13 @@ class Vendored:
 
 VENDORED = [
     Vendored(
-        "highlight.js", "@highlightjs/cdn-assets", "11.12.0", "2026-09-16",
-        "https://registry.npmjs.org/@highlightjs/cdn-assets/-/cdn-assets-11.12.0.tgz",
-        "v11.12.0",
+        "highlight.js", "@highlightjs/cdn-assets", "11.13.0", "2026-12-22",
+        "https://registry.npmjs.org/@highlightjs/cdn-assets/-/cdn-assets-11.13.0.tgz",
+        "v11.13.0",
         files={"static/lib/highlight.min.js":
-               "8ab71eb09c51f501e5e25157d9cff100e46cc29bcbfc744d0b746d451fca7f53"},
-        note="No CVE at any version and no scanner will ever flag it. 11.12.0 "
+               "06304a5de1d3fa5b5d4029e6036b083d061e9f023f27e1ee9cc03a504fa92aba"},
+        note="Bumped from 11.12.0 on 2026-12-22 (B2662, the monthly dependency audit). "
+             "No CVE at any version and no scanner will ever flag it. 11.12.0 "
              "carries unnumbered ReDoS fixes in the C/C++ and XML grammars, "
              "recorded only in the project's own CHANGES.md, and we highlight "
              "code the user did not write (B332).",
@@ -230,12 +231,13 @@ VENDORED = [
              "the SheetJS section of CREDITS.md before 'fixing' this.",
     ),
     Vendored(
-        "docx", "docx", "9.16.0", "2026-11-24",
-        "https://registry.npmjs.org/docx/-/docx-9.16.0.tgz",
-        "v9.16.0",
+        "docx", "docx", "9.19.0", "2026-12-22",
+        "https://registry.npmjs.org/docx/-/docx-9.19.0.tgz",
+        "v9.19.0",
         files={"static/lib/docx.umd.min.js":
-               "9e882643b852c0865b2603ae31d795c3ba800dd18cabac7365aedbad6dd82b27"},
-        note="Bumped from 9.7.1 on 2026-11-24 (B2219, D-2026-11-24-04, which "
+               "347fb302c8429032ee36474a09e2aaa4c108260643343cd554ff8334c185c440"},
+        note="Bumped from 9.16.0 on 2026-12-22 (B2662, the monthly dependency audit). "
+             "Bumped from 9.7.1 on 2026-11-24 (B2219, D-2026-11-24-04, which "
              "overrides D-2026-10-29-02 §4's hold and closes B1673); 8.5.0 -> "
              "9.7.1 was B424. Upstream's `dist/index.umd.cjs` byte for byte, "
              "from the tarball the registry's `dist.integrity` vouched for. "
@@ -253,12 +255,13 @@ VENDORED = [
              "is no inner version banner left for `contains=` to pin.",
     ),
     Vendored(
-        "mammoth.js", "mammoth", "1.13.0", "2026-11-24",
-        "https://registry.npmjs.org/mammoth/-/mammoth-1.13.0.tgz",
-        "v1.13.0",
+        "mammoth.js", "mammoth", "1.13.1", "2026-12-22",
+        "https://registry.npmjs.org/mammoth/-/mammoth-1.13.1.tgz",
+        "v1.13.1",
         files={"static/lib/mammoth.browser.min.js":
-               "92914a3708cfdf1e62cb553d1856a7fedab21da83d8ee82845de2f897b368cab"},
-        note="Bumped from 1.12.3 on 2026-11-24 (B2216, D-2026-11-24-04); "
+               "766d130ab1feed41391ca340ac880f04452688d435d696859b9e2f5c8bbbc10e"},
+        note="Bumped from 1.13.0 on 2026-12-22 (B2662, the monthly dependency audit). "
+             "Bumped from 1.12.3 on 2026-11-24 (B2216, D-2026-11-24-04); "
              "1.8.0 -> 1.12.3 was B331. Upstream's `mammoth.browser.min.js` "
              "byte for byte. 1.13.0 replaces bluebird with native promises "
              "(637 KB -> 405 KB; `bluebird` leaves the bundle and keeps its "
@@ -301,12 +304,13 @@ VENDORED = [
              "Current, and zero advisories (OSV, 2026-10-29).",
     ),
     Vendored(
-        "DOMPurify", "dompurify", "3.5.0", "2026-11-24",
-        "https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz",
-        "v3.5.0",
+        "DOMPurify", "dompurify", "3.5.2", "2026-12-22",
+        "https://registry.npmjs.org/dompurify/-/dompurify-3.5.2.tgz",
+        "v3.5.2",
         files={"static/lib/purify.min.js":
-               "f69a46022ab1f53e969c8ebbca98172c8995785a9b3be72ea4a12d25b1a1bf67"},
-        note="B421 took 3.4.17 as its own file; B2216 (2026-11-24, "
+               "4393b00a2550753ce7ea2b54034f88d9a0759242af9d28c4315823ee52aaf4f9"},
+        note="Bumped from 3.5.0 on 2026-12-22 (B2662, the monthly dependency audit). "
+             "B421 took 3.4.17 as its own file; B2216 (2026-11-24, "
              "D-2026-11-24-04) moved it to 3.5.0, upstream's `dist/purify.min.js` "
              "byte for byte. On Pantheon's path: `_rasterisePdf` hands jsPDF's "
              "`html()` a string, and `html()` sanitises a string with this "
@@ -503,6 +507,9 @@ VENDORED = [
              "to Safari 17.4 / ES2024. The vscode-* packages inside moved to "
              "jsonrpc 9.0.3 and protocol/types 3.18.4, same MIT text. Not "
              "rendered in a browser here: run()/render() need a real SVG tree.",
+        behind_ok="B2666 — Mermaid 13.0.0 is a major release; it waits for a "
+                  "render check of every diagram type Pantheon draws, as 12.0.0 "
+                  "did (B2220). Filed by the monthly dependency audit, 2026-12-22.",
         contains=(
             # `B2219` moved rule 6's subject here when docx stopped carrying
             # JSZip: Mermaid's esbuild bundle keeps DOMPurify's own banner.
@@ -518,12 +525,12 @@ VENDORED = [
         ),
     ),
     Vendored(
-        "CodeMirror", "@codemirror/view", "6.44.2", "2026-12-02",
-        "https://registry.npmjs.org/@codemirror/view/-/view-6.44.2.tgz",
-        "v6.44.2",
+        "CodeMirror", "@codemirror/view", "6.44.4", "2026-12-22",
+        "https://registry.npmjs.org/@codemirror/view/-/view-6.44.4.tgz",
+        "v6.44.4",
         build="cd scripts/codemirror && npm ci && npm run build",
         files={"static/lib/codemirror/codemirror.min.js":
-               "89183cb306a0846012bb1db13d6c47403422ea2443d57154921ddfe4cc11dc72"},
+               "b1eb13f0283b28d7864b5341d4d690501e155f43655188ce4ea7dfab85de24bc"},
         note="`code-ide` P2 (B2321), the Code surface's editor. Built, not "
              "upstream's bytes: CodeMirror 6 ships ES modules that import "
              "each other by package name, so esbuild bundles "
@@ -546,7 +553,11 @@ VENDORED = [
              "TaskList, Strikethrough from @lezer/markdown 1.8.3, already "
              "bundled under lang-markdown) for the documents editor's Visual "
              "view; no package changed, and the new bytes are the same on "
-             "every `npm ci && npm run build` (measured three times).",
+             "every `npm ci && npm run build` (measured three times). B2663 "
+             "(2026-12-22, the monthly dependency audit) moved view to 6.44.4 (published that morning), "
+             "lang-java 6.0.3, lang-yaml 6.1.4 and lsp-client 6.3.2, all npm "
+             "`latest` that day; the rebuilt bytes are the same on every `npm "
+             "ci && npm run build` (measured twice).",
     ),
     Vendored(
         "xterm.js", "@xterm/xterm", "6.0.0", "2026-12-02",

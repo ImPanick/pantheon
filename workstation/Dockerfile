@@ -40,9 +40,13 @@
 # `oracle_8` and `oracle_9` only, read at its newest tag v1.5.2 and on master),
 # and `provision.sh` refuses a Rocky build whose desktop does not install. Rocky
 # 10 also needs an x86-64-v3 CPU, which Rocky 9 does not.
+# `B2664`, 2026-12-22 (the monthly dependency audit): Ubuntu noble-20261214 and
+# Debian trixie-20261218, the newest dated builds on Docker Hub that day, each
+# digest the multi-platform index's. Fedora 45 and Rocky 9.9.20261112.0 were
+# still the newest of their lines.
 ARG WORKSTATION_OS=ubuntu
-FROM ubuntu:noble-20261110.1@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS base-ubuntu
-FROM debian:trixie-20261123@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS base-debian
+FROM ubuntu:noble-20261214@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS base-ubuntu
+FROM debian:trixie-20261218@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c AS base-debian
 FROM fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c AS base-fedora
 FROM rockylinux/rockylinux:9.9.20261112.0@sha256:bb5755f96bec05ff26165e779ec843d7167544be9e50770508f307019a6d05c4 AS base-rocky
 

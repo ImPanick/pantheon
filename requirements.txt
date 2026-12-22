@@ -40,18 +40,18 @@
 # beside the pin. They are the reason the pin may not move past a boundary, and
 # deleting them would lose that reason.
 
-fastapi==0.165.1
+fastapi==0.168.4
 # `B2191`. Imported directly (`app.py`, `core/middleware.py`, `src/`,
 # `routes/`: middleware, responses, the static mounts, the test client) and
 # until now pinned only through FastAPI, which floats it: FastAPI 0.165
 # needs >=1.6, and a FastAPI bump could move it a major with no line here
 # changing. Pinned beside FastAPI so the two move in one reviewed diff.
-starlette==1.10.0
+starlette==1.11.2
 # `B2191`. Imported directly (`src/event_bus.py`, `routes/workspace_routes.py`
 # hand work back to the event loop with `anyio.from_thread`); Starlette and
 # httpx bring it, which is not a promise this tree may lean on.
 anyio==4.16.0
-uvicorn==0.55.0
+uvicorn==0.58.0
 # `D-2026-10-31-01`. The live desktop is a WebSocket both ways: Uvicorn serves
 # the browser's end with it (plain `uvicorn`, not `uvicorn[standard]`, brings no
 # WebSocket library, and refuses every upgrade without one), and
@@ -61,7 +61,7 @@ uvicorn==0.55.0
 websockets==17.4
 # Not imported: FastAPI imports it (as `python_multipart`) to parse every
 # `Form`/`File` body, and refuses to register an upload route without it.
-python-multipart==0.0.34
+python-multipart==0.0.37
 python-dotenv==1.2.4
 httpx==0.29.0
 # Range before pinning: >=1.0,<2.0. httpcore 2.x is a breaking rewrite of the
@@ -97,7 +97,7 @@ SQLAlchemy==2.1.10
 # in the xref, trailer, outline and object-cloning readers), each reachable
 # from an attached document; 6.21.4 (2026-10-28) is the first release with
 # none of them.
-pypdf==7.2.0
+pypdf==7.4.2
 beautifulsoup4==4.15.0
 # `B2197`: from 3.5.2 the detector also offers a Japanese codec
 # (euc_jis_2004) for a GB2312 line of Chinese that quotes Japanese. `B1596`'s
@@ -121,12 +121,17 @@ chromadb-client==1.5.9
 # carries fifty-seven advisories that 13.0.0 closes (crafted-image decoders:
 # PNG, GIF, TIFF, JPEG, BMP, PDF, EPS), every one reachable from an uploaded
 # picture. 0.9.1 (2026-10-24) raises the cap to 14.0, so it moves with Pillow.
-fastembed==0.9.1
+# `B2661`, 2026-12-22: 0.10.0 keeps Pillow below 14.0 and allows
+# huggingface-hub below 3.0, which is what let the hub move to 2.x.
+fastembed==0.10.0
 # `B2191`. Imported directly (`services/tts/tts_service.py` fetches the voice
-# models with it; `docker/bake_piper_voice.py` bakes them). fastembed 0.9.1 and
-# faster-whisper bring it and fastembed holds it below 2.0, so this is the
-# newest 1.x (2.6.0 is out, 2026-12-05): move it with a fastembed release that allows 2.
-huggingface-hub==1.33.0
+# models with it; `docker/bake_piper_voice.py` bakes them). fastembed and
+# faster-whisper bring it. `B2661`, 2026-12-22 (the monthly dependency audit):
+# fastembed 0.10.0 allows <3.0 where 0.9.1 held it below 2.0, so it moved with
+# fastembed from 1.33.0 to 2.8.0, the newest. Every name and keyword the tree
+# calls (`hf_hub_download`, `snapshot_download`, `HfApi`, `list_repo_files`,
+# `login`, the three `utils` errors) is unchanged on 2.8.0.
+huggingface-hub==2.8.0
 # `B1743`. Imported directly (uploads, gallery, screen marks, tool-result
 # pictures) and until now pinned only through fastembed. 13.0.0 (2026-10-16)
 # is the first release with none of the fifty-seven advisories pip-audit
@@ -144,16 +149,17 @@ markdown==3.11.4
 # under a relaxed CSP, so the rendered HTML is allowlist-sanitized.
 nh3==0.3.8
 # Calendar .ics import/export (routes/calendar_routes.py).
-icalendar==7.3.2
+icalendar==7.3.3
 # Recurrence rule expansion for calendar events (routes/calendar_routes.py).
 # Imported directly as dateutil.rrule — make it explicit even though caldav
 # pulls it in transitively.
-# `B2190`: held at 2.9.0.post0 although 4.0.0 is out. caldav reaches
-# recurring-ical-events (through icalendar-searcher), and its newest release,
-# 3.8.2, declares `python-dateutil<3.0.0`; with 4.0.0 pinned here pip cannot
-# resolve the file at all, which is the one reason Dependabot's #93 was red.
-# Move it when recurring-ical-events lifts that ceiling, not before.
-python-dateutil==2.9.0.post0
+# `B2190`: held at 2.9.0.post0 while recurring-ical-events (which caldav reaches
+# through icalendar-searcher) declared `python-dateutil<3.0.0`.
+# `B2661`, 2026-12-22 (the monthly dependency audit): recurring-ical-events
+# 3.10.3 declares `<5.0.0`, so the hold's own condition is met and this moved
+# to 4.0.0; croniter 8.0.1 takes any dateutil. The file resolves on 3.11 and
+# 3.14 (`uv pip compile`), and the calendar, recurrence and schedule tests pass.
+python-dateutil==4.0.0
 # CalDAV sync (src/caldav_sync.py). Handles PROPFIND discovery + REPORT
 # fetch across Radicale, Nextcloud, Apple, Fastmail; we'd be reinventing
 # the protocol without it.
@@ -170,7 +176,7 @@ cryptography==51.0.1
 # built on, pinned here because the signature check reads the tree it makes.
 PyJWT==2.15.1
 lxml==6.2.1
-signxml==5.4.0
+signxml==5.6.1
 bcrypt==5.1.0
 # MCP SDK. A major version of it is a migration, not a bump: Dependabot ignores
 # semver-major for `mcp` (`.github/dependabot.yml`), and
@@ -196,20 +202,20 @@ bcrypt==5.1.0
 # `mcp_oauth`, `mcp_servers` or import `mcp`, the tree before this change
 # failed 81 tests and errored 19 on 2.3.0 (7 files would not collect), where
 # 1.30.0 passed all of them; after it, those files and five more pass on 2.3.0.
-mcp==2.3.0
+mcp==2.4.0
 # `B2191`. Imported directly (`src/mcp_tool_server.py` validates a tool call's
 # arguments against the tool's input schema before the tool runs); the MCP
 # SDK and chromadb-client bring it today.
 jsonschema==4.26.0
-pyotp==2.12.4
-qrcode[pil]==8.2
-croniter==7.0.0
+pyotp==2.12.5
+qrcode[pil]==8.3.1
+croniter==8.0.1
 # The MCP SDK's HTTP transports run on httpx2 since mcp 2.x, and
 # `src/mcp_manager.py` builds the client a streamable-HTTP MCP session runs on
 # (`B621`); everything else at runtime uses `httpx` above. starlette.testclient
 # prefers it too, since Starlette 1.2.0, and warns on every TestClient import
 # when only classic httpx is present.
-httpx2==2.18.0
+httpx2==2.18.1
 # DATABASE_URL defaults to sqlite (core/database.py), but when pointed at an
 # external Postgres, SQLAlchemy's postgresql dialect imports psycopg2 inside
 # create_engine() and raises ModuleNotFoundError if missing. -binary avoids
