@@ -164,9 +164,12 @@ def test_a_play_asks_every_time_and_its_card_names_the_playbook(world):
     prune = _play(playbook="prune_stopped_containers", params={})
     assert ToolEffect.DESTRUCTIVE in capabilities_for_action("host", prune).effects
     assert HT.card_summary(prune)["steps"][0]["tag"] == "destructive"
-    # A play that cannot be rendered is read as the widest kind, and shows no card body.
+    # The gate reads no host (it runs on the event loop), so a host's own
+    # playbook is read as the widest kind; a play that cannot be rendered
+    # shows no card body, and its run is refused.
+    own = _play(playbook="rotate_app_logs", params={})
+    assert ToolEffect.DESTRUCTIVE in capabilities_for_action("host", own).effects
     bad = _play(params={"service": "sshd"})
-    assert ToolEffect.DESTRUCTIVE in capabilities_for_action("host", bad).effects
     assert HT.card_summary(bad) is None
 
 
