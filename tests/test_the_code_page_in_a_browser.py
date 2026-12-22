@@ -77,6 +77,57 @@ PAGE = """<!doctype html>
 """
 #: A React component for the Design tab, with a stylesheet it imports and a
 #: component of the project's own beside it.
+WINFORMS = """namespace Demo
+{
+    partial class Form1
+    {
+        private System.ComponentModel.IContainer components = null;
+
+        #region Windows Form Designer generated code
+
+        private void InitializeComponent()
+        {
+            button1 = new Button();
+            textBox1 = new TextBox();
+            SuspendLayout();
+            // 
+            // button1
+            // 
+            button1.Location = new Point(12, 12);
+            button1.Name = "button1";
+            button1.Size = new Size(94, 29);
+            button1.TabIndex = 0;
+            button1.Text = "Press me";
+            button1.UseVisualStyleBackColor = true;
+            // 
+            // textBox1
+            // 
+            textBox1.Location = new Point(12, 60);
+            textBox1.Name = "textBox1";
+            textBox1.Size = new Size(125, 27);
+            textBox1.TabIndex = 1;
+            // 
+            // Form1
+            // 
+            AutoScaleDimensions = new SizeF(8F, 20F);
+            AutoScaleMode = AutoScaleMode.Font;
+            ClientSize = new Size(400, 300);
+            Controls.Add(textBox1);
+            Controls.Add(button1);
+            Name = "Form1";
+            Text = "Hello from WinForms";
+            ResumeLayout(false);
+            PerformLayout();
+        }
+
+        #endregion
+
+        private Button button1;
+        private TextBox textBox1;
+    }
+}
+"""
+
 XAML_WINDOW = """<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Demo.MainWindow" Title="Demo window" Width="480" Height="320">
@@ -176,6 +227,8 @@ def served(tmp_path_factory):
             "export default function Badge() { return <span>New</span>; }\n")
         # `code-ide` P35: an Avalonia window for the XAML designer.
         (project / "MainWindow.axaml").write_text(XAML_WINDOW)
+        # `code-ide` P36: a WinForms form for its designer.
+        (project / "Form1.Designer.cs").write_text(WINFORMS)
         # A language server, as a person who has one installed has: the small
         # real one the tests use, found under pyright's name on the PATH where
         # `pip install --user` puts it. It answers hints, semantic colours and
@@ -900,6 +953,48 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     out.xamlThrew = String((e && e.message) || e).slice(0, 600);
   }
 
+  try {
+    // `code-ide` P36: a WinForms form drawn from InitializeComponent, a button
+    // dragged to a new place (its Location rewritten), a Label added from the
+    // palette, and a TextBox's text set in the panel.
+    await page.goto(route('Form1.Designer.cs'), { waitUntil: 'load' });
+    out.wfOpened = await editorWith('Hello from WinForms', 60000);
+    if (out.wfOpened) {
+      const designBtn = page.locator('.cde-group', { has: page.locator('.cm-content', { hasText: 'Hello from WinForms' }) })
+        .locator('[data-focus="design"]').first();
+      out.wfDesignButton = await designBtn.count() > 0;
+      if (out.wfDesignButton) {
+        await designBtn.click();
+        const btn = page.locator('.cde-wf-ctl[data-wf-name="button1"]');
+        out.wfDrawn = await btn.waitFor({ timeout: 20000 }).then(() => true, () => false);
+        if (out.wfDrawn) {
+          out.wfTitle = await page.locator('.cde-wf-title').textContent();
+          out.wfButtonText = await btn.textContent();
+          const box = await btn.boundingBox();
+          await page.mouse.move(box.x + 10, box.y + 10);
+          await page.mouse.down();
+          await page.mouse.move(box.x + 30, box.y + 20, { steps: 6 });
+          await page.mouse.move(box.x + 50, box.y + 30, { steps: 6 });
+          await page.mouse.up();
+          out.wfMoved = await editorWith('button1.Location = new Point(52, 32);', 5000);
+          await page.locator('.cde-design-item[data-item="Label"]').click();
+          out.wfAdded = await editorWith('label1 = new Label();', 5000);
+          out.wfAddedDrawn = await page.locator('.cde-wf-ctl[data-wf-name="label1"]').waitFor({ timeout: 5000 }).then(() => true, () => false);
+          await page.locator('.cde-wf-ctl[data-wf-name="textBox1"]').click();
+          const text = page.locator('.cde-design-field', { hasText: 'Text' }).first().locator('input');
+          if (await text.count()) {
+            await text.fill('typed');
+            await text.press('Enter');
+          }
+          out.wfTextWritten = await editorWith('textBox1.Text = "typed";', 5000);
+          out.wfErrors = errors.slice();
+        }
+      }
+    }
+  } catch (e) {
+    out.wfThrew = String((e && e.message) || e).slice(0, 600);
+  }
+
   // A 10 MB file.
   await page.goto(route('huge.py'), { waitUntil: 'load' });
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
@@ -1036,6 +1131,22 @@ def test_the_design_tab_draws_a_xaml_window_and_writes_xaml(run):
     assert run.get("xamlPicked") == "<TextBlock>", run.get("xamlPicked")
     assert run.get("xamlTextWritten") is True
     assert not run.get("xamlErrors"), run.get("xamlErrors")
+
+
+def test_the_winforms_designer_draws_the_form_and_writes_its_code(run):
+    """`code-ide` P36: a Form1.Designer.cs drawn from InitializeComponent; a
+    drag rewrites a control's Location, the palette adds a control as Visual
+    Studio would, and the panel sets a property."""
+    assert not run.get("wfThrew"), run.get("wfThrew")
+    assert run.get("wfOpened") is True
+    assert run.get("wfDesignButton") is True, "the Design button shows for a .Designer.cs file"
+    assert run.get("wfDrawn") is True
+    assert run.get("wfTitle") == "Hello from WinForms"
+    assert run.get("wfButtonText") == "Press me"
+    assert run.get("wfMoved") is True
+    assert run.get("wfAdded") is True and run.get("wfAddedDrawn") is True
+    assert run.get("wfTextWritten") is True
+    assert not run.get("wfErrors"), run.get("wfErrors")
 
 
 def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
