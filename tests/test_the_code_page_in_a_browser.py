@@ -77,6 +77,16 @@ PAGE = """<!doctype html>
 """
 #: A React component for the Design tab, with a stylesheet it imports and a
 #: component of the project's own beside it.
+XAML_WINDOW = """<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Demo.MainWindow" Title="Demo window" Width="480" Height="320">
+  <Grid RowDefinitions="Auto,*" ColumnDefinitions="*,*" Margin="8">
+    <TextBlock Text="Hello from XAML" Grid.ColumnSpan="2"/>
+    <Border Grid.Row="1" Background="LightGray" Height="120"/>
+  </Grid>
+</Window>
+"""
+
 APP_JSX = """import './App.css';
 
 export default function App() {
@@ -164,6 +174,8 @@ def served(tmp_path_factory):
         (project / "src" / "App.css").write_text(".shop h2 { color: teal; }\n")
         (project / "src" / "components" / "Badge.jsx").write_text(
             "export default function Badge() { return <span>New</span>; }\n")
+        # `code-ide` P35: an Avalonia window for the XAML designer.
+        (project / "MainWindow.axaml").write_text(XAML_WINDOW)
         # A language server, as a person who has one installed has: the small
         # real one the tests use, found under pyright's name on the PATH where
         # `pip install --user` puts it. It answers hints, semantic colours and
@@ -838,6 +850,56 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     out.jsxThrew = String((e && e.message) || e).slice(0, 600);
   }
 
+  try {
+    // `code-ide` P35: an Avalonia window drawn by Pantheon, a Button dropped
+    // into a cell of its Grid (its row and column written), and a TextBlock's
+    // text set in the properties panel.
+    await page.goto(route('MainWindow.axaml'), { waitUntil: 'load' });
+    out.xamlOpened = await editorWith('Hello from XAML', 60000);
+    if (out.xamlOpened) {
+      const designBtn = page.locator('.cde-group', { has: page.locator('.cm-content', { hasText: 'Hello from XAML' }) })
+        .locator('[data-focus="design"]').first();
+      out.xamlDesignButton = await designBtn.count() > 0;
+      if (out.xamlDesignButton) {
+        await designBtn.click();
+        const canvas = page.frameLocator('.cde-design-frame');
+        out.xamlDrawn = await canvas.locator('.xw-window .xw-grid').waitFor({ timeout: 20000 }).then(() => true, () => false);
+        if (!out.xamlDrawn) out.xamlMiss = await designMiss();
+        if (out.xamlDrawn) {
+          out.xamlTitle = await canvas.locator('.xw-title').textContent();
+          const item = await page.locator('.cde-design-item[data-item="x-button"]').boundingBox();
+          const grid = await canvas.locator('.xw-grid').boundingBox();
+          if (item && grid) {
+            // The second column of the second row: right of the Border.
+            const x = grid.x + grid.width * 0.75;
+            const y = grid.y + grid.height * 0.6;
+            await page.mouse.move(item.x + item.width / 2, item.y + item.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(x, y, { steps: 12 });
+            await page.waitForTimeout(150);
+            await page.mouse.move(x + 1, y + 1, { steps: 2 });
+            await page.waitForTimeout(150);
+            await page.mouse.up();
+          }
+          out.xamlDropped = await editorWith('<Button Grid.Row="1" Grid.Column="1" Content="Button"/>', 5000);
+          if (!out.xamlDropped) out.xamlDropMiss = { item, grid, ...(await designMiss()) };
+          await canvas.locator('text=Hello from XAML').click();
+          await page.waitForTimeout(300);
+          out.xamlPicked = await page.evaluate(() => (document.querySelector('.cde-design-tag') || {}).textContent || null);
+          const text = page.locator('.cde-design-field', { hasText: 'Text' }).first().locator('input');
+          if (await text.count()) {
+            await text.fill('Hi there');
+            await text.press('Enter');
+          }
+          out.xamlTextWritten = await editorWith('<TextBlock Text="Hi there"', 5000);
+          out.xamlErrors = errors.slice();
+        }
+      }
+    }
+  } catch (e) {
+    out.xamlThrew = String((e && e.message) || e).slice(0, 600);
+  }
+
   // A 10 MB file.
   await page.goto(route('huge.py'), { waitUntil: 'load' });
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
@@ -959,6 +1021,21 @@ def test_the_design_tab_draws_a_react_component_and_adds_the_projects_own(run):
     assert run.get("jsxImportAdded") is True, "and its import with it"
     assert run.get("jsxComponentDrawn") is True, "drawn as a labelled box"
     assert not run.get("jsxErrors"), run.get("jsxErrors")
+
+
+def test_the_design_tab_draws_a_xaml_window_and_writes_xaml(run):
+    """`code-ide` P35: an Avalonia window drawn by Pantheon, a control dropped
+    into a Grid cell written with its Grid.Row and Grid.Column, and a
+    property set in the panel written into the tag."""
+    assert not run.get("xamlThrew"), run.get("xamlThrew")
+    assert run.get("xamlOpened") is True
+    assert run.get("xamlDesignButton") is True, "the Design button shows for an .axaml file"
+    assert run.get("xamlDrawn") is True, json.dumps(run.get("xamlMiss"))
+    assert run.get("xamlTitle") == "Demo window"
+    assert run.get("xamlDropped") is True, json.dumps(run.get("xamlDropMiss"))
+    assert run.get("xamlPicked") == "<TextBlock>", run.get("xamlPicked")
+    assert run.get("xamlTextWritten") is True
+    assert not run.get("xamlErrors"), run.get("xamlErrors")
 
 
 def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
