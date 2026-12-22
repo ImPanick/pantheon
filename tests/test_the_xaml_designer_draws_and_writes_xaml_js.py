@@ -132,6 +132,8 @@ def result(tmp_path_factory):
     shutil.copy(ROOT / "static" / "lib" / "codemirror" / "codemirror.min.js", d / "cm.js")
     for name in ("codeEditor.js", "codeFeel.js", "codeDesignModel.js", "codeXamlModel.js"):
         shutil.copy(JS / name, d / name)
+    (d / "util").mkdir()
+    shutil.copy(JS / "util" / "escapeHtml.js", d / "util" / "escapeHtml.js")
     texts = {"MainWindow.axaml": AVALONIA, "Old.xaml": WPF, "Plain.xaml": PLAIN_WPF}
     (d / "run.mjs").write_text(SCRIPT.replace("__TEXTS__", json.dumps(texts)), encoding="utf-8")
     done = subprocess.run(["node", str(d / "run.mjs")], capture_output=True, text=True, timeout=120, cwd=d)
