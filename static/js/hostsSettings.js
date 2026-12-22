@@ -20,7 +20,7 @@
 let _runner = null;   // GET /api/hosts/runner: the listener's port and library
 
 const $ = (id) => document.getElementById(id);
-const BACKEND_WORDS = { netagent: 'network agent', ssh: 'SSH', runner: 'runner' };
+const BACKEND_WORDS = { netagent: 'network agent', ssh: 'SSH', runner: 'runner', tailscale: 'Tailscale SSH' };
 let _wired = false;
 let _editing = null;   // the host being edited, or null when adding one
 let _admin = false;
@@ -74,7 +74,9 @@ function _backend() {
 // The form shows the fields of the backend picked: an SSH host's port and
 // pinned key, or a network agent's URL and token.
 function _showBackend() {
-  const ssh = _backend() === 'ssh';
+  const tailscale = _backend() === 'tailscale';
+  const ssh = _backend() === 'ssh' || tailscale;
+  $('hosts-login-field').hidden = !tailscale;
   const runner = _backend() === 'runner';
   $('hosts-address-row').hidden = runner;
   const note = $('hosts-runner-note');
@@ -84,13 +86,13 @@ function _showBackend() {
   $('hosts-key-row').hidden = !ssh;
   $('hosts-secret-field').hidden = ssh || runner;
   $('hosts-address-label').textContent = ssh ? 'Address' : 'Network agent\u2019s address';
-  $('hosts-address').placeholder = ssh ? '10.0.0.5' : 'http://10.0.0.5:7010';
+  $('hosts-address').placeholder = tailscale ? 'r430 (its tailnet name)' : ssh ? '10.0.0.5' : 'http://10.0.0.5:7010';
   if (!ssh) { const k = $('hosts-key-line'); if (k) k.hidden = true; }
 }
 
 function _resetForm() {
   _editing = null;
-  ['hosts-name', 'hosts-address', 'hosts-secret', 'hosts-instances', 'hosts-owner', 'hosts-host-key']
+  ['hosts-name', 'hosts-address', 'hosts-secret', 'hosts-instances', 'hosts-owner', 'hosts-host-key', 'hosts-login']
     .forEach((id) => { const n = $(id); if (n) n.value = ''; });
   $('hosts-port').value = '22';
   $('hosts-backend').disabled = false;
@@ -112,6 +114,7 @@ function _edit(host) {
   const options = host.options || {};
   $('hosts-port').value = String(options.port || 22);
   $('hosts-host-key').value = options.host_key || '';
+  $('hosts-login').value = options.login || '';
   _showBackend();
   $('hosts-secret').value = '';
   $('hosts-secret').placeholder = host.has_secret ? 'Blank keeps the one stored' : '';
@@ -196,7 +199,7 @@ function _row(host) {
     }));
     row.appendChild(file);
   }
-  if (host.backend === 'ssh') {
+  if (host.backend === 'ssh' || host.backend === 'tailscale') {
     const script = _el('pre', 'hosts-setup-script');
     script.hidden = true;
     row.appendChild(_btn('Setup script', async () => {
@@ -219,7 +222,8 @@ function _row(host) {
       script.textContent = await res.text();
       script.hidden = false;
       line.hidden = false;
-      line.textContent = `Run this on \u201c${host.name}\u201d as root (save it, read it, then sh it). Run it again after the CA changes.`;
+      line.textContent = `Run this on \u201c${host.name}\u201d as root (save it, read it, then sh it).`
+        + (host.backend === 'ssh' ? ' Run it again after the CA changes.' : '');
     }));
     row.appendChild(script);
   }
@@ -292,9 +296,10 @@ async function _save() {
     instances: $('hosts-instances').value.trim(),
     backend: _backend(),
   };
-  if (body.backend === 'ssh') {
+  if (body.backend === 'ssh' || body.backend === 'tailscale') {
     body.port = Number($('hosts-port').value || 22);
     body.host_key = $('hosts-host-key').value.trim();
+    if (body.backend === 'tailscale') body.login = $('hosts-login').value.trim();
   } else if (body.backend === 'runner') {
     delete body.address;
   } else {
@@ -312,6 +317,7 @@ async function _save() {
   if (!r.ok) { _say(r.sentence, { error: true }); return; }
   const next = {
     ssh: 'Press Setup script, run it there as root, then press Test.',
+    tailscale: 'Press Setup script and run it there as root, allow tag:pantheon in your tailnet policy, then press Test.',
     runner: 'Press Enroll and follow the steps it shows.',
   }[r.data.host.backend] || 'Press Test to ask it what it answers.';
   const added = `Added \u201c${r.data.host.name}\u201d. ${next}`;
@@ -328,7 +334,7 @@ async function _fetchKey() {
   line.hidden = false;
   line.textContent = 'Asking the host for its key\u2026';
   const r = await _call('POST', '/api/hosts/ssh/scan', {
-    address: $('hosts-address').value.trim(), port: Number($('hosts-port').value || 22),
+    address: $('hosts-address').value.trim(), port: Number($('hosts-port').value || 22), backend: _backend(),
   });
   if (!r.ok) { line.textContent = r.sentence; return; }
   const keys = r.data.keys || [];

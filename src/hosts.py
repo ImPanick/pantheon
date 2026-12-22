@@ -46,10 +46,11 @@ from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
 
-BACKENDS = ("netagent", "ssh", "runner")
+BACKENDS = ("netagent", "ssh", "runner", "tailscale")
 BACKEND_WORDS = {"netagent": "the network agent on that machine",
                  "ssh": "SSH, with a five-minute certificate",
-                 "runner": "its runner, which dials Pantheon"}
+                 "runner": "its runner, which dials Pantheon",
+                 "tailscale": "Tailscale SSH, under the tailnet's policy"}
 PRIVILEGE = "can_use_hosts"
 LOCAL_ID = "this-host"
 LOCAL_NAME = "this-host"
@@ -320,8 +321,18 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
                             "user name or path in it.")
         if not secret and not keeps_secret:
             raise HostError("Paste the token the network agent printed when it first started.")
-    elif backend == "ssh":
-        base, options, secret, keeps_secret = _ssh_fields(data, address, options)
+    elif backend in ("ssh", "tailscale"):
+        base, fields, secret, keeps_secret = _ssh_fields(data, address, options)
+        if backend == "tailscale":
+            # `B2669`. The account the tailnet policy lets tag:pantheon in as.
+            from src import host_ssh as S
+            who = str(data.get("login") if "login" in data else options.get("login") or "").strip()
+            who = who or S.DIAG_USER
+            if not S._ACCOUNT.match(who) or who == "root":
+                raise HostError("The login is the unprivileged account the tailnet policy lets Pantheon "
+                                "in as, like pantheon-diag; never root.")
+            fields["login"] = who
+        options = fields
     else:
         # `B2666`. A runner dials in, so there is no address to keep and no
         # secret: its certificate's serial (`options`) is set by enrolling.
@@ -454,7 +465,7 @@ async def diagnose(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, 
     if host.get("backend") == "netagent":
         from src import netagent_client as N
         return await N.diag(host, verb, arg)
-    if host.get("backend") == "ssh":
+    if host.get("backend") in ("ssh", "tailscale"):
         from src import host_ssh as S
         return await S.run(host, "diag", f"{verb} {arg}".strip())
     if host.get("backend") == "runner":

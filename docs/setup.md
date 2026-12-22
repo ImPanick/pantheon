@@ -2315,6 +2315,38 @@ reached by SSH instead.
    a scheduled task). `--hold` keeps it connected and refusing every
    question.
 
+**Tailscale SSH.** For hosts already on your tailnet: Pantheon joins it as
+`tag:pantheon`, and your tailnet policy decides which hosts it reaches and as
+which account, so Pantheon holds no key for them.
+
+1. In the Tailscale admin console, make a tagged auth key for `tag:pantheon`
+   (Settings → Keys) and give the tag an owner in your policy.
+2. In `.env`: `COMPOSE_PROFILES=tailscale`, `PANTHEON_TAILSCALE_AUTHKEY=` that
+   key and `PANTHEON_TAILSCALE_SOCKS=127.0.0.1:1055`, then
+   `docker compose up -d`. The `tailscale` sidecar shares the app's network
+   namespace and offers its SOCKS5 proxy on the app's loopback only. A native
+   install already on the tailnet skips this step and leaves those blank.
+3. Allow Pantheon in, as an unprivileged account and with `accept` (not
+   `check`, which asks a person to sign in again and cannot serve Autopilot):
+
+   ```json
+   "ssh": [{"action": "accept", "src": ["tag:pantheon"],
+            "dst": ["tag:server"], "users": ["pantheon-diag"]}]
+   ```
+
+4. Add the host with *Reached by* Tailscale SSH, its tailnet name and that
+   login, press **Fetch** for its key (read through the tailnet), compare it
+   on the machine, save, then press **Setup script** and run it there as root
+   (it makes the account and installs the questions; it does not touch `sshd`
+   or Tailscale), and **Test**.
+
+Tailscale SSH does not go through `sshd`, so no command is forced on the
+host: Pantheon sends only `pantheon-diag` and its question, and the account
+being unprivileged is what limits it. The SSH key exchange is still hybrid
+or nothing, on top of WireGuard's own hybrid ML-KEM handshake, which needs
+Tailscale 1.106 or newer on the host (`tailscale version` there; Pantheon
+cannot read a peer's version).
+
 **The network agent.** On the machine, start the network agent with its
 diagnose questions on, bound where Pantheon can reach it:
 

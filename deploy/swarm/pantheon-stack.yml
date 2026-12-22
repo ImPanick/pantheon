@@ -113,6 +113,9 @@ services:
       # (docs/setup.md § Host access), and where hosts reach it if not here.
       - PANTHEON_RUNNER_PORT=${PANTHEON_RUNNER_PORT:-}
       - PANTHEON_RUNNER_ADDRESS=${PANTHEON_RUNNER_ADDRESS:-}
+      # `B2669`. With the `tailscale` profile: 127.0.0.1:1055, the sidecar's
+      # proxy into the tailnet, for hosts reached by Tailscale SSH.
+      - PANTHEON_TAILSCALE_SOCKS=${PANTHEON_TAILSCALE_SOCKS:-}
       - AUTH_ENABLED=${AUTH_ENABLED:-true}
       - LOCALHOST_BYPASS=${LOCALHOST_BYPASS:-false}
       - COMPANION_BASE_URL=${COMPANION_BASE_URL:-}
