@@ -65,7 +65,7 @@ def world(tmp_path, monkeypatch):
     from src import netagent_client as N
     monkeypatch.setattr(N, "_setting", lambda key: "")
     monkeypatch.setattr(H, "_groups_of", lambda user: [])
-    monkeypatch.setattr(H, "may_use", lambda user: user in ("ada", "root"))
+    monkeypatch.setattr(H, "may_use", lambda user, privilege=H.PRIVILEGE: user in ("ada", "root"))
     port = _free_port()
     monkeypatch.setenv(R.ENV_PORT, str(port))
     monkeypatch.delenv(R.ENV_ADDRESS, raising=False)
