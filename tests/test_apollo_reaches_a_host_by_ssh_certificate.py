@@ -243,8 +243,9 @@ def test_the_revocation_list_answers_its_token_and_nothing_else(store):
     assert not S.krl_token_matches("") and not S.krl_token_matches(token[:-1] + "x")
 
 
-def test_only_the_revocation_list_is_exempt_from_a_sign_in():
-    import app as app_module
+def test_only_the_revocation_list_is_exempt_from_a_sign_in(monkeypatch):
+    from tests.helpers.fresh_import import import_app_in_this_test
+    app_module = import_app_in_this_test(monkeypatch)
     assert app_module._is_auth_exempt("/api/hosts/ssh/krl/abc", "GET")
     for path in ("/api/hosts", "/api/hosts/ssh", "/api/hosts/ssh/ca", "/api/hosts/x/setup",
                  "/api/hosts/ssh/krl/abc/x", "/api/hosts/ssh/krl/"):
