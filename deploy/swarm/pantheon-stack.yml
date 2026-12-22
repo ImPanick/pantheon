@@ -109,6 +109,10 @@ services:
       - CHROMADB_HOST=chromadb
       - CHROMADB_PORT=8000
       - DATABASE_URL=${DATABASE_URL:-sqlite:///./data/app.db}
+      # `B2668`. The port hosts' runners dial, off when blank; publish it too
+      # (docs/setup.md § Host access), and where hosts reach it if not here.
+      - PANTHEON_RUNNER_PORT=${PANTHEON_RUNNER_PORT:-}
+      - PANTHEON_RUNNER_ADDRESS=${PANTHEON_RUNNER_ADDRESS:-}
       - AUTH_ENABLED=${AUTH_ENABLED:-true}
       - LOCALHOST_BYPASS=${LOCALHOST_BYPASS:-false}
       - COMPANION_BASE_URL=${COMPANION_BASE_URL:-}

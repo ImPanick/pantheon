@@ -62,6 +62,10 @@ services:
       - CHROMADB_HOST=chromadb
       - CHROMADB_PORT=8000
       - DATABASE_URL=${DATABASE_URL:-sqlite:///./data/app.db}
+      # `B2668`. The port hosts' runners dial, off when blank; publish it too
+      # (docs/setup.md § Host access), and where hosts reach it if not here.
+      - PANTHEON_RUNNER_PORT=${PANTHEON_RUNNER_PORT:-}
+      - PANTHEON_RUNNER_ADDRESS=${PANTHEON_RUNNER_ADDRESS:-}
       # Ignored since 0.2.0: there is always a sign-in (`D-2026-10-07-02` §2).
       # Passed through only so a value left in `.env` is named once in the log.
       # Who may make their own account is Settings > Users, off by default.
