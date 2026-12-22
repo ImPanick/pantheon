@@ -109,7 +109,8 @@ function _read(state, node) {
   const doc = state.doc;
   const open = node.getChild('OpenTag') || node.getChild('SelfClosingTag');
   if (!open) return null;
-  const nameNode = open.getChild('TagName');
+  // Svelte's parser names a component's tag `ComponentName` (`code-ide` P33).
+  const nameNode = open.getChild('TagName') || open.getChild('ComponentName');
   if (!nameNode) return null;
   const close = node.getChild('CloseTag');
   const attrs = [];
