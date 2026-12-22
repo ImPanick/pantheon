@@ -109,7 +109,7 @@ persistence:
 # in person to the same one by the `pantheon_route` cookie
 # (`files/router.conf.template`). The app's Service and ingress point at it.
 router:
-  image: docker.io/library/nginx:1.30.8-alpine
+  image: docker.io/library/nginx:1.30.9-alpine
   # One router, or more: every router sends a person to the same copy.
   replicas: 2
   # Your cluster's DNS domain, if it isn't the default.
@@ -141,7 +141,7 @@ searxng:
 
 ntfy:
   enabled: true
-  image: docker.io/binwiederhier/ntfy:v2.38.2
+  image: docker.io/binwiederhier/ntfy:v2.38.4
   baseUrl: http://localhost:8091
   size: 1Gi
   storageClass: ""

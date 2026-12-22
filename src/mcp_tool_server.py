@@ -32,6 +32,16 @@ because each one is behaviour a caller could see:
 3. **A list of content is a result.** v1 wrapped a returned list in a
    `CallToolResult`; a v2 handler must return one.
 
+And one the SDK stopped doing (`B2668`):
+
+5. **A failure to list tools reaches the client in its own words.** mcp 2.3
+   sent a handler's exception text on the wire; 2.4.0 answers every exception
+   that is not an `MCPError` with "Internal server error", so the relay's
+   *"The workstation is switched off. An admin turns it on in Settings →
+   Workstation."* and its refusal of code changed after an admin registered it
+   reached the person as those three words. `tools/list` raises an
+   `MCPError` carrying ``str(exc)``, which is what 2.3 sent.
+
 And one neither did (`B1992`):
 
 4. **A returned text that starts ``Error:`` is an error result.** The
@@ -78,6 +88,7 @@ def tool_server(
     import jsonschema
     import mcp.types as types
     from mcp.server.lowlevel import Server
+    from mcp.shared.exceptions import MCPError
 
     cache: Dict[str, Any] = {}
 
@@ -88,7 +99,12 @@ def tool_server(
         return tools
 
     async def _on_list_tools(ctx, params) -> "types.ListToolsResult":
-        return types.ListToolsResult(tools=await _listed())
+        try:
+            return types.ListToolsResult(tools=await _listed())
+        except MCPError:
+            raise
+        except Exception as exc:   # (5) above: the failure's own words, not "Internal server error"
+            raise MCPError(types.INTERNAL_ERROR, str(exc)) from exc
 
     async def _on_call_tool(ctx, params) -> "types.CallToolResult":
         tool_name = params.name

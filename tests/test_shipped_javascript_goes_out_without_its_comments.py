@@ -11,7 +11,7 @@ own JavaScript on the wire went from 2,245 KB to 1,410 KB across the same 163
 requests, and the whole load from 3,101 KB to 2,266 KB.
 
 Now the `Dockerfile`'s `js-without-comments` stage runs
-`scripts/strip-js-comments.mjs` (acorn 8.19.0, from `package-lock.json`) over
+`scripts/strip-js-comments.mjs` (acorn 8.19.2, from `package-lock.json`) over
 the build context and the app's stage copies what it wrote over `COPY . .`'s
 modules, with a record of which git blob each was made from for
 `scripts/pantheon-deploy`'s byte check.
@@ -194,13 +194,13 @@ def test_acorn_is_pinned_exactly_with_its_integrity():
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     # `B2632`: `@playwright/mcp`, the built-in browser server, is the other
     # runtime dependency; the stage installs it too and copies none of it out.
-    assert package["dependencies"].get("acorn") == "8.19.0", package.get("dependencies")
+    assert package["dependencies"].get("acorn") == "8.19.2", package.get("dependencies")
     assert set(package["dependencies"]) == {"acorn", "@playwright/mcp"}, package.get("dependencies")
     for name, version in package["dependencies"].items():
         assert re.fullmatch(r"\d+\.\d+\.\d+", version), (name, version)
     entry = _lock()["packages"]["node_modules/acorn"]
-    assert entry["version"] == "8.19.0" and not entry.get("dev")
-    assert entry["resolved"] == "https://registry.npmjs.org/acorn/-/acorn-8.19.0.tgz"
+    assert entry["version"] == "8.19.2" and not entry.get("dev")
+    assert entry["resolved"] == "https://registry.npmjs.org/acorn/-/acorn-8.19.2.tgz"
     assert re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", entry["integrity"]), entry["integrity"]
     assert _lock()["packages"][""]["dependencies"] == package["dependencies"]
 
@@ -233,7 +233,7 @@ def test_the_record_names_the_blob_each_module_was_made_from_and_the_one_it_is(b
     git = {line.split("\t")[1]: line.split()[1] for line in listing.splitlines()}
     files = built["record"]["files"]
     assert sorted(files) == _own_modules()
-    assert built["record"]["acorn"] == "8.19.0"
+    assert built["record"]["acorn"] == "8.19.2"
     for path, made in files.items():
         assert made["from"] == git[path], path
         assert made["to"] == pd.blob_id((built["out"] / path).read_bytes()), path

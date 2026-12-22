@@ -379,6 +379,24 @@ def test_gcp_is_promql_signed_with_a_service_account_token(world, fake, loopback
     assert fake.tokens_issued == 1      # kept until shortly before it expires
 
 
+def test_a_second_later_the_gcp_token_is_still_the_one_kept(world, fake, loopback_https_ok, monkeypatch):
+    """`B2669`. The signed assertion carries `iat`, so a cache keyed on the
+    form missed whenever the second call fell in the next second, and the
+    test above went red one run in three."""
+    import time as _time
+    _link(fake, kind="gcp", auth="bearer", secret=_gcp_key(fake))
+    clock = [_time.time() - 5]   # ends at the real time: the fake checks `iat`
+    monkeypatch.setattr(C.time, "time", lambda: clock[0])
+    assert _tool({"action": "query", "promql": "up"})["exit_code"] == 0
+    clock[0] += 5
+    assert _tool({"action": "query", "promql": "up"})["exit_code"] == 0
+    assert fake.tokens_issued == 1
+    for k, (tok, _exp) in list(C._TOKENS.items()):   # within a minute of expiry: signed in again
+        C._TOKENS[k] = (tok, clock[0] + 30)
+    assert _tool({"action": "query", "promql": "up"})["exit_code"] == 0
+    assert fake.tokens_issued == 2
+
+
 def test_gcp_health_falls_back_to_compute_engines_cpu(world, fake, loopback_https_ok):
     _link(fake, kind="gcp", auth="bearer", secret=_gcp_key(fake), options={"project_id": "proj-123"})
     text = _tool({"action": "health"})["output"]

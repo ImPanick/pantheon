@@ -490,6 +490,10 @@ Re-measured 2026-12-11, after Deep Research merged into dev on top of the rows b
 
 **Direction as of 2026-12-11, after Deep Research: the open count is flat.**
 
+Re-measured 2026-12-22, after the first monthly dependency audit (`B2660`–`B2669`) and `code-ide` P33 (`B2640`–`B2642`): the ten distinct headlines read **31 filed, 30 closed**, open **269 → 270**, done 89.1 % → 89.2 %. The one row the audit left open is `B2666`, Mermaid 13's render check.
+
+**Direction as of 2026-12-22, after the dependency audit: the open count is rising.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus

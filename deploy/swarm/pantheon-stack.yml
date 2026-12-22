@@ -201,7 +201,7 @@ services:
   # chat waiting on an approval, the workstation desktop) stays reachable. The
   # Helm chart runs the same file (`deploy/helm/pantheon/files/router.conf.template`).
   router:
-    image: docker.io/library/nginx:1.30.8-alpine
+    image: docker.io/library/nginx:1.30.9-alpine
     ports:
       # Host mode on the data node: Swarm cannot bind one address the way
       # compose's 127.0.0.1 does, so this listens on every address that node
@@ -310,7 +310,7 @@ services:
         condition: any
 
   ntfy:
-    image: docker.io/binwiederhier/ntfy:v2.38.2
+    image: docker.io/binwiederhier/ntfy:v2.38.4
     command: serve
     volumes:
       - ntfy-cache:/var/cache/ntfy
