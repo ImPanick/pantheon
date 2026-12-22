@@ -271,7 +271,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         is_report = path.startswith("/api/research/report/")
         # `P26-07`. A design's page, framed by the Design window: its own
         # scripts and the picker run, in an opaque origin, reaching nothing.
-        is_design_preview = path.startswith("/api/design/designs/") and path.endswith("/preview")
+        is_design_preview = (path.startswith("/api/design/designs/") and path.endswith("/preview")) \
+            or path.startswith("/api/code/design/page/")   # `code-ide` P32: the Design tab's canvas
         # Served-back uploads: `GET /api/upload/{file_id}` (and `?thumb=1`),
         # plus the sibling stats/cleanup/vision routes. Matched on the same
         # route path as the three above.
