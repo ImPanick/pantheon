@@ -354,7 +354,7 @@ def test_an_approved_fix_runs_each_step_then_the_check(ssh_host):
     assert target.read_text().strip() == "ok"
     rows = ssh_host["audit"]
     assert [r[0] for r in rows] == ["host_change", "host_change"]
-    assert rows[0][1]["detail"]["command"] == f"echo ok > {target}" and rows[0][1]["detail"]["exit_code"] == 0
+    assert rows[0][1]["detail"]["command"] == f"echo ok > {target}" and rows[0][1]["detail"]["exit"] == 0
     assert rows[0][1]["detail"]["approved_by"] == "ada"
 
 
@@ -441,3 +441,12 @@ def test_an_approved_fix_runs_in_a_clean_run_too():
     assert ctx.asks_for("host", json.dumps(FIX))
     if not ctx.gate_is_armed:
         assert not ctx.asks_for("host", json.dumps({"action": "diagnose", "host": "r430", "verb": "disk"}))
+
+
+def test_the_audit_keeps_each_steps_exit_status():
+    # The audit's own cleaner drops a key with "code" in it, so a step's exit
+    # status is kept as "exit"; the real cleaner, not a stub, is asked.
+    from src.events import _label_audit_detail
+    kept = _label_audit_detail({"host": "r430", "command": "systemctl restart nginx", "exit": 3,
+                                "approved_by": "ada", "exit_code": 3})
+    assert kept["exit"] == 3 and kept["command"] == "systemctl restart nginx" and "exit_code" not in kept

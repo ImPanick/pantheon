@@ -336,7 +336,8 @@ def _audit(host: Dict[str, Any], owner: Optional[str], agent_id: Optional[str], 
                                 "approved_by": (f"autopilot (window {autopilot['window_id']}, "
                                                 f"turned on by {autopilot['created_by']})"
                                                 if autopilot else owner or ""),
-                                "exit_code": result.get("exit_code"),
+                                # "exit", not "exit_code": the audit drops any key with "code" in it.
+                                "exit": result.get("exit_code"),
                                 "refused": bool(result.get("refused") or result.get("allowed") is False),
                                 "error": str(result.get("error") or "")[:300],
                                 **({"playbook": playbook} if playbook else {})})
