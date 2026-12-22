@@ -54936,7 +54936,7 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-design-stage.is-picture .cde-design-shield { outline: 2px dashed var(--ctl-accent); outline-offset: -6px; border-radius: 8px; }
 /* `code-ide` P36 (`B2649`): the WinForms designer's form, drawn in the pane.
    The form's own colours come inline from its BackColor and ForeColor. */
-.cde-wf-stage { position: relative; overflow: auto; padding: 16px; outline: none; }
+.cde-wf-stage { position: relative; overflow: auto; padding: 16px; }
 .cde-wf-says { font-size: 11px; color: var(--ctl-text-3); }
 .cde-wf-form { display: inline-flex; flex-direction: column; border: 1px solid var(--ctl-edge); border-radius: 6px; overflow: hidden; box-shadow: 0 6px 24px color-mix(in oklab, var(--ctl-text) 14%, transparent); }
 .cde-wf-form.is-sel { outline: 2px solid var(--ctl-accent); outline-offset: 2px; }
