@@ -431,3 +431,13 @@ def test_plan_mode_keeps_the_questions_and_refuses_a_fix():
         ToolBlock("host", fix), owner="admin", disabled_tools=turn,
         security_context=TE.NO_TOOL_SECURITY_CONTEXT))
     assert "plan mode only reads" in result["error"]
+
+
+def test_an_approved_fix_runs_in_a_clean_run_too():
+    # `P7-03`'s incident a fourth time: a clean run's gate asked for the fix,
+    # and replaying the approval answered "requires an armed run security
+    # context", so the fix never ran.
+    ctx = ToolRunSecurityContext(external_untrusted_context_seen=False)
+    assert ctx.asks_for("host", json.dumps(FIX))
+    if not ctx.gate_is_armed:
+        assert not ctx.asks_for("host", json.dumps({"action": "diagnose", "host": "r430", "verb": "disk"}))

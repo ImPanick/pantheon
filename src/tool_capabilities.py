@@ -3018,6 +3018,11 @@ class ToolRunSecurityContext:
         """
         if self.gate_is_armed or self_escalation_for(tool_name, content) is not None:
             return True
+        # `B2672`. A host fix asks in a clean run too, so its card has to be
+        # answerable there: `P7-03`'s incident a fourth time, found driving
+        # an alert goal's card through the run's own door.
+        if asks_every_time(tool_name, content):
+            return True
         # `P27-08`. A login set to ask asks in a clean run too, so its card
         # has to be answerable there (`B1431`'s reason, for a login).
         if self._vault_use_decision_for(tool_name, content) is not None:
