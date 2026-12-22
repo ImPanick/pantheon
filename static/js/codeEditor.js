@@ -43,10 +43,18 @@ const LEZER = [
   [['tsx'], 'TypeScript JSX', (cm) => cm.javascript({ typescript: true, jsx: true })],
   [['py', 'pyw', 'pyi'], 'Python', (cm) => cm.python()],
   [['html', 'htm', 'xhtml'], 'HTML', (cm) => cm.html()],
-  // `code-ide` P32: a component's `<Card />` closes itself in a Vue or Svelte
-  // file; read as HTML it would swallow everything after it.
-  [['vue', 'svelte'], 'HTML', (cm) => cm.html({ selfClosingTags: true })],
-  [['css', 'scss', 'less'], 'CSS', (cm) => cm.css()],
+  // `code-ide` P33: languages that parse, not just colour. Vue and Svelte
+  // read their own syntax (directives, blocks, `{{ }}`, a component's
+  // `<Card />` closing itself); Angular's templates are found by name below.
+  [['vue'], 'Vue', (cm) => cm.vue()],
+  [['svelte'], 'Svelte', (cm) => cm.svelte()],
+  [['cshtml', 'razor'], 'Razor', (cm) => cm.html()],
+  [['css'], 'CSS', (cm) => cm.css()],
+  [['scss'], 'SCSS', (cm) => cm.sass()],
+  [['sass'], 'Sass', (cm) => cm.sass({ indented: true })],
+  [['less'], 'Less', (cm) => cm.less()],
+  [['j2', 'jinja', 'jinja2'], 'Jinja', (cm) => cm.jinja()],
+  [['liquid'], 'Liquid', (cm) => cm.liquid()],
   [['json', 'jsonc', 'json5', 'webmanifest', 'ipynb'], 'JSON', (cm) => cm.json()],
   [['md', 'markdown', 'mdx'], 'Markdown', (cm) => cm.markdown()],
   [['rs'], 'Rust', (cm) => cm.rust()],
@@ -55,7 +63,8 @@ const LEZER = [
   [['go'], 'Go', (cm) => cm.go()],
   [['php'], 'PHP', (cm) => cm.php()],
   [['sql'], 'SQL', (cm) => cm.sql()],
-  [['xml', 'svg', 'xsd', 'xsl', 'plist', 'csproj'], 'XML', (cm) => cm.xml()],
+  [['xml', 'svg', 'xsd', 'xsl', 'plist', 'csproj', 'fsproj', 'vbproj', 'props', 'targets', 'resx'], 'XML', (cm) => cm.xml()],
+  [['xaml', 'axaml'], 'XAML', (cm) => cm.xml()],
   [['yaml', 'yml'], 'YAML', (cm) => cm.yaml()],
 ];
 const LEGACY = [
@@ -65,7 +74,13 @@ const LEGACY = [
   [['lua'], 'Lua', 'lua'],
   [['swift'], 'Swift', 'swift'],
   [['kt', 'kts'], 'Kotlin', 'kotlin'],
-  [['cs'], 'C#', 'csharp'],
+  // `code-ide` P33: C# keeps the stream mode, which colours it correctly. The
+  // one MIT Lezer grammar for C# (Replit's) fails on about one line in four of
+  // ordinary C# (fields of a built-in type, properties, records), so it is not
+  // used; every brace language here folds by its braces instead (`braceFold`).
+  [['cs', 'csx'], 'C#', 'csharp'],
+  [['fs', 'fsi', 'fsx'], 'F#', 'fSharp'],
+  [['vb'], 'Visual Basic', 'vb'],
   [['scala', 'sc'], 'Scala', 'scala'],
   [['dart'], 'Dart', 'dart'],
   [['ps1', 'psm1', 'psd1'], 'PowerShell', 'powerShell'],
@@ -97,6 +112,8 @@ export function languageFor(cm, path) {
   const base = _base(path).toLowerCase();
   const named = BY_NAME[base] || (base.startsWith('dockerfile.') ? BY_NAME.dockerfile : null);
   if (named) return _legacy(cm, named[0], named[1]);
+  // `code-ide` P33: an Angular component's template, by Angular's own naming.
+  if (/\.component\.html$/.test(base) && cm.angular) return { name: 'Angular', extension: cm.angular() };
   const dot = base.lastIndexOf('.');
   const ext = dot > 0 ? base.slice(dot + 1) : '';
   if (base === '.env' || base.startsWith('.env.')) return _legacy(cm, 'Shell', 'shell');
@@ -112,13 +129,46 @@ export function languageFor(cm, path) {
 function _legacy(cm, name, mode) {
   const spec = cm.legacy[mode];
   if (!spec) return { name: 'Plain text', extension: [] };
-  return { name, extension: cm.language.StreamLanguage.define(spec) };
+  return { name, extension: [cm.language.StreamLanguage.define(spec), braceFold(cm)] };
+}
+
+/**
+ * `code-ide` P33: folding for a language read by a stream mode (C#, Kotlin,
+ * Swift, Dart, Scala, Groovy...), which has no tree to fold by. A line whose
+ * last `{` is code, not a string or comment, folds to its matching `}` when
+ * that is on a later line.
+ */
+export function braceFold(cm) {
+  const L = cm.language;
+  return L.foldService.of((state, from, to) => {
+    const text = state.doc.sliceString(from, to);
+    for (let i = text.lastIndexOf('{'); i >= 0; i = text.lastIndexOf('{', i - 1)) {
+      const at = from + i;
+      const tok = L.syntaxTree(state).resolveInner(at + 1, -1);
+      if (/comment|string/i.test(tok.type.name)) continue;
+      const m = L.matchBrackets(state, at, 1);
+      if (!m || !m.matched || !m.end) return null;
+      if (state.doc.lineAt(m.end.from).number <= state.doc.lineAt(at).number) return null;
+      return { from: at + 1, to: m.end.from };
+    }
+    return null;
+  });
 }
 
 /** Every language the editor names, for the status bar's picker. */
 export function languageNames() {
-  return [...new Set([...LEZER.map((l) => l[1]), ...LEGACY.map((l) => l[1]),
+  return [...new Set([...LEZER.map((l) => l[1]), ...LEGACY.map((l) => l[1]), 'Angular',
     ...Object.values(BY_NAME).map((v) => v[0])])].sort((a, b) => a.localeCompare(b));
+}
+
+/** The language a person picks by name (the status bar's picker), or plain
+ *  text for a name the editor doesn't know. */
+export function languageNamed(cm, name) {
+  if (name === 'Angular' && cm.angular) return { name, extension: cm.angular() };
+  for (const [, n, make] of LEZER) if (n === name) return { name, extension: make(cm) };
+  for (const [, n, mode] of LEGACY) if (n === name) return _legacy(cm, n, mode);
+  for (const [n, mode] of Object.values(BY_NAME)) if (n === name) return _legacy(cm, n, mode);
+  return { name: 'Plain text', extension: [] };
 }
 
 /* ───────────── the theme ───────────── */
@@ -1161,7 +1211,7 @@ export function textWithEnding(doc, eol) {
 
 export default {
   lineEnding, textWithEnding,
-  CM_URL, loadCM, languageFor, languageNames, pantheonTheme, rangesToOffsets, markField, marksIn,
+  CM_URL, loadCM, languageFor, languageNames, languageNamed, pantheonTheme, rangesToOffsets, markField, marksIn,
   debugField, breakpointsIn, debugExtensions,
   enclosingHeaders, DEFAULTS, settled, buildExtensions, settingsEffects, markRanges, clearMarks, cursorLabel,
   fuzzyScore, fuzzyRank, searchPattern, replaceAllIn,
