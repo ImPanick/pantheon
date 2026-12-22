@@ -118,7 +118,8 @@ def setup_host_routes() -> APIRouter:
         try:
             kex, kex_sentence = await asyncio.to_thread(S.offered_kex), ""
         except S.SSHError as no:
-            kex, kex_sentence = [], str(no)
+            # Named from the module's own two sentences, never the exception text.
+            kex, kex_sentence = [], (S.NO_MLKEM if str(no) == S.NO_MLKEM else S.NO_HYBRID_KEX)
         return {"ca": state, "openssh": await asyncio.to_thread(S.openssh),
                 "kex": kex, "kex_sentence": kex_sentence, "admin": admin}
 

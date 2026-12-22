@@ -277,6 +277,7 @@ def test_removing_a_host_cuts_its_runner_off(world, listening, runners, tmp_path
 
 def _client_context(state: Path, *, curve=None, ca=None):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.load_verify_locations(str(ca or state / "ca.pem"))
     ctx.load_cert_chain(str(state / "runner.pem"))
     if curve:
