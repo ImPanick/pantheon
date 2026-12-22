@@ -375,6 +375,97 @@ function _ways() {
     (b) => _saveWays(b, g.id), { clear: g.narrowed ? () => _saveWays(null, g.id) : null })));
 }
 
+// `B2681`. Autopilot: the windows this person may turn off, each with its
+// hosts (and where it stopped itself), and, for someone who may turn it on,
+// the form, its warning read in full and accepted with a tick each time.
+let _autopilot = null;
+let _hostsHere = [];
+
+function _apSay(text, error = false) {
+  const out = $('hosts-autopilot-result');
+  if (!out) return;
+  out.hidden = !text;
+  out.textContent = text || '';
+  out.classList.toggle('git-settings-error', !!error);
+}
+
+function _apWindow(w) {
+  const row = _el('div', 'git-host-row' + (w.open ? '' : ' hosts-host-off'));
+  const text = _el('div', 'git-host-text');
+  const until = new Date(w.ends_at).toLocaleString();
+  text.appendChild(_el('span', 'git-host-name', w.open ? `On until ${until}` : `Ended: ${w.end_reason || 'off'}`));
+  const names = w.host_ids.map((id) => (_hostsHere.find((h) => h.id === id) || {}).name || 'a removed host');
+  text.appendChild(_el('span', 'git-host-sub', `${names.join(', ')} \u00b7 turned on by ${w.created_by}${w.backup ? ` \u00b7 backup ${w.backup}` : ''}`));
+  row.appendChild(text);
+  if (w.open) {
+    w.host_ids.forEach((id) => {
+      const st = w.state[id] || {};
+      const name = (_hostsHere.find((h) => h.id === id) || {}).name || id;
+      if (st.halted) {
+        row.appendChild(_el('p', 'hosts-test-line git-settings-error', `Stopped on ${name}: ${st.halted}.`));
+        if (_autopilot.may_turn_on) {
+          row.appendChild(_btn(`Turn back on for ${name}`, async () => {
+            const r = await _call('POST', `/api/hosts/autopilot/${encodeURIComponent(w.id)}/hosts/${encodeURIComponent(id)}`, { on: true });
+            _apSay(r.ok ? `Autopilot is back on for ${name}.` : r.sentence, !r.ok);
+            await _loadAutopilot();
+          }));
+        }
+      }
+    });
+    const off = _btn('Turn off', async () => {
+      const r = await _call('POST', `/api/hosts/autopilot/${encodeURIComponent(w.id)}/off`);
+      _apSay(r.ok ? 'Autopilot is off. Fixes ask you again.' : r.sentence, !r.ok);
+      await _loadAutopilot();
+    });
+    off.classList.add('git-host-replace');
+    row.appendChild(off);
+  }
+  return row;
+}
+
+async function _loadAutopilot() {
+  const card = $('hosts-autopilot-card');
+  if (!card) return;
+  const r = await _call('GET', '/api/hosts/autopilot');
+  if (!r.ok) { card.hidden = true; return; }
+  _autopilot = r.data;
+  const windows = r.data.windows || [];
+  card.hidden = !(r.data.may_turn_on || windows.length || r.data.admin);
+  $('hosts-autopilot-warning').textContent = r.data.may_turn_on ? r.data.warning.text : '';
+  const list = $('hosts-autopilot-windows');
+  list.textContent = '';
+  windows.slice(0, 10).forEach((w) => list.appendChild(_apWindow(w)));
+  if (!windows.length) list.appendChild(_el('div', 'admin-toggle-sub', 'Autopilot is off.'));
+  const form = $('hosts-autopilot-form');
+  const coverable = _hostsHere.filter((h) => !h.local && h.may_change);
+  form.hidden = !(r.data.may_turn_on && coverable.length);
+  const box = $('hosts-autopilot-hosts');
+  box.querySelectorAll('label').forEach((n) => n.remove());
+  coverable.forEach((h) => {
+    const label = _el('label', 'hosts-check');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = h.id;
+    label.appendChild(input);
+    const books = ((h.options || {}).playbooks || []).length + ((h.options || {}).own_playbooks || []).length;
+    label.appendChild(_el('span', '', ` ${h.name}${books ? '' : ' (no playbooks yet, so nothing would run)'}`));
+    box.appendChild(label);
+  });
+  $('hosts-autopilot-accept').checked = false;
+  $('hosts-autopilot-admin').hidden = !(r.data.admin && windows.some((w) => w.open));
+}
+
+async function _autopilotOn() {
+  const ids = Array.from($('hosts-autopilot-hosts').querySelectorAll('input:checked')).map((n) => n.value);
+  if (!$('hosts-autopilot-accept').checked) { _apSay('Read the warning above and tick that you accept it first.', true); return; }
+  const r = await _call('POST', '/api/hosts/autopilot', {
+    host_ids: ids, hours: Number($('hosts-autopilot-hours').value),
+    backup: $('hosts-autopilot-backup').value.trim(), accepted_warning: _autopilot.warning.id,
+  });
+  _apSay(r.ok ? `Autopilot is on until ${new Date(r.data.window.ends_at).toLocaleString()}. You are told of every change.` : r.sentence, !r.ok);
+  await _loadAutopilot();
+}
+
 // On a group's host, its owner (or an admin) sees who may fix it and can
 // raise a member or lower a manager. Default is what the role gives.
 function _rights(host) {
@@ -430,6 +521,8 @@ async function _load() {
   if (!list) return;
   list.textContent = '';
   const hosts = r.data.hosts || [];
+  _hostsHere = hosts;
+  _loadAutopilot();
   if (!hosts.length) {
     list.appendChild(_el('div', 'admin-toggle-sub', 'No host yet. Add one below.'));
     return;
@@ -583,6 +676,13 @@ export async function open() {
     $('hosts-cancel')?.addEventListener('click', () => { _resetForm(); _say(''); });
     $('hosts-backend')?.addEventListener('change', _showBackend);
     $('hosts-group')?.addEventListener('change', _allowWays);
+    $('hosts-autopilot-on')?.addEventListener('click', _autopilotOn);
+    $('hosts-autopilot-all-off')?.addEventListener('click', async () => {
+      if (!window.confirm('Turn every Autopilot window off?')) return;
+      const r = await _call('POST', '/api/hosts/autopilot/off');
+      _apSay(r.ok ? `Turned ${r.data.ended} window(s) off.` : r.sentence, !r.ok);
+      await _loadAutopilot();
+    });
     $('hosts-fetch-key')?.addEventListener('click', _fetchKey);
     $('hosts-ca-generate')?.addEventListener('click',
       () => _caAction({ action: 'generate' }, 'Made. Add an SSH host and run its setup script there.'));

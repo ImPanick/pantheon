@@ -727,6 +727,30 @@ function _loopsSection(notes) {
   return s;
 }
 
+// `B2681`. While an Autopilot window is on, the pane says so first, with the
+// one tap that turns it off. Turning off never asks.
+function _autopilotBand(out) {
+  const open = ((out && out.windows) || []).filter((w) => w.open);
+  if (!open.length) return null;
+  const band = _el('div', 'apo-need apo-autopilot');
+  const hosts = new Set(open.flatMap((w) => w.host_ids));
+  const until = new Date(Math.max(...open.map((w) => Date.parse(w.ends_at)))).toLocaleString();
+  band.appendChild(_el('p', 'apo-q', `Autopilot is on for ${hosts.size} host${hosts.size === 1 ? '' : 's'} until ${until}: I run their playbooks without asking.`));
+  const stopped = open.flatMap((w) => Object.values(w.state || {}).filter((s) => s.halted));
+  if (stopped.length) band.appendChild(_el('p', 'apo-card-line', `It stopped itself on ${stopped.length} of them; Settings \u2192 Host access says why.`));
+  const acts = _el('div', 'apo-acts');
+  const off = _btn('apo-primary', 'Turn Autopilot off', () => pressOnce([off], async () => {
+    try {
+      for (const w of open) await _api(`/api/hosts/autopilot/${encodeURIComponent(w.id)}/off`, { method: 'POST' });
+      _say('Autopilot is off. Fixes ask you again.');
+    } catch (err) { _say(err.message); }
+    await _refresh();
+  }), 'Turn Autopilot off');
+  acts.appendChild(off);
+  band.appendChild(acts);
+  return band;
+}
+
 async function _drawMain(gen) {
   const reach = _reachParam();
   const [state, tasksOut, notesOut, ws, apprOut, phone, spaces, rhythm, voice, trustOut, madeOut, review, research] = await Promise.all([
@@ -746,12 +770,18 @@ async function _drawMain(gen) {
   ]);
   // `B2567`: the group spaces the person is in, read beside the rest.
   const groupOut = await _api('/api/apollo/group-spaces').catch(() => null);
+  // `B2681`: Autopilot's windows this person can turn off (none for someone
+  // who may not reach hosts: the route refuses and this reads nothing).
+  const autopilot = await fetch('/api/hosts/autopilot', { credentials: 'same-origin', cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (gen !== _gen || !_win) return;
   const tasks = (tasksOut && tasksOut.tasks) || [];
   _setStatus(state);
   const body = _win.body;
   body.textContent = '';
   body.appendChild(_profile(state));
+  const pilot = _autopilotBand(autopilot);
+  if (pilot) body.appendChild(pilot);
   const trustRows = (trustOut && trustOut.trust) || [];
   const needs = _needsSection(M.needsYou(tasks), (apprOut && apprOut.approvals) || [],
     M.lockedNeeds(spaces, Sp.currentSpace()), trustRows.filter((t) => t.state === 'offered'));

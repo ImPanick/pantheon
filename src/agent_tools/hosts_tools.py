@@ -324,14 +324,18 @@ async def run_host(content: Any, *, owner: Optional[str],
 
 
 def _audit(host: Dict[str, Any], owner: Optional[str], agent_id: Optional[str], step: int,
-           command: str, result: Dict[str, Any], playbook: Optional[str] = None) -> None:
+           command: str, result: Dict[str, Any], playbook: Optional[str] = None,
+           autopilot: Optional[Dict[str, Any]] = None) -> None:
     """One step of a fix, in the hash-chained audit: the host, the exact
     command, who approved it (the person whose turn ran it), its exit code."""
     from src.events import record_access_audit
     record_access_audit("host_change", actor=owner or "", actor_id=str(agent_id or ""),
                         subject="host", subject_id=str(host.get("id") or ""),
                         detail={"host": host.get("name"), "tier": "change", "step": step,
-                                "command": command[:MAX_STEP_CHARS], "approved_by": owner or "",
+                                "command": command[:MAX_STEP_CHARS],
+                                "approved_by": (f"autopilot (window {autopilot['window_id']}, "
+                                                f"turned on by {autopilot['created_by']})"
+                                                if autopilot else owner or ""),
                                 "exit_code": result.get("exit_code"),
                                 "refused": bool(result.get("refused") or result.get("allowed") is False),
                                 "error": str(result.get("error") or "")[:300],
@@ -346,15 +350,24 @@ async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optiona
     if not await asyncio.to_thread(H.may_change, host, owner, admin=admin):
         return {"error": f"This account may not change “{host['name']}”. Its owner, holding “Fix hosts”, "
                          "or an admin approves fixes.", "exit_code": 1}
+    from src import host_autopilot as AP
+    held = AP.current_claim.get()
+    if held is not None and (held.get("host_id") != host.get("id") or args.get("action") != "play"):
+        held = None     # a claim is for its own play on its own host
     lines = [f"Fix on “{host['name']}”: {args['found']}"
              + (f" (playbook {args['playbook']}: {args['title']})" if args.get("playbook") else "")]
+    if held is not None:
+        lines.append("Run by Autopilot, without asking: its window covers this host and this playbook "
+                     "removes nothing.")
     failed = False
+    refused = False
     for n, command in enumerate(args["steps"], 1):
         result = await H.change(host, command)
         await asyncio.to_thread(_audit, host, owner, agent_id, n, command, result,
-                                args.get("playbook_id"))
+                                args.get("playbook_id"), held)
         code = result.get("exit_code")
         if result.get("error") or code not in (0,):
+            refused = bool(result.get("refused") or result.get("held") or result.get("allowed") is False)
             why = result.get("error") or f"exit {code}"
             lines.append(f"{n}. {command}\n   failed: {why}")
             out = (result.get("output") or "").rstrip()
@@ -373,12 +386,21 @@ async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optiona
         if out:
             lines.append(out)
     check = args.get("check")
+    checked = True
     if check and not failed:
         result = await H.diagnose(host, check["verb"], check.get("arg", ""))
         if result.get("error"):
+            checked = False
             lines.append(f"The check ({check['verb']}) could not run: {result['error']}")
         else:
+            checked = result.get("exit_code") in (0, None)
             lines.append("Check: " + answer_text(host["name"], check["verb"], check.get("arg", ""), result))
+    if held is not None:
+        outcome = ("refused" if refused else "failed") if failed else ("fixed" if checked else "unverified")
+        await asyncio.to_thread(AP.finish, held, outcome=outcome,
+                                why="" if outcome == "fixed" else lines[-1][:200])
+        if outcome != "fixed":
+            lines.append("Autopilot has stopped on this host or counted a failure; the person has been told.")
     lines.append("Say whether the check shows it fixed; if not, propose the next step." if not failed
                  else "Nothing after the failed step ran. Diagnose again before proposing another fix.")
     return {"output": "\n".join(lines), "exit_code": 1 if failed else 0, "host": host["name"]}

@@ -204,6 +204,73 @@ def setup_host_routes() -> APIRouter:
         await _person(request)
         return {"runner": await asyncio.to_thread(R.state)}
 
+    # ── Autopilot (`B2681`) ────────────────────────────────────────────────
+    # A person's own act, never a token's or the assistant's loopback.
+
+    async def _autopilot_person(request: Request):
+        from src.auth_helpers import request_is_a_person
+        if not request_is_a_person(request):
+            raise HTTPException(403, "Autopilot is turned on and off by a signed-in person.")
+        return await _person(request)
+
+    def _autopilot_refused(no) -> HTTPException:
+        return HTTPException(no.status, no.sentence)
+
+    @router.get("/autopilot")
+    async def autopilot_state(request: Request):
+        from src import host_autopilot as AP
+        person, admin = await _person(request)
+        return {"windows": await asyncio.to_thread(AP.windows_for, person, admin=admin),
+                "warning": AP.warning(), "may_turn_on": await asyncio.to_thread(AP.may_turn_on, person),
+                "max_days": AP.MAX_DAYS, "per_hour": AP.PER_HOUR, "admin": admin}
+
+    @router.post("/autopilot")
+    async def autopilot_on(request: Request):
+        """Open a window: the hosts, how many hours, an optional backup, and
+        the id of the warning as it reads now."""
+        from src import host_autopilot as AP
+        person, admin = await _autopilot_person(request)
+        data = await _body(request)
+        try:
+            view = await asyncio.to_thread(
+                AP.open_window, person, data.get("host_ids"), hours=data.get("hours"),
+                accepted_warning=data.get("accepted_warning"), admin=admin, backup=data.get("backup"))
+        except AP.AutopilotRefused as no:
+            raise _autopilot_refused(no)
+        logger.info("Autopilot turned on by %s until %s", person, view["ends_at"])
+        return {"window": view}
+
+    @router.post("/autopilot/off")
+    async def autopilot_all_off(request: Request):
+        """The admin's switch: every window off at once."""
+        from src import host_autopilot as AP
+        require_admin(request)
+        person, _ = await _autopilot_person(request)
+        return {"ended": await asyncio.to_thread(AP.end_all, person)}
+
+    @router.post("/autopilot/{window_id}/off")
+    async def autopilot_off(window_id: str, request: Request):
+        from src import host_autopilot as AP
+        person, admin = await _autopilot_person(request)
+        try:
+            view = await asyncio.to_thread(AP.end_window, window_id, person, admin=admin)
+        except AP.AutopilotRefused as no:
+            raise _autopilot_refused(no)
+        return {"window": view}
+
+    @router.post("/autopilot/{window_id}/hosts/{host_id}")
+    async def autopilot_host(window_id: str, host_id: str, request: Request):
+        """Stop Autopilot on one host (`on: false`), or turn it back on there."""
+        from src import host_autopilot as AP
+        person, admin = await _autopilot_person(request)
+        data = await _body(request)
+        try:
+            view = await asyncio.to_thread(AP.set_host, window_id, host_id, bool(data.get("on")),
+                                           person, admin=admin)
+        except AP.AutopilotRefused as no:
+            raise _autopilot_refused(no)
+        return {"window": view}
+
     # ── who may use which way in, and who may fix (`B2675`) ─────────────────
 
     @router.post("/backends")

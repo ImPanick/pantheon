@@ -5041,6 +5041,31 @@
             </div>
             <div id="hosts-ca-result" class="admin-toggle-sub" role="status" hidden></div>
           </div>
+          <!-- `B2681`. Autopilot: a window in which Apollo runs these hosts'
+               playbooks without asking. Its warning is read and accepted
+               each time it is turned on. -->
+          <div class="admin-card" id="hosts-autopilot-card" style="margin-top:12px;" hidden>
+            <h2>Autopilot</h2>
+            <div class="admin-toggle-sub" id="hosts-autopilot-warning" style="line-height:1.5;"></div>
+            <div id="hosts-autopilot-windows" class="git-hosts-list"></div>
+            <div id="hosts-autopilot-form" hidden>
+              <fieldset class="git-settings-field" id="hosts-autopilot-hosts"><legend>Hosts it covers</legend></fieldset>
+              <div class="git-settings-row">
+                <label class="git-settings-field"><span>For how long</span>
+                  <select id="hosts-autopilot-hours"><option value="12">12 hours</option><option value="24">1 day</option><option value="72">3 days</option><option value="168" selected>7 days</option><option value="336">14 days</option></select></label>
+                <label class="git-settings-field"><span>Backup person (optional)</span>
+                  <input id="hosts-autopilot-backup" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Their user name, paged when Autopilot stops"></label>
+              </div>
+              <label class="hosts-check"><input type="checkbox" id="hosts-autopilot-accept"> <span>I have read this and accept it.</span></label>
+              <div class="git-settings-row">
+                <button type="button" id="hosts-autopilot-on" class="memory-toolbar-btn">Turn Autopilot on</button>
+              </div>
+            </div>
+            <div class="git-settings-row" id="hosts-autopilot-admin" hidden>
+              <button type="button" id="hosts-autopilot-all-off" class="memory-toolbar-btn">Turn every window off</button>
+            </div>
+            <div id="hosts-autopilot-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
           <!-- `B2675`. Which ways in hosts may use: an admin's list for the
                install, and each group's owner may narrow it for their hosts. -->
           <div class="admin-card" id="hosts-ways-card" style="margin-top:12px;" hidden>

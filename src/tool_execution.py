@@ -1327,6 +1327,12 @@ def _plan_mode_turn(disabled_tools) -> bool:
     return bool(ask and ask(WITHHELD_BY_PLAN_MODE))
 
 
+def _host_play_call(content) -> bool:
+    from src.agent_tools.hosts_tools import parse_args as _host_args
+    args, _err = _host_args(content)
+    return (args or {}).get("action") == "play"
+
+
 def _host_fix_call(content) -> bool:
     from src.agent_tools.hosts_tools import parse_args as _host_args
     args, _err = _host_args(content)
@@ -1509,7 +1515,18 @@ async def execute_tool_block(
                                 "policy": "labels"}, session_id=session_id, owner=owner)
 
     workstation_only = False
-    if isinstance(security_context, ToolRunSecurityContext) and not approval_claimed:
+    # `B2681`. Inside an Autopilot window, a `play` of a playbook that removes
+    # nothing runs without a card, within the window's limits; outside them
+    # it is asked as always. Never for a token's run.
+    autopilot_claim = None
+    if (isinstance(security_context, ToolRunSecurityContext) and not approval_claimed
+            and getattr(block, "tool_type", None) == "host" and _host_play_call(getattr(block, "content", None))):
+        from src import host_autopilot
+        autopilot_claim = await asyncio.to_thread(
+            host_autopilot.claim, owner, getattr(block, "content", None), run_key=session_id,
+            delegated=bool(security_context.delegated_credential))
+    if isinstance(security_context, ToolRunSecurityContext) and not approval_claimed \
+            and autopilot_claim is None:
         decision = security_context.decision_for(
             getattr(block, "tool_type", None),
             getattr(block, "content", None),
@@ -1555,6 +1572,10 @@ async def execute_tool_block(
     # that cuts it off can be told apart from one that never started.
     from src import step_ledger
     _intent = step_ledger.begin(_tool_name, session_id=session_id, owner=owner)
+    autopilot_token = None
+    if autopilot_claim is not None:
+        from src import host_autopilot
+        autopilot_token = host_autopilot.current_claim.set(autopilot_claim)
     try:
         output = await _execute_tool_block_impl(
             block,
@@ -1616,6 +1637,13 @@ async def execute_tool_block(
         _tool_detail = _failure_detail({"error": f"{type(exc).__name__}: {exc}"})
         raise
     finally:
+        if autopilot_token is not None:
+            from src import host_autopilot
+            host_autopilot.current_claim.reset(autopilot_token)
+            if not autopilot_claim.get("done"):
+                # Claimed and never reached the host (refused before it ran,
+                # or cut off): the slot is given back.
+                await asyncio.to_thread(host_autopilot.finish, autopilot_claim, outcome="not_run")
         _active_workspace.reset(token)
         _tool_person.reset(person_token)
         _hired_call.reset(hired_token)

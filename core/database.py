@@ -1581,6 +1581,50 @@ class ManagedHost(TimestampMixin, Base):
     enabled = Column(Boolean, default=True, nullable=False)
 
 
+class HostAutopilotWindow(Base):
+    """`B2681`, host-access phase H8. A time Apollo may run a set of hosts'
+    playbooks without asking (`src/host_autopilot.py`). It starts and ends
+    on its own clock (at most 14 days), covers only the hosts named, and is
+    on only while an `AutoApproveAcceptance` row (`subject = "autopilot"`,
+    `subject_id` = this id) says who accepted which warning. `state` is JSON:
+    per host, its failures and whether it was halted and why. Never deleted,
+    so what ran under it stays answerable. New table: `create_all` is its
+    migration."""
+    __tablename__ = "host_autopilot_windows"
+
+    id = Column(String, primary_key=True, index=True)
+    created_by = Column(String, nullable=False, index=True)   # the person, as signed in
+    host_ids = Column(Text, nullable=False)                    # JSON list
+    starts_at = Column(DateTime, nullable=False)
+    ends_at = Column(DateTime, nullable=False)
+    backup = Column(String, nullable=True)                     # a person paged too
+    state = Column(Text, nullable=True)                        # JSON, per host
+    ended_at = Column(DateTime, nullable=True)
+    ended_by = Column(String, nullable=True)
+    end_reason = Column(String, nullable=True)
+    digest_at = Column(DateTime, nullable=True)                # the last daily digest sent
+    created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+
+
+class HostAutopilotAction(Base):
+    """`B2681`. One playbook Autopilot ran: which window, host and playbook,
+    with what, for which run, and how it ended. What the limits count (one in
+    flight per host, three an hour) and what the digest reads."""
+    __tablename__ = "host_autopilot_actions"
+
+    id = Column(String, primary_key=True, index=True)
+    window_id = Column(String, nullable=False, index=True)
+    host_id = Column(String, nullable=False, index=True)
+    host_name = Column(String, nullable=False)
+    playbook = Column(String, nullable=False)
+    params = Column(Text, nullable=True)                       # JSON
+    run_key = Column(String, nullable=True, index=True)        # the run (chat) it acted for
+    owner = Column(String, nullable=True)
+    started_at = Column(DateTime, default=utcnow_naive, nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+    outcome = Column(String, nullable=True)                    # fixed | failed | refused | unverified
+
+
 class HostJob(Base):
     """`B2666`, host-access phase H3. One question for a host reached by the
     outbound runner (`src/host_runner.py`): queued by whichever copy of

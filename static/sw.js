@@ -920,6 +920,8 @@ function pushOptions(msg) {
     data: msg,
     timestamp: Date.now(),
   };
+  // `B2681`. Every Autopilot notice carries the switch that turns it off.
+  if (autopilotWindow(msg)) opts.actions = [{ action: 'autopilot_off', title: 'Turn Autopilot off' }];
   if (msg.type === 'tool_approval') {
     opts.requireInteraction = true;
     opts.renotify = true;
@@ -982,6 +984,31 @@ function tell(title, body, msg) {
   });
 }
 
+// `B2681`. The window an Autopilot notice is about, read from its link,
+// which the server writes as "#/autopilot/<id>" (never another site).
+function autopilotWindow(msg) {
+  const link = msg && msg.type === 'inbox' && typeof msg.link === 'string' ? msg.link : '';
+  const m = /^#\/autopilot\/([0-9a-f]{32})$/.exec(link);
+  return m ? m[1] : '';
+}
+
+async function autopilotOff(msg) {
+  const id = autopilotWindow(msg);
+  let res;
+  try {
+    res = await fetch(`/api/hosts/autopilot/${id}/off`, { method: 'POST', credentials: 'same-origin' });
+  } catch (_) {
+    return tell('Pantheon could not be reached', 'Autopilot is still on. Open Pantheon to turn it off.', msg);
+  }
+  if (!res.ok) {
+    let detail = '';
+    try { detail = String((await res.json()).detail || ''); } catch (_) { /* not JSON */ }
+    if (res.status === 401) detail = 'Sign in to Pantheon on this device to turn it off from here.';
+    return tell('Autopilot is still on', detail || ('Pantheon answered ' + res.status + '.'), msg);
+  }
+  return tell('Autopilot is off', 'Fixes ask you again.', msg);
+}
+
 async function answerApproval(msg, action) {
   const decision = action === 'approve' ? 'approve_task' : 'deny';
   const fd = new FormData();
@@ -1019,6 +1046,10 @@ self.addEventListener('notificationclick', (e) => {
   note.close();
   if (msg.type === 'tool_approval' && (e.action === 'approve' || e.action === 'deny')) {
     e.waitUntil(answerApproval(msg, e.action));
+    return;
+  }
+  if (e.action === 'autopilot_off' && autopilotWindow(msg)) {
+    e.waitUntil(autopilotOff(msg));
     return;
   }
   e.waitUntil(openPantheon(msg.type === 'inbox' ? inboxUrl(msg) : chatUrl(msg)));

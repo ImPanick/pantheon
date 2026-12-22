@@ -2422,6 +2422,16 @@ and proposes the next fix if it is not fixed.
   title, params, steps, check); a step run as root starts `sudo -n` and names
   its program by full path. Every command they can run as root goes into the
   host's sudoers list, so re-run the setup script after changing them.
+- **Autopilot (while you are away):** Settings → Host access → *Autopilot*
+  turns on a window over hosts you may fix, for up to 14 days, after you
+  read and accept its warning (it needs *Auto-approve* and *Autopilot hosts*
+  in Settings → Users). Inside it, Apollo plays those hosts' playbooks
+  without asking, never one that removes things, at most 3 an hour per host
+  and one host per alert; anything else still asks. A failed check, a host
+  that refuses, or two failed fixes stop it on that host and page you (and
+  the backup you named). Every change is a notice with *Turn Autopilot off*
+  on it, and you get a daily digest. Apollo's pane, Settings, an admin's
+  *Turn every window off* and the host's `/etc/pantheon/hold` all stop it.
 - **Record:** each command, its exit code and who approved it is a row in
   the hash-chained access audit, as are setting up, editing and removing a
   host, a group's per-person rights, the ways in, and a source's grants.

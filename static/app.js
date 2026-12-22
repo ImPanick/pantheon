@@ -1246,6 +1246,15 @@ function initializeEventListeners() {
   window.addEventListener('hashchange', () => { if (_onBoardsRoute() || _boardsPaged()) _routeBoards(); });
   document.addEventListener('pantheon:session-changed', () => { if (_boardsPaged() && !_onBoardsRoute()) _routeBoards(); });
   if (_onBoardsRoute()) _routeBoards();
+  // `B2681`. An Autopilot notice opens Settings → Host access, where its
+  // window is, then drops its own address so a reload does not reopen it.
+  const _routeAutopilot = () => {
+    if (!/^#\/autopilot\/[0-9a-f]{32}$/.test(window.location.hash)) return;
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (settingsModule) settingsModule.open('hosts');
+  };
+  window.addEventListener('hashchange', _routeAutopilot);
+  _routeAutopilot();
   // One way in for the section's title, its rows and `#rail-boards`: `board`
   // is a row's board (`{id, key}`), or none for the board last open.
   const _openBoards = async (board = null) => {
