@@ -17,6 +17,7 @@
 // properties the panel offers. The file stays the source of truth.
 
 import * as D from './codeDesignModel.js';
+import { esc } from './util/escapeHtml.js';
 
 export const XAML = /\.(xaml|axaml)$/i;
 
@@ -51,9 +52,7 @@ function _decode(v) {
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&amp;/g, '&');
 }
 
-function _esc(v) {
-  return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+const _esc = (v) => esc(String(v));
 
 /** An attribute's value, decoded, by its XAML name (case kept). */
 export function get(el, name) {

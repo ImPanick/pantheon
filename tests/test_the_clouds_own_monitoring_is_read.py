@@ -379,6 +379,22 @@ def test_gcp_is_promql_signed_with_a_service_account_token(world, fake, loopback
     assert fake.tokens_issued == 1      # kept until shortly before it expires
 
 
+def test_gcp_keeps_its_token_when_the_clock_ticks_between_queries(world, fake, loopback_https_ok, monkeypatch):
+    # The signed request carries the second it was made, so a busy machine that crosses a
+    # second between two queries must still find the token it already has. Only the module's
+    # own clock moves (starting in the past, so Google's side still takes the signature).
+    _link(fake, kind="gcp", auth="bearer", secret=_gcp_key(fake))
+    clock = [time.time() - 30]
+    monkeypatch.setattr(C, "time", type("Clock", (), {"time": staticmethod(lambda: clock[0])}))
+    assert _tool({"action": "query", "promql": "up"})["exit_code"] == 0
+    clock[0] += 5
+    assert _tool({"action": "query", "promql": "up"})["exit_code"] == 0
+    assert fake.tokens_issued == 1
+    C._TOKENS.update({k: (tok, clock[0] + 30) for k, (tok, _) in C._TOKENS.items()})
+    assert _tool({"action": "query", "promql": "up"})["exit_code"] == 0
+    assert fake.tokens_issued == 2      # and a new one once the kept one is close to running out
+
+
 def test_gcp_health_falls_back_to_compute_engines_cpu(world, fake, loopback_https_ok):
     _link(fake, kind="gcp", auth="bearer", secret=_gcp_key(fake), options={"project_id": "proj-123"})
     text = _tool({"action": "health"})["output"]
