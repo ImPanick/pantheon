@@ -1591,6 +1591,7 @@ class HostJob(Base):
 
     id = Column(String, primary_key=True, index=True)
     host_id = Column(String, nullable=False, index=True)
+    tier = Column(String, nullable=False, default="diag")   # diag; change from H5
     verb = Column(String, nullable=False, default="")
     arg = Column(String, nullable=False, default="")
     status = Column(String, nullable=False, default="queued", index=True)  # queued, sent, done
