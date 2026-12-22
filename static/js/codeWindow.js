@@ -3806,12 +3806,7 @@ function _pickLanguage() {
 }
 
 function _setLanguage(doc, name) {
-  const probe = { Python: 'x.py', JavaScript: 'x.js', TypeScript: 'x.ts', 'TypeScript JSX': 'x.tsx', HTML: 'x.html', CSS: 'x.css', JSON: 'x.json',
-    Markdown: 'x.md', Rust: 'x.rs', 'C/C++': 'x.cpp', Java: 'x.java', Go: 'x.go', PHP: 'x.php', SQL: 'x.sql', XML: 'x.xml', YAML: 'x.yaml',
-    Shell: 'x.sh', TOML: 'x.toml', Ruby: 'x.rb', Lua: 'x.lua', Swift: 'x.swift', Kotlin: 'x.kt', 'C#': 'x.cs', Scala: 'x.scala', Dart: 'x.dart',
-    PowerShell: 'x.ps1', Diff: 'x.diff', Properties: 'x.ini', Perl: 'x.pl', R: 'x.r', 'Protocol Buffers': 'x.proto', Groovy: 'x.groovy',
-    Dockerfile: 'Dockerfile', CMake: 'CMakeLists.txt', Nginx: 'nginx.conf' }[name];
-  doc.langOverride = probe ? E.languageFor(_cm, probe) : { name: 'Plain text', extension: [] };
+  doc.langOverride = E.languageNamed(_cm, name);   // `code-ide` P33: every language the picker lists
   for (let i = 0; i < _groups.length; i += 1) {
     const e = doc.ed[i];
     const g = _groups[i];
