@@ -135,6 +135,25 @@ own workstation, only when they press Install:
   POST /api/code/packs/new      a new project in `~/projects` from a template
                                 (`template`, `name`): its folder.
 
+Parallel attempts (`code-ide` P41, `B2652`–`B2654`, `src/code_attempts.py`):
+one task tried by two to four agents on the models picked, each in a git
+worktree of its own, running on the server whether the window is open or not:
+
+  GET  /api/code/attempts            the project's sets: each attempt's agent
+                                     state, its change's size and its tests.
+  POST /api/code/attempts            start a set (`prompt`, `models`, the chat
+                                     `session` that leads them).
+  GET  /api/code/attempts/diff       one attempt's change, file by file and
+                                     hunk by hunk (`set`, `n`).
+  POST /api/code/attempts/test       run one attempt's tests in its folder.
+  POST /api/code/attempts/take       the whole change of an attempt, or the
+                                     hunks picked from any, applied to the
+                                     project after a checkpoint.
+  POST /api/code/attempts/publish    commit, push and open a draft pull
+                                     request for one attempt.
+  POST /api/code/attempts/drop       remove an attempt (or the set): its
+                                     worktree, its changes and its branch.
+
 Child sessions (`code-ide` P9, `B2329`, `src/code_children.py`): the Code
 chat's sub-tasks, children on Apollo's fleet engine, each in a chat of its own:
 
@@ -2285,6 +2304,161 @@ def setup_code_routes() -> APIRouter:
         _, account = await _station(request)
         await _acp_call(A.stop, account, sid)
         return {"ok": True}
+
+    # ── `code-ide` P41 (`B2652`–`B2654`): parallel attempts ───────────────
+
+    async def _attempts_call(fn, *args, **kwargs):
+        from src import code_attempts as AT
+        try:
+            return await fn(*args, **kwargs)
+        except AT.AttemptError as e:
+            raise HTTPException(e.status, e.message)
+        except WorkstationError as e:
+            raise _http(e)
+
+    async def _attempt_set(request: Request, project: Any, set_id: Any):
+        from src import code_attempts as AT
+        from src.agent_tools.workstation_tools import _home_path
+        place = await _place(request, project)
+        home = await _attempts_call(_home_path, place.client, place.account)
+        data = await _attempts_call(AT.load, place.client, place.account, home, set_id)
+        if data.get("project") != place.root:
+            raise HTTPException(404, "That set of attempts belongs to another project.")
+        return place, home, data
+
+    def _attempt_n(value: Any) -> int:
+        if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 8:
+            raise HTTPException(400, "“n” is the attempt's number.")
+        return value
+
+    async def _attempt_summaries(owner: str, place, sets):
+        from core.database import SessionLocal
+        from src import code_attempts as AT
+
+        def read():
+            db = SessionLocal()
+            try:
+                return [AT.states(db, owner, d) for d in sets]
+            finally:
+                db.close()
+        st = await asyncio.to_thread(read)
+        return [await _attempts_call(AT.summary, place.client, place.account, d, s) for d, s in zip(sets, st)]
+
+    @router.get("/attempts")
+    async def code_attempts(request: Request, project: str = ""):
+        from src import code_attempts as AT
+        from src.agent_tools.workstation_tools import _home_path
+        owner = require_user(request)
+        place = await _place(request, project)
+        home = await _attempts_call(_home_path, place.client, place.account)
+        sets = await _attempts_call(AT.listing, place.client, place.account, home, place.root)
+        return {"sets": await _attempt_summaries(owner, place, sets[:10])}
+
+    @router.post("/attempts")
+    async def code_attempts_start(request: Request):
+        """Start a set: the worktrees first, then an agent in each on the
+        fleet, led by the person's chat, and a card on the project's board."""
+        from core.database import SessionLocal
+        from src import code_attempts as AT
+        from src import code_children as CC
+        from src.agent_tools.workstation_tools import _home_path
+        owner = require_user(request)
+        body = await _json(request)
+        session = body.get("session")
+        if not isinstance(session, str) or not session or len(session) > 128:
+            raise HTTPException(400, "“session” names one of your chats.")
+        place = await _place(request, body.get("project"))
+        try:
+            await asyncio.to_thread(CC._chat, owner, session)
+        except CC.ChildRefused as e:
+            raise HTTPException(e.status, e.sentence)
+        home = await _attempts_call(_home_path, place.client, place.account)
+        data = await _attempts_call(AT.prepare, place.client, place.account, home, owner, place.root,
+                                    body.get("prompt"), body.get("models"))
+
+        def start():
+            db = SessionLocal()
+            try:
+                runs = AT.start_agents(db, owner, data, session)
+                data["card"] = AT.card_for(db, owner, data)
+                db.commit()
+                return runs
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.close()
+        runs = await asyncio.to_thread(start)
+        await _attempts_call(AT.save, place.client, place.account, home, data)
+        from src.apollo.tool import start_run
+        started = [bool(await start_run(r)) if r else False for r in runs]
+        return {"set": (await _attempt_summaries(owner, place, [data]))[0], "started": started}
+
+    @router.get("/attempts/diff")
+    async def code_attempts_diff(request: Request, project: str = "", set: str = "", n: int = 0):
+        from src import code_attempts as AT
+        place, _home, data = await _attempt_set(request, project, set)
+        return await _attempts_call(AT.changes, place.client, place.account, data, _attempt_n(n), full=True)
+
+    @router.post("/attempts/test")
+    async def code_attempts_test(request: Request):
+        from src import code_attempts as AT
+        body = await _json(request)
+        place, home, data = await _attempt_set(request, body.get("project"), body.get("set"))
+        return await _attempts_call(AT.test, place.client, place.account, home, data, _attempt_n(body.get("n")))
+
+    @router.post("/attempts/take")
+    async def code_attempts_take(request: Request):
+        """`picks`: `{"<n>": null}` for an attempt's whole change, or
+        `{"<n>": [hunk ids]}` for some of its hunks, from one or more."""
+        from src import code_attempts as AT
+        from src import code_checkpoints as C
+        body = await _json(request)
+        place, home, data = await _attempt_set(request, body.get("project"), body.get("set"))
+        raw = body.get("picks")
+        if not isinstance(raw, dict) or not raw:
+            raise HTTPException(400, "“picks” names the attempts, or their hunks, to take.")
+        picks = {}
+        for k, ids in raw.items():
+            n = _attempt_n(int(k) if str(k).isdigit() else -1)
+            if ids is not None and (not isinstance(ids, list) or not all(isinstance(i, str) and len(i) <= 64 for i in ids)):
+                raise HTTPException(400, "Hunks are named by their ids.")
+            picks[n] = ids
+
+        async def mark():
+            return await _checkpoint_call(place, C.checkpoint, when="tool", tool="attempts taken", force=True)
+        return await _attempts_call(AT.take, place.client, place.account, home, data, picks, checkpoint=mark)
+
+    @router.post("/attempts/publish")
+    async def code_attempts_publish(request: Request):
+        from core.database import SessionLocal
+        from src import code_attempts as AT
+        owner = require_user(request)
+        body = await _json(request)
+        place, home, data = await _attempt_set(request, body.get("project"), body.get("set"))
+        n = _attempt_n(body.get("n"))
+        got = await _attempts_call(AT.publish, place.client, place.account, home, owner, data, n,
+                                   body.get("title"), body.get("body"))
+
+        def mark():
+            db = SessionLocal()
+            try:
+                AT.card_published(db, owner, data, n)
+                db.commit()
+            finally:
+                db.close()
+        await asyncio.to_thread(mark)
+        return got
+
+    @router.post("/attempts/drop")
+    async def code_attempts_drop(request: Request):
+        from src import code_attempts as AT
+        body = await _json(request)
+        place, home, data = await _attempt_set(request, body.get("project"), body.get("set"))
+        n = None if body.get("n") is None else _attempt_n(body.get("n"))
+        got = await _attempts_call(AT.drop, place.client, place.account, home, data, n)
+        return {"dropped": True, "set": None if got["set"] is None else
+                (await _attempt_summaries(require_user(request), place, [got["set"]]))[0]}
 
     # ── `code-ide` P9 (`B2329`): the chat's child sessions ────────────────
 
