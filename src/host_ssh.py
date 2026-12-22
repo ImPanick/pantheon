@@ -164,17 +164,21 @@ def openssh() -> Dict[str, Any]:
                          f"{version} offers no post-quantum key exchange, so Pantheon will not use it.")}
 
 
+NO_MLKEM = ("SSH is set to ML-KEM only, and this machine's OpenSSH has no ML-KEM "
+            "(it arrived in OpenSSH 9.9).")
+NO_HYBRID_KEX = ("This machine's OpenSSH offers no post-quantum key exchange, so Pantheon "
+                 "will not connect with it. OpenSSH 9.0 or later has one.")
+
+
 def offered_kex() -> List[str]:
     """The exchanges a call offers, or `SSHError` when there is none."""
     hybrid = openssh()["hybrid"]
     if _setting(MLKEM_ONLY_SETTING, False) in (True, "true", "1", 1):
         hybrid = [k for k in hybrid if k == MLKEM]
         if not hybrid:
-            raise SSHError("SSH is set to ML-KEM only, and this machine's OpenSSH has no ML-KEM "
-                           "(it arrived in OpenSSH 9.9).")
+            raise SSHError(NO_MLKEM)
     if not hybrid:
-        raise SSHError("This machine's OpenSSH offers no post-quantum key exchange, so Pantheon "
-                       "will not connect with it. OpenSSH 9.0 or later has one.")
+        raise SSHError(NO_HYBRID_KEX)
     # Both spellings of sntrup761 would be offered twice; keep the first.
     out: List[str] = []
     for k in hybrid:
