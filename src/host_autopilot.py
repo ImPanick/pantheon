@@ -544,5 +544,5 @@ async def stop() -> None:
         try:
             await _task
         except asyncio.CancelledError:
-            pass
+            pass  # the cancel just asked for: the loop has stopped
         _task = None
