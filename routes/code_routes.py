@@ -25,6 +25,12 @@ asked and held again by the workstation's own jail.
                           ripgrep in the workstation, honouring `.gitignore`.
   POST /api/code/watch    what changed in the project after `since`, waiting up
                           to `wait_ms` for something to (`ROUTES["watch"]`).
+  POST /api/code/design/page   `code-ide` P32: the Design tab's canvas, the
+                          page the editor holds with its project files inline,
+                          kept briefly; `GET .../design/page/{token}` serves it
+                          to the sandboxed frame (`src/code_design.py`).
+  POST /api/code/design/sketch a screenshot or sketch drafted as markup by
+                          the Vision model, for the Design tab to put in.
 
 Terminals (`code-ide` P3, `B2322`) are the workstation's own processes
 (`ROUTES["proc_open"]` and the five beside it), relayed as the caller:
@@ -1132,6 +1138,64 @@ def setup_code_routes() -> APIRouter:
         except WorkstationError as e:
             raise _http(e)
         return place, full, home
+
+    # `code-ide` P32: the Design tab's canvas (`src/code_design.py`). The page
+    # the editor holds, its project files put inline, kept for its frame;
+    # the frame is served sandboxed and fetches nothing (`core/middleware.py`).
+    @router.post("/design/page")
+    async def code_design_page(request: Request):
+        from src import code_design as CD
+        body = await _json(request)
+        rel = _rel(body.get("path"))
+        html = body.get("html")
+        if not rel or not isinstance(html, str):
+            raise HTTPException(400, "Name the file and send its page.")
+        if len(html) > EDITOR_MAX_BYTES:
+            raise HTTPException(413, "That page is too large to draw.")
+        place = await _place(request, body.get("project"), read=True)
+
+        async def read(p: str):
+            try:
+                got = await place.client.read(place.account, place.path(p), max_bytes=CD.REFS_BYTES)
+            except (WorkstationError, HTTPException):
+                return None
+            if got.get("truncated"):
+                return None
+            place.landed(p, str(got.get("path") or ""))
+            return got["data"]
+
+        owner = require_user(request)
+        got = await CD.draw(owner, rel, html, read)
+        got["tailwind"] = await CD.tailwind(owner, str(body.get("project") or ""), read)
+        return got
+
+    @router.post("/design/sketch")
+    async def code_design_sketch(request: Request):
+        """A screenshot or sketch drafted as markup by the model set in
+        Settings → Vision: `{markup, model}`. The Design tab puts it in the
+        file at the selection, as an edit the person can undo."""
+        from src import code_design as CD
+        body = await _json(request)
+        if not _rel(body.get("path")):
+            raise HTTPException(400, "Name the file the picture is for.")
+        await _place(request, body.get("project"), read=True)
+        try:
+            raw, media = CD.picture(body.get("image"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        try:
+            return await asyncio.to_thread(CD.sketch, raw, media, require_user(request))
+        except CD.SketchRefused as e:
+            raise HTTPException(409, str(e))
+
+    @router.get("/design/page/{token}")
+    async def code_design_frame(request: Request, token: str):
+        from fastapi.responses import HTMLResponse
+        from src import code_design as CD
+        page = CD.kept(require_user(request), token)
+        if page is None:
+            raise HTTPException(404, "That drawing has gone; draw the page again.")
+        return HTMLResponse(page, headers={"Cache-Control": "no-store"})
 
     @router.get("/history")
     async def code_history(request: Request, project: str = "", path: str = ""):
