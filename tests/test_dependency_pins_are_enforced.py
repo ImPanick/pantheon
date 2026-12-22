@@ -212,14 +212,15 @@ def test_the_same_advisory_cannot_be_accepted_twice(tmp_path):
 
 def test_this_repositorys_accepted_risks_are_complete_and_in_date():
     """The real register: `basicsr` first and fully reasoned, then the four
-    `orjson` advisories `B2593` accepted for thirty days."""
+    `orjson` advisories `B2593` accepted for thirty days, then Pillow's
+    `B2639` accepted the same way."""
     checker = _load(_CHECKER, "adv_real")
     assert checker.advisory_problems() == []
     entries, problems = checker.load_advisories()
     assert problems == []
     assert [e["id"] for e in entries] == ["PYSEC-2026-1215", "PYSEC-2026-4403",
                                           "PYSEC-2026-4404", "PYSEC-2026-4405",
-                                          "PYSEC-2026-4406"]
+                                          "PYSEC-2026-4406", "CVE-2026-137940"]
     entry = entries[0]
     assert entry["package"] == "basicsr" and entry["version"] == "1.4.2"
     # The reasoning a reader of a red build needs, not a severity score.

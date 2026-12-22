@@ -250,3 +250,39 @@ review_by = "2027-01-19"
 reviewed_by = """
 The owner, at the review date, when the gate goes red until somebody checks
 PyPI for a fixed orjson and records what is true then."""
+
+[[advisory]]
+id = "CVE-2026-137940"
+aliases = ["GHSA-rr9w-vmjp-9cg9"]
+package = "pillow"
+version = "13.0.0"
+declared_in = "requirements.txt"
+what_it_is = """
+`PIL.ImageMath`'s integer divide and modulo guard against a zero divisor but
+not against `INT32_MIN` divided by `-1`, which overflows and raises a hardware
+divide exception, crashing the process. A mode-`I` image holding `INT32_MIN`
+can come from a crafted TIFF, so an application that runs an ImageMath divide
+or modulo with a `-1` operand on such an image can be crashed."""
+why_it_does_not_apply = """
+Pantheon never calls `ImageMath`: nothing in its own code names it, and of the
+installed packages only Pillow itself does (`qrcode`'s styled masks mention it
+in a comment and do not call it). The bug needs an ImageMath expression with a
+divide or modulo, written by the application; opening, converting or resizing
+a crafted TIFF does not reach it. Accepted for a short, dated window because
+no Pillow release is unaffected (see fix_available)."""
+fix_available = """
+Nothing yet. 13.0.0 is the newest release on PyPI (checked 2026-12-22) and the
+advisory lists no fixed version. 12.3.0 and 12.2.0 carry it too, with the
+fifty-seven other advisories 13.0.0 cleared (`B1743`), so pinning backwards
+trades this for far more."""
+what_would_change_this = """
+  * Pillow publishes a release that fixes this advisory: pin it and delete
+    this entry (the audit fails on a stale entry, so it will say).
+  * Pantheon, or a package it installs, starts calling `ImageMath` with a
+    divide or modulo: the code path is live and this is re-decided.
+  * A new advisory against Pillow: a new id is a new decision."""
+decision = "D-2026-12-22-01"
+review_by = "2027-01-21"
+reviewed_by = """
+The owner, at the review date, when the gate goes red until somebody checks
+PyPI for a fixed Pillow and records what is true then."""
