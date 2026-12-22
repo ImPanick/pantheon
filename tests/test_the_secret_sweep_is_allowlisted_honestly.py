@@ -125,6 +125,7 @@ def test_no_allowlisted_literal_looks_like_a_real_credential(literal):
         "ADA-SECRET-gitea-1",  # a test persona's key, named for what it is
         "boxer-pass-123",  # a browser drive's throwaway login, persona + pass + 123
         "keyCount,v=m.atlasCount",  # minified Mermaid variables, not a value
+        "sk_live_test_0123456789abcdef",  # `B2636`: "test" and ascending hex, a stand-in ElevenLabs' key
     )
     assert any(m in literal for m in fake_markers), (
         f"{literal!r} does not carry any of the markers that make the existing "

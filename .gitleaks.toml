@@ -100,4 +100,10 @@ regexes = [
   # by the value `v=m.atlasCount`. Both boundaries keep the entry from excusing
   # anything longer.
   '''\bkeyCount,v=m.atlasCount\b''',
+  # `tests/test_elevenlabs_speaks_on_its_key.py` (`B2636`) — the ElevenLabs
+  # key a stand-in ElevenLabs accepts, and the test asserts it is sealed at
+  # rest and never said back. `test` and ascending hex after the prefix; no
+  # service ever issued one. Both boundaries keep it from excusing a longer
+  # value.
+  '''\bsk_live_test_0123456789abcdef\b''',
 ]

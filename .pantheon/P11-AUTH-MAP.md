@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 124 · Depends 14 · total 138
+derived: direct 129 · Depends 14 · total 143
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 117 |
+| `superuser` | 122 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **117 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **122 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -210,6 +210,11 @@ derived: direct 124 · Depends 14 · total 138
 | `routes/label_routes.py` | `admin_compartment_backup` | `POST /api/admin/labels/compartments/{label_set}/backup` | copies every user's chats in an air-gapped compartment, with their wrapped keys, into the label backup folder. Audited. `B2427` |
 | `routes/label_routes.py` | `admin_compartment_restore_check` | `POST /api/admin/labels/compartments/{label_set}/restore-check` | restores a compartment's newest backup into a scratch folder and opens a sample of every user's messages in it with the backup's keys. Audited. `B2427` |
 | `routes/model_routes.py` | `set_model_endpoint_baa` | `PUT /api/model-endpoints/{ep_id}/baa` | whether this deployment has a BAA with the endpoint's provider, which decides where every user's labeled chats may send. Its own route so the operator's toggle stays the operator's (§ G). `B2417` |
+| `routes/tts_routes.py` | `elevenlabs_state` | `GET /api/tts/elevenlabs` | whether an ElevenLabs API key is saved for the server's voice, and from where (never the key). The card beside the writes below. `B2636` |
+| `routes/tts_routes.py` | `save_elevenlabs_key` | `POST /api/tts/elevenlabs/key` | saves the ElevenLabs API key every voice on the instance spends from: a credential, and the account's money. `B2636` |
+| `routes/tts_routes.py` | `clear_elevenlabs_key` | `DELETE /api/tts/elevenlabs/key` | removes that key, so the server's own voice speaks for everyone. `B2636` |
+| `routes/tts_routes.py` | `elevenlabs_voices` | `GET /api/tts/elevenlabs/voices` | lists the key's account's voices, its owner's clones among them, asked of ElevenLabs with that key. `B2636` |
+| `routes/tts_routes.py` | `elevenlabs_models` | `GET /api/tts/elevenlabs/models` | lists the models the key's account may speak with, asked of ElevenLabs with that key. `B2636` |
 
 ### `operator` — **0 operator sites.** Running the box: endpoints, models, probes, logs, webhooks, storage. A person who keeps the instance up needs all of it and needs none of the tier above. **Retired from `require_admin` by `B683`**: every site that stood here asks `require_operator` now, which also lets through a person an admin granted `can_run_instance` — per person in Settings → Users, or through a role. They are § G's table, where the checker holds them to the tree the way it holds this one.
 
@@ -593,7 +598,7 @@ routes: 2
 
 #### `routes/tts_routes.py`
 
-routes: 4
+routes: 11
 
 | route | handler | gate | intended |
 |---|---|---|---|
@@ -601,6 +606,13 @@ routes: 4
 | `GET /api/tts/voices` | `get_tts_voices` | `middleware` | yes — `B1730`. The voices on this server a person may choose for their own, whether each speaks here now and why not, and the server's voice. Names and labels only: it reads no person's choice, and Chatterbox's list is the sidecar's voices folder, which the operator fills. |
 | `POST /api/tts/synthesize` | `synthesize_speech` | `middleware + get_current_user` | yes — a signed-in user synthesising their own text, in the voice they chose for themselves (`B1728`): `get_current_user` finds whose choice to read. A "Hear it" preview names its own voice in the body and keeps nothing. |
 | `POST /api/tts/clear-cache` | `clear_tts_cache` | `middleware + require_operator` | yes — `B540`. An instance-wide mutation, so the operator's (`B683`), at the height of the same act on uploads (`POST /api/upload/cleanup`). There is no owner to scope it to — nothing records whose clip is whose — and the product's one caller runs it after an admin-only voice change. |
+| `POST /api/tts/stream` | `open_speech_stream` | `middleware + get_current_user` | yes — `B2638`. A signed-in user starting their own text, in their own voice, as `POST /api/tts/synthesize`; the ticket it answers is theirs (`get_current_user`), a random 24-character name, and lasts a minute unread. |
+| `GET /api/tts/stream/{ticket}` | `read_speech_stream` | `middleware + get_current_user` | yes — `B2638`. Plays a ticket once, to the person who opened it and nobody else (`speech_stream.take` compares `get_current_user`); a ticket read or expired is a 404. |
+| `GET /api/tts/elevenlabs` | `elevenlabs_state` | `middleware + require_admin` | yes — `B2636`. Settings → Voice is an admin's; says only whether a key is saved. |
+| `POST /api/tts/elevenlabs/key` | `save_elevenlabs_key` | `middleware + require_admin` | yes — `B2636`. The key every voice on the instance spends from, sealed with the install's key, never read back. |
+| `DELETE /api/tts/elevenlabs/key` | `clear_elevenlabs_key` | `middleware + require_admin` | yes — `B2636`. |
+| `GET /api/tts/elevenlabs/voices` | `elevenlabs_voices` | `middleware + require_admin` | yes — `B2636`. The account's voices, its owner's clones among them, for the admin choosing the server's voice. |
+| `GET /api/tts/elevenlabs/models` | `elevenlabs_models` | `middleware + require_admin` | yes — `B2636`. |
 
 #### `routes/workspace_routes.py`
 
@@ -625,11 +637,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **117 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **122 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  117 superuser sites moved. The only way to let someone keep the instance up was to make
+  122 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

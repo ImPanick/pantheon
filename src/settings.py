@@ -773,6 +773,10 @@ DEFAULT_SETTINGS = {
     "tts_model": "tts-1",
     "tts_voice": "alloy",
     "tts_speed": "1",
+    # `B2636`. The ElevenLabs API key for `tts_provider` "elevenlabs", sealed
+    # with the install's key (`src/secret_storage`); written from Settings →
+    # Voice (`POST /api/tts/elevenlabs/key`); a page sees it sealed at most.
+    "elevenlabs_api_key": "",
     "stt_enabled": False,
     "stt_provider": "disabled",
     "stt_model": "base",

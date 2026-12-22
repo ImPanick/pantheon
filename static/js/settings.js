@@ -1325,13 +1325,32 @@ async function initTtsSettings() {
   var pauseSelect = el('set-voiceChatPauseSelect');
   var bargeToggle = el('set-voiceChatBargeInToggle');
   var readAloudToggle = el('set-ttsReadAloudToggle');
+  // `B2636`. ElevenLabs: its key (written, never shown), and its model and
+  // voice, listed from the key's account.
+  var elevenKeyRow = el('set-ttsElevenKeyRow');
+  var elevenKeyInput = el('set-ttsElevenKeyInput');
+  var elevenKeySave = el('set-ttsElevenKeySave');
+  var elevenKeyRemove = el('set-ttsElevenKeyRemove');
+  var elevenModel = el('set-ttsElevenModelSelect');
+  var elevenVoice = el('set-ttsElevenVoiceSelect');
   if (!provSel || !note) return;
   var endpointNames = {};
   var stats = null;   // `/api/tts/stats`, for the saved voice
+  // What `/api/tts/elevenlabs` and its lists said, and the model and voice
+  // saved before the lists came.
+  var eleven = { key: null, voices: [], models: [], error: '' };
+  var savedEleven = { model: '', voice: '' };
 
   function isEndpoint() { return provSel.value.startsWith('endpoint:'); }
-  function getModel() { return isEndpoint() ? (modelSelect.value || 'tts-1') : (modelInput.value.trim() || 'tts-1'); }
-  function getVoice() { return isEndpoint() ? voiceSelect.value : voiceInput.value.trim(); }
+  function isEleven() { return provSel.value === 'elevenlabs'; }
+  function getModel() {
+    if (isEleven()) return (elevenModel && elevenModel.value) || savedEleven.model || 'eleven_flash_v2_5';
+    return isEndpoint() ? (modelSelect.value || 'tts-1') : (modelInput.value.trim() || 'tts-1');
+  }
+  function getVoice() {
+    if (isEleven()) return (elevenVoice && elevenVoice.value) || savedEleven.voice || '';
+    return isEndpoint() ? voiceSelect.value : voiceInput.value.trim();
+  }
 
   function say(text, bad) {
     ttsMsg.textContent = text;
@@ -1396,6 +1415,19 @@ async function initTtsSettings() {
       if (!('speechSynthesis' in window)) _voiceNoteLine(note, 'This browser has no voices of its own.');
     } else if (prov === 'local') {
       _voiceNoteLine(note, 'Kokoro speaks on this server’s GPU, so a reply’s words stay here.');
+    } else if (prov === 'elevenlabs') {
+      _voiceNoteLine(note, 'ElevenLabs speaks on its own servers: a reply’s words go to ElevenLabs, and every '
+        + 'character counts against the plan of the API key below. When it cannot speak (no key, no characters '
+        + 'left), this server’s own voice does.');
+      var k = eleven.key;
+      if (k) {
+        _voiceNoteLine(note, k.saved ? 'A key is saved.' : (k.from_env
+          ? 'Using the key in ELEVENLABS_API_KEY on this server. A key saved here takes its place.'
+          : 'No key saved yet, so this server’s own voice speaks.'));
+      }
+      if (eleven.error) _voiceNoteLine(note, eleven.error).classList.add('settings-voice-why');
+      var sp = parseFloat(speedSelect.value) || 1;
+      if (sp < 0.7 || sp > 1.2) _voiceNoteLine(note, 'ElevenLabs speaks between 0.7× and 1.2×, so this speed is said at the nearest.');
     } else if (isEndpoint()) {
       var name = endpointNames[prov.slice(9)];
       _voiceNoteLine(note, name
@@ -1403,6 +1435,10 @@ async function initTtsSettings() {
         : 'That endpoint is gone or switched off, so nothing is said. Choose another.');
     }
     if (!current || prov === 'disabled' || prov === 'browser') return;
+    if (prov === 'elevenlabs' && stats.fallback_reason && !stats.unavailable_reason
+        && !(eleven.key && !eleven.key.present)) {
+      _voiceNoteLine(note, stats.fallback_reason).classList.add('settings-voice-why');
+    }
     if (stats.unavailable_reason) {
       _voiceNoteLine(note, stats.unavailable_reason).classList.add('settings-voice-why');
     } else if (stats.provider === 'piper') {
@@ -1419,18 +1455,112 @@ async function initTtsSettings() {
 
   function updateVisibility() {
     var prov = provSel.value;
-    modelRow.style.display = isEndpoint() ? 'flex' : 'none';
+    modelRow.style.display = (isEndpoint() || isEleven()) ? 'flex' : 'none';
     voiceRow.style.display = prov === 'disabled' ? 'none' : 'flex';
     speedRow.style.display = prov === 'disabled' ? 'none' : 'flex';
     modelSelect.style.display = isEndpoint() ? '' : 'none';
     modelInput.style.display = 'none';
     voiceSelect.style.display = isEndpoint() ? '' : 'none';
-    voiceInput.style.display = isEndpoint() ? 'none' : '';
+    voiceInput.style.display = (isEndpoint() || isEleven()) ? 'none' : '';
+    if (elevenKeyRow) elevenKeyRow.style.display = isEleven() ? 'flex' : 'none';
+    if (elevenModel) elevenModel.style.display = isEleven() ? '' : 'none';
+    if (elevenVoice) elevenVoice.style.display = isEleven() ? '' : 'none';
+    if (elevenKeyRemove) elevenKeyRemove.style.display = (eleven.key && eleven.key.saved) ? '' : 'none';
+    if (elevenKeyInput) elevenKeyInput.placeholder = (eleven.key && eleven.key.saved)
+      ? 'A key is saved: paste another to replace it' : 'Paste your ElevenLabs API key';
     voiceInput.placeholder = prov === 'piper' ? ((stats && stats.default_voice) || 'en_US-ljspeech-medium')
       : (prov === 'local' || prov === 'kokoro' || prov === 'auto' ? 'af_heart'
         : (prov === 'chatterbox' ? 'default' : 'The system’s own voice'));
     fillVoiceList();
     describe();
+  }
+
+  function fillOptions(select, items, keep, empty) {
+    if (!select) return;
+    select.textContent = '';
+    if (!items.length) {
+      var none = document.createElement('option');
+      none.value = '';
+      none.textContent = empty;
+      select.appendChild(none);
+      return;
+    }
+    items.forEach(function(item) {
+      var opt = document.createElement('option');
+      opt.value = item.id;
+      opt.textContent = item.label;
+      select.appendChild(opt);
+    });
+    if (keep && items.some(function(i) { return i.id === keep; })) select.value = keep;
+  }
+
+  // `B2636`. The key's state, then (with a key) its account's voices and
+  // models, into the two pickers; a refusal is said in the note.
+  async function loadEleven(fresh) {
+    eleven.error = '';
+    try {
+      var res = await fetch('/api/tts/elevenlabs', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error((await readRefusal(res, 'ElevenLabs could not be asked.')).sentence);
+      eleven.key = (await res.json()).key || null;
+    } catch (e) { eleven.key = null; eleven.error = String((e && e.message) || e); }
+    var keepModel = (elevenModel && elevenModel.value) || savedEleven.model;
+    var keepVoice = (elevenVoice && elevenVoice.value) || savedEleven.voice;
+    eleven.voices = [];
+    eleven.models = [];
+    if (eleven.key && eleven.key.present) {
+      try {
+        var asked = await Promise.all([
+          fetch('/api/tts/elevenlabs/voices' + (fresh ? '?fresh=1' : ''), { credentials: 'same-origin' }),
+          fetch('/api/tts/elevenlabs/models', { credentials: 'same-origin' }),
+        ]);
+        if (asked[0].ok) eleven.voices = (await asked[0].json()).voices || [];
+        else eleven.error = (await readRefusal(asked[0], 'ElevenLabs did not list its voices.')).sentence;
+        if (asked[1].ok) eleven.models = (await asked[1].json()).models || [];
+      } catch (e) { eleven.error = String((e && e.message) || e); }
+    }
+    var models = eleven.models.length ? eleven.models : [{ id: 'eleven_flash_v2_5', name: 'Eleven Flash v2.5' }];
+    fillOptions(elevenModel, models.map(function(m) {
+      return { id: m.id, label: m.name + (m.id === 'eleven_flash_v2_5' ? ' (fastest, cheapest)' : '') };
+    }), keepModel, 'Eleven Flash v2.5');
+    fillOptions(elevenVoice, eleven.voices.map(function(v) {
+      var mine = ['cloned', 'generated', 'professional'].indexOf(v.category) >= 0;
+      return { id: v.id, label: v.name + (mine ? ' (yours)' : '') + (v.description ? ', ' + v.description : '') };
+    }), keepVoice, eleven.key && eleven.key.present ? 'No voices listed' : 'Save a key to list its voices');
+    updateVisibility();
+  }
+
+  async function saveElevenKey() {
+    var key = elevenKeyInput ? elevenKeyInput.value.trim() : '';
+    if (!key) { say('Paste the API key first.', true); return; }
+    elevenKeySave.disabled = true;
+    try {
+      var res = await fetch('/api/tts/elevenlabs/key', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: key })
+      });
+      if (!res.ok) throw new Error((await readRefusal(res, 'The key was not saved.')).sentence);
+      var body = await res.json();
+      elevenKeyInput.value = '';
+      await loadEleven(true);
+      await saveTTS();
+      if (body.warning) say('Key saved. ' + body.warning, true);
+    } catch (e) {
+      say(String((e && e.message) || e), true);
+    } finally {
+      elevenKeySave.disabled = false;
+    }
+  }
+
+  async function removeElevenKey() {
+    try {
+      var res = await fetch('/api/tts/elevenlabs/key', { method: 'DELETE', credentials: 'same-origin' });
+      if (!res.ok) throw new Error((await readRefusal(res, 'The key was not removed.')).sentence);
+      await loadEleven(false);
+      await readStats();
+      updateVisibility();
+      say('Key removed');
+    } catch (e) { say(String((e && e.message) || e), true); }
   }
 
   var listed = [];
@@ -1480,6 +1610,7 @@ async function initTtsSettings() {
     if (provSel.value !== provider) provSel.value = 'disabled';
     if (settings.tts_model) { modelSelect.value = settings.tts_model; modelInput.value = settings.tts_model; }
     if (settings.tts_voice) { voiceSelect.value = settings.tts_voice; voiceInput.value = settings.tts_voice; }
+    if (provider === 'elevenlabs') { savedEleven.model = settings.tts_model || ''; savedEleven.voice = settings.tts_voice || ''; }
     if (settings.tts_speed) {
       _appendUnlistedOption(speedSelect, String(settings.tts_speed));
       speedSelect.value = String(settings.tts_speed);
@@ -1528,12 +1659,18 @@ async function initTtsSettings() {
     else if (isEndpoint()) { voiceSelect.value = 'alloy'; modelSelect.value = 'tts-1'; }
     else if (prov === 'browser') voiceInput.value = '';
     updateVisibility();
+    if (isEleven()) { loadEleven(false).then(saveTTS); return; }
     saveTTS();
   });
   modelSelect.addEventListener('change', saveAndClearCache);
   voiceSelect.addEventListener('change', saveAndClearCache);
   voiceInput.addEventListener('change', saveAndClearCache);
   speedSelect.addEventListener('change', saveAndClearCache);
+  if (elevenModel) elevenModel.addEventListener('change', saveAndClearCache);
+  if (elevenVoice) elevenVoice.addEventListener('change', saveAndClearCache);
+  if (elevenKeySave) elevenKeySave.addEventListener('click', saveElevenKey);
+  if (elevenKeyRemove) elevenKeyRemove.addEventListener('click', removeElevenKey);
+  if (elevenKeyInput) elevenKeyInput.addEventListener('keydown', function(e) { if (e.key === 'Enter') { e.preventDefault(); saveElevenKey(); } });
   if (chatToggle) chatToggle.addEventListener('change', function() { saveChat({ voice_chat_enabled: chatToggle.checked }); });
   if (pauseSelect) pauseSelect.addEventListener('change', function() { saveChat({ voice_chat_pause: pauseSelect.value }); });
   if (bargeToggle) bargeToggle.addEventListener('change', function() { saveChat({ voice_chat_barge_in: bargeToggle.checked }); });
@@ -1542,7 +1679,10 @@ async function initTtsSettings() {
     try { window.speechSynthesis.addEventListener('voiceschanged', function() { if (provSel.value === 'browser') fillVoiceList(); }); } catch (_) { /* no voices to list */ }
   }
   _registerAiEndpointRefresh(function(endpoints) { fillEndpoints(endpoints); describe(); });
-  _voicePanelOpened.add(function() { readStats().then(updateVisibility); });
+  _voicePanelOpened.add(function() {
+    readStats().then(function() { return isEleven() ? loadEleven(false) : null; }).then(updateVisibility);
+  });
+  if (isEleven()) loadEleven(false);
 
   // Preview: the saved voice says a sentence, as a voice chat would.
   var previewBtn = el('set-ttsPreviewBtn');

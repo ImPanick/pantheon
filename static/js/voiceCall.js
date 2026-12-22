@@ -39,6 +39,9 @@
 import { SpeechChunker } from './speechText.js';
 import { VoiceCapture, TurnDetector, encodeWav, PAUSES } from './voiceCapture.js';
 
+// `B2638`. Where a streamed sentence plays from (`routes/tts_routes.py`).
+const STREAM_PATH = '/api/tts/stream/';
+
 // A thirtieth of a second of silence, played inside the click that starts
 // the call: Safari lets an audio element play later only once it has played
 // in a gesture.
@@ -167,10 +170,14 @@ async function detailOf(res) {
  * (`POST /api/tts/synthesize`) two ahead of the one playing, and played on the
  * one audio element the call unlocked. `browser`: `speechSynthesis`, one
  * utterance a piece. `none`: says nothing and is never busy.
+ *
+ * `B2638`. `stream`: the server's voice comes over the internet (ElevenLabs),
+ * so each piece is started with `POST /api/tts/stream`, still two ahead, and
+ * the audio element plays the address it answers while the rest arrives.
  */
 export class CallSpeaker {
   constructor({ mode, fetchImpl, player, synth, Utterance, onBusy, onPiece, onFailure, createUrl, revokeUrl,
-                voiceName, rate }) {
+                voiceName, rate, stream }) {
     this.mode = mode;
     this.fetch = fetchImpl;
     this.player = player;
@@ -184,7 +191,10 @@ export class CallSpeaker {
     this.onPiece = onPiece || (() => {});
     this.onFailure = onFailure || (() => {});
     this.createUrl = createUrl || ((blob) => URL.createObjectURL(blob));
-    this.revokeUrl = revokeUrl || ((url) => { try { URL.revokeObjectURL(url); } catch (_) { /* gone */ } });
+    const revoke = revokeUrl || ((url) => { try { URL.revokeObjectURL(url); } catch (_) { /* gone */ } });
+    // A streamed piece's address is the server's, read once: nothing to free.
+    this.revokeUrl = (url) => { if (!String(url || '').startsWith(STREAM_PATH)) revoke(url); };
+    this.stream = !!stream;
     this.queue = [];
     this.playing = null;
     this.paused = false;
@@ -220,7 +230,7 @@ export class CallSpeaker {
       if (item.audio) continue;
       const gen = this.generation;
       item.controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      item.audio = Promise.resolve().then(() => this.fetch('/api/tts/synthesize', {
+      item.audio = Promise.resolve().then(() => this.fetch(this.stream ? '/api/tts/stream' : '/api/tts/synthesize', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -231,6 +241,12 @@ export class CallSpeaker {
         signal: item.controller ? item.controller.signal : undefined,
       })).then(async (res) => {
         if (!res.ok) return { error: (await detailOf(res)) || `the server answered ${res.status}` };
+        if (this.stream) {
+          const body = await res.json();
+          const url = String((body && body.url) || '');
+          if (!url.startsWith(STREAM_PATH)) return { error: 'the server gave no sound to play' };
+          return { url };
+        }
         const blob = await res.blob();
         if (gen !== this.generation) return { error: '' };
         return { url: this.createUrl(blob) };
@@ -973,6 +989,8 @@ export function createVoiceCall(deps) {
       Utterance: media.Utterance,
       voiceName: tts && tts.voice,
       rate: tts && tts.speed,
+      // `B2638`. ElevenLabs with a key: each sentence plays as it arrives.
+      stream: !!(tts && tts.provider === 'elevenlabs' && tts.streams),
       createUrl: media.createUrl,
       revokeUrl: media.revokeUrl,
       onBusy: (busy) => {

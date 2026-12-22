@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # src/tts_service.py
 """Multi-provider TTS service — dispatches to Kokoro (CPU or GPU), Chatterbox, Piper,
-an OpenAI-compatible API, or the browser."""
+ElevenLabs, an OpenAI-compatible API, or the browser."""
 
 import io
 import os
@@ -13,9 +13,10 @@ import tempfile
 import threading
 import httpx
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, Iterator, List
 
 from src.constants import TTS_CACHE_DIR
+from services.tts import elevenlabs
 from services.tts.chatterbox_client import CHATTERBOX_DEFAULT_VOICE, ChatterboxClient
 from services.tts.kokoro_cpu import (
     ESPEAK_LOCK, KOKORO_DEFAULT_VOICE, KOKORO_MODEL, KOKORO_VOICES as KOKORO_VOICES_FILE,
@@ -185,6 +186,8 @@ class TTSService:
       "chatterbox"      — Chatterbox Turbo in its GPU sidecar (`B1729`)
       "piper"           — Piper on this server's CPU (`B1717`)
       "local"           — Kokoro-82M on GPU
+      "elevenlabs"      — ElevenLabs on the operator's API key, the server's
+                          own voice when it cannot (`B2636`)
       "endpoint:<id>"   — OpenAI-compatible /audio/speech via ModelEndpoint
     """
 
@@ -199,7 +202,11 @@ class TTSService:
         # the voice call says it instead of going quiet. Each attempt
         # rewrites it.
         self._failure: Optional[str] = None
-        
+        # `B2636`. Why ElevenLabs did not speak the last sentence, and which
+        # voice of this server's did; `None` when it spoke. Each attempt
+        # rewrites it.
+        self._fallback: Optional[str] = None
+
         # `B2514`: the 500 MB is `DEFAULT_TTS_CACHE_MAX_BYTES` in
         # `src/upload_limits.py`, where the Limits card reads it too.
         from src.upload_limits import DEFAULT_TTS_CACHE_MAX_BYTES
@@ -247,6 +254,10 @@ class TTSService:
         if provider == "local":
             kokoro = self._get_kokoro()
             return kokoro is not None and kokoro.available
+        if provider == "elevenlabs":
+            # `B2636`. With a key, errors surface at synthesis time (and the
+            # server's own voice answers them); without one, the server's.
+            return bool(elevenlabs.api_key()) or self._engine("auto") != "auto"
         if isinstance(provider, str) and provider.startswith("endpoint:"):
             return True  # assume reachable; errors surface at synthesis time
         return False
@@ -355,6 +366,12 @@ class TTSService:
             model, voice = "chatterbox-turbo", self._chatterbox.voice(voice)
         elif provider == "piper":
             model, voice = "piper", piper_voice_name(voice)
+        elif provider == "elevenlabs":
+            # `B2636`. The shared `tts_model` and `tts_voice` hold another
+            # provider's names until an ElevenLabs one is chosen; "" is the
+            # account's first voice.
+            model = elevenlabs.model_id(model)
+            voice = voice.strip() if elevenlabs.is_voice_id(voice) else ""
         return provider, model, voice, speed, personal_reason
 
     def unavailable_reason(self, choice: Optional[dict] = None) -> Optional[str]:
@@ -377,6 +394,8 @@ class TTSService:
             kokoro = self._get_kokoro()
             if kokoro is None or not kokoro.available:
                 return getattr(kokoro, "reason", None) or "Kokoro would not start on this server."
+        if provider == "elevenlabs" and not self.can_speak(choice):
+            return f"{_ELEVENLABS_NO_KEY} No voice on this server can speak instead: {self._auto_reason()}"
         return None
 
     def voice_for(self, choice: Optional[dict] = None) -> str:
@@ -387,6 +406,11 @@ class TTSService:
     def failure_reason(self) -> Optional[str]:
         """`B1717`. Why the last synthesis gave no audio, when it said."""
         return self._failure
+
+    def fallback_reason(self) -> Optional[str]:
+        """`B2636`. Why ElevenLabs did not speak the last sentence, and which
+        voice did; `None` when it spoke (or another voice is chosen)."""
+        return self._fallback
 
     def warm(self, choice: Optional[dict] = None) -> bool:
         """`B1717`. Load the voice in the background — Piper two to seven
@@ -649,6 +673,16 @@ class TTSService:
                 logger.warning("Kokoro TTS not available")
                 self._failure = getattr(kokoro, "reason", None) or "Kokoro would not start on this server."
                 return None
+        elif provider == "elevenlabs":
+            # `B2636`. On the operator's key; the server's own voice when
+            # ElevenLabs cannot (no key, a key it refuses, a month's
+            # characters spent, or not reachable), and the reason kept.
+            self._fallback = None
+            try:
+                audio_data = elevenlabs.synthesize(text, voice, model, speed)
+            except elevenlabs.ElevenLabsError as e:
+                logger.warning("ElevenLabs did not speak (%s): %s", e.kind, e.reason)
+                return self._fall_back(text, speed, e.reason)
         elif isinstance(provider, str) and provider.startswith("endpoint:"):
             endpoint_id = provider.split(":", 1)[1]
             audio_data = self._synthesize_api(text, endpoint_id, model, voice, speed)
@@ -661,6 +695,84 @@ class TTSService:
             self._put_cache(key, audio_data)
 
         return audio_data
+
+    def _fall_back(self, text: str, speed: float, why: str) -> Optional[bytes]:
+        """`B2636`. ElevenLabs could not speak `text`: the server's own voice
+        says it ("Automatic": Chatterbox, else Kokoro, else Piper, in its own
+        default voice), and `fallback_reason` says why and which."""
+        engine = self._engine("auto")
+        if engine == "auto":
+            self._fallback = None
+            self._failure = f"{why} No voice on this server could speak instead: {self._auto_reason()}"
+            return None
+        name = _ENGINE_NAMES.get(engine, engine)
+        audio = self.synthesize(text, choice={"engine": engine, "voice": "", "speed": speed})
+        if not audio:
+            self._fallback = None
+            self._failure = f"{why} {name} could not speak instead either: {self._failure or 'no sound'}"
+            return None
+        self._fallback = f"{why} {name} spoke instead."
+        return audio
+
+    def stream(self, text: str, choice: Optional[dict] = None) -> Iterator[bytes]:
+        """`B2638`. The sound for `text` a piece at a time, for a voice chat
+        to play as it arrives (`services/tts/speech_stream.py`).
+
+        ElevenLabs is read as it makes the sound, and kept in the speech cache
+        once whole (`_put_cache`, so Nobody keeps nothing); every other voice
+        is one piece, `synthesize`'s. A refusal before the first piece is
+        spoken by the server's own voice (`_fall_back`). Nothing to say, or no
+        voice that can, raises `RuntimeError` with `failure_reason`'s
+        sentence."""
+        settings = self._load_settings()
+        provider, model, voice, speed, _why = self._resolve(settings, choice)
+        if settings.get("tts_enabled") is False or provider != "elevenlabs":
+            audio = self.synthesize(text, choice=choice) if choice else self.synthesize(text)
+            if not audio:
+                raise RuntimeError(self._failure or "This server could not say it.")
+            yield audio
+            return
+        self._failure = None
+        self._fallback = None
+        text = text[:5000]
+        key = self._cache_key(text, provider, model, voice, speed)
+        cached = self._get_cached(key)
+        if cached:
+            yield cached
+            return
+        pieces = elevenlabs.stream(text, voice, model, speed)
+        try:
+            first = next(pieces)
+        except StopIteration:
+            first = b""
+        except elevenlabs.ElevenLabsError as e:
+            logger.warning("ElevenLabs did not speak (%s): %s", e.kind, e.reason)
+            audio = self._fall_back(text, speed, e.reason)
+            if not audio:
+                raise RuntimeError(self._failure or e.reason)
+            yield audio
+            return
+        if not first:
+            audio = self._fall_back(text, speed, "ElevenLabs answered with no sound.")
+            if not audio:
+                raise RuntimeError(self._failure or "ElevenLabs answered with no sound.")
+            yield audio
+            return
+        whole = [first]
+        try:
+            yield first
+            for piece in pieces:
+                whole.append(piece)
+                yield piece
+        except elevenlabs.ElevenLabsError as e:
+            # Some of it is already playing: the rest cannot be said by
+            # another voice, so it ends here and the reason is kept.
+            logger.warning("ElevenLabs stopped mid-sentence (%s): %s", e.kind, e.reason)
+            self._failure = f"ElevenLabs stopped part way through a sentence. {e.reason}"
+            return
+        finally:
+            pieces.close()
+        self._put_cache(key, b"".join(whole))
 
     def synthesize_to_base64(self, text: str, choice: Optional[dict] = None) -> Optional[str]:
         import base64
@@ -740,6 +852,23 @@ class TTSService:
         elif provider == "local":
             kokoro = self._get_kokoro()
             stats["model"] = "Kokoro-82M (GPU)" if (kokoro and kokoro.available) else "Kokoro (not loaded)"
+        elif provider == "elevenlabs":
+            # `B2636`. The key's presence (never the key), the model and voice
+            # chosen ("" is the account's first), and the voice that speaks
+            # instead while ElevenLabs cannot.
+            key = elevenlabs.key_state()
+            stats["model"] = model
+            stats["voice"] = voice
+            stats["key"] = key
+            stats["streams"] = bool(key["present"])
+            stats["default_model"] = elevenlabs.DEFAULT_MODEL
+            if not key["present"]:
+                stats["fallback_reason"] = _ELEVENLABS_NO_KEY
+            elif self._fallback:
+                stats["fallback_reason"] = self._fallback
+            fallback = self._engine("auto")
+            if fallback != "auto":
+                stats["fallback"] = fallback
         elif provider == "browser":
             stats["model"] = "Browser (Web Speech API)"
             if choice and choice.get("engine") == "browser" and not personal_reason:
@@ -799,11 +928,20 @@ def _engine_label(provider: str, voice: str, chatterbox: Optional[ChatterboxClie
         return "the browser's own"
     if provider == "local":
         return "Kokoro on the GPU"
+    if provider == "elevenlabs":
+        return "ElevenLabs"
     if isinstance(provider, str) and provider.startswith("endpoint:"):
         return "an endpoint under Added Models"
     if provider == "auto":
         return "none yet"
     return "none"
+
+
+# `B2636`. What the server's own voices are called where a sentence says one
+# spoke for ElevenLabs.
+_ENGINE_NAMES = {"chatterbox": "Chatterbox", "kokoro": "Kokoro", "piper": "Piper"}
+_ELEVENLABS_NO_KEY = ("ElevenLabs is chosen in Settings → Voice, and no API key is saved for it, "
+                      "so this server's own voice speaks.")
 
 
 def _said(error: BaseException) -> str:

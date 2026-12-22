@@ -12,7 +12,9 @@ The sandbox holds the real `static/js/speechText.js`, `voiceCapture.js` and
     permission prompt holds it (`holdMic`, then `capture.allow()`);
   * a server answering `/api/stt/stats`, `/api/tts/stats`,
     `/api/stt/transcribe` (the next of `transcripts`) and
-    `/api/tts/synthesize` (each text asked for is kept in `said`);
+    `/api/tts/synthesize` (each text asked for is kept in `said`), and
+    `/api/tts/stream` (`B2638`: kept in `said` and `streamed`, answered with
+    the address the sound plays from);
   * an audio element that is told when a sentence has played (`finish()`);
   * the browser's own voice, when asked for (`synth: true`): it keeps each
     utterance it is given (`synth.said`) and is told when one has been said
@@ -102,6 +104,7 @@ export function setup({ stt = {}, tts = {}, transcripts = [], chat = {}, sttStat
   const log = [];
   const sent = [];
   const said = [];
+  const streamed = [];
   const ends = [];
   const events = new EventTarget();
   const recs = [];
@@ -125,6 +128,12 @@ export function setup({ stt = {}, tts = {}, transcripts = [], chat = {}, sttStat
       const text = JSON.parse(opts.body).text;
       said.push(text);
       return { ok: true, status: 200, blob: async () => ({ text }), json: async () => ({}) };
+    }
+    if (url === '/api/tts/stream') {
+      const text = JSON.parse(opts.body).text;
+      said.push(text);
+      streamed.push(text);
+      return json({ url: `/api/tts/stream/t${streamed.length}`, media_type: 'audio/mpeg' });
     }
     return json({}, 404);
   };
@@ -167,7 +176,7 @@ export function setup({ stt = {}, tts = {}, transcripts = [], chat = {}, sttStat
   const reply = (phase, extra = {}) => events.dispatchEvent(
     Object.assign(new Event('pantheon:reply'), { detail: { phase, sessionId: 's1', ...extra } }));
   return {
-    vc, T, log, sent, said, ends, frames, reply, recs, pendingStt, json, synth: speech,
+    vc, T, log, sent, said, streamed, ends, frames, reply, recs, pendingStt, json, synth: speech,
     get call() { return vc._call; },
     get player() { return players[players.length - 1]; },
     get capture() { return capture; },

@@ -2900,11 +2900,21 @@
                   <option value="kokoro">Kokoro, on this server</option>
                   <option value="chatterbox">Chatterbox, on this server’s GPU</option>
                   <option value="piper">Piper, on this server</option>
+                  <!-- `B2636`. Hosted: a reply's words go to ElevenLabs. -->
+                  <option value="elevenlabs">ElevenLabs, on your API key</option>
                   <option value="browser">The browser’s own</option>
                   <option value="local">Kokoro through PyTorch (needs a GPU)</option>
                 </select>
               </div>
               <div id="set-ttsProviderNote" class="admin-toggle-sub" role="note"></div>
+              <!-- `B2636`. Written here, never shown again: the note says
+                   whether one is saved. -->
+              <div id="set-ttsElevenKeyRow" class="settings-row" style="display:none">
+                <label class="settings-label" for="set-ttsElevenKeyInput">API key</label>
+                <input id="set-ttsElevenKeyInput" class="settings-select" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste your ElevenLabs API key" style="flex:1 1 auto;">
+                <button type="button" id="set-ttsElevenKeySave" class="admin-btn-sm">Save key</button>
+                <button type="button" id="set-ttsElevenKeyRemove" class="admin-btn-sm" style="display:none">Remove</button>
+              </div>
               <div id="set-ttsModelRow" class="settings-row" style="display:none">
                 <label class="settings-label" for="set-ttsModelSelect">Model</label>
                 <select id="set-ttsModelSelect" class="settings-select">
@@ -2913,6 +2923,7 @@
                   <option value="gpt-4o-mini-tts">gpt-4o-mini-tts (steerable)</option>
                 </select>
                 <input id="set-ttsModelInput" class="settings-select" type="text" placeholder="model name" aria-label="Model" style="display:none">
+                <select id="set-ttsElevenModelSelect" class="settings-select" aria-label="ElevenLabs model" style="display:none"></select>
               </div>
               <div id="set-ttsVoiceRow" class="settings-row" style="display:none">
                 <label class="settings-label" for="set-ttsVoiceInput">Speaker</label>
@@ -2928,6 +2939,7 @@
                   <option value="shimmer">Shimmer</option>
                 </select>
                 <input id="set-ttsVoiceInput" class="settings-select" type="text" list="set-ttsVoiceList" autocomplete="off" placeholder="en_US-ljspeech-medium">
+                <select id="set-ttsElevenVoiceSelect" class="settings-select" aria-label="ElevenLabs voice" style="display:none"></select>
                 <datalist id="set-ttsVoiceList"></datalist>
               </div>
               <div id="set-ttsSpeedRow" class="settings-row" style="display:none">
