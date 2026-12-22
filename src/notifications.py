@@ -315,14 +315,14 @@ def mark_read(account_id: str, ids: Optional[Iterable[str]] = None) -> int:
 
 # ── delivery ────────────────────────────────────────────────────────────────
 
-#: `B2640`. What a push or a mail says in place of a notification's own words
+#: `B2643`. What a push or a mail says in place of a notification's own words
 #: when it is about a labeled chat or goal. The inbox keeps the words.
 QUIET_TITLE = "Something in a labeled chat is waiting for you"
 QUIET_BODY = "Open Pantheon to read it."
 
 
 def labeled_subject(db, subject: Any) -> bool:
-    """`B2640`. Whether a notification's subject is a chat, a chat's snapshot
+    """`B2643`. Whether a notification's subject is a chat, a chat's snapshot
     or an Apollo goal that carries a sensitivity label. Push goes out through
     the browser's push service sealed with P-256 (RFC 8291), which has no
     post-quantum option, and mail crosses servers nobody here chose, so a

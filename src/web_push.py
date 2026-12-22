@@ -466,7 +466,7 @@ def approval_message(pending: Any, *, labeled: bool = False) -> Dict[str, Any]:
     run's own surfaces, not the chat route, so its notification only opens
     Pantheon.
 
-    `B2640`: in a *labeled* chat the first line stays home. This payload is
+    `B2643`: in a *labeled* chat the first line stays home. This payload is
     sealed with P-256 for the push service (RFC 8291), which has no
     post-quantum option, so it carries the tool's words and nothing the
     chat said."""
@@ -511,7 +511,7 @@ _pending_tasks: set = set()
 
 
 def _chat_is_labeled(session_id: str) -> bool:
-    """`B2640`. Whether the chat a card waits in carries a sensitivity label.
+    """`B2643`. Whether the chat a card waits in carries a sensitivity label.
     Unknown reads as labeled: a card whose chat cannot be read says less."""
     try:
         from core.database import SessionLocal

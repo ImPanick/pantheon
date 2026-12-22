@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2640`. A labeled chat's words go by neither push nor mail.
+"""`B2643`. A labeled chat's words go by neither push nor mail.
 
 The owner, 2026-12-22: *"Knock them out"*, answering whether notifications
 about labeled chats should go out by push and mail without their text. A push
