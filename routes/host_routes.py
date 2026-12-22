@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
@@ -68,23 +68,41 @@ def setup_host_routes() -> APIRouter:
         return person, _as_admin(request)
 
     async def _mine(host_id: str, person: str, admin: bool) -> Dict[str, Any]:
-        """The host, when this person may change it: an admin any but the
-        local one; anyone else only a host they own."""
+        """The host, when this person may set it up: an admin any but the
+        local one; anyone else a host they own, or (`B2675`) one of a group
+        they own or manage."""
         from src import hosts as H
         if host_id == H.LOCAL_ID:
             raise HTTPException(400, "This host is the network agent in Settings → Networks; change it there.")
         host = await asyncio.to_thread(H.load, host_id)
-        if host is None or not (admin or (host.get("owner") or "").lower() == person.lower()):
+        if host is None:
             raise HTTPException(404, "That host is not here any more.")
-        return host
+        if admin or (host.get("owner") or "").lower() == person.lower():
+            return host
+        if host.get("group_id") and await asyncio.to_thread(
+                H.runs_group, host["group_id"], person, admin=False, roles=("owner", "manager")):
+            return host
+        raise HTTPException(404, "That host is not here any more.")
 
-    def _ownership(data: Dict[str, Any], person: str, admin: bool) -> Dict[str, Any]:
-        """Anyone but an admin sets up hosts of their own; an admin may give a
-        host to a person or a group."""
-        if not admin:
-            data = dict(data)
-            data.pop("group_id", None)
-            data["owner"] = person
+    async def _ownership(data: Dict[str, Any], person: str, admin: bool,
+                         existing: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Anyone sets up hosts of their own; an admin may give a host to a
+        person or a group, and (`B2675`) a group's owner or manager to their
+        group. An edit that names no group keeps the host's."""
+        from src import hosts as H
+        if admin:
+            return data
+        data = dict(data)
+        gid = str(data.get("group_id") if "group_id" in data
+                  else (existing or {}).get("group_id") or "").strip()
+        if gid:
+            if not await asyncio.to_thread(H.runs_group, gid, person, admin=False,
+                                           roles=("owner", "manager")):
+                raise HTTPException(403, "Only the group's owner or a manager sets up hosts for it.")
+            data["owner"] = ""
+            return data
+        data.pop("group_id", None)
+        data["owner"] = person
         return data
 
     # ── SSH (`B2663`) ──────────────────────────────────────────────────────
@@ -185,6 +203,38 @@ def setup_host_routes() -> APIRouter:
         await _person(request)
         return {"runner": await asyncio.to_thread(R.state)}
 
+    # ── who may use which way in, and who may fix (`B2675`) ─────────────────
+
+    @router.post("/backends")
+    async def set_backends(request: Request):
+        """An admin sets the ways in hosts may use; with `group_id`, a group's
+        owner (or an admin) narrows them for that group. `backends: null`
+        clears the list (every way in, or the install's for a group)."""
+        from src import hosts as H
+        person, admin = await _person(request)
+        data = await _body(request)
+        gid = str(data.get("group_id") or "").strip() or None
+        try:
+            allowed = await asyncio.to_thread(H.set_backends, data.get("backends"), actor=person,
+                                              group_id=gid, admin=admin)
+        except H.HostError as no:
+            raise HTTPException(403 if "Only" in str(no) else 400, str(no))
+        return {"allowed_backends": allowed, "group_id": gid}
+
+    @router.post("/{host_id}/rights")
+    async def set_right(host_id: str, request: Request):
+        """A group's owner raises a member to fixing its host, lowers someone
+        to diagnose, or puts them back to their role's default."""
+        from src import hosts as H
+        person, admin = await _person(request)
+        data = await _body(request)
+        try:
+            host = await asyncio.to_thread(H.set_right, host_id, str(data.get("username") or ""),
+                                           str(data.get("right") or ""), actor=person, admin=admin)
+        except H.HostError as no:
+            raise HTTPException(403 if "Only" in str(no) else 400, str(no))
+        return {"people": await asyncio.to_thread(H.rights_view, host)}
+
     @router.get("")
     async def list_hosts(request: Request):
         from src import host_runner as R
@@ -195,44 +245,59 @@ def setup_host_routes() -> APIRouter:
         for h in hosts:
             h = {k: v for k, v in h.items() if k != "secret"}
             h["warnings"] = H.warnings(h)
+            # `B2675`: what this person may do here, and on a group's host,
+            # who may fix it (to the group's owner and admins, who set it).
+            h["may_change"] = await asyncio.to_thread(H.may_change, h, person, admin=admin)
+            h["allowed_backends"] = H.allowed_backends(h.get("group_id") or None)
+            if h.get("group_id") and await asyncio.to_thread(H.runs_group, h["group_id"], person,
+                                                              admin=admin):
+                h["people"] = await asyncio.to_thread(H.rights_view, h)
+            (h.get("options") or {}).pop("rights", None)
             if h.get("backend") == "runner":
                 h["runner"] = await asyncio.to_thread(R.link, h["id"])
                 h["enrolled"] = bool((h.get("options") or {}).get("serial"))
             out.append(h)
-        return {"hosts": out, "backends": list(H.BACKENDS), "admin": admin}
+        return {"hosts": out, "backends": list(H.BACKENDS), "admin": admin,
+                "allowed_backends": H.allowed_backends(None),
+                "groups": await asyncio.to_thread(H.groups_for_setup, person, admin=admin)}
 
     @router.post("")
     async def add_host(request: Request):
         from src import hosts as H
         person, admin = await _person(request)
-        data = _ownership(await _body(request), person, admin)
+        data = await _ownership(await _body(request), person, admin)
         try:
             saved = await asyncio.to_thread(H.save_host, data)
         except H.HostError as exc:
             raise HTTPException(400, str(exc))
         logger.info("host %r set up by %s (%s)", saved["name"], person, saved["backend"])
+        await asyncio.to_thread(H._audit, "host_registered", person, saved,
+                                detail={"backend": saved["backend"]})
         return {"host": saved}
 
     @router.patch("/{host_id}")
     async def edit_host(host_id: str, request: Request):
         from src import hosts as H
         person, admin = await _person(request)
-        await _mine(host_id, person, admin)
-        data = _ownership(await _body(request), person, admin)
+        existing = await _mine(host_id, person, admin)
+        data = await _ownership(await _body(request), person, admin, existing)
         try:
             saved = await asyncio.to_thread(H.save_host, data, host_id)
         except H.HostError as exc:
             raise HTTPException(400, str(exc))
+        await asyncio.to_thread(H._audit, "host_changed", person, saved,
+                                detail={"backend": saved["backend"]})
         return {"host": saved}
 
     @router.delete("/{host_id}")
     async def remove_host(host_id: str, request: Request):
         from src import hosts as H
         person, admin = await _person(request)
-        await _mine(host_id, person, admin)
+        host = await _mine(host_id, person, admin)
         removed = await asyncio.to_thread(H.delete_host, host_id)
         if not removed:
             raise HTTPException(404, "That host is not here any more.")
+        await asyncio.to_thread(H._audit, "host_removed", person, host)
         logger.info("host %s removed by %s", host_id, person)
         return {"removed": True}
 

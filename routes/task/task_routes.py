@@ -1120,9 +1120,11 @@ def setup_task_routes(task_scheduler) -> APIRouter:
             db = SessionLocal()
             try:
                 task = db.query(ScheduledTask).filter(ScheduledTask.id == task_id).first()
-                if (task is None or (user and task.owner != user)
-                        or (task.task_type or "llm") != "llm"):
+                if task is None or (task.task_type or "llm") != "llm":
                     raise HTTPException(404, "No such question.")
+                # `B2675`: someone else's run is answered only for a fix on a
+                # group's host this person may fix; checked once its card is read.
+                shared = bool(user) and task.owner != user
                 run = db.query(TaskRun).filter(TaskRun.id == run_id,
                                                TaskRun.task_id == task.id).first()
                 if run is None:
@@ -1133,6 +1135,14 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                        .filter(TaskRunNode.run_id == run.id, TaskRunNode.node_id == PLAIN_TASK_NODE,
                                TaskRunNode.status == "waiting").first())
                 waiting = waiting_of(rec) if rec is not None else None
+                if shared:
+                    from src import hosts as _H
+                    from src.tool_execution import _owner_is_admin
+                    summary = ((waiting or {}).get("card") or {}).get("summary")
+                    if not _H.may_answer_fix(summary, task.owner, user,
+                                             admin=bool(_owner_is_admin(user))):
+                        raise HTTPException(404, "No such question.")
+                    asked["shared_by"] = task.owner
                 if (not waiting or waiting.get("kind") != WAITING_APPROVAL
                         or waiting.get("approval_id") != approval_id):
                     raise HTTPException(409, "This run is not waiting on this question any more.")
@@ -1162,7 +1172,16 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                 busy="The task is busy for a moment. Answer again.")
         except QuestionRefused as refused:
             raise HTTPException(refused.status, refused.sentence)
-        if outcome in ("resumed", "denied"):
+        if outcome in ("resumed", "denied") and asked.get("shared_by"):
+            # `B2675`. A group member answered a fix on someone else's run:
+            # who, for whose run, in the access audit.
+            from src.events import record_access_audit
+            summary = (asked.get("card") or {}).get("summary") or {}
+            await asyncio.to_thread(
+                record_access_audit, "host_fix_answered", actor=user, subject=asked["shared_by"],
+                detail={"host": summary.get("host"), "decision": decision, "task_id": task_id,
+                        "run_id": run_id})
+        if outcome in ("resumed", "denied") and not asked.get("shared_by"):
             # Apollo's trust per kind of work (phase 4): a person's answer to a
             # lead's card is the record "just do it" is earned on.
             def _record_trust():

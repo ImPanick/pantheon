@@ -566,8 +566,9 @@ def setup_apollo_routes() -> APIRouter:
         """What the person's leads are waiting on their OK for, run by run."""
         owner = _owner(request)
         from src.apollo import chat
+        # `B2675`: and the fix cards on their groups' hosts they may answer.
         return await _call(lambda db: {"approvals": chat.waiting_approvals(
-            db, owner, space=_view(db, owner, space))})
+            db, owner, space=_view(db, owner, space)) + chat.group_fix_approvals(db, owner)})
 
     @router.get("/attention")
     async def attention_tour(request: Request, space: Optional[str] = None, reach: Optional[str] = None):

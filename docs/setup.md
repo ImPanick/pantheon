@@ -2365,11 +2365,29 @@ admins.
 **Who.** Reaching hosts needs *Reach hosts* (`can_use_hosts`) in Settings →
 Users; admins always may. A person sets up and reaches their own hosts; an
 admin sees every host and may give one to a person or a group, whose members
-all reach it.
+all reach it. A group's owner or manager sets up hosts for their group too.
+
+**Groups.** On a group's host, the group's owners and managers may approve
+fixes and its members may only diagnose. Under the host in Settings → Host
+access, the group's owner (or an admin) can let a member fix it or keep a
+manager to diagnosing; *As the role gives* puts them back. Fixing still needs
+*Fix hosts* in Settings → Users.
+
+**Ways in.** Settings → Host access → *Ways in*: an admin ticks the ways in
+hosts may use, and each group's owner can narrow them for the group's hosts.
+A host whose way in is turned off is not asked until it is turned back on, or
+the host is moved to another way in.
+
+**Telemetry by group.** In Settings → Telemetry, *Who may read it* grants a
+source to groups. Then only an admin or someone in one of them reads it,
+through the agent and the Hosts card, so a group's alert lead reads the
+group's own sources. With nothing ticked, everyone allowed to read telemetry
+reads it, as before.
 
 **Alerts.** When an alert opens an Apollo goal (Settings → Telemetry →
-Alerts) and its `instance` names a host, the goal is that host owner's, its
-lead asks the host too, and it proposes the fix.
+Alerts) and its `instance` names a host, the goal is that host owner's (on a
+group's host, the first of the group who may fix it), its lead asks the host
+too, and it proposes the fix.
 
 **Fixes: "Error detected".** A fix is a card, in the chat or Apollo's pane
 and as a push: *Error detected on r430: /var at 94%, full in about 6 hours*,
@@ -2382,8 +2400,9 @@ Every fix asks, every time: no earlier yes, Auto, Computer Use or Apollo's
 and proposes the next fix if it is not fixed.
 
 - **Who:** a host's owner holding *Fix hosts* (`can_change_hosts`) in
-  Settings → Users, or an admin. A group's host is changed by an admin for
-  now.
+  Settings → Users, or an admin. On a group's host, everyone the group lets
+  fix it gets the push and sees the card in Apollo's pane, and the first
+  answer counts; the rest find it already answered.
 - **On the host:** each command runs through the change gate
   (`/usr/local/bin/pantheon-change`, installed by the setup script) as the
   `pantheon-change` account. It refuses everything while
@@ -2395,7 +2414,8 @@ and proposes the next fix if it is not fixed.
   the list). A runner makes changes only when started with
   `--allow-change`.
 - **Record:** each command, its exit code and who approved it is a row in
-  the hash-chained access audit.
+  the hash-chained access audit, as are setting up, editing and removing a
+  host, a group's per-person rights, the ways in, and a source's grants.
 
 ---
 

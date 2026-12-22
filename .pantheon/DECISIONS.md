@@ -4572,3 +4572,28 @@ playbooks.
 
 **What it costs:** a card per fix, also for someone who would trust Apollo with more. **What would
 reopen it:** Autopilot, which is its own decision.
+
+## D-2026-12-22-05 — a group's fix card is answered by anyone the group lets fix the host
+
+*Rows `B2675`–`B2677`, phase H6 of the host-access plan, as approved on 2026-12-22 ("Knock them
+out"): "A group-owned host's card goes to its members with change rights, and the first to answer
+wins."*
+
+**Decided:** on a group's host, the group's owners and managers may approve fixes and its members
+may diagnose; the group's owner (or an admin) changes that per person and per host, and *Fix hosts*
+(`can_change_hosts`) is still required. An alert on a group's host opens the goal of the first of
+them (owners first, by when they joined). `POST /api/tasks/{id}/runs/{run_id}/answer`, until now
+the task owner's alone, also takes an answer from someone else, for one kind of card only: a
+`host` fix, on a group's host, that this person may fix as the run's owner would resolve it
+(`hosts.may_answer_fix`). The approval stays sealed to the owner, single use and bound to the exact
+commands, so the first answer wins and every later one is a 409. A member's answer is an
+access-audit row naming who answered whose run. Nothing else about another person's run is
+readable or answerable.
+
+**Why not the goal owner alone:** a group runs a host together, and a fix that waits on one person
+who is away is the outage the group exists to avoid.
+
+**What it costs:** whoever answers acts in the goal owner's run, under the goal owner's reach to the
+host; the audit names them. **What would reopen it:** a fix card that should go to the group as a
+whole rather than through one member's goal, which would need group-owned goals.
+

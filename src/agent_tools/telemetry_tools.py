@@ -227,10 +227,11 @@ async def run_telemetry(content: Any, *, owner: Optional[str],
                          "Users (“Read telemetry”).", "exit_code": 1}
     action = args["action"]
     if action == "sources":
-        listed = await asyncio.to_thread(T.list_sources, include_disabled=False)
+        # `B2676`: the sources this person's groups were granted, or open ones.
+        listed = await asyncio.to_thread(T.list_sources, include_disabled=False, reader=owner or "")
         return {"output": sources_text(listed), "exit_code": 0}
     try:
-        source = await asyncio.to_thread(T.pick_source, args.get("source"))
+        source = await asyncio.to_thread(T.pick_source, args.get("source"), owner or "")
         if source.get("kind") not in T.PROMQL_KINDS:
             text = await _other_backend(source, args)
         elif action == "query":

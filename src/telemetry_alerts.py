@@ -306,11 +306,19 @@ def _hosts_for(alert: Dict[str, Any]) -> List[str]:
 
 def goal_owner(alert: Dict[str, Any]) -> str:
     """`B2672`. Whose goal an alert opens: the person who owns the one host
-    it names, so their "Error detected" card reaches them; otherwise the
-    install's first admin, as every ownerless event."""
-    owners = {h.get("owner") for h in _host_rows(alert)}
-    owners.discard(None)
-    owners.discard("")
+    it names, so their "Error detected" card reaches them; on a group's host
+    (`B2675`), the first of the group who may fix it (owners first), and the
+    card reaches the rest too; otherwise the install's first admin, as every
+    ownerless event."""
+    from src import hosts as H
+    owners = set()
+    for h in _host_rows(alert):
+        if h.get("owner"):
+            owners.add(h["owner"])
+        elif h.get("group_id"):
+            first = next(iter(H.changers(h)), None)
+            if first:
+                owners.add(first)
     if len(owners) == 1:
         return owners.pop()
     from src.event_bus import _resolve_event_owner

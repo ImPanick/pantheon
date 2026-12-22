@@ -31,7 +31,8 @@ month's spend by person (`src/group_budget.py`).
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -406,6 +407,29 @@ def groups_of(account_id: Optional[str]) -> List[str]:
                         Group.archived_at.is_(None)).all()]
     finally:
         db.close()
+
+
+def members_by_rank(group_id: Optional[str]) -> List[Tuple[str, str]]:
+    """`B2675`. The `(account_id, role)` of everyone in an unarchived group now,
+    owners first, then managers, then members, each by when they joined."""
+    from core.database import Group, GroupMember
+    if not group_id:
+        return []
+    db = _db()
+    try:
+        rows = (db.query(GroupMember.account_id, GroupMember.role, GroupMember.joined_at)
+                .join(Group, Group.id == GroupMember.group_id)
+                .filter(GroupMember.group_id == str(group_id), GroupMember.left_at.is_(None),
+                        Group.archived_at.is_(None)).all())
+    finally:
+        db.close()
+    rows.sort(key=lambda r: (_rank(r[1]), r[2] or datetime.max))
+    return [(r[0], r[1]) for r in rows]
+
+
+def role_of(account_id: Optional[str], group_id: Optional[str]) -> Optional[str]:
+    """`B2675`. The account's role in an unarchived group now, or `None`."""
+    return next((role for aid, role in members_by_rank(group_id) if aid == account_id), None)
 
 
 def mates_of(account_id: Optional[str]) -> List[str]:
