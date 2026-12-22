@@ -258,7 +258,9 @@ def test_a_goal_quotes_the_alert_as_data_and_waits_six_hours_before_another(worl
 
 
 def test_the_lead_reads_and_never_acts():
-    assert set(A.LEAD["tools"]) == {"telemetry", "network"}
+    # `B2660`: + host, whose every action is a diagnose question the host
+    # holds to a read (`tests/test_apollo_diagnoses_a_host_it_was_given.py`).
+    assert set(A.LEAD["tools"]) == {"telemetry", "network", "host"}
 
 
 # ── what ships with it ───────────────────────────────────────────────────────

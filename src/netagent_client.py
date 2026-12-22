@@ -124,6 +124,12 @@ def agent_base() -> Optional[str]:
     return parse_agent_base(_setting("netagent_url"))
 
 
+def agent_token() -> str:
+    """`B2660`. The configured agent's token, for `src/hosts.py`'s local host,
+    which reaches it as one more host. Never logged, never returned to a page."""
+    return _setting("netagent_token")
+
+
 def configured() -> bool:
     """Both halves, because one without the other reaches nothing."""
     return bool(agent_base()) and bool(_setting("netagent_token"))
@@ -320,3 +326,57 @@ async def health() -> Dict[str, Any]:
                 "detail": "something answered on that address, but it is not the "
                           "network agent"}
     return {"reachable": True, "version": result.get("version")}
+
+
+async def diag(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, Any]:
+    """`B2660`. Ask a host's network agent one diagnose question
+    (`netagent/diag.py`), or with no verb, which questions it answers. Never
+    raises.
+
+    **Where it goes is the host row's, never the caller's.** `host` is what
+    `src.hosts.load` read from the table an owner or admin filled in Settings
+    → Host access (or, for the local host, the Settings → Networks agent);
+    the path is the one `/diag`, and `verb` and `arg` are query values the
+    agent checks against a table compiled into it. Nothing here takes an
+    address from the model, which names a host and never where it is."""
+    base = parse_agent_base(str(host.get("address") or ""))
+    token = str(host.get("secret") or "")
+    if not base:
+        return {"error": "this host has no network-agent address", "exit_code": 1}
+    if not token:
+        return {"error": "this host has no network-agent token", "exit_code": 1}
+    params = {}
+    if verb:
+        params["verb"] = str(verb)
+        if arg:
+            params["arg"] = str(arg)
+    url = f"{base}/diag" + (("?" + urlencode(params)) if params else "")
+    try:
+        from src import paced_http
+        async with _agent_client(30.0) as client:
+            response = await paced_http.get(
+                url, headers={"Authorization": f"Bearer {token}"},
+                authenticated=True, client=client)
+    except Exception as e:  # noqa: BLE001
+        logger.info("host agent unreachable at %s: %s", base, type(e).__name__)
+        return {"error": f"the network agent on that host did not answer ({type(e).__name__})",
+                "exit_code": 1}
+    status = getattr(response, "status_code", 0)
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001
+        return {"error": "the network agent answered with something that is not JSON", "exit_code": 1}
+    if not isinstance(body, dict):
+        body = {"result": body}
+    if status == 401:
+        return {"error": "the network agent on that host refused its token; paste the token it "
+                         "printed when it started", "exit_code": 1}
+    if status == 404:
+        return {"error": "the network agent on that host is older than the diagnose questions; "
+                         "update it and start it with --allow-diag", "exit_code": 1}
+    if status in (400, 403):
+        return {"error": body.get("error") or "refused by the network agent", "refused": True,
+                "exit_code": 1}
+    if status != 200:
+        return {"error": f"the network agent answered {status}", "exit_code": 1}
+    return body

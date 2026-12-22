@@ -353,6 +353,8 @@ PLAN_MODE_READONLY_TOOLS = {
     "web_fetch",
     # `B2595`: every action reads the linked Prometheus or Grafana.
     "telemetry",
+    # `B2660`: every action is a diagnose question the host holds to a read.
+    "host",
     "search_chats",
     "list_models",
     "list_sessions",

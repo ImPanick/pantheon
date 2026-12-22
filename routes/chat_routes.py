@@ -2755,6 +2755,8 @@ def setup_chat_routes(
                 "network",
                 # `B2595`: the linked Prometheus is not the web either.
                 "telemetry",
+                # `B2660`: nor is a host's diagnose answer.
+                "host",
                 "search_chats", "read_chat", "manage_skills", "use_skill",
                 "manage_memory",
                 "read_file", "write_file", "edit_file",

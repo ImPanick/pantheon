@@ -286,7 +286,29 @@ def goal_title(alert: Dict[str, Any]) -> str:
     return f"Alert: {alert['alertname']}{where}"[:120]
 
 
+def _hosts_for(alert: Dict[str, Any]) -> List[str]:
+    """`B2660`. The hosts set up in Settings → Host access that this alert's
+    `instance` names, so the lead can ask the machine itself. The goal is the
+    first admin's, who reaches every host."""
+    instance = alert.get("instance") or (alert.get("labels") or {}).get("instance") or ""
+    if not instance:
+        return []
+    try:
+        from src import hosts as H
+        return [h["name"] for h in H.for_instance(instance, everyone=True)]
+    except Exception:  # noqa: BLE001 — no host readable is no host named
+        logger.debug("hosts for %r unreadable", instance, exc_info=True)
+        return []
+
+
 def goal_brief(alert: Dict[str, Any]) -> str:
+    on_hosts = _hosts_for(alert)
+    ask_host = (
+        "   Then ask the machine itself with the host tool (host "
+        + ", ".join(f"“{n}”" for n in on_hosts)
+        + "): verbs lists what it answers; diagnose the ones the alert points at (disk, memory, "
+        "failed, a service's journal, errors since the alert started, a container's logs). "
+        "Diagnosing only reads.\n") if on_hosts else ""
     labels = "\n".join(f"  {k}: {v}" for k, v in sorted(alert["labels"].items()))
     quoted = (f"Source: {alert['source']}\nFiring since: {alert['since'] or 'unknown'}\n"
               f"Labels:\n{labels}\nSummary: {alert['summary'] or '(none)'}\n"
@@ -297,6 +319,7 @@ def goal_brief(alert: Dict[str, Any]) -> str:
         "range for the readings the alert is about. Name the source when there is more than one. "
         "When the labels carry device_kind (a UPS, a BMC, a switch, a probe, a database, a GPU, "
         "a disk), read devices with that kind first.\n"
+        + ask_host +
         "2. Report what you found: what is wrong, since when, how bad, and the likely cause, "
         "with the numbers you read.\n"
         "3. Propose the fix. Anything that would change a host, a service or a setting is the "
@@ -308,9 +331,11 @@ def goal_brief(alert: Dict[str, Any]) -> str:
 
 LEAD = {
     "name": "Alert lead",
-    "role": "Looks into one alert from the person's servers with the telemetry tool and reports "
-            "the cause and the fix. Never changes a host.",
-    "tools": ["telemetry", "network"],
+    "role": "Looks into one alert from the person's servers with the telemetry tool, and asks the "
+            "machine itself with the host tool where it is set up, and reports the cause and the "
+            "fix. Never changes a host.",
+    # `B2660`: `host` at the diagnose tier, which only reads.
+    "tools": ["telemetry", "network", "host"],
 }
 
 

@@ -93,6 +93,11 @@ DEFAULT_PRIVILEGES = {
     # targets. Off for everyone but admins until granted per person or by a
     # role, because what it reads is the whole install's infrastructure.
     "can_query_telemetry": False,
+    # `B2660`. May this person's agent reach the hosts they own, and their
+    # groups' hosts, set up in Settings → Host access: ask them diagnose
+    # questions now, and change them behind an approval later. Off for
+    # everyone but admins until granted, because a host is a real machine.
+    "can_use_hosts": False,
     "max_messages_per_day": 0,
     "allowed_models": [],
     "allowed_models_restricted": False,

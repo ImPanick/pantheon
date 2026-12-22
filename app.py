@@ -1454,6 +1454,10 @@ app.include_router(setup_person_network_routes())
 # `B2595`: the Prometheus and Grafana sources the agent's telemetry tool reads.
 from routes.telemetry_routes import setup_telemetry_routes
 app.include_router(setup_telemetry_routes())
+
+# `B2660`: the hosts Apollo may reach to diagnose (Settings → Host access).
+from routes.host_routes import setup_host_routes
+app.include_router(setup_host_routes())
 # `B2597`: the doors telemetry is pushed through, to the bundled Prometheus.
 from routes.telemetry_ingest_routes import setup_telemetry_ingest_routes
 app.include_router(setup_telemetry_ingest_routes())
