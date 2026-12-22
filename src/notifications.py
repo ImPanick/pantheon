@@ -31,7 +31,7 @@ import logging
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -315,12 +315,49 @@ def mark_read(account_id: str, ids: Optional[Iterable[str]] = None) -> int:
 
 # ── delivery ────────────────────────────────────────────────────────────────
 
-def _push_message(row) -> Dict[str, Any]:
-    return {"type": "inbox", "title": row.title or "Pantheon", "body": row.body,
+#: `B2643`. What a push or a mail says in place of a notification's own words
+#: when it is about a labeled chat or goal. The inbox keeps the words.
+QUIET_TITLE = "Something in a labeled chat is waiting for you"
+QUIET_BODY = "Open Pantheon to read it."
+
+
+def labeled_subject(db, subject: Any) -> bool:
+    """`B2643`. Whether a notification's subject is a chat, a chat's snapshot
+    or an Apollo goal that carries a sensitivity label. Push goes out through
+    the browser's push service sealed with P-256 (RFC 8291), which has no
+    post-quantum option, and mail crosses servers nobody here chose, so a
+    labeled thing's words go by neither (the owner, 2026-12-22: "Knock them
+    out", on pushes and mails without their text)."""
+    kind, _, ref = str(subject or "").partition(":")
+    if not ref:
+        return False
+    from core.database import ApolloTask, ChatSnapshot, Session
+    if kind == "snapshot":
+        snap = db.query(ChatSnapshot.session_id).filter(ChatSnapshot.id == ref).first()
+        kind, ref = "chat", (snap[0] if snap else "")
+    if kind == "chat":
+        row = db.query(Session.label_set).filter(Session.id == ref).first()
+        return bool(row and row[0])
+    if kind == "goal":
+        row = db.query(ApolloTask.label_set).filter(ApolloTask.id == ref).first()
+        return bool(row and row[0])
+    return False
+
+
+def _outbound_words(db, row) -> Tuple[str, str]:
+    """The title and body a push or a mail carries for *row*."""
+    if labeled_subject(db, row.subject):
+        return QUIET_TITLE, QUIET_BODY
+    return row.title or "Pantheon", row.body
+
+
+def _push_message(row, words: Optional[Tuple[str, str]] = None) -> Dict[str, Any]:
+    title, body = words or (row.title or "Pantheon", row.body)
+    return {"type": "inbox", "title": title, "body": body,
             "tag": f"inbox-{row.id}", "link": row.link or ""}
 
 
-def _mail(account_id: str, row) -> bool:
+def _mail(account_id: str, row, words: Optional[Tuple[str, str]] = None) -> bool:
     """Send one notification from the person's own mail account to their
     profile's work email (else that account's own address)."""
     name = name_of(account_id)
@@ -339,9 +376,10 @@ def _mail(account_id: str, row) -> bool:
         to = sender
     if not sender or not to:
         return False
-    msg = MIMEText("\n\n".join(x for x in (row.title, row.body) if x), "plain", "utf-8")
+    title, body = words or (row.title, row.body)
+    msg = MIMEText("\n\n".join(x for x in (title, body) if x), "plain", "utf-8")
     msg["From"], msg["To"] = sender, to
-    msg["Subject"] = f"Pantheon: {row.title}"
+    msg["Subject"] = f"Pantheon: {title}"
     msg["X-Pantheon-Kind"] = "notification"
     _send_smtp_message(cfg, sender, [to], msg.as_string())
     return True
@@ -365,15 +403,16 @@ async def _deliver_row(row_id: str) -> None:
         name = name_of(row.recipient_id)
         if not name or row.read_at is not None:
             return
+        words = _outbound_words(db, row)
         if prefs["push"] and web_push.has_devices(name):
             try:
-                await web_push.send_to_owner(name, _push_message(row))
+                await web_push.send_to_owner(name, _push_message(row, words))
             except Exception:  # noqa: BLE001
                 logger.warning("Push for a notification did not go through")
         if prefs["mail"]:
             import asyncio
             try:
-                await asyncio.to_thread(_mail, row.recipient_id, row)
+                await asyncio.to_thread(_mail, row.recipient_id, row, words)
             except Exception as e:  # noqa: BLE001
                 logger.warning("Mail for a notification did not go through: %s", type(e).__name__)
     finally:

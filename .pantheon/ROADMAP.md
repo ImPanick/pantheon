@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 1994 | 81 | 0 | **1745** |
-| **Total** | | **2489** | **98** | **3** | **2220** |
+| Backlog | Bugs and hardening found in flight | 1995 | 81 | 0 | **1746** |
+| **Total** | | **2490** | **98** | **3** | **2221** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### A labeled chat's words stay off push and mail (2026-12-22)
+
+**2490 tracked, 2221 done.** `B2643`. The owner, 2026-12-22, *"Knock them out"*, on sending labeled chats' notifications without their text. Push is sealed with P-256 by the Web Push standard, which has no post-quantum option, and mail crosses servers nobody here chose; a notification about a labeled chat, its snapshot or a labeled goal now reaches phones and mail as one fixed sentence, the inbox keeps the words, and a tool approval in a labeled chat names only the tool. Branch `claude/pq-quiet-notifications`, into dev.
 
 ### Languages that parse (2026-12-22)
 
@@ -25172,3 +25176,4 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2640** **The Code editor coloured Vue, Svelte, SCSS, Less and Angular templates as plain HTML or CSS and had no Jinja, Liquid, Sass, F#, Visual Basic, Razor or XAML at all; folding, indent, sticky scroll and the Design tab saw no structure in them, and the status bar's language picker could set only the languages in a hand-kept list.** `code-ide` P33 (plan § 13), the owner, 2026-12-22: *"Knock them out"*. `static/lib/codemirror/codemirror.min.js` is rebuilt with `@codemirror/lang-vue` 0.1.3, `lang-angular` 0.1.4, `lang-sass` 6.0.2, `lang-less` 6.0.2, `lang-jinja` 6.0.1, `lang-liquid` 6.3.4 and `@replit/codemirror-lang-svelte` 6.0.0 (every one MIT, at npm `latest` that day; one copy of state, language and the Lezer runtime; the same bytes on two builds; recorded in `.pantheon/check-vendored-versions.py`, `.pantheon/vendored-builds/codemirror.json`, `.pantheon/check-licences.py`, `licenses/codemirror-MIT-LICENSE.txt` and `CREDITS.md`). `static/js/codeEditor.js`: `.vue`, `.svelte`, `*.component.html`, `.scss`, `.sass`, `.less`, `.j2`/`.jinja`/`.jinja2` and `.liquid` read by those parsers; `.fs`/`.fsi`/`.fsx` (F#) and `.vb` by legacy-modes; `.cshtml`/`.razor` as Razor and `.xaml`/`.axaml` as XAML, each under its own name; `languageNamed` sets any language the picker lists. The Design tab reads Svelte's `ComponentName` as a tag. `Verify:` `tests/test_the_code_editor_parses_more_languages_js.py`, `tests/test_the_web_designer_edits_the_file_js.py`. — agent:`code-ide`
 - [x] **B2641** **A file read by a stream mode (C#, Kotlin, Swift, Dart, Scala, Groovy and the rest) could not be folded: a stream mode has no tree to fold by.** `code-ide` P33. The plan named a Lezer parser for C#; the one MIT grammar there is (`@replit/codemirror-lang-csharp` 6.2.0, last released 2023) fails on 9 of 39 lines of ordinary C# (a field of a built-in type, a property, a constructor, a record), so it is not shipped, and C# keeps its stream mode, which colours it correctly. `static/js/codeEditor.js` `braceFold`: a line whose last `{` is code, not a string or comment, folds to its matching `}`. `Verify:` `tests/test_the_code_editor_parses_more_languages_js.py::test_csharp_is_coloured_by_its_mode_and_folds_by_its_braces`. — agent:`code-ide`
 - [x] **B2642** **Swift, Dart, F#, Razor and XAML files had no language server even where one is installed.** `code-ide` P33. `src/code_lsp.py`: `sourcekit-lsp` for Swift, `dart language-server` for Dart, `fsautocomplete` for F#, `rzls` for Razor, and LemMinX (`lemminx`) for XML, XAML, AXAML and project files; XAML has no server of its own outside Visual Studio, so it is read as the XML it is. Found on the workstation's PATH like the others; installing them is P34's. `Verify:` `tests/test_the_code_editor_parses_more_languages_js.py::test_the_language_servers_for_the_newly_named_languages`. — agent:`code-ide`
+- [x] **B2643** **A notification about a labeled chat sent its words to the browser's push service, sealed with P-256 (RFC 8291, no post-quantum option), and by mail to servers nobody here chose; a tool approval in a labeled chat sent the first line of what it would do the same way.** The owner, 2026-12-22: *"Knock them out"*, on the post-quantum thread's question. `src/notifications.py`: `labeled_subject` reads a `chat:`, `snapshot:` or `goal:` subject's label set, and push and mail carry `QUIET_TITLE` and `QUIET_BODY` for one; the inbox row keeps its words. `src/web_push.py`: `approval_message(..., labeled=True)` names the tool only, and a chat whose labels cannot be read counts as labeled. `docs/hipaa-ready.md` § Post-quantum readiness says so. `Verify:` `tests/test_a_labeled_chats_words_stay_off_push_and_mail.py`. — agent:`post-quantum`

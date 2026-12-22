@@ -458,13 +458,18 @@ def _tool_words(tool_name: str) -> str:
     return line or tool_name.replace("_", " ")
 
 
-def approval_message(pending: Any) -> Dict[str, Any]:
+def approval_message(pending: Any, *, labeled: bool = False) -> Dict[str, Any]:
     """What the service worker draws for a card: the tool in a few words, the
     first line of what it would do, and whether the notification may answer.
 
     A workflow run's question (`held_by_run`, `B1103`) is answered from the
     run's own surfaces, not the chat route, so its notification only opens
-    Pantheon."""
+    Pantheon.
+
+    `B2643`: in a *labeled* chat the first line stays home. This payload is
+    sealed with P-256 for the push service (RFC 8291), which has no
+    post-quantum option, so it carries the tool's words and nothing the
+    chat said."""
     tool = str(getattr(pending, "tool_name", "") or "tool")
     content = str(getattr(pending, "content", "") or "")
     first = next((ln.strip() for ln in content.splitlines() if ln.strip()), "")
@@ -475,7 +480,7 @@ def approval_message(pending: Any) -> Dict[str, Any]:
     return {
         "type": "tool_approval",
         "title": "Pantheon is asking before it acts",
-        "body": f"{words}: {first}" if first else words,
+        "body": f"{words}, in a labeled chat" if labeled else (f"{words}: {first}" if first else words),
         "tool": tool,
         "approval_id": approval_id,
         "session_id": str(getattr(pending, "session_id", "") or ""),
@@ -505,10 +510,28 @@ def _run_soon(coro) -> None:
 _pending_tasks: set = set()
 
 
+def _chat_is_labeled(session_id: str) -> bool:
+    """`B2643`. Whether the chat a card waits in carries a sensitivity label.
+    Unknown reads as labeled: a card whose chat cannot be read says less."""
+    try:
+        from core.database import SessionLocal
+        from src.notifications import labeled_subject
+        db = SessionLocal()
+        try:
+            return labeled_subject(db, f"chat:{session_id}")
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 — the safe answer is the quiet one
+        logger.warning("Web Push: could not tell whether a chat is labeled; sending the card without its text")
+        return True
+
+
 async def _push_approval(pending: Any) -> None:
+    import asyncio
     try:
         ttl = max(30, int(float(getattr(pending, "expires_at", 0) or 0) - time.time()))
-        await send_to_owner(getattr(pending, "owner", ""), approval_message(pending),
+        labeled = await asyncio.to_thread(_chat_is_labeled, str(getattr(pending, "session_id", "") or ""))
+        await send_to_owner(getattr(pending, "owner", ""), approval_message(pending, labeled=labeled),
                             ttl=ttl, urgency="high")
     except Exception:
         logger.exception("Web Push: could not send a tool approval")
