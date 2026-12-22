@@ -52861,6 +52861,9 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 #hosts-result.git-settings-error { color: var(--red); }
 .hosts-host-off .git-host-name { color: var(--fg-muted); }
 .hosts-test-line { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.hosts-check { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
+#hosts-ca-private { width: 100%; font-family: var(--font-mono, monospace); font-size: 12px; }
+.hosts-setup-script { flex-basis: 100%; max-height: 260px; overflow: auto; font-size: 11px; white-space: pre; margin: 4px 0 0; }
 
 /* ── `B2595` · Settings → Telemetry (the Git panel's rows) ─────────────────── */
 #telemetry-result.git-settings-error { color: var(--red); }

@@ -8,9 +8,14 @@
 // emptied whatever the answer; on an edit, a blank one keeps the token already
 // stored. Refusals are the server's sentences. An admin sees every host and
 // may give one to a person or a group; anyone else sets up their own.
+//
+// `B2663`. An SSH host keeps no token: it has an address, a port and the host
+// key its owner pins (typed, or fetched and compared), and a setup script its
+// owner reads and runs there. The CA card says which key exchanges this
+// server offers; an admin makes or imports the CA there and rolls it over.
 
 const $ = (id) => document.getElementById(id);
-const BACKEND_WORDS = { netagent: 'network agent' };
+const BACKEND_WORDS = { netagent: 'network agent', ssh: 'SSH' };
 let _wired = false;
 let _editing = null;   // the host being edited, or null when adding one
 let _admin = false;
@@ -57,22 +62,47 @@ function _btn(label, onClick) {
   return b;
 }
 
+function _backend() {
+  return ($('hosts-backend') && $('hosts-backend').value) || 'ssh';
+}
+
+// The form shows the fields of the backend picked: an SSH host's port and
+// pinned key, or a network agent's URL and token.
+function _showBackend() {
+  const ssh = _backend() === 'ssh';
+  $('hosts-port-field').hidden = !ssh;
+  $('hosts-key-row').hidden = !ssh;
+  $('hosts-secret-field').hidden = ssh;
+  $('hosts-address-label').textContent = ssh ? 'Address' : 'Network agent\u2019s address';
+  $('hosts-address').placeholder = ssh ? '10.0.0.5' : 'http://10.0.0.5:7010';
+  if (!ssh) { const k = $('hosts-key-line'); if (k) k.hidden = true; }
+}
+
 function _resetForm() {
   _editing = null;
-  ['hosts-name', 'hosts-address', 'hosts-secret', 'hosts-instances', 'hosts-owner']
+  ['hosts-name', 'hosts-address', 'hosts-secret', 'hosts-instances', 'hosts-owner', 'hosts-host-key']
     .forEach((id) => { const n = $(id); if (n) n.value = ''; });
+  $('hosts-port').value = '22';
+  $('hosts-backend').disabled = false;
+  const keyLine = $('hosts-key-line'); if (keyLine) keyLine.hidden = true;
   const g = $('hosts-group'); if (g) g.value = '';
   const name = $('hosts-name'); if (name) name.disabled = false;
   $('hosts-form-title').textContent = 'Add a host';
   $('hosts-save').textContent = 'Add it';
   $('hosts-cancel').hidden = true;
   const secret = $('hosts-secret'); if (secret) secret.placeholder = '';
+  _showBackend();
 }
 
 function _edit(host) {
   _editing = host;
   $('hosts-name').value = host.name;
   $('hosts-address').value = host.address;
+  $('hosts-backend').value = host.backend;
+  const options = host.options || {};
+  $('hosts-port').value = String(options.port || 22);
+  $('hosts-host-key').value = options.host_key || '';
+  _showBackend();
   $('hosts-secret').value = '';
   $('hosts-secret').placeholder = host.has_secret ? 'Blank keeps the one stored' : '';
   $('hosts-instances').value = (host.instances || []).join(', ');
@@ -110,6 +140,33 @@ function _row(host) {
     const r = await _call('POST', `/api/hosts/${encodeURIComponent(host.id)}/test`);
     line.textContent = r.ok ? r.data.sentence : r.sentence;
   }));
+  if (host.backend === 'ssh') {
+    const script = _el('pre', 'hosts-setup-script');
+    script.hidden = true;
+    row.appendChild(_btn('Setup script', async () => {
+      if (!script.hidden) { script.hidden = true; return; }
+      let res;
+      try {
+        res = await fetch(`/api/hosts/${encodeURIComponent(host.id)}/setup`, { credentials: 'same-origin' });
+      } catch (_) {
+        line.hidden = false;
+        line.textContent = "Pantheon's server did not answer.";
+        return;
+      }
+      if (!res.ok) {
+        let detail = 'That was not done.';
+        try { detail = (await res.json()).detail || detail; } catch (_) { /* not JSON */ }
+        line.hidden = false;
+        line.textContent = detail;
+        return;
+      }
+      script.textContent = await res.text();
+      script.hidden = false;
+      line.hidden = false;
+      line.textContent = `Run this on \u201c${host.name}\u201d as root (save it, read it, then sh it). Run it again after the CA changes.`;
+    }));
+    row.appendChild(script);
+  }
   if (!host.local) {
     row.appendChild(_btn('Edit', () => _edit(host)));
     row.appendChild(_btn(host.enabled ? 'Turn off' : 'Turn on', async () => {
@@ -177,10 +234,15 @@ async function _save() {
     name: $('hosts-name').value.trim(),
     address: $('hosts-address').value.trim(),
     instances: $('hosts-instances').value.trim(),
-    backend: 'netagent',
+    backend: _backend(),
   };
-  const secret = $('hosts-secret').value;
-  if (secret) body.secret = secret;
+  if (body.backend === 'ssh') {
+    body.port = Number($('hosts-port').value || 22);
+    body.host_key = $('hosts-host-key').value.trim();
+  } else {
+    const secret = $('hosts-secret').value;
+    if (secret) body.secret = secret;
+  }
   if (_admin) {
     body.owner = $('hosts-owner').value.trim();
     body.group_id = $('hosts-group').value;
@@ -190,9 +252,96 @@ async function _save() {
     : await _call('POST', '/api/hosts', body);
   $('hosts-secret').value = '';
   if (!r.ok) { _say(r.sentence, { error: true }); return; }
-  _say(_editing ? `Saved “${r.data.host.name}”.` : `Added “${r.data.host.name}”. Press Test to ask it what it answers.`);
+  const added = r.data.host.backend === 'ssh'
+    ? `Added \u201c${r.data.host.name}\u201d. Press Setup script, run it there as root, then press Test.`
+    : `Added \u201c${r.data.host.name}\u201d. Press Test to ask it what it answers.`;
+  _say(_editing ? `Saved \u201c${r.data.host.name}\u201d.` : added);
   _resetForm();
   await _load();
+}
+
+// The host's keys as it offers them now, for its owner to compare with what
+// the machine itself shows (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`)
+// before saving. The first one fills the field.
+async function _fetchKey() {
+  const line = $('hosts-key-line');
+  line.hidden = false;
+  line.textContent = 'Asking the host for its key\u2026';
+  const r = await _call('POST', '/api/hosts/ssh/scan', {
+    address: $('hosts-address').value.trim(), port: Number($('hosts-port').value || 22),
+  });
+  if (!r.ok) { line.textContent = r.sentence; return; }
+  const keys = r.data.keys || [];
+  $('hosts-host-key').value = keys[0].key;
+  line.textContent = `It offered ${keys.map((k) => k.fingerprint).join('; ')}. Compare the first with `
+    + 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the machine before you save.';
+}
+
+function _caSay(text, { error = false } = {}) {
+  const out = $('hosts-ca-result');
+  out.textContent = text || '';
+  out.hidden = !text;
+  out.classList.toggle('git-settings-error', !!error);
+}
+
+function _drawCa(data) {
+  const card = $('hosts-ca-card');
+  card.hidden = false;
+  const ca = data.ca || {};
+  const where = ca.imported ? 'imported' : 'made here';
+  let state = ca.present
+    ? `Signing with ${ca.fingerprint} (${where}).`
+    : 'No certificate authority yet, so no SSH host can be reached.'
+      + (data.admin ? ' Make one or import your own below.' : ' An admin sets one up here.');
+  if (ca.next_fingerprint) {
+    state += ` A new key, ${ca.next_fingerprint}, is waiting: re-run each SSH host\u2019s setup script, then finish the change.`;
+  }
+  if ((ca.retired || []).length) state += ` ${ca.retired.length} retired key(s) are refused by every set-up host.`;
+  $('hosts-ca-state').textContent = state;
+  const ssh = data.openssh || {};
+  const kex = data.kex || [];
+  $('hosts-kex-line').textContent = kex.length
+    ? `${ssh.sentence || ''} Calls offer ${kex.join(', ')}; a host that agrees to none of these is refused rather than reached without one.`
+    : (data.kex_sentence || ssh.sentence || 'OpenSSH is not installed on the machine Pantheon runs on.');
+  const admin = $('hosts-ca-admin');
+  admin.hidden = !data.admin;
+  if (!data.admin) return;
+  $('hosts-ca-generate').hidden = !!ca.present;
+  $('hosts-ca-rollover').hidden = !ca.present || !!ca.next_fingerprint;
+  $('hosts-ca-finish').hidden = !ca.next_fingerprint;
+  $('hosts-ca-sources').value = ca.source_addresses || '';
+  $('hosts-ca-mlkem').checked = !!ca.mlkem_only;
+}
+
+async function _loadCa() {
+  const r = await _call('GET', '/api/hosts/ssh');
+  if (!r.ok) { $('hosts-ca-card').hidden = true; return; }
+  _drawCa(r.data);
+}
+
+async function _caAction(body, done) {
+  const r = await _call('POST', '/api/hosts/ssh/ca', body);
+  if (!r.ok) { _caSay(r.sentence, { error: true }); return; }
+  _caSay(done);
+  await _loadCa();
+}
+
+async function _caOptions() {
+  const r = await _call('POST', '/api/hosts/ssh/options', {
+    source_addresses: $('hosts-ca-sources').value.trim(), mlkem_only: $('hosts-ca-mlkem').checked,
+  });
+  if (!r.ok) { _caSay(r.sentence, { error: true }); return; }
+  _caSay('Saved. Certificates signed from now on carry it.');
+  await _loadCa();
+}
+
+async function _caImport() {
+  const key = $('hosts-ca-private');
+  const pass = $('hosts-ca-passphrase');
+  const body = { action: 'import', private_key: key.value, passphrase: pass.value };
+  key.value = '';
+  pass.value = '';
+  await _caAction(body, 'Imported. Re-run each SSH host\u2019s setup script so it trusts this CA.');
 }
 
 export async function open() {
@@ -200,6 +349,18 @@ export async function open() {
     _wired = true;
     $('hosts-save')?.addEventListener('click', _save);
     $('hosts-cancel')?.addEventListener('click', () => { _resetForm(); _say(''); });
+    $('hosts-backend')?.addEventListener('change', _showBackend);
+    $('hosts-fetch-key')?.addEventListener('click', _fetchKey);
+    $('hosts-ca-generate')?.addEventListener('click',
+      () => _caAction({ action: 'generate' }, 'Made. Add an SSH host and run its setup script there.'));
+    $('hosts-ca-rollover')?.addEventListener('click',
+      () => _caAction({ action: 'rollover' }, 'A new key is waiting beside the old one.'));
+    $('hosts-ca-finish')?.addEventListener('click',
+      () => _caAction({ action: 'finish' }, 'The new key signs now, and the old one is refused.'));
+    $('hosts-ca-import')?.addEventListener('click', _caImport);
+    $('hosts-ca-options-save')?.addEventListener('click', _caOptions);
+    _showBackend();
   }
   await _load();
+  if (!$('hosts-body').hidden) await _loadCa();
 }

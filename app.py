@@ -452,6 +452,9 @@ AUTH_EXEMPT_PREFIXES = ["/static"]
 import re as _re
 AUTH_EXEMPT_PATTERNS = [
     _re.compile(r"^/api/tasks/[^/]+/webhook/[^/]+/?$"),
+    # `B2663`: a set-up host's timer fetches the SSH revocation list; the path
+    # is the credential, checked by the handler, and the route is a read.
+    _re.compile(r"^/api/hosts/ssh/krl/[^/]+/?$"),
 ]
 
 def _is_auth_exempt(path: str, method: str) -> bool:

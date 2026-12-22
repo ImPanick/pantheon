@@ -15,9 +15,13 @@ reached, and the telemetry `instance` names it answers to, so an alert about
 are the owner's, typed into Settings; the model names a host and never an
 address (`P17-02`'s argument, again: refused because it was never named).
 
-THE BACKENDS. Phase H1 has one, `netagent`: the network agent on that machine
+THE BACKENDS. `netagent` (H1): the network agent on that machine
 (`netagent/`), reached at the address and with the token its owner pasted, and
 answering the diagnose tier from its own compiled table (`netagent/diag.py`).
+`ssh` (H2, `B2663`): the machine's own sshd, reached with a certificate the
+install's CA signs for one call and one host (`src/host_ssh.py`); the same
+table answers, as the certificate's forced command. Its pinned host key and
+port are `options`; it has no secret of its own.
 The machine Pantheon's own network agent runs on (Settings → Networks) is
 listed as `this-host` for admins, from those settings, so it is not a second
 copy of them (`Law 7`). Later phases add SSH certificates, the outbound runner,
@@ -42,8 +46,9 @@ from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
 
-BACKENDS = ("netagent",)
-BACKEND_WORDS = {"netagent": "the network agent on that machine"}
+BACKENDS = ("netagent", "ssh")
+BACKEND_WORDS = {"netagent": "the network agent on that machine",
+                 "ssh": "SSH, with a five-minute certificate"}
 PRIVILEGE = "can_use_hosts"
 LOCAL_ID = "this-host"
 LOCAL_NAME = "this-host"
@@ -302,15 +307,20 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
     if backend not in BACKENDS:
         raise HostError(f"The way in is one of {', '.join(BACKENDS)}.")
     address = data.get("address") if "address" in data else ex.get("address")
-    base = N.parse_agent_base(str(address or ""))
-    if not base:
-        raise HostError("Give the network agent's address, like http://10.0.0.5:7010, with no "
-                        "user name or path in it.")
+    options = dict(ex.get("options") or {}) if ex.get("backend") == backend else {}
     secret = data.get("secret")
     secret = "" if secret is None else str(secret).strip()
-    keeps_secret = existing is not None and not secret and bool(ex.get("has_secret"))
-    if not secret and not keeps_secret:
-        raise HostError("Paste the token the network agent printed when it first started.")
+    keeps_secret = existing is not None and not secret and bool(ex.get("has_secret")) \
+        and ex.get("backend") == backend
+    if backend == "netagent":
+        base = N.parse_agent_base(str(address or ""))
+        if not base:
+            raise HostError("Give the network agent's address, like http://10.0.0.5:7010, with no "
+                            "user name or path in it.")
+        if not secret and not keeps_secret:
+            raise HostError("Paste the token the network agent printed when it first started.")
+    else:
+        base, options, secret, keeps_secret = _ssh_fields(data, address, options)
     instances = _clean_instances(data["instances"] if "instances" in data else ex.get("instances"))
     owner = str(data.get("owner") if "owner" in data else ex.get("owner") or "").strip()
     group_id = str(data.get("group_id") if "group_id" in data else ex.get("group_id") or "").strip()
@@ -319,8 +329,43 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
     enabled = data.get("enabled", ex.get("enabled", True))
     return {"name": name, "backend": backend, "address": base, "secret": secret or None,
             "keeps_secret": keeps_secret, "instances": instances, "owner": owner or None,
-            "group_id": group_id or None, "options": dict(ex.get("options") or {}),
+            "group_id": group_id or None, "options": options,
             "enabled": bool(enabled)}
+
+
+def ssh_target(address: Any, port: Any = 22):
+    """An SSH host's address and port as typed, checked: a name or an
+    address with no user, port or path in it, and a port from 1 to 65535.
+    The host form and the key fetch both ask this."""
+    from routes._validators import validate_remote_host
+    raw = str(address or "").strip()
+    try:
+        host = validate_remote_host(raw) if raw else None
+    except Exception:  # noqa: BLE001 — a refusal, in this module's words
+        host = None
+    if not host or "@" in raw or "/" in raw:
+        raise HostError("Give the host's name or address, like 10.0.0.5 or r430.lan, with no user "
+                        "name, port or path in it.")
+    try:
+        number = int(port or 22)
+    except (TypeError, ValueError):
+        number = 0
+    if not 1 <= number <= 65535:
+        raise HostError("The SSH port is a number from 1 to 65535.")
+    return host, number
+
+
+def _ssh_fields(data: Dict[str, Any], address: Any, options: Dict[str, Any]):
+    """`B2663`. An SSH host's address, port and pinned host key; it keeps no
+    secret, because every call's key is made and dropped with the call."""
+    from src import host_ssh as S
+    host, port = ssh_target(address, data.get("port", options.get("port", 22)))
+    key = data.get("host_key") if "host_key" in data else options.get("host_key")
+    try:
+        key = S.clean_host_key(key)
+    except S.SSHError as no:
+        raise HostError(str(no))
+    return host, {"port": port, "host_key": key}, "", False
 
 
 def save_host(data: Dict[str, Any], host_id: Optional[str] = None) -> Dict[str, Any]:
@@ -364,9 +409,17 @@ def delete_host(host_id: str) -> bool:
     from core.database import ManagedHost
     db = _session()
     try:
-        n = db.query(ManagedHost).filter(ManagedHost.id == host_id).delete()
+        row = db.query(ManagedHost).filter(ManagedHost.id == host_id).first()
+        if row is None:
+            return False
+        if row.backend == "ssh":
+            # `B2663`. Its certificates are refused from the next time the
+            # host fetches the list, not only once they run out.
+            from src import host_ssh as S
+            S.revoke({"id": row.id})
+        db.delete(row)
         db.commit()
-        return bool(n)
+        return True
     finally:
         db.close()
 
@@ -378,6 +431,9 @@ async def diagnose(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, 
     if host.get("backend") == "netagent":
         from src import netagent_client as N
         return await N.diag(host, verb, arg)
+    if host.get("backend") == "ssh":
+        from src import host_ssh as S
+        return await S.run(host, "diag", f"{verb} {arg}".strip())
     return {"error": f"“{host.get('name')}” is reached by {host.get('backend')}, which this "
                      "Pantheon cannot ask yet.", "exit_code": 1}
 

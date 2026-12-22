@@ -2266,15 +2266,43 @@ no shell. There is no command to send and no address to aim, so a diagnose
 question runs without an approval card. Changing a host is a later phase,
 behind an approval for each action.
 
-**Setting one up.** On the machine, start the network agent with its diagnose
-questions on, bound where Pantheon can reach it:
+**SSH certificates (the default).** Nothing to install but what the host's
+setup script installs, and no secret stored for the host. An admin first sets
+up a certificate authority in Settings → Host access: **Make a new CA**, or
+**Import your own CA** (an OpenSSH private key, Ed25519, ECDSA or RSA of 3072
+bits or more, with its passphrase if it has one; the passphrase is used once
+and the key is sealed with the install key). Then for each host:
+
+1. Add it with *Reached by* SSH, its address and port, and press **Fetch** to
+   read its host key. Compare the fingerprint with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the machine before you
+   save; the key is pinned, and a host answering with any other is never sent
+   anything.
+2. Press **Setup script**, save it on the host, read it, and run it as root.
+   It makes the `pantheon-diag` account, installs the questions as
+   `/usr/local/bin/pantheon-diag`, trusts the CA for that account only, and
+   adds a timer that fetches the revocation list from Pantheon every five
+   minutes (so Pantheon's address must be reachable from the host).
+3. Press **Test**.
+
+Each call makes a new key, signs it for five minutes for that one host and
+that one command, and deletes it. The connection offers only post-quantum
+hybrid key exchange (`mlkem768x25519-sha256`, from OpenSSH 9.9, or
+`sntrup761x25519-sha512`, from 9.0); a host with neither is refused rather
+than reached without it, and an admin can require ML-KEM alone. Removing a
+host revokes its certificates. To replace the CA key, press **Start a new CA
+key**, re-run each host's setup script (it then trusts both), and press
+**Finish the change**; the old key is revoked.
+
+**The network agent.** On the machine, start the network agent with its
+diagnose questions on, bound where Pantheon can reach it:
 
 ```
 python -m netagent.server --allow-diag --bind 0.0.0.0
 ```
 
 It prints a token once. In Settings → Host access, give the host a name
-(`r430`), the agent's address (`http://10.0.0.5:7010`) and that token, and,
+(`r430`), *Reached by* Network agent, the agent's address (`http://10.0.0.5:7010`) and that token, and,
 under *Telemetry calls it*, the `instance` names your Prometheus uses for it
 (`10.0.0.5:9100`). Press **Test**: it asks the host which questions it
 answers. The token is sealed at rest and never shown again. The network
