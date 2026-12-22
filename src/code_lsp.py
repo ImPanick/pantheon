@@ -124,6 +124,17 @@ SERVERS: Tuple[Server, ...] = (
     Server("markdown", "Markdown", {".md": "markdown"}, (("marksman", "server"),)),
     Server("svelte", "Svelte", {".svelte": "svelte"}, (("svelteserver", "--stdio"),)),
     Server("vue", "Vue", {".vue": "vue"}, (("vue-language-server", "--stdio"),)),
+    # `code-ide` P33: the languages the editor now names, where a server exists.
+    Server("swift", "Swift", {".swift": "swift"}, (("sourcekit-lsp",),)),
+    Server("dart", "Dart", {".dart": "dart"}, (("dart", "language-server", "--protocol=lsp"),)),
+    Server("fsharp", "F#", {".fs": "fsharp", ".fsi": "fsharp", ".fsx": "fsharp"},
+           (("fsautocomplete",), ("fsautocomplete", "--adaptive-lsp-server-enabled"))),
+    Server("razor", "Razor", {".cshtml": "aspnetcorerazor", ".razor": "aspnetcorerazor"}, (("rzls",),)),
+    # XAML has no server of its own outside Visual Studio; LemMinX reads it as
+    # the XML it is (tags, attributes, matching, any schema it names).
+    Server("xml", "XML and XAML", {".xml": "xml", ".xsd": "xml", ".xsl": "xml", ".xaml": "xml",
+                                   ".axaml": "xml", ".csproj": "xml", ".fsproj": "xml", ".svg": "xml"},
+           (("lemminx",),)),
 )
 _BY_ID = {s.id: s for s in SERVERS}
 
