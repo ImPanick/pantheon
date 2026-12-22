@@ -54,7 +54,7 @@ function _drawPlaybooks(host) {
     box.appendChild(group);
   });
   const lists = ((host || {}).options || {}).lists || {};
-  LISTS.forEach((k) => { const n = $(`hosts-list-${k}`); if (n) n.value = (lists[k] || []).join(', '); });
+  LISTS.forEach((k) => { const n = document.getElementById(`hosts-list-${k}`); if (n) n.value = (lists[k] || []).join(', '); });
   const own = $('hosts-own-playbooks');
   if (own) {
     const mine = ((host || {}).options || {}).own_playbooks || [];
@@ -62,6 +62,9 @@ function _drawPlaybooks(host) {
       name: b.name, title: b.title, params: b.params, steps: b.steps, check: b.check, destructive: b.destructive,
     })), null, 2) : '';
   }
+  // A host that offers playbooks opens on them; one that offers none keeps them folded.
+  const section = $('hosts-playbooks');
+  if (section) section.open = on.size > 0 || !!(own && own.value);
 }
 
 function _say(text, { error = false } = {}) {
@@ -586,7 +589,7 @@ async function _save() {
   const books = $('hosts-playbook-list');
   if (books) body.playbooks = Array.from(books.querySelectorAll('input:checked')).map((n) => n.value);
   body.lists = {};
-  LISTS.forEach((k) => { const n = $(`hosts-list-${k}`); if (n) body.lists[k] = n.value; });
+  LISTS.forEach((k) => { const n = document.getElementById(`hosts-list-${k}`); if (n) body.lists[k] = n.value; });
   const own = ($('hosts-own-playbooks') || {}).value || '';
   body.own_playbooks = own.trim() ? own : [];
   if (_admin) {

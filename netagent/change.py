@@ -33,8 +33,10 @@ from typing import Dict, List, Optional, Sequence
 try:
     from netagent import guard
 except ImportError:  # installed on a host as /usr/local/bin/pantheon-change
-    sys.path.insert(0, "/usr/local/lib/pantheon")
-    import guard  # type: ignore[no-redef]
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location("pantheon_guard", "/usr/local/lib/pantheon/guard.py")
+    guard = _ilu.module_from_spec(_spec)  # type: ignore[assignment]
+    _spec.loader.exec_module(guard)
 
 HOLD_PATHS = (Path("/etc/pantheon/hold"),)
 TIMEOUT_SECONDS = 300

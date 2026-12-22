@@ -1954,16 +1954,18 @@ def asks_every_time(tool_name: Any, content: Any) -> bool:
 
 def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
     """A `host` fix's effects, read from its steps; None for any other action."""
-    from src.agent_tools.hosts_tools import parse_args, rendered
+    from src.agent_tools.hosts_tools import parse_args
+    from src.host_playbooks import STARTERS
     args, problem = parse_args(content)
     if problem or args.get("action") not in ("fix", "play"):
         return None
     effects = {ToolEffect.EXTERNAL_SIDE_EFFECT}
     if args["action"] == "play":
-        # `B2678`. A playbook says whether it removes things; one that cannot
-        # be rendered now is read as the widest kind.
-        args, problem = rendered(args)
-        if problem or args.get("destructive"):
+        # `B2678`. A starter playbook says whether it removes things. A host's
+        # own playbook is read as the widest kind here: this runs on the event
+        # loop and reads no host; the run itself renders it against the host.
+        book = STARTERS.get(str(args.get("playbook") or "").strip())
+        if book is None or book["destructive"]:
             effects.add(ToolEffect.DESTRUCTIVE)
     elif any(_command_reading("bash", step)[0] is not None for step in args.get("steps") or []):
         effects.add(ToolEffect.DESTRUCTIVE)
