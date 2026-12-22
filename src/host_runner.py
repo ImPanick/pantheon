@@ -283,7 +283,7 @@ def _queue(host_id: str, verb: str, arg: str) -> str:
     with _db() as db:
         cutoff = _naive_now() - _dt.timedelta(days=JOB_DAYS)
         db.query(HostJob).filter(HostJob.created_at < cutoff).delete(synchronize_session=False)
-        db.add(HostJob(id=job_id, host_id=host_id, verb=verb, arg=arg, status="queued"))
+        db.add(HostJob(id=job_id, host_id=host_id, tier="diag", verb=verb, arg=arg, status="queued"))
         db.commit()
     return job_id
 
