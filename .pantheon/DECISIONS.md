@@ -4597,3 +4597,22 @@ who is away is the outage the group exists to avoid.
 host; the audit names them. **What would reopen it:** a fix card that should go to the group as a
 whole rather than through one member's goal, which would need group-owned goals.
 
+## D-2026-12-22-06 — a playbook's commands are known before it is proposed
+
+*Rows `B2678`–`B2680`, phase H7 of the host-access plan, as approved on 2026-12-22 ("Knock them
+out"): "Each host has named actions with fixed command templates, parameters from a fixed set, and
+a verify check … Under Autopilot, Apollo can only pick a playbook and fill its parameters."*
+
+**Decided:** a playbook's parameters are choices from a list, never free text: the playbook's own
+(the journal's 1, 3, 7, 14 or 30 days) or one its host's owner keeps (services, containers, VM and
+container ids). So every command line a host's playbooks can produce is enumerable, and the ones
+run as root are written into the host's sudoers drop-in one by one, with no wildcard, beside the
+owner's own list (at most 200). A starter playbook's template is code; a host's own playbook is
+named by an id carrying a digest of its definition, so a card proposed before an edit is refused
+after it rather than running the new commands. A play is a fix: it asks every time, as
+`D-2026-12-22-04` decided; Autopilot (phase H8) is where a play may run without a card.
+
+**What it costs:** a host's owner lists its services and containers, and re-runs its setup script
+after changing them. **What would reopen it:** a parameter that has to be free text, such as a
+path; that would need its own escaping and its own sudoers rule, and is not offered.
+

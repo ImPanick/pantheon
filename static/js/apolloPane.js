@@ -242,6 +242,7 @@ function _fixRow(a) {
   if (a.task_id) row.appendChild(_btn('apo-link apo-need-t', f.title, () => _openTask(a.task_id)));
   else row.appendChild(_el('p', 'apo-need-t', f.title));
   if (a.shared_by) row.appendChild(_el('p', 'apo-card-line', `On ${a.shared_by}'s alert goal. Anyone who may fix this host can answer; the first answer counts.`));
+  if (f.playbook) row.appendChild(_el('p', 'apo-card-line', f.playbook));
   const list = _el('ol', 'apo-fix-steps');
   (a.summary.steps || []).forEach((st) => {
     const li = _el('li', `apo-fix-step apo-fix-${st.tag === 'destructive' ? 'destructive' : 'reversible'}`);

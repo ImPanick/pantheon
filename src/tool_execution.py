@@ -1330,7 +1330,7 @@ def _plan_mode_turn(disabled_tools) -> bool:
 def _host_fix_call(content) -> bool:
     from src.agent_tools.hosts_tools import parse_args as _host_args
     args, _err = _host_args(content)
-    return (args or {}).get("action") == "fix"
+    return (args or {}).get("action") in ("fix", "play")
 
 async def execute_tool_block(
     block: Any,

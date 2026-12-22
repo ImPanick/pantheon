@@ -3844,6 +3844,14 @@ export function buildHostFix(fix) {
   found.className = 'host-fix-found';
   found.textContent = String(fix.found || '');
   box.appendChild(found);
+  if (fix.playbook && fix.playbook.title) {
+    // `B2678`: a playbook's fixed commands, named, so the yes is to it.
+    const book = document.createElement('p');
+    book.className = 'host-fix-check';
+    const params = Object.entries(fix.playbook.params || {}).map(([k, v]) => `${k} ${v}`).join(', ');
+    book.textContent = `Playbook: ${fix.playbook.title}${params ? ` (${params})` : ''}`;
+    box.appendChild(book);
+  }
   const list = document.createElement('ol');
   list.className = 'host-fix-steps';
   (Array.isArray(fix.steps) ? fix.steps : []).forEach((st) => {

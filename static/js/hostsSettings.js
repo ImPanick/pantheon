@@ -26,6 +26,43 @@ let _editing = null;   // the host being edited, or null when adding one
 let _admin = false;
 let _groupsHere = [];     // `B2675`: the groups this person may set up hosts for
 let _installWays = null; // the install's allowed ways in
+let _catalogue = [];     // `B2678`: the starter playbooks
+const LISTS = ['services', 'containers', 'vms', 'cts'];
+const FAMILY_WORDS = { linux: 'Linux', proxmox: 'Proxmox', docker: 'Docker', windows: 'Windows' };
+
+function _drawPlaybooks(host) {
+  const box = $('hosts-playbook-list');
+  if (!box) return;
+  const on = new Set(((host || {}).options || {}).playbooks || []);
+  box.textContent = '';
+  Object.keys(FAMILY_WORDS).forEach((family) => {
+    const books = _catalogue.filter((b) => b.family === family);
+    if (!books.length) return;
+    const group = _el('fieldset', 'hosts-playbook-family');
+    group.appendChild(_el('legend', '', FAMILY_WORDS[family]));
+    books.forEach((b) => {
+      const label = _el('label', 'hosts-check');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = b.id;
+      input.checked = on.has(b.id);
+      label.title = b.steps.join('\n');
+      label.appendChild(input);
+      label.appendChild(_el('span', '', ` ${b.title}${b.destructive ? ' (removes things; never Autopilot)' : ''}`));
+      group.appendChild(label);
+    });
+    box.appendChild(group);
+  });
+  const lists = ((host || {}).options || {}).lists || {};
+  LISTS.forEach((k) => { const n = $(`hosts-list-${k}`); if (n) n.value = (lists[k] || []).join(', '); });
+  const own = $('hosts-own-playbooks');
+  if (own) {
+    const mine = ((host || {}).options || {}).own_playbooks || [];
+    own.value = mine.length ? JSON.stringify(mine.map((b) => ({
+      name: b.name, title: b.title, params: b.params, steps: b.steps, check: b.check, destructive: b.destructive,
+    })), null, 2) : '';
+  }
+}
 
 function _say(text, { error = false } = {}) {
   const out = $('hosts-result');
@@ -110,6 +147,7 @@ function _resetForm() {
   const secret = $('hosts-secret'); if (secret) secret.placeholder = '';
   _showBackend();
   _allowWays();
+  _drawPlaybooks(null);
 }
 
 function _edit(host) {
@@ -127,6 +165,7 @@ function _edit(host) {
   $('hosts-secret').value = '';
   $('hosts-secret').placeholder = host.has_secret ? 'Blank keeps the one stored' : '';
   $('hosts-instances').value = (host.instances || []).join(', ');
+  _drawPlaybooks(host);
   if (_admin) $('hosts-owner').value = host.owner || '';
   if (_admin || _groupsHere.length) $('hosts-group').value = host.group_id || '';
   _allowWays();
@@ -376,6 +415,8 @@ async function _load() {
   if (form) form.hidden = false;
   _admin = !!r.data.admin;
   _groupsHere = r.data.groups || [];
+  _catalogue = r.data.playbooks || [];
+  if (!_editing) _drawPlaybooks(null);
   _installWays = r.data.allowed_backends || null;
   const ownerRow = $('hosts-owner-row');
   if (ownerRow) ownerRow.hidden = !(_admin || _groupsHere.length);
@@ -417,6 +458,12 @@ async function _save() {
     const secret = $('hosts-secret').value;
     if (secret) body.secret = secret;
   }
+  const books = $('hosts-playbook-list');
+  if (books) body.playbooks = Array.from(books.querySelectorAll('input:checked')).map((n) => n.value);
+  body.lists = {};
+  LISTS.forEach((k) => { const n = $(`hosts-list-${k}`); if (n) body.lists[k] = n.value; });
+  const own = ($('hosts-own-playbooks') || {}).value || '';
+  body.own_playbooks = own.trim() ? own : [];
   if (_admin) {
     body.owner = $('hosts-owner').value.trim();
     body.group_id = $('hosts-group').value;

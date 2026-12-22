@@ -609,6 +609,17 @@ def same_login(host: Dict[str, Any]) -> bool:
     return host.get("backend") == "tailscale" and login(host, "diag") == login(host, "change")
 
 
+def root_line_refusal(line: str) -> None:
+    """`SSHError` when `line` is not something the change account may be
+    let run as root: a program by full path and fixed words, never a shell."""
+    words = line.split(" ")
+    if (not _ELEVATE.match(line) or "*" in (words[1] if len(words) > 1 else "")
+            or words[0].endswith(("/sh", "/bash", "/su", "/sudo", "/env", "/python3", "/python"))):
+        raise SSHError(f"“{line}” cannot be run as root by Pantheon: give a program by its full path "
+                       "and fixed words, like /usr/bin/systemctl restart nginx; never a shell, and "
+                       "no wildcard in place of what the program does.")
+
+
 def clean_elevate(raw: Any) -> List[str]:
     """The commands a host's change account may run as root, one per line."""
     items = raw if isinstance(raw, list) else str(raw or "").splitlines()
@@ -617,12 +628,7 @@ def clean_elevate(raw: Any) -> List[str]:
         line = " ".join(str(item or "").split())
         if not line:
             continue
-        words = line.split(" ")
-        if (not _ELEVATE.match(line) or "*" in (words[1] if len(words) > 1 else "")
-                or words[0].endswith(("/sh", "/bash", "/su", "/sudo", "/env", "/python3", "/python"))):
-            raise SSHError(f"“{line}” cannot be run as root by Pantheon: give a program by its full path "
-                           "and fixed words, like /usr/bin/systemctl restart nginx; never a shell, and "
-                           "no wildcard in place of what the program does.")
+        root_line_refusal(line)
         if line not in out:
             out.append(line)
     if len(out) > 40:
@@ -807,7 +813,12 @@ mv /etc/sudoers.d/pantheon-change.tmp /etc/sudoers.d/pantheon-change
 
 
 def elevate_of(host: Dict[str, Any]) -> List[str]:
-    return clean_elevate((host.get("options") or {}).get("elevate") or [])
+    """What the change account may run as root: the owner's own list, then
+    (`B2678`) every line the host's playbooks run as root, with every value
+    its lists allow."""
+    own = clean_elevate((host.get("options") or {}).get("elevate") or [])
+    from src import host_playbooks as P
+    return own + [line for line in P.root_lines(host) if line not in own]
 
 
 def tailscale_setup_script(host: Dict[str, Any]) -> str:

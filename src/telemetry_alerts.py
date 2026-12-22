@@ -334,7 +334,9 @@ def goal_brief(alert: Dict[str, Any]) -> str:
         "failed, a service's journal, errors since the alert started, a container's logs). "
         "Diagnosing only reads.\n") if on_hosts else ""
     fix = (
-        "3. Propose the fix as one host fix call: action fix, the host, found (one line: what is "
+        "3. First list the host's playbooks (host playbooks). If one fits, propose it as one "
+        "host play call: the host, the playbook, its params (each from its listed choices) and "
+        "found. Otherwise propose the fix as one host fix call: action fix, the host, found (one line: what is "
         "wrong and the evidence, with numbers), steps (the exact commands, in order, one per line, "
         "the least that fixes it; prefer reversible ones, and name a service or path exactly), and "
         "check (the diagnose question that proves it worked). The person sees it as an \"Error "

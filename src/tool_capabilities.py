@@ -1302,6 +1302,11 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
         # (`_host_fix_capabilities` narrows it per call; this is its widest).
         "fix": _capabilities(ToolEffect.EXTERNAL_SIDE_EFFECT, ToolEffect.DESTRUCTIVE,
                              result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        # `B2678`. A playbook's list is the host's own settings; playing one
+        # is a fix, narrowed per call by whether the playbook removes things.
+        "playbooks": _capabilities(ToolEffect.READ_PRIVATE),
+        "play": _capabilities(ToolEffect.EXTERNAL_SIDE_EFFECT, ToolEffect.DESTRUCTIVE,
+                              result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
     }),
     "telemetry": MappingProxyType({
         "sources": _capabilities(ToolEffect.READ_PRIVATE),
@@ -1944,17 +1949,23 @@ def asks_every_time(tool_name: Any, content: Any) -> bool:
         args, problem = parse_args(content)
     except Exception:  # noqa: BLE001 — unreadable: ask
         return True
-    return problem is None and args.get("action") == "fix"
+    return problem is None and args.get("action") in ("fix", "play")
 
 
 def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
     """A `host` fix's effects, read from its steps; None for any other action."""
-    from src.agent_tools.hosts_tools import parse_args
+    from src.agent_tools.hosts_tools import parse_args, rendered
     args, problem = parse_args(content)
-    if problem or args.get("action") != "fix":
+    if problem or args.get("action") not in ("fix", "play"):
         return None
     effects = {ToolEffect.EXTERNAL_SIDE_EFFECT}
-    if any(_command_reading("bash", step)[0] is not None for step in args.get("steps") or []):
+    if args["action"] == "play":
+        # `B2678`. A playbook says whether it removes things; one that cannot
+        # be rendered now is read as the widest kind.
+        args, problem = rendered(args)
+        if problem or args.get("destructive"):
+            effects.add(ToolEffect.DESTRUCTIVE)
+    elif any(_command_reading("bash", step)[0] is not None for step in args.get("steps") or []):
         effects.add(ToolEffect.DESTRUCTIVE)
     return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
 

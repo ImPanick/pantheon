@@ -465,6 +465,21 @@ def load(host_id: str) -> Optional[Dict[str, Any]]:
         db.close()
 
 
+def load_by_name(name: Optional[str]) -> Optional[Dict[str, Any]]:
+    """`B2678`. The host called `name`, whoever's, without its credential:
+    what a card shows a playbook's commands from. Reaching it is `pick`'s."""
+    from core.database import ManagedHost
+    wanted = str(name or "").strip().lower()
+    if not wanted:
+        return None
+    db = _session()
+    try:
+        row = db.query(ManagedHost).filter(ManagedHost.name == wanted).first()
+        return _row_dict(row) if row is not None else None
+    finally:
+        db.close()
+
+
 def pick(name: Optional[str], user: Optional[str], *, admin: bool) -> Dict[str, Any]:
     """The enabled host called `name` that `user` may reach, with its
     credential, or `HostError` naming the ones they may."""
@@ -633,6 +648,28 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
     refused = backend_refusal(backend, group_id or None)
     if refused and backend != ex.get("backend"):
         raise HostError(refused)
+    # `B2678`. Its playbooks: the starters ticked, its own, and the lists
+    # their parameters choose from. Kept whatever way in it uses.
+    from src import host_playbooks as P
+    was = ex.get("options") or {}
+    try:
+        picked = P.clean_enabled(data["playbooks"] if "playbooks" in data else was.get("playbooks"))
+        lists = P.clean_lists(data["lists"] if "lists" in data else was.get("lists"))
+        own = P.clean_custom(data["own_playbooks"] if "own_playbooks" in data else was.get("own_playbooks"))
+    except P.PlaybookError as no:
+        raise HostError(str(no))
+    options = {k: v for k, v in options.items() if k not in ("playbooks", "lists", "own_playbooks")}
+    options.update({k: v for k, v in (("playbooks", picked), ("lists", lists), ("own_playbooks", own)) if v})
+    from src import host_ssh as S
+    root = P.root_lines({"options": options})
+    if len(root) > P.MAX_ROOT_LINES:
+        raise HostError(f"Its playbooks would let the change account run {len(root)} commands as root; "
+                        f"at most {P.MAX_ROOT_LINES}. List fewer services or containers.")
+    try:
+        for line in root:
+            S.root_line_refusal(line)
+    except S.SSHError as no:
+        raise HostError(str(no))
     # `B2675`. A group's per-member rights stay with the host while it stays
     # that group's, whatever else the edit changes.
     rights = (ex.get("options") or {}).get("rights")

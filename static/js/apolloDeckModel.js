@@ -188,8 +188,13 @@ export function approvalWords(a) {
 export function fixWords(summary) {
   const s = summary || {};
   const steps = Array.isArray(s.steps) ? s.steps : [];
+  const book = s.playbook && s.playbook.title
+    ? `Playbook: ${s.playbook.title}${Object.keys(s.playbook.params || {}).length
+      ? ` (${Object.entries(s.playbook.params).map(([k, v]) => `${k} ${v}`).join(', ')})` : ''}`
+    : '';
   return {
     title: String(s.title || ''),
+    playbook: book,
     steps: steps.map((st, i) => `${i + 1}. ${st.command}  [${st.tag === 'destructive' ? 'destructive' : 'reversible'}]`),
     check: s.check ? `Then the check: ${s.check}` : '',
     edit: `Don't run that fix on ${s.host || 'the host'}. Propose this instead:\n`

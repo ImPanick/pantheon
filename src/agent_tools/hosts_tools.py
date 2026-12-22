@@ -29,6 +29,14 @@ because the model said it would only read, and it runs without a card.
     the guard, the change account), stops at the first that fails, and then
     the check runs. Every step is a row in the hash-chained audit.
 
+  * **playbooks** (`B2678`, phase H7) — a host's named fixes and the
+    choices each parameter takes.
+  * **play** — a playbook, its parameters and what was found: a fix whose
+    commands are the playbook's, rendered from its fixed templates and the
+    host's own lists, so every command it can run is known before it is
+    proposed. It asks exactly as a fix does, and its card names the playbook.
+    It is the only kind of change Autopilot (phase H8) may make.
+
 Offered to a person who holds `can_use_hosts` (every admin does) and may
 reach at least one host.
 """
@@ -39,7 +47,8 @@ import json
 from typing import Any, Dict, Optional, Tuple
 
 TOOL_NAME = "host"
-ACTIONS = ("hosts", "verbs", "diagnose", "fix")
+ACTIONS = ("hosts", "verbs", "diagnose", "fix", "playbooks", "play")
+CHANGES = ("fix", "play")
 MAX_STEPS = 8
 MAX_STEP_CHARS = 2000
 MAX_FOUND_CHARS = 300
@@ -79,6 +88,10 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
         out["host"] = host
     if action == "fix":
         return _parse_fix(raw, out)
+    if action == "play":
+        return _parse_play(raw, out)
+    if action == "playbooks" and not out.get("host"):
+        return {}, "`playbooks` needs “host”: which host's playbooks to list."
     if action == "diagnose":
         verb = str(raw.get("verb") or raw.get("question") or "").strip().lower()
         if not verb:
@@ -132,6 +145,44 @@ def _parse_fix(raw: Dict[str, Any], out: Dict[str, Any]) -> Tuple[Dict[str, Any]
     return out, None
 
 
+def _parse_play(raw: Dict[str, Any], out: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str]]:
+    """`B2678`. A playbook by name, its parameters, and what was found."""
+    if not out.get("host"):
+        return {}, "`play` needs “host”: the host to fix."
+    book = str(raw.get("playbook") or "").strip()
+    if not book or len(book) > 60:
+        return {}, "`play` needs “playbook”: one of the host's playbooks. `playbooks` lists them."
+    out["playbook"] = book
+    params = raw.get("params") or {}
+    if not isinstance(params, dict) or len(params) > 4 or not all(
+            isinstance(v, (str, int)) and len(str(v)) <= 64 for v in params.values()):
+        return {}, "“params” is an object of the playbook's parameters and the choice for each."
+    out["params"] = {str(k): str(v) for k, v in params.items()}
+    found = " ".join(str(raw.get("found") or raw.get("finding") or "").split())
+    if not found:
+        return {}, ("`play` needs “found”: one line saying what is wrong and the evidence, like "
+                    "“nginx failed at 03:12, the site answers 502”.")
+    out["found"] = found[:MAX_FOUND_CHARS]
+    return out, None
+
+
+def rendered(args: Dict[str, Any], host: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Optional[str]]:
+    """`B2678`. A `play` as the fix it is: its steps and check from the
+    playbook, for the host named (or `host`, as the run resolved it)."""
+    from src import host_playbooks as P
+    from src import hosts as H
+    if host is None:
+        host = H.load_by_name(args.get("host"))
+    if host is None:
+        return {}, f"No host is called “{args.get('host')}”."
+    try:
+        book, steps, check = P.render(host, args["playbook"], args.get("params"))
+    except P.PlaybookError as no:
+        return {}, str(no)
+    return dict(args, steps=steps, check=check, title=book["title"],
+                playbook_id=book.get("id") or book.get("name"), destructive=bool(book["destructive"])), None
+
+
 def step_tag(command: str) -> str:
     """`destructive` when the command deletes or overwrites, or cannot be
     read; `reversible` otherwise. The same reading the approval gate uses."""
@@ -143,12 +194,19 @@ def card_summary(content: Any) -> Optional[Dict[str, Any]]:
     """What the approval card shows for a fix (`B2672`): the header, the
     finding, each step with its tag, and the check. None for anything else."""
     args, problem = parse_args(content)
-    if problem or args.get("action") != "fix":
+    if problem or args.get("action") not in CHANGES:
         return None
+    playbook = None
+    if args["action"] == "play":
+        args, problem = rendered(args)
+        if problem:
+            return None
+        playbook = {"name": args["playbook"], "title": args["title"], "params": args.get("params") or {}}
     check = args.get("check")
+    tags = ["destructive" if (playbook and args.get("destructive")) else step_tag(c) for c in args["steps"]]
     return {"kind": "host_fix", "title": f"Error detected on {args['host']}: {args['found']}",
-            "host": args["host"], "found": args["found"],
-            "steps": [{"command": c, "tag": step_tag(c)} for c in args["steps"]],
+            "host": args["host"], "found": args["found"], "playbook": playbook,
+            "steps": [{"command": c, "tag": t} for c, t in zip(args["steps"], tags)],
             "check": f"{check['verb']} {check['arg']}".strip() if check else "",
             "approve_label": "Resolve all" if len(args["steps"]) > 1 else "Approve"}
 
@@ -163,6 +221,11 @@ def describe(args: Dict[str, Any]) -> str:
     if action == "fix":
         n = len(args.get("steps") or [])
         return f"fix{where}: {args.get('found')} ({n} command{'s' if n != 1 else ''})"
+    if action == "play":
+        params = " ".join(f"{k}={v}" for k, v in (args.get("params") or {}).items())
+        return f"play {args.get('playbook')}{(' ' + params) if params else ''}{where}: {args.get('found')}"
+    if action == "playbooks":
+        return f"list the playbooks{where}"
     arg = f" {args['arg']}" if args.get("arg") else ""
     return f"diagnose {args.get('verb')}{arg}{where}"
 
@@ -239,7 +302,14 @@ async def run_host(content: Any, *, owner: Optional[str],
         return {"error": str(exc), "exit_code": 1}
     if host is None:
         return {"error": "That host is not here any more.", "exit_code": 1}
-    if action == "fix":
+    if action == "playbooks":
+        from src import host_playbooks as P
+        return {"output": P.text_for(host), "exit_code": 0}
+    if action == "play":
+        args, problem = rendered(args, host)
+        if problem:
+            return {"error": problem, "exit_code": 1}
+    if action in CHANGES:
         return await _run_fix(host, args, owner=owner, admin=admin, agent_id=agent_id)
     if action == "verbs":
         result = await H.verbs(host)
@@ -254,7 +324,7 @@ async def run_host(content: Any, *, owner: Optional[str],
 
 
 def _audit(host: Dict[str, Any], owner: Optional[str], agent_id: Optional[str], step: int,
-           command: str, result: Dict[str, Any]) -> None:
+           command: str, result: Dict[str, Any], playbook: Optional[str] = None) -> None:
     """One step of a fix, in the hash-chained audit: the host, the exact
     command, who approved it (the person whose turn ran it), its exit code."""
     from src.events import record_access_audit
@@ -264,7 +334,8 @@ def _audit(host: Dict[str, Any], owner: Optional[str], agent_id: Optional[str], 
                                 "command": command[:MAX_STEP_CHARS], "approved_by": owner or "",
                                 "exit_code": result.get("exit_code"),
                                 "refused": bool(result.get("refused") or result.get("allowed") is False),
-                                "error": str(result.get("error") or "")[:300]})
+                                "error": str(result.get("error") or "")[:300],
+                                **({"playbook": playbook} if playbook else {})})
 
 
 async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optional[str], admin: bool,
@@ -275,11 +346,13 @@ async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optiona
     if not await asyncio.to_thread(H.may_change, host, owner, admin=admin):
         return {"error": f"This account may not change “{host['name']}”. Its owner, holding “Fix hosts”, "
                          "or an admin approves fixes.", "exit_code": 1}
-    lines = [f"Fix on “{host['name']}”: {args['found']}"]
+    lines = [f"Fix on “{host['name']}”: {args['found']}"
+             + (f" (playbook {args['playbook']}: {args['title']})" if args.get("playbook") else "")]
     failed = False
     for n, command in enumerate(args["steps"], 1):
         result = await H.change(host, command)
-        await asyncio.to_thread(_audit, host, owner, agent_id, n, command, result)
+        await asyncio.to_thread(_audit, host, owner, agent_id, n, command, result,
+                                args.get("playbook_id"))
         code = result.get("exit_code")
         if result.get("error") or code not in (0,):
             why = result.get("error") or f"exit {code}"
