@@ -131,6 +131,9 @@ huggingface-hub==1.33.0
 # pictures) and until now pinned only through fastembed. 13.0.0 (2026-10-16)
 # is the first release with none of the fifty-seven advisories pip-audit
 # reports against 12.3.0; it needs Python 3.11, which CI and the image have.
+# `B2639`. CVE-2026-137940 (ImageMath divide by -1) has no fixed release yet;
+# Pantheon never calls ImageMath. An accepted risk reviewed by 2027-01-21
+# (`D-2026-12-22-01`, `.pantheon/dependency-advisories.toml`).
 pillow==13.0.0
 youtube-transcript-api==1.2.6
 # Markdown rendering for research reports (src/visual_report.py).

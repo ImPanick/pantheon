@@ -133,11 +133,11 @@ def test_the_accepted_risks_in_the_policy_are_the_ones_in_the_register(security_
     """Every accepted risk is described in two places, and they have to be the
     same ones. The register is what the blocking job consults; `SECURITY.md` is
     what a reader consults. `B2593` made it more than one: `basicsr` and the
-    four `orjson` advisories."""
+    four `orjson` advisories; `B2639` added Pillow's one."""
     register = tomllib.loads(
         (ROOT / ".pantheon" / "dependency-advisories.toml").read_text(encoding="utf-8"))
     entries = register["advisory"]
-    assert {e["package"] for e in entries} == {"basicsr", "orjson"}, [e["id"] for e in entries]
+    assert {e["package"] for e in entries} == {"basicsr", "orjson", "pillow"}, [e["id"] for e in entries]
     for entry in entries:
         assert f"`{entry['package']}` {entry['version']}" in security_md, entry["package"]
         assert entry["declared_in"] in security_md, entry["declared_in"]

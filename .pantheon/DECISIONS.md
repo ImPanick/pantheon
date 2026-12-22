@@ -4455,3 +4455,33 @@ from documents, mail and web pages. That is why the window is thirty days, not t
 
 A fixed orjson release (pin it, delete the entries; the audit fails on a stale entry), losing
 `chromadb-client`'s need for it, or the review date.
+
+
+---
+
+## D-2026-12-22-01 — Pillow 13.0.0 ships with one open advisory for thirty days
+
+*Row `B2639`. The owner, 2026-12-22, told no fixed Pillow exists: "Record it for 30 days".*
+
+**Decided:** Pantheon keeps `pillow==13.0.0` in `requirements.txt` and records CVE-2026-137940
+(GHSA-rr9w-vmjp-9cg9) as an accepted risk that expires on **2027-01-21**. On that day
+`.pantheon/check-pins.py` fails until somebody checks PyPI again.
+
+### What was measured
+
+`pip-audit (blocking)` failed on every branch from 2026-12-21 on one finding against Pillow
+13.0.0, *"fixed in: none published"*. PyPI's advisory data, read 2026-12-22, puts it on 12.3.0 and
+12.2.0 as well, beside the fifty-seven advisories 13.0.0 cleared (`B1743`).
+
+The bug is in `PIL.ImageMath`'s integer divide and modulo. Pantheon's own code never names
+`ImageMath`, and no installed package but Pillow calls it.
+
+### Why accept rather than wait
+
+A blocking audit that is red on every pull request stops being read. Nothing in Pantheon reaches
+the code, but a dependency could start to, so the window is thirty days, as `orjson`'s is.
+
+### What ends it
+
+A fixed Pillow release (pin it, delete the entry; the audit fails on a stale entry), any caller of
+`ImageMath` with a divide or modulo, or the review date.

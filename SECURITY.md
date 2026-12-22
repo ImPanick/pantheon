@@ -106,6 +106,16 @@ Stated here rather than left for you to find in a scan.
 
 **How far it reaches.** The `loads` bugs need a crafted response from your own Chroma server. The `dumps` bugs are reachable in principle, because documents, mail and web pages you index go into those request bodies. That is why this acceptance lasts thirty days (`D-2026-12-19-01`), not six months: on 2027-01-19 `.pantheon/check-pins.py` fails until someone checks for a fixed orjson again, and the blocking audit fails as soon as one of these advisories stops being reported.
 
+### Accepted risk until 2027-01-21: `pillow` 13.0.0 (CVE-2026-137940)
+
+**What ships.** `requirements.txt` pins `pillow==13.0.0`, which Pantheon uses to open, convert and resize pictures.
+
+**What the bug is.** CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): `PIL.ImageMath`'s integer divide and modulo overflow on `INT32_MIN` divided by `-1`, and the process crashes. A crafted TIFF can carry that value.
+
+**Why it is not fixed.** 13.0.0 is the newest release and the advisory has no fixed version. 12.3.0 and 12.2.0 carry it too, with fifty-seven more.
+
+**How far it reaches.** Only an ImageMath expression with a divide or modulo reaches it, and Pantheon never calls `ImageMath`; opening a crafted TIFF does not. The acceptance lasts thirty days (`D-2026-12-22-01`): on 2027-01-21 `.pantheon/check-pins.py` fails until someone checks for a fixed Pillow again, and the blocking audit fails as soon as the advisory stops being reported.
+
 ## Deployment Guidance
 
 - Sign-in is always on; there is no switch for it. `AUTH_ENABLED` and `LOCALHOST_BYPASS` are ignored since 0.2.0 and named once in the log if set (`D-2026-10-07-02` §2) — remove them from `.env`. What answers before a sign-in is exactly `app.py`'s `AUTH_EXEMPT_EXACT`, `AUTH_EXEMPT_PREFIXES` and `AUTH_EXEMPT_PATTERNS`: the sign-in page `/login` and the `/static` assets it loads; `/api/auth/login`, `logout` and `status`; `/api/auth/setup` (which refuses once any account exists) and `/api/auth/signup` (which refuses while registration is off); the public reads `/api/auth/features`, `/api/auth/settings` (secrets scrubbed) and `/api/auth/integrations/presets` — reads only: an exemption names the methods it covers, and the writes on those paths need an administrator's sign-in (`B542`); `/api/health`, `/api/version`, and `/api/ready`, which tells a caller with no session `ready` and nothing else (`B441`); and `/api/tasks/{id}/webhook/{token}`, whose token is its credential. A bearer API token is a sign-in of its own, a CORS preflight carries no credentials by design, and the agent's own loopback carries a per-process token and is asked about the person it names ([`THREAT_MODEL.md`](THREAT_MODEL.md)).
