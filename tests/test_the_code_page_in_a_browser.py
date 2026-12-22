@@ -920,7 +920,9 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
         if (!out.xamlDrawn) out.xamlMiss = await designMiss();
         if (out.xamlDrawn) {
           out.xamlTitle = await canvas.locator('.xw-title').textContent();
+          await page.locator('.cde-design-item[data-item="x-button"]').scrollIntoViewIfNeeded();
           const item = await page.locator('.cde-design-item[data-item="x-button"]').boundingBox();
+          await canvas.locator('.xw-grid').scrollIntoViewIfNeeded();
           const grid = await canvas.locator('.xw-grid').boundingBox();
           if (item && grid) {
             // The second column of the second row: right of the Border.
@@ -935,7 +937,10 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
             await page.mouse.up();
           }
           out.xamlDropped = await editorWith('<Button Grid.Row="1" Grid.Column="1" Content="Button"/>', 5000);
-          if (!out.xamlDropped) out.xamlDropMiss = { item, grid, ...(await designMiss()) };
+          if (!out.xamlDropped) {
+            out.xamlDropMiss = { item, grid, viewport: page.viewportSize(), ...(await designMiss()) };
+            out.xamlDropMiss.source = await page.evaluate(() => [...document.querySelectorAll('.cm-content')].map((e) => e.textContent).find((t) => t.includes('Hello from XAML')) || null);
+          }
           await canvas.locator('text=Hello from XAML').click();
           await page.waitForTimeout(300);
           out.xamlPicked = await page.evaluate(() => (document.querySelector('.cde-design-tag') || {}).textContent || null);
