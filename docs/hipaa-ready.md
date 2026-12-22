@@ -96,6 +96,11 @@ per label under **Settings → Sensitivity labels**.
 
 - Pantheon does not terminate TLS itself; put it behind a TLS reverse proxy.
   Set the proxy for post-quantum key exchange too (see below).
+- Before the first message of a labeled chat goes to a cloud model provider,
+  its owner sees a notice naming the provider and whether a BAA is on file,
+  and their answer is kept per chat and provider and audited. Every reply in a
+  labeled chat shows whether it was answered locally or by which cloud
+  provider.
 
 ## Post-quantum readiness
 
@@ -123,17 +128,17 @@ keys are what that breaks, so those are what moved:
   `ssl_ecdh_curve` at `auto`, or list the group first
   (`ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;`). Current Chrome, Edge,
   Firefox and Safari offer it.
+- **Notifications about a labeled chat**, its snapshot or a labeled Apollo
+  goal reach phones and mail as one fixed sentence, and the inbox keeps the
+  words. A tool approval waiting in a labeled chat names the tool and nothing
+  it would do. Web Push seals its payload with P-256 (the push standard every
+  browser implements has no post-quantum option), and mail crosses servers you
+  did not choose, so neither carries a labeled chat's words.
 
 Not post-quantum yet, because the standards or the other side are not:
 certificates and other signatures (a signature cannot be recorded now and
-broken later), Web Push payloads (P-256, fixed by the push standard every
-browser implements) and SMTP or IMAP to a mail server that does not offer
-ML-KEM.
-- Before the first message of a labeled chat goes to a cloud model provider,
-  its owner sees a notice naming the provider and whether a BAA is on file,
-  and their answer is kept per chat and provider and audited. Every reply in a
-  labeled chat shows whether it was answered locally or by which cloud
-  provider.
+broken later), the Web Push payloads of unlabeled notifications, and SMTP or
+IMAP to a mail server that does not offer ML-KEM.
 
 ## Retention and disposal
 
