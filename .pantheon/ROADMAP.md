@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2016 | 81 | 0 | **1767** |
-| **Total** | | **2511** | **98** | **3** | **2242** |
+| Backlog | Bugs and hardening found in flight | 2018 | 81 | 0 | **1769** |
+| **Total** | | **2513** | **98** | **3** | **2244** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### A host's history, and host access in the threat model (2026-12-22)
+
+**2513 tracked, 2244 done.** `B2685`–`B2686`, phase H9, the last of the host-access plan. Each host's *History* in Settings → Host access, read from the access audit, and host access written into `THREAT_MODEL.md`, `SECURITY.md` and `docs/deployment.md`. Branch `claude/host-access-h9`, into dev.
 
 ### Autopilot runs a host's playbooks while you are away (2026-12-22)
 
@@ -25222,3 +25226,5 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2682** **Nothing bounded what an unattended fix could do in an hour.** One change in flight per host, at most 3 an hour per host, one host per run; past a limit the play is asked as a card, not refused. A failed check, or a host that refuses (its hold file, its guard), stops Autopilot on that host and pages the person and their backup; two failed fixes do too; it stays stopped there until someone turns it back on. A claim that never reaches the host gives its slot back. Verify: `tests/test_autopilot_runs_a_hosts_playbooks_while_you_are_away.py::test_three_an_hour_on_a_host_then_it_asks`, `::test_a_failed_check_stops_it_on_that_host_and_pages`, `::test_a_host_that_refuses_stops_it_at_once_and_two_failures_do_too`. — agent:`host-access`
 - [x] **B2683** **There was no switch to stop it.** Off never asks: one tap in Apollo's pane while a window is on, *Turn Autopilot off* on every Autopilot notice (the service worker's action), Settings → Host access (a window, or one host of it), the admin's *Turn every window off*, and on the host its hold file. Verify: `tests/test_autopilot_runs_a_hosts_playbooks_while_you_are_away.py::test_anyone_who_may_fix_a_host_in_it_turns_it_off_and_it_never_asks`, `::test_the_admin_turns_every_window_off`, `::test_the_routes_turn_it_on_and_off_for_a_person_only`. — agent:`host-access`
 - [x] **B2684** **What ran unattended had to be read back from logs.** Every step Autopilot runs is in the access audit as approved by Autopilot with its window and maker named, each play is a notice in the person's inbox and on their devices (kind *autopilot*, which they can mute), each window sends a daily digest and a note when it ends. Verify: `tests/test_autopilot_runs_a_hosts_playbooks_while_you_are_away.py::test_inside_a_window_a_play_runs_checks_and_says_so`, `::test_a_window_ends_on_its_own_and_sends_a_digest_each_day`. — agent:`host-access`
+- [x] **B2685** **Every change to a host was in the audit, and nothing showed one host's rows.** The plan the owner approved, his go 2026-12-22: *"Knock them out"*; the plan's *"Per-host command history view"*. Settings → Host access → a host's *History*: each command run on it (the exact text, how it ended, who or what approved it, the playbook), each answer to a fix on it, its set-up, edits and rights, and Autopilot on and off, newest first, read from the hash-chained access audit (`hosts.history`, `GET /api/hosts/{id}/history`, to whoever reaches the host). Also: a step's exit status had been dropped by the audit's own cleaner (it drops any key with "code" in it), so it is kept as `exit`. Verify: `tests/test_a_hosts_history_is_read_from_the_audit.py`, `tests/test_an_error_detected_on_a_host_is_fixed_once_approved.py::test_the_audit_keeps_each_steps_exit_status`. — agent:`host-access`
+- [x] **B2686** **Host access was in the setup guide alone.** `THREAT_MODEL.md` § Host Access (the two tiers and what holds each, the ways in and what Pantheon holds, who, the adversary, the record, what is not covered), `SECURITY.md` § Deployment Guidance (the hold file, source addresses, the runner's port, why the KRL answers without a sign-in), and `docs/deployment.md` § Host access (the runner's port, the Tailscale profile, more than one copy). — agent:`host-access`

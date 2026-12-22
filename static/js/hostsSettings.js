@@ -222,6 +222,38 @@ function _row(host) {
     const r = await _call('POST', `/api/hosts/${encodeURIComponent(host.id)}/test`);
     line.textContent = r.ok ? r.data.sentence : r.sentence;
   }));
+  // `B2685`. What was done to it: each command, who or what approved it,
+  // how it ended; set-up, rights and Autopilot. Read from the audit.
+  if (!host.local) {
+    const past = _el('div', 'hosts-history');
+    past.hidden = true;
+    row.appendChild(_btn('History', async () => {
+      if (!past.hidden) { past.hidden = true; return; }
+      past.hidden = false;
+      past.textContent = 'Reading\u2026';
+      const r = await _call('GET', `/api/hosts/${encodeURIComponent(host.id)}/history`);
+      past.textContent = '';
+      if (!r.ok) { past.appendChild(_el('p', 'hosts-test-line git-settings-error', r.sentence)); return; }
+      const rows = r.data.history || [];
+      if (!rows.length) { past.appendChild(_el('p', 'hosts-test-line', 'Nothing has been done to this host yet.')); return; }
+      rows.forEach((h) => {
+        const when = h.at ? new Date(h.at).toLocaleString() : '';
+        const line = _el('div', 'hosts-history-row' + (h.action === 'host_change' && (h.exit_code !== 0 || h.refused) ? ' hosts-history-failed' : ''));
+        line.appendChild(_el('span', 'hosts-history-when', when));
+        if (h.action === 'host_change') {
+          line.appendChild(_el('code', '', h.command));
+          const how = h.refused ? 'refused by the host' : (h.exit_code === 0 ? 'exit 0' : `failed (${h.error || `exit ${h.exit_code}`})`);
+          line.appendChild(_el('span', 'hosts-history-who',
+            `${how} \u00b7 approved by ${h.approved_by || h.actor}${h.playbook ? ` \u00b7 playbook ${h.playbook.split('#')[0]}` : ''}`));
+        } else {
+          const extra = h.decision ? ` (${h.decision === 'deny' ? 'dismissed' : 'approved'})` : (h.right ? ` (${h.subject}: ${h.right})` : '');
+          line.appendChild(_el('span', 'hosts-history-who', `${h.actor || 'Pantheon'} ${h.words}${extra}`));
+        }
+        past.appendChild(line);
+      });
+    }));
+    row.appendChild(past);
+  }
   if (host.backend === 'runner' && !host.local) {
     const file = _el('pre', 'hosts-setup-script');
     file.hidden = true;

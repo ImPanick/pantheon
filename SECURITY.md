@@ -131,6 +131,7 @@ Stated here rather than left for you to find in a scan.
 - Leave high-risk agent tools restricted to admins: shell, Python, file read/write, email send/read, MCP, app API, task/skill/memory management, settings, tokens, and model serving.
 - Rotate API keys, webhook secrets, and Pantheon API tokens if they appear in logs, screenshots, demos, or shared chats.
 - Treat shell, model-serving, MCP, email, calendar, and vault features as privileged admin functionality.
+- Host access (Settings → Host access): keep the change tier's account unprivileged and list only what fixes may run as root; touch `/etc/pantheon/hold` on a host to stop Pantheon changing it; set the SSH certificates' *source addresses* to where Pantheon reaches hosts from; and keep the runner's port (`PANTHEON_RUNNER_PORT`) reachable only from the hosts that dial it. `/api/hosts/ssh/krl/{token}` answers without a sign-in by design: hosts fetch the revocation list with that token, and it holds only revoked serials.
 - Common internal-only ports are Pantheon `7000`, SearXNG `8080`, ntfy `8091`, ChromaDB `8100`, Ollama `11434`, and local model/provider APIs such as `8000-8020`.
 
 ## Publishing A Fork

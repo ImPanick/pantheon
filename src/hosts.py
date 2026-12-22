@@ -523,6 +523,42 @@ def may_answer_fix(summary: Optional[Dict[str, Any]], owner: Optional[str], user
         and may_change(host, user, admin=admin)
 
 
+HISTORY_ACTIONS = {
+    "host_change": "ran", "host_fix_answered": "answered a fix", "host_registered": "set it up",
+    "host_changed": "edited it", "host_removed": "removed it", "host_right_set": "set who may fix it",
+    "autopilot_on": "turned Autopilot on", "autopilot_off": "turned Autopilot off",
+    "autopilot_host_on": "turned Autopilot back on here", "autopilot_host_off": "stopped Autopilot here",
+}
+
+
+def history(host: Dict[str, Any], *, limit: int = 100) -> List[Dict[str, Any]]:
+    """`B2685`. What was done to `host`, newest first, from the hash-chained
+    access audit: each command run on it (the exact text, its exit code, who
+    or what approved it, the playbook), each answer to a fix on it, its
+    set-up, edits and rights, and Autopilot turned on or off for it. Rows
+    are read as written; nothing here can change one."""
+    from src.events import access_audit_rows
+    name, hid = host.get("name"), host.get("id")
+    out = []
+    for row in access_audit_rows(limit=5000):
+        action = row.get("action")
+        if action not in HISTORY_ACTIONS:
+            continue
+        detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+        hosts = detail.get("hosts") if isinstance(detail.get("hosts"), list) else []
+        if not (detail.get("host") == name or row.get("subject_id") == hid or name in hosts):
+            continue
+        out.append({"at": row.get("ts"), "action": action, "words": HISTORY_ACTIONS[action],
+                    "actor": row.get("actor") or "", "command": detail.get("command") or "",
+                    "exit_code": detail.get("exit"), "approved_by": detail.get("approved_by") or "",
+                    "playbook": detail.get("playbook") or "", "refused": bool(detail.get("refused")),
+                    "error": detail.get("error") or "", "decision": detail.get("decision") or "",
+                    "right": detail.get("right") or "", "subject": row.get("subject") or ""})
+        if len(out) >= limit:
+            break
+    return out
+
+
 # ── telemetry's alerts ───────────────────────────────────────────────────────
 
 def _instance_names(instance: str) -> List[str]:

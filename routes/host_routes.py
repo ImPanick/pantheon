@@ -387,6 +387,17 @@ def setup_host_routes() -> APIRouter:
         return {"ok": True, "sentence": f"“{host['name']}” answers {count} diagnose questions.",
                 "verbs": result.get("verbs") or []}
 
+    @router.get("/{host_id}/history")
+    async def host_history(host_id: str, request: Request):
+        """`B2685`. Everything done to a host, newest first, from the access
+        audit, to anyone who may reach it."""
+        from src import hosts as H
+        person, admin = await _person(request)
+        host = await asyncio.to_thread(H.load, host_id)
+        if host is None or not await asyncio.to_thread(H.reaches, host, person, admin=admin):
+            raise HTTPException(404, "That host is not here any more.")
+        return {"history": await asyncio.to_thread(H.history, host)}
+
     @router.post("/{host_id}/enroll")
     async def host_enroll(host_id: str, request: Request):
         """A runner host's enrollment file: a new key and certificate, which
