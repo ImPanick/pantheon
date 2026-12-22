@@ -46,9 +46,10 @@ from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
 
-BACKENDS = ("netagent", "ssh")
+BACKENDS = ("netagent", "ssh", "runner")
 BACKEND_WORDS = {"netagent": "the network agent on that machine",
-                 "ssh": "SSH, with a five-minute certificate"}
+                 "ssh": "SSH, with a five-minute certificate",
+                 "runner": "its runner, which dials Pantheon"}
 PRIVILEGE = "can_use_hosts"
 LOCAL_ID = "this-host"
 LOCAL_NAME = "this-host"
@@ -319,8 +320,13 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
                             "user name or path in it.")
         if not secret and not keeps_secret:
             raise HostError("Paste the token the network agent printed when it first started.")
-    else:
+    elif backend == "ssh":
         base, options, secret, keeps_secret = _ssh_fields(data, address, options)
+    else:
+        # `B2666`. A runner dials in, so there is no address to keep and no
+        # secret: its certificate's serial (`options`) is set by enrolling.
+        base, secret, keeps_secret = "", "", False
+        options = {"serial": options["serial"]} if options.get("serial") else {}
     instances = _clean_instances(data["instances"] if "instances" in data else ex.get("instances"))
     owner = str(data.get("owner") if "owner" in data else ex.get("owner") or "").strip()
     group_id = str(data.get("group_id") if "group_id" in data else ex.get("group_id") or "").strip()
@@ -403,6 +409,23 @@ def save_host(data: Dict[str, Any], host_id: Optional[str] = None) -> Dict[str, 
         db.close()
 
 
+def set_options(host_id: str, changes: Dict[str, Any]) -> None:
+    """Merge `changes` into a host's options: what a backend records about
+    itself, such as the runner certificate enrolling issued (`B2666`)."""
+    from core.database import ManagedHost
+    db = _session()
+    try:
+        row = db.query(ManagedHost).filter(ManagedHost.id == host_id).first()
+        if row is None:
+            raise HostError("That host is not here any more.")
+        options = _json_dict(row.options)
+        options.update(changes)
+        row.options = json.dumps(options, sort_keys=True)
+        db.commit()
+    finally:
+        db.close()
+
+
 def delete_host(host_id: str) -> bool:
     if host_id == LOCAL_ID:
         raise HostError("This host is the network agent in Settings → Networks; remove it there.")
@@ -434,6 +457,9 @@ async def diagnose(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, 
     if host.get("backend") == "ssh":
         from src import host_ssh as S
         return await S.run(host, "diag", f"{verb} {arg}".strip())
+    if host.get("backend") == "runner":
+        from src import host_runner as R
+        return await R.run(host, verb, arg)
     return {"error": f"“{host.get('name')}” is reached by {host.get('backend')}, which this "
                      "Pantheon cannot ask yet.", "exit_code": 1}
 

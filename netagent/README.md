@@ -110,6 +110,28 @@ The same table is the forced command an SSH certificate's diagnose principal
 runs: `python3 -m netagent.diag` reads the question from
 `SSH_ORIGINAL_COMMAND`.
 
+## The runner
+
+`python3 -m netagent.runner` answers the same table without listening on
+anything: it dials Pantheon (`PANTHEON_RUNNER_PORT` on the Pantheon side)
+and waits for questions, for a host behind NAT or one whose owner will not
+open a port. Pantheon issues its key and certificate; in Settings → Host
+access, add the host as *Runner*, press **Enroll**, and on the host:
+
+```
+python3 -m netagent.runner --enroll pantheon-runner.txt   # once; then delete the file
+python3 -m netagent.runner                                # keep it running
+python3 -m netagent.runner --hold                         # connected, refusing every question
+```
+
+It keeps the key in `~/.pantheon-runner` (`--state-dir`), readable by its
+own account only. The connection is mutual TLS 1.3 with ML-DSA-65
+certificates and the X25519MLKEM768 key exchange; Python 3.14 cannot choose
+the group, so the runner starts itself again with an OpenSSL configuration
+that allows only that one. It needs OpenSSL 3.5 or later and says so on
+anything older. Enrolling the host again, or removing it, cuts the runner
+off within seconds.
+
 ## The allowlist
 
 **This is the boundary, and it is set here rather than in Pantheon.** `P17-02`:

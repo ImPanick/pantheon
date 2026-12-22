@@ -4521,3 +4521,30 @@ refusal stands for stored keys and does not cover this:
 for every host until it is rolled over — the same blast radius as the install key that seals it.
 **What would reopen it:** a released OpenSSH post-quantum signature (move the CA to it), or a need
 for any tier but diagnose (H5 adds a change tier through its own principal and its own approval).
+
+---
+
+## D-2026-12-22-03 — the outbound runner requires ML-KEM through a TLS process of its own
+
+*Rows `B2666`–`B2668`, phase H3 of the host-access plan. The owner, 2026-12-22: "Knock them out";
+2026-12-20: "All encryption should incorporate post-quantum".*
+
+**Decided:** a host that dials Pantheon does so over mutual TLS 1.3 with ML-DSA-65 certificates from
+a runner CA Pantheon keeps sealed, and the key exchange must be X25519MLKEM768: a runner or a
+listener that cannot agree to it fails the handshake. Both ends therefore need OpenSSL 3.5; a host
+without it is reached by SSH (`D-2026-12-22-02`), which needs only OpenSSH 9.0 for sntrup761.
+
+**Why a process of its own.** Python 3.14's `ssl` cannot set key-exchange groups
+(`SSLContext.set_groups` is 3.15) and OpenSSL 3.5 still accepts X25519 when asked. The only way to
+require the hybrid group today is OpenSSL's configuration (`Groups = X25519MLKEM768`), which is
+process-wide; Pantheon's own process makes TLS connections that must not be narrowed (a model
+server, a mail server, Postgres). So the listener is `src/host_runner_tls.py`, a stdlib process
+started with that configuration, holding only its certificate, and relaying each connection to
+Pantheon on loopback with the peer's name and serial and a per-start secret. The runner does the
+same on the host by starting itself again. When the image moves to Python 3.15, `set_groups` is used
+in both places as well; the process stays, because it costs little and keeps the listener's key out
+of Pantheon's memory.
+
+**What it costs:** a port to publish, a second process, and OpenSSL 3.5 on every runner host.
+**What would reopen it:** Python 3.15 in the image and on hosts (fold the listener back in if
+wanted), or a reason to accept a runner without ML-KEM — which the owner's standing ask rules out.

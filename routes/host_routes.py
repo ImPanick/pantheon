@@ -13,6 +13,10 @@ screen, not by a script holding a token.
 here or imported), the key fetch a host form pins, each SSH host's setup
 script, and the revocation list a set-up host fetches by a path secret —
 the one route here that answers before a sign-in (`AUTH_EXEMPT_PATTERNS`).
+
+`B2667` adds the outbound runner: whether its listener is up and which
+library carries it, and each runner host's enrollment file, issued anew on
+each ask and shown once.
 """
 from __future__ import annotations
 
@@ -171,13 +175,30 @@ def setup_host_routes() -> APIRouter:
         return Response(body, media_type="application/octet-stream",
                         headers={"Cache-Control": "no-store"})
 
+    # ── the outbound runner (`B2667`) ──────────────────────────────────────
+
+    @router.get("/runner")
+    async def runner_state(request: Request):
+        """Whether the listener runners dial is up, on which port, and the
+        TLS library that carries it."""
+        from src import host_runner as R
+        await _person(request)
+        return {"runner": await asyncio.to_thread(R.state)}
+
     @router.get("")
     async def list_hosts(request: Request):
+        from src import host_runner as R
         from src import hosts as H
         person, admin = await _person(request)
         hosts = await asyncio.to_thread(H.list_hosts, person, admin=admin)
-        return {"hosts": [{k: v for k, v in h.items() if k != "secret"} for h in hosts],
-                "backends": list(H.BACKENDS), "admin": admin}
+        out = []
+        for h in hosts:
+            h = {k: v for k, v in h.items() if k != "secret"}
+            if h.get("backend") == "runner":
+                h["runner"] = await asyncio.to_thread(R.link, h["id"])
+                h["enrolled"] = bool((h.get("options") or {}).get("serial"))
+            out.append(h)
+        return {"hosts": out, "backends": list(H.BACKENDS), "admin": admin}
 
     @router.post("")
     async def add_host(request: Request):
@@ -229,6 +250,22 @@ def setup_host_routes() -> APIRouter:
         count = len(result.get("verbs") or [])
         return {"ok": True, "sentence": f"“{host['name']}” answers {count} diagnose questions.",
                 "verbs": result.get("verbs") or []}
+
+    @router.post("/{host_id}/enroll")
+    async def host_enroll(host_id: str, request: Request):
+        """A runner host's enrollment file: a new key and certificate, which
+        refuses any it was issued before. Shown once."""
+        from urllib.parse import urlsplit
+        from src import host_runner as R
+        from src.public_origin import public_origin
+        person, admin = await _person(request)
+        host = await _mine(host_id, person, admin)
+        try:
+            text = await asyncio.to_thread(R.enroll, host, urlsplit(public_origin(request)).hostname or "")
+        except R.RunnerError as no:
+            raise HTTPException(400, str(no))
+        logger.info("runner host %r enrolled by %s", host["name"], person)
+        return PlainTextResponse(text, headers={"Cache-Control": "no-store"})
 
     @router.get("/{host_id}/setup")
     async def host_setup(host_id: str, request: Request):

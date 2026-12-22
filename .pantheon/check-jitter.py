@@ -78,6 +78,10 @@ _REQUEST_SCOPED = ("Request-scoped: starts when a person does something, ends "
 
 # (file, enclosing function) -> why this one is exempt.
 ALLOWED = {
+    ("src/host_runner.py", "_converse"):
+        "One connected runner's loop (`B2666`), half a second between looks "
+        "at its own queue in this install's database; it calls no provider, "
+        "and a question should reach the host as soon as it is asked.",
     ("src/agent_tools/subprocess_tools.py", "_progress_emitter"): _REQUEST_SCOPED,
     ("src/ai_interaction.py", "_poll_progress"): _REQUEST_SCOPED,
     ("routes/chat_routes.py", "stream_with_save"): _REQUEST_SCOPED,

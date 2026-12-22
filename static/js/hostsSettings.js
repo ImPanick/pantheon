@@ -13,9 +13,14 @@
 // key its owner pins (typed, or fetched and compared), and a setup script its
 // owner reads and runs there. The CA card says which key exchanges this
 // server offers; an admin makes or imports the CA there and rolls it over.
+//
+// `B2668`. A runner host has no address: its owner presses Enroll, copies
+// the file shown once to the host, and starts `python3 -m netagent.runner`
+// there. Its row says whether the runner is connected now.
+let _runner = null;   // GET /api/hosts/runner: the listener's port and library
 
 const $ = (id) => document.getElementById(id);
-const BACKEND_WORDS = { netagent: 'network agent', ssh: 'SSH' };
+const BACKEND_WORDS = { netagent: 'network agent', ssh: 'SSH', runner: 'runner' };
 let _wired = false;
 let _editing = null;   // the host being edited, or null when adding one
 let _admin = false;
@@ -70,9 +75,14 @@ function _backend() {
 // pinned key, or a network agent's URL and token.
 function _showBackend() {
   const ssh = _backend() === 'ssh';
+  const runner = _backend() === 'runner';
+  $('hosts-address-row').hidden = runner;
+  const note = $('hosts-runner-note');
+  note.hidden = !runner;
+  if (runner) note.textContent = _runnerSentence();
   $('hosts-port-field').hidden = !ssh;
   $('hosts-key-row').hidden = !ssh;
-  $('hosts-secret-field').hidden = ssh;
+  $('hosts-secret-field').hidden = ssh || runner;
   $('hosts-address-label').textContent = ssh ? 'Address' : 'Network agent\u2019s address';
   $('hosts-address').placeholder = ssh ? '10.0.0.5' : 'http://10.0.0.5:7010';
   if (!ssh) { const k = $('hosts-key-line'); if (k) k.hidden = true; }
@@ -117,6 +127,17 @@ function _edit(host) {
   $('hosts-address').focus();
 }
 
+function _runnerSentence() {
+  if (!_runner) return '';
+  if (!_runner.port) {
+    return 'The runner listener is off. An admin sets PANTHEON_RUNNER_PORT (and publishes that port) and restarts Pantheon.';
+  }
+  if (!_runner.library_ok) return `${_runner.library} on this server has no ML-KEM; the runner listener needs OpenSSL 3.5.`;
+  const where = _runner.address || `port ${_runner.port}`;
+  const up = _runner.running ? `Listening on ${where}, ${_runner.group} required.` : `Not listening: ${_runner.problem || 'starting'}.`;
+  return `${up} Save the host, press Enroll, copy the file to the host, and run python3 -m netagent.runner --enroll FILE, then python3 -m netagent.runner.`;
+}
+
 function _whose(host) {
   if (host.local) return 'the machine Pantheon\u2019s network agent runs on (Settings \u2192 Networks)';
   if (host.group_id) return 'a group\u2019s';
@@ -129,8 +150,14 @@ function _row(host) {
   const text = _el('div', 'git-host-text');
   text.appendChild(_el('span', 'git-host-name', host.name));
   const also = (host.instances || []).length ? ` · telemetry calls it ${host.instances.join(', ')}` : '';
-  text.appendChild(_el('span', 'git-host-sub',
-    `${BACKEND_WORDS[host.backend] || host.backend} at ${host.address} · ${_whose(host)}${also}`));
+  let how = `${BACKEND_WORDS[host.backend] || host.backend} at ${host.address}`;
+  if (host.backend === 'runner') {
+    const link = host.runner || {};
+    how = !host.enrolled ? 'runner, not enrolled yet'
+      : link.connected ? `runner, connected${(link.about || {}).held ? ' and held by its owner' : ''}`
+        : 'runner, not connected';
+  }
+  text.appendChild(_el('span', 'git-host-sub', `${how} · ${_whose(host)}${also}`));
   row.appendChild(text);
   const line = _el('p', 'hosts-test-line', '');
   line.hidden = true;
@@ -140,6 +167,35 @@ function _row(host) {
     const r = await _call('POST', `/api/hosts/${encodeURIComponent(host.id)}/test`);
     line.textContent = r.ok ? r.data.sentence : r.sentence;
   }));
+  if (host.backend === 'runner' && !host.local) {
+    const file = _el('pre', 'hosts-setup-script');
+    file.hidden = true;
+    row.appendChild(_btn(host.enrolled ? 'Enroll again' : 'Enroll', async () => {
+      let res;
+      try {
+        res = await fetch(`/api/hosts/${encodeURIComponent(host.id)}/enroll`,
+          { method: 'POST', credentials: 'same-origin' });
+      } catch (_) {
+        line.hidden = false;
+        line.textContent = "Pantheon's server did not answer.";
+        return;
+      }
+      if (!res.ok) {
+        let detail = 'That was not done.';
+        try { detail = (await res.json()).detail || detail; } catch (_) { /* not JSON */ }
+        line.hidden = false;
+        line.textContent = detail;
+        return;
+      }
+      file.textContent = await res.text();
+      file.hidden = false;
+      line.hidden = false;
+      line.textContent = `Shown once. Save it on \u201c${host.name}\u201d as pantheon-runner.txt, run `
+        + 'python3 -m netagent.runner --enroll pantheon-runner.txt, delete the file, then keep '
+        + 'python3 -m netagent.runner running. Any runner enrolled before is refused now.';
+    }));
+    row.appendChild(file);
+  }
   if (host.backend === 'ssh') {
     const script = _el('pre', 'hosts-setup-script');
     script.hidden = true;
@@ -239,6 +295,8 @@ async function _save() {
   if (body.backend === 'ssh') {
     body.port = Number($('hosts-port').value || 22);
     body.host_key = $('hosts-host-key').value.trim();
+  } else if (body.backend === 'runner') {
+    delete body.address;
   } else {
     const secret = $('hosts-secret').value;
     if (secret) body.secret = secret;
@@ -252,9 +310,11 @@ async function _save() {
     : await _call('POST', '/api/hosts', body);
   $('hosts-secret').value = '';
   if (!r.ok) { _say(r.sentence, { error: true }); return; }
-  const added = r.data.host.backend === 'ssh'
-    ? `Added \u201c${r.data.host.name}\u201d. Press Setup script, run it there as root, then press Test.`
-    : `Added \u201c${r.data.host.name}\u201d. Press Test to ask it what it answers.`;
+  const next = {
+    ssh: 'Press Setup script, run it there as root, then press Test.',
+    runner: 'Press Enroll and follow the steps it shows.',
+  }[r.data.host.backend] || 'Press Test to ask it what it answers.';
+  const added = `Added \u201c${r.data.host.name}\u201d. ${next}`;
   _say(_editing ? `Saved \u201c${r.data.host.name}\u201d.` : added);
   _resetForm();
   await _load();
@@ -313,6 +373,12 @@ function _drawCa(data) {
   $('hosts-ca-mlkem').checked = !!ca.mlkem_only;
 }
 
+async function _loadRunner() {
+  const r = await _call('GET', '/api/hosts/runner');
+  _runner = r.ok ? r.data.runner : null;
+  _showBackend();
+}
+
 async function _loadCa() {
   const r = await _call('GET', '/api/hosts/ssh');
   if (!r.ok) { $('hosts-ca-card').hidden = true; return; }
@@ -362,5 +428,8 @@ export async function open() {
     _showBackend();
   }
   await _load();
-  if (!$('hosts-body').hidden) await _loadCa();
+  if (!$('hosts-body').hidden) {
+    await _loadCa();
+    await _loadRunner();
+  }
 }
