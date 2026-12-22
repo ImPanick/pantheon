@@ -30,7 +30,7 @@ def _import_contacts(tmp_path, monkeypatch):
     sys.modules.pop("src.secret_storage", None)
     from src import secret_storage
     monkeypatch.setattr(secret_storage, "_KEY_PATH", tmp_path / ".app_key")
-    monkeypatch.setattr(secret_storage, "_fernet", None)
+    monkeypatch.setattr(secret_storage, "_ring", None)
 
     sys.modules.pop("routes.contacts_routes", None)
     from routes import contacts_routes

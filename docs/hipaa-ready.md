@@ -95,6 +95,40 @@ per label under **Settings → Sensitivity labels**.
 ## 164.312(e) Transmission security
 
 - Pantheon does not terminate TLS itself; put it behind a TLS reverse proxy.
+  Set the proxy for post-quantum key exchange too (see below).
+
+## Post-quantum readiness
+
+The worry is someone recording traffic or copying the data folder today and
+decrypting it once a quantum computer can. Key exchange and short symmetric
+keys are what that breaks, so those are what moved:
+
+- **Saved secrets** (provider keys, mail and git passwords, tokens, vault
+  items, webhook secrets) are sealed with AES-256-GCM. Values saved before are
+  AES-128 (Fernet) and still open; **Admin → Keys → Rotate keys** seals them
+  again, and the Keys card counts any left.
+- **Labeled chats** were already AES-256-GCM with 256-bit keys, all wrapped by
+  symmetric keys. A strict label's key under 32 bytes is flagged short.
+- **Pantheon's own connections** (cloud models, mail, CalDAV, sign-on,
+  webhooks, telemetry, a remote workstation) offer the hybrid group
+  X25519MLKEM768 (ML-KEM-768 with X25519) whenever Python's OpenSSL is 3.5 or
+  later, which the Docker image is. A server that does not support it gets
+  X25519. Admin → Keys says which applies to your install; a native install on
+  an older OpenSSL (Ubuntu 24.04's system Python, for one) is classical only.
+- **A remote workstation** needs OpenSSL 3.5 on its own machine too; the
+  installer says whether it has it, and the link is TLS 1.3 only.
+- **Your reverse proxy** decides what browsers get. Caddy 2.10 and later,
+  and Traefik built with Go 1.24 or later, offer X25519MLKEM768 by default.
+  nginx and HAProxy need to be built on OpenSSL 3.5; leave nginx's
+  `ssl_ecdh_curve` at `auto`, or list the group first
+  (`ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;`). Current Chrome, Edge,
+  Firefox and Safari offer it.
+
+Not post-quantum yet, because the standards or the other side are not:
+certificates and other signatures (a signature cannot be recorded now and
+broken later), Web Push payloads (P-256, fixed by the push standard every
+browser implements) and SMTP or IMAP to a mail server that does not offer
+ML-KEM.
 - Before the first message of a labeled chat goes to a cloud model provider,
   its owner sees a notice naming the provider and whether a BAA is on file,
   and their answer is kept per chat and provider and audited. Every reply in a

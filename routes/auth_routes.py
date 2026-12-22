@@ -1546,10 +1546,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
 
     @router.get("/keys")
     async def key_status(request: Request):
-        """Whether a key rotation was left open. Admin only."""
+        """Whether a key rotation was left open, how saved secrets are sealed
+        (`B2626`). Admin only. The count reads the database, so off the loop."""
         require_admin(request)
         from src.key_rotation import status
-        return status(_data_dir())
+        return await asyncio.to_thread(status, _data_dir())
 
     @router.post("/keys/rotate")
     async def rotate_keys(body: RotateKeysRequest, request: Request):

@@ -64,7 +64,7 @@ def cli(tmp_path, monkeypatch):
     from src import secret_storage
 
     monkeypatch.setattr(secret_storage, "_KEY_PATH", tmp_path / ".app_key")
-    monkeypatch.setattr(secret_storage, "_fernet", None)
+    monkeypatch.setattr(secret_storage, "_ring", None)
 
     server_py = tmp_path / "tiny_server.py"
     server_py.write_text(TINY_SERVER, encoding="utf-8")
