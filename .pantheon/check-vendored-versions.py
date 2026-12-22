@@ -523,7 +523,7 @@ VENDORED = [
         "v6.44.2",
         build="cd scripts/codemirror && npm ci && npm run build",
         files={"static/lib/codemirror/codemirror.min.js":
-               "89183cb306a0846012bb1db13d6c47403422ea2443d57154921ddfe4cc11dc72"},
+               "aaa3eefd5add6a37ff00de0acfaf2414f4007c3002d50f61e4dd16e3463dacdf"},
         note="`code-ide` P2 (B2321), the Code surface's editor. Built, not "
              "upstream's bytes: CodeMirror 6 ships ES modules that import "
              "each other by package name, so esbuild bundles "
@@ -546,7 +546,15 @@ VENDORED = [
              "TaskList, Strikethrough from @lezer/markdown 1.8.3, already "
              "bundled under lang-markdown) for the documents editor's Visual "
              "view; no package changed, and the new bytes are the same on "
-             "every `npm ci && npm run build` (measured three times).",
+             "every `npm ci && npm run build` (measured three times). "
+             "`code-ide` P33 (B2640, 2026-12-22) adds the parsers for Vue "
+             "(lang-vue 0.1.3), Angular (lang-angular 0.1.4), SCSS and Sass "
+             "(lang-sass 6.0.2, @lezer/sass), Less (lang-less 6.0.2), Jinja "
+             "(lang-jinja 6.0.1), Liquid (lang-liquid 6.3.4) and Svelte "
+             "(@replit/codemirror-lang-svelte 6.0.0), every one MIT and at npm "
+             "`latest` that day, and exports legacy-modes' F# and Visual "
+             "Basic; one copy of state, language and the Lezer runtime still, "
+             "and the same bytes on two builds.",
     ),
     Vendored(
         "xterm.js", "@xterm/xterm", "6.0.0", "2026-12-02",

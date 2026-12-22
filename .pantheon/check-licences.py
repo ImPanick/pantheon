@@ -926,8 +926,9 @@ INVENTORY = [
     # one file with esbuild (`scripts/codemirror/`); its packages come from the
     # build record, `.pantheon/vendored-builds/codemirror.json`. Every one is
     # Marijn Haverbeke's MIT text (the two `@replit` keymaps are forks of his
-    # CodeMirror 5 code and carry his notice); the file holds each distinct
-    # text once, under the packages that ship it.
+    # CodeMirror 5 code and carry his notice) but `@replit`'s Svelte parser
+    # (`code-ide` P33), which is MIT under Replit's own notice; the
+    # file holds each distinct text once, under the packages that ship it.
     Entry("CodeMirror", ["static/lib/codemirror/*"], "MIT",
           "codemirror-MIT-LICENSE.txt", "CodeMirror",
           contents=CONTENTS_BUILD, build="codemirror.json",
@@ -935,18 +936,24 @@ INVENTORY = [
                    "@codemirror/autocomplete",
                    "@codemirror/collab",
                    "@codemirror/commands",
+                   "@codemirror/lang-angular",
                    "@codemirror/lang-cpp",
                    "@codemirror/lang-css",
                    "@codemirror/lang-go",
                    "@codemirror/lang-html",
                    "@codemirror/lang-java",
                    "@codemirror/lang-javascript",
+                   "@codemirror/lang-jinja",
                    "@codemirror/lang-json",
+                   "@codemirror/lang-less",
+                   "@codemirror/lang-liquid",
                    "@codemirror/lang-markdown",
                    "@codemirror/lang-php",
                    "@codemirror/lang-python",
                    "@codemirror/lang-rust",
+                   "@codemirror/lang-sass",
                    "@codemirror/lang-sql",
+                   "@codemirror/lang-vue",
                    "@codemirror/lang-xml",
                    "@codemirror/lang-yaml",
                    "@codemirror/language",
@@ -972,10 +979,12 @@ INVENTORY = [
                    "@lezer/php",
                    "@lezer/python",
                    "@lezer/rust",
+                   "@lezer/sass",
                    "@lezer/xml",
                    "@lezer/yaml",
                    "@marijn/find-cluster-break",
                    "@replit/codemirror-emacs",
+                   "@replit/codemirror-lang-svelte",
                    "@replit/codemirror-vim",
                    "@replit/codemirror-vim-core",
                    "crelt",
