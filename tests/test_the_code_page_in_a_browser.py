@@ -975,6 +975,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
         if (out.wfDrawn) {
           out.wfTitle = await page.locator('.cde-wf-title').textContent();
           out.wfButtonText = await btn.textContent();
+          await btn.scrollIntoViewIfNeeded();
           const box = await btn.boundingBox();
           await page.mouse.move(box.x + 10, box.y + 10);
           await page.mouse.down();
@@ -982,6 +983,7 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
           await page.mouse.move(box.x + 50, box.y + 30, { steps: 6 });
           await page.mouse.up();
           out.wfMoved = await editorWith('button1.Location = new Point(52, 32);', 5000);
+          if (!out.wfMoved) out.wfMoveMiss = { box, viewport: page.viewportSize(), note: await page.locator('.cde-design-note').first().textContent().catch(() => null) };
           await page.locator('.cde-design-item[data-item="Label"]').click();
           out.wfAdded = await editorWith('label1 = new Label();', 5000);
           out.wfAddedDrawn = await page.locator('.cde-wf-ctl[data-wf-name="label1"]').waitFor({ timeout: 5000 }).then(() => true, () => false);
@@ -1148,7 +1150,7 @@ def test_the_winforms_designer_draws_the_form_and_writes_its_code(run):
     assert run.get("wfDrawn") is True
     assert run.get("wfTitle") == "Hello from WinForms"
     assert run.get("wfButtonText") == "Press me"
-    assert run.get("wfMoved") is True
+    assert run.get("wfMoved") is True, json.dumps(run.get("wfMoveMiss"))
     assert run.get("wfAdded") is True and run.get("wfAddedDrawn") is True
     assert run.get("wfTextWritten") is True
     assert not run.get("wfErrors"), run.get("wfErrors")
