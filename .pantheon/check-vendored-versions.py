@@ -530,7 +530,7 @@ VENDORED = [
         "v6.44.4",
         build="cd scripts/codemirror && npm ci && npm run build",
         files={"static/lib/codemirror/codemirror.min.js":
-               "b1eb13f0283b28d7864b5341d4d690501e155f43655188ce4ea7dfab85de24bc"},
+               "d76efb20f3168b28fc5932a81e66ab4c4c3d03d5424b42f184b9da9c9ff6c9ef"},
         note="`code-ide` P2 (B2321), the Code surface's editor. Built, not "
              "upstream's bytes: CodeMirror 6 ships ES modules that import "
              "each other by package name, so esbuild bundles "
@@ -553,11 +553,19 @@ VENDORED = [
              "TaskList, Strikethrough from @lezer/markdown 1.8.3, already "
              "bundled under lang-markdown) for the documents editor's Visual "
              "view; no package changed, and the new bytes are the same on "
-             "every `npm ci && npm run build` (measured three times). B2663 "
+             "every `npm ci && npm run build` (measured three times). "
+             "`code-ide` P33 (B2640, 2026-12-22) adds the parsers for Vue "
+             "(lang-vue 0.1.3), Angular (lang-angular 0.1.4), SCSS and Sass "
+             "(lang-sass 6.0.2, @lezer/sass), Less (lang-less 6.0.2), Jinja "
+             "(lang-jinja 6.0.1), Liquid (lang-liquid 6.3.4) and Svelte "
+             "(@replit/codemirror-lang-svelte 6.0.0), every one MIT and at npm "
+             "`latest` that day, and exports legacy-modes' F# and Visual "
+             "Basic; one copy of state, language and the Lezer runtime still, "
+             "and the same bytes on two builds. B2663 "
              "(2026-12-22, the monthly dependency audit) moved view to 6.44.4 (published that morning), "
              "lang-java 6.0.3, lang-yaml 6.1.4 and lsp-client 6.3.2, all npm "
-             "`latest` that day; the rebuilt bytes are the same on every `npm "
-             "ci && npm run build` (measured twice).",
+             "`latest` that day; rebuilt on top of P33, the bytes are the same "
+             "on every `npm ci && npm run build` (measured twice).",
     ),
     Vendored(
         "xterm.js", "@xterm/xterm", "6.0.0", "2026-12-02",

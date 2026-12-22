@@ -46,6 +46,15 @@ export { php } from '@codemirror/lang-php';
 export { sql } from '@codemirror/lang-sql';
 export { xml } from '@codemirror/lang-xml';
 export { yaml } from '@codemirror/lang-yaml';
+// `code-ide` P33: languages that parse, not just colour (MIT, checked by
+// .pantheon/check-licences.py like every vendored build).
+export { vue } from '@codemirror/lang-vue';
+export { angular } from '@codemirror/lang-angular';
+export { sass } from '@codemirror/lang-sass';
+export { less } from '@codemirror/lang-less';
+export { jinja } from '@codemirror/lang-jinja';
+export { liquid } from '@codemirror/lang-liquid';
+export { svelte } from '@replit/codemirror-lang-svelte';
 
 // Languages CodeMirror 5's modes still cover better than nothing.
 import { shell } from '@codemirror/legacy-modes/mode/shell';
@@ -64,7 +73,10 @@ import { r } from '@codemirror/legacy-modes/mode/r';
 import { cmake } from '@codemirror/legacy-modes/mode/cmake';
 import { protobuf } from '@codemirror/legacy-modes/mode/protobuf';
 import { groovy } from '@codemirror/legacy-modes/mode/groovy';
+// `code-ide` P33: F# and Visual Basic, named and coloured.
+import { fSharp } from '@codemirror/legacy-modes/mode/mllike';
+import { vb } from '@codemirror/legacy-modes/mode/vb';
 export const legacy = {
   shell, toml, dockerFile, ruby, lua, swift, kotlin, csharp, scala, dart, powerShell,
-  diff, properties, nginx, perl, r, cmake, protobuf, groovy,
+  diff, properties, nginx, perl, r, cmake, protobuf, groovy, fSharp, vb,
 };
