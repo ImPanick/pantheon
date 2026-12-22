@@ -750,6 +750,12 @@ class TurnToolAccess(set):
             out |= self._why.get(spelling, set())
         return frozenset(out)
 
+    def withholds_for(self, because) -> bool:
+        """Whether this turn withholds anything for ``because``. `B2673`: plan
+        mode keeps the `host` tool for its diagnose questions, and the
+        dispatcher asks this to refuse the one action that changes a host."""
+        return any(because in why for why in self._why.values())
+
     def privilege_refusal(self, tool_name, *, delegated_credential=False) -> Optional[str]:
         """The sentence for a call this turn withholds **by privilege**, or
         ``None`` when privilege is not one of the reasons.

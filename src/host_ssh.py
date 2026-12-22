@@ -67,6 +67,7 @@ import logging
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -85,10 +86,25 @@ MLKEM = "mlkem768x25519-sha256"
 CERT_MINUTES = 5
 DIAG_USER = "pantheon-diag"
 DIAG_COMMAND = "/usr/local/bin/pantheon-diag"
-TIERS = ("diag",)
-USERS = {"diag": DIAG_USER}
+CHANGE_USER = "pantheon-change"
+CHANGE_COMMAND = "/usr/local/bin/pantheon-change"
+TIERS = ("diag", "change")
+USERS = {"diag": DIAG_USER, "change": CHANGE_USER}
+
+
+def forced(tier: str) -> str:
+    """The one command a certificate of ``tier`` may run, read when it is
+    signed so the account table stays the single place it is named."""
+    return {"diag": DIAG_COMMAND, "change": CHANGE_COMMAND}[tier]
+
+
+# `B2672`. A command the change account may run as root through `sudo -n`,
+# as the host's setup lists it: an absolute path and fixed words, never a
+# wildcard on the program or `ALL`.
+_ELEVATE = re.compile(r"^/[A-Za-z0-9/._+-]+(?: [A-Za-z0-9/._:=@%+*,-]+)*$")
 CONNECT_SECONDS = 10
 RUN_SECONDS = 60
+CHANGE_SECONDS = 330
 MAX_OUTPUT_CHARS = 20_000
 
 CA_SETTING = "host_ssh_ca_key"              # sealed: the CA's private key
@@ -374,9 +390,10 @@ def sign(public_line: str, host: Dict[str, Any], tier: str) -> str:
     if not ca:
         raise SSHError("No SSH certificate authority is set up. An admin sets one up in Settings → "
                        "Host access → SSH.")
-    options = ["-O", "clear"]
-    if tier == "diag":
-        options += ["-O", f"force-command={DIAG_COMMAND}"]
+    # Every certificate forces its tier's program: the diagnose table, or the
+    # change gate (`netagent/change.py`: the hold file, the guard, then the
+    # one approved command).
+    options = ["-O", "clear", "-O", f"force-command={forced(tier)}"]
     sources = _setting(SOURCES_SETTING, "") or ""
     if sources:
         options += ["-O", f"source-address={sources}"]
@@ -581,8 +598,36 @@ def login(host: Dict[str, Any], tier: str) -> str:
     """The account a call logs in as: the tier's own account for a
     certificate, the one the tailnet policy maps for Tailscale SSH."""
     if host.get("backend") == "tailscale":
-        return str((host.get("options") or {}).get("login") or USERS[tier])
+        key = "login" if tier == "diag" else "change_login"
+        return str((host.get("options") or {}).get(key) or USERS[tier])
     return USERS[tier]
+
+
+def same_login(host: Dict[str, Any]) -> bool:
+    """`B2672`. Whether a Tailscale SSH host's diagnose and change tiers land
+    on one account, which makes the split a formality."""
+    return host.get("backend") == "tailscale" and login(host, "diag") == login(host, "change")
+
+
+def clean_elevate(raw: Any) -> List[str]:
+    """The commands a host's change account may run as root, one per line."""
+    items = raw if isinstance(raw, list) else str(raw or "").splitlines()
+    out: List[str] = []
+    for item in items:
+        line = " ".join(str(item or "").split())
+        if not line:
+            continue
+        words = line.split(" ")
+        if (not _ELEVATE.match(line) or "*" in (words[1] if len(words) > 1 else "")
+                or words[0].endswith(("/sh", "/bash", "/su", "/sudo", "/env", "/python3", "/python"))):
+            raise SSHError(f"“{line}” cannot be run as root by Pantheon: give a program by its full path "
+                           "and fixed words, like /usr/bin/systemctl restart nginx; never a shell, and "
+                           "no wildcard in place of what the program does.")
+        if line not in out:
+            out.append(line)
+    if len(out) > 40:
+        raise SSHError("At most 40 commands may run as root.")
+    return out
 
 
 def _argv(host: Dict[str, Any], tier: str, tmp: Path, line: str, kex: List[str]) -> List[str]:
@@ -595,7 +640,8 @@ def _argv(host: Dict[str, Any], tier: str, tmp: Path, line: str, kex: List[str])
         # No key: the tailnet's policy is the credential. The forced command a
         # certificate would carry is sent instead.
         who = ["-o", "PubkeyAuthentication=no", "-o", "IdentityFile=none", *_proxy_option()]
-        line = f"{DIAG_COMMAND} {line}".strip() if tier == "diag" else line
+        line = (f"{DIAG_COMMAND} {line}".strip() if tier == "diag"
+                else f"{CHANGE_COMMAND} {shlex.quote(line)}")
     else:
         who = ["-o", "PubkeyAuthentication=yes", "-o", f"IdentityFile={tmp / 'id'}",
                "-o", f"CertificateFile={tmp / 'id-cert.pub'}"]
@@ -677,7 +723,7 @@ async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RU
     code = proc.returncode
     if code == 255:
         return {"error": _say_failure(code, stderr, host), "exit_code": 1}
-    if tier == "diag":
+    if tier in TIERS:
         try:
             answer = json.loads(stdout.strip().splitlines()[-1]) if stdout.strip() else {}
         except ValueError:
@@ -687,8 +733,9 @@ async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RU
                 return {"error": answer.get("error") or "refused by the host", "refused": True,
                         "exit_code": 1}
             return answer
-        return {"error": f"“{host['name']}” did not answer as the diagnose table does; run its setup "
-                         "script there.", "exit_code": 1}
+        what = "the diagnose table" if tier == "diag" else "the change gate"
+        return {"error": f"“{host['name']}” did not answer as {what} does; run its setup script there "
+                         "again.", "exit_code": 1}
     return {"exit_code": code, "output": _truncate(stdout), "stderr": _truncate(stderr)}
 
 
@@ -719,12 +766,58 @@ chmod 0755 {DIAG_COMMAND}
 _ACCOUNT = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 
 
+def _source(name: str) -> str:
+    return (Path(__file__).resolve().parents[1] / "netagent" / name).read_text(encoding="utf-8")
+
+
+def _change_lines(user: str, elevate: List[str]) -> str:
+    """`B2672`. The change account, its gate and what it may run as root:
+    shared by both setups. The gate refuses everything while
+    /etc/pantheon/hold exists."""
+    guard_src, change_src = _source("guard.py"), _source("change.py")
+    for text in (guard_src, change_src):
+        if "PANTHEON_LIB_END" in text:
+            raise SSHError("The change gate cannot be embedded as written.")
+    if elevate:
+        rules = ", ".join(e.replace(",", "\\,") for e in elevate)
+        sudoers = f"{user} ALL=(root) NOPASSWD: {rules}"
+    else:
+        sudoers = f"# {user} may run nothing as root: no command is listed for this host."
+    return f"""if ! id {user} >/dev/null 2>&1; then
+  useradd --system --create-home --home-dir /var/lib/{user} --shell /bin/sh {user}
+fi
+install -d -m 0755 /etc/pantheon /usr/local/lib/pantheon
+cat > /usr/local/lib/pantheon/guard.py <<'PANTHEON_LIB_END'
+{guard_src}
+PANTHEON_LIB_END
+cat > {CHANGE_COMMAND} <<'PANTHEON_LIB_END'
+#!/usr/bin/env python3
+{change_src}
+PANTHEON_LIB_END
+chmod 0644 /usr/local/lib/pantheon/guard.py
+chmod 0755 {CHANGE_COMMAND}
+cat > /etc/sudoers.d/pantheon-change.tmp <<'PANTHEON_SUDO_END'
+# Pantheon host access (B2672): what {user} may run as root, and nothing else.
+{sudoers}
+PANTHEON_SUDO_END
+chmod 0440 /etc/sudoers.d/pantheon-change.tmp
+if command -v visudo >/dev/null 2>&1; then visudo -cf /etc/sudoers.d/pantheon-change.tmp; fi
+mv /etc/sudoers.d/pantheon-change.tmp /etc/sudoers.d/pantheon-change
+"""
+
+
+def elevate_of(host: Dict[str, Any]) -> List[str]:
+    return clean_elevate((host.get("options") or {}).get("elevate") or [])
+
+
 def tailscale_setup_script(host: Dict[str, Any]) -> str:
     """For a host reached by Tailscale SSH: the account the tailnet policy
     maps Pantheon to, and the diagnose table. No CA, no sshd change."""
     user = login(host, "diag")
-    if not _ACCOUNT.match(user) or user == "root":
-        raise SSHError("The login should be an unprivileged account name, like pantheon-diag.")
+    change_user = login(host, "change")
+    for who in (user, change_user):
+        if not _ACCOUNT.match(who) or who == "root":
+            raise SSHError("The login should be an unprivileged account name, like pantheon-diag.")
     diag = _diag_source()
     return f"""#!/bin/sh
 # Pantheon host access over Tailscale SSH: {host['name']}. Run as root there.
@@ -732,13 +825,17 @@ def tailscale_setup_script(host: Dict[str, Any]) -> str:
 #
 #  - makes the account {user}, unprivileged, and installs the diagnose
 #    questions as {DIAG_COMMAND} (netagent/diag.py)
+#  - makes the account {change_user} for approved changes, its gate
+#    {CHANGE_COMMAND} (refuses all while /etc/pantheon/hold exists), and the
+#    sudoers drop-in listing what it may run as root
 #  - the tailnet policy decides that Pantheon (tag:pantheon) may log in as
 #    {user} here; this script does not touch sshd or Tailscale
 set -eu
 umask 022
 
 {_account_and_table(user, diag)}
-echo "Set up for {host['name']}. Allow tag:pantheon as {user} in the tailnet policy, then press Test."
+{_change_lines(change_user, elevate_of(host))}
+echo "Set up for {host['name']}. Allow tag:pantheon as {user} and {change_user} in the tailnet policy, then press Test."
 """
 
 
@@ -767,6 +864,10 @@ def setup_script(host: Dict[str, Any], origin: str) -> str:
 #  - installs those questions as {DIAG_COMMAND} (netagent/diag.py)
 #  - trusts Pantheon's SSH certificate authority for that account only,
 #    through the principal {principal(host, 'diag')}
+#  - makes the account {CHANGE_USER} for changes a person approved, whose
+#    certificate forces {CHANGE_COMMAND}: it refuses everything while
+#    /etc/pantheon/hold exists, asks the compiled guard, and may run as root
+#    only what /etc/sudoers.d/pantheon-change lists
 #  - installs the revocation list, and a timer that fetches it every 5 minutes
 set -eu
 umask 022
@@ -778,6 +879,8 @@ PANTHEON_CA_END
 
 {_account_and_table(DIAG_USER, diag)}
 printf '%s\\n' '{principal(host, 'diag')}' > /etc/ssh/pantheon/principals/{DIAG_USER}
+{_change_lines(CHANGE_USER, elevate_of(host))}
+printf '%s\\n' '{principal(host, 'change')}' > /etc/ssh/pantheon/principals/{CHANGE_USER}
 
 printf '%s' '{krl_b64}' | base64 -d > /etc/ssh/pantheon/revoked.krl
 

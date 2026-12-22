@@ -472,10 +472,18 @@ def approval_message(pending: Any) -> Dict[str, Any]:
         first = first[:139] + "…"
     words = _tool_words(tool)
     approval_id = str(getattr(pending, "approval_id", "") or "")
+    title, body = "Pantheon is asking before it acts", (f"{words}: {first}" if first else words)
+    from src.tool_approvals import card_summary
+    summary = card_summary(tool, content)
+    if summary:
+        # `B2672`. A host fix says what is wrong first.
+        n = len(summary["steps"])
+        title = f"Error detected on {summary['host']}"[:120]
+        body = f"{summary['found']} · {n} command{'s' if n != 1 else ''} to approve"[:240]
     return {
         "type": "tool_approval",
-        "title": "Pantheon is asking before it acts",
-        "body": f"{words}: {first}" if first else words,
+        "title": title,
+        "body": body,
         "tool": tool,
         "approval_id": approval_id,
         "session_id": str(getattr(pending, "session_id", "") or ""),

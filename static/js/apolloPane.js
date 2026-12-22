@@ -31,7 +31,7 @@ import { makeWindowDraggable } from './windowDrag.js';
 import { createTaskChat, popOutTaskChat, isTaskChatFloating } from './apolloTaskChat.js';
 import uiModule from './ui.js';
 import * as M from './apolloPaneModel.js';
-import { approvalWords, planTicks, pressOnce, runWords, runningNow, tokensUsed } from './apolloDeckModel.js';
+import { approvalWords, fixWords, planTicks, pressOnce, runWords, runningNow, tokensUsed } from './apolloDeckModel.js';
 import * as Sp from './apolloSpaces.js';
 import * as Orb from './apolloOrb.js';
 import { labelBadges } from './chatLabels.js';   // `B2429`
@@ -229,7 +229,64 @@ function _answerBox(task, after) {
   return form;
 }
 
+// `B2672`. "Error detected on <host>": the finding, each command marked
+// reversible or destructive, the check, and Resolve all (or Approve), Edit
+// and Dismiss. Edit dismisses the card and sends the lead the corrected
+// steps, which come back as a new card: the seal is on the exact commands.
+function _fixRow(a) {
+  const f = fixWords(a.summary);
+  const row = _el('div', 'apo-need apo-approval apo-fix');
+  row.dataset.approvalId = a.approval_id;
+  row.appendChild(_btn('apo-link apo-need-t', f.title, () => _openTask(a.task_id)));
+  const list = _el('ol', 'apo-fix-steps');
+  (a.summary.steps || []).forEach((st) => {
+    const li = _el('li', `apo-fix-step apo-fix-${st.tag === 'destructive' ? 'destructive' : 'reversible'}`);
+    li.appendChild(_el('code', '', st.command));
+    li.appendChild(_el('span', 'apo-fix-tag', st.tag === 'destructive' ? 'destructive' : 'reversible'));
+    list.appendChild(li);
+  });
+  row.appendChild(list);
+  if (f.check) row.appendChild(_el('p', 'apo-card-line', f.check));
+  const acts = _el('div', 'apo-acts');
+  const pair = [];
+  const answer = (decision, said) => () => pressOnce(pair, async () => {
+    try {
+      await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
+        method: 'POST', body: { approval_id: a.approval_id, decision },
+      });
+      _say(said);
+    } catch (err) { _say(err.message); }
+    await _refresh();
+  });
+  pair.push(_btn('apo-primary', f.approve, answer('approve_task', 'Approved. Those commands run now, then the check.'),
+    `${f.approve}: ${f.title}`));
+  pair.push(_btn('', 'Edit', () => {
+    if (row.querySelector('.apo-fix-edit')) return;
+    const box = _el('textarea', 'apo-input apo-review-text apo-fix-edit');
+    box.value = f.edit;
+    box.rows = Math.min(10, 3 + (a.summary.steps || []).length);
+    const send = _btn('apo-primary', 'Send to the lead', () => pressOnce([send], async () => {
+      try {
+        await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
+          method: 'POST', body: { approval_id: a.approval_id, decision: 'deny' },
+        });
+        await _api(`/api/apollo/tasks/${encodeURIComponent(a.task_id)}/answer`, { method: 'POST', body: { answer: box.value.trim() } });
+        _say('Sent. The lead proposes it again as a new card.');
+      } catch (err) { _say(err.message); }
+      await _refresh();
+    }), 'Send the edited fix to the lead');
+    row.appendChild(box);
+    row.appendChild(send);
+    box.focus();
+  }, `Edit: ${f.title}`));
+  pair.push(_btn('', 'Dismiss', answer('deny', 'Dismissed. Nothing was run.'), `Dismiss: ${f.title}`));
+  for (const b of pair) acts.appendChild(b);
+  row.appendChild(acts);
+  return row;
+}
+
 function _approvalRow(a) {
+  if (a.summary && a.summary.kind === 'host_fix') return _fixRow(a);
   const row = _el('div', 'apo-need apo-approval');
   row.dataset.approvalId = a.approval_id;   // the orb's attention tour finds it by it
   row.appendChild(_btn('apo-link apo-need-t', a.title, () => _openTask(a.task_id)));

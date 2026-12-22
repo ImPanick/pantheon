@@ -248,6 +248,17 @@ async def call(route: str, target: str = "") -> Dict[str, Any]:
     return payload if isinstance(payload, dict) else {"result": payload}
 
 
+async def exec_on(host: Dict[str, Any], command: str, *, timeout: Any = None) -> Dict[str, Any]:
+    """`B2672`. One approved change on a host reached by its network agent:
+    the address and token are the host row's, the path the one `/exec`, which
+    asks the agent's own guard and allowlist and its hold file. Never raises."""
+    base = parse_agent_base(str(host.get("address") or ""))
+    token = str(host.get("secret") or "")
+    if not base or not token:
+        return {"error": "this host has no network-agent address or token", "exit_code": 1}
+    return await _exec_at(base, token, command, elevated=False, timeout=timeout, cwd=None)
+
+
 async def exec_on_host(command: str, *, elevated: bool = False,
                        timeout: Any = None, cwd: Optional[str] = None) -> Dict[str, Any]:
     """Send a command to the agent. Never raises.
@@ -264,6 +275,11 @@ async def exec_on_host(command: str, *, elevated: bool = False,
         return {"error": "no network agent is configured", "exit_code": 1}
     if not token:
         return {"error": "no network-agent credential is configured", "exit_code": 1}
+    return await _exec_at(base, token, command, elevated=elevated, timeout=timeout, cwd=cwd)
+
+
+async def _exec_at(base: str, token: str, command: str, *, elevated: bool,
+                   timeout: Any, cwd: Optional[str]) -> Dict[str, Any]:
     if not str(command or "").strip():
         return {"error": "an empty command is not a command", "exit_code": 1}
 
