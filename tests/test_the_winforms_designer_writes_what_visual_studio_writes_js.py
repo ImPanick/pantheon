@@ -89,7 +89,7 @@ MODERN = """namespace WinFormsApp1
 }
 """
 
-CLASSIC = (Path(__file__).parent / "data" / "winforms_classic.Designer.cs")
+CLASSIC = (Path(__file__).parent / "fixtures" / "winforms_classic.Designer.cs")
 
 SCRIPT = r"""
 import * as W from './codeWinFormsModel.js';
