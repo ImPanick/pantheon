@@ -963,9 +963,10 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     // dragged to a new place (its Location rewritten), a Label added from the
     // palette, and a TextBox's text set in the panel.
     await page.goto(route('Form1.Designer.cs'), { waitUntil: 'load' });
-    out.wfOpened = await editorWith('Hello from WinForms', 60000);
+    // The editor draws only the lines in view: the class's line is near the top.
+    out.wfOpened = await editorWith('partial class Form1', 60000);
     if (out.wfOpened) {
-      const designBtn = page.locator('.cde-group', { has: page.locator('.cm-content', { hasText: 'Hello from WinForms' }) })
+      const designBtn = page.locator('.cde-group', { has: page.locator('.cm-content', { hasText: 'partial class Form1' }) })
         .locator('[data-focus="design"]').first();
       out.wfDesignButton = await designBtn.count() > 0;
       if (out.wfDesignButton) {
@@ -982,10 +983,15 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
           await page.mouse.move(box.x + 30, box.y + 20, { steps: 6 });
           await page.mouse.move(box.x + 50, box.y + 30, { steps: 6 });
           await page.mouse.up();
-          out.wfMoved = await editorWith('button1.Location = new Point(52, 32);', 5000);
+          // What the panel shows is read back from the code the move wrote.
+          out.wfMoved = await page.waitForFunction(() => {
+            const f = [...document.querySelectorAll('.cde-wf .cde-design-field')];
+            const v = (name) => { const r = f.find((x) => x.textContent.trim().startsWith(name)); return r ? r.querySelector('input').value : null; };
+            return v('X') === '52' && v('Y') === '32';
+          }, null, { timeout: 5000 }).then(() => true, () => false);
           if (!out.wfMoved) out.wfMoveMiss = { box, viewport: page.viewportSize(), note: await page.locator('.cde-design-note').first().textContent().catch(() => null) };
           await page.locator('.cde-design-item[data-item="Label"]').click();
-          out.wfAdded = await editorWith('label1 = new Label();', 5000);
+          out.wfAdded = await editorWith('label1 = new Label();', 5000);   // the creations are at the top
           out.wfAddedDrawn = await page.locator('.cde-wf-ctl[data-wf-name="label1"]').waitFor({ timeout: 5000 }).then(() => true, () => false);
           await page.locator('.cde-wf-ctl[data-wf-name="textBox1"]').click();
           const text = page.locator('.cde-design-field', { hasText: 'Text' }).first().locator('input');
@@ -993,7 +999,8 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
             await text.fill('typed');
             await text.press('Enter');
           }
-          out.wfTextWritten = await editorWith('textBox1.Text = "typed";', 5000);
+          out.wfTextWritten = await page.locator('.cde-wf-ctl[data-wf-name="textBox1"]', { hasText: 'typed' })
+            .waitFor({ timeout: 5000 }).then(() => true, () => false);
           out.wfErrors = errors.slice();
         }
       }
