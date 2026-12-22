@@ -63,5 +63,5 @@ def test_the_docker_cli_is_checked_against_its_hash_before_it_is_unpacked():
     run = text[text.index("ARG DOCKER_CLI_SHA256_ARM64"):]
     run = run[:run.index("install -m 0755 /tmp/docker/docker")]
     assert 'DSHA="$DOCKER_CLI_SHA256_AMD64"' in run and 'DSHA="$DOCKER_CLI_SHA256_ARM64"' in run
-    check = run.index('sha256sum -c -')
+    check = run.index('sha256sum -c /tmp/docker.tgz.sha256')
     assert run.index("curl -fsSL") < check < run.index("tar -xzf /tmp/docker.tgz")

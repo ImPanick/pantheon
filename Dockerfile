@@ -193,10 +193,11 @@ RUN ARCH="$(dpkg --print-architecture)" \
        esac \
     && curl -fsSL "https://download.docker.com/linux/static/stable/${DARCH}/docker-${DOCKER_CLI_VERSION}.tgz" \
        -o /tmp/docker.tgz \
-    && echo "${DSHA}  /tmp/docker.tgz" | sha256sum -c - \
+    && printf '%s  %s\n' "${DSHA}" /tmp/docker.tgz > /tmp/docker.tgz.sha256 \
+    && sha256sum -c /tmp/docker.tgz.sha256 \
     && tar -xzf /tmp/docker.tgz -C /tmp \
     && install -m 0755 /tmp/docker/docker /usr/local/bin/docker \
-    && rm -rf /tmp/docker /tmp/docker.tgz
+    && rm -rf /tmp/docker /tmp/docker.tgz /tmp/docker.tgz.sha256
 
 WORKDIR /app
 
