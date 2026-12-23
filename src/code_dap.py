@@ -129,7 +129,9 @@ _FIND = r"""
 cd -- "$1" 2>/dev/null || exit 0
 shift
 PATH="$PWD/node_modules/.bin:$HOME/.local/bin:$PATH"
-for p in ./.venv/bin/python ./venv/bin/python python3; do
+# `B2645`: the Python tools pack's own environment comes last, after the
+# project's and the workstation's Python.
+for p in ./.venv/bin/python ./venv/bin/python python3 "$HOME/.local/share/pantheon/packs/python/env/bin/python"; do
   if [ -x "$p" ] || command -v -- "$p" >/dev/null 2>&1; then
     if "$p" -c 'import debugpy' >/dev/null 2>&1; then
       printf 'debugpy\t%s\n' "$p"; break
@@ -524,7 +526,52 @@ async def tasks(client, account: str, root: str) -> Dict[str, Any]:
             for cmd, group in items:
                 out.append({"name": cmd, "source": marker, "command": cmd, "detail": "",
                             "group": group})
+    out += await _more_tasks(client, account, root)
     return {"tasks": out, "problems": problems}
+
+
+async def _more_tasks(client, account: str, root: str) -> List[Dict[str, Any]]:
+    """`code-ide` P34 (`B2645`): run configurations found from the project for
+    the languages the packs bring: a .NET solution or project, a Swift
+    package, a Dart or Flutter app, Maven, Gradle and CMake."""
+    try:
+        listed = await client.list(account, root)
+    except Exception:  # noqa: BLE001 — a folder that can't be listed has no more tasks
+        return []
+    names = {str(e.get("path") or "").strip("/").rsplit("/", 1)[-1]
+             for e in (listed.get("entries") or []) if isinstance(e, dict)}
+    out: List[Dict[str, Any]] = []
+
+    def add(source: str, rows) -> None:
+        for cmd, group in rows:
+            out.append({"name": cmd, "source": source, "command": cmd, "detail": "", "group": group})
+
+    dotnet = sorted(n for n in names if n.endswith((".sln", ".slnx")))
+    projects = sorted(n for n in names if n.endswith((".csproj", ".fsproj", ".vbproj")))
+    if dotnet or projects:
+        target = dotnet[0] if len(dotnet) == 1 else projects[0] if len(projects) == 1 and not dotnet else ""
+        arg = f" {shlex.quote(target)}" if target else ""
+        add(target or "dotnet", [(f"dotnet build{arg}", "build"), (f"dotnet test{arg}", "test")])
+        if projects and not dotnet:
+            add(projects[0], [(f"dotnet run --project {shlex.quote(projects[0])}", "run")])
+    if "Package.swift" in names:
+        add("Package.swift", [("swift build", "build"), ("swift test", "test"), ("swift run", "run")])
+    if "pubspec.yaml" in names:
+        text = await _read_text(client, account, posixpath.join(root, "pubspec.yaml")) or ""
+        tool = "flutter" if re.search(r"^\s*flutter\s*:", text, re.M) else "dart"
+        add("pubspec.yaml", [(f"{tool} pub get", "build"), (f"{tool} test", "test"),
+                             (f"{tool} run" if tool == "dart" else "flutter run", "run")])
+    if "pom.xml" in names:
+        mvn = "./mvnw" if "mvnw" in names else "mvn"
+        add("pom.xml", [(f"{mvn} -q package", "build"), (f"{mvn} -q test", "test")])
+    if names & {"build.gradle", "build.gradle.kts"}:
+        gradle = "./gradlew" if "gradlew" in names else "gradle"
+        add("build.gradle.kts" if "build.gradle.kts" in names else "build.gradle",
+            [(f"{gradle} build", "build"), (f"{gradle} test", "test")])
+    if "CMakeLists.txt" in names:
+        add("CMakeLists.txt", [("cmake -S . -B build && cmake --build build", "build"),
+                               ("ctest --test-dir build", "test")])
+    return out
 
 
 def task_command(task: Dict[str, Any], scope: Dict[str, str]) -> str:
