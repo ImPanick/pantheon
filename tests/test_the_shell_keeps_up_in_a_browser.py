@@ -348,6 +348,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
                     rendered_chars: await page.evaluate(() => {
                       const b = [...document.querySelectorAll('#chat-history .msg')].pop();
                       return b ? b.textContent.length : 0; }) };
+  // The same reply again with reduced motion, which turns the word fade off:
+  // what the fade itself costs is the difference.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.click('#message');
+  await page.fill('#message', 'And again, please.');
+  const finished2 = page.waitForEvent('requestfinished', {
+    predicate: (r) => r.url().includes('/api/chat_stream'), timeout: 120000 }).catch(() => null);
+  const m8 = await metrics();
+  const t8 = Date.now();
+  await page.keyboard.press('Enter');
+  await finished2;
+  await sleep(1000);
+  const m9 = await metrics();
+  out.streaming_reduced_motion = { ms: Date.now() - t8, ...delta(m8, m9),
+    busy_pct: Math.round(100 * (m9.TaskDuration - m8.TaskDuration) / ((Date.now() - t8) / 1000)),
+    long: await longTasks() };
   process.stdout.write('SHELL_PERF ' + JSON.stringify(out) + '\n');
   await browser.close();
 })().catch((e) => { process.stdout.write('SHELL_PERF_ERROR ' + String(e && e.stack || e) + '\n'); process.exit(1); });
