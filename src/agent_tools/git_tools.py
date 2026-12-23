@@ -185,6 +185,8 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
                 raise _GitProblem(f"A pull request's title is at most {TITLE_MAX} characters and "
                                  f"its body {PR_BODY_MAX:,}.")
             a["title"], a["body"] = title, str(a.get("body") or "")
+            # `code-ide` P41 (`B2654`): opened as a draft, for work the person still reviews.
+            a["draft"] = a.get("draft") is True
             remote = str(a.get("remote") or "origin")
             if not _REMOTE_RE.match(remote):
                 raise _GitProblem(f"“{remote}” is not a remote's name.")
@@ -662,10 +664,14 @@ async def _open_pull_request(args: Dict[str, Any], place: "_Place", cwd: str, re
         url = f"https://api.github.com/repos/{path}/pulls"
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
         payload = {"title": args["title"], "body": args["body"], "head": head, "base": base}
+        if args.get("draft"):
+            payload["draft"] = True
     else:
         url = f"https://{host}/api/v4/projects/{quote(path, safe='')}/merge_requests"
         headers = {"PRIVATE-TOKEN": token}
-        payload = {"title": args["title"], "description": args["body"],
+        # GitLab marks a draft by its title.
+        title = f"Draft: {args['title']}" if args.get("draft") and not args["title"].lower().startswith("draft:") else args["title"]
+        payload = {"title": title, "description": args["body"],
                    "source_branch": head, "target_branch": base}
     try:
         r = await paced_http.post(url, headers=headers, json=payload, authenticated=True, timeout=60)
