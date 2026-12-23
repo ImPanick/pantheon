@@ -122,6 +122,19 @@ see the same diagnostics:
                                checkpoint, so one press undoes it.
   POST /api/code/lsp/restart   a server stopped (it starts again on use).
 
+Language packs and new projects (`code-ide` P34, `B2643`–`B2645`,
+`src/code_packs.py`): what a language needs, installed as the person in their
+own workstation, only when they press Install:
+
+  GET  /api/code/packs          each pack's parts, which the workstation has,
+                                its size, the room free, an install's output
+                                as it runs, and the new-project templates.
+  POST /api/code/packs/install  run a pack's install (`pack`), or with
+                                `remove`, take away what it put there.
+  POST /api/code/packs/stop     stop an install that is running.
+  POST /api/code/packs/new      a new project in `~/projects` from a template
+                                (`template`, `name`): its folder.
+
 Child sessions (`code-ide` P9, `B2329`, `src/code_children.py`): the Code
 chat's sub-tasks, children on Apollo's fleet engine, each in a chat of its own:
 
@@ -1802,6 +1815,60 @@ def setup_code_routes() -> APIRouter:
             raise HTTPException(400, "“branch” is a branch's name.")
         return await _git_call(GV.worktree, repo, op, folder, branch or None,
                                create=body.get("create") is True)
+
+    # ── language packs and new projects (`code-ide` P34, `B2643`) ─────────
+
+    async def _home_station(request: Request):
+        """The caller's own workstation, account and home: a pack or a new
+        project needs no project open."""
+        from src.agent_tools.workstation_tools import _home_path
+        from src.workstation_access import sync_config, workstation_for
+        owner = require_user(request)
+        auth = getattr(getattr(request.app, "state", None), "auth_manager", None)
+        try:
+            client, account = workstation_for(owner, auth_manager=auth)
+            await sync_config(client)
+            return client, account, await _home_path(client, account)
+        except WorkstationError as e:
+            raise _http(e)
+
+    async def _packs_call(fn, *args, **kwargs):
+        from src import code_packs as PK
+        try:
+            return await fn(*args, **kwargs)
+        except PK.PackError as e:
+            raise HTTPException(e.status, e.message)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.get("/packs")
+    async def code_packs(request: Request):
+        from src import code_packs as PK
+        client, account, _home = await _home_station(request)
+        return await _packs_call(PK.status, client, account)
+
+    @router.post("/packs/install")
+    async def code_packs_install(request: Request):
+        from src import code_packs as PK
+        body = await _json(request)
+        client, account, home = await _home_station(request)
+        kind = "remove" if body.get("remove") is True else "install"
+        return await _packs_call(PK.run, client, account, home, body.get("pack"), kind)
+
+    @router.post("/packs/stop")
+    async def code_packs_stop(request: Request):
+        from src import code_packs as PK
+        body = await _json(request)
+        client, account, _home = await _home_station(request)
+        return {"stopped": await _packs_call(PK.stop, client, account, body.get("pack"))}
+
+    @router.post("/packs/new")
+    async def code_packs_new(request: Request):
+        from src import code_packs as PK
+        body = await _json(request)
+        client, account, home = await _home_station(request)
+        return await _packs_call(PK.create, client, account, home, body.get("template"),
+                                 body.get("name"))
 
     # ── language servers (`code-ide` P6, `B2325`) ──────────────────────────
 

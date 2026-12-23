@@ -214,10 +214,13 @@ async def _cw_query(source: Dict[str, Any], sql: str, minutes: int) -> str:
 
 # ── Azure Monitor ────────────────────────────────────────────────────────────
 
-async def _token(source: Dict[str, Any], url: str, form: Dict[str, str]) -> str:
+async def _token(source: Dict[str, Any], url: str, form: Dict[str, str], cache_as: Optional[str] = None) -> str:
+    """A bearer token from ``url``, kept until a minute before it expires. ``cache_as`` names
+    the sign-in when ``form`` changes on every call (a freshly signed JWT carries the second
+    it was made), so the cache is not missed each time the clock ticks over."""
     from src import telemetry_sources as T
     key = (source.get("id") or source.get("name") or "", hashlib.sha256(
-        (url + json.dumps(form, sort_keys=True)).encode()).hexdigest())
+        (url + (cache_as if cache_as is not None else json.dumps(form, sort_keys=True))).encode()).hexdigest())
     cached = _TOKENS.get(key)
     if cached and cached[1] > time.time() + 60:
         return cached[0]
@@ -313,7 +316,9 @@ async def gcp_token(source: Dict[str, Any]) -> str:
     except Exception as exc:  # noqa: BLE001 — a key that cannot sign is the admin's to fix
         raise TelemetryError(f"The service account key could not sign ({exc.__class__.__name__}).") from None
     return await _token(source, key["token_uri"], {
-        "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion})
+        "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion},
+        cache_as=json.dumps({"iss": key["client_email"], "scope": GCP_SCOPE, "kid": key.get("private_key_id")},
+                            sort_keys=True))
 
 
 def gcp_project(source: Dict[str, Any]) -> str:

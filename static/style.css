@@ -53838,7 +53838,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
    open one also shows its name while the bar is 240px or wider (`codeWindow.js` `_sideTab`). */
 .cde-side-tabs { display: flex; gap: 2px; padding: 6px 6px 0; min-width: 0; border-bottom: 1px solid var(--ctl-edge); }
 .cde-side-tab {
-  position: relative; flex: 1 1 32px; min-width: 32px; height: 32px; margin-bottom: -1px; box-sizing: border-box; overflow: hidden;
+  position: relative; flex: 1 1 28px; min-width: 28px; height: 32px; margin-bottom: -1px; box-sizing: border-box; overflow: hidden;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   font: inherit; font-size: 12px; padding: 0 8px; cursor: pointer; color: var(--ctl-text-2);
   border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; background: transparent;
@@ -53849,8 +53849,10 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-side-tab-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* named for a screen reader, not drawn */
 .cde-side-tab:not(.is-on) .cde-side-tab-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-@container cdeside (max-width: 239px) {
-  .cde-side-tab.is-on { flex: 1 1 32px; }
+/* `code-ide` P34: eight tabs (Languages joined) are 250px as icons; the open
+   tab's name needs about 80px more, so under 330px it is an icon too. */
+@container cdeside (max-width: 329px) {
+  .cde-side-tab.is-on { flex: 1 1 28px; }
   .cde-side-tab.is-on .cde-side-tab-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .cde-files, .cde-search { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
@@ -54006,6 +54008,33 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-problems-file { display: flex; align-items: baseline; gap: 6px; margin-top: 6px; padding: 2px 4px; font-size: 12px; }
 .cde-problems-name { font-weight: 600; color: var(--ctl-text); white-space: nowrap; }
 .cde-problems-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ctl-text-3); font-size: 11px; }
+/* `code-ide` P34 (`B2643`): the Languages pane, one card per pack. */
+.cde-packs { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: auto; padding: 4px 6px 12px; gap: 6px; }
+.cde-packs[hidden] { display: none; }
+.cde-packs-head { display: flex; align-items: baseline; gap: 8px; padding: 4px 4px 0; font-size: 12px; font-weight: 600; color: var(--ctl-text-2); }
+.cde-packs-free { margin-left: auto; font-weight: 400; font-size: 11px; color: var(--ctl-text-3); }
+.cde-packs-top { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px; }
+.cde-packs-empty { margin: 4px; font-size: 12px; line-height: 1.45; color: var(--ctl-text-2); }
+.cde-packs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cde-pack { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--ctl-edge); border-radius: 8px; background: var(--ctl-tint); }
+.cde-pack-title { display: flex; align-items: baseline; gap: 8px; }
+.cde-pack-name { font-size: 13px; font-weight: 600; color: var(--ctl-text); }
+.cde-pack-state { margin-left: auto; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ctl-text-3); }
+.cde-pack.is-ready .cde-pack-state { color: var(--color-success); }
+.cde-pack-langs, .cde-pack-size, .cde-pack-note { margin: 0; font-size: 11px; line-height: 1.4; color: var(--ctl-text-3); }
+.cde-pack-note { color: var(--ctl-text-2); }
+.cde-pack-parts { list-style: none; margin: 2px 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.cde-pack-part { display: grid; grid-template-columns: 8px 92px 1fr; align-items: baseline; gap: 6px; font-size: 12px; color: var(--ctl-text-2); }
+.cde-pack-dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--ctl-text-3); align-self: center; }
+.cde-pack-part.is-found .cde-pack-dot { border-color: var(--color-success); background: var(--color-success); }
+.cde-pack-part.is-found { color: var(--ctl-text); }
+.cde-pack-role { font-size: 11px; color: var(--ctl-text-3); }
+.cde-pack-pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cde-pack-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.cde-pack-job { margin: 2px 0 0; font-size: 12px; color: var(--ctl-text-2); }
+.cde-pack-job.is-ok { color: var(--color-success); }
+.cde-pack-job.is-bad { color: var(--color-error); }
+.cde-pack-log { margin: 0; max-height: 180px; overflow: auto; padding: 6px 8px; border-radius: 6px; background: var(--ctl-tint-2); color: var(--ctl-text-2); font: 11px/1.4 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .cde-problem-btn { display: grid; grid-template-columns: auto 1fr; gap: 0 6px; width: 100%; padding: 3px 6px 3px 12px; border: 0; border-radius: 6px; background: none; color: var(--ctl-text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .cde-problem-btn:hover { background: var(--ctl-tint-2); }
 .cde-problem-sev { grid-row: span 2; align-self: start; padding-top: 1px; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
@@ -54666,6 +54695,9 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
    wrap to a second row. */
 @container cdeside (max-width: 239px) {
   .cde-side-tabs, .cde-files-bar { flex-wrap: wrap; row-gap: 2px; }
+}
+@container cdeside (max-width: 249px) {
+  .cde-side-tabs { flex-wrap: wrap; row-gap: 2px; }
 }
 
 @media (max-width: 768px) {
