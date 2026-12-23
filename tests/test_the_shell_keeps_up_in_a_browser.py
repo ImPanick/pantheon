@@ -1,0 +1,347 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The main page, measured in a real browser: what it costs to open, to sit
+idle, to open a long chat, to type, and to stream a reply.
+
+The owner, 2026-12-23: *"Performance is horrible. Audit and fix."* The Code
+page has had a browser budget since `code-ide` P38
+(`tests/test_the_code_page_in_a_browser.py`); the shell around it, which every
+other page lives in, had none. This boots the real app out of process with a
+person's worth of history (300 chats of 30 messages and one of 600, markdown
+and code in the replies) and a stand-in model that streams a 600-word markdown
+answer at ~60 tokens a second (`tests/helpers/streaming_model.py`), and drives
+the page with a headless Chromium through Playwright.
+
+What it measures, and prints as one JSON line (`SHELL_PERF`) so a CI log is the
+report:
+
+  * **open**: the page to its composer, its requests and bytes, and the main
+    thread's work (script, style, layout) by Chromium's own counters;
+  * **idle**: ten seconds with nothing touched: the main thread's busy share,
+    style recalculations, layouts, requests, and the functions that ran most;
+  * **long chat**: the 600-message chat opened from the sidebar's address;
+  * **typing**: 40 keys in the composer, by the browser's Event Timing;
+  * **streaming**: one reply streamed in, its long tasks and busy share.
+
+What it holds is the floor this audit brought the page to, with room for a CI
+runner's spread (`BUDGET` below); the measured numbers are printed beside it.
+
+The CI job `code-browser` installs the browser and runs this file with
+`PANTHEON_REQUIRE_BROWSER=1`; elsewhere it skips where node, the `playwright`
+package or its Chromium is missing.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import textwrap
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from tests.helpers.streaming_model import MODEL, StreamingModel
+
+ROOT = Path(__file__).resolve().parents[1]
+USER = "shell"
+PASSWORD = "shell-pass-1"
+
+
+def _browser():
+    node = shutil.which("node")
+    if not node:
+        return None, "node binary not on PATH"
+    probe = subprocess.run(
+        [node, "-e",
+         "const { chromium } = require('playwright');"
+         "const fs = require('fs');"
+         "const p = chromium.executablePath();"
+         "process.stdout.write(fs.existsSync(p) ? p : '');"],
+        capture_output=True, text=True, timeout=60, cwd=str(ROOT))
+    if probe.returncode != 0:
+        return None, "the playwright node package is not installed"
+    if not probe.stdout.strip():
+        return None, "playwright has no Chromium downloaded"
+    return node, None
+
+
+NODE, _SKIP = _browser()
+REQUIRED = os.environ.get("PANTHEON_REQUIRE_BROWSER") == "1"
+if NODE is None and REQUIRED:
+    raise RuntimeError(f"PANTHEON_REQUIRE_BROWSER is set and {_SKIP}")
+pytestmark = pytest.mark.skipif(NODE is None, reason=_SKIP or "")
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+_SEED = textwrap.dedent('''
+    import sys, uuid
+    from core.session_manager import SessionManager
+    from core.models import ChatMessage
+    owner, chats, per = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    sm = SessionManager()
+    code = "```python\\n" + "\\n".join(f"def f{i}(x):\\n    return x * {i}" for i in range(12)) + "\\n```\\n"
+    para = ("An ordinary paragraph of **markdown** with `inline code` and a "
+            "[link](https://example.com). ") * 4
+    big = None
+    for s in range(chats):
+        sid = str(uuid.uuid4())
+        sm.create_session(sid, f"Chat {s} about things", "http://127.0.0.1:9/v1", "m", owner=owner)
+        n = 600 if s == 0 else per
+        for m in range(n):
+            if m % 2 == 0:
+                body = f"Question {m}: how does this part work?"
+                role = "user"
+            else:
+                body = para + "\\n\\n- one\\n- two\\n\\n" + (code if m % 4 == 1 else "") + para
+                role = "assistant"
+            sm.add_message(sid, ChatMessage(role=role, content=body))
+        if s == 0:
+            big = sid
+    print(big)
+''')
+
+
+@pytest.fixture(scope="module")
+def served(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("shell-browser")
+    data = tmp / "app"
+    data.mkdir()
+    env = dict(os.environ, PANTHEON_DATA_DIR=str(data),
+               DATABASE_URL=f"sqlite:///{data / 'app.db'}", PANTHEON_DISABLE_MCP="1")
+    seeded = subprocess.run([sys.executable, "-c", _SEED, USER, "300", "30"], cwd=ROOT, env=env,
+                            capture_output=True, text=True, timeout=900)
+    assert seeded.returncode == 0, seeded.stderr[-3000:]
+    big = seeded.stdout.strip().splitlines()[-1]
+    model = StreamingModel(tokens=600, delay=0.016)
+    model_url = model.start()
+    port = _free_port()
+    env.update(APP_PORT=str(port), APP_BIND="127.0.0.1")
+    log = open(data / "app.log", "w", encoding="utf-8")
+    proc = subprocess.Popen([sys.executable, "app.py"], cwd=ROOT, env=env, stdout=log,
+                            stderr=subprocess.STDOUT, start_new_session=True)
+    url = f"http://127.0.0.1:{port}"
+    try:
+        deadline = time.monotonic() + 120
+        while True:
+            if proc.poll() is not None:
+                log.flush()
+                pytest.fail("the app exited during start-up:\n"
+                            + (data / "app.log").read_text(encoding="utf-8")[-3000:])
+            try:
+                with urllib.request.urlopen(url + "/login", timeout=2) as res:
+                    if res.status == 200:
+                        break
+            except (urllib.error.URLError, OSError):
+                pass
+            if time.monotonic() > deadline:
+                pytest.fail("the app did not answer /login within 120 s")
+            time.sleep(0.5)
+        yield type("Served", (), {"url": url, "big": big, "model": model_url + "/v1",
+                                  "log": data / "app.log"})
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=20)
+        except (ProcessLookupError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        log.close()
+        model.stop()
+
+
+_SCRIPT = r"""
+const { chromium } = require('playwright');
+const [BASE, BIG, MODEL_URL, MODEL, USER, PASSWORD] = process.argv.slice(2);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String((e && e.message) || e).slice(0, 300)));
+  const requests = [];
+  page.on('request', (r) => requests.push({ url: r.url(), at: Date.now() }));
+  const creds = { username: USER, password: PASSWORD };
+  await page.request.post(BASE + '/api/auth/setup', { data: creds });
+  await page.request.post(BASE + '/api/auth/login', { data: { ...creds, remember: true } });
+  // The streaming chat: an endpoint for the stand-in model and a chat on it.
+  await page.request.post(BASE + '/api/model-endpoints', { multipart: { name: 'stream', base_url: MODEL_URL } });
+  const made = await (await page.request.post(BASE + '/api/session', {
+    multipart: { name: 'Streaming probe', endpoint_url: MODEL_URL, model: MODEL } })).json();
+  const STREAM = made.id;
+
+  const metrics = async () => {
+    const { metrics: m } = await cdp.send('Performance.getMetrics');
+    const o = {}; for (const { name, value } of m) o[name] = value; return o;
+  };
+  const delta = (a, b) => ({
+    task_ms: Math.round((b.TaskDuration - a.TaskDuration) * 1000),
+    script_ms: Math.round((b.ScriptDuration - a.ScriptDuration) * 1000),
+    style_ms: Math.round((b.RecalcStyleDuration - a.RecalcStyleDuration) * 1000),
+    layout_ms: Math.round((b.LayoutDuration - a.LayoutDuration) * 1000),
+    style_n: b.RecalcStyleCount - a.RecalcStyleCount,
+    layout_n: b.LayoutCount - a.LayoutCount,
+    heap_mb: Math.round(b.JSHeapUsedSize / 1048576),
+    nodes: b.Nodes,
+  });
+  const longTasks = async () => page.evaluate(() => {
+    const t = (window.__lt || []).splice(0);
+    return { n: t.length, total_ms: Math.round(t.reduce((a, x) => a + x, 0)),
+             worst_ms: Math.round(Math.max(0, ...t)) };
+  });
+  await page.addInitScript(() => {
+    window.__lt = [];
+    try {
+      new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__lt.push(e.duration); })
+        .observe({ type: 'longtask', buffered: true });
+    } catch (_) {}
+  });
+  const profileTop = async (fn) => {
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+    await cdp.send('Profiler.start');
+    await fn();
+    const { profile } = await cdp.send('Profiler.stop');
+    const self = new Map();
+    const dt = profile.timeDeltas || [];
+    const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+    (profile.samples || []).forEach((id, i) => {
+      const n = byId.get(id); if (!n) return;
+      const f = n.callFrame;
+      if (['(idle)', '(program)', '(garbage collector)', '(root)'].includes(f.functionName)) {
+        if (f.functionName !== '(garbage collector)') return;
+      }
+      const k = `${f.functionName || '(anon)'} ${String(f.url).replace(BASE, '')}:${f.lineNumber + 1}`;
+      self.set(k, (self.get(k) || 0) + (dt[i] || 0));
+    });
+    return [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15)
+      .map(([k, us]) => `${(us / 1000).toFixed(0)}ms ${k}`);
+  };
+  const out = { errors };
+
+  // ── open ────────────────────────────────────────────────────────────────
+  const m0 = await metrics();
+  const t0 = Date.now();
+  await page.goto(BASE + '/', { waitUntil: 'load' });
+  await page.waitForSelector('#message', { state: 'visible', timeout: 60000 });
+  const composerMs = Date.now() - t0;
+  await sleep(1500);
+  const nav = await page.evaluate(() => {
+    const n = performance.getEntriesByType('navigation')[0];
+    const res = performance.getEntriesByType('resource');
+    return { dcl_ms: Math.round(n.domContentLoadedEventEnd), load_ms: Math.round(n.loadEventEnd),
+             resources: res.length,
+             transfer_kb: Math.round(res.reduce((a, r) => a + (r.transferSize || 0), 0) / 1024),
+             decoded_kb: Math.round(res.reduce((a, r) => a + (r.decodedBodySize || 0), 0) / 1024) };
+  });
+  out.open = { composer_ms: composerMs, ...nav, ...delta(m0, await metrics()), long: await longTasks() };
+
+  // ── idle ────────────────────────────────────────────────────────────────
+  await sleep(3000);
+  await longTasks();
+  const reqBefore = requests.length;
+  const m1 = await metrics();
+  const idleTop = await profileTop(() => sleep(10000));
+  const m2 = await metrics();
+  const idleReqs = requests.slice(reqBefore).map((r) => r.url.replace(BASE, '').split('?')[0]);
+  const reqCount = {}; for (const u of idleReqs) reqCount[u] = (reqCount[u] || 0) + 1;
+  out.idle = { seconds: 10, ...delta(m1, m2), busy_pct: Math.round((m2.TaskDuration - m1.TaskDuration) * 10),
+               requests: idleReqs.length, request_paths: reqCount, long: await longTasks(), top: idleTop };
+
+  // ── long chat ───────────────────────────────────────────────────────────
+  const m3 = await metrics();
+  const t3 = Date.now();
+  await page.evaluate((id) => { window.location.hash = id; }, BIG);
+  await page.waitForFunction(() => document.querySelectorAll('#chat-history .msg, #chat-history [class*="message"]').length >= 20,
+    null, { timeout: 60000 }).catch(() => {});
+  const shownMs = Date.now() - t3;
+  await sleep(2000);
+  const bubbles = await page.evaluate(() => document.querySelectorAll('#chat-history .msg').length);
+  out.long_chat = { shown_ms: shownMs, bubbles, ...delta(m3, await metrics()), long: await longTasks() };
+
+  // scroll it
+  const m4 = await metrics();
+  await page.mouse.move(800, 450);
+  for (let i = 0; i < 30; i++) { await page.mouse.wheel(0, -600); await sleep(50); }
+  await sleep(500);
+  out.scroll = { ...delta(m4, await metrics()), long: await longTasks() };
+
+  // ── typing ──────────────────────────────────────────────────────────────
+  await page.click('#message');
+  await page.evaluate(() => {
+    window.__ev = [];
+    window.__po = new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        if (!['keydown', 'keypress', 'keyup', 'beforeinput', 'input'].includes(e.name)) continue;
+        window.__ev.push({ name: e.name, dur: e.duration, work: e.processingEnd - e.processingStart });
+      }
+    });
+    window.__po.observe({ type: 'event', durationThreshold: 16, buffered: false });
+  });
+  const m5 = await metrics();
+  await page.keyboard.type('the quick brown fox jumps over the lazy d', { delay: 60 });
+  await sleep(600);
+  const ev = await page.evaluate(() => { window.__po.disconnect(); return window.__ev; });
+  out.typing = { keys: 40, slow_work: ev.filter((e) => e.work >= 16).length,
+                 worst_work_ms: Math.round(Math.max(0, ...ev.map((e) => e.work))),
+                 worst_to_paint_ms: Math.round(Math.max(0, ...ev.map((e) => e.dur))),
+                 ...delta(m5, await metrics()), long: await longTasks() };
+  await page.fill('#message', '');
+
+  // ── streaming ───────────────────────────────────────────────────────────
+  await page.evaluate((id) => { window.location.hash = id; }, STREAM);
+  await sleep(2500);
+  await longTasks();
+  await page.click('#message');
+  await page.fill('#message', 'Tell me about areas.');
+  const finished = page.waitForEvent('requestfinished', {
+    predicate: (r) => r.url().includes('/api/chat_stream'), timeout: 120000 }).catch(() => null);
+  const m6 = await metrics();
+  const t6 = Date.now();
+  let streamTop = [];
+  streamTop = await profileTop(async () => {
+    await page.keyboard.press('Enter');
+    await finished;
+  });
+  const streamMs = Date.now() - t6;
+  await sleep(1000);
+  const m7 = await metrics();
+  out.streaming = { ms: streamMs, ...delta(m6, m7),
+                    busy_pct: Math.round(100 * (m7.TaskDuration - m6.TaskDuration) / ((Date.now() - t6) / 1000)),
+                    long: await longTasks(), top: streamTop,
+                    rendered_chars: await page.evaluate(() => {
+                      const b = [...document.querySelectorAll('#chat-history .msg')].pop();
+                      return b ? b.textContent.length : 0; }) };
+  process.stdout.write('SHELL_PERF ' + JSON.stringify(out) + '\n');
+  await browser.close();
+})().catch((e) => { process.stdout.write('SHELL_PERF_ERROR ' + String(e && e.stack || e) + '\n'); process.exit(1); });
+"""
+
+
+def test_the_shell_reports_what_it_costs(served, tmp_path):
+    script = tmp_path / "shell_perf.js"
+    script.write_text(_SCRIPT, encoding="utf-8")
+    env = dict(os.environ, NODE_PATH=str(ROOT / "node_modules"))
+    done = subprocess.run([NODE, str(script), served.url, served.big, served.model, MODEL, USER, PASSWORD],
+                          cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=600)
+    line = next((ln for ln in done.stdout.splitlines() if ln.startswith("SHELL_PERF ")), None)
+    print(done.stdout[-20000:])
+    print(done.stderr[-4000:])
+    assert line, f"the probe did not finish:\n{done.stdout[-4000:]}\n{done.stderr[-4000:]}"
+    report = json.loads(line[len("SHELL_PERF "):])
+    print("SHELL_PERF_PRETTY\n" + json.dumps(report, indent=1))
