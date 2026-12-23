@@ -36,12 +36,24 @@ export const BRIDGES = Object.freeze([
  * `body:has(.doc-version-panel:not(.hidden))` by walking the whole page each
  * time it restyles the element the rule styles, and it restyled it on every
  * token of a streaming reply: 2.5 ms a time, the most expensive selector on
- * the page by twenty times (the shell probe's selector statistics). The
- * element is one id, so its state is read by script, cheaply, when it changes.
+ * the page by twenty times (the shell probe's selector statistics), and with
+ * it gone the next `body:has()` took its place (`.sidebar.right-side`, 2.3 ms).
+ * A `body:has()` whose answer is "no" walks the page each time; these read a
+ * class on `<body>` instead, set here when what they ask about changes.
  */
 export const FLAGS = Object.freeze([
   // style.css: version history open in the document pane hides the hamburger.
-  { sel: '#doc-version-panel', on: (el) => !el.classList.contains('hidden'), cls: 'has-doc-versions' },
+  { sel: '#doc-version-panel:not(.hidden)', cls: 'has-doc-versions' },
+  // style.css: the sidebar on the right flips New chat and the incognito badge.
+  { sel: '.sidebar.right-side', cls: 'has-sidebar-right' },
+  // style.css: Notes docked right moves the toasts to the left.
+  { sel: '.notes-pane.modal-right-docked', cls: 'has-notes-right-docked' },
+  // style.css: Compare mode, and (on a phone) Notes, hide the hamburger.
+  { sel: '.compare-active', cls: 'has-compare-active' },
+  { sel: '#notes-pane', cls: 'has-notes-pane' },
+  // style.css: on a phone, the drawer's dim layer with the drawer put away.
+  { sel: '#sidebar.hidden', cls: 'has-sidebar-hidden' },
+  { sel: '#icon-rail.mobile-mini', cls: 'has-rail-mobile-mini' },
 ]);
 
 /** Where a change can't touch a bridge's answer: inside an editor or a terminal. */
@@ -54,7 +66,9 @@ const QUIET = '.cm-editor, .xterm';
  */
 const WATCH = ['doclib-card-expanded', 'doclib-chat-row', 'wf-run-canvas', 'wb-panel-open',
   'close-btn', 'modal-close', 'modal-minimize-btn', 'minimize-btn', 'memory-toolbar-btn',
-  'gallery-editor-container', 'set-forge-server-add', 'doc-version-panel'];
+  'gallery-editor-container', 'set-forge-server-add', 'doc-version-panel',
+  // FLAGS: the classes and ids they read.
+  'right-side', 'modal-right-docked', 'notes-pane', 'compare-active', 'sidebar', 'icon-rail', 'mobile-mini'];
 const _watched = (text) => !!text && WATCH.some((w) => text.includes(w));
 
 // A bridge's answer for a box reads only that box's own subtree, and which
@@ -111,7 +125,7 @@ export function syncBridges(root = document) {
   if (body) {
     for (const f of FLAGS) {
       let on = false;
-      try { const el = root.querySelector(f.sel); on = !!el && f.on(el); } catch (_) { on = false; }
+      try { on = !!root.querySelector(f.sel); } catch (_) { on = false; }
       if (body.classList.contains(f.cls) !== on) body.classList.toggle(f.cls, on);
     }
   }
