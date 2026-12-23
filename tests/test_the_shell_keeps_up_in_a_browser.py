@@ -97,7 +97,9 @@ _SEED = textwrap.dedent('''
     for s in range(chats):
         sid = str(uuid.uuid4())
         sm.create_session(sid, f"Chat {s} about things", "http://127.0.0.1:9/v1", "m", owner=owner)
-        n = 600 if s == 0 else per
+        # The long chat is made last, so it is the newest and in the list the
+        # page opens on (the sidebar pages the rest in on demand).
+        n = 600 if s == chats - 1 else per
         for m in range(n):
             if m % 2 == 0:
                 body = f"Question {m}: how does this part work?"
@@ -106,7 +108,7 @@ _SEED = textwrap.dedent('''
                 body = para + "\\n\\n- one\\n- two\\n\\n" + (code if m % 4 == 1 else "") + para
                 role = "assistant"
             sm.add_message(sid, ChatMessage(role=role, content=body))
-        if s == 0:
+        if s == chats - 1:
             big = sid
     print(big)
 ''')
@@ -220,16 +222,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const self = new Map();
     const dt = profile.timeDeltas || [];
     const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+    const parent = new Map();
+    for (const n of profile.nodes) for (const c of n.children || []) parent.set(c, n.id);
+    const where = (f) => `${f.functionName || '(anon)'} ${String(f.url).replace(BASE, '')}:${f.lineNumber + 1}`;
     (profile.samples || []).forEach((id, i) => {
       const n = byId.get(id); if (!n) return;
       const f = n.callFrame;
-      if (['(idle)', '(program)', '(garbage collector)', '(root)'].includes(f.functionName)) {
-        if (f.functionName !== '(garbage collector)') return;
+      if (['(idle)', '(program)', '(root)'].includes(f.functionName)) return;
+      let k = where(f);
+      // A native call (querySelectorAll, getBoundingClientRect) is named with
+      // the page's own function that made it, which is what can be changed.
+      if (!f.url) {
+        let p = parent.get(id), hops = 0;
+        while (p != null && hops < 12) {
+          const pf = byId.get(p).callFrame;
+          if (pf.url) { k = `${f.functionName || '(native)'} <- ${where(pf)}`; break; }
+          p = parent.get(p); hops++;
+        }
       }
-      const k = `${f.functionName || '(anon)'} ${String(f.url).replace(BASE, '')}:${f.lineNumber + 1}`;
       self.set(k, (self.get(k) || 0) + (dt[i] || 0));
     });
-    return [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15)
+    return [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25)
       .map(([k, us]) => `${(us / 1000).toFixed(0)}ms ${k}`);
   };
   const out = { errors };
@@ -237,19 +250,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // ── open ────────────────────────────────────────────────────────────────
   const m0 = await metrics();
   const t0 = Date.now();
-  await page.goto(BASE + '/', { waitUntil: 'load' });
-  await page.waitForSelector('#message', { state: 'visible', timeout: 60000 });
-  const composerMs = Date.now() - t0;
-  await sleep(1500);
+  let composerMs = -1;
+  const openTop = await profileTop(async () => {
+    await page.goto(BASE + '/', { waitUntil: 'load' });
+    await page.waitForSelector('#message', { state: 'visible', timeout: 60000 });
+    composerMs = Date.now() - t0;
+    await sleep(1500);
+  });
   const nav = await page.evaluate(() => {
     const n = performance.getEntriesByType('navigation')[0];
     const res = performance.getEntriesByType('resource');
     return { dcl_ms: Math.round(n.domContentLoadedEventEnd), load_ms: Math.round(n.loadEventEnd),
              resources: res.length,
              transfer_kb: Math.round(res.reduce((a, r) => a + (r.transferSize || 0), 0) / 1024),
-             decoded_kb: Math.round(res.reduce((a, r) => a + (r.decodedBodySize || 0), 0) / 1024) };
+             decoded_kb: Math.round(res.reduce((a, r) => a + (r.decodedBodySize || 0), 0) / 1024),
+             biggest: res.slice().sort((a, b) => (b.decodedBodySize || 0) - (a.decodedBodySize || 0)).slice(0, 12)
+               .map((r) => `${Math.round((r.decodedBodySize || 0) / 1024)}KB ${r.name.replace(location.origin, '').split('?')[0]}`) };
   });
-  out.open = { composer_ms: composerMs, ...nav, ...delta(m0, await metrics()), long: await longTasks() };
+  out.open = { composer_ms: composerMs, ...nav, ...delta(m0, await metrics()), long: await longTasks(), top: openTop };
 
   // ── idle ────────────────────────────────────────────────────────────────
   await sleep(3000);
@@ -266,13 +284,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // ── long chat ───────────────────────────────────────────────────────────
   const m3 = await metrics();
   const t3 = Date.now();
-  await page.evaluate((id) => { window.location.hash = id; }, BIG);
-  await page.waitForFunction(() => document.querySelectorAll('#chat-history .msg, #chat-history [class*="message"]').length >= 20,
-    null, { timeout: 60000 }).catch(() => {});
-  const shownMs = Date.now() - t3;
-  await sleep(2000);
+  let shownMs = -1;
+  const chatTop = await profileTop(async () => {
+    await page.evaluate((id) => { window.location.hash = id; }, BIG);
+    const ok = await page.waitForFunction(() => document.querySelectorAll('#chat-history .msg').length >= 20,
+      null, { timeout: 60000 }).then(() => true, () => false);
+    shownMs = ok ? Date.now() - t3 : -1;
+    await sleep(2000);
+  });
   const bubbles = await page.evaluate(() => document.querySelectorAll('#chat-history .msg').length);
-  out.long_chat = { shown_ms: shownMs, bubbles, ...delta(m3, await metrics()), long: await longTasks() };
+  out.long_chat = { shown_ms: shownMs, bubbles, ...delta(m3, await metrics()), long: await longTasks(), top: chatTop };
 
   // scroll it
   const m4 = await metrics();
