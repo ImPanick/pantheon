@@ -54939,6 +54939,46 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-design-frame { display: block; width: 100%; height: 100%; border: 0; background: Canvas; }
 .cde-design-shield { position: absolute; inset: 0; cursor: copy; }
 .cde-design-stage.is-picture .cde-design-shield { outline: 2px dashed var(--ctl-accent); outline-offset: -6px; border-radius: 8px; }
+/* `code-ide` P36 (`B2649`): the WinForms designer's form, drawn in the pane.
+   The form's own colours come inline from its BackColor and ForeColor. */
+.cde-wf-stage { position: relative; overflow: auto; padding: 16px; }
+.cde-wf-says { font-size: 11px; color: var(--ctl-text-3); }
+.cde-wf-form { display: inline-flex; flex-direction: column; border: 1px solid var(--ctl-edge); border-radius: 6px; overflow: hidden; box-shadow: 0 6px 24px color-mix(in oklab, var(--ctl-text) 14%, transparent); }
+.cde-wf-form.is-sel { outline: 2px solid var(--ctl-accent); outline-offset: 2px; }
+.cde-wf-title { padding: 6px 10px; font-size: 12px; background: var(--ctl-tint-2); color: var(--ctl-text-2); border-bottom: 1px solid var(--ctl-edge); cursor: default; }
+.cde-wf-client { position: relative; overflow: hidden; font: 9pt "Segoe UI", system-ui, sans-serif; }
+.cde-wf-ctl { position: absolute; box-sizing: border-box; display: flex; align-items: center; gap: 4px; overflow: hidden; cursor: move; user-select: none; white-space: nowrap; }
+.cde-wf-ctl.is-sel { outline: 1px dashed var(--ctl-accent); }
+.cde-wf-ctl.is-hidden { color: color-mix(in srgb, currentColor 45%, transparent); outline: 1px dotted color-mix(in srgb, currentColor 45%, transparent); }
+.cde-wf-ctl.is-off { color: color-mix(in srgb, currentColor 60%, transparent); }
+.cde-wf-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.cde-wf-button { justify-content: center; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 3px; background: color-mix(in srgb, currentColor 6%, transparent); }
+.cde-wf-textbox, .cde-wf-richtextbox, .cde-wf-maskedtextbox, .cde-wf-combobox, .cde-wf-datetimepicker, .cde-wf-numericupdown, .cde-wf-listbox, .cde-wf-checkedlistbox, .cde-wf-datagridview { border: 1px solid color-mix(in srgb, currentColor 40%, transparent); padding: 0 4px; }
+.cde-wf-richtextbox, .cde-wf-listbox, .cde-wf-checkedlistbox, .cde-wf-datagridview { flex-direction: column; align-items: stretch; justify-content: flex-start; }
+.cde-wf-drop { margin-left: auto; width: 0; height: 0; border: 4px solid transparent; border-top-color: currentColor; transform: translateY(2px); }
+.cde-wf-box { flex: none; width: 12px; height: 12px; border: 1px solid color-mix(in srgb, currentColor 55%, transparent); }
+.cde-wf-radiobutton .cde-wf-box { border-radius: 50%; }
+.cde-wf-box.is-on { background: color-mix(in srgb, currentColor 70%, transparent); }
+.cde-wf-groupbox { border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 3px; display: block; }
+.cde-wf-legend { position: absolute; left: 6px; top: -1px; padding: 0 3px; font-size: .95em; pointer-events: none; }
+.cde-wf-inner { position: absolute; inset: 0; }
+.cde-wf-panel, .cde-wf-flowlayoutpanel, .cde-wf-tablelayoutpanel, .cde-wf-usercontrol { display: block; outline: 1px dotted color-mix(in srgb, currentColor 35%, transparent); }
+.cde-wf-progressbar { border: 1px solid color-mix(in srgb, currentColor 35%, transparent); padding: 0; }
+.cde-wf-fill { align-self: stretch; background: var(--color-success); }
+.cde-wf-picturebox, .cde-wf-other { justify-content: center; border: 1px dashed color-mix(in srgb, currentColor 40%, transparent); font-size: .9em; }
+.cde-wf-menustrip, .cde-wf-statusstrip, .cde-wf-toolstrip { background: color-mix(in srgb, currentColor 7%, transparent); padding: 0 6px; }
+.cde-wf-tabs { position: absolute; left: 0; top: 0; display: flex; gap: 1px; }
+.cde-wf-tab { padding: 2px 8px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-bottom: 0; }
+.cde-wf-item { padding: 0 2px; }
+.cde-wf-sel { position: absolute; pointer-events: none; }
+.cde-wf-h { position: absolute; width: 7px; height: 7px; margin: -4px 0 0 -4px; background: var(--ctl-accent); border: 1px solid var(--ctl-on-accent); pointer-events: auto; }
+.cde-wf-h-n { left: 50%; top: 0; cursor: n-resize; } .cde-wf-h-s { left: 50%; top: 100%; cursor: s-resize; }
+.cde-wf-h-e { left: 100%; top: 50%; cursor: e-resize; } .cde-wf-h-w { left: 0; top: 50%; cursor: w-resize; }
+.cde-wf-h-ne { left: 100%; top: 0; cursor: ne-resize; } .cde-wf-h-nw { left: 0; top: 0; cursor: nw-resize; }
+.cde-wf-h-se { left: 100%; top: 100%; cursor: se-resize; } .cde-wf-h-sw { left: 0; top: 100%; cursor: sw-resize; }
+.cde-wf-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.cde-wf-anchor { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+.cde-wf-check { display: flex; align-items: center; gap: 6px; }
 .cde-design-ghost { position: fixed; z-index: var(--ctl-z-pop); pointer-events: none; padding: 4px 8px; border-radius: 6px; font-size: 12px; background: var(--ctl-accent); color: var(--ctl-on-accent); }
 .cde-design-sel { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cde-design-tag { font-size: 12.5px; color: var(--ctl-accent); }

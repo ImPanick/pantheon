@@ -47,6 +47,7 @@ import * as IN from './codeInline.js';
 import * as CC from './codeComplete.js';
 import * as DM from './codeDesignModel.js';   // `code-ide` P32: the web designer
 import { designView } from './codeDesign.js';
+import { winformsView } from './codeWinForms.js';   // `code-ide` P36: the WinForms designer
 import { getAuthStatus, getSettings, invalidateSettings } from './appConfig.js';
 import { syntaxVarsFor, themeChoices } from './theme.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
@@ -1296,7 +1297,9 @@ function _sourceView(path) {
 function _designerOf(doc) {
   if (!doc.designer) {
     const source = _docs.get(doc.of);
-    doc.designer = designView({
+    // `code-ide` P36: a WinForms Form.Designer.cs has a designer of its own.
+    const make = DM.kindOf(doc.of) === 'winforms' ? winformsView : designView;
+    doc.designer = make({
       cm: _cm, path: doc.of, project: _project,
       source: () => _sourceView(doc.of),
       api: (p, o) => _api(p, o),
