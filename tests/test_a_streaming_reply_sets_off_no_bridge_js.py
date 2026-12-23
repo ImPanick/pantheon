@@ -52,6 +52,8 @@ const out = {
   inAnEditor: matters(added(el({ inside: true, quiet: true }), el({ isBox: true }))),
   watchedClass: matters([{ type: 'attributes', target: Object.assign(el(), { className: 'doclib-card-expanded' }),
                            attributeName: 'class', oldValue: '' }]),
+  versionPanel: matters([{ type: 'attributes', target: Object.assign(el(), { className: 'doc-version-panel', id: 'doc-version-panel' }),
+                           attributeName: 'class', oldValue: 'doc-version-panel hidden' }]),
   bridges: BRIDGES.length,
 };
 console.log(JSON.stringify(out));
@@ -74,5 +76,6 @@ def test_only_a_change_a_bridge_can_read_sets_it_off(tmp_path):
         "aBoxLeaves": True,
         "inAnEditor": False,           # an editor's lines, as before
         "watchedClass": True,          # a class a bridge reads, as before
+        "versionPanel": True,          # the document's version history opened or closed (FLAGS)
         "bridges": 8,
     }

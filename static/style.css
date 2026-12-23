@@ -19482,7 +19482,11 @@ body:has(.compare-active) .hamburger-btn { display: none !important; }
 }
 /* Keep the hamburger reachable in fullscreen — version history can still
    hide it (the panel covers that area). */
-body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
+/* `body.has-doc-versions` is set by `hasBridge.js` (its FLAGS) while the
+   version panel is open. Performance (2026-12-23): written as
+   `body:has(.doc-version-panel:not(.hidden))` it walked the whole page each
+   time the hamburger was restyled, which a streaming reply did every token. */
+body.has-doc-versions .hamburger-btn {
   display: none !important;
 }
 

@@ -30,6 +30,20 @@ export const BRIDGES = Object.freeze([
   { anchor: '#set-forgeServers > div', has: ':scope > #set-forge-server-add', cls: 'has-server-add' },
 ]);
 
+/**
+ * Flags on `<body>` for one element's state, where the stylesheet asked
+ * `body:has(…)` of it. Performance (2026-12-23): Chromium answers
+ * `body:has(.doc-version-panel:not(.hidden))` by walking the whole page each
+ * time it restyles the element the rule styles, and it restyled it on every
+ * token of a streaming reply: 2.5 ms a time, the most expensive selector on
+ * the page by twenty times (the shell probe's selector statistics). The
+ * element is one id, so its state is read by script, cheaply, when it changes.
+ */
+export const FLAGS = Object.freeze([
+  // style.css: version history open in the document pane hides the hamburger.
+  { sel: '#doc-version-panel', on: (el) => !el.classList.contains('hidden'), cls: 'has-doc-versions' },
+]);
+
 /** Where a change can't touch a bridge's answer: inside an editor or a terminal. */
 const QUIET = '.cm-editor, .xterm';
 
@@ -40,7 +54,7 @@ const QUIET = '.cm-editor, .xterm';
  */
 const WATCH = ['doclib-card-expanded', 'doclib-chat-row', 'wf-run-canvas', 'wb-panel-open',
   'close-btn', 'modal-close', 'modal-minimize-btn', 'minimize-btn', 'memory-toolbar-btn',
-  'gallery-editor-container', 'set-forge-server-add'];
+  'gallery-editor-container', 'set-forge-server-add', 'doc-version-panel'];
 const _watched = (text) => !!text && WATCH.some((w) => text.includes(w));
 
 // A bridge's answer for a box reads only that box's own subtree, and which
@@ -56,7 +70,7 @@ const _parentOf = (sel) => {
   const i = sel.lastIndexOf('>');
   return i > 0 ? sel.slice(0, i).trim() : '';
 };
-const BOXES = BRIDGES.map((b) => b.anchor).join(', ');
+const BOXES = [...BRIDGES.map((b) => b.anchor), ...FLAGS.map((f) => f.sel)].join(', ');
 const NEAR = [...new Set(BRIDGES.flatMap((b) => [b.anchor, _parentOf(b.anchor)]).filter(Boolean))].join(', ');
 
 function _nearABox(el) {
@@ -93,6 +107,14 @@ export function matters(records) {
 
 /** Bring every bridge's class in line with what the page holds now. */
 export function syncBridges(root = document) {
+  const body = root.body || (typeof document !== 'undefined' ? document.body : null);
+  if (body) {
+    for (const f of FLAGS) {
+      let on = false;
+      try { const el = root.querySelector(f.sel); on = !!el && f.on(el); } catch (_) { on = false; }
+      if (body.classList.contains(f.cls) !== on) body.classList.toggle(f.cls, on);
+    }
+  }
   for (const b of BRIDGES) {
     let boxes;
     try { boxes = root.querySelectorAll(b.anchor); } catch (_) { continue; }
