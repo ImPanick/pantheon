@@ -72,16 +72,19 @@ def test_one_control_height():
 
 def test_the_side_tabs_fit_and_keep_their_names():
     for name, icon in (("Files", "files"), ("Search", "search"), ("Git", "branch"),
-                       ("Problems", "problems"), ("Run", "play"), ("Testing", "flask")):
+                       ("Problems", "problems"), ("Run", "play"), ("Testing", "flask"),
+                       ("Languages", "packs")):
         assert re.search(rf"_sideTab\('{icon}', '{name}'", WIN), name
     for icon in ("problems", "flask"):
         assert re.search(rf"^  {icon}: '<path", WIN, re.M), icon
     tab = _rule(CSS, ".cde-side-tab")
-    assert "min-width: 32px" in tab and "height: 32px" in tab
+    # `code-ide` P34: eight tabs, so each is at least 28px wide (250px as icons).
+    assert "min-width: 28px" in tab and "height: 32px" in tab
     assert "container: cdeside / inline-size" in _rule(CSS, ".cde-side")
     hidden = _rule(CSS, ".cde-side-tab:not(.is-on) .cde-side-tab-l")
     assert "clip-path: inset(50%)" in hidden and "display: none" not in hidden
     assert "@container cdeside (max-width: 239px)" in CSS
+    assert "@container cdeside (max-width: 249px) {\n  .cde-side-tabs { flex-wrap: wrap;" in CSS
     # the counts stay the tab's last child, where the window writes them
     assert "if (counted) b.appendChild(_el('span', 'cde-side-count', ''));\n  return b;" in WIN
     assert "_win.sideTabs.tests.lastChild.textContent" in WIN

@@ -24,6 +24,7 @@
 // the rest of the window.
 
 import * as D from './codeDesignModel.js';
+import * as X from './codeXamlModel.js';   // `code-ide` P35: XAML's canvas, palette and properties
 
 const DRAW_AFTER_MS = 200;
 const PICTURE_MOST = 8 * 1024 * 1024;   // the server's own limit (`src/code_design.SKETCH_BYTES`)
@@ -32,9 +33,13 @@ const PICTURE_MOST = 8 * 1024 * 1024;   // the server's own limit (`src/code_des
  * The Design tab's node and its handles: `update()` after the source
  * changed, `follow(state)` after its cursor moved, `dispose()`.
  */
-export function designView({ cm, path, project, source, api, ask, files, ui, announce }) {
+export function designView({ cm, path, project, source, api, ask, files, ui, announce, run }) {
   const { el, ibtn, btn } = ui;
   const kind = D.kindOf(path);
+  // `code-ide` P35 (`B2646`): XAML is drawn by Pantheon (WPF can't render on
+  // Linux); Avalonia, MAUI and WPF each get the palette and properties they take.
+  const xaml = kind === 'xaml';
+  const dialectNow = () => { const v = source(); return X.dialect(path, v ? v.state.doc.sliceString(0, Math.min(v.state.doc.length, 4000)) : ''); };
   const root = el('div', 'cde-design');
   root.setAttribute('role', 'region');
   root.setAttribute('aria-label', `Design of ${path}`);
@@ -67,6 +72,16 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
   fromPicture.title = 'Draft a screenshot or a sketch as markup, with the model set in Settings → Vision; or drop the picture on the canvas';
   bar.appendChild(fromPicture);
   bar.appendChild(picture);
+  if (xaml) {
+    // The model drafts a page's markup, not XAML.
+    fromPicture.hidden = true;
+    // `B2648`: the real thing, built and run in the workstation's desktop.
+    if (typeof run === 'function') {
+      const go = btn('Run the app', () => runApp(), 'cde-design-run');
+      go.title = 'Build and run the project this file belongs to (dotnet run), in the terminal; the window opens on the workstation desktop';
+      bar.appendChild(go);
+    }
+  }
   const note = el('span', 'cde-design-note');
   note.setAttribute('role', 'status');
   bar.appendChild(note);
@@ -90,11 +105,15 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
     palette.insertBefore(h, at || null);
     palette.insertBefore(list, at || null);
   }
-  for (const g of D.PALETTE) {
-    paletteGroup(g.group, g.items.map((it) => ({ ...it, html: D.snippetFor(it.html, kind) })));
+  if (xaml) {
+    for (const g of X.palette(dialectNow())) paletteGroup(g.group, g.items);
+  } else {
+    for (const g of D.PALETTE) {
+      paletteGroup(g.group, g.items.map((it) => ({ ...it, html: D.snippetFor(it.html, kind) })));
+    }
   }
   // The project's own components, first, for a file that can use them.
-  if (kind !== 'html' && typeof files === 'function') {
+  if (kind !== 'html' && !xaml && typeof files === 'function') {
     Promise.resolve().then(() => files()).then((list) => {
       if (!alive) return;
       const found = D.components(list, path, kind);
@@ -173,11 +192,11 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
   async function page() {
     const st = state();
     if (!st) return null;
-    const html = D.canvasHtml(cm, st, path);
+    const html = xaml ? X.canvasHtml(cm, st, path) : D.canvasHtml(cm, st, path);
     const n = ++drawing;
     const got = await api('/api/code/design/page', { method: 'POST', body: { project, path, html } });
     if (!alive || n !== drawing) return null;
-    if (got && got.page) tokens = D.projectTokens({ 'page.css': got.page, 'tailwind.config.js': got.tailwind || '' });
+    if (got && got.page && !xaml) tokens = D.projectTokens({ 'page.css': got.page, 'tailwind.config.js': got.tailwind || '' });
     if (got && got.missing && got.missing.length) say(`Not in the project: ${got.missing.slice(0, 3).join(', ')}`);
     else say('');
     return got;
@@ -221,7 +240,7 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
     } else if (d.type === 'pick' && Number.isFinite(d.at)) {
       selectSource(d.at);
     } else if (d.type === 'where' && d.id === whereId) {
-      where = Number.isFinite(d.at) ? { at: d.at, place: d.place, tag: d.tag } : null;
+      where = Number.isFinite(d.at) ? { at: d.at, place: d.place, tag: d.tag, cell: d.cell || null } : null;
     }
   }
   window.addEventListener('message', onMessage);
@@ -275,6 +294,7 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
    *  file's template, or the file's first element. */
   function home(st) {
     const all = D.elements(cm, st);
+    if (xaml) return X.home(all);
     if (kind === 'html') return all.find((x) => x.tag === 'body');
     if (kind === 'vue') return all.find((x) => x.tag === 'template');
     return all.find((x) => !['script', 'style'].includes(x.tag) && !x.selfClosing);
@@ -290,11 +310,13 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
     const st = state();
     if (!st) return false;
     let target = selected();
-    let place = target && !D.isVoid(target.tag) && !target.component && ['body', 'main', 'section', 'div', 'article', 'form', 'ul', 'ol', 'nav', 'header', 'footer', 'aside', 'template'].includes(target.tag) ? 'inside' : 'after';
+    let place = xaml ? (target && X.isPanel(target.tag) && !target.selfClosing ? 'inside' : 'after') : target && !D.isVoid(target.tag) && !target.component && ['body', 'main', 'section', 'div', 'article', 'form', 'ul', 'ol', 'nav', 'header', 'footer', 'aside', 'template'].includes(target.tag) ? 'inside' : 'after';
     if (!target) {
       target = home(st);
       place = 'inside';
     }
+    // A XAML file has one root: what is added goes inside it.
+    if (xaml && target && place !== 'inside' && !X.parentOf(D.elements(cm, st), target)) place = 'inside';
     if (!target) { say('Pick where it goes on the canvas first.'); return false; }
     return change(dropOf(st, item, target, place), `${item.label} added`);
   }
@@ -302,7 +324,7 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
   // ── a picture drafted as markup ──
   let sketching = false;
   async function sketch(file) {
-    if (sketching) return;
+    if (sketching || xaml) return;
     if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type || '')) { say('That is not a picture the model can read: use a PNG, JPEG, GIF or WebP.'); return; }
     if (file.size > PICTURE_MOST) { say('That picture is over 8 MB.'); return; }
     sketching = true;
@@ -390,10 +412,24 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
       if (!w || !st) return;
       const target = D.elementFrom(cm, st, w.at);
       if (!target) return;
-      if (d.what.item) change(dropOf(st, d.what.item, target, w.place), `${d.what.item.label} added`);
+      let at = w.place;
+      if (xaml) {
+        const all = D.elements(cm, st);
+        if (at !== 'inside' && !X.parentOf(all, target)) at = 'inside';
+        const cell = at === 'inside' && target.tag === 'grid' ? w.cell : null;
+        if (d.what.item) { change(dropOf(st, { ...d.what.item, html: X.inCell(d.what.item.html, cell) }, target, at), `${d.what.item.label} added`); return; }
+        // `B2647`: a control dragged to another cell of its own Grid moves by
+        // its Grid.Row and Grid.Column, as Visual Studio's designer does.
+        const el0 = D.elementFrom(cm, st, d.what.at);
+        if (el0 && cell && X.parentOf(all, el0) && X.parentOf(all, el0).from === target.from) {
+          setCell(el0, cell);
+          return;
+        }
+      }
+      if (d.what.item) change(dropOf(st, d.what.item, target, at), `${d.what.item.label} added`);
       else {
         const el0 = D.elementFrom(cm, st, d.what.at);
-        const mv = D.move(cm, st, el0, target, w.place);
+        const mv = D.move(cm, st, el0, target, at);
         if (mv) change(mv, `<${el0.tag}> moved`);
         else say('An element cannot go inside itself.');
       }
@@ -434,14 +470,127 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
     return out;
   }
 
+  /** Several attributes of one element set in one change (one undo). */
+  function setAttrs(el0, map, label) {
+    const st = state();
+    if (!st || !el0) return false;
+    let cur = st;
+    let all = null;
+    for (const [name, value] of Object.entries(map)) {
+      const e = D.elementFrom(cm, cur, all ? all.mapPos(el0.from) : el0.from);
+      const one = e && D.setAttr(e, name, value);
+      if (!one) continue;
+      const tr = cur.update({ changes: one });
+      all = all ? all.compose(tr.changes) : tr.changes;
+      cur = tr.state;
+    }
+    return all ? change({ changes: all, anchor: el0.from }, label) : false;
+  }
+
+  function setCell(el0, cell) {
+    const r = cell.row | 0;
+    const c = cell.col | 0;
+    return setAttrs(el0, { 'Grid.Row': r ? String(r) : null, 'Grid.Column': c ? String(c) : null },
+      `<${el0.rawTag}> to row ${r}, column ${c}`);
+  }
+
+  /** `B2648`: the app this XAML belongs to, built and run in the terminal. */
+  function runApp() {
+    Promise.resolve().then(() => (typeof files === 'function' ? files() : [])).then((list) => {
+      const proj = X.projectFileFor(list, path);
+      if (!proj) { say('No .csproj above this file: open the project folder that holds it.'); return; }
+      const q = /^[\w./-]+$/.test(proj) ? proj : `'${proj.replace(/'/g, "'\\''")}'`;
+      return Promise.resolve(run(`dotnet run --project ${q}`)).then((ok) => {
+        say(ok === false ? 'The terminal did not open.' : `Running ${proj}. The window opens on the workstation desktop.`);
+      });
+    }).catch(() => say('The project\'s files could not be listed.'));
+  }
+
+  /** `code-ide` P35 (`B2647`): a XAML control's properties, written as XAML. */
+  function paintXamlProps(st, e) {
+    const all = D.elements(cm, st);
+    const parent = X.parentOf(all, e);
+    const dia = dialectNow();
+    const head = el('div', 'cde-design-sel');
+    head.appendChild(el('code', 'cde-design-tag', `<${e.rawTag}>`));
+    if (parent) {
+      const mover = btn('Move', () => {}, 'cde-design-move');
+      mover.title = 'Drag onto the canvas to move this control; into another cell of its Grid to change its row and column';
+      mover.addEventListener('pointerdown', (ev) => startDrag(ev, { at: e.from, tag: e.rawTag }));
+      head.appendChild(mover);
+    }
+    head.appendChild(btn('Ask the agent', () => {
+      const v = view();
+      if (!v) return;
+      v.dispatch({ selection: { anchor: e.from, head: e.to }, scrollIntoView: true });
+      ask(v);
+    }, 'cde-design-ask'));
+    if (parent) head.appendChild(btn('Remove', () => { const s2 = state(); const x = selected(); if (s2 && x) { selectedAt = null; change(D.remove(s2, x), `<${x.rawTag}> removed`); paintProps(); } }, 'cde-design-remove'));
+    props.appendChild(head);
+    const nameAttr = e.attrs.find((a) => a.name === 'x:Name') ? 'x:Name' : e.attrs.find((a) => a.name === 'Name') ? 'Name' : 'x:Name';
+    props.appendChild(field('Name', X.get(e, nameAttr), (v) => change(D.setAttr(selected(), nameAttr, v.trim() || null)), { placeholder: 'used from code' }));
+    const words = X.wordsAttr(e);
+    const inner = D.textOf(st, e);
+    if (inner != null && inner.trim() && !X.get(e, words || 'Content')) {
+      props.appendChild(field('Text', inner, (v) => change(D.setText(state(), selected(), v))));
+    } else if (words) {
+      props.appendChild(field(words, X.get(e, words), (v) => change(D.setAttr(selected(), words, v === '' ? null : v))));
+    }
+    if (e.tag === 'grid') {
+      props.appendChild(el('h3', 'cde-design-h', 'Rows and columns'));
+      for (const which of ['Row', 'Column']) {
+        const now = X.gridDefs(all, e, which).sizes.join(', ');
+        props.appendChild(field(`${which}s`, now, (v) => {
+          const s2 = state();
+          const g2 = selected();
+          const ch = s2 && g2 ? X.setGridDefs(s2, D.elements(cm, s2), g2, which, v, dia) : null;
+          if (ch) change(ch, `${which}s set`);
+          else say('Sizes are Auto, a number of pixels, or a share like * or 2*, separated by commas.');
+        }, { placeholder: 'Auto, *, 2*, 100' }));
+      }
+    }
+    const shown = new Set(['x:Name', 'Name', words].filter(Boolean));
+    for (const g of X.propertyGroups(e, parent, dia)) {
+      props.appendChild(el('h3', 'cde-design-h', g.group));
+      for (const p of g.props) {
+        shown.add(p.name);
+        props.appendChild(field(p.name, X.get(e, p.name) || '', (v) => change(D.setAttr(selected(), p.name, v.trim() === '' ? null : v.trim())),
+          { list: (p.list || []).map((x) => ({ value: x })), placeholder: p.hint }));
+      }
+    }
+    const others = e.attrs.filter((a) => !shown.has(a.name) && !/^xmlns(:|$)/.test(a.name) && a.name !== 'x:Class'
+      && !/^(Row|Column)Definitions$/.test(a.name));
+    if (others.length) {
+      props.appendChild(el('h3', 'cde-design-h', 'Other properties'));
+      for (const a of others) props.appendChild(field(a.name, X.get(e, a.name), (v) => change(D.setAttr(selected(), a.name, v === '' ? null : v))));
+    }
+    const add = el('div', 'cde-design-add');
+    const name = document.createElement('input');
+    name.className = 'cde-design-input';
+    name.placeholder = 'property';
+    name.setAttribute('aria-label', 'New property name');
+    const val = document.createElement('input');
+    val.className = 'cde-design-input';
+    val.placeholder = 'value';
+    val.setAttribute('aria-label', 'New property value');
+    add.appendChild(name);
+    add.appendChild(val);
+    add.appendChild(btn('Add', () => {
+      if (!D.attrName(name.value)) { say('That property name cannot be written here.'); return; }
+      change(D.setAttr(selected(), name.value, val.value));
+    }, 'cde-design-add-btn'));
+    props.appendChild(add);
+  }
+
   function paintProps() {
     props.textContent = '';
     const st = state();
     const e = selected();
     if (!st || !e) {
-      props.appendChild(el('p', 'cde-design-empty', 'Pick an element on the canvas, or put the cursor in one in the code.'));
+      props.appendChild(el('p', 'cde-design-empty', xaml ? 'Pick a control on the canvas, or put the cursor in one in the code.' : 'Pick an element on the canvas, or put the cursor in one in the code.'));
       return;
     }
+    if (xaml) { paintXamlProps(st, e); return; }
     const head = el('div', 'cde-design-sel');
     head.appendChild(el('code', 'cde-design-tag', `<${e.rawTag}>`));
     const mover = btn('Move', () => {}, 'cde-design-move');
