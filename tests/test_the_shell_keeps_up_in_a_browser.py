@@ -24,6 +24,16 @@ report:
 
 What it holds is the floor this audit brought the page to, with room for a CI
 runner's spread (`BUDGET` below); the measured numbers are printed beside it.
+Measured on CI's runner (two shared cores, no GPU), a 600-word reply at ~60
+tokens a second, before and after the 2026-12-23 fixes:
+
+  * the page's script while it streamed: 1,122 ms -> 257 ms (`hasBridge.js`
+    searching the page each frame, the scroll sweeps searching it on each of
+    the history's own scrolls);
+  * its style work: 1,555-2,412 ms -> 554 ms (`body:has()` rules that answer
+    no, each a walk of the page whenever what they style was restyled, which
+    was every token: the worst was 2.5 ms an evaluation);
+  * the main thread busy: 40-47% -> 31%; typing's style work 195 -> 51 ms.
 
 The CI job `code-browser` installs the browser and runs this file with
 `PANTHEON_REQUIRE_BROWSER=1`; elsewhere it skips where node, the `playwright`
@@ -49,6 +59,15 @@ import pytest
 from tests.helpers.streaming_model import MODEL, StreamingModel
 
 ROOT = Path(__file__).resolve().parents[1]
+#: What the page may cost on CI's runner, about twice what it measured after
+#: the 2026-12-23 fixes and well under what it cost before them (docstring).
+BUDGET = {
+    ("streaming", "script_ms"): 700,     # was 1,122
+    ("streaming", "style_ms"): 1300,     # was 1,555-2,412
+    ("idle", "busy_pct"): 10,            # 2-3
+    ("typing", "slow_work"): 4,          # 9 keys in 10 inside a frame (the Code page's line)
+}
+SELECTOR_CAP_MS = 50.0                   # was 313 (`body:has(.doc-version-panel:not(.hidden))`)
 USER = "shell"
 PASSWORD = "shell-pass-1"
 
@@ -419,3 +438,17 @@ def test_the_shell_reports_what_it_costs(served, tmp_path):
     assert line, f"the probe did not finish:\n{done.stdout[-4000:]}\n{done.stderr[-4000:]}"
     report = json.loads(line[len("SHELL_PERF "):])
     print("SHELL_PERF_PRETTY\n" + json.dumps(report, indent=1))
+    over = []
+    for (step, key), cap in BUDGET.items():
+        got = report.get(step, {}).get(key)
+        if isinstance(got, (int, float)) and got > cap:
+            over.append(f"{step}.{key} = {got}, over {cap}")
+    # A selector that walks the page (a `:has()` answering no) costs tens of
+    # milliseconds in the traced reply on its own; every other selector costs
+    # under two. Held only where Chromium gave its selector statistics.
+    sel = report.get("selectors") or {}
+    for row in (sel.get("top") or [])[:1]:
+        ms = float(row.split("ms", 1)[0])
+        if ms > SELECTOR_CAP_MS:
+            over.append(f"one selector took {row} while a reply streamed (cap {SELECTOR_CAP_MS} ms)")
+    assert not over, "the shell slid back:\n" + "\n".join(over)
