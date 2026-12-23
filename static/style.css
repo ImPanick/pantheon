@@ -53841,7 +53841,7 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
    open one also shows its name while the bar is 240px or wider (`codeWindow.js` `_sideTab`). */
 .cde-side-tabs { display: flex; gap: 2px; padding: 6px 6px 0; min-width: 0; border-bottom: 1px solid var(--ctl-edge); }
 .cde-side-tab {
-  position: relative; flex: 1 1 32px; min-width: 32px; height: 32px; margin-bottom: -1px; box-sizing: border-box; overflow: hidden;
+  position: relative; flex: 1 1 28px; min-width: 28px; height: 32px; margin-bottom: -1px; box-sizing: border-box; overflow: hidden;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   font: inherit; font-size: 12px; padding: 0 8px; cursor: pointer; color: var(--ctl-text-2);
   border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; background: transparent;
@@ -53852,8 +53852,10 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-side-tab-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* named for a screen reader, not drawn */
 .cde-side-tab:not(.is-on) .cde-side-tab-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-@container cdeside (max-width: 239px) {
-  .cde-side-tab.is-on { flex: 1 1 32px; }
+/* `code-ide` P34: eight tabs (Languages joined) are 250px as icons; the open
+   tab's name needs about 80px more, so under 330px it is an icon too. */
+@container cdeside (max-width: 329px) {
+  .cde-side-tab.is-on { flex: 1 1 28px; }
   .cde-side-tab.is-on .cde-side-tab-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .cde-files, .cde-search { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
@@ -54009,6 +54011,33 @@ button.apo-card:hover { background: var(--ctl-tint-2); }
 .cde-problems-file { display: flex; align-items: baseline; gap: 6px; margin-top: 6px; padding: 2px 4px; font-size: 12px; }
 .cde-problems-name { font-weight: 600; color: var(--ctl-text); white-space: nowrap; }
 .cde-problems-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ctl-text-3); font-size: 11px; }
+/* `code-ide` P34 (`B2643`): the Languages pane, one card per pack. */
+.cde-packs { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: auto; padding: 4px 6px 12px; gap: 6px; }
+.cde-packs[hidden] { display: none; }
+.cde-packs-head { display: flex; align-items: baseline; gap: 8px; padding: 4px 4px 0; font-size: 12px; font-weight: 600; color: var(--ctl-text-2); }
+.cde-packs-free { margin-left: auto; font-weight: 400; font-size: 11px; color: var(--ctl-text-3); }
+.cde-packs-top { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px; }
+.cde-packs-empty { margin: 4px; font-size: 12px; line-height: 1.45; color: var(--ctl-text-2); }
+.cde-packs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cde-pack { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--ctl-edge); border-radius: 8px; background: var(--ctl-tint); }
+.cde-pack-title { display: flex; align-items: baseline; gap: 8px; }
+.cde-pack-name { font-size: 13px; font-weight: 600; color: var(--ctl-text); }
+.cde-pack-state { margin-left: auto; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ctl-text-3); }
+.cde-pack.is-ready .cde-pack-state { color: var(--color-success); }
+.cde-pack-langs, .cde-pack-size, .cde-pack-note { margin: 0; font-size: 11px; line-height: 1.4; color: var(--ctl-text-3); }
+.cde-pack-note { color: var(--ctl-text-2); }
+.cde-pack-parts { list-style: none; margin: 2px 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.cde-pack-part { display: grid; grid-template-columns: 8px 92px 1fr; align-items: baseline; gap: 6px; font-size: 12px; color: var(--ctl-text-2); }
+.cde-pack-dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--ctl-text-3); align-self: center; }
+.cde-pack-part.is-found .cde-pack-dot { border-color: var(--color-success); background: var(--color-success); }
+.cde-pack-part.is-found { color: var(--ctl-text); }
+.cde-pack-role { font-size: 11px; color: var(--ctl-text-3); }
+.cde-pack-pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cde-pack-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.cde-pack-job { margin: 2px 0 0; font-size: 12px; color: var(--ctl-text-2); }
+.cde-pack-job.is-ok { color: var(--color-success); }
+.cde-pack-job.is-bad { color: var(--color-error); }
+.cde-pack-log { margin: 0; max-height: 180px; overflow: auto; padding: 6px 8px; border-radius: 6px; background: var(--ctl-tint-2); color: var(--ctl-text-2); font: 11px/1.4 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .cde-problem-btn { display: grid; grid-template-columns: auto 1fr; gap: 0 6px; width: 100%; padding: 3px 6px 3px 12px; border: 0; border-radius: 6px; background: none; color: var(--ctl-text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .cde-problem-btn:hover { background: var(--ctl-tint-2); }
 .cde-problem-sev { grid-row: span 2; align-self: start; padding-top: 1px; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
@@ -54670,6 +54699,9 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 @container cdeside (max-width: 239px) {
   .cde-side-tabs, .cde-files-bar { flex-wrap: wrap; row-gap: 2px; }
 }
+@container cdeside (max-width: 249px) {
+  .cde-side-tabs { flex-wrap: wrap; row-gap: 2px; }
+}
 
 @media (max-width: 768px) {
   #code-ide-modal .cde-content {
@@ -54910,6 +54942,82 @@ html.code-paged #chat-container, html.code-paged #ck-resizer, html.code-paged #c
 .cde-design-frame { display: block; width: 100%; height: 100%; border: 0; background: Canvas; }
 .cde-design-shield { position: absolute; inset: 0; cursor: copy; }
 .cde-design-stage.is-picture .cde-design-shield { outline: 2px dashed var(--ctl-accent); outline-offset: -6px; border-radius: 8px; }
+/* `code-ide` P36 (`B2649`): the WinForms designer's form, drawn in the pane.
+   The form's own colours come inline from its BackColor and ForeColor. */
+.cde-wf-stage { position: relative; overflow: auto; padding: 16px; }
+.cde-wf-says { font-size: 11px; color: var(--ctl-text-3); }
+.cde-wf-form { display: inline-flex; flex-direction: column; border: 1px solid var(--ctl-edge); border-radius: 6px; overflow: hidden; box-shadow: 0 6px 24px color-mix(in oklab, var(--ctl-text) 14%, transparent); }
+.cde-wf-form.is-sel { outline: 2px solid var(--ctl-accent); outline-offset: 2px; }
+.cde-wf-title { padding: 6px 10px; font-size: 12px; background: var(--ctl-tint-2); color: var(--ctl-text-2); border-bottom: 1px solid var(--ctl-edge); cursor: default; }
+.cde-wf-client { position: relative; overflow: hidden; font: 9pt "Segoe UI", system-ui, sans-serif; }
+.cde-wf-ctl { position: absolute; box-sizing: border-box; display: flex; align-items: center; gap: 4px; overflow: hidden; cursor: move; user-select: none; white-space: nowrap; }
+.cde-wf-ctl.is-sel { outline: 1px dashed var(--ctl-accent); }
+.cde-wf-ctl.is-hidden { color: color-mix(in srgb, currentColor 45%, transparent); outline: 1px dotted color-mix(in srgb, currentColor 45%, transparent); }
+.cde-wf-ctl.is-off { color: color-mix(in srgb, currentColor 60%, transparent); }
+.cde-wf-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.cde-wf-button { justify-content: center; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 3px; background: color-mix(in srgb, currentColor 6%, transparent); }
+.cde-wf-textbox, .cde-wf-richtextbox, .cde-wf-maskedtextbox, .cde-wf-combobox, .cde-wf-datetimepicker, .cde-wf-numericupdown, .cde-wf-listbox, .cde-wf-checkedlistbox, .cde-wf-datagridview { border: 1px solid color-mix(in srgb, currentColor 40%, transparent); padding: 0 4px; }
+.cde-wf-richtextbox, .cde-wf-listbox, .cde-wf-checkedlistbox, .cde-wf-datagridview { flex-direction: column; align-items: stretch; justify-content: flex-start; }
+.cde-wf-drop { margin-left: auto; width: 0; height: 0; border: 4px solid transparent; border-top-color: currentColor; transform: translateY(2px); }
+.cde-wf-box { flex: none; width: 12px; height: 12px; border: 1px solid color-mix(in srgb, currentColor 55%, transparent); }
+.cde-wf-radiobutton .cde-wf-box { border-radius: 50%; }
+.cde-wf-box.is-on { background: color-mix(in srgb, currentColor 70%, transparent); }
+.cde-wf-groupbox { border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 3px; display: block; }
+.cde-wf-legend { position: absolute; left: 6px; top: -1px; padding: 0 3px; font-size: .95em; pointer-events: none; }
+.cde-wf-inner { position: absolute; inset: 0; }
+.cde-wf-panel, .cde-wf-flowlayoutpanel, .cde-wf-tablelayoutpanel, .cde-wf-usercontrol { display: block; outline: 1px dotted color-mix(in srgb, currentColor 35%, transparent); }
+.cde-wf-progressbar { border: 1px solid color-mix(in srgb, currentColor 35%, transparent); padding: 0; }
+.cde-wf-fill { align-self: stretch; background: var(--color-success); }
+.cde-wf-picturebox, .cde-wf-other { justify-content: center; border: 1px dashed color-mix(in srgb, currentColor 40%, transparent); font-size: .9em; }
+.cde-wf-menustrip, .cde-wf-statusstrip, .cde-wf-toolstrip { background: color-mix(in srgb, currentColor 7%, transparent); padding: 0 6px; }
+.cde-wf-tabs { position: absolute; left: 0; top: 0; display: flex; gap: 1px; }
+.cde-wf-tab { padding: 2px 8px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-bottom: 0; }
+.cde-wf-item { padding: 0 2px; }
+.cde-wf-sel { position: absolute; pointer-events: none; }
+.cde-wf-h { position: absolute; width: 7px; height: 7px; margin: -4px 0 0 -4px; background: var(--ctl-accent); border: 1px solid var(--ctl-on-accent); pointer-events: auto; }
+.cde-wf-h-n { left: 50%; top: 0; cursor: n-resize; } .cde-wf-h-s { left: 50%; top: 100%; cursor: s-resize; }
+.cde-wf-h-e { left: 100%; top: 50%; cursor: e-resize; } .cde-wf-h-w { left: 0; top: 50%; cursor: w-resize; }
+.cde-wf-h-ne { left: 100%; top: 0; cursor: ne-resize; } .cde-wf-h-nw { left: 0; top: 0; cursor: nw-resize; }
+.cde-wf-h-se { left: 100%; top: 100%; cursor: se-resize; } .cde-wf-h-sw { left: 0; top: 100%; cursor: sw-resize; }
+.cde-wf-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.cde-wf-anchor { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+.cde-wf-check { display: flex; align-items: center; gap: 6px; }
+/* `code-ide` P41 (`B2652`): the Attempts tab, the attempts side by side. */
+.cde-att-tab { overflow: auto; }
+.cde-att { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 24px; color: var(--ctl-text); }
+.cde-att-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cde-att-t { margin: 0 8px 0 0; font-size: 15px; }
+.cde-att-sets { max-width: 320px; }
+.cde-att-s { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ctl-text-2); }
+.cde-att-task { margin: 0; white-space: pre-wrap; font-size: 13px; line-height: 1.45; }
+.cde-att-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.cde-att-card { display: flex; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--ctl-edge); border-radius: 8px; background: var(--ctl-tint); }
+.cde-att-card.is-on { border-color: var(--ctl-accent); }
+.cde-att-card-h { display: flex; align-items: baseline; gap: 8px; }
+.cde-att-n { font-weight: 600; }
+.cde-att-state { margin-left: auto; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ctl-text-3); }
+.cde-att-state.is-done { color: var(--color-success); }
+.cde-att-state.is-needs_you, .cde-att-state.is-failed, .cde-att-state.is-not_started { color: var(--color-warning); }
+.cde-att-model { margin: 0; font-size: 12px; color: var(--ctl-text-2); overflow-wrap: anywhere; }
+.cde-att-q { margin: 0; font-size: 12px; color: var(--color-warning); }
+.cde-att-size, .cde-att-tests, .cde-att-taken { margin: 0; font-size: 12px; }
+.cde-att-tests.is-bad { color: var(--color-error); }
+.cde-att-taken { color: var(--color-success); }
+.cde-att-pr { font-size: 12px; color: var(--ctl-accent); }
+.cde-att-card-acts, .cde-att-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.cde-att-diff { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--ctl-edge); padding-top: 10px; }
+.cde-att-dt { margin: 0; font-size: 13px; }
+.cde-att-file { display: flex; flex-direction: column; gap: 4px; }
+.cde-att-path { align-self: flex-start; font-family: var(--font-mono); font-size: 12px; }
+.cde-att-hunk { border: 1px solid var(--ctl-edge); border-radius: 6px; overflow: hidden; }
+.cde-att-hh { display: flex; align-items: center; gap: 6px; padding: 3px 8px; background: var(--ctl-tint-2); font-size: 11px; color: var(--ctl-text-2); }
+.cde-att-lines { margin: 0; padding: 4px 0; max-height: 360px; overflow: auto; font: 12px/1.45 var(--font-mono); white-space: pre; }
+.cde-att-lines > span { display: block; padding: 0 8px; }
+.cde-att-lines > .is-add { background: color-mix(in oklab, var(--color-success) 14%, transparent); }
+.cde-att-lines > .is-del { background: color-mix(in oklab, var(--color-error) 14%, transparent); }
+.cde-att-more { color: var(--ctl-text-3); }
+.cde-att-start { display: flex; flex-direction: column; gap: 6px; }
+.cde-att-task-in { width: 100%; min-height: 96px; resize: vertical; height: auto; }
 .cde-design-ghost { position: fixed; z-index: var(--ctl-z-pop); pointer-events: none; padding: 4px 8px; border-radius: 6px; font-size: 12px; background: var(--ctl-accent); color: var(--ctl-on-accent); }
 .cde-design-sel { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cde-design-tag { font-size: 12.5px; color: var(--ctl-accent); }
