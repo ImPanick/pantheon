@@ -1965,6 +1965,16 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "network mode; an untrusted network is listed only."
     ),
     # `B2595`. The fenced form of the `telemetry` schema.
+    # `B2660`. The fenced form of the `host` schema.
+    "host": (
+        "```host\n"
+        '{"action": "diagnose", "host": "r430", "verb": "journal", "arg": "nginx"}\n'
+        "```\n"
+        "Ask one of the person's own machines a diagnose question — one action per block: hosts "
+        "(the hosts you may reach), verbs (what a host answers), diagnose (a verb and at most one "
+        "argument: a service, a container, a disk or a time back like 6h). Read-only: the host "
+        "answers from a fixed table and nothing on it changes."
+    ),
     "telemetry": (
         "```telemetry\n"
         '{"action": "health"}\n'
@@ -2392,6 +2402,8 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
     if WITHHELD_BY_FEATURE in why:
         if name == "telemetry":
             return "no telemetry source is linked; an admin links one in Settings → Telemetry."
+        if name == "host":
+            return "no host is set up; an admin or a host's owner adds one in Settings → Host access."
         return "switched off in Settings by an admin."
     if WITHHELD_BY_STEP_TOOLS in why:
         return "not in this agent's own tools."
@@ -8357,6 +8369,19 @@ async def stream_agent_loop(
             disabled_tools.withhold({"telemetry"}, because=WITHHELD_BY_PRIVILEGE)
         elif _telemetry_gate:
             disabled_tools.withhold({"telemetry"}, because=WITHHELD_BY_FEATURE)
+    # `B2660`. Same shape: a host is offered where one is set up that this
+    # person may reach, and they hold `can_use_hosts`.
+    if disabled_tools.allows("host"):
+        try:
+            from src.agent_tools.hosts_tools import withheld_because as _host_withheld
+            _host_gate = await asyncio.to_thread(_host_withheld, owner)
+        except Exception:
+            logger.debug("[agent] could not read the hosts", exc_info=True)
+            _host_gate = "feature"
+        if _host_gate == "privilege":
+            disabled_tools.withhold({"host"}, because=WITHHELD_BY_PRIVILEGE)
+        elif _host_gate:
+            disabled_tools.withhold({"host"}, because=WITHHELD_BY_FEATURE)
     if disabled_tools.allows("computer") and _computer_unavailable_reason(
             owner, delegated_credential=bool(delegated_credential)):
         disabled_tools.withhold({"computer"}, because=WITHHELD_BY_WORKSTATION)

@@ -807,6 +807,34 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            # `B2660` (`src/agent_tools/hosts_tools.py`).
+            "name": "host",
+            "description": (
+                "Ask one of the person's own machines how it is, read-only. hosts lists the hosts "
+                "you may reach; verbs lists the questions a host answers; diagnose asks one: a verb "
+                "(disk, memory, processes, failed, service, journal, errors, kernel, listening, "
+                "containers, container_logs, zfs, smart, proxmox and more) and at most one argument "
+                "(a service, a container, a disk, or a time back like 6h). The host answers from a "
+                "fixed table and nothing on it changes."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["hosts", "verbs", "diagnose"],
+                               "description": "What to do."},
+                    "host": {"type": "string",
+                             "description": "A host's name, when there is more than one."},
+                    "verb": {"type": "string", "description": "diagnose: the question, like disk."},
+                    "arg": {"type": "string",
+                            "description": "diagnose: a service, container, disk or time back, when the verb takes one."},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             # `B2595` (`src/agent_tools/telemetry_tools.py`).
             "name": "telemetry",
             "description": (

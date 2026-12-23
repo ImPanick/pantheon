@@ -268,6 +268,18 @@ export const SETTINGS_PANELS = Object.freeze([
     keywords: ['my networks', 'network', 'networks', 'lan', 'subnet', 'cidr', 'host',
                'lab', 'vpn', 'nas', 'endpoint', 'endpoints', 'scope'],
   }),
+  definePanel({
+    id: 'hosts',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>',
+    label: 'Host access',
+    group: 'account',
+    // `B2660`. The hosts Apollo may reach to diagnose: each person's own (and
+    // every host for an admin), for anyone holding `can_use_hosts`; anyone
+    // else sees the sentence saying so. `settings.js` lazy-imports
+    // `hostsSettings.js`.
+    keywords: ['host access', 'hosts', 'host', 'server', 'servers', 'machine', 'ssh',
+               'diagnose', 'journal', 'shell', 'apollo', 'infrastructure'],
+  }),
 
   definePanel({
     id: 'tools',

@@ -2248,6 +2248,51 @@ Name it and press **Make an alert token** in the Alerts card; the token holds
 
 ---
 
+### Host access — Apollo asks your machines how they are
+
+Telemetry says *what* is wrong; a host says *why*. Settings → **Host access**
+lists the machines Apollo may ask, and the agent's `host` tool asks them:
+disk and inode use, memory, the busiest processes, failed services, one
+service's status or last log lines, errors logged since a time back, kernel
+warnings, listening ports, interfaces and routes, the clock, Docker
+containers and one container's logs, ZFS pools, a disk's SMART health, and a
+Proxmox cluster's resources.
+
+**It only reads, and the host is what holds it to that.** The questions are a
+table compiled into the agent on the machine (`netagent/diag.py`): Apollo
+names a question and at most one plain word (a service, a container, a disk,
+a time back like `6h`), and the host runs a fixed program with fixed flags and
+no shell. There is no command to send and no address to aim, so a diagnose
+question runs without an approval card. Changing a host is a later phase,
+behind an approval for each action.
+
+**Setting one up.** On the machine, start the network agent with its diagnose
+questions on, bound where Pantheon can reach it:
+
+```
+python -m netagent.server --allow-diag --bind 0.0.0.0
+```
+
+It prints a token once. In Settings → Host access, give the host a name
+(`r430`), the agent's address (`http://10.0.0.5:7010`) and that token, and,
+under *Telemetry calls it*, the `instance` names your Prometheus uses for it
+(`10.0.0.5:9100`). Press **Test**: it asks the host which questions it
+answers. The token is sealed at rest and never shown again. The network
+agent Pantheon already uses (Settings → Networks) is listed as `this-host` for
+admins.
+
+**Who.** Reaching hosts needs *Reach hosts* (`can_use_hosts`) in Settings →
+Users; admins always may. A person sets up and reaches their own hosts; an
+admin sees every host and may give one to a person or a group, whose members
+all reach it.
+
+**Alerts.** When an alert opens an Apollo goal (Settings → Telemetry →
+Alerts) and its `instance` names a host, the goal's lead is told to ask that
+host too, and its tools include `host`. It still only reads: a fix is a
+question for you.
+
+---
+
 ### What self-hosted search does and does not mean
 
 Worth being plain about, because the phrase promises more than it delivers.

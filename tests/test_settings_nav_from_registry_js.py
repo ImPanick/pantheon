@@ -223,8 +223,8 @@ def test_every_tab_is_drawn_from_the_registry_in_the_registrys_order(sandbox):
     # `B1718`: + voice. `B1730`: + conversation, each person's own.
     # `B2242`: + reasoning-cache, each person's own. `B2553`: + groups.
     # `B2554`: + access, an admin's. `B2555`: + notifications, everyone's.
-    # `B2595`: + telemetry, an admin's.
-    assert len(buttons) == 28, f"expected twenty-eight tabs, drew {len(buttons)}"
+    # `B2595`: + telemetry, an admin's. `B2660`: + hosts, each person's own.
+    assert len(buttons) == 29, f"expected twenty-nine tabs, drew {len(buttons)}"
     assert all(b["hasIcon"] for b in buttons), "a tab lost its glyph"
 
 
@@ -349,7 +349,7 @@ def test_redrawing_the_nav_keeps_the_tab_you_were_on(sandbox):
         }));
     """ % json.dumps(_index_panel_ids()))
     assert out["active"] == ["appearance"]
-    assert out["count"] == 28, "a redraw duplicated the nav"  # `B2595`: + telemetry; `B1229`: + forge; `P24-15`: + agents; `P25-02`: + git; `P27-03`: + vault; `B1475`: + my-networks; `B1718`: + voice; `B1730`: + conversation; `B2242`: + reasoning-cache; `B2553`: + groups; `B2554`: + access; `B2555`: + notifications
+    assert out["count"] == 29, "a redraw duplicated the nav"  # `B2660`: + hosts; `B2595`: + telemetry; `B1229`: + forge; `P24-15`: + agents; `P25-02`: + git; `P27-03`: + vault; `B1475`: + my-networks; `B1718`: + voice; `B1730`: + conversation; `B2242`: + reasoning-cache; `B2553`: + groups; `B2554`: + access; `B2555`: + notifications
 
 
 def test_a_missing_container_is_not_an_exception(sandbox):
@@ -406,7 +406,7 @@ def test_the_page_carries_the_container_and_no_hand_written_tab():
     assert 'data-settings-tab=' not in html, "a tab is still declared in the markup"
     # The panels are still markup, deliberately — that is the half the
     # self-check still has something to compare.
-    assert len(_index_panel_ids()) == 28  # `B2595`: + telemetry; `P20-02`: + workstation; `B1229`: + forge; `P24-15`: + agents; `P25-02`: + git; `P27-03`: + vault; `B1475`: + my-networks; `B1718`: + voice; `B1730`: + conversation; `B2242`: + reasoning-cache; `B2553`: + groups; `B2554`: + access; `B2555`: + notifications
+    assert len(_index_panel_ids()) == 29  # `B2660`: + hosts; `B2595`: + telemetry; `P20-02`: + workstation; `B1229`: + forge; `P24-15`: + agents; `P25-02`: + git; `P27-03`: + vault; `B1475`: + my-networks; `B1718`: + voice; `B1730`: + conversation; `B2242`: + reasoning-cache; `B2553`: + groups; `B2554`: + access; `B2555`: + notifications
 
 
 def test_the_generated_nav_has_the_css_it_needs():

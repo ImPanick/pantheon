@@ -233,6 +233,16 @@ _register(
     result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
 )
 _register(
+    # `B2660`. A diagnose question to a host its owner set up: the address
+    # is the owner's, never the model's, and the host answers from a table
+    # compiled into it, so it is a brokered read as telemetry is. What comes
+    # back is the host's own logs and listings, which anyone who can write a
+    # log line on it wrote, so it is outside content.
+    {"host"},
+    ToolEffect.BROKERED_NETWORK_READ,
+    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
+)
+_register(
     # `B2595`. Reading the Prometheus or Grafana an admin linked: the address
     # is the admin's, never the model's, so it is a brokered read as a search
     # is. What comes back carries labels and alert text whoever configured the
@@ -1279,6 +1289,15 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
     }),
     # `B2595`. Listing names the linked sources (this install's own
     # settings); every other action asks one of them, at the admin's address.
+    # `B2660`. Listing names the hosts (this install's own table); asking a
+    # host what it answers and asking it a question both reach it.
+    "host": MappingProxyType({
+        "hosts": _capabilities(ToolEffect.READ_PRIVATE),
+        "verbs": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                               result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "diagnose": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                                  result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+    }),
     "telemetry": MappingProxyType({
         "sources": _capabilities(ToolEffect.READ_PRIVATE),
         # `B2596`: the fixed health and anomaly questions, asked the same way.

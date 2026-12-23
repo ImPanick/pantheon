@@ -4923,6 +4923,49 @@
           </div>
         </div>
 
+        <!-- ═══ HOST ACCESS TAB (`B2660`) ═══
+             The hosts Apollo may reach to diagnose: each person's own, and
+             every host for an admin. Drawn by `static/js/hostsSettings.js`
+             from `GET /api/hosts`; a token goes in once and never comes back. -->
+        <div data-settings-panel="hosts" class="hidden">
+          <div class="admin-card">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Host access</h2>
+            <div id="hosts-off" class="admin-toggle-sub" hidden></div>
+            <div id="hosts-body">
+              <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
+                Machines Apollo may ask how they are: disk, memory, failed services, a service's log, a container's log. It only reads, from a list of questions compiled into the agent on that machine, so nothing on a host changes. Start the network agent there with <code>python -m netagent.server --allow-diag --bind 0.0.0.0</code> and paste the address and the token it prints. When an alert names a host, the goal it opens asks that host too.
+              </div>
+              <div id="hosts-list" class="git-hosts-list"></div>
+            </div>
+          </div>
+          <div class="admin-card" id="hosts-form-card" style="margin-top:12px;">
+            <h2 id="hosts-form-title">Add a host</h2>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>Name</span>
+                <input id="hosts-name" type="text" maxlength="48" autocomplete="off" spellcheck="false" placeholder="r430"></label>
+              <label class="git-settings-field"><span>Network agent's address</span>
+                <input id="hosts-address" type="text" autocomplete="off" spellcheck="false" placeholder="http://10.0.0.5:7010"></label>
+            </div>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>Token</span>
+                <input id="hosts-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+              <label class="git-settings-field"><span>Telemetry calls it</span>
+                <input id="hosts-instances" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.5:9100, r430.lan"></label>
+            </div>
+            <div class="git-settings-row" id="hosts-owner-row" hidden>
+              <label class="git-settings-field"><span>Belongs to</span>
+                <input id="hosts-owner" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="A person's user name; blank for you"></label>
+              <label class="git-settings-field"><span>Or a group</span>
+                <select id="hosts-group"><option value="">No group</option></select></label>
+            </div>
+            <div class="git-settings-row">
+              <button type="button" id="hosts-save" class="memory-toolbar-btn">Add it</button>
+              <button type="button" id="hosts-cancel" class="memory-toolbar-btn" hidden>Cancel</button>
+            </div>
+            <div id="hosts-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+        </div>
+
         <!-- ═══ VAULT TAB (`P27-03`) ═══
              Each person's own logins, keys and secret notes. The agent signs
              in with one by its name and never sees its values; the server

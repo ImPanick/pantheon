@@ -87,6 +87,10 @@ TOOL_TOGGLE_ALIASES: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "telemetry": ("telemetry",),
     "metrics": ("telemetry",),
     "monitoring": ("telemetry",),
+    # `B2660`. Diagnosing the person's own hosts.
+    "host": ("host",),
+    "hosts": ("host",),
+    "host access": ("host",),
     "terminal": ("bash",),
     "search": ("web_search", "web_fetch"),
     "web": ("web_search", "web_fetch"),

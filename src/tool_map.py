@@ -35,7 +35,8 @@ AREAS: Tuple[Tuple[str, Dict[str, str]], ...] = (
         "agent_browser": "watchable web browser · open, read and click web pages",
         "network": "is a host reachable from the workstation",
     }),
-    ("Servers", {"telemetry": "PromQL, alerts, down targets"}),
+    ("Servers", {"telemetry": "PromQL, alerts, down targets",
+                 "host": "a host's disks, services, logs"}),
     ("Files and code", {
         "read_file": "", "write_file": "", "edit_file": "", "apply_patch": "multi-file edit",
         "ls": "", "glob": "find files by name", "grep": "search inside files",

@@ -52857,6 +52857,11 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .vault-shown dd { margin: 0; font-family: var(--font-mono, monospace); overflow-wrap: anywhere; user-select: all; }
 #vault-settings-result.git-settings-error { color: var(--red); }
 
+/* ── `B2660` · Settings → Host access (the Git panel's rows) ──────────────── */
+#hosts-result.git-settings-error { color: var(--red); }
+.hosts-host-off .git-host-name { color: var(--fg-muted); }
+.hosts-test-line { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+
 /* ── `B2595` · Settings → Telemetry (the Git panel's rows) ─────────────────── */
 #telemetry-result.git-settings-error { color: var(--red); }
 .git-settings-field[hidden] { display: none; }

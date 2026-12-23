@@ -288,6 +288,9 @@ function buildFixture(document) {
     // `B1475`, 2026-10-26. Settings → My networks: each person's own, beside
     // the logins they link to.
     'my-networks',
+    // `B2660`, 2026-12-22. Settings → Host access: the hosts Apollo may
+    // diagnose, each person's own and every one for an admin.
+    'hosts',
     'tools',
     'users',
     'embeddings',
@@ -435,6 +438,7 @@ function moduleSource(relativePath) {
       'git',        // `P25-02` — see the fixture list above
       'vault',      // `P27-03` — see the fixture list above
       'my-networks', // `B1475` — see the fixture list above
+      'hosts',      // `B2660` — see the fixture list above
       'tools',
       'users',
       'embeddings',

@@ -1558,6 +1558,29 @@ class TelemetrySource(TimestampMixin, Base):
     options = Column(Text, nullable=True)
 
 
+class ManagedHost(TimestampMixin, Base):
+    """`B2660`, host-access phase H1. A machine Apollo may reach to diagnose
+    and, later, change (`src/hosts.py`). Owned by a person (`owner`, the
+    username, so `account_data` erases it with them) or by a group
+    (`group_id`, with `owner` left empty). `backend` says how it is reached;
+    what that backend needs and is not secret (an SSH port, a pinned host
+    key, the principals) is `options`, as JSON, so a later backend needs no
+    new column. The credential is sealed at rest and `key_rotation` finds
+    it by its type. New table: `create_all` is its migration."""
+    __tablename__ = "managed_hosts"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    owner = Column(String, nullable=True, index=True)      # a person's username, or empty
+    group_id = Column(String, nullable=True, index=True)   # a group's id, or empty
+    backend = Column(String, nullable=False, default="netagent")
+    address = Column(String, nullable=False)              # the netagent's base address; a host name later
+    secret = Column(EncryptedText, nullable=True)          # the netagent's token; later a backend's key
+    options = Column(Text, nullable=True)                  # JSON; never a secret
+    instances = Column(Text, nullable=True)                # JSON list: telemetry `instance` names it answers to
+    enabled = Column(Boolean, default=True, nullable=False)
+
+
 class TelemetryTarget(TimestampMixin, Base):
     """`B2621`. A device the bundled store polls through a collector (SNMP,
     blackbox, IPMI, Redfish, Proxmox) because it cannot push its own

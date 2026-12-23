@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, urlsplit
 if __package__ in (None, ""):  # running the file directly on the host
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from netagent import diag as host_diag
 from netagent import discovery
 from netagent import execute as host_exec
 from netagent import guard
@@ -55,7 +56,8 @@ VERSION = 1
 # Routes that need no target. Every one is a read; there is deliberately no
 # writer (`P17-05`).
 def _routes(allowlist: Allowlist,
-            discovery_policy: "discovery.DiscoveryPolicy | None" = None
+            discovery_policy: "discovery.DiscoveryPolicy | None" = None,
+            diag_enabled: bool = False,
             ) -> Dict[str, Callable[[], object]]:
     policy = discovery_policy if discovery_policy is not None else discovery.DiscoveryPolicy()
     return {
@@ -65,6 +67,9 @@ def _routes(allowlist: Allowlist,
             # boundary without guessing at it. Readable, never writable — there
             # is no route that sets it, which is the point of `P17-02`.
             "allowlist": allowlist.as_dict(),
+            # `B2660`. Whether `/diag` answers, so Pantheon can say "turn it
+            # on" rather than "it failed".
+            "diag": bool(diag_enabled),
         },
         "/whoami": observe.whoami,
         "/networks": lambda: {"networks": observe.networks_seen()},
@@ -119,6 +124,14 @@ def _discover_for(allowlist: Allowlist,
 # their own table so that adding one cannot accidentally skip the gate: the
 # dispatcher checks membership in THIS dict to decide whether a target is
 # required, so a target route that forgot to check is not a shape this file has.
+# `B2660`. The diagnose tier (`diag.py`): a named question and at most one
+# argument, both held to a table compiled in here, so the route takes no
+# command and no address. Off unless the operator starts the agent with
+# `--allow-diag`; off, it answers 403 with the sentence saying how.
+DIAG_ROUTE = "/diag"
+DIAG_OFF = ("diagnose questions are off on this agent; start it with --allow-diag "
+            "(or PANTHEON_NETAGENT_DIAG=1) to answer them")
+
 TARGET_ROUTES: Dict[str, Callable[[str], object]] = {
     "/reach": observe.reach,
     # A forward lookup is an outbound channel — resolving
@@ -139,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
     # `P17-10`. Off unless `serve()` was told otherwise, and the class default
     # being the safe one is what makes a forgotten wiring fail closed.
     discovery_policy: discovery.DiscoveryPolicy = discovery.DiscoveryPolicy()
+    # `B2660`. Off unless `serve()` was told otherwise, for the same reason.
+    diag_enabled: bool = False
 
     def log_message(self, fmt, *args):  # noqa: A003
         # The default writes to stderr with no level and no logger. Route it so
@@ -176,7 +191,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(401, {"error": "unauthorized"})
             return
 
-        plain = _routes(self.allowlist, self.discovery_policy)
+        plain = _routes(self.allowlist, self.discovery_policy, self.diag_enabled)
+        if path == DIAG_ROUTE:
+            self._diag()
+            return
         if path in TARGET_ROUTES:
             target = self._target()
             if not target:
@@ -201,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
         handler = plain.get(path)
         if handler is None:
             self._send(404, {"error": "no such route",
-                             "routes": sorted(list(plain) + list(TARGET_ROUTES))})
+                             "routes": sorted(list(plain) + list(TARGET_ROUTES) + [DIAG_ROUTE])})
             return
         try:
             payload = handler()
@@ -219,6 +237,25 @@ class Handler(BaseHTTPRequestHandler):
                              **payload})
             return
         self._send(200, payload)
+
+    def _diag(self) -> None:
+        """`B2660`. One named question, answered from `diag.VERBS`. No verb
+        lists the questions; an unknown verb or a bad argument is a 400 with
+        the table's own sentence. The answer is the host's, exit code and all."""
+        if not self.diag_enabled:
+            self._send(403, {"error": DIAG_OFF, "enabled": False})
+            return
+        query = parse_qs(urlsplit(self.path).query)
+        verb = (query.get("verb") or [""])[0].strip()
+        arg = (query.get("arg") or [""])[0].strip()
+        if not verb:
+            self._send(200, {"verbs": host_diag.verbs()})
+            return
+        result = host_diag.run(verb, arg)
+        if not result.get("allowed"):
+            self._send(400, result)
+            return
+        self._send(200, result)
 
     def _body(self) -> Dict:
         """The JSON body, bounded. An unbounded read on an authenticated-but-
@@ -270,7 +307,8 @@ def serve(*, bind: str = DEFAULT_BIND, port: int = DEFAULT_PORT,
           state_dir: Path | None = None, serve_forever: bool = True,
           allowlist: Allowlist | None = None,
           exec_policy: host_exec.ExecPolicy | None = None,
-          discovery_policy: "discovery.DiscoveryPolicy | None" = None):
+          discovery_policy: "discovery.DiscoveryPolicy | None" = None,
+          diag_enabled: bool = False):
     allowlist = allowlist if allowlist is not None else Allowlist.from_env_and_args()
     exec_policy = exec_policy if exec_policy is not None else host_exec.ExecPolicy()
     discovery_policy = (discovery_policy if discovery_policy is not None
@@ -316,10 +354,18 @@ def serve(*, bind: str = DEFAULT_BIND, port: int = DEFAULT_PORT,
     else:
         logger.info("discovery is off (start with --discover to enable it)")
 
+    if diag_enabled:
+        logger.warning("diagnose questions are ENABLED. Pantheon may ask the %d named "
+                       "read-only questions in netagent/diag.py, as %s.", len(host_diag.VERBS),
+                       os.environ.get("USERNAME") or os.environ.get("USER") or "this user")
+    else:
+        logger.info("diagnose questions are off (start with --allow-diag to enable them)")
+
     handler = type("BoundHandler", (Handler,),
                    {"token_hash": token_hash, "allowlist": allowlist,
                     "exec_policy": exec_policy,
-                    "discovery_policy": discovery_policy})
+                    "discovery_policy": discovery_policy,
+                    "diag_enabled": bool(diag_enabled)})
     httpd = ThreadingHTTPServer((bind, port), handler)
     logger.info("netagent listening on %s:%s", bind, port)
     if not serve_forever:
@@ -387,6 +433,16 @@ def main(argv=None) -> int:
                          "agent only reads, and this one asks. Answers are still "
                          f"filtered to the allowlist. Also read from "
                          f"${discovery.ENV_DISCOVERY}.")
+    ap.add_argument("--allow-diag", action="store_true",
+                    # env-spelling: the strict list `--allow-exec` keeps (`B91`);
+                    # this package imports nothing from the app, so
+                    # `env_flags` is out of reach, and a fourth vocabulary
+                    # would be worse than matching the neighbouring flag.
+                    default=os.environ.get("PANTHEON_NETAGENT_DIAG", "").lower()
+                    in ("1", "true", "yes"),
+                    help="answer the named read-only questions in netagent/diag.py "
+                         "(disk, memory, failed services, a service's journal, ...). "
+                         "OFF by default. They take no command and no address.")
     ap.add_argument("--discover-wait", type=float, default=discovery.DEFAULT_WAIT_SECONDS,
                     metavar="SECONDS",
                     help=f"how long to listen per protocol (default "
@@ -402,7 +458,8 @@ def main(argv=None) -> int:
               elevated_commands=args.allow_elevated,
               cwd=args.exec_cwd or None),
           discovery_policy=discovery.DiscoveryPolicy(
-              enabled=args.discover, wait=args.discover_wait))
+              enabled=args.discover, wait=args.discover_wait),
+          diag_enabled=args.allow_diag)
     return 0
 
 

@@ -191,6 +191,13 @@ function onSettingsPanelActivated(tab) {
   }
 
   // `B1475`. Same shape: the person's own networks, read on activation.
+  // `B2660`. Same shape: the hosts Apollo may reach, read on activation.
+  if (tab === 'hosts') {
+    import('./hostsSettings.js')
+      .then((mod) => mod.open())
+      .catch((e) => console.error('Host access panel failed to load', e));
+  }
+
   if (tab === 'my-networks') {
     import('./personNetworks.js')
       .then((mod) => mod.open())

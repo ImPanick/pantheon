@@ -106,6 +106,8 @@ const PRIV_LABELS = {
   can_publish_templates: 'Publish templates for everyone',
   // `B2595`. Off for everyone until granted here or by a role; admins hold it.
   can_query_telemetry: 'Read telemetry',
+  // `B2660`. Off for everyone until granted here or by a role; admins hold it.
+  can_use_hosts: 'Reach hosts',
 };
 
 // `B1195`, the owner's call (`D-2026-10-26-01` §6). What a switch takes that
@@ -123,6 +125,7 @@ const PRIV_TAKES = {
   // `B2102`: what it opens, and what it never does.
   can_create_groups: 'On lets them make a group of people and run it. Anyone can be added to a group by its owners or managers either way.',
   can_publish_templates: 'On lets them publish a document template, and the install\'s brand kit, for everyone here, and change or withdraw them. A group\'s owners and managers publish to their group either way.',
+  can_use_hosts: 'On lets their agent reach the hosts they own and their groups\' hosts, set up in Settings → Host access, and ask them diagnose questions: disk, services, logs. Diagnosing never changes a host.',
   can_query_telemetry: 'On lets their agent read the Prometheus or Grafana linked in Settings → Telemetry: every host\'s metrics, alerts and scrape targets. It never changes a host.',
   can_reach_private_mail: 'On lets their mail accounts reach a server on this machine or your private network, on any port. Off, they reach public mail servers on mail ports only. Cloud metadata addresses are refused either way.',
 };

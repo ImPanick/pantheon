@@ -1886,6 +1886,11 @@ async def _execute_tool_block_impl(
         result = await _direct_fallback(tool, content, session_id=session_id, owner=owner,
                                         agent_id=getattr(tool_policy, "agent_id", None)) \
             or {"error": "network: execution failed", "exit_code": 1}
+    elif tool == "host":
+        # `B2660`. By name, with the owner: which hosts they may reach.
+        from src.agent_tools.hosts_tools import command_line as _host_line, run_host
+        desc = f"host: {_host_line(content)}"
+        result = await run_host(content, owner=owner, agent_id=getattr(tool_policy, "agent_id", None))
     elif tool == "telemetry":
         # `B2595`. By name, with the owner: whether they may read telemetry.
         from src.agent_tools.telemetry_tools import command_line as _tel_line, run_telemetry

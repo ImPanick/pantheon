@@ -106,6 +106,7 @@ export const TOOL_LABELS = {
  *  the call asked for goes beside the name (`toolActionLabel`). */
 export const TOOL_NAMES = {
   'telemetry': 'Telemetry',          // `B2595`
+  'host': 'Host',                    // `B2660`
   'manage_tasks': 'Tasks',
   'manage_workflows': 'Workflows',   // `B1878`
   'manage_documents': 'Documents',
