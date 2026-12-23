@@ -364,6 +364,43 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   out.streaming_reduced_motion = { ms: Date.now() - t8, ...delta(m8, m9),
     busy_pct: Math.round(100 * (m9.TaskDuration - m8.TaskDuration) / ((Date.now() - t8) / 1000)),
     long: await longTasks() };
+  // Which selectors the style work goes to while a reply streams: one more
+  // reply under a trace with Chromium's selector statistics.
+  try {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.click('#message');
+    await page.fill('#message', 'Once more.');
+    const finished3 = page.waitForEvent('requestfinished', {
+      predicate: (r) => r.url().includes('/api/chat_stream'), timeout: 120000 }).catch(() => null);
+    await browser.startTracing(page, { categories: ['disabled-by-default-blink.debug', 'devtools.timeline',
+                                                    'disabled-by-default-devtools.timeline'] });
+    await page.keyboard.press('Enter');
+    await sleep(4000);
+    const buf = await browser.stopTracing();
+    await finished3;
+    const trace = JSON.parse(buf.toString());
+    const events = trace.traceEvents || trace;
+    const bySel = new Map();
+    let recalcUs = 0, recalcN = 0;
+    for (const e of events) {
+      if (e.name === 'UpdateLayoutTree' || e.name === 'RecalculateStyles') { recalcUs += e.dur || 0; recalcN++; }
+      const st = e.args && (e.args.selector_stats || (e.args.data && e.args.data.selector_stats));
+      if (!st || !st.selector_timings) continue;
+      for (const t of st.selector_timings) {
+        const k = t.selector;
+        const cur = bySel.get(k) || { us: 0, attempts: 0, matches: 0 };
+        cur.us += t['elapsed (us)'] || t.elapsed || 0;
+        cur.attempts += t.match_attempts || 0;
+        cur.matches += t.match_count || 0;
+        bySel.set(k, cur);
+      }
+    }
+    out.selectors = { recalc_ms: Math.round(recalcUs / 1000), recalcs: recalcN, distinct: bySel.size,
+      top: [...bySel.entries()].sort((a, b) => b[1].us - a[1].us).slice(0, 30)
+        .map(([k, v]) => `${(v.us / 1000).toFixed(1)}ms ${v.attempts}x ${v.matches}m ${k.slice(0, 160)}`) };
+  } catch (e) {
+    out.selectors = { error: String(e).slice(0, 300) };
+  }
   process.stdout.write('SHELL_PERF ' + JSON.stringify(out) + '\n');
   await browser.close();
 })().catch((e) => { process.stdout.write('SHELL_PERF_ERROR ' + String(e && e.stack || e) + '\n'); process.exit(1); });
