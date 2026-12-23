@@ -215,7 +215,7 @@ def test_the_window_wires_every_smart():
     assert "kind: 'refactor', pseudo: true" in w and "_btn('Apply', () => _applyPreview(rdoc)" in w
     assert "changed since the preview, so nothing was applied" in w
     assert "if (_settings.refactor_preview) { await _previewEdit(got, label, 'Renamed'); return; }" in w
-    assert re.search(r"const _pseudo = \(p\) => /\^\(preview\|timeline\|refactor\|design\):/", w)
+    assert re.search(r"const _pseudo = \(p\) => /\^\(preview\|timeline\|refactor\|design\|attempts\):/", w)   # `code-ide` P41: and the Attempts tab
 
 
 def test_the_settings_are_saved_by_the_server():
