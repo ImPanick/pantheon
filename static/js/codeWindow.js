@@ -34,6 +34,7 @@ import { createReviewPane } from './codeReview.js';
 import { createTryIt } from './codeTry.js';
 import { createScmPane, branchLabel } from './codeScm.js';
 import { createDebugPane } from './codeDebug.js';
+import { createAttemptsView } from './codeAttempts.js';   // `code-ide` P41: parallel attempts
 import { createPacksPane } from './codePacks.js';   // `code-ide` P34: language packs, new projects
 import { createPresence } from './codePresence.js';
 import { codePage } from './codePage.js';
@@ -312,7 +313,7 @@ const _dir = (p) => (String(p).includes('/') ? String(p).slice(0, String(p).last
 const _ext = (p) => { const b = _base(p).toLowerCase(); const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i + 1) : ''; };
 const _phone = () => window.matchMedia && window.matchMedia(PHONE).matches;
 /** A tab that is not a file: a Markdown preview, a file's timeline (`B2582`), or a refactor's preview (`B2588`). */
-const _pseudo = (p) => /^(preview|timeline|refactor|design):/.test(String(p));
+const _pseudo = (p) => /^(preview|timeline|refactor|design|attempts):/.test(String(p));
 
 /* ───────────── building ───────────── */
 
@@ -694,6 +695,7 @@ function _leave(g) {
 function _docLabel(doc) {
   if (doc.kind === 'timeline') return `Timeline of ${_base(doc.of)}`;
   if (doc.kind === 'refactor') return `Preview: ${doc.label}`;
+  if (doc.kind === 'attempts') return 'Attempts';
   return doc.preview ? `Preview ${_base(doc.of)}` : _base(doc.path);
 }
 
@@ -793,7 +795,7 @@ function _drawTabs(g) {
     name.type = 'button';
     // `B2576`: the file's kind at a glance, as in the tree.
     if (!_pseudo(path)) name.appendChild(_fileIcon(path, 14));
-    else name.appendChild(_svg(doc.kind === 'timeline' ? 'history' : doc.kind === 'refactor' ? 'review' : doc.kind === 'design' ? 'design' : 'preview', 14));
+    else name.appendChild(_svg(doc.kind === 'timeline' ? 'history' : doc.kind === 'refactor' || doc.kind === 'attempts' ? 'review' : doc.kind === 'design' ? 'design' : 'preview', 14));
     name.appendChild(_el('span', 'cde-tab-label', _docLabel(doc)));
     // `B2579`: the side's preview tab, which the next file opened from the tree replaces.
     const peek = g.peek === path;
@@ -1243,6 +1245,11 @@ function _otherView(doc) {
   } else if (doc.kind === 'refactor') {
     box.classList.add('cde-refactor-tab');
     _paintRefactor(doc, box);
+  } else if (doc.kind === 'attempts') {
+    box.classList.add('cde-att-tab');
+    const v = _attemptsView();
+    box.appendChild(v.node);
+    v.load();
   } else {
     box.appendChild(_el('p', 'cde-empty-t', doc.kind === 'large'
       ? `${_base(doc.path)} is too large for the editor.` : `${_base(doc.path)} is not text.`));
@@ -3560,6 +3567,8 @@ function _commands() {
     ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
     ['Open project…', '', () => _pickProject()],
     ['New project…', '', () => _newProject()],   // `code-ide` P34
+    ['Try several ways (parallel attempts)…', '', () => _openAttempts(true)],   // `code-ide` P41
+    ['Attempts: compare and take', '', () => _openAttempts(false)],   // `code-ide` P41
     ['Language packs', '', () => _sidePane('langs')],   // `code-ide` P34
     ['Share this project…', '', () => _shareProject()],   // `B2564`
     ['Ask someone to review…', '', () => _askReview()],   // `B2566`
@@ -4751,6 +4760,60 @@ async function _mayLeave() {
 /** `B2443`: Don't save for every open file: none is written as it closes. */
 function _discardAll() {
   for (const d of _docs.values()) if (_dirty(d)) d.discard = true;
+}
+
+/* ───────────── `code-ide` P41 (`B2652`): parallel attempts ───────────── */
+
+let _attempts = null;
+
+/** The Attempts tab's one view, kept across its tab's redraws. */
+function _attemptsView() {
+  if (!_attempts) {
+    _attempts = createAttemptsView({
+      api: _api,
+      project: () => _project,
+      ui: { el: _el, btn: (t, f, c) => _btn(t, f, c) },
+      status: _status,
+      dialog: _dialog,
+      confirm: async ({ title, text, yes, danger }) => {
+        const got = await _dialog({ title, text, buttons: [{ id: 'yes', label: yes, primary: true, danger: !!danger }, { id: 'no', label: 'Cancel' }] });
+        return !!got && got.button === 'yes';
+      },
+      models: () => (_chat ? _chat.models() : []),
+      model: () => (_chat ? _chat.model() : null),
+      leadSession: (task) => _leadSession(task),
+      open: (path) => open({ path }),
+      // The files the take wrote come back into the tree and any open editor.
+      changed: () => { _refreshTree(); _changedByAgent(null); },
+    });
+  }
+  return _attempts;
+}
+
+/** A chat of its own to lead a set of attempts: their reports come back to it. */
+async function _leadSession(task) {
+  const m = _chat ? _chat.model() : null;
+  if (!m || !m.model) throw new Error('Pick a model for the agent first.');
+  const fd = new FormData();
+  fd.append('name', `Attempts: ${String(task).slice(0, 60)}`);
+  fd.append('endpoint_url', m.url || '');
+  fd.append('model', m.model);
+  fd.append('skip_validation', 'true');
+  if (m.endpoint_id) fd.append('endpoint_id', m.endpoint_id);
+  const res = await fetch('/api/session', { method: 'POST', credentials: 'same-origin', body: fd });
+  let out = null;
+  try { out = await res.json(); } catch (_) { out = null; }
+  if (!res.ok || !out || !out.id) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'A chat to lead the attempts could not be started.');
+  return out.id;
+}
+
+/** The Attempts tab, and with `ask` the dialog that starts a set. */
+function _openAttempts(ask) {
+  if (!_project) { _status('Open a project first.', 'error'); return; }
+  const key = 'attempts:';
+  if (!_docs.has(key)) _docs.set(key, { path: key, kind: 'attempts', pseudo: true, ed: [], size: 0 });
+  _show(_focus, key);
+  if (ask) _attemptsView().start();
 }
 
 /** `code-ide` P34 (`B2644`): a new project from a language's own
