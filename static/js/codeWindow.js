@@ -1304,6 +1304,8 @@ function _designerOf(doc) {
       files: () => _fileList(),
       ui: { el: _el, btn: (t, f, c) => _btn(t, f, c), ibtn: (i, l, f, c) => _ibtn(i, l, f, c) },
       announce: _announce,
+      // `code-ide` P35: a XAML file's app, run in the terminal.
+      run: (cmd) => (_term ? _term.run(cmd) : false),
     });
   }
   return doc.designer;
