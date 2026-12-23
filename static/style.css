@@ -51969,9 +51969,9 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
   transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
 }
 .agents-lens-btn:hover { transform: translateY(-1px); box-shadow: 0 4px 10px -4px var(--shadow-ink-3); }
-.agents-lens-btn:focus-visible { outline: 2px solid var(--accent, var(--border-control)); outline-offset: 2px; }
+/* The keyboard ring is the global one; an open menu raises its pill instead. */
 .agents-lens-open > .agents-lens-btn,
-.agents-lens-btn[aria-expanded="true"] { border-color: var(--accent, var(--border-control)); }
+.agents-lens-btn[aria-expanded="true"] { border-color: color-mix(in srgb, var(--fg) 45%, var(--border)); box-shadow: 0 4px 10px -4px var(--shadow-ink-3); }
 .agents-lens-icon { display: inline-flex; color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); }
 .agents-lens-k {
   font-size: 10.5px;
@@ -51993,8 +51993,8 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
   border-radius: 9px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--on-accent, #fff);
-  background: var(--accent, var(--fg));
+  color: var(--panel);
+  background: var(--fg);
 }
 .agents-lens-n[hidden] { display: none; }
 .agents-lens-caret { font-size: 10px; color: var(--fg-muted); }
@@ -52032,12 +52032,9 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
   border-radius: 8px;
   cursor: pointer;
 }
-.agents-lens-opt:hover, .agents-lens-opt:focus-visible {
-  outline: none;
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
-}
+.agents-lens-opt:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .agents-lens-check { width: 14px; flex: 0 0 auto; font-size: 12px; line-height: 18px; visibility: hidden; }
-.agents-lens-on .agents-lens-check { visibility: visible; color: var(--accent, var(--fg)); }
+.agents-lens-on .agents-lens-check { visibility: visible; }
 .agents-lens-words { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .agents-lens-opt-label { font-size: 13px; line-height: 18px; }
 .agents-lens-on .agents-lens-opt-label { font-weight: 600; }
@@ -52085,7 +52082,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
   padding: 1px 7px;
   border-radius: 6px;
   color: var(--fg);
-  background: color-mix(in srgb, var(--accent, var(--fg)) 14%, transparent);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
 }
 /* `B2701`. The compact list: one row per agent, the same card laid flat, so a
    hall of 259 can be read down a column. */

@@ -2349,7 +2349,7 @@ html.cockpit .agents-lens-opt {
   border-radius: 9px !important; background: transparent !important; color: var(--ck-text) !important; box-shadow: none !important;
   font-family: var(--ck-font-ui) !important; text-align: left !important;
 }
-html.cockpit .agents-lens-opt:is(:hover, :focus-visible) { background: var(--ck-tint) !important; }
+html.cockpit .agents-lens-opt:hover { background: var(--ck-tint) !important; }
 html.cockpit .agents-lens-on { background: var(--ck-accent-wash) !important; }
 html.cockpit .agents-lens-on .agents-lens-check { color: var(--ck-accent); }
 html.cockpit .agents-lens-opt-hint { color: var(--ck-text-3); }
