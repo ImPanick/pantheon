@@ -43,6 +43,31 @@ const WATCH = ['doclib-card-expanded', 'doclib-chat-row', 'wf-run-canvas', 'wb-p
   'gallery-editor-container', 'set-forge-server-add'];
 const _watched = (text) => !!text && WATCH.some((w) => text.includes(w));
 
+// A bridge's answer for a box reads only that box's own subtree, and which
+// elements are boxes reads the box and its parent (`:first-child`, `> div`).
+// So an element added or taken away can change an answer only where it lands
+// inside a box or a box's parent, or is (or holds) a box itself. Anything else
+// cannot, and while a reply streams that is every change on the page: each
+// token's new paragraph in the chat used to set off all eight bridges'
+// page-wide searches once a frame, the most expensive thing the page did
+// while streaming (568 ms of `querySelectorAll` in a 10 s reply, the shell's
+// browser probe, 2026-12-23).
+const _parentOf = (sel) => {
+  const i = sel.lastIndexOf('>');
+  return i > 0 ? sel.slice(0, i).trim() : '';
+};
+const BOXES = BRIDGES.map((b) => b.anchor).join(', ');
+const NEAR = [...new Set(BRIDGES.flatMap((b) => [b.anchor, _parentOf(b.anchor)]).filter(Boolean))].join(', ');
+
+function _nearABox(el) {
+  try { return !!el.closest(NEAR); } catch (_) { return true; }
+}
+
+function _isOrHoldsABox(n) {
+  if (!n || n.nodeType !== 1) return false;
+  try { return n.matches(BOXES) || !!n.querySelector(BOXES); } catch (_) { return true; }
+}
+
 /** Whether any of the observer's records could change a bridge's answer. */
 export function matters(records) {
   for (const r of records) {
@@ -52,7 +77,9 @@ export function matters(records) {
     if (typeof el.closest === 'function' && el.closest(QUIET)) continue;
     if (r.type === 'childList') {
       const nodes = [...(r.addedNodes || []), ...(r.removedNodes || [])];
-      if (nodes.some((n) => n && n.nodeType === 1)) return true;
+      if (!nodes.some((n) => n && n.nodeType === 1)) continue;
+      if (typeof el.closest !== 'function') return true;
+      if (_nearABox(el) || nodes.some(_isOrHoldsABox)) return true;
       continue;
     }
     if (r.type === 'attributes') {
