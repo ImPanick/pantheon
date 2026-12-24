@@ -458,18 +458,18 @@ function _calColor(ev) {
   return c?.color || 'var(--accent)';
 }
 
-/** A bar's fill. A board's is a tint, so a sprint two weeks long lies behind
- *  the person's own events rather than over them. */
+// A bar's fill. A board's is a tint, so a sprint two weeks long lies behind
+// the person's own events rather than over them.
 function _barColor(ev) {
   return ev.board ? 'color-mix(in srgb, var(--accent) 24%, var(--bg))' : _calColor(ev);
 }
 
-/** The last day a bar covers. */
+// The last day a bar covers.
 function _barEnd(ev) {
   return ev.board ? ev.last : _localDateOf(ev.dtend);
 }
 
-/** `B2713`. A board's date has no menu here: there is nothing to edit. */
+// `B2713`. A board's date has no menu here: there is nothing to edit.
 function _moreBtn(ev) {
   return ev.board ? '' : `<button class="cal-event-more" data-uid="${_e(ev.uid)}" title="More">${_moreIcon}</button>`;
 }

@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.source_text import blank_text
+
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / "static" / "js"
 PLAN = (JS / "boardsPlan.js").read_text(encoding="utf-8")
@@ -180,7 +182,7 @@ def test_an_epic_says_where_it_is():
 
 def test_the_view_seats_the_plan_and_writes_no_markup():
     assert "createPlan({" in VIEW and "plan.drawPlan(planEl)" in VIEW and "plan.drawCalendar(calEl)" in VIEW
-    assert "innerHTML" not in re.sub(r"^\s*//.*$", "", PLAN, flags=re.M)
+    assert "innerHTML" not in blank_text(PLAN)
     assert _run("B.LAYOUTS") == ["columns", "list", "plan", "calendar"]
     assert re.findall(r"\['(columns|list|plan|calendar)', '", VIEW) == ["columns", "list", "plan", "calendar"]
 
