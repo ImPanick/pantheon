@@ -938,7 +938,7 @@ _PRIVATE_ACTION_READS: Mapping[str, frozenset[str]] = MappingProxyType(
                                        "list_folders"}),
         "manage_memory": frozenset({"list", "search"}),
         "apollo": frozenset({"status", "knows"}),
-        "board": frozenset({"boards", "list", "get"}),      # `B2465`
+        "board": frozenset({"boards", "list", "get", "stages"}),      # `B2465`, `B2710`
         "subtask": frozenset({"list", "wait"}),      # `B2329`
         "manage_notes": frozenset({"list", "search", "find", "view"}),
         "ledger_table": frozenset({"list", "sum"}),      # `P24-30`
@@ -971,7 +971,9 @@ _PRIVATE_ACTION_WRITES: Mapping[str, frozenset[str]] = MappingProxyType(
                             # Reads the project repository's issues from its
                             # forge and files them as cards: a write to the
                             # board whose text is the issues' authors'.
-                            "issues"}),      # `B2465`
+                            "issues",
+                            "plan_epic", "add_stage", "update_stage", "start_stage",
+                            "finish_stage"}),      # `B2465`
         "subtask": frozenset({"start"}),      # `B2329`
         "manage_notes": frozenset({"add", "update", "delete", "toggle_item"}),
         "ledger_table": frozenset({"add", "update", "delete", "import"}),      # `P24-30`
@@ -1072,7 +1074,17 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "board": MappingProxyType({"show": "get", "view": "get", "create": "add", "new": "add",
                                    "edit": "update", "boards_list": "boards",
                                    "create_board": "new_board", "notes": "note", "check": "tick",
-                                   "sync_issues": "issues", "import_issues": "issues"}),
+                                   "sync_issues": "issues", "import_issues": "issues",
+                                   # `B2710`: a model says sprint or phase, as people do.
+                                   "epic": "plan_epic", "new_epic": "plan_epic", "add_epic": "plan_epic",
+                                   "sprints": "stages", "phases": "stages", "list_sprints": "stages",
+                                   "add_sprint": "add_stage", "new_sprint": "add_stage",
+                                   "add_phase": "add_stage", "new_phase": "add_stage",
+                                   "update_sprint": "update_stage", "update_phase": "update_stage",
+                                   "start_sprint": "start_stage", "start_phase": "start_stage",
+                                   "finish_sprint": "finish_stage", "close_sprint": "finish_stage",
+                                   "end_sprint": "finish_stage", "finish_phase": "finish_stage",
+                                   "close_phase": "finish_stage"}),
         # `B2572`. The spellings `src/tools/collab.parse` accepts.
         "collab": MappingProxyType({"list_groups": "groups", "my_groups": "groups",
                                     "show_group": "group", "create_group": "new_group",
