@@ -2322,6 +2322,47 @@ html.cockpit :is(.agents-tools, .agents-section-head, .agents-strip-head, .task-
 html.cockpit #memory-panel-add .admin-card > div > button { margin-top: 0; }
 /* rail-1: the Agents search row centres "New agent" on the field rather than pinning it to the top (a phone's field is taller than the button) */
 html.cockpit .agents-tools { align-items: center; }
+/* `B2700`–`B2703`: the Agents lens bar in the primary theme — glass pills with
+   the theme's lit edge, an accent ring while a menu is open, the menu a frosted
+   sheet, and the Cards/List switch the same segmented pill the window tabs use. */
+html.cockpit .agents-lens-btn {
+  height: 30px !important; padding: 0 12px !important; margin: 0 !important; border-radius: 999px !important;
+  border: 1px solid var(--ck-edge) !important; color: var(--ck-text) !important; font: 500 12.5px/1 var(--ck-font-ui) !important;
+  background: linear-gradient(180deg, var(--ck-glass-strong), var(--ck-glass)) !important;
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 6px 14px -10px var(--ck-shade-deep) !important;
+  transition: transform var(--ck-t-fast) var(--ck-ease), border-color var(--ck-t-fast) var(--ck-ease), box-shadow var(--ck-t) var(--ck-ease) !important;
+}
+html.cockpit .agents-lens-btn:hover { transform: translateY(-1px); border-color: var(--ck-accent-line) !important;
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 10px 22px -12px var(--ck-accent-glow) !important; }
+html.cockpit :is(.agents-lens-open > .agents-lens-btn, .agents-lens-btn[aria-expanded="true"]) {
+  border-color: var(--ck-accent-line) !important; box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 0 0 3px var(--ck-accent-wash) !important; }
+html.cockpit .agents-lens-k { color: var(--ck-text-3); font-family: var(--ck-font-ui); }
+html.cockpit .agents-lens-icon { color: var(--ck-accent); opacity: 1; }
+html.cockpit .agents-lens-n { background: linear-gradient(135deg, var(--ck-accent), var(--ck-accent-2)); color: var(--ck-on-accent); }
+html.cockpit .agents-lens-menu {
+  background: var(--ck-glass-solid); border: 1px solid var(--ck-edge); border-radius: 14px;
+  -webkit-backdrop-filter: blur(var(--ck-blur)) saturate(1.2); backdrop-filter: blur(var(--ck-blur)) saturate(1.2);
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 24px 48px -18px var(--ck-shade-deep);
+}
+html.cockpit .agents-lens-opt {
+  height: auto !important; min-height: 0 !important; padding: 7px 9px !important; margin: 0 !important; border: 0 !important;
+  border-radius: 9px !important; background: transparent !important; color: var(--ck-text) !important; box-shadow: none !important;
+  font-family: var(--ck-font-ui) !important; text-align: left !important;
+}
+html.cockpit .agents-lens-opt:hover { background: var(--ck-tint) !important; }
+html.cockpit .agents-lens-on { background: var(--ck-accent-wash) !important; }
+html.cockpit .agents-lens-on .agents-lens-check { color: var(--ck-accent); }
+html.cockpit .agents-lens-opt-hint { color: var(--ck-text-3); }
+html.cockpit .agents-lens-seg { background: var(--ck-tint); border: 0; padding: 3px; gap: 3px; }
+html.cockpit .agents-lens-seg-btn {
+  height: 24px !important; padding: 0 11px !important; margin: 0 !important; border: 0 !important; border-radius: 999px !important;
+  background: transparent !important; color: var(--ck-text-3) !important; box-shadow: none !important; font: 500 12px/1 var(--ck-font-ui) !important;
+}
+html.cockpit .agents-lens-seg-btn:hover { color: var(--ck-text-2) !important; }
+html.cockpit .agents-lens-seg-btn[aria-pressed="true"] {
+  color: var(--ck-text) !important; background: var(--ck-glass-strong) !important; box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 4px 12px -8px var(--ck-shade-deep) !important; }
+html.cockpit .agents-card-lens { background: var(--ck-accent-wash); color: var(--ck-text); }
+html.cockpit .agents-lens-summary { color: var(--ck-text-3); }
 /* rail-1: the day view's "+ Add" drops its 2px nudge and centres on the date label */
 html.cockpit #cal-add-day { top: 0; }
 

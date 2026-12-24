@@ -188,7 +188,7 @@ def sandbox(tmp_path_factory):
     # the dock's real `modalManager.js`; the hall's three files go where their
     # own relative imports look for them.
     _make_sandbox(d, JS / "workstationScreen.js", _SHIM, _WS_STUBS)
-    for rel in ("agents/agentsWindow.js", "agents/agentsApi.js", "workbench/refusal.js"):
+    for rel in ("agents/agentsWindow.js", "agents/agentsApi.js", "agents/agentsLens.js", "workbench/refusal.js"):
         (d / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(JS / rel, d / rel)
     return d
