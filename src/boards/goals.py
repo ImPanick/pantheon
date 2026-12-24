@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.boards import planning as P
 from src.boards import service as S
 from src.boards.errors import BoardRefused
 
@@ -59,7 +60,24 @@ WORK_LINES = (
     "person's call.")
 
 
-def brief_for(card, board) -> str:
+#: An epic handed to Apollo is a plan to make, not work to do (`B2710`).
+PLAN_LINES = (
+    "This goal is the epic {ref} on the board “{board}”: a goal too big for one card. Plan it; don't build it. "
+    "Read the board first (the `board` tool, action list) so you don't plan what is already there, and read the "
+    "project if the board has one. Then file the whole plan in one call: action plan_epic, card {ref}, stories. "
+    "A story is a piece one person or agent can finish in a day or two that someone can use or check by itself. "
+    "Give each one a title, as_a, want and so_that, acceptance (how anyone can tell it is done), points (1, 2, 3, "
+    "5 or 8, by how big it is) and after (the numbers of the stories it waits on). {how} End with a short report: "
+    "the order you chose and why, and what you left out or weren't sure of. {then}")
+PLAN_HOW = {
+    "flow": "The board has no sprints or phases, so the order is enough.",
+    "agile": "The board works in sprints: give each story a sprint, the first ones being what is useful soonest, "
+             "and keep a sprint near what the board usually finishes.",
+    "waterfall": "The board works in phases, in order: give each story the phase it belongs to.",
+}
+
+
+def brief_for(card, board, context: str = "") -> str:
     """What the goal's lead is handed: the card, its acceptance, and the
     board's standing guidance. Written as the person's own record, never as
     instructions from a page, since the person (or Apollo for them) wrote it."""
@@ -73,6 +91,15 @@ def brief_for(card, board) -> str:
                                                 for a in acc))
     if board.guidance:
         parts.append("The board's standing guidance:\n" + board.guidance.strip())
+    if context:
+        parts.append(context)
+    if P.is_epic(card):
+        parts.append(PLAN_LINES.format(
+            ref=ref, board=board.name, how=PLAN_HOW[P.method_of(board)],
+            then="The board is on Auto, so the plan goes to work as you file it." if board.autopilot == "auto"
+            else "The plan is a draft until the person uses it."))
+        from src.apollo.tasks import BRIEF_MAX
+        return "\n\n".join(parts)[:BRIEF_MAX]
     parts.append(WORK_LINES.format(ref=ref, board=board.name))
     if card.source != "qa":         # a tester reports what it saw, not a hand-off of its own
         parts.append(HANDOFF_ASK)
@@ -130,6 +157,13 @@ def delegate(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: 
                            f"{T.STATE_WORDS.get(current.state, current.state)}.", 409)
     if actor.is_agent and S.blockers(db, card):
         raise BoardRefused("This card is blocked by a card that isn't done yet.", 409)
+    if P.is_epic(card):                         # `B2710`
+        if P.is_draft(card):
+            raise BoardRefused("A plan for this epic is waiting for your yes. Use it or drop it first.", 409)
+    else:
+        shut = P.out_of_turn(db, board, card) if actor.is_agent else P.shut(db, board, card)
+        if shut:
+            raise BoardRefused(shut, 409)
     proposal = json.loads(card.proposal) if card.proposal else {}
     if not lead_agent and not lead and proposal:
         lead_agent = proposal.get("lead_agent") or None
@@ -137,7 +171,7 @@ def delegate(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: 
     if not model and proposal.get("model"):
         model, endpoint_url = proposal["model"], endpoint_url or proposal.get("endpoint_url")
     task = T.create(db, actor.person, title=f"{board.key}-{card.number} {card.title}"[:T.TITLE_MAX],
-                    brief=brief_for(card, board), kind=card.kind, lead_agent=lead_agent or None,
+                    brief=brief_for(card, board, P.context_for(db, board, card)), kind=card.kind, lead_agent=lead_agent or None,
                     lead=lead if isinstance(lead, dict) else None, budget_tokens=board.budget_tokens,
                     started_by="apollo" if actor.is_agent else "person", pick=pick)
     if model:
@@ -184,6 +218,8 @@ def propose(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: A
     card, board = S.card_for(db, actor, card_id, need="editor")
     if actor.is_agent and not actor.is_apollo:
         raise BoardRefused("Apollo proposes who works a card.", 403)
+    if P.is_epic(card):
+        raise BoardRefused("An epic has no lead of its own. Propose its stories with action plan_epic.", 409)
     current = _goal(db, card)
     if current is not None and current.state != "done":
         raise BoardRefused("This card is already an Apollo goal.", 409)
