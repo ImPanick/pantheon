@@ -3325,6 +3325,11 @@ class Board(TimestampMixin, Base):
     # `B2556`: the group whose budget the board's goals spend, pulse and
     # autopilot included; NULL spends no group's (`src/group_budget.py`).
     group_id      = Column(String(36), nullable=True, index=True)
+    # `B2710`: how the board's work is planned (`src/boards/planning.py`):
+    # NULL or `flow`, `agile` (sprints) or `waterfall` (phases). `sprint_days`
+    # is a new sprint's length; NULL is two weeks.
+    method        = Column(String(16), nullable=True)
+    sprint_days   = Column(Integer, nullable=True)
     members       = Column(Text, nullable=False, default="[]")
     next_number   = Column(Integer, nullable=False, default=1)
     seq           = Column(Integer, nullable=False, default=0)
@@ -3386,11 +3391,44 @@ class Card(TimestampMixin, Base):
     created_by  = Column(String, nullable=False)
     archived    = Column(Boolean, nullable=False, default=False, server_default=false())
     done_at     = Column(DateTime, nullable=True)
+    #: `B2710`: the sprint or phase the card is in (`BoardStage.id`), its size
+    #: in points, and the day its work starts (`due` is the day it ends).
+    stage_id    = Column(String(36), nullable=True, index=True)
+    points      = Column(Integer, nullable=True)
+    starts      = Column(DateTime, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("board_id", "number", name="uq_board_cards_board_number"),
         Index("ix_board_cards_board_column_rank", "board_id", "column_id", "rank"),
     )
+
+
+class BoardStage(TimestampMixin, Base):
+    """`B2710`. A stretch of a board's work, in order (`position`): a sprint on
+    an Agile board, a phase on a Waterfall one (`kind`). `state` is `planned`,
+    `active` or `done`; one stage of a board runs at a time. `starts_on` and
+    `ends_on` are calendar days (midnight UTC, `ends_on` included), set by a
+    person or when the stage starts; a planned stage with neither follows the
+    one before it for `days` (`planning.schedule`). `baseline_on` is where a
+    phase was first due to end, so a late plan can say by how much. `summary`
+    is JSON: what a finished stage got done."""
+    __tablename__ = "board_stages"
+
+    id          = Column(String(36), primary_key=True)
+    board_id    = Column(String, nullable=False, index=True)
+    owner       = Column(String, nullable=False, index=True)
+    kind        = Column(String(16), nullable=False)
+    name        = Column(String, nullable=False)
+    goal        = Column(Text, nullable=True)
+    position    = Column(Integer, nullable=False, default=0)
+    state       = Column(String(16), nullable=False, default="planned")
+    days        = Column(Integer, nullable=False, default=14)
+    starts_on   = Column(DateTime, nullable=True)
+    ends_on     = Column(DateTime, nullable=True)
+    baseline_on = Column(DateTime, nullable=True)
+    started_at  = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    summary     = Column(Text, nullable=True)
 
 
 class CardEvent(Base):
@@ -5668,6 +5706,7 @@ def init_db():
     _migrate_add_owner_ids()                     # `B2551`, before any read
     _migrate_add_apollo_keep_going_columns()
     _migrate_add_collab_board_columns()          # `B2556`
+    _migrate_add_board_planning_columns()        # `B2710`
     _migrate_add_collab_document_columns()       # `B2557`
     _migrate_add_page_layout_columns()           # `B2558`
     _migrate_add_template_scope_columns()        # `B2559`
@@ -5918,6 +5957,33 @@ def _migrate_add_collab_board_columns(bind=None):
                         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
     except Exception as e:
         logging.getLogger(__name__).warning("board and group budget columns migration failed: %s", e)
+
+
+def _migrate_add_board_planning_columns(bind=None):
+    """`B2710`. How a board is planned (`boards.method`, `sprint_days`) and a
+    card's place in the plan (`board_cards.stage_id`, `points`, `starts`).
+    `board_stages` is a new table, so `create_all` makes it. Nullable and
+    idempotent, as `B2556`'s: a board made before this is on Flow, which is
+    what it always was."""
+    bind = bind or engine
+    wanted = {"boards": (("method", "VARCHAR(16)"), ("sprint_days", "INTEGER")),
+              "board_cards": (("stage_id", "VARCHAR(36)"), ("points", "INTEGER"),
+                              ("starts", "TIMESTAMP"))}
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, ddl in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+            if "board_cards" in tables:
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_board_cards_stage_id "
+                                  "ON board_cards (stage_id)"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("board planning columns migration failed: %s", e)
 
 
 def _migrate_add_collab_document_columns(bind=None):

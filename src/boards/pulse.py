@@ -19,6 +19,11 @@ rules hold the same either way round.
   a group's budget, the group's month (`src/group_budget.py`, `B2556`). A
   budget counts only tokens spent on API-billed models; local models are
   never capped.
+- **The plan** (`src/boards/planning.py`, `B2710`). On an Agile board only the
+  running sprint's cards start, and on a Waterfall one only cards whose phase
+  is open. An Auto Agile board finishes a sprint that is over and starts the
+  next. A story from an epic's plan gets its lead proposed when it reaches
+  Ready, not in the Inbox, where the plan waits for a yes as a whole.
 - **Stalls** (every board). A card whose goal reads Working with no sign of
   progress for `STALL_AFTER`, and whose run isn't in line or waiting for
   room, is flagged Stuck, which shows on the card and in
@@ -47,6 +52,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from src.boards import goals as G
+from src.boards import planning as P
 from src.boards import service as S
 from src.boards.errors import BoardRefused
 from src.utc_clock import utcnow_naive
@@ -92,7 +98,43 @@ def untriaged(db, board) -> List[Any]:
     rows = (db.query(Card).filter(Card.board_id == board.id, Card.archived == False,  # noqa: E712
                                   Card.column_id.in_(inbox), Card.goal_id.is_(None))
             .order_by(Card.created_at, Card.number).all())
-    return [c for c in rows if c.id not in seen and not c.proposal]
+    # An epic is planned, not led, and its stories were sorted by its plan (`B2710`).
+    return [c for c in rows if c.id not in seen and not c.proposal and c.kind != "epic"
+            and c.source != P.SOURCE]
+
+
+def lead_planned(db, board, *, pick=None) -> List[str]:
+    """`B2710`. Suggest boards: a story an epic's plan filed gets its lead
+    proposed once it is Ready, one press from starting."""
+    from core.database import Card
+    ready = {c.id for c in S.columns_of(db, board) if c.kind == "ready"}
+    rows = (db.query(Card).filter(Card.board_id == board.id, Card.archived == False,  # noqa: E712
+                                  Card.column_id.in_(ready), Card.source == P.SOURCE,
+                                  Card.goal_id.is_(None), Card.proposal.is_(None))
+            .order_by(Card.rank, Card.number).all()) if ready else []
+    seen = _triaged_ids(db, board) if rows else set()
+    out = []
+    for card in [c for c in rows if c.id not in seen and not S.blockers(db, c)][:TRIAGE_PER_PULSE]:
+        found, why = _pick_for(board, card, pick)
+        G.propose(db, apollo(board), card.id, lead_agent=(found or {}).get("id"), why=why)
+        S.record(db, board, card, "triaged", apollo(board), lead=(found or {}).get("id"), moved=None)
+        out.append(card.id)
+    db.flush()
+    return out
+
+
+def _pick_for(board, card, pick=None):
+    """The roster's best fit for a card, and why, in words."""
+    if pick is None:
+        from src.apollo.lead import pick_lead
+        pick = pick_lead
+    found = None
+    try:
+        found = pick(board.owner, _words(card))
+    except Exception as err:   # a roster that can't be read is no lead, not a failed pass
+        logger.debug("board triage: no lead for %s: %s", card.id, err)
+    return found, (found or {}).get("why") or ("No saved agent fits this, so Apollo writes a lead "
+                                               "for it when it starts.")
 
 
 def _words(card) -> str:
@@ -111,23 +153,17 @@ def triage(db, board, card, *, pick=None) -> Dict[str, Any]:
         out["duplicate"] = dup.id
         S.record(db, board, card, "triaged", actor, duplicate=f"{board.key}-{dup.number}")
         return out
-    if pick is None:
-        from src.apollo.lead import pick_lead
-        pick = pick_lead
-    found = None
-    try:
-        found = pick(board.owner, _words(card))
-    except Exception as err:   # a roster that can't be read is no lead, not a failed pass
-        logger.debug("board triage: no lead for %s: %s", card.id, err)
-    why = (found or {}).get("why") or ("No saved agent fits this, so Apollo writes a lead "
-                                       "for it when it starts.")
+    found, why = _pick_for(board, card, pick)
     G.propose(db, actor, card.id, lead_agent=(found or {}).get("id"), why=why)
     out["lead"] = (found or {}).get("id")
     if board.autopilot == "auto":
+        # `B2710`: on a board worked in sprints or phases, new work waits in the
+        # Backlog to be planned; only what is in the running one is Ready.
+        to = "backlog" if P.out_of_turn(db, board, card) else "ready"
         try:
-            S.move_card(db, actor, card.id, "ready")
+            S.move_card(db, actor, card.id, to)
             db.flush()      # the session doesn't autoflush: the next card's WIP check counts this one
-            out["moved"] = "ready"
+            out["moved"] = to
         except BoardRefused as refused:
             # Ready is at its WIP limit: the card waits in the Inbox, proposed.
             logger.debug("board triage: %s stays in the inbox: %s", card.id, refused)
@@ -177,16 +213,19 @@ def _last_kind(db, card) -> Optional[str]:
 
 
 def startable(db, board) -> List[Any]:
-    """Ready cards in rank order with no goal running and nothing blocking them."""
+    """Ready cards in rank order with no goal running and nothing blocking
+    them, in the running sprint or an open phase when the board has those."""
     from core.database import Card
     ready = {c.id for c in S.columns_of(db, board) if c.kind == "ready"}
     if not ready:
         return []
     rows = (db.query(Card).filter(Card.board_id == board.id, Card.archived == False,  # noqa: E712
-                                  Card.column_id.in_(ready))
+                                  Card.column_id.in_(ready), Card.kind != "epic")
             .order_by(Card.rank, Card.number).all())
     out = []
     for c in rows:
+        if P.out_of_turn(db, board, c):         # `B2710`
+            continue
         goal = G._goal(db, c)
         if goal is not None and goal.state != "done":
             continue
@@ -285,7 +324,10 @@ def pass_board(db, board, *, auth_manager: Any = None, pick=None,
     if board.autopilot in ("suggest", "auto"):
         for card in untriaged(db, board)[:TRIAGE_PER_PULSE]:
             out["triaged"].append(triage(db, board, card, pick=pick))
+    if board.autopilot == "suggest":
+        out["planned"] = lead_planned(db, board, pick=pick)     # `B2710`
     if board.autopilot == "auto":
+        out["sprint"] = P.roll_sprints(db, board, apollo(board))
         got = start_ready(db, board, auth_manager=auth_manager)
         out.update(runs=got["runs"], started=got["started"], held=got["held"])
     out.update(stalls(db, board, now=now))

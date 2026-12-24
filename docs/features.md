@@ -49,6 +49,10 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
   [Channel](review/voyage-channel-1440.png), [Mintchat at phone width](review/voyage-mintchat-390.png).
   Every palette at a glance: [desktop](review/palette-picker-1400.png),
   [phone](review/palette-picker-390.png). These five are earlier captures, before the cockpit's material.
+- Boards: a Kanban that Apollo and the agents work, with each board run your way. Flow moves cards when
+  they are ready; Agile fills short sprints from a backlog; Waterfall opens one phase after another.
+  Epics hold stories, a plan and a calendar show what falls when, and Apollo breaks a goal into stories
+  for your yes. Each word says what it means where you meet it
 
 ## Code
 - The Code window: a CodeMirror 6 editor on a project in your workstation, with its terminal,
