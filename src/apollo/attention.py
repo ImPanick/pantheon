@@ -175,6 +175,7 @@ def _boards(db, owner: str, asked_goals: set) -> List[Dict[str, Any]]:
     it, or a question from a goal that isn't in the person's own Needs you (a
     shared board's)."""
     from core.database import Card
+    from src.boards import planning as BP
     from src.boards import service as BS
     out = []
     for b in BS.boards_for(db, owner):
@@ -182,10 +183,15 @@ def _boards(db, owner: str, asked_goals: set) -> List[Dict[str, Any]]:
         q = db.query(Card).filter(Card.board_id == b.id, Card.archived == False)  # noqa: E712
         stuck = q.filter(Card.flag == "stuck").count()
         planned = q.filter(Card.proposal.isnot(None), Card.goal_id.is_(None),
-                           Card.column_id.notin_(done)).count()
+                           Card.column_id.notin_(done)).count() + BP.plans_waiting(db, b)
+        due = BP.waits(db, b)           # `B2710`: a sprint that is over, a phase ready to close
         asked = [c for (c,) in q.filter(Card.flag == "needs_you").with_entities(Card.goal_id).all()
                  if c not in asked_goals]
         n = stuck + planned + len(asked)
+        if not n and due:
+            out.append(_stop("board", {"place": "board", "id": b.id}, due[0]["words"],
+                             expect="Open the board to finish it.", title=b.name or ""))
+            continue
         if not n:
             continue
         bits = []

@@ -101,6 +101,7 @@ def test_the_calendar_loader(tmp_path):
         const API_BASE = 'http://x';
         const _rangeIsCached = () => false, _filterPool = () => [];
         const _saveCache = () => {}, _render = () => {};
+        const _readBoardDates = () => {};   // `B2713`: a request of its own, quiet when it can't be read
         async function _fetchEvents(start, end, force) %s
         await both(() => _fetchEvents('2026-10-01', '2026-11-01', true));
     """ % _cut("calendar.js", "async function _fetchEvents("))
