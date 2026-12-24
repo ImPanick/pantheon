@@ -99,7 +99,7 @@ def test_the_columns_and_the_list_keep_only_what_the_switch_shows():
     # a lane's count stays the column's own, for its WIP meter
     assert _run("B.lanes(V, '', '', 'suggested').find((l) => l.column.kind === 'inbox').count") == 2
     assert _run("B.lanes(V, '', '', 'all').flatMap((l) => l.cards).length") == 9
-    assert _run("B.showCounts(V)") == {"all": 9, "suggested": 3, "scheduled": 2}
+    assert _run("B.showCounts(V)") == {"all": 9, "suggested": 3, "scheduled": 2, "stage": 0}
     # the filter still narrows inside a switch
     assert _run("B.rows(V, 'Card 3', '', 'suggested').map((r) => r.card.number)") == [3]
 
@@ -145,7 +145,7 @@ def test_times_read_short():
 
 def test_the_view_has_the_switch_the_layouts_and_keeps_the_choice():
     assert "BM.SHOWS.map(" in VIEW_JS and "'Show'" in VIEW_JS and "'Layout'" in VIEW_JS
-    assert "BM.lanes(view, filter, me, show)" in VIEW_JS and "BM.rows(view, filter, me, show)" in VIEW_JS
+    assert "BM.lanes(view, filter, me(), showing)" in VIEW_JS and "BM.rows(view, filter, me(), showing)" in VIEW_JS
     assert "BM.showCounts(view)" in VIEW_JS
     assert "_stored('show', 'all'" in VIEW_JS and "_stored('layout', 'columns'" in VIEW_JS
     assert "_store('show', v)" in VIEW_JS and "_store('layout', v)" in VIEW_JS
