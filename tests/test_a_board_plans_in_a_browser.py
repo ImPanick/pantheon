@@ -311,7 +311,12 @@ const IDS = JSON.parse(IDS_JSON);
   await page.setViewportSize({ width: 390, height: 844 });
   await board('SHOP');
   await layout('Plan: epics, sprints and phases', '.bd-plan .bd-sec');
-  out.wide = await page.evaluate(() => document.querySelector('#boards-page').scrollWidth - document.querySelector('#boards-page').clientWidth);
+  out.wide = await page.evaluate(() => {
+    const p = document.querySelector('#boards-page');
+    const over = [...p.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1 && getComputedStyle(e).display !== 'none');
+    return p.scrollWidth > p.clientWidth || over.length
+      ? over.slice(0, 8).map((e) => `${e.className} ${Math.round(e.getBoundingClientRect().left)}..${Math.round(e.getBoundingClientRect().right)}`).concat(`${p.scrollWidth}/${p.clientWidth}`) : [];
+  });
   await look('phone plan');
   await shot('9-phone-plan');
   console.log(JSON.stringify(out));
@@ -387,8 +392,9 @@ def test_a_new_board_asks_how_it_is_worked(ran):
 
 
 def test_the_main_calendar_shows_them_and_a_press_opens_the_board(ran):
-    out, _ = ran
-    assert out["inCalendar"] and out["draggable"] == 0 and out["wentTo"].startswith("#/boards/SHOP")
+    out, ids = ran
+    assert out["inCalendar"] and out["draggable"] == 0
+    assert out["wentTo"] == f"#/boards/{ids['shop']}", "the page writes the board's id into its address"
 
 
 def test_nothing_overlaps_runs_off_the_page_or_is_squeezed_away(ran):
@@ -396,4 +402,4 @@ def test_nothing_overlaps_runs_off_the_page_or_is_squeezed_away(ran):
 
 
 def test_the_plan_fits_a_phone(ran):
-    assert ran[0]["wide"] <= 0
+    assert ran[0]["wide"] == []
