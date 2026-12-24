@@ -53131,7 +53131,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-label { font-size: 10px; fill: var(--fg); text-anchor: middle; }
 .infra-label-back { fill: var(--bg); stroke: var(--border); stroke-width: 1; }
 @media (hover: none) { .infra-node > .infra-handle { opacity: 1; } }
-@media (max-width: 620px) {
+@container settings-modal (max-width: 620px) {
   .infra-fact { grid-template-columns: 1fr; gap: 0; }
   .infra-row { min-height: 42px; }
   .infra-row .infra-chip { display: none; }
