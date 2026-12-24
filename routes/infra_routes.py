@@ -125,7 +125,9 @@ def setup_infra_routes() -> APIRouter:
         try:
             return await _body(request)
         except ValueError as e:
-            return _refused(str(e), 413 if "64 KiB" in str(e) else 400)
+            if "64 KiB" in str(e):
+                return _refused("The request is larger than 64 KiB, so it was not read.", 413)
+            return _refused("The request body must be a JSON object.")
 
     @router.get("")
     async def my_map(request: Request):
