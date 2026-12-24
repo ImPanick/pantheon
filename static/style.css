@@ -676,11 +676,11 @@ body.bg-pattern-ascii {
       color: var(--accent);
     }
     /* Flip new-chat and incognito when sidebar is on the right */
-    body:has(.sidebar.right-side) .chat-new-btn {
+    body.has-sidebar-right .chat-new-btn {   /* `hasBridge.js` FLAGS (performance, 2026-12-23) */
       right: auto;
       left: 12px;
     }
-    body:has(.sidebar.right-side) .incognito-indicator {
+    body.has-sidebar-right .incognito-indicator {
       left: auto;
       right: 12px;
     }
@@ -6931,13 +6931,13 @@ li.task-item.task-done .task-check {
        Flip it to the top-left so you can still reach the header after an
        archive action. Mirror the slide direction too (enter from left, exit
        to right) so the motion still reads naturally. */
-    body:has(.notes-pane.modal-right-docked) .toast {
+    body.has-notes-right-docked .toast {   /* `hasBridge.js` FLAGS (performance, 2026-12-23) */
       right: auto;
       left: 16px;
       transform: translateX(-120%);
     }
-    body:has(.notes-pane.modal-right-docked) .toast.show { transform: translateX(0); }
-    body:has(.notes-pane.modal-right-docked) .toast.exiting { transform: translateX(120%); }
+    body.has-notes-right-docked .toast.show { transform: translateX(0); }
+    body.has-notes-right-docked .toast.exiting { transform: translateX(120%); }
     @media (max-width: 768px) {
       .toast {
         top: 12px;
@@ -19236,13 +19236,13 @@ textarea.brand-kit-input { resize: vertical; font: inherit; }
    header has its own close button in the top-right, and overlapping the
    two looks like a bug. The .compare-active class lives on the chat
    container, not body, so use :has(). */
-body:has(.compare-active) .hamburger-btn { display: none !important; }
+body.has-compare-active .hamburger-btn { display: none !important; }   /* `hasBridge.js` FLAGS */
 /* Mobile: hide the sidebar hamburger when a document panel (or notes pane)
    is open — those sheets cover the whole screen on mobile, so a floating
    hamburger sticking out over them is just clutter / mis-tap bait. */
 @media (max-width: 768px) {
   body.doc-view .hamburger-btn,
-  body:has(#notes-pane) .hamburger-btn { display: none !important; }
+  body.has-notes-pane .hamburger-btn { display: none !important; }   /* `hasBridge.js` FLAGS */
 }
   /* Make room for hamburger button alongside the tab/header bars (fallback if shown) */
   body.doc-view.sidebar-collapsed.hamburger-left .doc-tab-bar,
@@ -19482,7 +19482,11 @@ body:has(.compare-active) .hamburger-btn { display: none !important; }
 }
 /* Keep the hamburger reachable in fullscreen — version history can still
    hide it (the panel covers that area). */
-body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
+/* `body.has-doc-versions` is set by `hasBridge.js` (its FLAGS) while the
+   version panel is open. Performance (2026-12-23): written as
+   `body:has(.doc-version-panel:not(.hidden))` it walked the whole page each
+   time the hamburger was restyled, which a streaming reply did every token. */
+body.has-doc-versions .hamburger-btn {
   display: none !important;
 }
 
@@ -50807,7 +50811,7 @@ button.task-card-toggle {
    once Notes closed, and every tap on the page landed on it. Measured at 390 px: drawer → Notes → close, then ☰
    and every row were dead (`elementFromPoint` = `#sidebar-backdrop`). */
 @media (max-width: 768px) {
-  body:has(#sidebar.hidden):not(:has(#icon-rail.mobile-mini)) #sidebar-backdrop.visible {
+  body.has-sidebar-hidden:not(.has-rail-mobile-mini) #sidebar-backdrop.visible {   /* `hasBridge.js` FLAGS */
     opacity: 0;
     pointer-events: none;
   }
