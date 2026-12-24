@@ -179,13 +179,42 @@ const IDS = JSON.parse(IDS_JSON);
   const out = { errors };
   await page.request.post(BASE + '/api/auth/login', { data: { username: USER, password: PASSWORD, remember: true } });
   const shot = async (name) => { if (SHOTS) { await page.waitForTimeout(500); await page.screenshot({ path: `${SHOTS}/${name}.png` }); } };
+  // What an eye would catch: a part past the page's edge, two parts of one row
+  // on top of each other, a control squeezed to nothing.
+  const sight = (where) => page.evaluate((name) => {
+    const seen = (e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+    const say = (e) => `${name}: .${String(e.className.baseVal ?? e.className).replace(/ /g, '.')} "${(e.textContent || '').trim().slice(0, 30)}"`;
+    const bad = [];
+    const page_ = document.querySelector('#boards-page');
+    const edge = page_.getBoundingClientRect();
+    for (const e of page_.querySelectorAll('.bd-now *, .bd-plan *, .bd-calendar *')) {
+      if (!seen(e) || e.closest('svg')) continue;
+      const b = e.getBoundingClientRect();
+      if (b.right > edge.right + 1 || b.left < edge.left - 1) bad.push(`past the edge ${say(e)}`);
+    }
+    for (const row of page_.querySelectorAll('.bd-now-row, .bd-now-plan, .bd-plan-h, .bd-sec-h, .bd-sec-n, .bd-acts, .bd-epic-row, .bd-epic-top, .bd-prow, .bd-tl-row, .bd-cal-h, .bd-tools')) {
+      const kids = [...row.children].filter(seen).map((e) => [e, e.getBoundingClientRect()]);
+      for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) {
+        const [a, x] = kids[i]; const [c, y] = kids[j];
+        if (Math.min(x.right, y.right) - Math.max(x.left, y.left) > 2 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 2) bad.push(`overlap ${say(a)} / ${say(c)}`);
+      }
+    }
+    for (const b of page_.querySelectorAll('.bd-plan button, .bd-calendar button, .bd-now button')) {
+      const k = b.getBoundingClientRect();
+      if (seen(b) && (k.width < 14 || k.height < 14)) bad.push(`tiny ${say(b)} ${k.width}x${k.height}`);
+    }
+    return bad;
+  }, where);
+  out.sight = [];
+  const look = async (where) => out.sight.push(...await sight(where));
   const text = (sel) => page.locator(sel).allInnerTexts();
   const board = async (key) => {
     await page.goto(`${BASE}/#/boards/${key}`);
-    await page.waitForFunction((k) => location.hash.includes(k) && document.querySelector('#boards-page .bd-lane, #boards-page .bd-plan, #boards-page .bd-cal'), key, { timeout: 60000 });
+    const name = { HOME: 'Chores', SHOP: 'Corner shop app', MOVE: 'New office' }[key];
+    await page.waitForFunction((n) => { const h = document.querySelector('#boards-page .bd-name'); return h && h.textContent.includes(n); }, name, { timeout: 60000 });
     await page.waitForTimeout(400);
   };
-  const layout = async (label, sel) => { await page.getByRole('button', { name: label }).click(); await page.waitForSelector(sel); };
+  const layout = async (label, sel) => { await page.getByRole('radio', { name: label }).click(); await page.waitForSelector(sel); };
   const api = async (path) => (await page.request.get(BASE + path)).json();
   // A hand on the mouse, as the browser's own drag needs it.
   const drag = async (from, to, dy = 0) => {
@@ -212,11 +241,13 @@ const IDS = JSON.parse(IDS_JSON);
   await board('SHOP');
   out.now = (await text('.bd-now')).join(' ');
   out.waits = (await text('.bd-now-plan')).join(' ');
+  await look('agile board');
   await shot('1-agile-board');
   await layout('Plan: epics, sprints and phases', '.bd-plan .bd-sec');
   out.epics = await text('.bd-epic-t');
   out.sections = await text('.bd-sec-t');
   out.burn = await page.locator('.bd-burn-line').count();
+  await look('agile plan');
   await shot('2-agile-plan');
   await page.locator('.bd-epics .bd-q').first().click();
   out.why = (await text('.bd-epics .bd-why')).join(' ');
@@ -227,11 +258,11 @@ const IDS = JSON.parse(IDS_JSON);
   await page.setViewportSize({ width: 1440, height: 940 });
   await layout('Calendar: what falls on which day', '.bd-cal');
   out.bars = await text('.bd-cal-b');
+  await look('agile calendar');
   await shot('3-agile-calendar');
 
   // The epic an agent planned.
-  await page.goto(`${BASE}/#/boards/SHOP`);
-  await page.evaluate(() => 0);
+  await board('SHOP');
   await page.locator('.bd-now-plan .bd-btn').first().click();
   await page.waitForSelector('.bd-drawer[open]');
   await page.waitForTimeout(400);
@@ -248,13 +279,15 @@ const IDS = JSON.parse(IDS_JSON);
   out.phases = await text('.bd-sec-t');
   out.timeline = await page.locator('.bd-tl-row').count();
   out.late = await page.locator('.bd-tl-bar.is-late').count();
+  await look('waterfall plan');
   await shot('5-waterfall-plan');
   await layout('Show as columns', '.bd-lane');
   out.phaseNow = (await text('.bd-now')).join(' ');
+  await look('waterfall board');
   await shot('6-waterfall-board');
 
   // A new board asks how it is worked.
-  await page.getByRole('button', { name: 'New board' }).first().click();
+  await page.locator('#boards-page').getByRole('button', { name: 'New board' }).first().click();
   await page.waitForSelector('.bd-ways');
   out.ways = await text('.bd-way-n');
   await page.locator('.bd-way input[value="agile"]').check();
@@ -279,6 +312,7 @@ const IDS = JSON.parse(IDS_JSON);
   await board('SHOP');
   await layout('Plan: epics, sprints and phases', '.bd-plan .bd-sec');
   out.wide = await page.evaluate(() => document.querySelector('#boards-page').scrollWidth - document.querySelector('#boards-page').clientWidth);
+  await look('phone plan');
   await shot('9-phone-plan');
   console.log(JSON.stringify(out));
   await browser.close();
@@ -355,6 +389,10 @@ def test_a_new_board_asks_how_it_is_worked(ran):
 def test_the_main_calendar_shows_them_and_a_press_opens_the_board(ran):
     out, _ = ran
     assert out["inCalendar"] and out["draggable"] == 0 and out["wentTo"].startswith("#/boards/SHOP")
+
+
+def test_nothing_overlaps_runs_off_the_page_or_is_squeezed_away(ran):
+    assert ran[0]["sight"] == []
 
 
 def test_the_plan_fits_a_phone(ran):
