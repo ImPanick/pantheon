@@ -330,7 +330,7 @@ def test_a_filed_or_moved_card_nudges_the_pulse_and_the_duties_copy_runs_it():
     root = Path(__file__).resolve().parents[1]
     routes = (root / "routes" / "board_routes.py").read_text(encoding="utf-8")
     assert routes.count("_nudged(await _call(write))") == 2      # filing and moving a card
-    assert 'return _nudged(out) if "autopilot" in fields else out' in routes
+    assert 'return _nudged(out) if {"autopilot", "method"} & set(fields) else out' in routes
     assert "nudge()" in (root / "src" / "boards" / "tool.py").read_text(encoding="utf-8")
     app = (root / "app.py").read_text(encoding="utf-8")
     assert "_as_leader(lambda: _board_pulse_loop(auth_manager))" in app

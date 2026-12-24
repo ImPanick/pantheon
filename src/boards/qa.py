@@ -252,7 +252,7 @@ def due(db, board) -> List[Any]:
             .order_by(Card.rank, Card.number).all())
     out = []
     for card in rows:
-        if card.source == SOURCE:
+        if card.source == SOURCE or card.kind == "epic":      # an epic's goal wrote a plan, not work to test
             continue
         if cols.get(card.column_id) == "done" and card.source != "issue":
             continue
