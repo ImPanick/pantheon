@@ -202,6 +202,10 @@ function onSettingsPanelActivated(tab) {
     import('./personNetworks.js')
       .then((mod) => mod.open())
       .catch((e) => console.error('My networks panel failed to load', e));
+    // `B2721`. And the person's map of what stands in them.
+    import('./infrastructure.js')
+      .then((mod) => mod.open())
+      .catch((e) => console.error('Infrastructure map failed to load', e));
   }
 
   // `B1730`. Same shape: the person's own Conversation switch and voice.
@@ -8429,6 +8433,15 @@ function syncAdminVisibility() {
 /* ═══════════════════════════════════════════
    PUBLIC API
    ═══════════════════════════════════════════ */
+// `B2722`. The inbox row that says what Apollo put on the map opens it.
+const INFRA_ROUTE = '#/infrastructure';
+function _openInfraRoute() {
+  if (window.location.hash !== INFRA_ROUTE) return;
+  history.replaceState(null, '', window.location.pathname + window.location.search);
+  open('my-networks');
+}
+if (typeof window !== 'undefined') window.addEventListener?.('hashchange', _openInfraRoute);
+
 export function open(tab) {
   // `P22-21`. Integrations is a Workbench room now. Opened from outside
   // Settings, only the room opens.

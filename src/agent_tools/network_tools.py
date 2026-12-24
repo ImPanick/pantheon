@@ -163,7 +163,7 @@ def interfaces_text(answer: Dict[str, Any], *, logins: Optional[Dict[str, str]] 
         lines.append("")
         lines.append("No networks are declared. An admin declares them (with their trust) in "
                      "Settings → Networks; where an admin allows it, each person declares their "
-                     "own in Settings → My networks.")
+                     "own in Settings → My infrastructure.")
     scope = N.current_scope()
     if scope is not None:
         named = sorted(scope - {N.OUTSIDE})

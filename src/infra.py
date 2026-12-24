@@ -132,7 +132,7 @@ def split_address(raw: Any) -> Dict[str, Any]:
             # A bare IPv6 address has colons that are not a port.
             return {"address": _clean_host(str(ipaddress.ip_address(text)))}
         except ValueError:
-            pass
+            pass      # a name, or an address with a port: split below
         if re.fullmatch(r"[^/]+/\d{1,3}", text):
             raise InfraRefused(f"“{text[:60]}” is a range. Ranges go in Your networks; an entry here is "
                                "one machine or service.")
@@ -146,6 +146,8 @@ def split_address(raw: Any) -> Dict[str, Any]:
         raise InfraRefused("Leave the user name and password out of the address. A login goes in your "
                            "vault, and the entry links to it.")
     out["address"] = _clean_host(host or "")
+    if port is None and out.get("scheme") in ("http", "https"):
+        port = 443 if out["scheme"] == "https" else 80      # a pasted link says so
     if port is not None:
         out["port"] = _clean_port(port)
     if parts.path not in ("", "/"):
@@ -379,6 +381,19 @@ def _connect(rows: List[Any], row: Any, wanted: List[Dict[str, str]]) -> None:
     row.links = json.dumps(mine)
 
 
+def _unsee(rows: List[Any], row: Any, before: Dict[str, Any]) -> None:
+    """What a check found was found at an address: forget it where that moved,
+    for what takes its address from this too."""
+    moved = row.address != before["address"] or (not row.address and row.inside_id != before["inside_id"])
+    if moved or any(getattr(row, k) != before[k] for k in ("port", "scheme", "path")):
+        row.seen = None
+    if moved:
+        by_id = {r.id: r for r in rows}
+        for r in _within(rows, row):
+            if not r.address and next((c for c in _chain(by_id, r) if c.address or c is row), None) is row:
+                r.seen = None
+
+
 def _snapshot(row: Any) -> Dict[str, Any]:
     return {k: getattr(row, k) for k in KEPT}
 
@@ -466,8 +481,7 @@ def update(db, owner: Optional[str], ref: Any, data: Dict[str, Any], *, by: str 
     after = _snapshot(row)
     if after == before:
         return row.id, None
-    if any(before[k] != after[k] for k in ("address", "port", "scheme", "path", "inside_id")):
-        row.seen = None      # what was found was found somewhere else
+    _unsee(rows, row, before)
     change = _record(db, acct, "update", row.name, before=[before], after=[after], by=by, via=via,
                      session_id=session_id)
     ids = (row.id, change.id)
@@ -630,7 +644,8 @@ def undo(db, owner: Optional[str], change_id: Any) -> str:
         if clash is not None:
             db.rollback()
             raise InfraRefused(f"Something else is called “{clash.name}” now, so this can't be undone.", 409)
-        row.name_key, row.seen = key_of(row.name), None
+        row.name_key = key_of(row.name)
+        _unsee(rows, row, after[0])
         said = f"Put “{before[0]['name']}” back the way it was."
     else:
         if len(rows) + len(before) > ENTRIES_MAX:

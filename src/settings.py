@@ -446,7 +446,7 @@ DEFAULT_SETTINGS = {
     #   "trust": "trusted" | "untrusted", "enabled": true, "notes": "…"}]
     "networks": [],
     # `B1475`, `D-2026-10-25-04` §5. Whether each person may declare networks
-    # of their own (Settings → My networks), which direct their own runs beside
+    # of their own (Settings → My infrastructure), which direct their own runs beside
     # the install-wide list above. OFF: only that list exists, as always. An
     # admin sees every person's networks, and of a linked vault login only that
     # one is linked (`src/person_networks.py`).

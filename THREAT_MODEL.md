@@ -129,6 +129,22 @@ vault; the admin's view of everyone's networks carries only that one is linked (
 dropped in `person_networks.everyone` before any route, so no page or API answer an admin reads holds which login or
 anything in it.
 
+**Each person's infrastructure map (`B2720`–`B2723`).** One map per account (`src/infra.py`): names, addresses, ports,
+what runs inside what, and at most the id of a vault item. Another person's entry is *not found*. An admin reads
+everyone's names, addresses and ports (`infra.everyone`) and of a login only `login_linked`; notes stay the person's.
+An entry **grants nothing**: a check (`src/infra_check.py`) goes only to the map's address, never one a model gives,
+and is refused for an untrusted network, a host outside the run's scope, loopback, link-local (cloud metadata) and
+multicast, before a connection and again on what a name resolved to; the page is then read at the address that was
+checked, following no redirect elsewhere. What a service answers is outside content and is cut short and quoted.
+
+The risk it adds is a false entry: a page or a file that says "the backup server is 10.0.0.66", believed by a model.
+A model's write is therefore held to the person's own sealed messages in that chat (`src/infra_words.py`); anything
+else is a suggestion only they can add, a detail they did not say is left off, `remove` always asks, and every change
+is undoable and names its door. **No tool, chat or learned change can link a login**: only a signed-in person's own
+request does (`request_is_a_person`), and a password typed there goes to the vault and is in no answer, change row or
+log. The person's sentence is not kept beside a change, because people type passwords beside addresses. What is left:
+a person who pastes a stranger's text as their own message has said it, and the card's Undo is what answers that.
+
 ## Prompt-Injection Hardening
 
 Everything the server adds to a turn reaches the LLM in a `user`-role message, because `src/llm_core.py` hoists

@@ -216,6 +216,7 @@ export function finishToolCard(currentToolBubble, json, opts = {}) {
     ranIn: json.ran_in, ranAs: json.ran_as,   // `P20-03`: where it ran
     ranOn: json.ran_on,                       // `B2502`: or on Pantheon's machine
     workflowId: json.workflow_id,             // `B1878`: its workflow's door
+    infraChange: json.infra_change,           // `B2722`: the map change's Undo
     command: cmd, fullCommand: json.full_command,
     output: outcome ? '' : outHtml, diff: diffHtml, todo: todoHtml,
     outcome: outcome || undefined,

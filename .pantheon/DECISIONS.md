@@ -4485,3 +4485,38 @@ the code, but a dependency could start to, so the window is thirty days, as `orj
 
 A fixed Pillow release (pin it, delete the entry; the audit fails on a stale entry), any caller of
 `ImageMath` with a divide or modulo, or the review date.
+
+
+---
+
+## D-2026-12-24-02 — What an agent may write on a person's infrastructure map
+
+*Rows `B2720`–`B2723`. The owner, 2026-12-24: "As Apollo talks to the user, it can also add endpoints
+like this based on conversation (like memory)".*
+
+**Decided:** Apollo writes an entry on its own only when its name and its address are both in the
+person's own messages in that chat, near each other. Everything else a model asks to write is a
+suggestion the person adds or dismisses. No tool can link a login.
+
+### Why hold it to their words
+
+An agent reads pages, files, mail and what services answer. A false entry is a name that points
+somewhere else, and the next "check it" or sign-in would go there. The server already seals each
+message a person sends (`tool_approval_scopes.seal_person_message`), so what they typed can be told
+from what only stands in the transcript. An attached file's text is cut off, and a guest's words in
+someone's chat are not its owner's.
+
+### What was weighed
+
+- **Ask before every write.** Safe, and a card for each machine in a sentence that names five. The
+  change can be undone from the card, and it opens no door, so the card would buy little.
+- **Trust the model and scan for injection.** A model that was fooled is the one that would be asked.
+- **A drawing library.** The Workbench's canvas joins an outgoing port to an incoming one and has no box
+  in a box, and a new library would be weight for a layout of two hundred lines. The map draws its own
+  SVG and shares the Workbench's zoom and fit.
+
+### What an entry never does
+
+It grants no reach. An untrusted network is still never connected to, a run's scope and the LAN switch
+still hold, a host is still reached by whoever Host access says, and a login still asks the way its
+owner set it.

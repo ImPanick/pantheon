@@ -612,6 +612,48 @@ export function workflowDoorHtml(workflowId) {
     + 'title="Open this workflow in the Workbench">Open in the Workbench</button>';
 }
 
+/**
+ * `B2722`. The map change a result made, or the suggestion it left: its Undo,
+ * or its Add it and Dismiss, on the card. The event keeps the change's id, so a
+ * reloaded card still has them; one answered elsewhere says so when pressed.
+ */
+export function infraDoorHtml(change) {
+  if (!change || typeof change.id !== 'string' || !change.id) return '';
+  const b = (verb, words, title) => `<button type="button" class="agent-thread-ws-door" data-infra-change="${esc(change.id)}" `
+    + `data-infra-verb="${verb}" title="${esc(title)}">${words}</button>`;
+  const name = `“${change.name || ''}”`;
+  return (change.state === 'proposed'
+    ? b('accept', 'Add it', `Put ${name} on your infrastructure map`) + b('dismiss', 'Dismiss', `Leave ${name} off`)
+    : b('undo', 'Undo', `Put the map back to before ${name}`))
+    + b('open', 'My infrastructure', 'Open your infrastructure map');
+}
+
+function _onInfraDoor(ev) {
+  const t = ev.target;
+  const door = t && typeof t.closest === 'function' ? t.closest('[data-infra-verb]') : null;
+  if (!door) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const verb = door.getAttribute('data-infra-verb');
+  if (verb === 'open') {
+    import('/static/js/settings.js?v=20261009census').then((m) => m.open('my-networks')).catch(() => {});
+    return;
+  }
+  const doors = door.parentElement.querySelectorAll('[data-infra-verb]:not([data-infra-verb="open"])');
+  doors.forEach((d) => { d.disabled = true; });
+  import('/static/js/infrastructure.js')
+    .then((m) => m.answerChange(door.getAttribute('data-infra-change'), verb))
+    .then((said) => {
+      const note = document.createElement('span');
+      note.className = 'agent-thread-infra-said';
+      note.setAttribute('role', 'status');
+      note.textContent = said;
+      doors[0].before(note);
+      doors.forEach((d) => d.remove());
+    })
+    .catch(() => { doors.forEach((d) => { d.disabled = false; }); });
+}
+
 function _onWorkflowDoor(ev) {
   const t = ev.target;
   const door = t && typeof t.closest === 'function' ? t.closest('[data-open-workflow]') : null;
@@ -628,6 +670,7 @@ function _onWorkflowDoor(ev) {
 
 if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
   document.addEventListener('click', _onWorkflowDoor, true);
+  document.addEventListener('click', _onInfraDoor, true);
 }
 
 /**
@@ -839,6 +882,7 @@ export function agentThreadNodeHtml(o) {
     + whereBadgeHtml(o.ranIn, o.ranAs, o.ranOn)
     + workstationDoorHtml(o.tool, o.ranIn)
     + workflowDoorHtml(o.workflowId)
+    + infraDoorHtml(o.infraChange)
     + roundBadgeHtml(o.round)
     + tail
     + '</div>'

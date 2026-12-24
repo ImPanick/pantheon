@@ -151,7 +151,7 @@ def test_a_stack_as_deep_as_it_goes_reads_back(world):
     ("172.16.9.8:8081", {"address": "172.16.9.8", "port": 8081}),
     ("[fd00::5]:80", {"address": "fd00::5", "port": 80}),
     ("fd00::5", {"address": "fd00::5"}),
-    ("http://nas.lan/api/health", {"address": "nas.lan", "scheme": "http", "path": "/api/health"}),
+    ("http://nas.lan/api/health", {"address": "nas.lan", "port": 80, "scheme": "http", "path": "/api/health"}),
 ])
 def test_a_pasted_address_fills_the_rest(typed, parts):
     assert I.split_address(typed) == parts
@@ -203,6 +203,24 @@ def test_every_change_can_be_put_back(world):
         n: (e["at"], e["inside_names"], [k["name"] for k in e["links"]]) for n, e in before.items()}
     with pytest.raises(I.InfraRefused, match="undone already"):
         I.undo(s, "ada", moved)
+
+
+def test_what_a_check_found_is_forgotten_where_the_address_moved_and_only_there(world):
+    s = world()
+    I.add(s, "ada", {"name": "Guest", "address": "10.4.4.9"})
+    I.add(s, "ada", {"name": "Queue", "port": 5672, "inside": "Guest"})
+    I.add(s, "ada", {"name": "Shelf"})
+    ids = {n: e["id"] for n, e in _names(world).items()}
+    seen = {"state": "up", "said": "It is open.", "scheme": "tcp", "at": "2026-12-24T00:00:00Z", "from": "x"}
+
+    def _seen(**kw):
+        I.note_seen(world(), "ada", {ids["Guest"]: seen, ids["Queue"]: seen})
+        I.update(world(), "ada", "Guest", kw)
+        have = _names(world)
+        return bool(have["Guest"]["seen"]), bool(have["Queue"]["seen"])
+    assert _seen(inside="Shelf") == (True, True), "it is where it was"
+    assert _seen(port=22) == (False, True)
+    assert _seen(address="10.4.4.10") == (False, False), "and what answers at its address moved with it"
 
 
 def test_an_undo_never_throws_away_something_newer(world):
