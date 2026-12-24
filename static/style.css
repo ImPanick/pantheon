@@ -53038,8 +53038,6 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-switch button.active { background: color-mix(in srgb, var(--fg) 14%, transparent); color: var(--fg); font-weight: 600; }
 .infra-result { margin-top: 8px; font-size: 12px; line-height: 1.5; }
 .infra-result.infra-bad { border-left: 3px solid var(--color-error); padding-left: 8px; }
-.infra-empty { padding: 10px 0 4px; font-size: 13px; line-height: 1.55; max-width: 62ch; }
-.infra-empty p { margin: 0 0 8px; }
 .infra-hint { font-size: 11px; line-height: 1.5; color: color-mix(in oklab, var(--fg) 65%, var(--fg-muted)); }
 
 .infra-list { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
@@ -53106,7 +53104,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-zone-guess rect { stroke-dasharray: 6 5; }
 .infra-zone text { font-size: 11.5px; font-weight: 600; fill: color-mix(in oklab, var(--fg) 72%, var(--fg-muted)); stroke: none; }
 .infra-zone-untrusted rect { stroke: var(--warn); }
-.infra-node { cursor: pointer; outline: none; }
+.infra-node { cursor: pointer; }
 .infra-card { fill: var(--panel); stroke: var(--border); stroke-width: 1.2; }
 .infra-box > .infra-card { fill: color-mix(in srgb, var(--fg) 5%, var(--panel)); }
 .infra-node:hover > .infra-card { stroke: color-mix(in srgb, var(--fg) 60%, var(--border)); }
@@ -53123,7 +53121,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-handle circle { fill: var(--fg); stroke: var(--panel); stroke-width: 1.5; }
 .infra-handle .infra-handle-reach { fill: transparent; stroke: none; }
 .infra-node:hover > .infra-handle, .infra-node.infra-chosen > .infra-handle, .infra-node:focus-visible > .infra-handle { opacity: 1; }
-.infra-join { cursor: pointer; outline: none; }
+.infra-join { cursor: pointer; }
 .infra-line { fill: none; stroke: color-mix(in srgb, var(--fg) 55%, var(--bg)); stroke-width: 1.8; stroke-linejoin: round; pointer-events: none; }
 .infra-line-reach { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
 .infra-line-draft { stroke-dasharray: 5 4; }

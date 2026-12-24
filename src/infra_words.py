@@ -39,7 +39,7 @@ _EDGES = " \t\r\n,;.!?()<>\"'`“”‘’*"
 _NUMBER = re.compile(r"(?<![\w.])(\d{1,5})(?!\w|\.\d)")
 #: Endings only a private network's names have.
 _LOCAL = (".lan", ".local", ".home", ".internal", ".home.arpa", ".localdomain", ".corp", ".intranet")
-#: `app.py:45` is a line in a file, not a port.
+#: A file name and a colon and a number is a line in a file, not a port.
 _FILES = frozenset("py js ts tsx jsx md txt log json yaml yml toml html css sh go rs java c h cpp cs rb php sql".split())
 #: Words for what a thing is, which a model may put beside the name a person
 #: used ("the Lisbon box" kept as "Lisbon server").

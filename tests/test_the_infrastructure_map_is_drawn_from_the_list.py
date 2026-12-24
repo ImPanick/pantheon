@@ -28,6 +28,12 @@ from test_the_forge_hubs_switch_in_a_browser import world  # noqa: E402,F401  (f
 
 ROOT = Path(__file__).resolve().parents[1]
 NODE = shutil.which("node")
+#: The CI job that installs the browser sets the first: there, a missing browser
+#: is a broken job, not a reason to skip. The second is a folder to leave a
+#: picture of each view in, for whoever reviews a change to the page.
+if BROWSER_NODE is None and os.environ.get("PANTHEON_REQUIRE_BROWSER") == "1":
+    raise RuntimeError(f"PANTHEON_REQUIRE_BROWSER is set and {_SKIP}")
+SHOTS = os.environ.get("PANTHEON_SHOTS", "")
 needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
 
@@ -118,7 +124,7 @@ def test_adding_in_a_zone_starts_the_address():
 
 _SCRIPT = r"""
 const { chromium } = require('playwright');
-const BASE = process.argv[2];
+const [BASE, SHOTS] = process.argv.slice(2);
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const out = { errors: [] };
@@ -204,6 +210,49 @@ const BASE = process.argv[2];
   await page.waitForTimeout(500);
   out.login = (await map()).Store.login;
   out.leaked = (await page.content()).includes('Pw-store-correct-7');
+
+  // The empty panel, then a fuller map, in both tones and on a phone.
+  if (SHOTS) {
+    const shot = async (name) => { await page.waitForTimeout(600); await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
+    const open = async (view) => {
+      await page.evaluate((v) => localStorage.setItem('pantheon-infra-view', v), view);
+      await page.reload();
+      await page.waitForFunction(() => window.__pantheonAppStarted === true, null, { timeout: 90000 });
+      await page.evaluate(async () => { (await import('/static/js/settings.js?v=20261009census')).open('my-networks'); });
+      await page.waitForSelector('#infra-tools:not([hidden]), #infra-empty:not([hidden])');
+    };
+    await shot('details');
+    for (const e of Object.values(await map())) if (!e.inside_names.length) await call('DELETE', `/api/infrastructure/${e.id}`);
+    await open('list');
+    await shot('empty');
+    const ids = {};
+    for (const [name, address, port, kind, inside] of [
+      ['Fibre line', '', null, 'internet'], ['Core switch', '192.168.77.2', null, 'switch'], ['Upstairs wifi', '192.168.77.3', null, 'wifi'],
+      ['Shelf storage', '192.168.77.40', 5001, 'storage'], ['Label printer', '192.168.77.41', null, 'printer'],
+      ['Basement host', '172.16.9.4', 9443, 'hypervisor'], ['Apps machine', '172.16.9.8', null, 'vm', 'Basement host'],
+      ['Wiki', '', 8081, 'service', 'Apps machine'], ['Orders database', '', 5432, 'database', 'Apps machine'],
+      ['Rented cloud', '', null, 'cloud'], ['Shop front', 'shop.example.com', 443, 'vm', 'Rented cloud']]) {
+      ids[name] = await add({ name, address, port, kind, inside: ids[inside] || null });
+    }
+    for (const [a, b, label] of [['Fibre line', 'Core switch', ''], ['Core switch', 'Upstairs wifi', ''], ['Core switch', 'Shelf storage', '10G'],
+      ['Core switch', 'Basement host', '10G'], ['Fibre line', 'Rented cloud', 'VPN']]) {
+      await call('PUT', `/api/infrastructure/${ids[a]}/links/${ids[b]}`, { label });
+    }
+    for (const tone of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: tone });
+      await open('list');
+      await shot(`list-${tone}`);
+      await open('map');
+      await page.click('#infra-wide');
+      await page.click('#infra-fit');
+      await shot(`map-${tone}`);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open('map');
+    await shot('phone-map');
+    await open('list');
+    await shot('phone-list');
+  }
   process.stdout.write(JSON.stringify(out));
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -212,11 +261,13 @@ const BASE = process.argv[2];
 
 @pytest.mark.skipif(BROWSER_NODE is None, reason=_SKIP or "")
 def test_the_map_is_changed_by_drawing_on_it(world, tmp_path):  # noqa: F811
+    if SHOTS:
+        Path(SHOTS).mkdir(parents=True, exist_ok=True)
     script = tmp_path / "map.cjs"
     script.write_text(_SCRIPT, encoding="utf-8")
     env = dict(os.environ, NODE_PATH=os.pathsep.join(p for p in (str(ROOT / "node_modules"), os.environ.get("NODE_PATH", "")) if p),
                NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
-    r = subprocess.run([BROWSER_NODE, str(script), world["url"]], capture_output=True, text=True, timeout=240, env=env)
+    r = subprocess.run([BROWSER_NODE, str(script), world["url"], SHOTS], capture_output=True, text=True, timeout=240, env=env)
     assert r.returncode == 0, r.stderr[-3000:]
     out = json.loads(r.stdout)
     assert out["errors"] == []

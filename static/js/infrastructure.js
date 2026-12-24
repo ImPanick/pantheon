@@ -561,7 +561,17 @@ function _render() {
   const any = _data.entries.length > 0;
   if (_open && !_entry(_open)) _open = null;
   if (_form && _form.id && !_entry(_form.id)) _form = null;
-  $('infra-empty').hidden = any || !!_form;
+  const none = $('infra-empty');
+  none.hidden = any || !!_form;
+  if (!none.hidden && !none.firstChild) {
+    uiModule.renderEmptyState(none, {
+      kind: 'empty',
+      title: 'Nothing on your map yet',
+      message: 'Name your machines, clouds, network gear and services, what runs inside what, and the port each answers on. '
+        + 'Then ask Apollo about them by name, such as “is the media server up?”. You can also tell Apollo about them in a chat, and it adds what you said.',
+      action: { label: 'Add the first one', onClick: () => _add() },
+    });
+  }
   $('infra-tools').hidden = !any;
   const map = _view === 'map' && any;
   $('infra-list').hidden = map;
@@ -597,7 +607,6 @@ function _wire() {
     const p = _view === 'map' && _map && _data.entries.length ? _map.middle() : null;
     _add(p ? { at: [Math.round(p.x), Math.round(p.y)] } : {});
   });
-  $('infra-add-first').addEventListener('click', () => _add());
   $('infra-check-all').addEventListener('click', () => _check(null));
   $('infra-zoom-in').addEventListener('click', () => _map.zoomBy(1.25));
   $('infra-zoom-out').addEventListener('click', () => _map.zoomBy(0.8));
