@@ -445,7 +445,7 @@ async function _loadAgents() {
   if (!sel || sel.dataset.loaded) return;
   let list = [];
   try {
-    const res = await fetch('/api/agents', { credentials: 'same-origin' });
+    const res = await fetch('/api/agents?lean=1', { credentials: 'same-origin' });
     if (res.ok) { const d = await res.json(); list = (d && d.agents) || []; }
   } catch (_) { list = []; }
   sel.textContent = '';

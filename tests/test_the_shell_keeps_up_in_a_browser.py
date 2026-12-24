@@ -1,0 +1,454 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The main page, measured in a real browser: what it costs to open, to sit
+idle, to open a long chat, to type, and to stream a reply.
+
+The owner, 2026-12-23: *"Performance is horrible. Audit and fix."* The Code
+page has had a browser budget since `code-ide` P38
+(`tests/test_the_code_page_in_a_browser.py`); the shell around it, which every
+other page lives in, had none. This boots the real app out of process with a
+person's worth of history (300 chats of 30 messages and one of 600, markdown
+and code in the replies) and a stand-in model that streams a 600-word markdown
+answer at ~60 tokens a second (`tests/helpers/streaming_model.py`), and drives
+the page with a headless Chromium through Playwright.
+
+What it measures, and prints as one JSON line (`SHELL_PERF`) so a CI log is the
+report:
+
+  * **open**: the page to its composer, its requests and bytes, and the main
+    thread's work (script, style, layout) by Chromium's own counters;
+  * **idle**: ten seconds with nothing touched: the main thread's busy share,
+    style recalculations, layouts, requests, and the functions that ran most;
+  * **long chat**: the 600-message chat opened from the sidebar's address;
+  * **typing**: 40 keys in the composer, by the browser's Event Timing;
+  * **streaming**: one reply streamed in, its long tasks and busy share.
+
+What it holds is the floor this audit brought the page to, with room for a CI
+runner's spread (`BUDGET` below); the measured numbers are printed beside it.
+Measured on CI's runner (two shared cores, no GPU), a 600-word reply at ~60
+tokens a second, before and after the 2026-12-23 fixes:
+
+  * the page's script while it streamed: 1,122 ms -> 257 ms (`hasBridge.js`
+    searching the page each frame, the scroll sweeps searching it on each of
+    the history's own scrolls);
+  * its style work: 1,555-2,412 ms -> 554 ms (`body:has()` rules that answer
+    no, each a walk of the page whenever what they style was restyled, which
+    was every token: the worst was 2.5 ms an evaluation);
+  * the main thread busy: 40-47% -> 31%; typing's style work 195 -> 51 ms.
+
+The CI job `code-browser` installs the browser and runs this file with
+`PANTHEON_REQUIRE_BROWSER=1`; elsewhere it skips where node, the `playwright`
+package or its Chromium is missing.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import textwrap
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from tests.helpers.streaming_model import MODEL, StreamingModel
+
+ROOT = Path(__file__).resolve().parents[1]
+#: What the page may cost on CI's runner, about twice what it measured after
+#: the 2026-12-23 fixes and well under what it cost before them (docstring).
+BUDGET = {
+    ("streaming", "script_ms"): 700,     # was 1,122
+    ("streaming", "style_ms"): 1300,     # was 1,555-2,412
+    ("idle", "busy_pct"): 10,            # 2-3
+    ("typing", "slow_work"): 4,          # 9 keys in 10 inside a frame (the Code page's line)
+}
+SELECTOR_CAP_MS = 50.0                   # was 313 (`body:has(.doc-version-panel:not(.hidden))`)
+USER = "shell"
+PASSWORD = "shell-pass-1"
+
+
+def _browser():
+    node = shutil.which("node")
+    if not node:
+        return None, "node binary not on PATH"
+    probe = subprocess.run(
+        [node, "-e",
+         "const { chromium } = require('playwright');"
+         "const fs = require('fs');"
+         "const p = chromium.executablePath();"
+         "process.stdout.write(fs.existsSync(p) ? p : '');"],
+        capture_output=True, text=True, timeout=60, cwd=str(ROOT))
+    if probe.returncode != 0:
+        return None, "the playwright node package is not installed"
+    if not probe.stdout.strip():
+        return None, "playwright has no Chromium downloaded"
+    return node, None
+
+
+NODE, _SKIP = _browser()
+REQUIRED = os.environ.get("PANTHEON_REQUIRE_BROWSER") == "1"
+if NODE is None and REQUIRED:
+    raise RuntimeError(f"PANTHEON_REQUIRE_BROWSER is set and {_SKIP}")
+pytestmark = pytest.mark.skipif(NODE is None, reason=_SKIP or "")
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+_SEED = textwrap.dedent('''
+    import sys, uuid
+    from core.session_manager import SessionManager
+    from core.models import ChatMessage
+    owner, chats, per = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    sm = SessionManager()
+    code = "```python\\n" + "\\n".join(f"def f{i}(x):\\n    return x * {i}" for i in range(12)) + "\\n```\\n"
+    para = ("An ordinary paragraph of **markdown** with `inline code` and a "
+            "[link](https://example.com). ") * 4
+    big = None
+    for s in range(chats):
+        sid = str(uuid.uuid4())
+        sm.create_session(sid, f"Chat {s} about things", "http://127.0.0.1:9/v1", "m", owner=owner)
+        # The long chat is made last, so it is the newest and in the list the
+        # page opens on (the sidebar pages the rest in on demand).
+        n = 600 if s == chats - 1 else per
+        for m in range(n):
+            if m % 2 == 0:
+                body = f"Question {m}: how does this part work?"
+                role = "user"
+            else:
+                body = para + "\\n\\n- one\\n- two\\n\\n" + (code if m % 4 == 1 else "") + para
+                role = "assistant"
+            sm.add_message(sid, ChatMessage(role=role, content=body))
+        if s == chats - 1:
+            big = sid
+    print(big)
+''')
+
+
+@pytest.fixture(scope="module")
+def served(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("shell-browser")
+    data = tmp / "app"
+    data.mkdir()
+    env = dict(os.environ, PANTHEON_DATA_DIR=str(data),
+               DATABASE_URL=f"sqlite:///{data / 'app.db'}", PANTHEON_DISABLE_MCP="1")
+    seeded = subprocess.run([sys.executable, "-c", _SEED, USER, "300", "30"], cwd=ROOT, env=env,
+                            capture_output=True, text=True, timeout=900)
+    assert seeded.returncode == 0, seeded.stderr[-3000:]
+    big = seeded.stdout.strip().splitlines()[-1]
+    model = StreamingModel(tokens=600, delay=0.016)
+    model_url = model.start()
+    port = _free_port()
+    env.update(APP_PORT=str(port), APP_BIND="127.0.0.1")
+    log = open(data / "app.log", "w", encoding="utf-8")
+    proc = subprocess.Popen([sys.executable, "app.py"], cwd=ROOT, env=env, stdout=log,
+                            stderr=subprocess.STDOUT, start_new_session=True)
+    url = f"http://127.0.0.1:{port}"
+    try:
+        deadline = time.monotonic() + 120
+        while True:
+            if proc.poll() is not None:
+                log.flush()
+                pytest.fail("the app exited during start-up:\n"
+                            + (data / "app.log").read_text(encoding="utf-8")[-3000:])
+            try:
+                with urllib.request.urlopen(url + "/login", timeout=2) as res:
+                    if res.status == 200:
+                        break
+            except (urllib.error.URLError, OSError):
+                pass
+            if time.monotonic() > deadline:
+                pytest.fail("the app did not answer /login within 120 s")
+            time.sleep(0.5)
+        yield type("Served", (), {"url": url, "big": big, "model": model_url + "/v1",
+                                  "log": data / "app.log"})
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=20)
+        except (ProcessLookupError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        log.close()
+        model.stop()
+
+
+_SCRIPT = r"""
+const { chromium } = require('playwright');
+const [BASE, BIG, MODEL_URL, MODEL, USER, PASSWORD] = process.argv.slice(2);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String((e && e.message) || e).slice(0, 300)));
+  const requests = [];
+  page.on('request', (r) => requests.push({ url: r.url(), at: Date.now() }));
+  const creds = { username: USER, password: PASSWORD };
+  await page.request.post(BASE + '/api/auth/setup', { data: creds });
+  await page.request.post(BASE + '/api/auth/login', { data: { ...creds, remember: true } });
+  // The streaming chat: an endpoint for the stand-in model and a chat on it.
+  await page.request.post(BASE + '/api/model-endpoints', { multipart: { name: 'stream', base_url: MODEL_URL } });
+  const made = await (await page.request.post(BASE + '/api/session', {
+    multipart: { name: 'Streaming probe', endpoint_url: MODEL_URL, model: MODEL } })).json();
+  const STREAM = made.id;
+
+  const metrics = async () => {
+    const { metrics: m } = await cdp.send('Performance.getMetrics');
+    const o = {}; for (const { name, value } of m) o[name] = value; return o;
+  };
+  const delta = (a, b) => ({
+    task_ms: Math.round((b.TaskDuration - a.TaskDuration) * 1000),
+    script_ms: Math.round((b.ScriptDuration - a.ScriptDuration) * 1000),
+    style_ms: Math.round((b.RecalcStyleDuration - a.RecalcStyleDuration) * 1000),
+    layout_ms: Math.round((b.LayoutDuration - a.LayoutDuration) * 1000),
+    style_n: b.RecalcStyleCount - a.RecalcStyleCount,
+    layout_n: b.LayoutCount - a.LayoutCount,
+    heap_mb: Math.round(b.JSHeapUsedSize / 1048576),
+    nodes: b.Nodes,
+  });
+  const longTasks = async () => page.evaluate(() => {
+    const t = (window.__lt || []).splice(0);
+    return { n: t.length, total_ms: Math.round(t.reduce((a, x) => a + x, 0)),
+             worst_ms: Math.round(Math.max(0, ...t)) };
+  });
+  await page.addInitScript(() => {
+    window.__lt = [];
+    try {
+      new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__lt.push(e.duration); })
+        .observe({ type: 'longtask', buffered: true });
+    } catch (_) {}
+  });
+  const profileTop = async (fn) => {
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+    await cdp.send('Profiler.start');
+    await fn();
+    const { profile } = await cdp.send('Profiler.stop');
+    const self = new Map();
+    const dt = profile.timeDeltas || [];
+    const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+    const parent = new Map();
+    for (const n of profile.nodes) for (const c of n.children || []) parent.set(c, n.id);
+    const where = (f) => `${f.functionName || '(anon)'} ${String(f.url).replace(BASE, '')}:${f.lineNumber + 1}`;
+    (profile.samples || []).forEach((id, i) => {
+      const n = byId.get(id); if (!n) return;
+      const f = n.callFrame;
+      if (['(idle)', '(program)', '(root)'].includes(f.functionName)) return;
+      let k = where(f);
+      // A native call (querySelectorAll, getBoundingClientRect) is named with
+      // the page's own function that made it, which is what can be changed.
+      if (!f.url) {
+        let p = parent.get(id), hops = 0;
+        while (p != null && hops < 12) {
+          const pf = byId.get(p).callFrame;
+          if (pf.url) { k = `${f.functionName || '(native)'} <- ${where(pf)}`; break; }
+          p = parent.get(p); hops++;
+        }
+      }
+      self.set(k, (self.get(k) || 0) + (dt[i] || 0));
+    });
+    return [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25)
+      .map(([k, us]) => `${(us / 1000).toFixed(0)}ms ${k}`);
+  };
+  const out = { errors };
+
+  // ── open ────────────────────────────────────────────────────────────────
+  const m0 = await metrics();
+  const t0 = Date.now();
+  let composerMs = -1;
+  const openTop = await profileTop(async () => {
+    await page.goto(BASE + '/', { waitUntil: 'load' });
+    await page.waitForSelector('#message', { state: 'visible', timeout: 60000 });
+    composerMs = Date.now() - t0;
+    await sleep(1500);
+  });
+  const nav = await page.evaluate(() => {
+    const n = performance.getEntriesByType('navigation')[0];
+    const res = performance.getEntriesByType('resource');
+    return { dcl_ms: Math.round(n.domContentLoadedEventEnd), load_ms: Math.round(n.loadEventEnd),
+             resources: res.length,
+             transfer_kb: Math.round(res.reduce((a, r) => a + (r.transferSize || 0), 0) / 1024),
+             decoded_kb: Math.round(res.reduce((a, r) => a + (r.decodedBodySize || 0), 0) / 1024),
+             biggest: res.slice().sort((a, b) => (b.decodedBodySize || 0) - (a.decodedBodySize || 0)).slice(0, 12)
+               .map((r) => `${Math.round((r.decodedBodySize || 0) / 1024)}KB ${r.name.replace(location.origin, '').split('?')[0]}`) };
+  });
+  out.open = { composer_ms: composerMs, ...nav, ...delta(m0, await metrics()), long: await longTasks(), top: openTop };
+
+  // ── idle ────────────────────────────────────────────────────────────────
+  await sleep(3000);
+  await longTasks();
+  const reqBefore = requests.length;
+  const m1 = await metrics();
+  const idleTop = await profileTop(() => sleep(10000));
+  const m2 = await metrics();
+  const idleReqs = requests.slice(reqBefore).map((r) => r.url.replace(BASE, '').split('?')[0]);
+  const reqCount = {}; for (const u of idleReqs) reqCount[u] = (reqCount[u] || 0) + 1;
+  out.idle = { seconds: 10, ...delta(m1, m2), busy_pct: Math.round((m2.TaskDuration - m1.TaskDuration) * 10),
+               requests: idleReqs.length, request_paths: reqCount, long: await longTasks(), top: idleTop };
+
+  // ── long chat ───────────────────────────────────────────────────────────
+  const m3 = await metrics();
+  const t3 = Date.now();
+  let shownMs = -1;
+  const chatTop = await profileTop(async () => {
+    await page.evaluate((id) => { window.location.hash = id; }, BIG);
+    const ok = await page.waitForFunction(() => document.querySelectorAll('#chat-history .msg').length >= 20,
+      null, { timeout: 60000 }).then(() => true, () => false);
+    shownMs = ok ? Date.now() - t3 : -1;
+    await sleep(2000);
+  });
+  const bubbles = await page.evaluate(() => document.querySelectorAll('#chat-history .msg').length);
+  out.long_chat = { shown_ms: shownMs, bubbles, ...delta(m3, await metrics()), long: await longTasks(), top: chatTop };
+
+  // scroll it
+  const m4 = await metrics();
+  await page.mouse.move(800, 450);
+  for (let i = 0; i < 30; i++) { await page.mouse.wheel(0, -600); await sleep(50); }
+  await sleep(500);
+  out.scroll = { ...delta(m4, await metrics()), long: await longTasks() };
+
+  // ── typing ──────────────────────────────────────────────────────────────
+  await page.click('#message');
+  await page.evaluate(() => {
+    window.__ev = [];
+    window.__po = new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        if (!['keydown', 'keypress', 'keyup', 'beforeinput', 'input'].includes(e.name)) continue;
+        window.__ev.push({ name: e.name, dur: e.duration, work: e.processingEnd - e.processingStart });
+      }
+    });
+    window.__po.observe({ type: 'event', durationThreshold: 16, buffered: false });
+  });
+  const m5 = await metrics();
+  await page.keyboard.type('the quick brown fox jumps over the lazy d', { delay: 60 });
+  await sleep(600);
+  const ev = await page.evaluate(() => { window.__po.disconnect(); return window.__ev; });
+  out.typing = { keys: 40, slow_work: ev.filter((e) => e.work >= 16).length,
+                 worst_work_ms: Math.round(Math.max(0, ...ev.map((e) => e.work))),
+                 worst_to_paint_ms: Math.round(Math.max(0, ...ev.map((e) => e.dur))),
+                 ...delta(m5, await metrics()), long: await longTasks() };
+  await page.fill('#message', '');
+
+  // ── streaming ───────────────────────────────────────────────────────────
+  await page.evaluate((id) => { window.location.hash = id; }, STREAM);
+  await sleep(2500);
+  await longTasks();
+  await page.click('#message');
+  await page.fill('#message', 'Tell me about areas.');
+  const finished = page.waitForEvent('requestfinished', {
+    predicate: (r) => r.url().includes('/api/chat_stream'), timeout: 120000 }).catch(() => null);
+  const m6 = await metrics();
+  const t6 = Date.now();
+  let streamTop = [];
+  streamTop = await profileTop(async () => {
+    await page.keyboard.press('Enter');
+    await finished;
+  });
+  const streamMs = Date.now() - t6;
+  await sleep(1000);
+  const m7 = await metrics();
+  out.streaming = { ms: streamMs, ...delta(m6, m7),
+                    busy_pct: Math.round(100 * (m7.TaskDuration - m6.TaskDuration) / ((Date.now() - t6) / 1000)),
+                    long: await longTasks(), top: streamTop,
+                    rendered_chars: await page.evaluate(() => {
+                      const b = [...document.querySelectorAll('#chat-history .msg')].pop();
+                      return b ? b.textContent.length : 0; }) };
+  // The same reply again with reduced motion, which turns the word fade off:
+  // what the fade itself costs is the difference.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.click('#message');
+  await page.fill('#message', 'And again, please.');
+  const finished2 = page.waitForEvent('requestfinished', {
+    predicate: (r) => r.url().includes('/api/chat_stream'), timeout: 120000 }).catch(() => null);
+  const m8 = await metrics();
+  const t8 = Date.now();
+  await page.keyboard.press('Enter');
+  await finished2;
+  await sleep(1000);
+  const m9 = await metrics();
+  out.streaming_reduced_motion = { ms: Date.now() - t8, ...delta(m8, m9),
+    busy_pct: Math.round(100 * (m9.TaskDuration - m8.TaskDuration) / ((Date.now() - t8) / 1000)),
+    long: await longTasks() };
+  // Which selectors the style work goes to while a reply streams: one more
+  // reply under a trace with Chromium's selector statistics.
+  try {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.click('#message');
+    await page.fill('#message', 'Once more.');
+    const finished3 = page.waitForEvent('requestfinished', {
+      predicate: (r) => r.url().includes('/api/chat_stream'), timeout: 120000 }).catch(() => null);
+    await browser.startTracing(page, { categories: ['disabled-by-default-blink.debug', 'devtools.timeline',
+                                                    'disabled-by-default-devtools.timeline'] });
+    await page.keyboard.press('Enter');
+    await sleep(4000);
+    const buf = await browser.stopTracing();
+    await finished3;
+    const trace = JSON.parse(buf.toString());
+    const events = trace.traceEvents || trace;
+    const bySel = new Map();
+    let recalcUs = 0, recalcN = 0;
+    for (const e of events) {
+      if (e.name === 'UpdateLayoutTree' || e.name === 'RecalculateStyles') { recalcUs += e.dur || 0; recalcN++; }
+      const st = e.args && (e.args.selector_stats || (e.args.data && e.args.data.selector_stats));
+      if (!st || !st.selector_timings) continue;
+      for (const t of st.selector_timings) {
+        const k = t.selector;
+        const cur = bySel.get(k) || { us: 0, attempts: 0, matches: 0 };
+        cur.us += t['elapsed (us)'] || t.elapsed || 0;
+        cur.attempts += t.match_attempts || 0;
+        cur.matches += t.match_count || 0;
+        bySel.set(k, cur);
+      }
+    }
+    out.selectors = { recalc_ms: Math.round(recalcUs / 1000), recalcs: recalcN, distinct: bySel.size,
+      top: [...bySel.entries()].sort((a, b) => b[1].us - a[1].us).slice(0, 30)
+        .map(([k, v]) => `${(v.us / 1000).toFixed(1)}ms ${v.attempts}x ${v.matches}m ${k.slice(0, 160)}`) };
+  } catch (e) {
+    out.selectors = { error: String(e).slice(0, 300) };
+  }
+  process.stdout.write('SHELL_PERF ' + JSON.stringify(out) + '\n');
+  await browser.close();
+})().catch((e) => { process.stdout.write('SHELL_PERF_ERROR ' + String(e && e.stack || e) + '\n'); process.exit(1); });
+"""
+
+
+def test_the_shell_reports_what_it_costs(served, tmp_path):
+    script = tmp_path / "shell_perf.js"
+    script.write_text(_SCRIPT, encoding="utf-8")
+    env = dict(os.environ, NODE_PATH=str(ROOT / "node_modules"))
+    done = subprocess.run([NODE, str(script), served.url, served.big, served.model, MODEL, USER, PASSWORD],
+                          cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=600)
+    line = next((ln for ln in done.stdout.splitlines() if ln.startswith("SHELL_PERF ")), None)
+    print(done.stdout[-20000:])
+    print(done.stderr[-4000:])
+    assert line, f"the probe did not finish:\n{done.stdout[-4000:]}\n{done.stderr[-4000:]}"
+    report = json.loads(line[len("SHELL_PERF "):])
+    print("SHELL_PERF_PRETTY\n" + json.dumps(report, indent=1))
+    over = []
+    for (step, key), cap in BUDGET.items():
+        got = report.get(step, {}).get(key)
+        if isinstance(got, (int, float)) and got > cap:
+            over.append(f"{step}.{key} = {got}, over {cap}")
+    # A selector that walks the page (a `:has()` answering no) costs tens of
+    # milliseconds in the traced reply on its own; every other selector costs
+    # under two. Held only where Chromium gave its selector statistics.
+    sel = report.get("selectors") or {}
+    for row in (sel.get("top") or [])[:1]:
+        ms = float(row.split("ms", 1)[0])
+        if ms > SELECTOR_CAP_MS:
+            over.append(f"one selector took {row} while a reply streamed (cap {SELECTOR_CAP_MS} ms)")
+    assert not over, "the shell slid back:\n" + "\n".join(over)
