@@ -433,8 +433,22 @@ function initializeEventListeners() {
   // menu is on the Escape stack (`bindMenuDismiss`), and removed without it
   // its entry stayed until the next click, so the next Escape "closed" a menu
   // already gone and went no further: a window open behind stayed open.
+  //
+  // Performance (2026-12-23). While a reply streams the history scrolls itself
+  // every frame, and this asked the whole page (two searches of ~30,000
+  // nodes) on each of those scrolls: 250 ms of a 10 s reply in the shell's
+  // browser probe. Every one of these popups is a child of `<body>`
+  // (`chatRenderer.js` appends each there), so the body's own children are
+  // where to look, and the pills are only reset when a popup was there to
+  // close.
   function _sweepChatScrollPopups() {
-    document.querySelectorAll('.ctx-popup, .memory-used-detail, .msg-overflow-menu').forEach(p => dismissOrRemove(p));
+    const open = [];
+    for (const child of document.body.children) {
+      const c = child.classList;
+      if (c.contains('ctx-popup') || c.contains('memory-used-detail') || c.contains('msg-overflow-menu')) open.push(child);
+    }
+    if (!open.length) return;
+    open.forEach(p => dismissOrRemove(p));
     document.querySelectorAll('.memory-used-pill').forEach(p => { p._openDetail = null; });
   }
   el('chat-history').addEventListener('scroll', _sweepChatScrollPopups, { passive: true });

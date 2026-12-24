@@ -27,7 +27,7 @@ let _cache = null;   // { at, agents, mine }
 async function _load() {
   if (_cache && Date.now() - _cache.at < CACHE_MS) return _cache;
   try {
-    const res = await fetch('/api/agents', { credentials: 'same-origin' });
+    const res = await fetch('/api/agents?lean=1', { credentials: 'same-origin' });
     if (!res.ok) return _cache || { at: 0, agents: [], mine: [], failed: true };
     const data = await res.json();
     const mine = (data.hires || []).filter((h) => h.owner === data.me).map((h) => h.agent_id);

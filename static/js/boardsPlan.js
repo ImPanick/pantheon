@@ -78,7 +78,10 @@ export function createPlan(kit) {
       return r;
     });
     const picked = () => (radios.find((r) => r.checked) || { value: 'flow' }).value;
-    function sync() { lenField.hidden = picked() !== 'agile'; }
+    function sync() {
+      lenField.hidden = picked() !== 'agile';
+      for (const r of radios) r.parentNode.classList.toggle('is-on', r.checked);
+    }
     box.appendChild(lenField);
     sync();
     return { node: box, method: picked, days: () => Number(len.value) };

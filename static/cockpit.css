@@ -4574,7 +4574,7 @@ html.cockpit .bd-ways { display: flex; flex-direction: column; gap: 6px; margin:
 html.cockpit .bd-ways > legend { margin-bottom: 6px; padding: 0; }
 html.cockpit .bd-way { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--ck-edge); background: var(--ck-glass-soft); cursor: pointer; }
 html.cockpit .bd-way:hover { border-color: var(--ck-accent-line); }
-html.cockpit .bd-way:has(.bd-way-r:checked) { border-color: var(--ck-accent); background: var(--ck-accent-wash); box-shadow: inset 0 1px 0 var(--ck-edge-hi); }
+html.cockpit .bd-way.is-on { border-color: var(--ck-accent); background: var(--ck-accent-wash); box-shadow: inset 0 1px 0 var(--ck-edge-hi); }
 html.cockpit .bd-way-r { flex: 0 0 auto; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--ck-accent); }
 html.cockpit .bd-way-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 html.cockpit .bd-way-n { font-size: 14px; font-weight: 600; }

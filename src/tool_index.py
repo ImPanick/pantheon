@@ -318,6 +318,51 @@ def asks_for_a_workflow(text: str) -> bool:
     return bool(WORKFLOW_WORDS_RE.search(body) or WORKFLOW_EVENT_RE.search(body))
 
 
+
+# ── Performance (the owner, 2026-12-23: "Performance is horrible") ─────────
+#
+# Both selectors below ran one `re.search` per word with the pattern built on
+# the spot: 638 keyword hints and every tool name, on every turn. Python's
+# `re` cache holds 512 patterns, so the hints alone evicted each other and
+# every turn compiled all of them again, and pushed the agent loop's own
+# patterns out of the cache with them. Measured on the turn path
+# (`py-spy`, 2026-12-23), the two loops were ~60% of tool selection, about
+# 190 ms of a turn's 680 ms preparation. The answers are the same:
+#
+#   * a keyword group matches when any one word in it does, so one
+#     alternation of the escaped words, `\b(?:w1|w2|…)\b`, compiled once per
+#     group, answers exactly what `any(re.search(\bw\b))` did (an
+#     alternation backtracks to the next word when a boundary fails);
+#   * a mention is the token with no `[a-z0-9_]` on either side, which a
+#     `str.find` scan checks without a pattern at all.
+_KEYWORD_GROUP_RES: Dict[FrozenSet[str], "re.Pattern[str]"] = {}
+
+
+def _keyword_group_re(keywords) -> "re.Pattern[str]":
+    key = frozenset(keywords)
+    pat = _KEYWORD_GROUP_RES.get(key)
+    if pat is None:
+        pat = re.compile(r"\b(?:" + "|".join(re.escape(kw) for kw in sorted(key)) + r")\b")
+        _KEYWORD_GROUP_RES[key] = pat
+    return pat
+
+
+def _is_word_char(ch: str) -> bool:
+    return ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "_"
+
+
+def _mentions_word(text: str, token: str) -> bool:
+    """`(?<![a-z0-9_])token(?![a-z0-9_])` in *text*, without compiling it."""
+    start = text.find(token)
+    n = len(token)
+    while start != -1:
+        before = text[start - 1] if start else ""
+        after = text[start + n] if start + n < len(text) else ""
+        if not (before and _is_word_char(before)) and not (after and _is_word_char(after)):
+            return True
+        start = text.find(token, start + 1)
+    return False
+
 class ToolIndex:
     """ChromaDB-backed tool index for RAG-based tool selection."""
 
@@ -962,7 +1007,7 @@ class ToolIndex:
         # "unreadable"). Same word-boundary matching used in topic_analyzer.
         ql = query.lower()
         for keywords, tools in ToolIndex._KEYWORD_HINTS.items():
-            if any(re.search(rf"\b{re.escape(kw)}\b", ql) for kw in keywords):
+            if _keyword_group_re(keywords).search(ql):
                 base.update(tools)
         # Structural scheduling-intent detection — typo-resilient (the literal
         # keyword "every day" misses "every dya"). Catches "every <cadence>",
@@ -1197,7 +1242,7 @@ def names_the_request_pins(
         token = str(token or "").strip().lower()
         if len(token) < 2:
             return False
-        return re.search(rf"(?<![a-z0-9_]){re.escape(token)}(?![a-z0-9_])", low) is not None
+        return _mentions_word(low, token)
 
     for name in candidates or ():
         name = str(name or "")
