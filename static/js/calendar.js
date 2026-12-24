@@ -20,6 +20,7 @@ import {
   _calReadableTextColor,
   _ds, _addDays, _shiftDT, _tzOffset, _localDateOf, _firstOccurrenceKey,
 } from './calendar/utils.js';
+import { BOARDS_CAL, boardHash, createBoardDates } from './calendar/boardDates.js';   // `B2713`
 
 const API_BASE = window.location.origin;
 // Open a file picker, upload the chosen image, return the URL string.
@@ -105,9 +106,34 @@ function _rangeIsCached(start, end) {
   return false;
 }
 
+// `B2713`. The boards' sprints, phases and due cards, beside the events and
+// never among them (`_allEvents` is what is saved, searched and edited). A
+// person with no boards here, or none open to them, simply has none.
+const _boardDates = createBoardDates(async (start, end) => {
+  try {
+    const r = await fetch(`${API_BASE}/api/boards/dates?start=${start}&end=${end}`, { credentials: 'same-origin' });
+    return r.ok ? (await r.json()).dates || [] : null;
+  } catch (e) {
+    console.debug('Calendar: board dates not read', e);
+    return null;
+  }
+});
+
+function _readBoardDates(start, end, force) {
+  _boardDates.load(start, end, force).then(changed => {
+    if (!changed || !_open) return;
+    _render();
+  });
+}
+
+function _openBoardDate(ev) {
+  closeCalendar();
+  window.location.hash = boardHash(ev);
+}
+
 function _filterPool(start, end) {
   // Return all events in pool that overlap [start, end)
-  return Object.values(_allEvents).filter(ev => {
+  return Object.values(_allEvents).concat(_boardDates.within(start, end)).filter(ev => {
     const evStart = ev.all_day ? ev.dtstart : _localDateOf(ev.dtstart);
     const evEnd = ev.all_day ? ev.dtend : _localDateOf(ev.dtend || ev.dtstart);
     return evStart < end && evEnd >= start;
@@ -115,6 +141,7 @@ function _filterPool(start, end) {
 }
 
 async function _fetchEvents(start, end, force) {
+  _readBoardDates(start, end, force);
   if (!force && _rangeIsCached(start, end)) {
     _events = _filterPool(start, end);
     return;
@@ -417,6 +444,7 @@ function _eventsForDay(dateStr) {
 }
 
 function _calColor(ev) {
+  if (ev.board) return 'var(--accent)';
   // Custom bg-image colors fall back to the parent calendar's solid hex
   // in spots that need a plain color (dots, multi-day bars, week tile
   // borders). The full image is shown via _calItemBgStyle() where it
@@ -428,6 +456,22 @@ function _calColor(ev) {
   if (ev.color && !ev.color.startsWith('<')) return ev.color;
   const c = _calendars.find(c => c.href === ev.calendar_href);
   return c?.color || 'var(--accent)';
+}
+
+// A bar's fill. A board's is a tint, so a sprint two weeks long lies behind
+// the person's own events rather than over them.
+function _barColor(ev) {
+  return ev.board ? 'color-mix(in srgb, var(--accent) 24%, var(--bg))' : _calColor(ev);
+}
+
+// The last day a bar covers.
+function _barEnd(ev) {
+  return ev.board ? ev.last : _localDateOf(ev.dtend);
+}
+
+// `B2713`. A board's date has no menu here: there is nothing to edit.
+function _moreBtn(ev) {
+  return ev.board ? '' : `<button class="cal-event-more" data-uid="${_e(ev.uid)}" title="More">${_moreIcon}</button>`;
 }
 
 function _calEventFg(ev) {
@@ -445,7 +489,7 @@ function _calItemBgStyle(ev) {
 function _todayCount() {
   const t = _today();
   return _events.filter(e => {
-    if (!_eventVisible(e)) return false;
+    if (e.board || !_eventVisible(e)) return false;
     if (e.all_day) {
       if (e.dtstart === e.dtend) return e.dtstart === t;
       return e.dtstart <= t && e.dtend > t;
@@ -972,15 +1016,17 @@ function _headerHTML() {
 function _filtersData() {
   // Build chip HTML once; reused by toolbar toggle + chip-row renderers.
   let calFilters = '';
-  if (_calendars.length > 1) {
-    calFilters = _calendars.map(c => {
+  const sources = _boardDates.size()
+    ? [..._calendars, { href: BOARDS_CAL, name: 'Boards', color: 'var(--accent)' }] : _calendars;
+  if (sources.length > 1) {
+    calFilters = sources.map(c => {
       const off = _hiddenCals.has(c.href);
       return `<label class="cal-filter-item${off ? ' cal-filter-off' : ''}" data-href="${_e(c.href)}">
         <span class="cal-filter-dot" style="background:${c.color}"></span>${_e(c.name)}</label>`;
     }).join('');
   }
   const presentTypes = new Set(_events.map(e => e.event_type).filter(Boolean));
-  const hasUntagged = _events.some(e => !e.event_type);
+  const hasUntagged = _events.some(e => !e.event_type && !e.board);
   const hasImportant = _events.some(e => e.importance === 'high' || e.importance === 'critical');
   if (hasImportant) presentTypes.add('!');
   const typeOrder = ['!', 'work', 'personal', 'health', 'travel', 'meal', 'social', 'admin', 'other'];
@@ -1019,6 +1065,8 @@ function _filtersRowHTML() {
 
 function _eventVisible(e) {
   if (_hiddenCals.has(e.calendar_href)) return false;
+  // A board's date has no category, so a category filter puts it aside.
+  if (e.board) return !_onlyImportant && !_hiddenTypes.size;
   // "Only important" mode short-circuits category filters: nothing else
   // matters except whether the event itself is high/critical.
   if (_onlyImportant) {
@@ -1079,7 +1127,7 @@ async function _renderMonth() {
     const rowEnd0 = _ds(rowEndCd0);
     const barsInRow = multiDay.filter(md => {
       const mdStart = _localDateOf(md.dtstart);
-      const mdEnd = _localDateOf(md.dtend);
+      const mdEnd = _barEnd(md);
       return !(mdEnd < rowStart0 || mdStart > rowEnd0);
     }).length;
     h += `<div class="cal-week-row" style="--bars:${barsInRow}">`;
@@ -1102,7 +1150,7 @@ async function _renderMonth() {
           const _impMark = ev.importance === 'critical' ? '<span style="color:var(--red);margin-right:2px" title="critical">!!</span>'
                          : ev.importance === 'high' ? '<span style="color:var(--orange,#e5a33a);margin-right:2px" title="high">!</span>' : '';
           const _typeBadge = ev.event_type ? `<span class="cal-event-type-badge" data-type="${_e(ev.event_type)}" title="${_e(ev.event_type)}"></span>` : '';
-          h += `<div class="cal-event-row" draggable="true" data-uid="${_e(ev.uid)}" title="${_e(ev.summary)}${ev.event_type ? ' · ' + ev.event_type : ''}${ev.importance && ev.importance !== 'normal' ? ' · ' + ev.importance : ''}">
+          h += `<div class="cal-event-row" draggable="${!ev.board}" data-uid="${_e(ev.uid)}" title="${_e(ev.summary)}${ev.event_type ? ' · ' + ev.event_type : ''}${ev.importance && ev.importance !== 'normal' ? ' · ' + ev.importance : ''}">
             <span class="cal-event-row-dot" style="background:${_calColor(ev)}"></span>
             ${_typeBadge}
             ${t ? `<span class="cal-event-row-time">${t}</span>` : ''}
@@ -1118,7 +1166,7 @@ async function _renderMonth() {
     let barSlot = 0;
     for (const md of multiDay) {
       const mdStart = _localDateOf(md.dtstart);
-      const mdEnd = _localDateOf(md.dtend);
+      const mdEnd = _barEnd(md);
       // Compute the row's date range
       const rowStartCd = new Date(gs); rowStartCd.setDate(gs.getDate() + row * 7);
       const rowEndCd = new Date(gs); rowEndCd.setDate(gs.getDate() + row * 7 + 6);
@@ -1163,7 +1211,7 @@ async function _renderMonth() {
           }
         } catch (_) { startFrac = 0; endFrac = 1; }
       }
-      h += `<div class="cal-multiday" style="--col:${startColInt};--span:${span};--slot:${barSlot};--start-frac:${startFrac.toFixed(4)};--end-frac:${endFrac.toFixed(4)};background:${_calColor(md)};--cal-event-fg:${_calEventFg(md)}" draggable="true" data-uid="${_e(md.uid)}" title="${_e(md.summary)}">${_e(md.summary)}</div>`;
+      h += `<div class="cal-multiday" style="--col:${startColInt};--span:${span};--slot:${barSlot};--start-frac:${startFrac.toFixed(4)};--end-frac:${endFrac.toFixed(4)};background:${_barColor(md)};--cal-event-fg:${_calEventFg(md)}" draggable="${!md.board}" data-uid="${_e(md.uid)}" title="${_e(md.summary)}">${_e(md.summary)}</div>`;
       barSlot++;
     }
     h += '</div>';
@@ -1329,7 +1377,7 @@ async function _renderWeek() {
     // All-day strip
     colsHtml += `<div class="cal-wk-allday">`;
     for (const ev of allDayEvents) {
-      colsHtml += `<div class="cal-wk-allday-event" data-uid="${_e(ev.uid)}" style="background:${_calColor(ev)};--cal-event-fg:${_calEventFg(ev)};" title="${_e(ev.summary)}">${_e(ev.summary)}</div>`;
+      colsHtml += `<div class="cal-wk-allday-event" data-uid="${_e(ev.uid)}" style="background:${_barColor(ev)};--cal-event-fg:${_calEventFg(ev)};" title="${_e(ev.summary)}">${_e(ev.summary)}</div>`;
     }
     colsHtml += `</div>`;
     // Hour-grid body
@@ -1733,7 +1781,7 @@ async function _renderAgenda() {
             <div class="cal-event-name">${_impMark}${_e(ev.summary)} ${_typeTag}</div>
             <div class="cal-event-time">${t}${ev.location ? ' · ' + _locHTML(ev.location) : ''}</div>
           </div>
-          <button class="cal-event-more" data-uid="${_e(ev.uid)}" title="More">${_moreIcon}</button>
+          ${_moreBtn(ev)}
         </div>`;
       }
       h += '</div>';
@@ -1784,7 +1832,7 @@ async function _renderSearch() {
           <div class="cal-event-name">${_e(ev.summary)}</div>
           <div class="cal-event-time">${_fmtDate(evDate)} · ${t}${ev.location ? ' · ' + _locHTML(ev.location) : ''}</div>
         </div>
-        <button class="cal-event-more" data-uid="${_e(ev.uid)}" title="More">${_moreIcon}</button>
+        ${_moreBtn(ev)}
       </div>`;
     }
   }
@@ -1911,7 +1959,7 @@ function _dayDetailHTML(dateStr) {
             <div class="cal-event-time">${_fmtDate(date)} · ${t}</div>
             ${ev.location ? `<div class="cal-event-loc">${_locHTML(ev.location)}</div>` : ''}
           </div>
-          <button class="cal-event-more" data-uid="${_e(ev.uid)}" title="More">${_moreIcon}</button>
+          ${_moreBtn(ev)}
         </div>`;
       });
     }
@@ -1922,7 +1970,7 @@ function _dayDetailHTML(dateStr) {
   else evs.forEach(ev => {
     const t = ev.all_day ? 'All day' : _fmtTime(ev.dtstart) + ' – ' + _fmtTime(ev.dtend);
     const _bgStyle = _calItemBgStyle(ev);
-    h += `<div class="cal-event-item${_bgStyle ? ' cal-event-item-bg' : ''}" data-uid="${_e(ev.uid)}"${_bgStyle ? ` style="${_bgStyle}"` : ''}><div class="cal-event-dot" style="background:${_calColor(ev)}"></div><div class="cal-event-info"><div class="cal-event-name">${_e(ev.summary)}</div><div class="cal-event-time">${t}</div>${ev.location ? `<div class="cal-event-loc">${_locHTML(ev.location)}</div>` : ''}</div><button class="cal-event-more" data-uid="${_e(ev.uid)}" title="More">${_moreIcon}</button></div>`;
+    h += `<div class="cal-event-item${_bgStyle ? ' cal-event-item-bg' : ''}" data-uid="${_e(ev.uid)}"${_bgStyle ? ` style="${_bgStyle}"` : ''}><div class="cal-event-dot" style="background:${_calColor(ev)}"></div><div class="cal-event-info"><div class="cal-event-name">${_e(ev.summary)}</div><div class="cal-event-time">${t}</div>${ev.location ? `<div class="cal-event-loc">${_locHTML(ev.location)}</div>` : ''}</div>${_moreBtn(ev)}</div>`;
   });
   return h + '</div>';
 }
@@ -2507,6 +2555,10 @@ function _wireAll(body) {
     const ev = _events.find(e => e.uid === it.dataset.uid);
     if (ev) _showEventForm(ev);
   }));
+  body.querySelectorAll('.cal-multiday').forEach(bar => bar.addEventListener('click', () => {
+    const ev = _events.find(e => e.uid === bar.dataset.uid);
+    if (ev?.board) _openBoardDate(ev);
+  }));
   _wireQuickDelete(body);
 
   // Drag
@@ -2907,6 +2959,7 @@ function _parseTitleTime(text) {
 }
 
 function _showEventForm(existing, defaultDate, defaultEndDate) {
+  if (existing?.board) { _openBoardDate(existing); return; }   // `B2713`: changed on its board
   const body = document.getElementById('cal-body');
   if (!body) return;
   const isEdit = !!existing;

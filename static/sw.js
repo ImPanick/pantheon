@@ -12,7 +12,7 @@
 // `?v=` — the JS/CSS branch below asks the network first, and the server
 // answers `no-cache` with an ETag — so a `?v=` is a module's identity, never
 // moved on one site (`.pantheon/AGENTS.md` § Operational facts).
-const CACHE_NAME = 'pantheon-v529-smooth';
+const CACHE_NAME = 'pantheon-v530-boards-plan';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -165,6 +165,7 @@ const PRECACHE = [
   '/static/js/tasks.js?v=20261009census',
   '/static/js/calendar.js',
   '/static/js/calendar/utils.js',
+  '/static/js/calendar/boardDates.js',
   '/static/js/group.js',
   '/static/js/keyboard-shortcuts.js',
   '/static/js/sidebar-layout.js?v=20260715startupclean',
