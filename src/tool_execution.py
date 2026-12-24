@@ -1891,6 +1891,14 @@ async def _execute_tool_block_impl(
         from src.agent_tools.hosts_tools import command_line as _host_line, run_host
         desc = f"host: {_host_line(content)}"
         result = await run_host(content, owner=owner, agent_id=getattr(tool_policy, "agent_id", None))
+    elif tool == "infra":
+        # `B2722`. By name, with the owner, the chat and the workspace: whose
+        # map, whose words, and where a check runs.
+        from src.agent_tools.infra_tools import command_line as _infra_line, run_infra
+        desc = f"infra: {_infra_line(content)}"
+        result = await run_infra(content, owner=owner, session_id=session_id,
+                                 agent_id=getattr(tool_policy, "agent_id", None),
+                                 station_workspace=station_workspace)
     elif tool == "telemetry":
         # `B2595`. By name, with the owner: whether they may read telemetry.
         from src.agent_tools.telemetry_tools import command_line as _tel_line, run_telemetry

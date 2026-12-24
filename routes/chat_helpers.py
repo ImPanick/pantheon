@@ -2176,6 +2176,25 @@ async def run_post_response_tasks(
         from src.label_memory import extract_and_remember
         _extraction_jobs.append(("label_memory", extract_and_remember(sess, session_id, owner)))
 
+    # `B2722`. The person's own words about their machines, for their map: only
+    # when their message gave an address that is still not on it, after Apollo
+    # had its turn to add it. Their map holds no labels, so a labeled chat
+    # writes nothing to it, as with shared memory.
+    if (allow_background_extraction and _policy.shared_memory_write and not compare_mode and owner
+            and uprefs.get("infra_learn", True)):
+        from src import infra_words
+        if await asyncio.to_thread(infra_words.new_addresses, owner, message):
+            async def _infra_job():
+                from src.infra_learn import learn
+                from src.task_endpoint import side_job_endpoint_for_turn
+                if await asyncio.to_thread(_labeled_now, sess, session_id):
+                    return
+                i_url, i_model, i_headers = await asyncio.to_thread(
+                    side_job_endpoint_for_turn, sess.endpoint_url, sess.model, sess.headers, owner=owner)
+                await learn(session_id, owner, i_url, i_model, i_headers)
+
+            _extraction_jobs.append(("infra", _infra_job()))
+
     # Skill extraction from complex agent runs. Only when the user actually
     # chose agent mode — not a chat we auto-escalated for a notes/calendar
     # intent, and never in incognito/compare.

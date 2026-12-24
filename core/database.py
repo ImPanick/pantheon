@@ -2406,6 +2406,55 @@ class PersonNetworks(TimestampMixin, Base):
     networks = Column(Text, nullable=False, default="[]")
 
 
+class InfraEntry(TimestampMixin, Base):
+    """`B2720`. One thing on a person's own map of their infrastructure
+    (`src/infra.py`): a machine, or a service on one by port, and what it runs
+    inside. Filed under the account (`account_of`), as `person_networks` is.
+    `login` is the id of an item in that person's own vault, never anything in
+    it. `links` (JSON, `{to, label}`) is what it is connected to in the drawing
+    and `x`, `y` where the person put it there. `seen` is what the last check
+    found, as JSON. New table: `create_all` is its migration."""
+    __tablename__ = "infra_entries"
+    __table_args__ = (UniqueConstraint("account", "name_key", name="uq_infra_entry_name"),)
+
+    id = Column(String, primary_key=True, index=True)
+    account = Column(String, nullable=False, index=True)
+    name = Column(String, nullable=False)
+    name_key = Column(String, nullable=False)              # the name, casefolded: one of each per person
+    address = Column(String, nullable=False, default="")   # an address or a host name; "" is its parent's
+    port = Column(Integer, nullable=True)
+    scheme = Column(String, nullable=False, default="")    # https | http | tcp; "" is found out
+    path = Column(String, nullable=False, default="")      # the page a check asks for
+    inside_id = Column(String, nullable=True)              # the entry it runs inside
+    kind = Column(String, nullable=False, default="")
+    links = Column(Text, nullable=False, default="[]")
+    login = Column(String, nullable=False, default="")
+    notes = Column(Text, nullable=False, default="")
+    source = Column(String, nullable=False, default="settings")
+    seen = Column(Text, nullable=True)
+    x = Column(Float, nullable=True)
+    y = Column(Float, nullable=True)
+
+
+class InfraChange(TimestampMixin, Base):
+    """`B2720`. One change to a person's map, or one that waits for their yes
+    (`state` `proposed`): who made it, by which door and in which
+    chat, and the entries before and after as JSON. What `infra.undo`
+    reads. New table: `create_all` is its migration."""
+    __tablename__ = "infra_changes"
+
+    id = Column(String, primary_key=True, index=True)
+    account = Column(String, nullable=False, index=True)
+    action = Column(String, nullable=False)                # add | update | remove
+    name = Column(String, nullable=False)
+    before = Column(Text, nullable=False, default="[]")
+    after = Column(Text, nullable=False, default="[]")
+    by = Column(String, nullable=False, default="you")     # you | apollo
+    via = Column(String, nullable=False, default="settings")
+    state = Column(String, nullable=False, default="applied")
+    session_id = Column(String, nullable=True)
+
+
 class GitIdentity(TimestampMixin, Base):
     """`P25-02`. Who a person's commits say they are. One row per account
     (`workstation_access.account_of`: one person, one spelling)."""

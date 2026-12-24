@@ -1965,6 +1965,17 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "network mode; an untrusted network is listed only."
     ),
     # `B2595`. The fenced form of the `telemetry` schema.
+    # `B2722`. The fenced form of the `infra` schema.
+    "infra": (
+        "```infra\n"
+        '{"action": "check", "name": "media server"}\n'
+        "```\n"
+        "The person's own map of their infrastructure, by the names they use — one action per block: "
+        "list, show (name), check (name, or nothing for everything: is it up, with what it runs in), "
+        "add and update (name, address, port, inside: what it runs in, kind, connects, scheme, path, "
+        "notes — only what the person said about their machines, outermost first), undo (your last "
+        "change in this chat), remove (name; asks them). Never a login or a password."
+    ),
     # `B2660`. The fenced form of the `host` schema.
     "host": (
         "```host\n"
@@ -8980,6 +8991,19 @@ async def stream_agent_loop(
             _turn_pinned_tools.add("api_call")
     except Exception as _named_err:
         logger.debug("integration names skipped: %s", _named_err)
+    # `B2722`. Words that name something on the person's map, or give an
+    # address that is not on it, ask for `infra`; the turn is told which.
+    if owner and session_id and disabled_tools.allows("infra") and not guide_only:
+        from src import infra_words
+        try:
+            _infra_said = await asyncio.to_thread(infra_words.turn_messages, owner, _typed_words)
+        except Exception as _infra_err:
+            logger.warning("the infrastructure map was not read for this turn: %s", _infra_err)
+            _infra_said = []
+        if _infra_said:
+            _turn_pinned_tools.add("infra")
+        for _infra_msg in _infra_said:
+            messages = _insert_before_latest_user(messages, _infra_msg)
     # The owner's Keystone run in Code (2026-12-07): a Build turn in a project
     # was told by the workspace coding rules to change files with `apply_patch`
     # and `write_file` and to run commands with `bash`, but a short "continue"
@@ -10691,6 +10715,7 @@ async def stream_agent_loop(
             "ran_as",
             # `B1878`: the workflow the result is about, for the card's door.
             "workflow_id",
+            "infra_change",      # `B2722`: the map change, for its Undo
         ):
             if key in approved_result:
                 approved_event[key] = approved_result[key]
@@ -10785,6 +10810,7 @@ async def stream_agent_loop(
             "ran_in",
             "ran_as",
             "workflow_id",      # `B1878`
+            "infra_change",     # `B2722`
         ):
             if approved_result.get(key):
                 approved_tool_event[key] = approved_result[key]
@@ -13412,6 +13438,8 @@ async def stream_agent_loop(
             # offers to open the Workbench on it (`agentThread.workflowDoorHtml`).
             if result.get("workflow_id"):
                 tool_output_data["workflow_id"] = str(result["workflow_id"])
+            if result.get("infra_change"):      # `B2722`: its Undo, or its Add
+                tool_output_data["infra_change"] = result["infra_change"]
             yield f'data: {json.dumps(tool_output_data)}\n\n'
             if result.get("image_url"):
                 generated_image_data = {"type": "generated_image", "url": result.get("image_url")}
@@ -13701,6 +13729,8 @@ async def stream_agent_loop(
             # `B1878`. Persisted, so a reloaded card still opens its workflow.
             if result.get("workflow_id"):
                 tool_event["workflow_id"] = str(result["workflow_id"])
+            if result.get("infra_change"):      # `B2722`
+                tool_event["infra_change"] = result["infra_change"]
             # `P20-04`. The picture the live card drew, the same copy.
             tool_event.update(_card_shot_fields)
             if _pending_ask_user_event:

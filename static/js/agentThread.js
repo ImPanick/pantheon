@@ -107,6 +107,7 @@ export const TOOL_LABELS = {
 export const TOOL_NAMES = {
   'telemetry': 'Telemetry',          // `B2595`
   'host': 'Host',                    // `B2660`
+  'infra': 'Infrastructure',         // `B2722`
   'manage_tasks': 'Tasks',
   'manage_workflows': 'Workflows',   // `B1878`
   'manage_documents': 'Documents',
