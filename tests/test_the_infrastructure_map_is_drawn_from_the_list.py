@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -124,7 +125,7 @@ def test_adding_in_a_zone_starts_the_address():
 
 _SCRIPT = r"""
 const { chromium } = require('playwright');
-const [BASE, SHOTS] = process.argv.slice(2);
+const [BASE, SETTINGS, SHOTS] = process.argv.slice(2);
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const out = { errors: [] };
@@ -150,7 +151,7 @@ const [BASE, SHOTS] = process.argv.slice(2);
   await page.goto(BASE + '/', { waitUntil: 'load' });
   await page.waitForFunction(() => window.__pantheonAppStarted === true, null, { timeout: 90000 });
   // The inbox row's link opens the panel.
-  await page.evaluate(async () => { (await import('/static/js/settings.js?v=20261009census')).open('account'); window.location.hash = '#/infrastructure'; });
+  await page.evaluate(async (s) => { (await import('/static/js/' + s)).open('account'); window.location.hash = '#/infrastructure'; }, SETTINGS);
   await page.waitForSelector('.infra-node');
   await page.click('#infra-wide');
   await page.waitForTimeout(300);
@@ -218,7 +219,7 @@ const [BASE, SHOTS] = process.argv.slice(2);
       await page.evaluate((v) => localStorage.setItem('pantheon-infra-view', v), view);
       await page.reload();
       await page.waitForFunction(() => window.__pantheonAppStarted === true, null, { timeout: 90000 });
-      await page.evaluate(async () => { (await import('/static/js/settings.js?v=20261009census')).open('my-networks'); });
+      await page.evaluate(async (s) => { (await import('/static/js/' + s)).open('my-networks'); }, SETTINGS);
       await page.waitForSelector('#infra-tools:not([hidden]), #infra-empty:not([hidden])');
     };
     await shot('details');
@@ -263,11 +264,13 @@ const [BASE, SHOTS] = process.argv.slice(2);
 def test_the_map_is_changed_by_drawing_on_it(world, tmp_path):  # noqa: F811
     if SHOTS:
         Path(SHOTS).mkdir(parents=True, exist_ok=True)
+    # The page's own copy of the module, not a second one.
+    settings = re.search(r"settings\.js\?v=\w+", (ROOT / "static/js/chatStream.js").read_text(encoding="utf-8")).group(0)
     script = tmp_path / "map.cjs"
     script.write_text(_SCRIPT, encoding="utf-8")
     env = dict(os.environ, NODE_PATH=os.pathsep.join(p for p in (str(ROOT / "node_modules"), os.environ.get("NODE_PATH", "")) if p),
                NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
-    r = subprocess.run([BROWSER_NODE, str(script), world["url"], SHOTS], capture_output=True, text=True, timeout=240, env=env)
+    r = subprocess.run([BROWSER_NODE, str(script), world["url"], settings, SHOTS], capture_output=True, text=True, timeout=240, env=env)
     assert r.returncode == 0, r.stderr[-3000:]
     out = json.loads(r.stdout)
     assert out["errors"] == []
