@@ -784,7 +784,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npx --no-install playwright install --with-deps chromium
       - run: mkdir -p data
-      - run: python -m pytest -q -rs tests/test_the_code_page_in_a_browser.py
+      - run: python -m pytest -q -rs -s tests/test_the_code_page_in_a_browser.py tests/test_the_shell_keeps_up_in_a_browser.py
         env:
           PANTHEON_REQUIRE_BROWSER: "1"
 
