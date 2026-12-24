@@ -24,6 +24,10 @@ a grant's "manager".
 groups; a commenter reads it and comments; a card's assignee is someone the
 board is shared with; a card's watchers hear of its comments and who it is
 handed to; and the board can spend a group's budget (`src/group_budget.py`).
+
+`B2710`: a board is worked on Flow, in sprints or in phases, and a big goal is
+an epic with stories under it. What that means is `src/boards/planning.py`;
+the hooks into it here are marked.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from src.boards import planning as P
 from src.boards.errors import BoardRefused
 from src.utc_clock import utcnow_naive
 
@@ -47,13 +52,15 @@ COLUMN_WORDS = {"inbox": "Inbox", "backlog": "Backlog", "ready": "Ready",
 AGENT_REACH = ("ready", "in_progress", "review")
 #: Where Apollo sorts what comes in.
 TRIAGE_REACH = ("inbox", "backlog", "ready")
-CARD_KINDS = ("task", "bug", "feature", "chore", "idea", "research", "seo", "crm", "ops", "docs")
+CARD_KINDS = ("task", "bug", "feature", "chore", "idea", "research", "seo", "crm", "ops", "docs",
+              "story", "epic")      # `B2710`
 PRIORITIES = ("none", "low", "medium", "high", "urgent")
 ROLES = ("viewer", "commenter", "editor", "admin")
 AUTOPILOT = ("off", "suggest", "auto")
 LINK_KINDS = ("blocks", "duplicates", "relates")
 FLAGS = ("working", "needs_you", "waiting", "stuck")
-SOURCES = ("person", "agent", "apollo", "chat", "ci", "error_report", "ide", "issue", "qa")
+SOURCES = ("person", "agent", "apollo", "chat", "ci", "error_report", "ide", "issue", "qa",
+           "epic")                  # `B2710`: a story an epic's plan filed
 
 NAME_MAX = 80
 KEY_MAX = 6
@@ -388,7 +395,8 @@ def _unique_key(db, owner: str, key: str, *, skip: Optional[str] = None) -> str:
 
 
 def create_board(db, actor: Actor, *, name: Any, key: Any = None, project_path: Any = None,
-                 guidance: Any = None, autopilot: Any = None, budget_tokens: Any = None):
+                 guidance: Any = None, autopilot: Any = None, budget_tokens: Any = None,
+                 method: Any = None, sprint_days: Any = None):
     """A board with the six standard columns. An agent may make one for its
     person (a new project's board), always on Suggest."""
     from core.database import Board, BoardColumn
@@ -401,7 +409,8 @@ def create_board(db, actor: Actor, *, name: Any, key: Any = None, project_path: 
     board = Board(id=str(uuid.uuid4()), owner=actor.person, key=key, name=name,
                   project_path=_line(project_path, 400, "A project"),
                   guidance=_text(guidance, TEXT_MAX, "A board's guidance"),
-                  autopilot=mode, budget_tokens=budget, members="[]", next_number=1, seq=0)
+                  autopilot=mode, budget_tokens=budget, members="[]", next_number=1, seq=0,
+                  sprint_days=P._days(sprint_days, P.SPRINT_DAYS, "A sprint") if sprint_days else None)
     db.add(board)
     for i, kind in enumerate(COLUMN_KINDS):
         db.add(BoardColumn(id=str(uuid.uuid4()), board_id=board.id, owner=actor.person,
@@ -409,6 +418,8 @@ def create_board(db, actor: Actor, *, name: Any, key: Any = None, project_path: 
                            wip_limit=None))
     record(db, board, None, "board_created", actor, name=name)
     db.flush()
+    if method:
+        P.set_method(db, actor, board, method)      # `B2710`
     return board
 
 
@@ -423,7 +434,8 @@ def update_board(db, actor: Actor, board_id: Any, fields: Dict[str, Any]):
     _no_agents(actor, "changes a board's settings")
     fields = fields if isinstance(fields, dict) else {}
     unknown = set(fields) - {"name", "key", "project_path", "guidance", "autopilot",
-                             "budget_tokens", "members", "archived", "group_id"}
+                             "budget_tokens", "members", "archived", "group_id",
+                             "method", "sprint_days"}
     if unknown:
         raise BoardRefused(f"A board has no {sorted(unknown)[0]} to change.")
     need = "owner" if ({"members", "archived", "group_id"} & set(fields)) else "admin"
@@ -450,6 +462,10 @@ def update_board(db, actor: Actor, board_id: Any, fields: Dict[str, Any]):
         board.archived = changed["archived"] = bool(fields["archived"])
     if "group_id" in fields:
         board.group_id = changed["group_id"] = _own_group(db, actor, fields["group_id"])
+    if "sprint_days" in fields:
+        board.sprint_days = changed["sprint_days"] = P._days(fields["sprint_days"], P.SPRINT_DAYS, "A sprint")
+    if "method" in fields:
+        changed["method"] = P.set_method(db, actor, board, fields["method"])     # `B2710`
     board.updated_at = utcnow_naive()
     record(db, board, None, "board_changed", actor, **changed)
     return board
@@ -603,8 +619,10 @@ def remove_column(db, actor: Actor, board_id: Any, column_id: Any) -> None:
 # ── cards ────────────────────────────────────────────────────────────────────
 
 def _open_in(db, col) -> int:
+    """Cards in a column. An epic isn't in one: its stories are (`B2710`)."""
     from core.database import Card
-    return db.query(Card).filter(Card.column_id == col.id, Card.archived == False).count()  # noqa: E712
+    return db.query(Card).filter(Card.column_id == col.id, Card.archived == False,  # noqa: E712
+                                 Card.kind != "epic").count()
 
 
 def _check_wip(db, col, *, moving_in: bool = True) -> None:
@@ -651,9 +669,12 @@ def _agent_rate(db, board, actor: Actor) -> None:
 def add_card(db, actor: Actor, board_id: Any, *, title: Any, body: Any = None, kind: Any = None,
              priority: Any = None, labels: Any = None, column: Any = None, parent: Any = None,
              acceptance: Any = None, source: Any = None, source_ref: Any = None, due: Any = None,
-             assignee: Any = None):
+             assignee: Any = None, stage: Any = None, points: Any = None, starts: Any = None,
+             planned: bool = False):
     """A new card. A person's lands where they say (Backlog by default); an
-    agent's always lands in the Inbox, for a person or Apollo to sort."""
+    agent's always lands in the Inbox, for a person or Apollo to sort.
+    `planned` is `planning.plan_epic` filing one of an epic's stories: the
+    plan was counted once for all of them, and its `stage` is an id it read."""
     from core.database import Card
     board = board_for(db, actor, board_id, need="editor")
     title = _line(title, TITLE_MAX, "A card's title", required=True)
@@ -662,7 +683,8 @@ def add_card(db, actor: Actor, board_id: Any, *, title: Any, body: Any = None, k
         if dup is not None:
             raise BoardRefused(f"{board.key}-{dup.number} is already open with that title. "
                                "Comment on it instead of filing it again.", 409)
-        _agent_rate(db, board, actor)
+        if not planned:
+            _agent_rate(db, board, actor)
         col = column_for(db, board, "inbox")
         origin = "apollo" if actor.is_apollo else "agent"
     else:
@@ -674,17 +696,21 @@ def add_card(db, actor: Actor, board_id: Any, *, title: Any, body: Any = None, k
         origin = _one_of(source, SOURCES, "A card's source")
         if actor.is_agent and origin == "person":
             origin = "agent"
-    _check_wip(db, col)
+    kind = _one_of(kind, CARD_KINDS, "A card's kind", "task")
+    if kind != "epic":
+        _check_wip(db, col)
     parent_card = None
     if parent:
         parent_card, pboard = card_for(db, actor, parent)
         if pboard.id != board.id:
             raise BoardRefused("A sub-card lives on its parent's board.", 409)
+        if kind == "epic":
+            raise BoardRefused("An epic isn't inside another card.", 409)
     number = int(board.next_number or 1)
     board.next_number = number + 1
     card = Card(id=str(uuid.uuid4()), board_id=board.id, owner=board.owner, number=number,
                 title=title, body=_text(body, BODY_MAX, "A card's description"),
-                kind=_one_of(kind, CARD_KINDS, "A card's kind", "task"),
+                kind=kind,
                 priority=_one_of(priority, PRIORITIES, "A priority", "none"),
                 labels=json.dumps(_labels(labels)), due=_due(due), column_id=col.id,
                 rank=_bottom_rank(db, col),
@@ -692,9 +718,16 @@ def add_card(db, actor: Actor, board_id: Any, *, title: Any, body: Any = None, k
                 parent_id=parent_card.id if parent_card else None,
                 acceptance=json.dumps(_acceptance(acceptance)), source=origin,
                 source_ref=_line(source_ref, 400, "Where a card came from"),
-                created_by=actor.name)
+                created_by=actor.name, points=P.points(points), starts=_due(starts))
+    _check_dates(card)
     db.add(card)
     db.flush()
+    if stage and planned:
+        card.stage_id = stage
+    elif stage:
+        P.place(db, actor, board, card, stage)
+    elif parent_card is not None and not P.is_epic(parent_card):
+        card.stage_id = parent_card.stage_id        # part of a card, so in its sprint or phase
     record(db, board, card, "created", actor, number=number, title=title, column=col.kind)
     if not actor.is_agent:
         _watch(db, card, account_id_of(actor.person))
@@ -703,12 +736,19 @@ def add_card(db, actor: Actor, board_id: Any, *, title: Any, body: Any = None, k
     return card
 
 
+def _check_dates(card) -> None:
+    if card.starts and card.due and card.starts > card.due:
+        raise BoardRefused("This card would start after it is due.")
+
+
 EDIT_FIELDS = frozenset({"title", "body", "kind", "priority", "labels", "due", "assignee",
-                         "acceptance", "plan", "notes", "parent_id", "branch", "pr_url", "archived"})
+                         "acceptance", "plan", "notes", "parent_id", "branch", "pr_url", "archived",
+                         "stage_id", "points", "starts"})      # `B2710`
 #: What an agent writes on a card handed to it: its own working record.
 WORK_FIELDS = frozenset({"acceptance", "plan", "notes", "branch", "pr_url"})
 #: What Apollo sets while sorting a card that has not been handed on yet.
-TRIAGE_FIELDS = frozenset({"kind", "priority", "labels", "parent_id"})
+TRIAGE_FIELDS = frozenset({"kind", "priority", "labels", "parent_id",
+                           "stage_id", "points", "starts"})    # `B2710`: planning is sorting too
 
 
 def _may_work(actor: Actor, card) -> bool:
@@ -746,7 +786,9 @@ def update_card(db, actor: Actor, card_id: Any, fields: Dict[str, Any]):
         card.body = _text(fields["body"], BODY_MAX, "A card's description")
         changed["body"] = True
     if "kind" in fields:
-        card.kind = changed["kind"] = _one_of(fields["kind"], CARD_KINDS, "A card's kind")
+        kind = _one_of(fields["kind"], CARD_KINDS, "A card's kind")
+        P.check_kind(db, card, kind)
+        card.kind = changed["kind"] = kind
     if "priority" in fields:
         card.priority = changed["priority"] = _one_of(fields["priority"], PRIORITIES, "A priority")
     if "labels" in fields:
@@ -755,6 +797,13 @@ def update_card(db, actor: Actor, card_id: Any, fields: Dict[str, Any]):
     if "due" in fields:
         card.due = _due(fields["due"])
         changed["due"] = _iso(card.due)
+    if "starts" in fields:
+        card.starts = _due(fields["starts"])
+        changed["starts"] = _iso(card.starts)
+    if {"due", "starts"} & set(fields):
+        _check_dates(card)
+    if "points" in fields:
+        card.points = changed["points"] = P.points(fields["points"])
     if "assignee" in fields:
         was = card.assignee
         name = _line(fields["assignee"], 120, "An assignee")
@@ -777,6 +826,8 @@ def update_card(db, actor: Actor, card_id: Any, fields: Dict[str, Any]):
             parent, pboard = card_for(db, actor, fields["parent_id"])
             if pboard.id != board.id or parent.id == card.id:
                 raise BoardRefused("A sub-card lives under another card on its own board.", 409)
+            if P.is_epic(card):
+                raise BoardRefused("An epic isn't inside another card.", 409)
             card.parent_id = parent.id
         else:
             card.parent_id = None
@@ -790,8 +841,15 @@ def update_card(db, actor: Actor, card_id: Any, fields: Dict[str, Any]):
         card.pr_url = changed["pr_url"] = url
     if "archived" in fields:
         card.archived = changed["archived"] = bool(fields["archived"])
+    if "stage_id" in fields:
+        changed["stage"] = P.place(db, actor, board, card, fields["stage_id"])     # `B2710`
     card.updated_at = utcnow_naive()
     record(db, board, card, "edited", actor, **changed)
+    if changed.get("stage"):
+        running = P.active_stage(db, board)
+        if running is not None and running.id == card.stage_id:
+            db.flush()
+            P.feed(db, board, actor, running, [card])       # it joined a running one, so it is Ready
     return card
 
 
@@ -832,7 +890,12 @@ def move_card(db, actor: Actor, card_id: Any, column: Any, *, before: Any = None
             raise BoardRefused("An agent moves only the cards handed to it.", 403)
     if col.kind == "done" and actor.is_agent:
         raise BoardRefused("Done is the person's call.", 403)
-    _check_wip(db, col, moving_in=col.id != card.column_id)
+    P.check_close(db, card, col.kind)                       # `B2710`
+    if col.kind in ("in_progress", "review", "done") and col.id != card.column_id:
+        why = P.shut(db, board, card)
+        if why:
+            raise BoardRefused(why, 409)
+    _check_wip(db, col, moving_in=col.id != card.column_id and not P.is_epic(card))
     from_name = here
     card.rank = _rank_between(db, col, before, after, card)
     card.column_id = col.id
@@ -1012,6 +1075,11 @@ def claim(db, actor: Actor, card_id: Any):
     """An agent takes a Ready card no one holds; a person makes it theirs."""
     card, board = card_for(db, actor, card_id, need="editor")
     if actor.is_agent:
+        if P.is_epic(card):
+            raise BoardRefused("An epic is worked through its stories; claim one of those.", 409)
+        why = P.shut(db, board, card)
+        if why:
+            raise BoardRefused(why, 409)
         if card.delegate and card.delegate != actor.agent:
             raise BoardRefused("Another agent holds this card.", 409)
         if card.goal_id:
@@ -1062,6 +1130,7 @@ def card_dict(card, board, *, column=None, goal=None, progress=None,
         "created_by": card.created_by, "archived": bool(card.archived),
         "created_at": _iso(card.created_at), "updated_at": _iso(card.updated_at),
         "done_at": _iso(card.done_at),
+        "stage_id": card.stage_id, "points": card.points, "starts": _iso(card.starts),     # `B2710`
     }
     if goal is not None:
         from src.apollo.tasks import STATE_WORDS, ASK_KINDS
@@ -1092,6 +1161,7 @@ def board_dict(board, actor: Actor, columns: list, counts: Optional[Dict[str, in
             "members": members_of(board) if role in ("owner", "admin") else [],
             "group": _group_ref(board) if role in ("owner", "admin") else None,
             "seq": int(board.seq or 0), "archived": bool(board.archived),
+            "method": P.method_of(board), "sprint_days": P.sprint_days(board),       # `B2710`
             "columns": [{"id": c.id, "name": c.name, "kind": c.kind, "wip_limit": c.wip_limit,
                          "position": c.position, "count": (counts or {}).get(c.id, 0)}
                         for c in columns],
@@ -1153,19 +1223,40 @@ def view(db, actor: Actor, board_id: Any, *, include_done: bool = True,
     q = db.query(Card).filter(Card.board_id == board.id)
     if not include_archived:
         q = q.filter(Card.archived == False)  # noqa: E712
-    cards = q.order_by(Card.rank).all()
+    cards = everything = q.order_by(Card.rank).all()
     if not include_done:
         done = {c.id for c in cols if c.kind == "done"}
         cards = [c for c in cards if c.column_id not in done]
     counts: Dict[str, int] = {}
     for c in cards:
-        if not c.archived:
+        if not c.archived and not P.is_epic(c):
             counts[c.column_id] = counts.get(c.column_id, 0) + 1
     goals, kept = _goals_for(db, cards)
     out = board_dict(board, actor, cols, counts)
     out["cards"] = [card_dict(c, board, column=by_id.get(c.column_id), goal=goals.get(c.goal_id),
                               progress=kept.get(c.goal_id)) for c in cards]
+    _plan_into(db, board, cols, everything, goals, out)
     return out
+
+
+def _plan_into(db, board, cols, cards, goals, out: Dict[str, Any]) -> None:
+    """`B2710`. The board's sprints or phases, its usual pace, what its plan
+    waits on, and each epic's progress. `cards` is every card, Done ones too,
+    whatever the view shows."""
+    kinds = {c.id: c.kind for c in cols}
+    out["stages"] = P.stage_dicts(db, board, cards, cols)
+    out["pace"] = P.pace(P.stages_of(db, board))
+    out["waits"] = P.waits(db, board)
+    under: Dict[str, List[Any]] = {}
+    for c in cards:
+        if c.parent_id:
+            under.setdefault(c.parent_id, []).append(c)
+    epics = {c.id: c for c in cards if P.is_epic(c)}
+    for d in out["cards"]:
+        e = epics.get(d["id"])
+        if e is not None:
+            goal = goals.get(e.goal_id)
+            d["epic"] = P.epic_dict(e, under.get(e.id, []), kinds, goal_state=getattr(goal, "state", None))
 
 
 def card_view(db, actor: Actor, card_id: Any) -> Dict[str, Any]:
@@ -1191,7 +1282,18 @@ def card_view(db, actor: Actor, card_id: Any) -> Dict[str, Any]:
             .order_by(Card.number).all())
     out = card_dict(card, board, column=col, goal=goals.get(card.goal_id), progress=kept.get(card.goal_id),
                     comments=comments, links=links)
-    out["sub_cards"] = [{"id": s.id, "ref": f"{board.key}-{s.number}", "title": s.title} for s in subs]
+    kinds = {c.id: c.kind for c in columns_of(db, board)}
+    out["sub_cards"] = [{"id": s.id, "ref": f"{board.key}-{s.number}", "title": s.title,
+                         "kind": s.kind, "column": kinds.get(s.column_id), "points": s.points,
+                         "stage_id": s.stage_id, "goal_id": s.goal_id, "source": s.source} for s in subs]
+    if P.is_epic(card):             # `B2710`
+        out["epic"] = P.epic_dict(card, subs, kinds, goal_state=getattr(goals.get(card.goal_id), "state", None))
+    elif card.parent_id:
+        parent = db.query(Card).filter(Card.id == card.parent_id).first()
+        if parent is not None:
+            out["parent"] = {"id": parent.id, "ref": f"{board.key}-{parent.number}", "title": parent.title,
+                             "kind": parent.kind}
+    out["shut"] = P.shut(db, board, card)
     from src.boards import qa as Q
     out["qa"] = Q.view(db, card)
     role = role_of(board, actor.person)
