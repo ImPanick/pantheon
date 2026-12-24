@@ -2475,7 +2475,12 @@
       _scrollingToBottom = false;
     }
 
-    container.addEventListener('scroll', update, {passive:true});
+    // Performance (2026-12-23). Once a frame, as the observer below: a
+    // streaming reply scrolls the history every frame, and `update` read the
+    // composer's rect on each scroll, a layout forced in the middle of the
+    // frame before the frame's own (`reposition` was 94 ms of a 10 s reply in
+    // the shell's browser probe).
+    container.addEventListener('scroll', () => scheduleUpdate(), {passive:true});
     container.addEventListener('wheel', () => { if (_scrollingToBottom) cancelAutoScroll(); }, {passive:true});
     container.addEventListener('touchstart', () => { if (_scrollingToBottom) cancelAutoScroll(); }, {passive:true});
 

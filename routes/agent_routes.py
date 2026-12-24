@@ -195,7 +195,7 @@ def setup_agent_routes(task_scheduler=None) -> APIRouter:
     router = APIRouter(prefix="/api/agents", tags=["agents"])
 
     @router.get("")
-    def list_agents(request: Request, everyone: int = 0):
+    def list_agents(request: Request, everyone: int = 0, lean: int = 0):
         from core.database import AgentHire
         user = get_current_user(request)
         agents, broken = catalogue(user)
@@ -225,6 +225,16 @@ def setup_agent_routes(task_scheduler=None) -> APIRouter:
         from src.agents.needs import check as _needs_check, owner_route_facts
         route = owner_route_facts(user)
 
+        def _lean(row):
+            # Performance (2026-12-23). `?lean=1` is the list the composer's
+            # `@` menu, its Agents submenu and the vault settings read: they
+            # draw names and taglines, never an agent's runbook, which is 1.1
+            # of the 1.5 MB this answer weighed with the shipped hall. The
+            # Agents window, which shows the runbook, asks without it.
+            if lean:
+                row.pop("runbook", None)
+            return row
+
         def _fit(m, model):
             from src.agents.fit import _shipped_rows, fit
             return {k: v for k, v in fit(m, model, rows=_shipped_rows(m) + proofs).items() if k != "row"}
@@ -237,7 +247,7 @@ def setup_agent_routes(task_scheduler=None) -> APIRouter:
             "sections": [{"id": s, "label": label, "family": fam,
                           "count": sum(1 for m in agents if m.section == s)}
                          for s, label, fam in SECTIONS],
-            "agents": [dict(m.to_public(), fit=_fit(m, model), needs_check=_needs_check(m, route))
+            "agents": [_lean(dict(m.to_public(), fit=_fit(m, model), needs_check=_needs_check(m, route)))
                        for m in agents],
             "fit_model": model,
             "template": _template(),

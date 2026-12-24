@@ -797,7 +797,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - run: mkdir -p data
-      - run: python -m pytest -q -rs tests/test_the_code_page_in_a_browser.py
+      - run: python -m pytest -q -rs -s tests/test_the_code_page_in_a_browser.py tests/test_the_shell_keeps_up_in_a_browser.py
         env:
           PANTHEON_REQUIRE_BROWSER: "1"
 
