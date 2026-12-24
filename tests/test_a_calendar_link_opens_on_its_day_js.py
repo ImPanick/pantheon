@@ -87,7 +87,7 @@ async function open(target) {
 }
 """
 
-_FUNCTIONS = _cal("function _today(", "function _e(", "function _fmtDate(", "function _eventsForDay(",
+_FUNCTIONS = _cal("function _today(", "function _e(", "function _fmtDate(", "function _eventsForDay(", "function _moreBtn(",
                   "function _dayDetailHTML(", "async function openCalendarTo(") + "\n" + js_binding(
                       CAL, "_highlightEventUid") + ";"
 

@@ -464,7 +464,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "stories": {"type": "array", "description": "plan_epic: the epic's stories, in order.",
                                 "items": {"type": "object", "properties": {
                                     "title": {"type": "string"},
-                                    "as_a": {"type": "string", "description": "who it is for"},
+                                    "as_a": {"type": "string", "description": "who it is for, like a member"},
                                     "want": {"type": "string"}, "so_that": {"type": "string"},
                                     "acceptance": {"type": "array", "items": {"type": "string"}},
                                     "points": {"type": "integer"},
