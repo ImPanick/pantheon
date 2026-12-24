@@ -4618,7 +4618,7 @@ html.cockpit .apo-board-nav.is-open .apo-board-key { border-color: var(--ck-acce
   html.cockpit .bd-find { flex: 1 1 100%; }
   html.cockpit .bd-tools { margin-left: 0; }
   html.cockpit .bd-seg { max-width: 100%; flex-wrap: wrap; }
-  html.cockpit .bd-tools .bd-btn.bd-seg-b { padding: 0 8px; }
+  html.cockpit .bd-shows .bd-btn.bd-seg-b { padding: 0 8px; }
   html.cockpit .bd-drawer { width: 100vw; border-radius: 0; border-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
