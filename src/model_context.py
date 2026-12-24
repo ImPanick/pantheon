@@ -9,6 +9,7 @@ Provides token estimation for context usage tracking.
 import contextvars
 import ipaddress
 import logging
+import os
 import re
 import sys
 import time
@@ -392,7 +393,19 @@ KNOWN_CONTEXT_WINDOWS = {
 # ---------------------------------------------------------------------------
 # Cache
 # ---------------------------------------------------------------------------
-_context_cache: Dict[Tuple[str, str], Tuple[int, bool, str]] = {}
+_context_cache: Dict[tuple, tuple] = {}
+
+# Performance (the owner, 2026-12-23: "Performance is horrible"). A local
+# server was asked for its window on every call, and one chat turn makes
+# several: the tool suite's room, the route's input budget, the compactor,
+# the agent's own budget, each round again. Measured on a turn
+# (2026-12-23), that was 17 requests to the model server and ~80 ms before
+# the model was asked anything, and on a server with no window to report
+# every one of them walks the whole list of places it could be. What a local
+# server said is now reused for a few seconds: a turn reads it once, and a
+# server restarted with another window is read again on the next turn.
+# `0` turns the reuse off.
+LOCAL_CONTEXT_FRESH_S = float(os.getenv("PANTHEON_LOCAL_WINDOW_FRESH_S", "5") or "0")
 
 
 def _get_context_length_cached(endpoint_url: str, model: str) -> Tuple[int, bool, str]:
@@ -429,13 +442,22 @@ def _get_context_length_once(endpoint_url: str, model: str) -> Tuple[int, bool, 
     cache_key = (endpoint_url, model)
     if not is_local and cache_key in _context_cache:
         return _context_cache[cache_key]
+    if is_local:
+        recent = _context_cache.get(("local",) + cache_key)
+        if recent is not None and time.monotonic() - recent[0] < LOCAL_CONTEXT_FRESH_S:
+            return recent[1]
 
     ctx, known, basis = _query_context_length(endpoint_url, model)
     # Only cache non-default values to allow retry on next request.
     # Local endpoints can restart with a different --max-model-len while keeping
-    # the same model id, so always re-query them instead of serving stale cache.
+    # the same model id, so they are not cached for good; what one said is
+    # reused for `LOCAL_CONTEXT_FRESH_S` only (below).
     if not is_local and (ctx != DEFAULT_CONTEXT or configured_kind in ("api", "proxy")):
         _context_cache[cache_key] = (ctx, known, basis)
+    if is_local:
+        # In the same dict, under a three-part key, so whatever clears the
+        # cache (a test, a settings change) clears this too.
+        _context_cache[("local",) + cache_key] = (time.monotonic(), (ctx, known, basis))
     logger.info(f"Context length for {model}: {ctx} ({basis})")
     return ctx, known, basis
 
