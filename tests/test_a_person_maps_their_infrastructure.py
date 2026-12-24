@@ -37,6 +37,7 @@ from src import infra_words as W
 from src import networks as N
 from src import vault as V
 from src.agent_tools import infra_tools as T
+from src.tool_execution import format_tool_result
 
 #: What a person said, and what Apollo asks to put on the map from it.
 SETUPS = {
@@ -241,6 +242,9 @@ def test_apollo_adds_what_it_is_told_whatever_the_setup_and_takes_it_back(world,
     for add in adds:
         got = _tool({"action": "add", **add})
         assert got["exit_code"] == 0 and got["infra_change"]["state"] == "applied", (add, got)
+        # The card's Undo has the change; what the model reads has only the words.
+        read = format_tool_result("infra", got)
+        assert "on the map" in read and "infra_change" not in read and got["infra_change"]["id"] not in read
         assert "Left off" not in got["output"], got
     have = _names(world)
     assert set(have) == {a["name"] for a in adds}
