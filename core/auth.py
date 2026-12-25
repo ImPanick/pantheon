@@ -98,6 +98,9 @@ DEFAULT_PRIVILEGES = {
     # questions now, and change them behind an approval later. Off for
     # everyone but admins until granted, because a host is a real machine.
     "can_use_hosts": False,
+    # `B2672`. May this person approve the fixes Apollo proposes for hosts
+    # they own: each one the exact commands, run only after the approval.
+    "can_change_hosts": False,
     "max_messages_per_day": 0,
     "allowed_models": [],
     "allowed_models_restricted": False,

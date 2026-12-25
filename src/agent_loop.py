@@ -1972,8 +1972,10 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "```\n"
         "Ask one of the person's own machines a diagnose question — one action per block: hosts "
         "(the hosts you may reach), verbs (what a host answers), diagnose (a verb and at most one "
-        "argument: a service, a container, a disk or a time back like 6h). Read-only: the host "
-        "answers from a fixed table and nothing on it changes."
+        "argument: a service, a container, a disk or a time back like 6h), which only reads; and "
+        "fix, which proposes a change the person approves before it runs: "
+        '{"action": "fix", "host": "r430", "found": "/var at 94%", "steps": '
+        '["journalctl --vacuum-time=7d"], "check": {"verb": "disk"}}.'
     ),
     "telemetry": (
         "```telemetry\n"

@@ -164,8 +164,12 @@ def test_the_setup_script_makes_an_unprivileged_account_and_installs_the_table(t
     (tmp_path / "s.sh").write_text(script)
     assert subprocess.run(["sh", "-n", str(tmp_path / "s.sh")]).returncode == 0
     assert "useradd --system" in script and S.DIAG_COMMAND in script
-    for never in ("sshd_config", "TrustedUserCAKeys", "sudo", "tailscale up"):
+    for never in ("sshd_config", "TrustedUserCAKeys", "tailscale up"):
         assert never not in script, never
+    # `B2672`: the only root rights in it are the change account's drop-in,
+    # and with nothing listed for the host that drop-in grants nothing.
+    assert "pantheon-diag ALL" not in script
+    assert "pantheon-change may run nothing as root" in script and "NOPASSWD" not in script
     with pytest.raises(S.SSHError, match="unprivileged"):
         S.tailscale_setup_script(_host(login="root"))
 
@@ -191,7 +195,8 @@ KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB7m9d6m8lQ3ZpQ0v1F1qk6o7rYwqjV3d9gq1
 def test_a_tailscale_host_keeps_its_login_and_never_root(world):
     saved = H.save_host({"name": "r430", "backend": "tailscale", "address": "r430", "host_key": KEY,
                          "owner": "ada"})
-    assert saved["options"] == {"port": 22, "host_key": KEY, "login": S.DIAG_USER}
+    assert saved["options"] == {"port": 22, "host_key": KEY, "login": S.DIAG_USER,
+                                "change_login": S.CHANGE_USER}
     assert not saved["has_secret"]
     for bad in ("root", "a b", "Admin"):
         with pytest.raises(H.HostError, match="never root"):

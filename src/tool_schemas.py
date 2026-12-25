@@ -835,18 +835,26 @@ FUNCTION_TOOL_SCHEMAS = [
             # `B2660` (`src/agent_tools/hosts_tools.py`).
             "name": "host",
             "description": (
-                "Ask one of the person's own machines how it is, read-only. hosts lists the hosts "
-                "you may reach; verbs lists the questions a host answers; diagnose asks one: a verb "
-                "(disk, memory, processes, failed, service, journal, errors, kernel, listening, "
-                "containers, container_logs, zfs, smart, proxmox and more) and at most one argument "
-                "(a service, a container, a disk, or a time back like 6h). The host answers from a "
-                "fixed table and nothing on it changes."
+                "Ask one of the person's own machines how it is, and propose a fix. hosts lists "
+                "the hosts you may reach; verbs lists the questions a host answers; diagnose asks "
+                "one: a verb (disk, memory, processes, failed, service, journal, errors, kernel, "
+                "listening, containers, container_logs, zfs, smart, proxmox and more) and at most "
+                "one argument (a service, a container, a disk, or a time back like 6h); it only "
+                "reads. fix proposes a change: found (one line, with the evidence), steps (the "
+                "exact commands, in order) and check (a diagnose verb that proves it worked); the "
+                "person approves it before anything runs, every time."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["hosts", "verbs", "diagnose"],
+                    "action": {"type": "string", "enum": ["hosts", "verbs", "diagnose", "fix"],
                                "description": "What to do."},
+                    "found": {"type": "string",
+                              "description": "fix: what is wrong and the evidence, one line."},
+                    "steps": {"type": "array", "items": {"type": "string"},
+                              "description": "fix: the exact commands, in order, one per item."},
+                    "check": {"type": "object", "description": "fix: the diagnose question that proves it worked.",
+                              "properties": {"verb": {"type": "string"}, "arg": {"type": "string"}}},
                     "host": {"type": "string",
                              "description": "A host's name, when there is more than one."},
                     "verb": {"type": "string", "description": "diagnose: the question, like disk."},

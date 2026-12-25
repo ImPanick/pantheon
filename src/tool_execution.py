@@ -1318,6 +1318,20 @@ def _held_by_labels(name: Optional[str]) -> Optional[str]:
     return None
 
 
+
+def _plan_mode_turn(disabled_tools) -> bool:
+    """Whether this turn runs in plan mode, read from the reason the loop
+    recorded when it withheld plan mode's tools (`B2673`)."""
+    from src.tool_policy import WITHHELD_BY_PLAN_MODE
+    ask = getattr(disabled_tools, "withholds_for", None)
+    return bool(ask and ask(WITHHELD_BY_PLAN_MODE))
+
+
+def _host_fix_call(content) -> bool:
+    from src.agent_tools.hosts_tools import parse_args as _host_args
+    args, _err = _host_args(content)
+    return (args or {}).get("action") == "fix"
+
 async def execute_tool_block(
     block: Any,
     session_id: Optional[str] = None,
@@ -1890,7 +1904,13 @@ async def _execute_tool_block_impl(
         # `B2660`. By name, with the owner: which hosts they may reach.
         from src.agent_tools.hosts_tools import command_line as _host_line, run_host
         desc = f"host: {_host_line(content)}"
-        result = await run_host(content, owner=owner, agent_id=getattr(tool_policy, "agent_id", None))
+        if _plan_mode_turn(disabled_tools) and _host_fix_call(content):
+            # `B2673`. Plan mode keeps the diagnose questions; a fix is not one.
+            result = {"error": "host: plan mode only reads. Put the fix in the plan; "
+                               "it runs once the plan is approved.", "exit_code": 1}
+        else:
+            result = await run_host(content, owner=owner,
+                                    agent_id=getattr(tool_policy, "agent_id", None))
     elif tool == "telemetry":
         # `B2595`. By name, with the owner: whether they may read telemetry.
         from src.agent_tools.telemetry_tools import command_line as _tel_line, run_telemetry

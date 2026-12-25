@@ -4548,3 +4548,27 @@ of Pantheon's memory.
 **What it costs:** a port to publish, a second process, and OpenSSL 3.5 on every runner host.
 **What would reopen it:** Python 3.15 in the image and on hosts (fold the listener back in if
 wanted), or a reason to accept a runner without ML-KEM — which the owner's standing ask rules out.
+
+---
+
+## D-2026-12-22-04 — a host fix asks every time, and is approved once, as a whole
+
+*Rows `B2672`–`B2674`, phase H5 of the host-access plan. The owner, 2026-12-19: "Apollo, post card
+creation, can also alert the user "error detected" and can resolve any/all issues as need be";
+2026-12-22: "Knock them out".*
+
+**Decided:** a change to a host is the `host` tool's `fix` action: the finding, the exact commands
+and the check. It waits for its own card on every rung, tainted or not, and no standing yes covers
+it: not a task's or chat's earlier yes, Auto, Computer Use, a hire's table, a person's allow rule or
+Apollo's earned trust (`tool_capabilities.asks_every_time`). The card offers `approve_once`, which
+runs exactly the sealed commands and lifts the gate for nothing after them, and Dismiss; Edit is a
+dismissal plus the corrected steps sent back, which return as a new card because the seal binds the
+commands. On the host the change runs through `netagent/change.py`: the hold file, the compiled
+guard, then the command as the change account, root only through its sudoers list.
+
+**Why every time.** What a fix runs was written by a model that read the alert text and the host's
+own logs, both outside content. Autopilot (phase H8) is the one way past, and only through
+playbooks.
+
+**What it costs:** a card per fix, also for someone who would trust Apollo with more. **What would
+reopen it:** Autopilot, which is its own decision.

@@ -77,6 +77,8 @@ function _showBackend() {
   const tailscale = _backend() === 'tailscale';
   const ssh = _backend() === 'ssh' || tailscale;
   $('hosts-login-field').hidden = !tailscale;
+  $('hosts-change-login-field').hidden = !tailscale;
+  $('hosts-change-row').hidden = !ssh;
   const runner = _backend() === 'runner';
   $('hosts-address-row').hidden = runner;
   const note = $('hosts-runner-note');
@@ -92,7 +94,8 @@ function _showBackend() {
 
 function _resetForm() {
   _editing = null;
-  ['hosts-name', 'hosts-address', 'hosts-secret', 'hosts-instances', 'hosts-owner', 'hosts-host-key', 'hosts-login']
+  ['hosts-name', 'hosts-address', 'hosts-secret', 'hosts-instances', 'hosts-owner', 'hosts-host-key', 'hosts-login',
+    'hosts-change-login', 'hosts-elevate']
     .forEach((id) => { const n = $(id); if (n) n.value = ''; });
   $('hosts-port').value = '22';
   $('hosts-backend').disabled = false;
@@ -115,6 +118,8 @@ function _edit(host) {
   $('hosts-port').value = String(options.port || 22);
   $('hosts-host-key').value = options.host_key || '';
   $('hosts-login').value = options.login || '';
+  $('hosts-change-login').value = options.change_login || '';
+  $('hosts-elevate').value = (options.elevate || []).join('\n');
   _showBackend();
   $('hosts-secret').value = '';
   $('hosts-secret').placeholder = host.has_secret ? 'Blank keeps the one stored' : '';
@@ -162,6 +167,7 @@ function _row(host) {
   }
   text.appendChild(_el('span', 'git-host-sub', `${how} · ${_whose(host)}${also}`));
   row.appendChild(text);
+  (host.warnings || []).forEach((w) => row.appendChild(_el('p', 'hosts-test-line git-settings-error', w)));
   const line = _el('p', 'hosts-test-line', '');
   line.hidden = true;
   row.appendChild(_btn('Test', async () => {
@@ -299,7 +305,11 @@ async function _save() {
   if (body.backend === 'ssh' || body.backend === 'tailscale') {
     body.port = Number($('hosts-port').value || 22);
     body.host_key = $('hosts-host-key').value.trim();
-    if (body.backend === 'tailscale') body.login = $('hosts-login').value.trim();
+    if (body.backend === 'tailscale') {
+      body.login = $('hosts-login').value.trim();
+      body.change_login = $('hosts-change-login').value.trim();
+    }
+    body.elevate = $('hosts-elevate').value.split('\n').map((l) => l.trim()).filter(Boolean);
   } else if (body.backend === 'runner') {
     delete body.address;
   } else {

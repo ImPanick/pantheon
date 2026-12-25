@@ -524,11 +524,14 @@ def test_the_three_populations_hold_at_their_counts():
     # `color:` — a pill's label, its caret and icon, a menu choice's line, the
     # unpressed Cards/List switch and the *Showing N of M* line. Text,
     # secondary on purpose.
-    assert len(uses) == 965, f"expected 965 uses of --fg-muted, found {len(uses)}"
+    # 965 -> 967, 957 -> 959 bare: a host fix's card (`B2673`), its step's
+    # reversible/destructive tag and the check it will run, in `color:`
+    # muted. Text, secondary on purpose.
+    assert len(uses) == 967, f"expected 967 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 957, (
-        f"expected 957 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 959, (
+        f"expected 959 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -619,7 +622,8 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 938 -> 939: telemetry's turned-off source (above).
     # 939 -> 940: a turned-off host (above).
     # 940 -> 946: the Agents lens bar's six (above).
-    assert tally == {"color": 946, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 946 -> 948: a host fix's tag and check (above).
+    assert tally == {"color": 948, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():

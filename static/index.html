@@ -4966,6 +4966,12 @@
               <button type="button" id="hosts-fetch-key" class="memory-toolbar-btn">Fetch</button>
             </div>
             <div id="hosts-key-line" class="admin-toggle-sub" hidden></div>
+            <div class="git-settings-row" id="hosts-change-row">
+              <label class="git-settings-field" id="hosts-change-login-field" hidden><span>Login for fixes</span>
+                <input id="hosts-change-login" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="pantheon-change"></label>
+              <label class="git-settings-field"><span>Fixes may run as root (one per line)</span>
+                <textarea id="hosts-elevate" rows="3" spellcheck="false" autocomplete="off" placeholder="/usr/bin/systemctl restart nginx&#10;/usr/bin/journalctl --vacuum-time=7d"></textarea></label>
+            </div>
             <div class="git-settings-row">
               <label class="git-settings-field" id="hosts-secret-field"><span>Token</span>
                 <input id="hosts-secret" type="password" autocomplete="new-password" spellcheck="false"></label>

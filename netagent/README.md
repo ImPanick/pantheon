@@ -122,7 +122,13 @@ access, add the host as *Runner*, press **Enroll**, and on the host:
 python3 -m netagent.runner --enroll pantheon-runner.txt   # once; then delete the file
 python3 -m netagent.runner                                # keep it running
 python3 -m netagent.runner --hold                         # connected, refusing every question
+python3 -m netagent.runner --allow-change                 # also run fixes a person approved
 ```
+
+With `--allow-change` it also runs the fixes a person approved in Pantheon,
+through the change gate (`netagent/change.py`): nothing while
+`/etc/pantheon/hold` exists, the compiled guard first, then the one command.
+Without it, it only answers diagnose questions.
 
 It keeps the key in `~/.pantheon-runner` (`--state-dir`), readable by its
 own account only. The connection is mutual TLS 1.3 with ML-DSA-65

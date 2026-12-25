@@ -3835,6 +3835,40 @@ function fillBriefApproval(card, aq, onSubmit) {
   return card;
 }
 
+/** `B2672`. A host fix's steps and check, as text nodes only: this is a
+ *  consent card, and its commands are shown exactly as they will run. */
+export function buildHostFix(fix) {
+  const box = document.createElement('div');
+  box.className = 'host-fix';
+  const found = document.createElement('p');
+  found.className = 'host-fix-found';
+  found.textContent = String(fix.found || '');
+  box.appendChild(found);
+  const list = document.createElement('ol');
+  list.className = 'host-fix-steps';
+  (Array.isArray(fix.steps) ? fix.steps : []).forEach((st) => {
+    const item = document.createElement('li');
+    const destructive = st && st.tag === 'destructive';
+    item.className = `host-fix-step ${destructive ? 'host-fix-destructive' : 'host-fix-reversible'}`;
+    const code = document.createElement('code');
+    code.textContent = String((st && st.command) || '');
+    item.appendChild(code);
+    const tag = document.createElement('span');
+    tag.className = 'host-fix-tag';
+    tag.textContent = destructive ? 'destructive' : 'reversible';
+    item.appendChild(tag);
+    list.appendChild(item);
+  });
+  box.appendChild(list);
+  if (fix.check) {
+    const check = document.createElement('p');
+    check.className = 'host-fix-check';
+    check.textContent = `Then the check: ${fix.check}`;
+    box.appendChild(check);
+  }
+  return box;
+}
+
 export function renderAskUserCard(payload, options) {
   const aq = payload || {};
   if (aq.resolved) return null;
@@ -3927,6 +3961,11 @@ export function renderAskUserCard(payload, options) {
     card.appendChild(reason);
   }
 
+  // `B2672`. A host fix: the commands in order, each marked reversible or
+  // destructive, and the check that proves it worked, above the sealed call.
+  const fix = isToolApproval && aq.summary && aq.summary.kind === 'host_fix' ? aq.summary : null;
+  if (fix) card.appendChild(buildHostFix(fix));
+
   if (isToolApproval && aq.action) {
     // Above the technical block, because it is the part that decides the
     // answer. The block below stays a verbatim dump of what was sealed.
@@ -3960,7 +3999,8 @@ export function renderAskUserCard(payload, options) {
   // what the button beside it will mean and a person has to have read it before
   // they press one. `null` on every build that has no rule store — see
   // `buildAllowRuleChooser`.
-  const allowRule = isToolApproval && aq.action ? buildAllowRuleChooser(aq) : null;
+  // A host fix offers no standing rule: every fix is its own card (`B2672`).
+  const allowRule = isToolApproval && aq.action && !fix ? buildAllowRuleChooser(aq) : null;
   if (allowRule) card.appendChild(allowRule);
 
   const list = document.createElement('div');
@@ -4066,7 +4106,31 @@ export function renderAskUserCard(payload, options) {
     list.appendChild(row);
   });
 
-  if (isToolApproval) {
+  if (fix) {
+    // Edit: the sealed commands cannot change, so the card is dismissed and
+    // the corrected steps go back as your message; the fix returns as a new
+    // card with exactly those commands.
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'ask-user-option';
+    edit.textContent = 'Edit';
+    edit.addEventListener('click', () => {
+      const deny = card.querySelector('.ask-user-option[data-decision="deny"]');
+      if (deny) deny.click();
+      const input = uiModule.el('message');
+      if (input) {
+        input.value = `Don't run that fix on ${fix.host}. Propose this instead:\n`
+          + fix.steps.map((st, i) => `${i + 1}. ${st.command}`).join('\n');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+      }
+    });
+    list.insertBefore(edit, list.lastChild);
+    const scope = document.createElement('div');
+    scope.className = 'ask-user-scope-note';
+    scope.textContent = 'Runs exactly these commands, once. The next fix asks again.';
+    card.appendChild(scope);
+  } else if (isToolApproval) {
     const scope = document.createElement('div');
     scope.className = 'ask-user-scope-note';
     scope.textContent = 'This task stops at the end of this request; this chat stops asking here again.';

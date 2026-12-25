@@ -52,6 +52,7 @@ BACKEND_WORDS = {"netagent": "the network agent on that machine",
                  "runner": "its runner, which dials Pantheon",
                  "tailscale": "Tailscale SSH, under the tailnet's policy"}
 PRIVILEGE = "can_use_hosts"
+CHANGE_PRIVILEGE = "can_change_hosts"
 LOCAL_ID = "this-host"
 LOCAL_NAME = "this-host"
 MAX_NAME_CHARS = 48
@@ -133,9 +134,10 @@ def _auth():
     return shared_auth_manager()
 
 
-def may_use(user: Optional[str]) -> bool:
-    """`user` holds `can_use_hosts` (every admin does), resolved the one way
-    every privilege is. An unanswerable question is a no."""
+def may_use(user: Optional[str], privilege: str = PRIVILEGE) -> bool:
+    """`user` holds `can_use_hosts` (every admin does), or the `privilege`
+    named, resolved the one way every privilege is. An unanswerable question
+    is a no."""
     if not user:
         return False
     try:
@@ -144,9 +146,9 @@ def may_use(user: Optional[str]) -> bool:
         if not getattr(auth, "is_configured", False):
             return False
         privs = auth.get_privileges(user) or {}
-        return resolve_privilege(privs if isinstance(privs, dict) else {}, PRIVILEGE) is True
+        return resolve_privilege(privs if isinstance(privs, dict) else {}, privilege) is True
     except Exception as exc:  # noqa: BLE001 — a no, said in the log
-        logger.warning("could not resolve %s for %r: %s", PRIVILEGE, user, exc)
+        logger.warning("could not resolve %s for %r: %s", privilege, user, exc)
         return False
 
 
@@ -173,6 +175,20 @@ def reaches(host: Dict[str, Any], user: Optional[str], *, admin: bool,
         return True
     gid = host.get("group_id")
     return bool(gid) and gid in set(groups if groups is not None else _groups_of(user))
+
+
+def may_change(host: Dict[str, Any], user: Optional[str], *, admin: bool) -> bool:
+    """`B2672`. Whether `user` may approve and run a change on `host`: an
+    admin on any; otherwise the person who owns it, holding
+    `can_change_hosts`. A group's host is changed by an admin until group
+    change rights land (phase H6)."""
+    if admin:
+        return True
+    if host.get("local") or not user:
+        return False
+    if not (host.get("owner") and host["owner"].lower() == str(user).lower()):
+        return False
+    return may_use(user, CHANGE_PRIVILEGE)
 
 
 def list_hosts(user: Optional[str] = None, *, admin: bool = False,
@@ -332,6 +348,21 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
                 raise HostError("The login is the unprivileged account the tailnet policy lets Pantheon "
                                 "in as, like pantheon-diag; never root.")
             fields["login"] = who
+            change_who = str(data.get("change_login") if "change_login" in data
+                             else options.get("change_login") or "").strip() or S.CHANGE_USER
+            if not S._ACCOUNT.match(change_who) or change_who == "root":
+                raise HostError("The change login is an unprivileged account too, like pantheon-change; "
+                                "never root.")
+            fields["change_login"] = change_who
+        # `B2672`. What the change account may run as root (its sudoers drop-in).
+        from src import host_ssh as S
+        try:
+            elevate = S.clean_elevate(data["elevate"] if "elevate" in data
+                                      else options.get("elevate") or [])
+        except S.SSHError as no:
+            raise HostError(str(no))
+        if elevate:
+            fields["elevate"] = elevate
         options = fields
     else:
         # `B2666`. A runner dials in, so there is no address to keep and no
@@ -473,6 +504,39 @@ async def diagnose(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, 
         return await R.run(host, verb, arg)
     return {"error": f"“{host.get('name')}” is reached by {host.get('backend')}, which this "
                      "Pantheon cannot ask yet.", "exit_code": 1}
+
+
+def warnings(host: Dict[str, Any]) -> List[str]:
+    """What the owner should know about how a host is set up (`B2672`)."""
+    from src import host_ssh as S
+    out = []
+    if S.same_login(host):
+        out.append("The diagnose and change logins are the same account, so the tailnet policy, not "
+                   "Pantheon, is all that keeps a diagnose call from changing this host. Give the change "
+                   "tier its own account.")
+    return out
+
+
+async def change(host: Dict[str, Any], command: str) -> Dict[str, Any]:
+    """`B2672`. One change a person approved, run on `host` through its
+    backend's change gate. Never raises."""
+    command = str(command or "").strip()
+    if not command:
+        return {"error": "An empty command is not a change.", "exit_code": 1}
+    backend = host.get("backend")
+    if backend in ("ssh", "tailscale"):
+        from src import host_ssh as S
+        return await S.run(host, "change", command, timeout=S.CHANGE_SECONDS)
+    if backend == "runner":
+        from src import host_runner as R
+        return await R.run_change(host, command)
+    if backend == "netagent":
+        from src import netagent_client as N
+        if host.get("local"):
+            return await N.exec_on_host(command)
+        return await N.exec_on(host, command)
+    return {"error": f"“{host.get('name')}” is reached by {backend}, which cannot make changes.",
+            "exit_code": 1}
 
 
 async def verbs(host: Dict[str, Any]) -> Dict[str, Any]:

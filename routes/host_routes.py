@@ -195,6 +195,7 @@ def setup_host_routes() -> APIRouter:
         out = []
         for h in hosts:
             h = {k: v for k, v in h.items() if k != "secret"}
+            h["warnings"] = H.warnings(h)
             if h.get("backend") == "runner":
                 h["runner"] = await asyncio.to_thread(R.link, h["id"])
                 h["enrolled"] = bool((h.get("options") or {}).get("serial"))

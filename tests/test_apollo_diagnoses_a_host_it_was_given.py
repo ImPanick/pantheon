@@ -335,7 +335,11 @@ def test_the_tool_is_wired_through_every_surface():
     assert "host" in BUILTIN_TOOL_DESCRIPTIONS and "host" in loop.TOOL_SECTIONS
     assert set(_ACTION_CAPABILITIES["host"]) == set(HT.ACTIONS)
     assert "host" in PLAN_MODE_READONLY_TOOLS
+    # `B2673`: every action but `fix` is a diagnose question. A fix is the
+    # widest kind, and plan mode refuses it at the dispatcher.
     for action in HT.ACTIONS:
+        if action == "fix":
+            continue
         caps = _ACTION_CAPABILITIES["host"][action]
         assert not ({ToolEffect.WRITE_PRIVATE, ToolEffect.EXTERNAL_SIDE_EFFECT,
                      ToolEffect.DESTRUCTIVE, ToolEffect.EXECUTE_CODE} & set(caps.effects))

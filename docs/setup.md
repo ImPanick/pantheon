@@ -2368,9 +2368,34 @@ admin sees every host and may give one to a person or a group, whose members
 all reach it.
 
 **Alerts.** When an alert opens an Apollo goal (Settings → Telemetry →
-Alerts) and its `instance` names a host, the goal's lead is told to ask that
-host too, and its tools include `host`. It still only reads: a fix is a
-question for you.
+Alerts) and its `instance` names a host, the goal is that host owner's, its
+lead asks the host too, and it proposes the fix.
+
+**Fixes: "Error detected".** A fix is a card, in the chat or Apollo's pane
+and as a push: *Error detected on r430: /var at 94%, full in about 6 hours*,
+the exact commands in order, each marked reversible or destructive, and the
+check that proves it worked. **Approve** (or **Resolve all**, for several
+steps) runs exactly those commands, once; **Edit** sends the lead your
+corrected steps and it comes back as a new card; **Dismiss** runs nothing.
+Every fix asks, every time: no earlier yes, Auto, Computer Use or Apollo's
+"just do it" covers one. The lead then reads the check and the alert again,
+and proposes the next fix if it is not fixed.
+
+- **Who:** a host's owner holding *Fix hosts* (`can_change_hosts`) in
+  Settings → Users, or an admin. A group's host is changed by an admin for
+  now.
+- **On the host:** each command runs through the change gate
+  (`/usr/local/bin/pantheon-change`, installed by the setup script) as the
+  `pantheon-change` account. It refuses everything while
+  `/etc/pantheon/hold` exists (`touch` it to stop Pantheon changing that
+  machine; the network agent's `/exec` honours it too), asks the compiled
+  guard, and may run as root only what you list under *Fixes may run as
+  root*, one command per line, written into
+  `/etc/sudoers.d/pantheon-change` (re-run the setup script after changing
+  the list). A runner makes changes only when started with
+  `--allow-change`.
+- **Record:** each command, its exit code and who approved it is a row in
+  the hash-chained access audit.
 
 ---
 

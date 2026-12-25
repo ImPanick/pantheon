@@ -286,6 +286,12 @@ class Handler(BaseHTTPRequestHandler):
                                       "everything else is read-only (P17-05)"})
             return
 
+        # `B2672`. The host's own off switch for changes: while
+        # /etc/pantheon/hold exists, the one writer refuses, whoever asks.
+        from netagent import change as host_change
+        if host_change.held():
+            self._send(403, {"allowed": False, "error": host_change.HELD, "held": True})
+            return
         body = self._body()
         command = str(body.get("command") or "")
         result = host_exec.run(

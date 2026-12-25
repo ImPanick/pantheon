@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 TASK_APPROVAL_DECISION = "approve_task"
 CHAT_SESSION_APPROVAL_DECISION = "approve"
 DENY_APPROVAL_DECISION = "deny"
+# `B2672`. This one action and nothing after it: what a host fix's card
+# offers, because each fix is its own card and a yes to one must not lift
+# the gate for what the run does next.
+ONCE_APPROVAL_DECISION = "approve_once"
 
 # Session.get_context_messages() adds this server-owned marker only when the
 # session history contains a matching, resolved chat-session approval.
@@ -361,4 +365,6 @@ def scope_for_decision(decision: object) -> ToolApprovalScope | None:
         return ToolApprovalScope.TASK
     if normalized == CHAT_SESSION_APPROVAL_DECISION:
         return ToolApprovalScope.CHAT_SESSION
+    if normalized == ONCE_APPROVAL_DECISION:
+        return ToolApprovalScope.SINGLE_ACTION
     return None

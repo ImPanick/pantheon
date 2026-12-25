@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 from typing import Dict, Optional
 
-from netagent import diag
+from netagent import change, diag
 
 VERSION = "1"
 SERVER_NAME = "pantheon-runner"
@@ -110,17 +110,24 @@ def _split(endpoint: str):
     return host.strip("[]"), int(port)
 
 
-def answer(job: Dict[str, str], *, held: bool) -> Dict[str, object]:
-    """One question, answered from the table on this host."""
+def answer(job: Dict[str, str], *, held: bool, allow_change: bool = False) -> Dict[str, object]:
+    """One question, answered from the table on this host; or, started with
+    `--allow-change`, one change a person approved, through the change gate
+    (`netagent/change.py`: the hold file, the guard, then the command)."""
     if held:
         return {"allowed": False, "error": "This host's runner is held by its owner; it answers nothing."}
+    if job.get("tier") == "change":
+        if not allow_change:
+            return {"allowed": False, "error": "This host's runner was not started with --allow-change, "
+                                               "so it makes no change; it only answers diagnose questions."}
+        return change.run(str(job.get("arg") or ""))
     verb = str(job.get("verb") or "")
     if not verb:
         return {"verbs": diag.verbs()}
     return diag.run(verb, str(job.get("arg") or ""))
 
 
-def session(state: Path, *, held: bool, log=print) -> None:
+def session(state: Path, *, held: bool, allow_change: bool = False, log=print) -> None:
     """One connection, until it closes."""
     about = json.loads((state / "runner.json").read_text())
     host, port = _split(about["endpoint"])
@@ -130,7 +137,7 @@ def session(state: Path, *, held: bool, log=print) -> None:
     stream = sock.makefile("rwb")
     try:
         hello = {"hello": VERSION, "system": platform.system(), "version": platform.release(),
-                 "library": ssl.OPENSSL_VERSION, "held": held}
+                 "library": ssl.OPENSSL_VERSION, "held": held, "changes": allow_change}
         stream.write(json.dumps(hello).encode() + b"\n")
         stream.flush()
         for raw_line in stream:
@@ -144,7 +151,7 @@ def session(state: Path, *, held: bool, log=print) -> None:
                 reply = {"pong": 1}
             elif "job" in message and isinstance(message["job"], dict):
                 job = message["job"]
-                reply = {"job": job.get("id"), "result": answer(job, held=held)}
+                reply = {"job": job.get("id"), "result": answer(job, held=held, allow_change=allow_change)}
             else:
                 continue
             stream.write(json.dumps(reply).encode() + b"\n")
@@ -157,12 +164,12 @@ def session(state: Path, *, held: bool, log=print) -> None:
             pass  # already closed by the other end; the caller dials again
 
 
-def serve(state: Path, *, held: bool, once: bool = False) -> int:
+def serve(state: Path, *, held: bool, allow_change: bool = False, once: bool = False) -> int:
     wait = 1.0
     while True:
         started = time.monotonic()
         try:
-            session(state, held=held)
+            session(state, held=held, allow_change=allow_change)
             print("Pantheon closed the connection", file=sys.stderr, flush=True)
         except RunnerExit:
             raise
@@ -186,6 +193,9 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--enroll", metavar="FILE", help="the enrollment file from Settings → Host access")
     parser.add_argument("--state-dir", default=str(DEFAULT_STATE))
     parser.add_argument("--hold", action="store_true", help="stay connected and refuse every question")
+    parser.add_argument("--allow-change", action="store_true",
+                        help="run changes a person approved in Pantheon, through the change gate "
+                             "(refused while /etc/pantheon/hold exists)")
     parser.add_argument("--once", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     state = Path(args.state_dir).expanduser()
@@ -202,7 +212,7 @@ def main(argv: Optional[list] = None) -> int:
         env = dict(os.environ, OPENSSL_CONF=str(_openssl_conf(state)), **{MARK: "1"})
         return subprocess.call([sys.executable, "-m", "netagent.runner", *(argv if argv is not None
                                                                          else sys.argv[1:])], env=env)
-    return serve(state, held=args.hold, once=args.once)
+    return serve(state, held=args.hold, allow_change=args.allow_change, once=args.once)
 
 
 if __name__ == "__main__":

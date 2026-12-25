@@ -212,10 +212,14 @@ def waiting_approvals(db, owner: str, space: Any = "all") -> list:
         # it: Allow once approves the whole action, so no line of it is cut
         # (the chat's own card shows it whole for the same reason).
         action = card.get("action") if isinstance(card.get("action"), dict) else {}
-        out.append({"task_id": task.id, "title": task.title, "run_task_id": w["task_id"],
-                    "run_id": w["run_id"], "approval_id": card["approval_id"], "tool": tool,
-                    "question": f"{task.title}: allow {tool}?",
-                    "why": str(card.get("description") or ""),
-                    "lead": lead_name(owner, task.lead_agent),
-                    "detail": str(action.get("content") or "")})
+        row = {"task_id": task.id, "title": task.title, "run_task_id": w["task_id"],
+               "run_id": w["run_id"], "approval_id": card["approval_id"], "tool": tool,
+               "question": f"{task.title}: allow {tool}?",
+               "why": str(card.get("description") or ""),
+               "lead": lead_name(owner, task.lead_agent),
+               "detail": str(action.get("content") or "")}
+        # `B2672`: a host fix's own reading, for its "Error detected" row.
+        if isinstance(card.get("summary"), dict):
+            row["summary"] = card["summary"]
+        out.append(row)
     return out

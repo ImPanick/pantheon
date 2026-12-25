@@ -54,6 +54,7 @@ CLIENT_DAYS = 365
 SERVER_DAYS = 730
 CA_YEARS = 10
 ASK_SECONDS = 75          # a question unanswered this long is given up
+CHANGE_SECONDS = 330      # a change may run five minutes on the host
 SEEN_SECONDS = 60         # a runner not heard from this long is not connected
 PING_SECONDS = 20
 RECHECK_SECONDS = 5       # how often a connection's host is read again
@@ -277,13 +278,13 @@ def _mark(host_id: str, connected: bool, about: Optional[Dict[str, Any]] = None)
         db.commit()
 
 
-def _queue(host_id: str, verb: str, arg: str) -> str:
+def _queue(host_id: str, verb: str, arg: str, tier: str = "diag") -> str:
     from core.database import HostJob
     job_id = uuid.uuid4().hex
     with _db() as db:
         cutoff = _naive_now() - _dt.timedelta(days=JOB_DAYS)
         db.query(HostJob).filter(HostJob.created_at < cutoff).delete(synchronize_session=False)
-        db.add(HostJob(id=job_id, host_id=host_id, tier="diag", verb=verb, arg=arg, status="queued"))
+        db.add(HostJob(id=job_id, host_id=host_id, tier=tier, verb=verb, arg=arg, status="queued"))
         db.commit()
     return job_id
 
@@ -299,7 +300,7 @@ def _claim(host_id: str) -> Optional[Dict[str, str]]:
         taken = (db.query(HostJob).filter(HostJob.id == row.id, HostJob.status == "queued")
                  .update({"status": "sent"}, synchronize_session=False))
         db.commit()
-        return {"id": row.id, "verb": row.verb, "arg": row.arg} if taken else None
+        return {"id": row.id, "tier": row.tier or "diag", "verb": row.verb, "arg": row.arg} if taken else None
 
 
 def _finish(job_id: str, result: Dict[str, Any]) -> None:
@@ -332,14 +333,21 @@ def _shape(answer: Any) -> Dict[str, Any]:
     return answer
 
 
+async def run_change(host: Dict[str, Any], command: str) -> Dict[str, Any]:
+    """`B2672`. One approved change, run by `host`'s runner through its change
+    gate (`netagent/change.py`), which it answers only when started with
+    `--allow-change`. Never raises."""
+    return await run(host, "", command, tier="change", timeout=CHANGE_SECONDS)
+
+
 async def run(host: Dict[str, Any], verb: str, arg: str = "", *,
-              timeout: float = ASK_SECONDS) -> Dict[str, Any]:
+              timeout: float = ASK_SECONDS, tier: str = "diag") -> Dict[str, Any]:
     """Ask `host`'s runner one diagnose question (no verb: its list). Never raises."""
     state = await asyncio.to_thread(link, host["id"])
     if not state["connected"]:
         return {"error": f"“{host['name']}”'s runner is not connected. Start it there with "
                          "`python3 -m netagent.runner`.", "exit_code": 1}
-    job_id = await asyncio.to_thread(_queue, host["id"], str(verb or ""), str(arg or ""))
+    job_id = await asyncio.to_thread(_queue, host["id"], str(verb or ""), str(arg or ""), tier)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         answer = await asyncio.to_thread(_result, job_id)
@@ -389,6 +397,7 @@ async def _converse(host: Dict[str, Any], peer: Dict[str, str],
     hello = await _line(reader, 30)
     about = {k: str(hello.get(k) or "")[:200] for k in ("system", "version", "library")}
     about["held"] = bool(hello.get("held"))
+    about["changes"] = bool(hello.get("changes"))
     about["address"] = peer.get("address", "")
     await asyncio.to_thread(_mark, host["id"], True, about)
     await _send(writer, {"welcome": host["name"]})
@@ -405,7 +414,7 @@ async def _converse(host: Dict[str, Any], peer: Dict[str, str],
         if job:
             await _send(writer, {"job": job})
             while True:
-                answer = await _line(reader, ASK_SECONDS)
+                answer = await _line(reader, CHANGE_SECONDS if job.get("tier") == "change" else ASK_SECONDS)
                 if answer.get("job") == job["id"]:
                     break
             await asyncio.to_thread(_finish, job["id"], answer.get("result"))
