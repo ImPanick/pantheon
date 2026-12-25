@@ -294,13 +294,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         body = self._body()
         command = str(body.get("command") or "")
-        result = host_exec.run(
-            command,
-            policy=self.exec_policy,
-            elevated=bool(body.get("elevated")),
-            timeout=body.get("timeout"),
-            cwd=(str(body.get("cwd")) if body.get("cwd") else None),
-        )
+
+        def _execute(line: str, most: Optional[int] = None) -> Dict:
+            return host_exec.run(
+                line,
+                policy=self.exec_policy,
+                elevated=bool(body.get("elevated")),
+                timeout=most or body.get("timeout"),
+                cwd=(str(body.get("cwd")) if body.get("cwd") else None),
+            )
+        # `B2728`. A change with a timer, and the word to keep it: each command
+        # in it runs as any other does here, by the same policy.
+        result = (host_change.guarded(command, _execute, detach=False) if command.startswith("@")
+                  else _execute(command))
         if not result.get("allowed"):
             # 403 for a refusal, so it reads the same way an allowlist refusal
             # does and a caller has one shape to handle.
@@ -330,6 +336,10 @@ def serve(*, bind: str = DEFAULT_BIND, port: int = DEFAULT_PORT,
         print(f"  {state / 'token.json'}, which holds only its hash.")
         print("=" * 68 + "\n", flush=True)
 
+    if exec_policy.enabled:
+        # `B2728`. A change left waiting when this agent last stopped is put back.
+        from netagent import change as host_change
+        host_change.resume(lambda line: host_exec.run(line, policy=exec_policy))
     if allowlist.rejected:
         # Loud, because a typo in a security boundary that silently narrows it is
         # the kindest possible failure and still the wrong one.

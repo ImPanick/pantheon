@@ -16,6 +16,15 @@ host**, and it holds three lines Pantheon cannot move:
   * **The account.** It runs as the change account the host's setup made, which
     may run as root only the commands its sudoers drop-in lists (`sudo -n`).
 
+**The timer** (`B2728`). A change that can cut the way in (a firewall rule, a
+route, the SSH service) is sent with how to put it back, and this file arms that
+here before the change runs: unless Pantheon reaches the host again and says to
+keep it, the host puts it back by itself. The way network gear has long done it
+("commit confirmed"), and the only one that works when the change locked
+everyone out. Sent as the one command `@guarded {json}`; `@keep <id>` keeps it
+and `@state <id>` says what became of it. An older copy of this file runs
+neither: the shell has no command by that name, so nothing changes.
+
 It is the forced command of a change certificate (`SSH_ORIGINAL_COMMAND`), the
 command Tailscale SSH is sent (its argument), and what the runner calls for a
 change job. Stdlib only; prints one JSON object.
@@ -25,10 +34,14 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
+import signal
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 try:
     from netagent import guard
@@ -43,6 +56,13 @@ TIMEOUT_SECONDS = 300
 MAX_OUTPUT_CHARS = 12_000
 HELD = ("This host is held by its owner (/etc/pantheon/hold exists), so it makes no change. "
         "Remove that file there to let changes through again.")
+
+
+#: How long a change waits to be kept before the host puts it back.
+GUARD_SECONDS = (20, 600)
+GUARD_DIR = ".pantheon-guard"
+GUARD_KEPT_SECONDS = 7 * 86400
+_GUARD_ID = re.compile(r"^[0-9a-f]{32}\Z")
 
 
 def held(paths: Optional[Sequence[Path]] = None) -> bool:
@@ -62,11 +82,16 @@ def _argv(command: str) -> List[str]:
 
 
 def run(command: str, *, hold_paths: Optional[Sequence[Path]] = None, also_held: bool = False,
-        timeout: int = TIMEOUT_SECONDS) -> Dict[str, object]:
-    """Run one change. Never raises; `allowed` False carries the sentence."""
+        timeout: int = TIMEOUT_SECONDS, detach: bool = False) -> Dict[str, object]:
+    """Run one change. Never raises; `allowed` False carries the sentence.
+    `detach`: this process ends with its answer, so a timer is a process of its
+    own."""
     command = str(command or "").strip()
     if also_held or held(hold_paths):
         return {"allowed": False, "error": HELD, "held": True}
+    if command.startswith("@"):
+        return guarded(command, lambda c, most=timeout: run(c, hold_paths=hold_paths, timeout=min(most, timeout)),
+                       detach=detach)
     verdict = guard.check(command)
     if not verdict.allowed:
         return {"allowed": False, "error": verdict.reason, "rule": verdict.rule}
@@ -74,21 +99,215 @@ def run(command: str, *, hold_paths: Optional[Sequence[Path]] = None, also_held:
                                                          "LOGNAME", "SYSTEMROOT", "TZ")}
     env.setdefault("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
     try:
-        done = subprocess.run(_argv(command), capture_output=True, text=True, timeout=timeout,
-                              env=env, stdin=subprocess.DEVNULL, errors="replace")
+        code, out, err = finish(_argv(command), timeout, env=env)
     except subprocess.TimeoutExpired as late:
-        return {"allowed": True, "exit_code": 124, "timed_out": True,
-                "output": _truncate(str(late.stdout or "")), "stderr": f"stopped after {timeout} seconds"}
+        return {"allowed": True, "exit_code": 124, "timed_out": True, "output": _truncate(str(late.output or "")),
+                "stderr": f"stopped after {timeout} seconds"}
     except OSError as e:
         return {"allowed": True, "exit_code": 127, "output": "", "stderr": f"could not start: {e}"}
-    return {"allowed": True, "exit_code": done.returncode, "output": _truncate(done.stdout),
-            "stderr": _truncate(done.stderr)}
+    return {"allowed": True, "exit_code": code, "output": _truncate(out), "stderr": _truncate(err)}
+
+
+def finish(argv: List[str], timeout: float, *, env: Dict[str, str], cwd: Optional[str] = None) -> Tuple[int, str, str]:
+    """Run `argv` to its end: `(exit code, output, errors)`. Past `timeout` it and
+    all it started are ended before `TimeoutExpired` is raised, so nothing it was
+    still doing lands after what comes next."""
+    proc = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                            stdin=subprocess.DEVNULL, errors="replace", start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise subprocess.TimeoutExpired(argv, timeout, output=_stop(proc)) from None
+    return proc.returncode, out or "", err or ""
+
+
+def _stop(proc: "subprocess.Popen[str]") -> str:
+    """End a command and all it started, asking first (`sudo` passes that on to
+    what it runs as root, and can't pass on a kill); what it had said."""
+    for ask in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
+        try:
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, ask)
+            else:
+                proc.terminate()
+        except OSError:
+            break       # gone already
+        try:
+            return proc.communicate(timeout=3)[0] or ""
+        except subprocess.TimeoutExpired:
+            continue
+    return ""
+
+
+# ── the timer ────────────────────────────────────────────────────────────────
+
+def _guard_dir() -> Path:
+    folder = Path.home() / GUARD_DIR
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
+def _answer(code: int, output: str, **more: object) -> Dict[str, object]:
+    return {"allowed": True, "exit_code": code, "output": output, "stderr": "", **more}
+
+
+def _refused(sentence: str) -> Dict[str, object]:
+    return {"allowed": False, "error": sentence}
+
+
+def guarded(line: str, execute: Callable[..., Dict[str, object]], *, detach: bool) -> Dict[str, object]:
+    """`@guarded {"id", "do", "undo", "seconds"}`, `@keep <id>` or `@state <id>`.
+    `execute` runs one command the way this host runs any (its hold, its guard,
+    its account). What a timer is doing is a file's name, moved in one step, so
+    a keep and a timer that meet cannot both win."""
+    verb, _, rest = line.partition(" ")
+    if verb == "@guarded":
+        try:
+            ask = json.loads(rest)
+            key, do, undo = str(ask["id"]), str(ask["do"]).strip(), str(ask["undo"]).strip()
+            seconds = min(max(int(ask.get("seconds") or 90), GUARD_SECONDS[0]), GUARD_SECONDS[1])
+        except (ValueError, KeyError, TypeError):
+            return _refused("That is not a guarded change.")
+        if detach and _ends_with_us():
+            return _refused(ENDS_WITH_US)
+        if not _GUARD_ID.match(key) or not do or not undo or do.startswith("@") or undo.startswith("@"):
+            return _refused("That is not a guarded change.")
+        # The way back is held to the same list first: one that could never run
+        # is no way back.
+        verdict = guard.check(undo)
+        if not verdict.allowed:
+            return {"allowed": False, "error": f"The way back would be refused here, so nothing was changed. "
+                                               f"{verdict.reason}", "rule": verdict.rule}
+        try:
+            folder = _guard_dir()
+            _tidy(folder)
+            armed = folder / f"{key}.armed"
+            with open(os.open(armed, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+                json.dump({"undo": undo, "until": time.time() + seconds}, f)
+            _start_timer(folder, key, undo, seconds, execute, detach)
+        except OSError as e:
+            return _refused(f"This host could not arm the way back ({e.__class__.__name__}), so nothing was changed.")
+        # It ends before the timer does, so the way back is never run first.
+        result = execute(do, max(1, seconds * 2 // 3))
+        if result.get("allowed") is False:
+            _claim(folder, key, "failed")       # refused: it never ran
+            return result
+        # One that ended badly may have cut the way in before it did, so its
+        # timer stands too. Pantheon coming back in is what stops it, and a way
+        # back is not run for a change that failed and cut nothing.
+        return {**result, "guard": key, "seconds": seconds}
+    key = rest.strip()
+    if verb not in ("@keep", "@state") or not _GUARD_ID.match(key):
+        return _refused("That is not a guarded change.")
+    if detach and _ends_with_us():
+        return _refused(ENDS_WITH_US)
+    folder = _guard_dir()
+    if verb == "@keep" and _claim(folder, key, "kept"):
+        return _answer(0, "Kept.", guard="kept")
+    state = next((p.suffix[1:] for p in folder.glob(f"{key}.*")), "unknown")
+    if state == "undone":
+        try:
+            said = json.loads((folder / f"{key}.undone").read_text()).get("result") or {}
+        except (OSError, ValueError):
+            said = {}
+        ok = said.get("exit_code") == 0
+        return _answer(1, "The host put it back." if ok else "The host tried to put it back, and that failed.",
+                       guard="undone" if ok else "undo_failed")
+    return _answer(0 if state == "kept" else 1, state, guard=state)
+
+
+ENDS_WITH_US = ("This host ends everything an account started when it signs out (KillUserProcesses in logind.conf), so it "
+                "can't keep a timer that puts a change back. Its owner adds this account to KillExcludeUsers there.")
+
+
+def _ends_with_us() -> bool:
+    """Whether systemd-logind would end a timer along with the sign-in that left it."""
+    try:
+        said = subprocess.run(["loginctl", "show-session", "--property=KillUserProcesses", "--property=KillExcludeUsers"],
+                              capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False        # no logind here, so nothing ends it
+    has = dict(line.split("=", 1) for line in said.splitlines() if "=" in line)
+    import pwd      # only where a process is left behind, which is never Windows
+    me = pwd.getpwuid(os.getuid()).pw_name
+    return has.get("KillUserProcesses") == "yes" and me not in has.get("KillExcludeUsers", "").split()
+
+
+def _claim(folder: Path, key: str, state: str) -> bool:
+    try:
+        os.rename(folder / f"{key}.armed", folder / f"{key}.{state}")
+        return True
+    except OSError:
+        return False
+
+
+def _tidy(folder: Path) -> None:
+    for old in folder.glob("*.*"):
+        try:
+            if time.time() - old.stat().st_mtime > GUARD_KEPT_SECONDS:
+                old.unlink()
+        except OSError:
+            continue        # gone already, or not ours: the next change looks again
+
+
+def _put_back(folder: Path, key: str, undo: str, seconds: int, execute: Callable[[str], Dict[str, object]]) -> None:
+    time.sleep(seconds)
+    if not _claim(folder, key, "undoing"):
+        return
+    result = execute(undo)
+    done = folder / f"{key}.undoing"
+    done.write_text(json.dumps({"result": {k: result.get(k) for k in ("allowed", "exit_code", "output", "stderr", "error")}}))
+    os.rename(done, folder / f"{key}.undone")
+
+
+def resume(execute: Optional[Callable[[str], Dict[str, object]]] = None) -> int:
+    """Take up the timers a runner or an agent that stopped left behind, so a
+    restart in the middle still puts the change back; how many."""
+    n = 0
+    for armed in _guard_dir().glob("*.armed"):
+        try:
+            ask = json.loads(armed.read_text())
+            left = max(0, int(float(ask["until"]) - time.time()))
+            undo = str(ask["undo"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue        # half written: its change never ran
+        _start_timer(armed.parent, armed.stem, undo, left, execute or run, False)
+        n += 1
+    return n
+
+
+def _start_timer(folder: Path, key: str, undo: str, seconds: int, execute: Callable[[str], Dict[str, object]],
+                 detach: bool) -> None:
+    """Wait, then put it back, whatever happens to the connection that asked:
+    a process of its own where this one ends with its answer (SSH), else a
+    thread of the one that stays (the runner, the network agent)."""
+    if not detach:
+        threading.Thread(target=_put_back, args=(folder, key, undo, seconds, execute), daemon=True).start()
+        return
+    if not hasattr(os, "fork"):
+        raise OSError("no way to leave a timer behind")
+    child = os.fork()
+    if child:
+        os.waitpid(child, 0)
+        return
+    os.setsid()             # the session SSH opened ends without it
+    if os.fork():
+        os._exit(0)
+    try:
+        nothing = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(nothing, fd)
+        os.closerange(3, 256)
+        _put_back(folder, key, undo, seconds, execute)
+    finally:
+        os._exit(0)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     command = " ".join(args) if args else os.environ.get("SSH_ORIGINAL_COMMAND", "")
-    result = run(command)
+    # A timer has to outlive this process, which ends with its answer.
+    result = run(command, detach=True) if command.startswith("@") else run(command)
     print(json.dumps(result))
     return 0 if result.get("allowed") and result.get("exit_code") == 0 else 1
 

@@ -263,7 +263,7 @@ def new_addresses(owner: Optional[str], words: str) -> List[str]:
     return out[:10]
 
 
-def turn_messages(owner: Optional[str], words: str) -> List[Dict[str, Any]]:
+def turn_messages(owner: Optional[str], words: str, agent: Optional[str] = None) -> List[Dict[str, Any]]:
     """What a turn is told about the person's map, or nothing when their words
     touch none of it: the entries they named, as their own material, and what
     to do with them, as Pantheon's note. `infra` reads the rest."""
@@ -272,11 +272,13 @@ def turn_messages(owner: Optional[str], words: str) -> List[Dict[str, Any]]:
     fresh = new_addresses(owner, words) if learns(owner) else []
     out, note = [], []
     if named:
+        from src.agent_tools.infra_tools import about, read_map
+        whole = read_map(owner, agent)
+        ids = {n["id"] for n in named}
         out.append(own_context_message("infrastructure map", "On their map:\n" + "\n".join(
-            f"- “{n['name']}”: {n['at'] or 'no address'}{':' + str(n['port']) if n['port'] else ''}"
-            for n in named)))
+            f"- {about(e, whole)}" for e in whole if e["id"] in ids)))
         note.append("The message names something on the person's infrastructure map. To see whether it is up, "
-                    "use `infra` with action \"check\" and its name; \"show\" gives the way in. Say what was "
+                    "use `infra` with action \"check\" and its name; \"show\" gives the way in, and \"change\" makes a change on it, as a plan they approve. Say what was "
                     "checked and what came back, and never that something is up without a check.")
     if fresh:
         note.append(f"The person gave {'an address' if len(fresh) == 1 else 'addresses'} not on their map: "
