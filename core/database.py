@@ -1581,6 +1581,82 @@ class ManagedHost(TimestampMixin, Base):
     enabled = Column(Boolean, default=True, nullable=False)
 
 
+class HostAutopilotWindow(Base):
+    """`B2681`, host-access phase H8. A time Apollo may run a set of hosts'
+    playbooks without asking (`src/host_autopilot.py`). It starts and ends
+    on its own clock (at most 14 days), covers only the hosts named, and is
+    on only while an `AutoApproveAcceptance` row (`subject = "autopilot"`,
+    `subject_id` = this id) says who accepted which warning. `state` is JSON:
+    per host, its failures and whether it was halted and why. Never deleted,
+    so what ran under it stays answerable. New table: `create_all` is its
+    migration."""
+    __tablename__ = "host_autopilot_windows"
+
+    id = Column(String, primary_key=True, index=True)
+    created_by = Column(String, nullable=False, index=True)   # the person, as signed in
+    host_ids = Column(Text, nullable=False)                    # JSON list
+    starts_at = Column(DateTime, nullable=False)
+    ends_at = Column(DateTime, nullable=False)
+    backup = Column(String, nullable=True)                     # a person paged too
+    state = Column(Text, nullable=True)                        # JSON, per host
+    ended_at = Column(DateTime, nullable=True)
+    ended_by = Column(String, nullable=True)
+    end_reason = Column(String, nullable=True)
+    digest_at = Column(DateTime, nullable=True)                # the last daily digest sent
+    created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+
+
+class HostAutopilotAction(Base):
+    """`B2681`. One playbook Autopilot ran: which window, host and playbook,
+    with what, for which run, and how it ended. What the limits count (one in
+    flight per host, three an hour) and what the digest reads."""
+    __tablename__ = "host_autopilot_actions"
+
+    id = Column(String, primary_key=True, index=True)
+    window_id = Column(String, nullable=False, index=True)
+    host_id = Column(String, nullable=False, index=True)
+    host_name = Column(String, nullable=False)
+    playbook = Column(String, nullable=False)
+    params = Column(Text, nullable=True)                       # JSON
+    run_key = Column(String, nullable=True, index=True)        # the run (chat) it acted for
+    owner = Column(String, nullable=True)
+    started_at = Column(DateTime, default=utcnow_naive, nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+    outcome = Column(String, nullable=True)                    # fixed | failed | refused | unverified
+
+
+class HostJob(Base):
+    """`B2666`, host-access phase H3. One question for a host reached by the
+    outbound runner (`src/host_runner.py`): queued by whichever copy of
+    Pantheon was asked, claimed by the copy the runner is connected to, and
+    answered there. `result` is the host's JSON answer. New table:
+    `create_all` is its migration."""
+    __tablename__ = "host_jobs"
+
+    id = Column(String, primary_key=True, index=True)
+    host_id = Column(String, nullable=False, index=True)
+    tier = Column(String, nullable=False, default="diag")   # diag; change from H5
+    verb = Column(String, nullable=False, default="")
+    arg = Column(String, nullable=False, default="")
+    status = Column(String, nullable=False, default="queued", index=True)  # queued, sent, done
+    result = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
+                        nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+
+
+class HostRunnerLink(Base):
+    """`B2666`. When a host's runner was last connected, and what it said of
+    itself: kept apart from `managed_hosts` so a heartbeat never writes over
+    an owner's edit."""
+    __tablename__ = "host_runner_links"
+
+    host_id = Column(String, primary_key=True, index=True)
+    seen_at = Column(DateTime, nullable=True)
+    connected = Column(Boolean, default=False, nullable=False)
+    about = Column(Text, nullable=True)   # JSON: system, version, library, held
+
+
 class TelemetryTarget(TimestampMixin, Base):
     """`B2621`. A device the bundled store polls through a collector (SNMP,
     blackbox, IPMI, Redfish, Proxmox) because it cannot push its own
@@ -3374,6 +3450,11 @@ class Board(TimestampMixin, Base):
     # `B2556`: the group whose budget the board's goals spend, pulse and
     # autopilot included; NULL spends no group's (`src/group_budget.py`).
     group_id      = Column(String(36), nullable=True, index=True)
+    # `B2710`: how the board's work is planned (`src/boards/planning.py`):
+    # NULL or `flow`, `agile` (sprints) or `waterfall` (phases). `sprint_days`
+    # is a new sprint's length; NULL is two weeks.
+    method        = Column(String(16), nullable=True)
+    sprint_days   = Column(Integer, nullable=True)
     members       = Column(Text, nullable=False, default="[]")
     next_number   = Column(Integer, nullable=False, default=1)
     seq           = Column(Integer, nullable=False, default=0)
@@ -3435,11 +3516,44 @@ class Card(TimestampMixin, Base):
     created_by  = Column(String, nullable=False)
     archived    = Column(Boolean, nullable=False, default=False, server_default=false())
     done_at     = Column(DateTime, nullable=True)
+    #: `B2710`: the sprint or phase the card is in (`BoardStage.id`), its size
+    #: in points, and the day its work starts (`due` is the day it ends).
+    stage_id    = Column(String(36), nullable=True, index=True)
+    points      = Column(Integer, nullable=True)
+    starts      = Column(DateTime, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("board_id", "number", name="uq_board_cards_board_number"),
         Index("ix_board_cards_board_column_rank", "board_id", "column_id", "rank"),
     )
+
+
+class BoardStage(TimestampMixin, Base):
+    """`B2710`. A stretch of a board's work, in order (`position`): a sprint on
+    an Agile board, a phase on a Waterfall one (`kind`). `state` is `planned`,
+    `active` or `done`; one stage of a board runs at a time. `starts_on` and
+    `ends_on` are calendar days (midnight UTC, `ends_on` included), set by a
+    person or when the stage starts; a planned stage with neither follows the
+    one before it for `days` (`planning.schedule`). `baseline_on` is where a
+    phase was first due to end, so a late plan can say by how much. `summary`
+    is JSON: what a finished stage got done."""
+    __tablename__ = "board_stages"
+
+    id          = Column(String(36), primary_key=True)
+    board_id    = Column(String, nullable=False, index=True)
+    owner       = Column(String, nullable=False, index=True)
+    kind        = Column(String(16), nullable=False)
+    name        = Column(String, nullable=False)
+    goal        = Column(Text, nullable=True)
+    position    = Column(Integer, nullable=False, default=0)
+    state       = Column(String(16), nullable=False, default="planned")
+    days        = Column(Integer, nullable=False, default=14)
+    starts_on   = Column(DateTime, nullable=True)
+    ends_on     = Column(DateTime, nullable=True)
+    baseline_on = Column(DateTime, nullable=True)
+    started_at  = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    summary     = Column(Text, nullable=True)
 
 
 class CardEvent(Base):
@@ -5717,6 +5831,7 @@ def init_db():
     _migrate_add_owner_ids()                     # `B2551`, before any read
     _migrate_add_apollo_keep_going_columns()
     _migrate_add_collab_board_columns()          # `B2556`
+    _migrate_add_board_planning_columns()        # `B2710`
     _migrate_add_collab_document_columns()       # `B2557`
     _migrate_add_page_layout_columns()           # `B2558`
     _migrate_add_template_scope_columns()        # `B2559`
@@ -5967,6 +6082,33 @@ def _migrate_add_collab_board_columns(bind=None):
                         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
     except Exception as e:
         logging.getLogger(__name__).warning("board and group budget columns migration failed: %s", e)
+
+
+def _migrate_add_board_planning_columns(bind=None):
+    """`B2710`. How a board is planned (`boards.method`, `sprint_days`) and a
+    card's place in the plan (`board_cards.stage_id`, `points`, `starts`).
+    `board_stages` is a new table, so `create_all` makes it. Nullable and
+    idempotent, as `B2556`'s: a board made before this is on Flow, which is
+    what it always was."""
+    bind = bind or engine
+    wanted = {"boards": (("method", "VARCHAR(16)"), ("sprint_days", "INTEGER")),
+              "board_cards": (("stage_id", "VARCHAR(36)"), ("points", "INTEGER"),
+                              ("starts", "TIMESTAMP"))}
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, ddl in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+            if "board_cards" in tables:
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_board_cards_stage_id "
+                                  "ON board_cards (stage_id)"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("board planning columns migration failed: %s", e)
 
 
 def _migrate_add_collab_document_columns(bind=None):

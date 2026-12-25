@@ -452,6 +452,9 @@ AUTH_EXEMPT_PREFIXES = ["/static"]
 import re as _re
 AUTH_EXEMPT_PATTERNS = [
     _re.compile(r"^/api/tasks/[^/]+/webhook/[^/]+/?$"),
+    # `B2663`: a set-up host's timer fetches the SSH revocation list; the path
+    # is the credential, checked by the handler, and the route is a read.
+    _re.compile(r"^/api/hosts/ssh/krl/[^/]+/?$"),
 ]
 
 def _is_auth_exempt(path: str, method: str) -> bool:
@@ -2266,6 +2269,22 @@ async def _startup_event():
     from src.telemetry_alerts import watch_loop as _telemetry_alert_watch_loop
     _as_leader(lambda: _telemetry_alert_watch_loop(auth_manager))
 
+    # `B2667`. The listener a host's outbound runner dials, when
+    # PANTHEON_RUNNER_PORT names a port; every copy listens, and the queue is
+    # the database's, so a question asked of any copy reaches the runner.
+    try:
+        from src import host_runner as _host_runner
+        await _host_runner.start()
+    except Exception:  # noqa: BLE001 — a host-access listener never stops a start
+        logger.warning("Host access: the runner listener did not start", exc_info=True)
+    # `B2681`. Autopilot's clock: windows end on time, and each sends its
+    # daily digest. Every copy ticks; only the duties lease's holder acts.
+    try:
+        from src import host_autopilot as _host_autopilot
+        _host_autopilot.start()
+    except Exception:  # noqa: BLE001
+        logger.warning("Host access: Autopilot's clock did not start", exc_info=True)
+
     # `B2621`. The device lists and credentials the store's collectors read,
     # written before the collectors start (compose waits on this app being
     # healthy), so each finds its file; empty until an admin adds a device.
@@ -2426,6 +2445,14 @@ async def _shutdown_event():
         await _leader.stop()
     except Exception as e:
         logger.warning(f"Error giving up the duties lease: {e}")
+    # `B2667`: stop the runner listener and its TLS process
+    try:
+        from src import host_runner as _host_runner
+        await _host_runner.stop()
+        from src import host_autopilot as _host_autopilot
+        await _host_autopilot.stop()
+    except Exception as e:
+        logger.warning(f"Error stopping the runner listener: {e}")
     # `B2569`: close the line to the other copies
     try:
         from src import bus as _bus

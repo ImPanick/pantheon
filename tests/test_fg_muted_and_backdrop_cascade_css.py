@@ -524,17 +524,20 @@ def test_the_three_populations_hold_at_their_counts():
     # `color:` — a pill's label, its caret and icon, a menu choice's line, the
     # unpressed Cards/List switch and the *Showing N of M* line. Text,
     # secondary on purpose.
-    # 965 -> 977, 957 -> 969 bare: My infrastructure (`B2721`, `B2723`). Six in
+    # 965 -> 967, 957 -> 959 bare: a host fix's card (`B2673`), its step's
+    # reversible/destructive tag and the check it will run, in `color:`
+    # muted. Text, secondary on purpose.
+    # 967 -> 979, 959 -> 971 bare: My infrastructure (`B2721`, `B2723`). Six in
     # `color:` (a tab, the hint, where a row is, an unchecked state, a fact's
     # label, a summary), two in `fill:` (a zone's name and a node's address,
     # both text, both a rung toward `--fg`), and four that draw the unchecked
     # mark: the list's dot and its ring, the map's dot and its blocked bar.
     # The mark always stands beside its state in words.
-    assert len(uses) == 977, f"expected 977 uses of --fg-muted, found {len(uses)}"
+    assert len(uses) == 979, f"expected 979 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 969, (
-        f"expected 969 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 971, (
+        f"expected 971 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -625,10 +628,11 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 938 -> 939: telemetry's turned-off source (above).
     # 939 -> 940: a turned-off host (above).
     # 940 -> 946: the Agents lens bar's six (above).
-    # My infrastructure (above): 946 -> 952 in `color:`, 1 -> 3 in `fill:`, and
+    # 946 -> 948: a host fix's tag and check (above).
+    # My infrastructure (above): 948 -> 954 in `color:`, 1 -> 3 in `fill:`, and
     # the unchecked mark's fill, ring and two strokes.
     assert tally == {
-        "color": 952, "border-color": 4, "background": 4, "--ctx-stroke": 3,
+        "color": 954, "border-color": 4, "background": 4, "--ctx-stroke": 3,
         "fill": 3, "border": 1, "stroke": 2,
     }, tally
 

@@ -2313,15 +2313,96 @@ no shell. There is no command to send and no address to aim, so a diagnose
 question runs without an approval card. Changing a host is a later phase,
 behind an approval for each action.
 
-**Setting one up.** On the machine, start the network agent with its diagnose
-questions on, bound where Pantheon can reach it:
+**SSH certificates (the default).** Nothing to install but what the host's
+setup script installs, and no secret stored for the host. An admin first sets
+up a certificate authority in Settings → Host access: **Make a new CA**, or
+**Import your own CA** (an OpenSSH private key, Ed25519, ECDSA or RSA of 3072
+bits or more, with its passphrase if it has one; the passphrase is used once
+and the key is sealed with the install key). Then for each host:
+
+1. Add it with *Reached by* SSH, its address and port, and press **Fetch** to
+   read its host key. Compare the fingerprint with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the machine before you
+   save; the key is pinned, and a host answering with any other is never sent
+   anything.
+2. Press **Setup script**, save it on the host, read it, and run it as root.
+   It makes the `pantheon-diag` account, installs the questions as
+   `/usr/local/bin/pantheon-diag`, trusts the CA for that account only, and
+   adds a timer that fetches the revocation list from Pantheon every five
+   minutes (so Pantheon's address must be reachable from the host).
+3. Press **Test**.
+
+Each call makes a new key, signs it for five minutes for that one host and
+that one command, and deletes it. The connection offers only post-quantum
+hybrid key exchange (`mlkem768x25519-sha256`, from OpenSSH 9.9, or
+`sntrup761x25519-sha512`, from 9.0); a host with neither is refused rather
+than reached without it, and an admin can require ML-KEM alone. Removing a
+host revokes its certificates. To replace the CA key, press **Start a new CA
+key**, re-run each host's setup script (it then trusts both), and press
+**Finish the change**; the old key is revoked.
+
+**The runner (a host that dials Pantheon).** For a host behind NAT, or one
+whose owner will not open a port to it. Nothing listens on the host: it
+connects out to Pantheon over mutual TLS 1.3 with ML-DSA-65 certificates
+and the X25519MLKEM768 key exchange, and a side that cannot agree to that
+fails the handshake. Both ends need OpenSSL 3.5 or later (Debian 13,
+Ubuntu 26.04, RHEL 10; the Pantheon image has it); an older host is
+reached by SSH instead.
+
+1. Turn the listener on: set `PANTHEON_RUNNER_PORT=7443` and publish that
+   port (in Docker, `"7443:7443"` under the app's `ports`), then restart.
+   If hosts reach Pantheon at another name or port (NAT), set
+   `PANTHEON_RUNNER_ADDRESS=host:port` too.
+2. Add the host with *Reached by* Runner, and press **Enroll**. The file it
+   shows holds that host's new private key and is shown once; enrolling
+   again refuses the one before.
+3. On the host, with this repository's `netagent` folder:
+   `python3 -m netagent.runner --enroll pantheon-runner.txt`, delete the
+   file, then keep `python3 -m netagent.runner` running (a systemd unit or
+   a scheduled task). `--hold` keeps it connected and refusing every
+   question.
+
+**Tailscale SSH.** For hosts already on your tailnet: Pantheon joins it as
+`tag:pantheon`, and your tailnet policy decides which hosts it reaches and as
+which account, so Pantheon holds no key for them.
+
+1. In the Tailscale admin console, make a tagged auth key for `tag:pantheon`
+   (Settings → Keys) and give the tag an owner in your policy.
+2. In `.env`: `COMPOSE_PROFILES=tailscale`, `PANTHEON_TAILSCALE_AUTHKEY=` that
+   key and `PANTHEON_TAILSCALE_SOCKS=127.0.0.1:1055`, then
+   `docker compose up -d`. The `tailscale` sidecar shares the app's network
+   namespace and offers its SOCKS5 proxy on the app's loopback only. A native
+   install already on the tailnet skips this step and leaves those blank.
+3. Allow Pantheon in, as an unprivileged account and with `accept` (not
+   `check`, which asks a person to sign in again and cannot serve Autopilot):
+
+   ```json
+   "ssh": [{"action": "accept", "src": ["tag:pantheon"],
+            "dst": ["tag:server"], "users": ["pantheon-diag"]}]
+   ```
+
+4. Add the host with *Reached by* Tailscale SSH, its tailnet name and that
+   login, press **Fetch** for its key (read through the tailnet), compare it
+   on the machine, save, then press **Setup script** and run it there as root
+   (it makes the account and installs the questions; it does not touch `sshd`
+   or Tailscale), and **Test**.
+
+Tailscale SSH does not go through `sshd`, so no command is forced on the
+host: Pantheon sends only `pantheon-diag` and its question, and the account
+being unprivileged is what limits it. The SSH key exchange is still hybrid
+or nothing, on top of WireGuard's own hybrid ML-KEM handshake, which needs
+Tailscale 1.106 or newer on the host (`tailscale version` there; Pantheon
+cannot read a peer's version).
+
+**The network agent.** On the machine, start the network agent with its
+diagnose questions on, bound where Pantheon can reach it:
 
 ```
 python -m netagent.server --allow-diag --bind 0.0.0.0
 ```
 
 It prints a token once. In Settings → Host access, give the host a name
-(`r430`), the agent's address (`http://10.0.0.5:7010`) and that token, and,
+(`r430`), *Reached by* Network agent, the agent's address (`http://10.0.0.5:7010`) and that token, and,
 under *Telemetry calls it*, the `instance` names your Prometheus uses for it
 (`10.0.0.5:9100`). Press **Test**: it asks the host which questions it
 answers. The token is sealed at rest and never shown again. The network
@@ -2331,12 +2412,76 @@ admins.
 **Who.** Reaching hosts needs *Reach hosts* (`can_use_hosts`) in Settings →
 Users; admins always may. A person sets up and reaches their own hosts; an
 admin sees every host and may give one to a person or a group, whose members
-all reach it.
+all reach it. A group's owner or manager sets up hosts for their group too.
+
+**Groups.** On a group's host, the group's owners and managers may approve
+fixes and its members may only diagnose. Under the host in Settings → Host
+access, the group's owner (or an admin) can let a member fix it or keep a
+manager to diagnosing; *As the role gives* puts them back. Fixing still needs
+*Fix hosts* in Settings → Users.
+
+**Ways in.** Settings → Host access → *Ways in*: an admin ticks the ways in
+hosts may use, and each group's owner can narrow them for the group's hosts.
+A host whose way in is turned off is not asked until it is turned back on, or
+the host is moved to another way in.
+
+**Telemetry by group.** In Settings → Telemetry, *Who may read it* grants a
+source to groups. Then only an admin or someone in one of them reads it,
+through the agent and the Hosts card, so a group's alert lead reads the
+group's own sources. With nothing ticked, everyone allowed to read telemetry
+reads it, as before.
 
 **Alerts.** When an alert opens an Apollo goal (Settings → Telemetry →
-Alerts) and its `instance` names a host, the goal's lead is told to ask that
-host too, and its tools include `host`. It still only reads: a fix is a
-question for you.
+Alerts) and its `instance` names a host, the goal is that host owner's (on a
+group's host, the first of the group who may fix it), its lead asks the host
+too, and it proposes the fix.
+
+**Fixes: "Error detected".** A fix is a card, in the chat or Apollo's pane
+and as a push: *Error detected on r430: /var at 94%, full in about 6 hours*,
+the exact commands in order, each marked reversible or destructive, and the
+check that proves it worked. **Approve** (or **Resolve all**, for several
+steps) runs exactly those commands, once; **Edit** sends the lead your
+corrected steps and it comes back as a new card; **Dismiss** runs nothing.
+Every fix asks, every time: no earlier yes, Auto, Computer Use or Apollo's
+"just do it" covers one. The lead then reads the check and the alert again,
+and proposes the next fix if it is not fixed.
+
+- **Who:** a host's owner holding *Fix hosts* (`can_change_hosts`) in
+  Settings → Users, or an admin. On a group's host, everyone the group lets
+  fix it gets the push and sees the card in Apollo's pane, and the first
+  answer counts; the rest find it already answered.
+- **On the host:** each command runs through the change gate
+  (`/usr/local/bin/pantheon-change`, installed by the setup script) as the
+  `pantheon-change` account. It refuses everything while
+  `/etc/pantheon/hold` exists (`touch` it to stop Pantheon changing that
+  machine; the network agent's `/exec` honours it too), asks the compiled
+  guard, and may run as root only what you list under *Fixes may run as
+  root*, one command per line, written into
+  `/etc/sudoers.d/pantheon-change` (re-run the setup script after changing
+  the list). A runner makes changes only when started with
+  `--allow-change`.
+- **Playbooks:** under the host, *Playbooks* ticks named fixes (restart a
+  service, trim the journal, start a Proxmox VM or container, restart a
+  Docker container, and more) and lists the host's services, containers and
+  Proxmox ids they may name. A playbook runs only its fixed commands, with a
+  value from those lists, then its check, so its card is quick to read; the
+  lead proposes one when it fits. A host's own playbooks are JSON (name,
+  title, params, steps, check); a step run as root starts `sudo -n` and names
+  its program by full path. Every command they can run as root goes into the
+  host's sudoers list, so re-run the setup script after changing them.
+- **Autopilot (while you are away):** Settings → Host access → *Autopilot*
+  turns on a window over hosts you may fix, for up to 14 days, after you
+  read and accept its warning (it needs *Auto-approve* and *Autopilot hosts*
+  in Settings → Users). Inside it, Apollo plays those hosts' playbooks
+  without asking, never one that removes things, at most 3 an hour per host
+  and one host per alert; anything else still asks. A failed check, a host
+  that refuses, or two failed fixes stop it on that host and page you (and
+  the backup you named). Every change is a notice with *Turn Autopilot off*
+  on it, and you get a daily digest. Apollo's pane, Settings, an admin's
+  *Turn every window off* and the host's `/etc/pantheon/hold` all stop it.
+- **Record:** each command, its exit code and who approved it is a row in
+  the hash-chained access audit, as are setting up, editing and removing a
+  host, a group's per-person rights, the ways in, and a source's grants.
 
 ---
 

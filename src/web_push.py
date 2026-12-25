@@ -472,10 +472,18 @@ def approval_message(pending: Any) -> Dict[str, Any]:
         first = first[:139] + "…"
     words = _tool_words(tool)
     approval_id = str(getattr(pending, "approval_id", "") or "")
+    title, body = "Pantheon is asking before it acts", (f"{words}: {first}" if first else words)
+    from src.tool_approvals import card_summary
+    summary = card_summary(tool, content)
+    if summary:
+        # `B2672`. A host fix says what is wrong first.
+        n = len(summary["steps"])
+        title = f"Error detected on {summary['host']}"[:120]
+        body = f"{summary['found']} · {n} command{'s' if n != 1 else ''} to approve"[:240]
     return {
         "type": "tool_approval",
-        "title": "Pantheon is asking before it acts",
-        "body": f"{words}: {first}" if first else words,
+        "title": title,
+        "body": body,
         "tool": tool,
         "approval_id": approval_id,
         "session_id": str(getattr(pending, "session_id", "") or ""),
@@ -508,17 +516,45 @@ _pending_tasks: set = set()
 async def _push_approval(pending: Any) -> None:
     try:
         ttl = max(30, int(float(getattr(pending, "expires_at", 0) or 0) - time.time()))
-        await send_to_owner(getattr(pending, "owner", ""), approval_message(pending),
-                            ttl=ttl, urgency="high")
+        owner = getattr(pending, "owner", "")
+        message = approval_message(pending)
+        if has_devices(owner):
+            await send_to_owner(owner, message, ttl=ttl, urgency="high")
+        # `B2675`. A fix on a group's host reaches everyone who may fix it.
+        # Theirs opens Pantheon, where Apollo lists the card; the chat's own
+        # answer is the owner's.
+        for other in await _fixers_besides(pending, owner):
+            await send_to_owner(other, dict(message, can_answer=False), ttl=ttl, urgency="high")
     except Exception:
         logger.exception("Web Push: could not send a tool approval")
+
+
+async def _fixers_besides(pending: Any, owner: str) -> list:
+    import asyncio
+    from src.tool_approvals import card_summary
+    summary = card_summary(str(getattr(pending, "tool_name", "") or ""),
+                           str(getattr(pending, "content", "") or ""))
+    if not summary:
+        return []
+    from src import hosts as H
+    host = await asyncio.to_thread(H.fix_host, summary, owner)
+    if not host or not host.get("group_id"):
+        return []
+    people = await asyncio.to_thread(H.changers, host)
+    return [p for p in people if p.lower() != str(owner or "").lower()]
 
 
 def on_approval_created(pending: Any) -> None:
     """`tool_approvals` listener: a card that waits on a person reaches their
     devices. Cards with no chat (the skill tester's) have nowhere to answer."""
-    if not getattr(pending, "session_id", "") or not has_devices(getattr(pending, "owner", "")):
+    if not getattr(pending, "session_id", ""):
         return
+    if not has_devices(getattr(pending, "owner", "")):
+        # `B2675`: a fix card may still reach the rest of a group.
+        from src.tool_approvals import card_summary
+        if not card_summary(str(getattr(pending, "tool_name", "") or ""),
+                            str(getattr(pending, "content", "") or "")):
+            return
     _run_soon(_push_approval(pending))
 
 

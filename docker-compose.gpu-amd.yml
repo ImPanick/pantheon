@@ -63,6 +63,13 @@ services:
       - CHROMADB_HOST=chromadb
       - CHROMADB_PORT=8000
       - DATABASE_URL=${DATABASE_URL:-sqlite:///./data/app.db}
+      # `B2668`. The port hosts' runners dial, off when blank; publish it too
+      # (docs/setup.md § Host access), and where hosts reach it if not here.
+      - PANTHEON_RUNNER_PORT=${PANTHEON_RUNNER_PORT:-}
+      - PANTHEON_RUNNER_ADDRESS=${PANTHEON_RUNNER_ADDRESS:-}
+      # `B2669`. With the `tailscale` profile: 127.0.0.1:1055, the sidecar's
+      # proxy into the tailnet, for hosts reached by Tailscale SSH.
+      - PANTHEON_TAILSCALE_SOCKS=${PANTHEON_TAILSCALE_SOCKS:-}
       # Ignored since 0.2.0: there is always a sign-in (`D-2026-10-07-02` §2).
       # Passed through only so a value left in `.env` is named once in the log.
       # Who may make their own account is Settings > Users, off by default.
@@ -327,6 +334,37 @@ services:
       - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./docker/prometheus/rules:/etc/prometheus/rules:ro
       - ${APP_DATA_DIR:-./data}/telemetry-targets:/etc/prometheus/targets:ro,z
+    restart: unless-stopped
+
+  # `B2669`, host-access phase H4. Pantheon on your tailnet, for hosts reached
+  # by Tailscale SSH. Off until asked for (`--profile tailscale`, or
+  # `COMPOSE_PROFILES=tailscale`), with PANTHEON_TAILSCALE_AUTHKEY (a tagged
+  # auth key for tag:pantheon) and PANTHEON_TAILSCALE_SOCKS=127.0.0.1:1055 in
+  # .env. It shares the app's network namespace and runs in userspace, so its
+  # SOCKS5 proxy listens on the app's loopback and nothing else on this
+  # network can use it; no capability, no device, no published port. What the
+  # tailnet lets Pantheon reach, and as which account, is your tailnet
+  # policy's. v1.106.6 (sha256:b6f00ab1…94f45, read 2026-12-22) is the newest
+  # stable release, with WireGuard's hybrid ML-KEM handshake on by default.
+  # Recreate it after recreating the app (`docker compose up -d`).
+  tailscale:
+    image: docker.io/tailscale/tailscale:v1.106.6
+    profiles: ["tailscale"]
+    network_mode: "service:pantheon"
+    environment:
+      - TS_AUTHKEY=${PANTHEON_TAILSCALE_AUTHKEY:-}
+      - TS_HOSTNAME=${PANTHEON_TAILSCALE_HOSTNAME:-pantheon}
+      - TS_EXTRA_ARGS=--advertise-tags=tag:pantheon
+      - TS_USERSPACE=true
+      - TS_SOCKS5_SERVER=127.0.0.1:1055
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_ACCEPT_DNS=false
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    cap_drop: ["ALL"]
+    depends_on:
+      pantheon:
+        condition: service_started
     restart: unless-stopped
 
   # `B2621`. The collectors that poll gear which cannot push its own telemetry
@@ -706,6 +744,7 @@ services:
 
 volumes:
   searxng-data:
+  tailscale-state:
   chromadb-data:
   ntfy-cache:
   telemetry-data:

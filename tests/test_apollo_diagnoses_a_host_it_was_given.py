@@ -191,7 +191,8 @@ def world(tmp_path, monkeypatch):
     import src.secret_storage as ss
     engine = create_engine(f"sqlite:///{tmp_path / 'h.db'}", connect_args={"check_same_thread": False},
                            poolclass=NullPool)
-    cdb.Base.metadata.create_all(engine, tables=[cdb.ManagedHost.__table__])
+    cdb.Base.metadata.create_all(engine, tables=[cdb.ManagedHost.__table__, cdb.Group.__table__,
+                                                 cdb.GroupMember.__table__])
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(cdb, "SessionLocal", factory)
     monkeypatch.setattr(ss, "_KEY_PATH", tmp_path / ".app_key")
@@ -283,7 +284,8 @@ def test_an_alerts_goal_names_the_host_and_its_lead_may_ask_it(world):
 @pytest.fixture()
 def may(monkeypatch):
     allowed = {"ada": True, "root": True}
-    monkeypatch.setattr(H, "may_use", lambda user: allowed.get(user, False))
+    monkeypatch.setattr(H, "may_use", lambda user, privilege=H.PRIVILEGE:
+                        privilege == H.PRIVILEGE and allowed.get(user, False))
     monkeypatch.setattr(HT, "_admin", lambda owner: owner == "root")
     return allowed
 
@@ -335,7 +337,11 @@ def test_the_tool_is_wired_through_every_surface():
     assert "host" in BUILTIN_TOOL_DESCRIPTIONS and "host" in loop.TOOL_SECTIONS
     assert set(_ACTION_CAPABILITIES["host"]) == set(HT.ACTIONS)
     assert "host" in PLAN_MODE_READONLY_TOOLS
+    # `B2673`: every action but `fix` is a diagnose question. A fix is the
+    # widest kind, and plan mode refuses it at the dispatcher.
     for action in HT.ACTIONS:
+        if action in HT.CHANGES:
+            continue
         caps = _ACTION_CAPABILITIES["host"][action]
         assert not ({ToolEffect.WRITE_PRIVATE, ToolEffect.EXTERNAL_SIDE_EFFECT,
                      ToolEffect.DESTRUCTIVE, ToolEffect.EXECUTE_CODE} & set(caps.effects))
@@ -366,8 +372,13 @@ def test_a_person_sets_up_their_own_hosts_and_only_an_admin_gives_one_away(clien
     base, raw = live()
     ada, root, bob = {"x-user": "ada"}, {"x-user": "root"}, {"x-user": "bob"}
     assert client.get("/api/hosts", headers=bob).status_code == 403
+    # `B2675`: a group's host is set up by the group's owner or a manager;
+    # ada runs no group, so naming one is refused rather than dropped.
+    refused = client.post("/api/hosts", headers=ada, json={"name": "r430", "address": base, "secret": raw,
+                                                           "group_id": "g9"})
+    assert refused.status_code == 403
     r = client.post("/api/hosts", headers=ada, json={"name": "r430", "address": base, "secret": raw,
-                                                      "owner": "bob", "group_id": "g9"})
+                                                      "owner": "bob"})
     assert r.status_code == 200, r.text
     host = r.json()["host"]
     assert host["owner"] == "ada" and host["group_id"] == ""

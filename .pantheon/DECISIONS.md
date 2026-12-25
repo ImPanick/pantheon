@@ -4486,6 +4486,162 @@ the code, but a dependency could start to, so the window is thirty days, as `orj
 A fixed Pillow release (pin it, delete the entry; the audit fails on a stale entry), any caller of
 `ImageMath` with a divide or modulo, or the review date.
 
+---
+
+## D-2026-12-22-02 — SSH reaches a host by a five-minute certificate, which amends `D-2026-09-11-01`
+
+*Rows `B2663`–`B2665`, phase H2 of the host-access plan. The owner, 2026-12-19, on the plan's three
+ways in: "Why not options for all 3?"; 2026-12-22: "Knock them out, and you have my yes on SSH
+certificates - imports." And 2026-12-20: "All encryption should incorporate post-quantum".*
+
+**Decided:** Pantheon may reach a host over SSH, but only with a certificate it signs for one call.
+`D-2026-09-11-01` refused *host SSH credentials in the container* because such a credential
+*survives the container and works from anywhere*. A certificate made this way is neither, so the
+refusal stands for stored keys and does not cover this:
+
+- **It does not survive.** A new key pair is made for each call, signed for five minutes (one minute
+  back for clock skew) and deleted with the call's folder. What Pantheon keeps is the CA's private
+  key, sealed with the install key like every other secret, never shown again, and never on a host.
+- **It does not work from anywhere.** The principal is the host (`pantheon-diag-<id>`), so a
+  certificate for one host opens no other; it carries `force-command` of the diagnose table, so it
+  runs nothing else; it carries no PTY or forwarding; and an admin can pin `source-address`.
+- **A host decides what it trusts**, on its side of the boundary: its setup script, which its owner
+  reads and runs as root, trusts the CA for one account through `AuthorizedPrincipalsFile` and reads
+  a revocation list that a timer fetches every five minutes. Removing a host revokes its key id; a
+  replaced or rolled-over CA key is revoked by key.
+- **Post-quantum or nothing.** A call offers only hybrid key exchange (`mlkem768x25519-sha256`,
+  `sntrup761x25519-sha512`), and a host that agrees to none is refused, not reached classically. An
+  admin can require ML-KEM alone. OpenSSH has no released post-quantum signature, so the CA and
+  certificates are Ed25519 (or the owner's imported key); what a recording could later break is the
+  session key, and that is the half protected now.
+- **Imports.** An admin may import the owner's own CA (Ed25519, ECDSA, or RSA of 3072 bits or more,
+  passphrase taken once and stripped), so hosts already trusting it need no new key.
+
+**What it costs:** a host keeps a trust line and a timer it did not have, and a stolen CA key signs
+for every host until it is rolled over — the same blast radius as the install key that seals it.
+**What would reopen it:** a released OpenSSH post-quantum signature (move the CA to it), or a need
+for any tier but diagnose (H5 adds a change tier through its own principal and its own approval).
+
+---
+
+## D-2026-12-22-03 — the outbound runner requires ML-KEM through a TLS process of its own
+
+*Rows `B2666`–`B2668`, phase H3 of the host-access plan. The owner, 2026-12-22: "Knock them out";
+2026-12-20: "All encryption should incorporate post-quantum".*
+
+**Decided:** a host that dials Pantheon does so over mutual TLS 1.3 with ML-DSA-65 certificates from
+a runner CA Pantheon keeps sealed, and the key exchange must be X25519MLKEM768: a runner or a
+listener that cannot agree to it fails the handshake. Both ends therefore need OpenSSL 3.5; a host
+without it is reached by SSH (`D-2026-12-22-02`), which needs only OpenSSH 9.0 for sntrup761.
+
+**Why a process of its own.** Python 3.14's `ssl` cannot set key-exchange groups
+(`SSLContext.set_groups` is 3.15) and OpenSSL 3.5 still accepts X25519 when asked. The only way to
+require the hybrid group today is OpenSSL's configuration (`Groups = X25519MLKEM768`), which is
+process-wide; Pantheon's own process makes TLS connections that must not be narrowed (a model
+server, a mail server, Postgres). So the listener is `src/host_runner_tls.py`, a stdlib process
+started with that configuration, holding only its certificate, and relaying each connection to
+Pantheon on loopback with the peer's name and serial and a per-start secret. The runner does the
+same on the host by starting itself again. When the image moves to Python 3.15, `set_groups` is used
+in both places as well; the process stays, because it costs little and keeps the listener's key out
+of Pantheon's memory.
+
+**What it costs:** a port to publish, a second process, and OpenSSL 3.5 on every runner host.
+**What would reopen it:** Python 3.15 in the image and on hosts (fold the listener back in if
+wanted), or a reason to accept a runner without ML-KEM — which the owner's standing ask rules out.
+
+---
+
+## D-2026-12-22-04 — a host fix asks every time, and is approved once, as a whole
+
+*Rows `B2672`–`B2674`, phase H5 of the host-access plan. The owner, 2026-12-19: "Apollo, post card
+creation, can also alert the user "error detected" and can resolve any/all issues as need be";
+2026-12-22: "Knock them out".*
+
+**Decided:** a change to a host is the `host` tool's `fix` action: the finding, the exact commands
+and the check. It waits for its own card on every rung, tainted or not, and no standing yes covers
+it: not a task's or chat's earlier yes, Auto, Computer Use, a hire's table, a person's allow rule or
+Apollo's earned trust (`tool_capabilities.asks_every_time`). The card offers `approve_once`, which
+runs exactly the sealed commands and lifts the gate for nothing after them, and Dismiss; Edit is a
+dismissal plus the corrected steps sent back, which return as a new card because the seal binds the
+commands. On the host the change runs through `netagent/change.py`: the hold file, the compiled
+guard, then the command as the change account, root only through its sudoers list.
+
+**Why every time.** What a fix runs was written by a model that read the alert text and the host's
+own logs, both outside content. Autopilot (phase H8) is the one way past, and only through
+playbooks.
+
+**What it costs:** a card per fix, also for someone who would trust Apollo with more. **What would
+reopen it:** Autopilot, which is its own decision.
+
+## D-2026-12-22-05 — a group's fix card is answered by anyone the group lets fix the host
+
+*Rows `B2675`–`B2677`, phase H6 of the host-access plan, as approved on 2026-12-22 ("Knock them
+out"): "A group-owned host's card goes to its members with change rights, and the first to answer
+wins."*
+
+**Decided:** on a group's host, the group's owners and managers may approve fixes and its members
+may diagnose; the group's owner (or an admin) changes that per person and per host, and *Fix hosts*
+(`can_change_hosts`) is still required. An alert on a group's host opens the goal of the first of
+them (owners first, by when they joined). `POST /api/tasks/{id}/runs/{run_id}/answer`, until now
+the task owner's alone, also takes an answer from someone else, for one kind of card only: a
+`host` fix, on a group's host, that this person may fix as the run's owner would resolve it
+(`hosts.may_answer_fix`). The approval stays sealed to the owner, single use and bound to the exact
+commands, so the first answer wins and every later one is a 409. A member's answer is an
+access-audit row naming who answered whose run. Nothing else about another person's run is
+readable or answerable.
+
+**Why not the goal owner alone:** a group runs a host together, and a fix that waits on one person
+who is away is the outage the group exists to avoid.
+
+**What it costs:** whoever answers acts in the goal owner's run, under the goal owner's reach to the
+host; the audit names them. **What would reopen it:** a fix card that should go to the group as a
+whole rather than through one member's goal, which would need group-owned goals.
+
+## D-2026-12-22-06 — a playbook's commands are known before it is proposed
+
+*Rows `B2678`–`B2680`, phase H7 of the host-access plan, as approved on 2026-12-22 ("Knock them
+out"): "Each host has named actions with fixed command templates, parameters from a fixed set, and
+a verify check … Under Autopilot, Apollo can only pick a playbook and fill its parameters."*
+
+**Decided:** a playbook's parameters are choices from a list, never free text: the playbook's own
+(the journal's 1, 3, 7, 14 or 30 days) or one its host's owner keeps (services, containers, VM and
+container ids). So every command line a host's playbooks can produce is enumerable, and the ones
+run as root are written into the host's sudoers drop-in one by one, with no wildcard, beside the
+owner's own list (at most 200). A starter playbook's template is code; a host's own playbook is
+named by an id carrying a digest of its definition, so a card proposed before an edit is refused
+after it rather than running the new commands. A play is a fix: it asks every time, as
+`D-2026-12-22-04` decided; Autopilot (phase H8) is where a play may run without a card.
+
+**What it costs:** a host's owner lists its services and containers, and re-runs its setup script
+after changing them. **What would reopen it:** a parameter that has to be free text, such as a
+path; that would need its own escaping and its own sudoers rule, and is not offered.
+
+## D-2026-12-22-07 — Autopilot: a host's playbooks run without a card inside a window
+
+*Rows `B2681`–`B2684`, phase H8 of the host-access plan. The owner, 2026-12-19: "and can even be
+selected into an "Autopilot mode" where it automatically acts because the user is, say, on
+vacation"; 2026-12-22: "Knock them out", on the plan's defaults (decisions 2 to 5 and 9).*
+
+**Decided:** a person opens a window over named hosts, for at most 14 days. Inside it, a `host`
+`play` of one of those hosts' playbooks that removes nothing runs without a card, for the run of
+anyone who may fix that host. A `fix` of commands a model wrote, and a playbook that removes things,
+keep their card. One change in flight per host, at most 3 an hour per host, one host per run; past
+a limit the play is asked as a card. A failed step, a failed check or a refusing host stops
+Autopilot on that host until someone turns it back on, and two failed fixes do too; the person and
+their backup are paged. Turned on only by a person holding `can_auto_approve` and
+`can_autopilot_hosts`, for hosts they may fix (a group's host: its owner), on their acceptance of
+its warning (`AutoApproveAcceptance.subject = "autopilot"`), re-checked at every call; never by a
+token. Off never asks: Apollo's pane, every notice, Settings, the admin's switch for every window,
+and the host's hold file. Only the copy holding the `duties` lease acts. It is the fifth amendment
+to FORBIDDEN Part 2's post-external gate.
+
+**The adversary:** whoever wrote the alert or a log line the lead reads can choose which of a
+host's non-removing playbooks runs, with which listed value. `D-2026-12-22-06` bounds that to
+commands known in advance.
+
+**What it costs:** an outage can be met by the wrong playbook, at most three times an hour per host
+before a person is asked. **What would reopen it:** a destructive playbook under Autopilot (decision
+3 says never), or a free-form fix under it (decision 2 says never).
 
 ---
 

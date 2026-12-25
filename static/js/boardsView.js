@@ -25,6 +25,8 @@
 // view's own icons.
 
 import * as BM from './boardsModel.js';
+import * as PM from './boardsPlanModel.js';   // `B2712`
+import { createPlan } from './boardsPlan.js';
 import { STOP_GLYPH, chevronGlyph } from './icons.js';
 import { offerPeople } from './peoplePicker.js';   // `B2552`
 import { offerMentions } from './mentions.js';   // `B2555`
@@ -45,6 +47,9 @@ const ICONS = {
   up: _SVG(chevronGlyph('up')),   // the one chevron (`icons.js`)
   issue: _SVG('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="1.8"/>'),
   board: _SVG('<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>'),
+  next: _SVG(chevronGlyph('right')),
+  plan: _SVG('<path d="M4 6h9M8 12h9M12 18h8"/>'),
+  calendar: _SVG('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
   columns: _SVG('<rect x="3.5" y="4.5" width="5" height="15" rx="1.5"/><rect x="10.5" y="4.5" width="5" height="15" rx="1.5"/><path d="M17.5 4.5h3v15h-3"/>'),
   list: _SVG('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/>'),
 };
@@ -283,8 +288,9 @@ export function createBoardView(host, opts = {}) {
   const layoutSeg = _el('div', 'bd-seg bd-layouts');
   layoutSeg.setAttribute('role', 'radiogroup');
   layoutSeg.setAttribute('aria-label', 'Layout');
-  const layoutBtns = [['columns', 'Columns'], ['list', 'List']].map(([v, words]) => {
-    const b = _btn('bd-seg-b is-icon', '', () => setLayout(v), { icon: v, label: `Show as ${words.toLowerCase()}` });
+  const layoutBtns = [['columns', 'Show as columns'], ['list', 'Show as list'], ['plan', 'Plan: epics, sprints and phases'],
+    ['calendar', 'Calendar: what falls on which day']].map(([v, words]) => {
+    const b = _btn('bd-seg-b is-icon', '', () => setLayout(v), { icon: v, label: words });
     b.setAttribute('role', 'radio');
     b.dataset.v = v;
     layoutSeg.appendChild(b);
@@ -297,13 +303,22 @@ export function createBoardView(host, opts = {}) {
   const listEl = _el('div', 'bd-list');
   listEl.setAttribute('role', 'list');
   listEl.hidden = true;
+  // `B2712`: the running sprint or phase over the board, the plan, the month.
+  const nowEl = _el('div', 'bd-nows');
+  const planEl = _el('div', 'bd-plan');
+  const calEl = _el('div', 'bd-calendar');
+  const panes = { columns: lanesEl, list: listEl, plan: planEl, calendar: calEl };
+  for (const n of [nowEl, planEl, calEl]) n.hidden = true;
   const empty = _el('div', 'bd-empty');
   const status = _el('p', 'bd-status');
   status.setAttribute('role', 'status');
   root.appendChild(head);
   root.appendChild(bar);
+  root.appendChild(nowEl);
   root.appendChild(lanesEl);
   root.appendChild(listEl);
+  root.appendChild(planEl);
+  root.appendChild(calEl);
   root.appendChild(empty);
   root.appendChild(status);
 
@@ -325,6 +340,22 @@ export function createBoardView(host, opts = {}) {
 
   const role = () => (view && view.role) || 'viewer';
   const editor = () => BM.may(role(), 'editor');
+
+  const me = () => (view && view.owner && view.role === 'owner' ? view.owner : '');
+  const plan = createPlan({
+    el: _el, btn: _btn, icon: _icon, field: _field, input: _input, select: _select, svg: _svg, ring: _ring, words: _words, api, toast,
+    fail: _fail, view: () => view, editor, filter: () => filter, openCard,
+    keep: (c) => BM.matches(c, filter, me()) && BM.shows(c, _shown(), view),
+    dialog: _dialog,
+    closeDialog: () => dialog.close(),
+    // A change made in the plan is drawn even over a line still in focus.
+    changed: async () => { await reload(); if (view) drawLanes(true); },
+    redrawCard: () => drawCard(),
+    showPlan: () => setLayout('plan'),
+  });
+  /** What the board shows now: Running only means something where sprints or
+   *  phases do, so a board without them shows All. */
+  const _shown = () => (show === 'stage' && !PM.running(view) ? 'all' : show);
 
   function _route() {
     if (opts.onRoute) opts.onRoute({ board: view ? view.id : '', card: openCardId });
@@ -396,7 +427,7 @@ export function createBoardView(host, opts = {}) {
       if (dead || !view || got.id !== view.id) return;
       view = got;
       drawHead();
-      if (!dragId) drawLanes();
+      if (!dragId && !plan.dragging()) drawLanes();
     } catch (err) {
       if (err.status === 404 || err.status === 403) { view = null; boards = []; load(''); }
     }
@@ -458,6 +489,7 @@ export function createBoardView(host, opts = {}) {
     lanesEl.hidden = true;
     listEl.replaceChildren();
     listEl.hidden = true;
+    for (const n of [nowEl, planEl, calEl]) { n.replaceChildren(); n.hidden = true; }
     bar.hidden = true;
     pilot.hidden = true;
     find.hidden = true;
@@ -478,8 +510,7 @@ export function createBoardView(host, opts = {}) {
   function drawHead() {
     if (!view) return;
     empty.hidden = true;
-    lanesEl.hidden = layout === 'list';
-    listEl.hidden = layout !== 'list';
+    for (const [k, n] of Object.entries(panes)) n.hidden = k !== layout;
     bar.hidden = false;
     pilot.hidden = false;
     find.hidden = false;
@@ -516,8 +547,14 @@ export function createBoardView(host, opts = {}) {
 
   function drawBar() {
     const n = BM.showCounts(view);
+    const run = PM.running(view);
     for (const b of showBtns) {
-      const on = b.dataset.v === show;
+      if (b.dataset.v === 'stage') {
+        // It wears the running one's name; a board with none doesn't show it.
+        b.hidden = !run;
+        if (run) b.querySelector('.bd-btn-t').textContent = run.name;
+      }
+      const on = b.dataset.v === _shown();
       b.classList.toggle('is-on', on);
       b.setAttribute('aria-checked', on ? 'true' : 'false');
       b.querySelector('.bd-seg-n').textContent = String(n[b.dataset.v] ?? 0);
@@ -533,15 +570,26 @@ export function createBoardView(host, opts = {}) {
 
   function drawLanes(force = false) {
     if (!view) return;
-    const me = view.owner && view.role === 'owner' ? view.owner : '';
     drawBar();
-    lanesEl.hidden = layout === 'list';
-    listEl.hidden = layout !== 'list';
-    if (layout === 'list') {
-      const rs = BM.rows(view, filter, me, show);
-      const sig = JSON.stringify(['list', show, filter, view.role, rs.map((r) => [r.card, r.column])]);
+    for (const [k, n] of Object.entries(panes)) n.hidden = k !== layout;
+    const showing = _shown();
+    if (layout === 'plan' || layout === 'calendar') {
+      const sig = JSON.stringify([layout, showing, filter, view.role, view.stages, view.cards]);
       if (!force && sig === lastSig) return;
       lastSig = sig;
+      // Words being typed into a quick-add line outlive a redraw from the feed.
+      if (!force && panes[layout].contains(document.activeElement) && document.activeElement.matches('input, textarea')) { lastSig = 'typing'; return; }
+      plan.drawNow(nowEl, layout);
+      if (layout === 'plan') plan.drawPlan(planEl);
+      else plan.drawCalendar(calEl);
+      return;
+    }
+    if (layout === 'list') {
+      const rs = BM.rows(view, filter, me(), showing);
+      const sig = JSON.stringify(['list', showing, filter, view.role, view.stages, rs.map((r) => [r.card, r.column])]);
+      if (!force && sig === lastSig) return;
+      lastSig = sig;
+      plan.drawNow(nowEl, layout);
       const scroll = listEl.scrollTop;
       listEl.replaceChildren();
       for (const r of rs) listEl.appendChild(drawRow(r));
@@ -549,10 +597,11 @@ export function createBoardView(host, opts = {}) {
       listEl.scrollTop = scroll;
       return;
     }
-    const ls = BM.lanes(view, filter, me, show);
-    const sig = JSON.stringify(['columns', show, filter, view.role, ls.map((l) => [l.column, l.count, l.cards])]);
+    const ls = BM.lanes(view, filter, me(), showing);
+    const sig = JSON.stringify(['columns', showing, filter, view.role, view.stages, PM.epics(view), ls.map((l) => [l.column, l.count, l.cards])]);
     if (!force && sig === lastSig) return;
     lastSig = sig;
+    plan.drawNow(nowEl, layout);
     const scroll = lanesEl.scrollLeft;
     lanesEl.replaceChildren();
     for (const l of ls) lanesEl.appendChild(drawLane(l));
@@ -670,6 +719,8 @@ export function createBoardView(host, opts = {}) {
     }
     t.appendChild(top);
     t.appendChild(_el('h4', 'bd-card-t', c.title));
+    const epic = PM.epicOf(c, view);
+    if (epic) t.appendChild(plan.chip(epic));   // `B2712`
     if ((c.labels || []).length) {
       const labs = _el('div', 'bd-labels');
       for (const lab of c.labels.slice(0, 4)) labs.appendChild(_el('span', 'bd-label', lab));
@@ -696,6 +747,7 @@ export function createBoardView(host, opts = {}) {
       bar.appendChild(_el('span', 'bd-check-t', ck.text));
       foot.appendChild(bar);
     }
+    if (c.points !== null && c.points !== undefined) foot.appendChild(plan.points(c));
     const who = BM.holder(c);
     if (who) {
       const m = _el('span', `bd-who${c.goal || c.delegate ? ' is-agent' : ''}`, BM.initials(c.goal ? (c.goal.lead_agent || 'Apollo') : (c.delegate || c.assignee)));
@@ -825,6 +877,7 @@ export function createBoardView(host, opts = {}) {
 
   function quickAdd(col, laneEl) {
     if (!view || !editor()) return;
+    if (!col && layout !== 'columns') setLayout('columns');   // New card adds into a column, so show them
     const target = col || (view.columns || []).find((c) => c.kind === 'backlog') || (view.columns || [])[0];
     const lane = laneEl || lanesEl.querySelector(`.bd-lane[data-column-id="${CSS.escape(target.id)}"]`);
     if (!lane) return;
@@ -905,13 +958,15 @@ export function createBoardView(host, opts = {}) {
   }
 
   async function patch(fields) {
-    if (!card) return;
+    if (!card) return false;
     try {
       card = await api(`/api/boards/cards/${encodeURIComponent(card.id)}`, { method: 'PATCH', body: fields });
       lastSig = '';
       reload();
+      return true;
     } catch (err) {
       _fail(err);
+      return false;
     }
   }
 
@@ -973,19 +1028,24 @@ export function createBoardView(host, opts = {}) {
     const colSel = _select((view ? view.columns : []).map((x) => [x.id, x.name]), c.column_id);
     colSel.disabled = !can;
     colSel.addEventListener('change', () => move(c.id, colSel.value, {}));
-    facts.appendChild(_field('Column', colSel));
+    if (!c.epic) facts.appendChild(_field('Column', colSel));   // an epic isn't in one (`B2712`)
     const pri = _select(BM.PRIORITIES.map((p) => [p, _words(p)]), c.priority || 'none');
     pri.disabled = !can;
     pri.addEventListener('change', () => patch({ priority: pri.value }));
     facts.appendChild(_field('Priority', pri));
     const kind = _select(BM.KINDS.map((k) => [k, _words(k)]), c.kind || 'task');
     kind.disabled = !can;
-    kind.addEventListener('change', () => patch({ kind: kind.value }));
+    kind.addEventListener('change', async () => {
+      // An epic's drawer is another one, so it is drawn again.
+      if (!(await patch({ kind: kind.value }))) { kind.value = c.kind || 'task'; return; }
+      if ([kind.value, c.kind].some((k) => k === 'epic' || k === 'story')) { await openCard(c.id, { quiet: true }); }
+    });
     facts.appendChild(_field('Kind', kind));
     const due = _input('date', c.due ? String(c.due).slice(0, 10) : '', { 'aria-label': 'Due' });
     due.disabled = !can;
     due.addEventListener('change', () => patch({ due: due.value || null }));
     facts.appendChild(_field('Due', due));
+    if (!c.epic) for (const f of plan.cardFields(c, can, patch)) facts.appendChild(f);   // `B2712`
     const labels = _input('text', (c.labels || []).join(', '), { placeholder: 'ui, api', maxlength: 400 });
     labels.disabled = !can;
     labels.addEventListener('change', () => patch({ labels: labels.value.split(',').map((s) => s.trim()).filter(Boolean) }));
@@ -1024,7 +1084,10 @@ export function createBoardView(host, opts = {}) {
     facts.appendChild(_field('Watchers', watching, 'is-wide'));
     drawer.appendChild(facts);
 
-    drawer.appendChild(drawGoal(c, can));
+    if (c.shut) drawer.appendChild(_el('p', 'bd-shut', c.shut));   // its phase hasn't opened (`B2712`)
+    if (c.epic) drawer.appendChild(plan.drawEpic(c, can));
+    // An epic's goal plans it, so its panel shows only once there is one.
+    if (!c.epic || (c.goal && c.goal.state !== 'done')) drawer.appendChild(drawGoal(c, can));
 
     const body = _input('textarea', c.body || '', { rows: 5, maxlength: 20000, placeholder: can ? 'Describe the work' : '' });
     body.readOnly = !can || fromIssue;
@@ -1032,6 +1095,7 @@ export function createBoardView(host, opts = {}) {
     const described = _sec('Description', body);
     if (fromIssue) described.appendChild(_el('p', 'bd-hint', 'From the issue, in its author\'s words. Edit the issue to change it; the rest of the card is the board\'s.'));
     drawer.appendChild(described);
+    if (can && !fromIssue && c.kind === 'story' && !c.body) drawer.appendChild(plan.storyHelp(c, patch));   // `B2712`
 
     drawer.appendChild(drawChecklist(c, can));
 
@@ -1049,7 +1113,8 @@ export function createBoardView(host, opts = {}) {
     if ((c.links || []).length || (c.sub_cards || []).length || can) {
       const rel = _el('div', 'bd-rel');
       for (const l of c.links || []) rel.appendChild(_relRow(_words(l.kind), l));
-      for (const s of c.sub_cards || []) rel.appendChild(_relRow('Sub-card', { card_id: s.id, ref: s.ref, title: s.title }));
+      if (c.parent) rel.appendChild(_relRow(c.parent.kind === 'epic' ? 'Epic' : 'Part of', { card_id: c.parent.id, ref: c.parent.ref, title: c.parent.title }));
+      if (!c.epic) for (const s of c.sub_cards || []) rel.appendChild(_relRow('Sub-card', { card_id: s.id, ref: s.ref, title: s.title }));
       if (can) rel.appendChild(drawLinkForm(c));
       drawer.appendChild(_sec('Linked', rel));
     }
@@ -1378,7 +1443,7 @@ export function createBoardView(host, opts = {}) {
   }
 
   function openNewBoard() {
-    let nm; let k; let proj; let ap;
+    let nm; let k; let proj; let ap; let way;
     _dialog('New board', (b) => {
       nm = _input('text', '', { maxlength: 80, placeholder: 'Pantheon', required: 'required' });
       k = _input('text', '', { maxlength: 6, placeholder: 'PAN', 'aria-describedby': 'bd-key-hint' });
@@ -1388,12 +1453,15 @@ export function createBoardView(host, opts = {}) {
       const kf = _field('Key', k);
       kf.appendChild(_el('span', 'bd-hint', 'Cards are numbered with it: PAN-12.'));
       b.appendChild(kf);
+      way = plan.wayPicker('flow', 14);   // `B2712`
+      b.appendChild(way.node);
       b.appendChild(_field('Project folder', proj));
       b.appendChild(_field('Autopilot', ap));
       setTimeout(() => nm.focus(), 0);
     }, async () => {
       const got = await api('/api/boards', { method: 'POST', body: {
         name: nm.value.trim(), key: k.value.trim() || null, project_path: proj.value.trim() || null, autopilot: ap.value,
+        method: way.method(), sprint_days: way.method() === 'agile' ? way.days() : null,
       } });
       boards = [];
       await readBoards();
@@ -1413,13 +1481,15 @@ export function createBoardView(host, opts = {}) {
     if (owner) {
       try { myGroups = ((await api('/api/groups')).groups || []).filter((g) => !g.archived); } catch (_) { myGroups = []; }
     }
-    let nm; let proj; let guide; let budget; let spends; let newColKind; let newColName; const colRows = []; const memberRows = [];
+    let nm; let proj; let guide; let budget; let spends; let way; let newColKind; let newColName; const colRows = []; const memberRows = [];
     _dialog('Board settings', (b) => {
       nm = _input('text', v.name, { maxlength: 80 });
       proj = _input('text', v.project_path || '', { maxlength: 400, placeholder: 'Where its code lives (optional)' });
       guide = _input('textarea', v.guidance || '', { rows: 4, maxlength: 12000, placeholder: 'What Apollo should know when it sorts and hands out this board\'s cards' });
       budget = _input('number', v.budget_tokens || '', { min: 0, step: 1000, placeholder: 'No cap' });
       b.appendChild(_field('Name', nm));
+      way = plan.wayPicker(PM.methodOf(v), v.sprint_days);   // `B2712`
+      b.appendChild(way.node);
       b.appendChild(_field('Project folder', proj));
       b.appendChild(_field('Guidance for Apollo', guide));
       const bf = _field('Token budget per goal', budget);
@@ -1494,6 +1564,8 @@ export function createBoardView(host, opts = {}) {
       if (guide.value !== (v.guidance || '')) fields.guidance = guide.value;
       const bt = budget.value === '' ? null : Number(budget.value);
       if (bt !== (v.budget_tokens || null)) fields.budget_tokens = bt;
+      if (way.method() !== PM.methodOf(v)) fields.method = way.method();
+      if (way.method() === 'agile' && way.days() !== v.sprint_days) fields.sprint_days = way.days();
       if (owner) {
         const one = (m) => (m.group ? { group: m.group, role: m.role } : { name: m.name, role: m.role });
         const members = memberRows.map((m) => (m.group ? { group: m.n.value, role: m.r.value } : { name: m.n.value.trim(), role: m.r.value }))

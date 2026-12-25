@@ -43,6 +43,13 @@ app:
     AUTH_ENABLED: "true"
     LOCALHOST_BYPASS: "false"
     PANTHEON_ADMIN_USER: "admin"
+    # `B2668`. The port hosts' runners dial (off when blank), and where they
+    # reach it; expose that port through a Service of your own.
+    PANTHEON_RUNNER_PORT: ""
+    PANTHEON_RUNNER_ADDRESS: ""
+    # `B2669`. host:port of a SOCKS5 proxy into your tailnet (a tailscale
+    # sidecar), for hosts reached by Tailscale SSH; blank connects directly.
+    PANTHEON_TAILSCALE_SOCKS: ""
     # Set to the address people open, e.g. https://pantheon.example.com.
     ALLOWED_ORIGINS: "http://localhost,http://127.0.0.1"
     # The proxies whose X-Forwarded-For the app believes: your ingress

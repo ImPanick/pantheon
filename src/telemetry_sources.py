@@ -145,7 +145,45 @@ def _options(row) -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def list_sources(*, include_disabled: bool = True) -> List[Dict[str, Any]]:
+GROUPS_KEY = "groups"
+
+
+def granted_groups(source: Dict[str, Any]) -> List[str]:
+    """`B2676`. The groups a source is granted to; empty is everyone who may
+    read telemetry, as before grants."""
+    raw = (source.get("options") or {}).get(GROUPS_KEY)
+    return [str(g) for g in raw if g] if isinstance(raw, list) else []
+
+
+def readable(source: Dict[str, Any], reader: Optional[str], *,
+             groups: Optional[List[str]] = None) -> bool:
+    """`B2676`. Whether `reader` may read `source`: an admin any; anyone else
+    a source granted to nobody in particular, or to a group they are in now."""
+    granted = granted_groups(source)
+    if not granted:
+        return True
+    from src.tool_execution import _owner_is_admin
+    if reader and _owner_is_admin(reader):
+        return True
+    if groups is None:
+        groups = _groups_of(reader)
+    return bool(set(granted) & set(groups))
+
+
+def _groups_of(reader: Optional[str]) -> List[str]:
+    if not reader:
+        return []
+    try:
+        from src.auth_manager_access import shared_auth_manager
+        from src import groups as G
+        return G.groups_of(shared_auth_manager().account_id(reader))
+    except Exception:  # noqa: BLE001 — no groups readable is no group's sources
+        logger.debug("groups of %r unreadable", reader, exc_info=True)
+        return []
+
+
+def list_sources(*, include_disabled: bool = True, reader: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Every source, or (`B2676`) with `reader`, the ones they may read."""
     from core.database import TelemetrySource
     db = _session()
     try:
@@ -155,7 +193,11 @@ def list_sources(*, include_disabled: bool = True) -> List[Dict[str, Any]]:
         rows = [_row_dict(r) for r in q.order_by(TelemetrySource.name).all()]
     finally:
         db.close()
-    return ([bundled_source()] if store_in_use() else []) + rows
+    out = ([bundled_source()] if store_in_use() else []) + rows
+    if reader is not None:
+        groups = _groups_of(reader)
+        out = [src for src in out if readable(src, reader, groups=groups)]
+    return out
 
 
 def any_enabled() -> bool:
@@ -238,12 +280,40 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
     B.validate_secret(kind, auth, secret, keeps_secret)
     if kind == "gcp" and keeps_secret is False and not secret:
         raise TelemetryError("Paste the service account's whole JSON key as the secret.")
-    options = B.validate_options(kind, data.get("options") if isinstance(data.get("options"), dict)
-                                 else (existing or {}).get("options") or {})
+    raw_options = (data.get("options") if isinstance(data.get("options"), dict)
+                   else (existing or {}).get("options") or {})
+    options = B.validate_options(kind, {k: v for k, v in raw_options.items() if k != GROUPS_KEY})
+    # `B2676`. Which groups may read it; none listed is everyone who may read
+    # telemetry. Kept apart from the backend's own options.
+    granted = data.get(GROUPS_KEY) if GROUPS_KEY in data else granted_groups(existing or {})
+    granted = _clean_groups(granted)
+    if granted:
+        options = dict(options, **{GROUPS_KEY: granted})
     return {"name": name, "kind": kind, "url": url, "datasource_uid": uid or None,
             "auth": auth, "username": username or None, "options": options,
             "secret": None if auth == "none" else (secret or None),
             "keeps_secret": keeps_secret, "enabled": bool(enabled)}
+
+
+def _clean_groups(raw: Any) -> List[str]:
+    if raw in (None, ""):
+        return []
+    if not isinstance(raw, list) or len(raw) > 64:
+        raise TelemetryError("Grant the source to a list of groups.")
+    from core.database import Group
+    wanted = [str(g).strip() for g in raw if str(g or "").strip()]
+    if not wanted:
+        return []
+    db = _session()
+    try:
+        known = {g.id for g in db.query(Group.id).filter(Group.id.in_(wanted),
+                                                        Group.archived_at.is_(None)).all()}
+    finally:
+        db.close()
+    missing = [g for g in wanted if g not in known]
+    if missing:
+        raise TelemetryError("A group it was granted to is not here any more; pick again.")
+    return sorted(set(wanted))
 
 
 _BUNDLED_REFUSAL = ("The received telemetry is the bundled store's: Receive, above, turns it on "
@@ -301,10 +371,14 @@ def delete_source(source_id: str) -> bool:
         db.close()
 
 
-def pick_source(name: Optional[str]) -> Dict[str, Any]:
-    """The enabled source called `name`, or the only one there is."""
-    enabled = list_sources(include_disabled=False)
+def pick_source(name: Optional[str], reader: Optional[str] = None) -> Dict[str, Any]:
+    """The enabled source called `name`, or the only one there is; with
+    `reader` (`B2676`), among the ones they may read."""
+    enabled = list_sources(include_disabled=False, reader=reader)
     if not enabled:
+        if reader is not None and list_sources(include_disabled=False):
+            raise TelemetryError("No telemetry source is shared with you. An admin grants a source "
+                                 "to your group in Settings → Telemetry.")
         raise TelemetryError("No telemetry source is linked. An admin links one in "
                              "Settings → Telemetry.")
     wanted = str(name or "").strip()

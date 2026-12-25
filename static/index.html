@@ -4671,6 +4671,10 @@
               <label class="git-settings-field" id="telemetry-appkey-field" hidden><span>Application key</span>
                 <input id="telemetry-appkey" type="password" autocomplete="new-password" spellcheck="false"></label>
             </div>
+            <!-- `B2676`. Which groups may read it; none ticked is everyone who may read telemetry. -->
+            <div class="git-settings-row" id="telemetry-groups-row" hidden>
+              <fieldset class="git-settings-field" id="telemetry-groups"><legend>Who may read it (none ticked: everyone allowed to read telemetry)</legend></fieldset>
+            </div>
             <div class="git-settings-row">
               <button type="button" id="telemetry-save" class="memory-toolbar-btn">Link it</button>
               <button type="button" id="telemetry-cancel" class="memory-toolbar-btn" hidden>Cancel</button>
@@ -4986,7 +4990,7 @@
             <div id="hosts-off" class="admin-toggle-sub" hidden></div>
             <div id="hosts-body">
               <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
-                Machines Apollo may ask how they are: disk, memory, failed services, a service's log, a container's log. It only reads, from a list of questions compiled into the agent on that machine, so nothing on a host changes. Start the network agent there with <code>python -m netagent.server --allow-diag --bind 0.0.0.0</code> and paste the address and the token it prints. When an alert names a host, the goal it opens asks that host too.
+                Machines Apollo may ask how they are: disk, memory, failed services, a service's log, a container's log. It only reads, from a list of questions fixed on that machine, so nothing on a host changes. Reach a host one of two ways. <b>SSH</b>: Pantheon signs a certificate for each call that lasts five minutes and can run only those questions, over a post-quantum key exchange; you pin the host's key and run its setup script there once. <b>Runner</b>: for a host behind NAT or one that opens no port; it connects out to Pantheon over mutual TLS with ML-DSA certificates and ML-KEM key exchange, and needs OpenSSL 3.5 there. <b>Tailscale SSH</b>: Pantheon joins your tailnet as tag:pantheon and your tailnet policy decides which account it logs in as; Pantheon holds no key. <b>Network agent</b>: start it there with <code>python -m netagent.server --allow-diag --bind 0.0.0.0</code> and paste the address and the token it prints. When an alert names a host, the goal it opens asks that host too.
               </div>
               <div id="hosts-list" class="git-hosts-list"></div>
             </div>
@@ -4996,19 +5000,60 @@
             <div class="git-settings-row">
               <label class="git-settings-field"><span>Name</span>
                 <input id="hosts-name" type="text" maxlength="48" autocomplete="off" spellcheck="false" placeholder="r430"></label>
-              <label class="git-settings-field"><span>Network agent's address</span>
-                <input id="hosts-address" type="text" autocomplete="off" spellcheck="false" placeholder="http://10.0.0.5:7010"></label>
+              <label class="git-settings-field"><span>Reached by</span>
+                <select id="hosts-backend"><option value="ssh">SSH certificates</option><option value="runner">Runner (it dials Pantheon)</option><option value="tailscale">Tailscale SSH</option><option value="netagent">Network agent</option></select></label>
+            </div>
+            <div id="hosts-runner-note" class="admin-toggle-sub" hidden></div>
+            <div class="git-settings-row" id="hosts-address-row">
+              <label class="git-settings-field"><span id="hosts-address-label">Address</span>
+                <input id="hosts-address" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.5"></label>
+              <label class="git-settings-field" id="hosts-port-field"><span>SSH port</span>
+                <input id="hosts-port" type="number" min="1" max="65535" value="22"></label>
+              <label class="git-settings-field" id="hosts-login-field" hidden><span>Login the tailnet allows</span>
+                <input id="hosts-login" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="pantheon-diag"></label>
+            </div>
+            <div class="git-settings-row" id="hosts-key-row">
+              <label class="git-settings-field"><span>Host key</span>
+                <input id="hosts-host-key" type="text" autocomplete="off" spellcheck="false" placeholder="ssh-ed25519 AAAA… (from /etc/ssh/ssh_host_ed25519_key.pub)"></label>
+              <button type="button" id="hosts-fetch-key" class="memory-toolbar-btn">Fetch</button>
+            </div>
+            <div id="hosts-key-line" class="admin-toggle-sub" hidden></div>
+            <!-- `B2678`. Playbooks: named fixes with fixed commands, the only
+                 kind Autopilot may run. Their root commands go into the
+                 host's sudoers list when its setup script is run again. -->
+            <details class="hosts-playbooks" id="hosts-playbooks">
+              <summary>Playbooks (named fixes)</summary>
+              <div class="admin-toggle-sub">Tick what this host offers. Each runs fixed commands with values from the lists below, then its check. Re-run the setup script after changing them, so the host's sudoers list matches.</div>
+              <div id="hosts-playbook-list"></div>
+              <div class="git-settings-row">
+                <label class="git-settings-field"><span>Services</span>
+                  <input id="hosts-list-services" type="text" autocomplete="off" spellcheck="false" placeholder="nginx, postgresql"></label>
+                <label class="git-settings-field"><span>Docker containers</span>
+                  <input id="hosts-list-containers" type="text" autocomplete="off" spellcheck="false" placeholder="grafana, prometheus"></label>
+                <label class="git-settings-field"><span>Proxmox VM ids</span>
+                  <input id="hosts-list-vms" type="text" autocomplete="off" spellcheck="false" placeholder="100, 101"></label>
+                <label class="git-settings-field"><span>Proxmox container ids</span>
+                  <input id="hosts-list-cts" type="text" autocomplete="off" spellcheck="false" placeholder="200"></label>
+              </div>
+              <label class="git-settings-field"><span>This host's own playbooks (JSON)</span>
+                <textarea id="hosts-own-playbooks" rows="5" spellcheck="false" autocomplete="off" placeholder='[{"name": "vip-failover", "title": "Move the VIP to the standby", "steps": ["sudo -n /usr/bin/systemctl stop keepalived"], "check": {"verb": "service", "arg": "keepalived"}}]'></textarea></label>
+            </details>
+            <div class="git-settings-row" id="hosts-change-row">
+              <label class="git-settings-field" id="hosts-change-login-field" hidden><span>Login for fixes</span>
+                <input id="hosts-change-login" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="pantheon-change"></label>
+              <label class="git-settings-field"><span>Fixes may run as root (one per line)</span>
+                <textarea id="hosts-elevate" rows="3" spellcheck="false" autocomplete="off" placeholder="/usr/bin/systemctl restart nginx&#10;/usr/bin/journalctl --vacuum-time=7d"></textarea></label>
             </div>
             <div class="git-settings-row">
-              <label class="git-settings-field"><span>Token</span>
+              <label class="git-settings-field" id="hosts-secret-field"><span>Token</span>
                 <input id="hosts-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
               <label class="git-settings-field"><span>Telemetry calls it</span>
                 <input id="hosts-instances" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.5:9100, r430.lan"></label>
             </div>
             <div class="git-settings-row" id="hosts-owner-row" hidden>
-              <label class="git-settings-field"><span>Belongs to</span>
+              <label class="git-settings-field" id="hosts-owner-field"><span>Belongs to</span>
                 <input id="hosts-owner" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="A person's user name; blank for you"></label>
-              <label class="git-settings-field"><span>Or a group</span>
+              <label class="git-settings-field"><span id="hosts-group-label">Or a group</span>
                 <select id="hosts-group"><option value="">No group</option></select></label>
             </div>
             <div class="git-settings-row">
@@ -5016,6 +5061,71 @@
               <button type="button" id="hosts-cancel" class="memory-toolbar-btn" hidden>Cancel</button>
             </div>
             <div id="hosts-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+          <div class="admin-card" id="hosts-ca-card" style="margin-top:12px;" hidden>
+            <h2>SSH certificate authority</h2>
+            <div id="hosts-ca-state" class="admin-toggle-sub" style="line-height:1.5;"></div>
+            <div id="hosts-kex-line" class="admin-toggle-sub" style="line-height:1.5;"></div>
+            <div id="hosts-ca-admin" hidden>
+              <div class="git-settings-row">
+                <button type="button" id="hosts-ca-generate" class="memory-toolbar-btn">Make a new CA</button>
+                <button type="button" id="hosts-ca-rollover" class="memory-toolbar-btn">Start a new CA key</button>
+                <button type="button" id="hosts-ca-finish" class="memory-toolbar-btn" hidden>Finish the change</button>
+              </div>
+              <details style="margin-top:8px;"><summary>Import your own CA</summary>
+                <div class="git-settings-row">
+                  <label class="git-settings-field"><span>CA private key</span>
+                    <textarea id="hosts-ca-private" rows="5" spellcheck="false" autocomplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+                </div>
+                <div class="git-settings-row">
+                  <label class="git-settings-field"><span>Its passphrase</span>
+                    <input id="hosts-ca-passphrase" type="password" autocomplete="off" spellcheck="false" placeholder="Blank if it has none"></label>
+                  <button type="button" id="hosts-ca-import" class="memory-toolbar-btn">Import it</button>
+                </div>
+              </details>
+              <div class="git-settings-row">
+                <label class="git-settings-field"><span>Certificates work only from</span>
+                  <input id="hosts-ca-sources" type="text" autocomplete="off" spellcheck="false" placeholder="Pantheon's address as hosts see it, like 10.0.0.2 or 10.0.0.0/24; blank for any"></label>
+              </div>
+              <label class="hosts-check"><input type="checkbox" id="hosts-ca-mlkem"> <span>Offer only ML-KEM key exchange (hosts need OpenSSH 9.9 or newer)</span></label>
+              <div class="git-settings-row">
+                <button type="button" id="hosts-ca-options-save" class="memory-toolbar-btn">Save</button>
+              </div>
+            </div>
+            <div id="hosts-ca-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+          <!-- `B2681`. Autopilot: a window in which Apollo runs these hosts'
+               playbooks without asking. Its warning is read and accepted
+               each time it is turned on. -->
+          <div class="admin-card" id="hosts-autopilot-card" style="margin-top:12px;" hidden>
+            <h2>Autopilot</h2>
+            <div class="admin-toggle-sub" id="hosts-autopilot-warning" style="line-height:1.5;"></div>
+            <div id="hosts-autopilot-windows" class="git-hosts-list"></div>
+            <div id="hosts-autopilot-form" hidden>
+              <fieldset class="git-settings-field" id="hosts-autopilot-hosts"><legend>Hosts it covers</legend></fieldset>
+              <div class="git-settings-row">
+                <label class="git-settings-field"><span>For how long</span>
+                  <select id="hosts-autopilot-hours"><option value="12">12 hours</option><option value="24">1 day</option><option value="72">3 days</option><option value="168" selected>7 days</option><option value="336">14 days</option></select></label>
+                <label class="git-settings-field"><span>Backup person (optional)</span>
+                  <input id="hosts-autopilot-backup" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Their user name, paged when Autopilot stops"></label>
+              </div>
+              <label class="hosts-check"><input type="checkbox" id="hosts-autopilot-accept"> <span>I have read this and accept it.</span></label>
+              <div class="git-settings-row">
+                <button type="button" id="hosts-autopilot-on" class="memory-toolbar-btn">Turn Autopilot on</button>
+              </div>
+            </div>
+            <div class="git-settings-row" id="hosts-autopilot-admin" hidden>
+              <button type="button" id="hosts-autopilot-all-off" class="memory-toolbar-btn">Turn every window off</button>
+            </div>
+            <div id="hosts-autopilot-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+          <!-- `B2675`. Which ways in hosts may use: an admin's list for the
+               install, and each group's owner may narrow it for their hosts. -->
+          <div class="admin-card" id="hosts-ways-card" style="margin-top:12px;" hidden>
+            <h2>Ways in</h2>
+            <div class="admin-toggle-sub">A host may use only a way in that is ticked here. A group's owner can narrow its own hosts further. Turning one off stops hosts that use it at once.</div>
+            <div id="hosts-ways"></div>
+            <div id="hosts-ways-result" class="admin-toggle-sub" role="status" hidden></div>
           </div>
         </div>
 

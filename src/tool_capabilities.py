@@ -950,7 +950,7 @@ _PRIVATE_ACTION_READS: Mapping[str, frozenset[str]] = MappingProxyType(
                                        "list_folders"}),
         "manage_memory": frozenset({"list", "search"}),
         "apollo": frozenset({"status", "knows"}),
-        "board": frozenset({"boards", "list", "get"}),      # `B2465`
+        "board": frozenset({"boards", "list", "get", "stages"}),      # `B2465`, `B2710`
         "subtask": frozenset({"list", "wait"}),      # `B2329`
         "manage_notes": frozenset({"list", "search", "find", "view"}),
         "ledger_table": frozenset({"list", "sum"}),      # `P24-30`
@@ -983,7 +983,9 @@ _PRIVATE_ACTION_WRITES: Mapping[str, frozenset[str]] = MappingProxyType(
                             # Reads the project repository's issues from its
                             # forge and files them as cards: a write to the
                             # board whose text is the issues' authors'.
-                            "issues"}),      # `B2465`
+                            "issues",
+                            "plan_epic", "add_stage", "update_stage", "start_stage",
+                            "finish_stage"}),      # `B2465`
         "subtask": frozenset({"start"}),      # `B2329`
         "manage_notes": frozenset({"add", "update", "delete", "toggle_item"}),
         "ledger_table": frozenset({"add", "update", "delete", "import"}),      # `P24-30`
@@ -1085,7 +1087,17 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "board": MappingProxyType({"show": "get", "view": "get", "create": "add", "new": "add",
                                    "edit": "update", "boards_list": "boards",
                                    "create_board": "new_board", "notes": "note", "check": "tick",
-                                   "sync_issues": "issues", "import_issues": "issues"}),
+                                   "sync_issues": "issues", "import_issues": "issues",
+                                   # `B2710`: a model says sprint or phase, as people do.
+                                   "epic": "plan_epic", "new_epic": "plan_epic", "add_epic": "plan_epic",
+                                   "sprints": "stages", "phases": "stages", "list_sprints": "stages",
+                                   "add_sprint": "add_stage", "new_sprint": "add_stage",
+                                   "add_phase": "add_stage", "new_phase": "add_stage",
+                                   "update_sprint": "update_stage", "update_phase": "update_stage",
+                                   "start_sprint": "start_stage", "start_phase": "start_stage",
+                                   "finish_sprint": "finish_stage", "close_sprint": "finish_stage",
+                                   "end_sprint": "finish_stage", "finish_phase": "finish_stage",
+                                   "close_phase": "finish_stage"}),
         # `B2572`. The spellings `src/tools/collab.parse` accepts.
         "collab": MappingProxyType({"list_groups": "groups", "my_groups": "groups",
                                     "show_group": "group", "create_group": "new_group",
@@ -1315,6 +1327,16 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "diagnose": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                   result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        # `B2672`. A fix runs commands on a machine outside Pantheon: it always
+        # asks, and is destructive when any of its steps reads as one
+        # (`_host_fix_capabilities` narrows it per call; this is its widest).
+        "fix": _capabilities(ToolEffect.EXTERNAL_SIDE_EFFECT, ToolEffect.DESTRUCTIVE,
+                             result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        # `B2678`. A playbook's list is the host's own settings; playing one
+        # is a fix, narrowed per call by whether the playbook removes things.
+        "playbooks": _capabilities(ToolEffect.READ_PRIVATE),
+        "play": _capabilities(ToolEffect.EXTERNAL_SIDE_EFFECT, ToolEffect.DESTRUCTIVE,
+                              result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
     }),
     # `B2722`. Taking something off the map asks first, on any rung (its
     # `DESTRUCTIVE`), though it can be undone.
@@ -1957,6 +1979,41 @@ def _restorable_overwrite(tool_name: Any, content: Any, files: Any = None) -> bo
         return False
 
 
+def asks_every_time(tool_name: Any, content: Any) -> bool:
+    """`B2672`. A call no standing yes covers: a host fix. Auto, Computer
+    Use, a task's or chat's earlier yes and Apollo's earned trust all leave
+    it to its own card, so every fix shows its exact commands before it runs
+    (Autopilot, phase H8, is the one way past, through playbooks)."""
+    if tool_name != "host":
+        return False
+    try:
+        from src.agent_tools.hosts_tools import parse_args
+        args, problem = parse_args(content)
+    except Exception:  # noqa: BLE001 — unreadable: ask
+        return True
+    return problem is None and args.get("action") in ("fix", "play")
+
+
+def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
+    """A `host` fix's effects, read from its steps; None for any other action."""
+    from src.agent_tools.hosts_tools import parse_args
+    from src.host_playbooks import STARTERS
+    args, problem = parse_args(content)
+    if problem or args.get("action") not in ("fix", "play"):
+        return None
+    effects = {ToolEffect.EXTERNAL_SIDE_EFFECT}
+    if args["action"] == "play":
+        # `B2678`. A starter playbook says whether it removes things. A host's
+        # own playbook is read as the widest kind here: this runs on the event
+        # loop and reads no host; the run itself renders it against the host.
+        book = STARTERS.get(str(args.get("playbook") or "").strip())
+        if book is None or book["destructive"]:
+            effects.add(ToolEffect.DESTRUCTIVE)
+    elif any(_command_reading("bash", step)[0] is not None for step in args.get("steps") or []):
+        effects.add(ToolEffect.DESTRUCTIVE)
+    return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
+
+
 def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) -> ToolCapabilities:
     """Classify a sealed multiplexed action; ambiguous actions fail high.
 
@@ -1986,6 +2043,13 @@ def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) 
             base.result_integrity,
             known=base.known,
         )
+
+    # `B2672`. A host fix: something done outside Pantheon, and destructive
+    # when any step deletes or overwrites, or cannot be read.
+    if tool_name == "host":
+        fix = _host_fix_capabilities(content)
+        if fix is not None:
+            return fix
 
     # `B1622`. A shell's or Python's call: destructive when its command says
     # so, or cannot be read; `B1652`, reaching the network the same way —
@@ -3009,6 +3073,11 @@ class ToolRunSecurityContext:
         """
         if self.gate_is_armed or self_escalation_for(tool_name, content) is not None:
             return True
+        # `B2672`. A host fix asks in a clean run too, so its card has to be
+        # answerable there: `P7-03`'s incident a fourth time, found driving
+        # an alert goal's card through the run's own door.
+        if asks_every_time(tool_name, content):
+            return True
         # `P27-08`. A login set to ask asks in a clean run too, so its card
         # has to be answerable there (`B1431`'s reason, for a login).
         if self._vault_use_decision_for(tool_name, content) is not None:
@@ -3091,6 +3160,20 @@ class ToolRunSecurityContext:
                 delegated_credential_refusal(tool_name),
                 classification=TOOL_CLASSIFICATION_UNAVAILABLE,
             )
+        # `B2672`. A host fix waits for its own card on every rung, tainted
+        # or not, and before any standing rule, hire table or earlier yes is
+        # asked: the person sees the exact commands before they run. The
+        # approved fix itself runs on its sealed grant, which skips this.
+        if asks_every_time(tool_name, content):
+            capabilities = capabilities_for_action(tool_name, content, files=self.files)
+            tripped = tuple(sorted(e.value for e in capabilities.effects))
+            return ToolGateDecision(
+                False,
+                "A fix runs commands on a machine outside Pantheon, so it waits for a yes to "
+                "exactly these commands, every time.",
+                tripped_effects=tripped,
+                classification=TOOL_CLASSIFICATION_RECOGNISED,
+            )
         ruled = self._rule_decision_for(tool_name, content)
         if ruled is not None:
             # `B2328`. The person's own deny and ask rules, before everything
@@ -3160,6 +3243,10 @@ class ToolRunSecurityContext:
         # This is still not a second rung and moves no control: it narrows one
         # opt-out, in the direction of asking more rather than less, and a chat
         # that is not set to Auto is unaffected in either direction.
+        if asks_every_time(tool_name, content):
+            logger.info("[approval] %s is a host fix; asking even though this chat is set to Auto "
+                        "(B2672)", tool_name)
+            return decision
         if _is_destructive_call(tool_name, content, self.files):
             if not _restorable_overwrite(tool_name, content, self.files):
                 logger.info(
@@ -3260,7 +3347,7 @@ class ToolRunSecurityContext:
         gated = self._ladder_decision_for(tool_name, content)
         if gated.allowed:
             return None
-        if _is_destructive_call(tool_name, content, self.files):
+        if _is_destructive_call(tool_name, content, self.files) or asks_every_time(tool_name, content):
             logger.info(
                 "[approval] %s is destructive; asking even with Computer Use on "
                 "(D-2026-10-17-01)", tool_name,
@@ -3495,6 +3582,8 @@ class ToolRunSecurityContext:
         if (
             self.approval_gate_bypassed
             and StopCondition.AFTER_UNTRUSTED_DESPITE_A_YES not in asks
+            # `B2672`: a host fix is never covered by an earlier yes.
+            and not asks_every_time(tool_name, content)
         ):
             return ToolGateDecision(True)
 

@@ -800,6 +800,19 @@ jobs:
       - run: python -m pytest -q -rs -s tests/test_the_code_page_in_a_browser.py tests/test_the_shell_keeps_up_in_a_browser.py
         env:
           PANTHEON_REQUIRE_BROWSER: "1"
+      # `B2712`. The Boards' plan, calendar and epics, on the real app. It leaves
+      # a picture of each view, kept with the run for whoever reviews the change.
+      - run: python -m pytest -q -rs tests/test_a_board_plans_in_a_browser.py
+        env:
+          PANTHEON_REQUIRE_BROWSER: "1"
+          PANTHEON_SHOTS: ${{ runner.temp }}/boards
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: boards-pictures
+          path: ${{ runner.temp }}/boards
+          if-no-files-found: ignore
+          retention-days: 7
 
   # `B2458`. More than one copy of the app shares one database, and that is
   # Postgres. `DATABASE_URL` always took one and no job ran it: this starts a

@@ -145,6 +145,48 @@ request does (`request_is_a_person`), and a password typed there goes to the vau
 log. The person's sentence is not kept beside a change, because people type passwords beside addresses. What is left:
 a person who pastes a stranger's text as their own message has said it, and the card's Undo is what answers that.
 
+## Host Access (`B2660`–`B2685`, `D-2026-12-22-02` to `-07`)
+
+Apollo reaches a person's own machines in two tiers, and the host, not Pantheon, holds each one.
+
+- **Diagnose** reads through a fixed table compiled into the host (`netagent/diag.py`): a verb and at
+  most one checked argument, a fixed program with fixed flags, no shell. The model names a host and a
+  verb, never an address or a command. It runs without a card because the host enforces that it only
+  reads.
+- **Change** runs through the host's own gate (`netagent/change.py`): the `/etc/pantheon/hold` file
+  refuses everything, the compiled guard is asked, and the command runs as an unprivileged change
+  account that reaches root only through the sudoers lines its setup script wrote (the owner's list
+  and every line the host's playbooks can produce, never a shell or a wildcard).
+
+**Ways in, and what Pantheon holds.** SSH certificates: an Ed25519 CA sealed in settings, 5-minute
+certificates with `force-command` to the tier's gate, `source-address` when set, revoked through a
+KRL the host fetches; the key exchange is a post-quantum hybrid (ML-KEM, or sntrup761 for older
+OpenSSH) or nothing, and the host key is pinned. The runner dials Pantheon over TLS 1.3 with ML-KEM
+key exchange and ML-DSA-65 certificates both ways; a classical client is refused at the handshake.
+Tailscale SSH holds no key at all: the tailnet policy is the credential. The network agent holds a
+sealed token. A login shell refuses `ssh`, `scp`, `sftp`, `sshpass` and `rsync` to a registered host.
+
+**Who.** `can_use_hosts` reaches, `can_change_hosts` approves fixes, `can_autopilot_hosts` with
+`can_auto_approve` opens an Autopilot window. A group's host is fixed by its owners and managers
+unless its owner says otherwise per person; anyone who may fix it may answer its fix card, first
+answer wins. An admin narrows the ways in, a group narrows its own, and a telemetry source can be
+granted to groups.
+
+**The adversary** is whoever wrote what the lead reads: an alert's text, a log line, a container's
+output. Against a person's card they can propose any commands, which the card shows exactly and which
+run once, only after a yes (`D-2026-12-22-04`, every time, no standing yes covers it). Under Autopilot
+they can choose which of a host's playbooks that remove nothing runs, with which listed value, at most
+3 times an hour per host (`D-2026-12-22-07`, FORBIDDEN Part 2's fifth amendment); a failed check or a
+refusing host stops it there.
+
+**Record.** Every change step, every answer to a fix card on someone else's run, every host set up,
+edited or removed, every right, way-in change and grant, and Autopilot on and off are rows in the
+hash-chained access audit, which Settings → Host access shows per host (*History*).
+
+**Not covered.** A host's root user can read or replace the gate, the guard and the sudoers drop-in
+(the owner of the machine is trusted with it). Teleport is not a backend yet. SSH signatures are
+Ed25519 until OpenSSH ships a post-quantum signature; the CA has a rollover slot for that day.
+
 ## Prompt-Injection Hardening
 
 Everything the server adds to a turn reaches the LLM in a `user`-role message, because `src/llm_core.py` hoists

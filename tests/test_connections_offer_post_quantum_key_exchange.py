@@ -178,7 +178,10 @@ def test_the_workstation_daemon_accepts_ml_kem_and_only_tls_1_3(tmp_path, cert, 
 
 def test_nothing_in_the_product_narrows_the_groups_openssl_offers():
     """A group list set anywhere would take ML-KEM off the table for that
-    connection. The whole tree is read: its presence anywhere would be wrong."""
+    connection. The whole tree is read: its presence anywhere would be wrong —
+    except a list that is ML-KEM alone. `B2666`: the runner listener and the
+    runner *require* X25519MLKEM768, so every group list they set names that
+    group and nothing else, through a constant spelled exactly so."""
     narrowing = re.compile(r"\.set_ecdh_curve\(|\.set_groups\(|^\s*Groups\s*=|ssl_ecdh_curve",
                            re.MULTILINE)
     hits = []
@@ -193,7 +196,10 @@ def test_nothing_in_the_product_narrows_the_groups_openssl_offers():
                 text = p.read_text(encoding="utf-8")
             except (UnicodeDecodeError, OSError):
                 continue
-            if narrowing.search(text):
+            lines = [text[m.start():text.find("\n", m.start())] for m in narrowing.finditer(text)]
+            only_ml_kem = ('HYBRID_GROUP = "X25519MLKEM768"' in text
+                           and all("HYBRID_GROUP" in line for line in lines))
+            if lines and not only_ml_kem:
                 hits.append(str(p.relative_to(ROOT)))
     assert hits == []
 
