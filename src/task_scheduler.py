@@ -9,6 +9,7 @@ import os
 import re
 import time
 import uuid
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, NamedTuple, Tuple
 
@@ -2240,6 +2241,85 @@ class TaskScheduler:
             started = self._task_started_by = {}
         return started
 
+    # ── which run a Stop reaches ──────────────────────────────────────────────
+    #
+    # `_task_handles[task_id]` holds one asyncio task: the run that holds the
+    # task's `_executing` claim, or a forced run with nothing beside it. What a
+    # Stop also has to know is kept in three small books below, on demand for
+    # the same `__new__`-built test schedulers as `_runs()`:
+    #   * the runs going beside that one (a forced run beside a claimed one);
+    #   * which run row each asyncio task is on, so one run can be named;
+    #   * whose claim a Stop has already let go. Stop frees the claim at once,
+    #     so the task can be started again while the stopped run winds down;
+    #     that run must not then release the claim its successor took.
+
+    def _beside_map(self) -> dict:
+        found = getattr(self, "_handles_beside", None)
+        if found is None:
+            found = self._handles_beside = {}
+        return found
+
+    def _run_of_handle(self):
+        found = getattr(self, "_handle_runs", None)
+        if found is None:
+            found = self._handle_runs = weakref.WeakKeyDictionary()
+        return found
+
+    def _stopped_handles(self):
+        found = getattr(self, "_handles_stopped", None)
+        if found is None:
+            found = self._handles_stopped = weakref.WeakKeyDictionary()
+        return found
+
+    def _was_stopped(self, handle, task_id: str) -> bool:
+        return handle is not None and task_id in self._stopped_handles().get(handle, ())
+
+    def _hold_handle(self, task_id: str, handle, *, started_by: str, forced: bool) -> None:
+        """Make `handle` one that Stop reaches for this task, and lose none
+        that was there: a forced run goes beside the run that holds the claim,
+        and a claimed run that finds a forced one going takes its place."""
+        held = self._task_handles.get(task_id)
+        going = (held is not None and held is not handle and not held.done()
+                 and not self._was_stopped(held, task_id))
+        if going:
+            beside = self._beside_map().setdefault(task_id, set())
+            if forced:
+                beside.add(handle)
+                return
+            beside.add(held)
+        self._task_handles[task_id] = handle
+        self._started_by_map()[task_id] = started_by
+
+    def _drop_handle(self, task_id: str, handle) -> None:
+        if handle is None:
+            return
+        if self._task_handles.get(task_id) is handle:
+            self._task_handles.pop(task_id, None)
+            self._started_by_map().pop(task_id, None)
+        beside = self._beside_map().get(task_id)
+        if beside is not None:
+            beside.discard(handle)
+            if not beside:
+                self._beside_map().pop(task_id, None)
+
+    def _live_handles(self, task_id: str) -> list:
+        """The runs of this task that are going and nobody has stopped yet."""
+        found = [self._task_handles.get(task_id), *self._beside_map().get(task_id, ())]
+        return [h for h in found
+                if h is not None and not h.done() and not self._was_stopped(h, task_id)]
+
+    def _stop_handle(self, task_id: str, handle) -> None:
+        self._stopped_handles().setdefault(handle, set()).add(task_id)
+        handle.cancel()
+
+    async def _release_claim(self, task_id: str) -> None:
+        """Let this run's claim go — unless a Stop already did, in which case
+        the claim there now is another run's."""
+        if self._was_stopped(asyncio.current_task(), task_id):
+            return
+        async with self._executing_lock:
+            self._executing.discard(task_id)
+
     def _gate_stoppable_map(self) -> dict:
         """`B1060`. `_gate_stoppable`, created on demand, for the same
         `__new__`-built test schedulers."""
@@ -3099,8 +3179,7 @@ class TaskScheduler:
                 await self._execute_task(task_id, trigger=trigger, queued_run_id=run_id,
                                          release_executing=False)
         finally:
-            async with self._executing_lock:
-                self._executing.discard(task_id)
+            await self._release_claim(task_id)
 
     def _keep_queued_trigger(self, run_id: str, trigger) -> None:
         """`B1896`. Keep a webhook's or an event's trigger on its run's row
@@ -3428,12 +3507,21 @@ class TaskScheduler:
 
         The id is already in `self._executing`, so the hold cannot cause a
         second dispatch of the same task.
+
+        A Stop pressed during the hold reaches it: the hold has a handle of its
+        own, and the occurrence it held is passed over, not started.
         """
         if hold > 0:
+            current = asyncio.current_task()
+            self._hold_handle(task_id, current, started_by=STARTED_BY_BACKGROUND, forced=False)
             try:
                 await asyncio.sleep(hold)
             except asyncio.CancelledError:
-                self._executing.discard(task_id)
+                self._drop_handle(task_id, current)
+                if self._was_stopped(current, task_id):
+                    self._pass_over_stopped_occurrence(task_id)
+                else:
+                    self._executing.discard(task_id)
                 raise
         await self._execute_task(task_id)
 
@@ -3604,12 +3692,14 @@ class TaskScheduler:
         # later `stop_task(target)` cancel the whole workflow.
         current = asyncio.current_task()
 
-        def _hold_handle():
+        def _hold_handle(on_run=None):
             if current and register_handle:
-                self._task_handles[task_id] = current
-                self._started_by_map()[task_id] = started_by
+                self._hold_handle(task_id, current, started_by=started_by,
+                                  forced=bypass_model_slot)
+                if on_run is not None:
+                    self._run_of_handle()[current] = on_run
 
-        _hold_handle()
+        _hold_handle(resume_run_id or queued_run_id)
         # `B1075`. What an event queued on the row (`pending_trigger`) is taken
         # by the run that starts now, and handed to it when nothing else was:
         # the main loop's due run of a task an event in another process fired.
@@ -3633,6 +3723,7 @@ class TaskScheduler:
             elif started_by != STARTED_BY_PERSON:
                 trigger = self._take_pending_trigger(task_id)
         run_id = resume_run_id or queued_run_id or self._new_queued_run(task_id)
+        _hold_handle(run_id)
         resume = resume_run_id is not None
         # `B1896`. While it is queued, a webhook's or an event's run keeps
         # that trigger on its row, so a restart before it runs runs it with
@@ -3647,6 +3738,10 @@ class TaskScheduler:
         takeovers = 0
 
         try:
+            if queued_run_id is not None and self._run_has_ended(queued_run_id):
+                # Its row was written before this started, and somebody has
+                # stopped it since.
+                return run_id
             while True:
                 waited = 0.0
                 # `P8-33`. A dry run makes no model call and touches nothing, so
@@ -3715,7 +3810,8 @@ class TaskScheduler:
                 # bookkeeping, not a behaviour that was seen to break.)
                 if current is not None and current.cancelling():
                     current.uncancel()
-                if release_executing and task_id not in self._executing:
+                if release_executing and (task_id not in self._executing
+                                          or self._was_stopped(current, task_id)):
                     # A Stop pressed between the two attempts. `stop_task` lets
                     # the claim go before anything else, and its cancel can be
                     # absorbed while the stopped attempt tears down its monitor
@@ -3725,8 +3821,8 @@ class TaskScheduler:
                     self._restate_stopped_by_user(run_id)
                     return run_id
                 takeovers += 1
-                _hold_handle()
                 run_id = self._new_queued_run(task_id)
+                _hold_handle(run_id)
                 resume, answer = False, None
                 if inside is None:
                     self._keep_queued_trigger(run_id, trigger)      # `B1896`
@@ -3736,24 +3832,24 @@ class TaskScheduler:
             # (`B1047`: a stop that already wrote why is kept — this only
             # writes a row nobody has ended.)
             self._mark_run_aborted(task_id, run_id)
-            self._defer_immediately_due_task(task_id, delay=timedelta(minutes=15))
+            if self._was_stopped(current, task_id):
+                self._pass_over_stopped_occurrence(task_id)
+            else:
+                self._defer_immediately_due_task(task_id, delay=timedelta(minutes=15))
             raise
         finally:
             # A run stopped while it waited never reached `_execute_task_locked`,
             # whose `finally` drops the slot; this one does, for that case.
             self._clear_run_state(run_id)
-            handle = self._task_handles.get(task_id)
-            if handle is current:
-                self._task_handles.pop(task_id, None)
-                self._started_by_map().pop(task_id, None)
+            if register_handle:
+                self._drop_handle(task_id, current)
             if not dry:
                 # Apollo. This is the one way out of every run, so it is where
                 # a goal learns its lead's run is over however it ended
                 # (`_settle_apollo`). Nothing for any other task.
                 self._settle_apollo_soon(task_id)
             if release_executing:
-                async with self._executing_lock:
-                    self._executing.discard(task_id)
+                await self._release_claim(task_id)
 
     #: `B805`. A retry that comes due while its task is busy (running, or a
     #: run of it parked) tries again this often, this many times, then says
@@ -3933,6 +4029,38 @@ class TaskScheduler:
                 db.close()
         except Exception:
             logger.debug("Failed to defer cancelled queued task %s", task_id, exc_info=True)
+
+    def _pass_over_stopped_occurrence(self, task_id: str) -> None:
+        """A person stopped a run that had not begun, and its time has come:
+        the task goes on to its next time, as it does when a running run is
+        stopped, so the run they stopped does not start minutes later."""
+        try:
+            from core.database import SessionLocal, ScheduledTask
+            db = SessionLocal()
+            try:
+                task = db.query(ScheduledTask).filter(ScheduledTask.id == task_id).first()
+                if (task and task.status == "active" and task.next_run is not None
+                        and task.next_run <= _utcnow()):
+                    self._set_next_run_after(db, task)
+                    db.commit()
+            finally:
+                db.close()
+        except Exception:
+            logger.warning("Could not move stopped task %s to its next time", task_id,
+                           exc_info=True)
+
+    def _run_has_ended(self, run_id: str) -> bool:
+        from core.database import SessionLocal, TaskRun, TASK_RUN_IN_FLIGHT_STATUSES
+        try:
+            db = SessionLocal()
+            try:
+                row = db.query(TaskRun.status).filter(TaskRun.id == run_id).first()
+                return row is not None and row[0] not in TASK_RUN_IN_FLIGHT_STATUSES
+            finally:
+                db.close()
+        except Exception:
+            logger.debug("Could not read the status of run %s", run_id, exc_info=True)
+            return False
 
     async def _execute_scoped(self, task_id: str, run_id: str, **kw):
         """`B1475`. `_execute_task_locked`, held to the task's networks when it
@@ -4931,13 +5059,9 @@ class TaskScheduler:
             stoppable = self._gate_stoppable_map()
             if stoppable.get(task_id) == run_id:
                 stoppable.pop(task_id, None)
-            handle = self._task_handles.get(task_id)
-            if handle is asyncio.current_task():
-                self._task_handles.pop(task_id, None)
-                self._started_by_map().pop(task_id, None)
+            self._drop_handle(task_id, asyncio.current_task())
             if release_executing:
-                async with self._executing_lock:
-                    self._executing.discard(task_id)
+                await self._release_claim(task_id)
 
 
 
@@ -9836,11 +9960,14 @@ class TaskScheduler:
             "from_run", "node_id", "label", "at")}
 
     async def stop_task(self, task_id: str) -> bool:
-        """Request cancellation of a running/queued task and mark its run aborted."""
-        handle = self._task_handles.get(task_id)
+        """Request cancellation of a running/queued task and mark its run aborted.
+
+        Every run of it: the one that holds the claim and any forced run beside
+        it. Each ends its own row as its cancel lands; the newest row is written
+        here, so the answer is true the moment it is given."""
         stopped = False
-        if handle and not handle.done():
-            handle.cancel()
+        for handle in self._live_handles(task_id):
+            self._stop_handle(task_id, handle)
             stopped = True
         async with self._executing_lock:
             if task_id in self._executing:
@@ -9853,9 +9980,10 @@ class TaskScheduler:
     async def stop_workflow_run(self, task_id: str, run_id: str) -> str | None:
         """`B1869`. Stop one workflow run, as a person asked: a queued or
         running run is cancelled, and one parked at a Wait, a yes or an
-        answer is ended where it waits with its cards retired — both are
-        `stop_task`'s (one run at a time holds a workflow, `B674`). Returns
-        the sentence said, or None when this run has already ended."""
+        answer is ended where it waits with its cards retired. Only that run:
+        a parked one can have another in line behind it (a due time's run waits
+        for idle before `B674` skips it), and `stop_task` would end the newest.
+        Returns the sentence said, or None when this run has already ended."""
         from core.database import SessionLocal, TaskRun
 
         db = SessionLocal()
@@ -9866,7 +9994,15 @@ class TaskScheduler:
             db.close()
         if status not in ("queued", "running", "waiting"):
             return None
-        if not await self.stop_task(task_id):
+        runs = self._run_of_handle()
+        handle = next((h for h in self._live_handles(task_id) if runs.get(h) == run_id), None)
+        if handle is not None:
+            holds_claim = handle is self._task_handles.get(task_id)
+            self._stop_handle(task_id, handle)
+            if holds_claim:
+                async with self._executing_lock:
+                    self._executing.discard(task_id)
+        if not self._mark_run_aborted(task_id, run_id, message=STOPPED_BY_USER) and handle is None:
             return None
         return ("Stopped where it waited. The steps that had finished keep what they made."
                 if status == "waiting" else "Stopped. The steps that had finished keep what they made.")
