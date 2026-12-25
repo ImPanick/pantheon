@@ -53026,6 +53026,18 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 #hosts-result.git-settings-error { color: var(--red); }
 .hosts-host-off .git-host-name { color: var(--fg-muted); }
 .hosts-test-line { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+/* `B2675`–`B2685`: a group's rights, the ways in, playbooks, Autopilot and a host's history. */
+.hosts-rights, .hosts-history { flex-basis: 100%; margin: 6px 0 0; display: flex; flex-direction: column; gap: 4px; }
+.hosts-right { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.hosts-ways-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 8px 0; }
+.hosts-ways-row .git-host-name { flex-basis: 100%; margin: 0; }
+.hosts-playbooks { margin: 10px 0; }
+.hosts-playbooks > summary { cursor: pointer; font-weight: 600; }
+.hosts-playbook-family { border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; padding: 6px 10px; }
+.hosts-history-row { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; padding: 4px 0; border-top: 1px solid var(--border); }
+.hosts-history-row code { overflow-wrap: anywhere; }
+.hosts-history-failed code { color: var(--red); }
+.apo-autopilot { border-left: 3px solid currentColor; }
 .host-fix, .apo-fix-steps { margin: 6px 0; }
 .host-fix-found { margin: 0 0 6px; font-weight: 600; }
 .host-fix-steps, .apo-fix-steps { margin: 0; padding-left: 20px; }

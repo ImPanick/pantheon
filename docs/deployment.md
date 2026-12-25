@@ -321,6 +321,23 @@ COMPOSE_FILE=docker-compose.yml:docker/gpu.nvidia.yml        # Linux, macOS
 COMPOSE_FILE=docker-compose.yml;docker/gpu.nvidia.yml        # Windows
 ```
 
+### Host access
+
+What Apollo needs to reach your machines (Settings → Host access; [setup](setup.md#host-access--apollo-asks-your-machines-how-they-are)):
+
+- **SSH certificates** need nothing in Compose: the app's own OpenSSH client dials out. Hosts
+  fetch the revocation list from Pantheon's address, so they must reach it.
+- **The runner** needs a port a host can dial in on: set `PANTHEON_RUNNER_PORT` (and
+  `PANTHEON_RUNNER_ADDRESS`, the name hosts use) in `.env`, publish that port, and let only the
+  hosts that dial it reach it. Its TLS terminator requires OpenSSL 3.5 for ML-KEM and ML-DSA,
+  which the image has.
+- **Tailscale SSH** is the `tailscale` profile: `COMPOSE_PROFILES=tailscale` with
+  `PANTHEON_TAILSCALE_AUTHKEY` in `.env`. The sidecar shares the app's network namespace, runs in userspace with
+  no capabilities, and serves SOCKS5 on `127.0.0.1:1055` (`PANTHEON_TAILSCALE_SOCKS`). On Swarm and
+  Kubernetes the variables are passed through; run the sidecar beside the app yourself.
+- **More than one copy:** every copy listens for runners and answers from the shared queue;
+  only the copy holding the `duties` lease runs Autopilot and its clock.
+
 ### Phones
 
 **Shipped:** `android-vm`, a Compose service of its own beside `workstation-vm`, running one
