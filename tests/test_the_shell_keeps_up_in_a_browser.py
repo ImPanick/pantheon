@@ -644,12 +644,12 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
       const el = hit && (hit.closest(items) || hit);
       const cs = getComputedStyle(el);
       const tag = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '');
-      r(tag + ' ' + cs.backgroundColor + ' / ' + cs.color);
+      r({ on: tag, colour: cs.backgroundColor + ' / ' + cs.color });
     })), { x, y, items: s.items });
     const first = await read();
     await sleep(600);
     const settled = await read();
-    return { first_frame: first, settled, landed: first === settled };
+    return { on: first.on, first_frame: first.colour, settled: settled.colour, landed: first.colour === settled.colour };
   };
   const idleDraw = async () => {
     await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'viz'] });
@@ -700,6 +700,15 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
 """
 
 
+# Hover and menu limits (CI renders in software, which is roughly what a GPU
+# busy with a local model leaves for the browser).
+LANDS_WITH_THE_POINTER = ("rail", "composer_menu", "settings")
+# The logo's wave and the tour halo's glow run on the compositor; nothing else
+# may run forever with nobody touching the page.
+ENDLESS_ALLOWED = ("ck-bar on ", "ck-halo-glow on ")
+SETTINGS_IDLE_DRAW_CAP_MS = 1200
+
+
 def _cpu_and_memory(pid: int, seconds: float) -> dict:
     """The app's own CPU over *seconds* and its resident memory, from /proc
     (Linux only, where CI runs): the host's share, apart from the browser's."""
@@ -733,3 +742,20 @@ def test_menus_and_hover_report_what_they_cost(served, tmp_path):
     report = json.loads(line[len("HOVER_PERF "):])
     report["host_idle_no_page"] = host_idle
     print("HOVER_PERF_PRETTY\n" + json.dumps(report, indent=1))
+
+    shipped = report.get("shipped", {})
+    # The lit row is the one under the pointer: its colour on the next frame
+    # is the colour it settles on (it used to ease in over 160-260 ms).
+    for name in LANDS_WITH_THE_POINTER:
+        got = (shipped.get(name) or {}).get("lands")
+        assert got and got["landed"], f"{name}: the highlight was still changing a frame after the pointer arrived: {got}"
+    # Nothing animates forever at rest but what is allowed to: an endless
+    # animation makes the compositor draw every frame for as long as it runs.
+    for where, rows in [("home", report["idle_home"]["running"])] + [
+            (n, r.get("running") or []) for n, r in shipped.items() if isinstance(r, dict)]:
+        endless = [row for row in rows if "(endless)" in row and not any(ok in row for ok in ENDLESS_ALLOWED)]
+        assert not endless, f"{where}: endless animations at rest: {endless}"
+    # Settings open, nobody touching it (the tour's halo over it): it drew
+    # 2,261 ms in 3 s when the halo moved box-shadow over the blurred window.
+    idle = (shipped.get("settings") or {}).get("idle_open") or {}
+    assert idle.get("draw_ms_in_3s", 0) <= SETTINGS_IDLE_DRAW_CAP_MS, f"Settings at rest drew {idle}"
