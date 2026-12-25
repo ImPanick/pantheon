@@ -1,0 +1,3 @@
+[{"name":"qwen3.5-4b","image":"ai/qwen3.5:4b-q4_K_M","shards":3},
+ {"name":"qwen3.5-9b","image":"ai/qwen3.5:9b-q4_K_M","shards":5},
+ {"name":"gemma4-12b","image":"ai/gemma4:12b-qat","shards":10}]
