@@ -102,16 +102,49 @@ def _mapped(exc: Exception) -> Optional[Exception]:
     return mapped(str(exc)) if mapped is not None else None
 
 
+class _TimedStream(httpcore.NetworkStream):
+    """A connection that ends at a moment, whatever arrives on it. httpx's read
+    timeout is per read, so an answer sent a byte at a time renews it for ever."""
+
+    def __init__(self, stream: httpcore.NetworkStream, ends: float):
+        self._stream = stream
+        self._ends = ends
+
+    def _left(self, timeout: Optional[float], late: type) -> float:
+        left = self._ends - time.monotonic()
+        if left <= 0:
+            raise late("the answer did not finish in time")
+        return left if timeout is None else min(timeout, left)
+
+    def read(self, max_bytes: int, timeout: Optional[float] = None) -> bytes:
+        return self._stream.read(max_bytes, self._left(timeout, httpcore.ReadTimeout))
+
+    def write(self, buffer: bytes, timeout: Optional[float] = None) -> None:
+        self._stream.write(buffer, self._left(timeout, httpcore.WriteTimeout))
+
+    def close(self) -> None:
+        self._stream.close()
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        return _TimedStream(self._stream.start_tls(
+            ssl_context, server_hostname, self._left(timeout, httpcore.ConnectTimeout)), self._ends)
+
+    def get_extra_info(self, info: str):
+        return self._stream.get_extra_info(info)
+
+
 class PinnedBackend(httpcore.NetworkBackend):
     """Sync network backend that connects only to the pre-validated IPs, in
     order. Every address came out of the caller's one SSRF resolution, so moving
     to the next after a connect failure is not re-resolution — it is ordinary
     multi-address fallback within the set the guard approved. One shared
-    connect budget: N dead addresses cannot stretch the connect to N × timeout."""
+    connect budget: N dead addresses cannot stretch the connect to N × timeout.
+    `ends` (a `time.monotonic()` moment) is when the whole exchange stops."""
 
-    def __init__(self, ips: Addresses):
+    def __init__(self, ips: Addresses, ends: Optional[float] = None):
         self._ips = _address_list(ips)
         self._real = httpcore.SyncBackend()
+        self.ends = ends
 
     def connect_tcp(self, host: str, port: int, timeout: float | None = None,
                     local_address: str | None = None, socket_options=None):
@@ -120,7 +153,8 @@ class PinnedBackend(httpcore.NetworkBackend):
         for ip in self._ips:
             remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
             try:
-                return self._real.connect_tcp(ip, port, remaining, local_address, socket_options)
+                stream = self._real.connect_tcp(ip, port, remaining, local_address, socket_options)
+                return stream if self.ends is None else _TimedStream(stream, self.ends)
             except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
                 last_exc = exc
                 if deadline is not None and time.monotonic() >= deadline:
@@ -162,53 +196,80 @@ class PinnedAsyncBackend(httpcore.AsyncNetworkBackend):
         return await self._real.sleep(seconds)
 
 
-class PinnedTransport(httpx.BaseTransport):
-    """Sync httpx transport pinned to pre-resolved IP(s). Uses only public
-    `httpcore` / `httpx` APIs. `max_bytes` caps the body while it streams; over
-    it, `too_large(max_bytes)` is raised (a subclass names its own error)."""
+class _BodyStream(httpx.SyncByteStream):
+    """The body as it arrives, read only as far as the caller asks. Over
+    `max_bytes` it raises what the transport says is too large."""
 
-    def __init__(self, ips: Addresses, *, http2: bool = False, max_bytes: Optional[int] = None):
-        self._pinned_ips = _addresses(ips)
-        self._max_bytes = max_bytes
-        self._pool = httpcore.ConnectionPool(
-            ssl_context=pinned_trust(),
-            http1=True,
-            http2=http2,
-            network_backend=PinnedBackend(ips),
-        )
+    def __init__(self, core_response: httpcore.Response, transport: "PinnedTransport"):
+        self._core = core_response
+        self._transport = transport
 
-    def too_large(self, limit: int) -> Exception:
-        return httpx.DecodingError(f"download larger than {limit:,} bytes")
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        core_response = None
+    def __iter__(self):
+        limit, got = self._transport._max_bytes, 0
         try:
-            core_response = self._pool.handle_request(_core_request(request))
-            stream = cast(Iterable[bytes], core_response.stream)
-            if self._max_bytes is None:
-                content = b"".join(stream)
-            else:
-                chunks, got = [], 0
-                for chunk in stream:
-                    got += len(chunk)
-                    if got > self._max_bytes:
-                        raise self.too_large(self._max_bytes)
-                    chunks.append(chunk)
-                content = b"".join(chunks)
+            for chunk in cast(Iterable[bytes], self._core.stream):
+                got += len(chunk)
+                if limit is not None and got > limit:
+                    raise self._transport.too_large(limit)
+                yield chunk
         except Exception as exc:
             mapped = _mapped(exc)
             if mapped is not None:
                 raise mapped from exc
             raise
-        finally:
-            if core_response is not None:
-                core_response.close()
-        return httpx.Response(
+
+    def close(self) -> None:
+        self._core.close()
+
+
+class PinnedTransport(httpx.BaseTransport):
+    """Sync httpx transport pinned to pre-resolved IP(s). Uses only public
+    `httpcore` / `httpx` APIs. The body is handed on as it streams, so a caller
+    that stops reading stops the download. With `max_bytes` it is read here, up
+    to that; over it, `too_large(max_bytes)` is raised (a subclass names its own
+    error)."""
+
+    def __init__(self, ips: Addresses, *, http2: bool = False, max_bytes: Optional[int] = None):
+        self._pinned_ips = _addresses(ips)
+        self._max_bytes = max_bytes
+        self._backend = PinnedBackend(ips)
+        self._pool = httpcore.ConnectionPool(
+            ssl_context=pinned_trust(),
+            http1=True,
+            http2=http2,
+            network_backend=self._backend,
+        )
+
+    def too_large(self, limit: int) -> Exception:
+        return httpx.DecodingError(f"download larger than {limit:,} bytes")
+
+    def end_after(self, seconds: float) -> None:
+        """Stop the whole exchange `seconds` from now, headers and body
+        included, however slowly the other end sends (`httpx.ReadTimeout`)."""
+        self._backend.ends = time.monotonic() + seconds
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        try:
+            core_response = self._pool.handle_request(_core_request(request))
+        except Exception as exc:
+            mapped = _mapped(exc)
+            if mapped is not None:
+                raise mapped from exc
+            raise
+        response = httpx.Response(
             status_code=core_response.status,
             headers=core_response.headers,
-            content=content,
+            stream=_BodyStream(core_response, self),
             extensions=core_response.extensions,
         )
+        if self._max_bytes is not None:
+            # A caller that named a ceiling wants the whole body under it.
+            try:
+                response.read()
+            except BaseException:
+                response.close()
+                raise
+        return response
 
     def close(self) -> None:
         self._pool.close()
@@ -249,8 +310,7 @@ class PinnedAsyncTransport(httpx.AsyncBaseTransport):
 
 def pinned_stream_pool(ips: Addresses) -> httpcore.ConnectionPool:
     """A sync `httpcore` pool on `PinnedBackend`, for a caller that streams a
-    body too large to hold — the one thing the transports above do not do,
-    since each joins the whole body before handing it back. The same pinning
+    body too large to hold, straight from `httpcore`. The same pinning
     and the same trust (`pinned_trust`), HTTP/1.1; the caller resolves and
     approves `ips` (`outbound_fetch._resolve_public_ips`) for every hop and
     reads the response with `pool.stream(…)`. Images of your own (the owner,
