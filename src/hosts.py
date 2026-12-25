@@ -177,18 +177,249 @@ def reaches(host: Dict[str, Any], user: Optional[str], *, admin: bool,
     return bool(gid) and gid in set(groups if groups is not None else _groups_of(user))
 
 
+RIGHTS = ("change", "diag")
+RIGHT_WORDS = {"change": "may approve fixes", "diag": "may only diagnose"}
+
+
+def _role_right(role: Optional[str]) -> Optional[str]:
+    """`B2675`. What a group role gives on the group's hosts by default."""
+    if role in ("owner", "manager"):
+        return "change"
+    return "diag" if role == "member" else None
+
+
+def right_on(host: Dict[str, Any], account_id: Optional[str],
+             role: Optional[str] = None) -> Optional[str]:
+    """`B2675`. On a group's host: `change`, `diag`, or `None` for someone not
+    in the group. The group owner's per-member pick (`options.rights`) wins
+    over the role's default."""
+    gid = host.get("group_id")
+    if not gid or not account_id:
+        return None
+    if role is None:
+        from src import groups
+        role = groups.role_of(account_id, gid)
+    if role is None:
+        return None
+    picked = ((host.get("options") or {}).get("rights") or {}).get(account_id)
+    return picked if picked in RIGHTS else _role_right(role)
+
+
+def _account(user: Optional[str]) -> Optional[str]:
+    try:
+        return _auth().account_id(user) if user else None
+    except Exception:  # noqa: BLE001 — no account readable is no right
+        logger.debug("account of %r unreadable", user, exc_info=True)
+        return None
+
+
 def may_change(host: Dict[str, Any], user: Optional[str], *, admin: bool) -> bool:
     """`B2672`. Whether `user` may approve and run a change on `host`: an
-    admin on any; otherwise the person who owns it, holding
-    `can_change_hosts`. A group's host is changed by an admin until group
-    change rights land (phase H6)."""
+    admin on any; otherwise someone holding `can_change_hosts` who owns it,
+    or (`B2675`) who has the change right on their group's host."""
     if admin:
         return True
     if host.get("local") or not user:
         return False
-    if not (host.get("owner") and host["owner"].lower() == str(user).lower()):
+    if host.get("owner"):
+        if host["owner"].lower() != str(user).lower():
+            return False
+    elif right_on(host, _account(user)) != "change":
         return False
     return may_use(user, CHANGE_PRIVILEGE)
+
+
+def runs_group(group_id: Optional[str], user: Optional[str], *, admin: bool,
+               roles: Iterable[str] = ("owner",)) -> bool:
+    """`B2675`. Whether `user` runs `group_id` in one of `roles` (an admin
+    always does)."""
+    if admin:
+        return True
+    if not group_id or not user:
+        return False
+    from src import groups
+    return groups.role_of(_account(user), group_id) in set(roles)
+
+
+def changers(host: Dict[str, Any]) -> List[str]:
+    """`B2675`. The people a fix on `host` can be put to, in the order its
+    goal is given: its owner; or, on a group's host, everyone with the change
+    right, owners first. Admins are not listed: they reach every host, and an
+    alert on a host nobody owns already goes to the first of them."""
+    if host.get("local"):
+        return []
+    if host.get("owner"):
+        return [host["owner"]] if may_use(host["owner"], CHANGE_PRIVILEGE) else []
+    gid = host.get("group_id")
+    if not gid:
+        return []
+    from src import groups
+    auth = _auth()
+    out = []
+    for account_id, role in groups.members_by_rank(gid):
+        if right_on(host, account_id, role) != "change":
+            continue
+        name = auth.username_for_id(account_id)
+        if name and may_use(name, CHANGE_PRIVILEGE):
+            out.append(name)
+    return out
+
+
+def set_right(host_id: str, username: str, right: str, *, actor: str, admin: bool) -> Dict[str, Any]:
+    """`B2675`. A group's owner (or an admin) raises a member to the change
+    right, lowers someone to diagnose, or (`right="default"`) puts them back
+    to what their role gives. Recorded in the access audit."""
+    host = load(host_id)
+    if host is None or host.get("local"):
+        raise HostError("That host is not here any more.")
+    gid = host.get("group_id")
+    if not gid:
+        raise HostError("Rights are set on a group's host; this one belongs to a person.")
+    if not runs_group(gid, actor, admin=admin):
+        raise HostError("Only the group's owner or an admin sets who may fix its hosts.")
+    right = str(right or "").strip().lower()
+    if right not in RIGHTS + ("default",):
+        raise HostError("The right is change, diag or default.")
+    from src import groups
+    auth = _auth()
+    account_id = auth.account_id(str(username or "").strip())
+    if not account_id or groups.role_of(account_id, gid) is None:
+        raise HostError("That person is not in the host's group.")
+    rights = dict((host.get("options") or {}).get("rights") or {})
+    if right == "default":
+        rights.pop(account_id, None)
+    else:
+        rights[account_id] = right
+    set_options(host_id, {"rights": rights})
+    _audit("host_right_set", actor, host, subject=str(username), subject_id=account_id,
+           detail={"right": right})
+    return load(host_id) or host
+
+
+def rights_view(host: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """`B2675`. Everyone in a group's host's group: name, role, their right on
+    the host, and whether the group owner picked it (rather than the role)."""
+    gid = host.get("group_id")
+    if not gid:
+        return []
+    from src import groups
+    auth = _auth()
+    picked = (host.get("options") or {}).get("rights") or {}
+    out = []
+    for account_id, role in groups.members_by_rank(gid):
+        name = auth.username_for_id(account_id)
+        if not name:
+            continue
+        out.append({"username": name, "role": role, "right": right_on(host, account_id, role),
+                    "picked": account_id in picked,
+                    "may_fix": may_use(name, CHANGE_PRIVILEGE)})
+    return out
+
+
+def groups_for_setup(user: Optional[str], *, admin: bool) -> List[Dict[str, Any]]:
+    """`B2675`. The groups `user` may set up a host for: every open group for
+    an admin, else those they own or manage, with each one's ways in."""
+    from core.database import Group, GroupMember
+    account_id = _account(user)
+    db = _session()
+    try:
+        q = db.query(Group).filter(Group.archived_at.is_(None))
+        if not admin:
+            q = (q.join(GroupMember, GroupMember.group_id == Group.id)
+                 .filter(GroupMember.account_id == account_id, GroupMember.left_at.is_(None),
+                         GroupMember.role.in_(("owner", "manager"))))
+        rows = [(g.id, g.name) for g in q.order_by(Group.name).all()] if (admin or account_id) else []
+    finally:
+        db.close()
+    return [{"id": gid, "name": name, "allowed_backends": allowed_backends(gid),
+             "narrowed": isinstance((_setting(GROUP_BACKENDS_SETTING, {}) or {}).get(gid), list),
+             "runs": runs_group(gid, user, admin=admin)} for gid, name in rows]
+
+
+def _audit(action: str, actor: Optional[str], host: Dict[str, Any], *,
+           subject: Optional[str] = None, subject_id: Optional[str] = None,
+           detail: Optional[Dict[str, Any]] = None) -> None:
+    """`B2675`. One hash-chained access audit row about a host."""
+    try:
+        from src.events import record_access_audit
+        group_name = None
+        if host.get("group_id"):
+            from core.database import Group
+            db = _session()
+            try:
+                g = db.query(Group).filter(Group.id == host["group_id"]).first()
+                group_name = g.name if g else None
+            finally:
+                db.close()
+        record_access_audit(action, actor=actor or "", actor_id=_account(actor),
+                            subject=subject or host.get("name"), subject_id=subject_id or host.get("id"),
+                            group_id=host.get("group_id") or None, group=group_name,
+                            detail={"host": host.get("name"), **(detail or {})})
+    except Exception:  # noqa: BLE001 — the change stands; the gap is logged
+        logger.exception("access audit for host %s not recorded", host.get("name"))
+
+
+# ── which ways in ────────────────────────────────────────────────────────────
+
+BACKENDS_SETTING = "hosts_backends"
+GROUP_BACKENDS_SETTING = "hosts_group_backends"
+
+
+def _setting(key: str, default: Any = None) -> Any:
+    from src.settings import get_setting
+    return get_setting(key, default)
+
+
+def allowed_backends(group_id: Optional[str] = None) -> List[str]:
+    """`B2675`. The ways in a host may use: the admin's list (every backend
+    when unset), narrowed by its group's own list when it has one."""
+    listed = _setting(BACKENDS_SETTING, None)
+    allowed = [b for b in BACKENDS if not isinstance(listed, list) or b in listed]
+    if group_id:
+        narrowed = (_setting(GROUP_BACKENDS_SETTING, {}) or {}).get(group_id)
+        if isinstance(narrowed, list):
+            allowed = [b for b in allowed if b in narrowed]
+    return allowed
+
+
+def backend_refusal(backend: Optional[str], group_id: Optional[str] = None) -> Optional[str]:
+    """`B2675`. The sentence when `backend` is not allowed here, else `None`."""
+    if backend in allowed_backends(group_id):
+        return None
+    if backend not in allowed_backends(None):
+        return (f"An admin has turned {backend} off as a way in to hosts (Settings → Hosts). "
+                f"Allowed: {', '.join(allowed_backends(None)) or 'none'}.")
+    return (f"This group's owner has turned {backend} off for its hosts. "
+            f"Allowed: {', '.join(allowed_backends(group_id)) or 'none'}.")
+
+
+def set_backends(backends: Any, *, actor: str, group_id: Optional[str] = None,
+                 admin: bool) -> List[str]:
+    """`B2675`. An admin sets the install's ways in, or a group's owner (or an
+    admin) narrows them for the group's hosts. `None` for a group clears its
+    narrowing. Recorded in the access audit."""
+    from src.settings import load_settings, save_settings
+    if backends is not None and (not isinstance(backends, list)
+                                 or any(b not in BACKENDS for b in backends)):
+        raise HostError(f"List the ways in from {', '.join(BACKENDS)}.")
+    settings = load_settings()
+    if group_id:
+        if not runs_group(group_id, actor, admin=admin):
+            raise HostError("Only the group's owner or an admin narrows its ways in.")
+        narrowed = dict(settings.get(GROUP_BACKENDS_SETTING) or {})
+        if backends is None:
+            narrowed.pop(group_id, None)
+        else:
+            narrowed[group_id] = [b for b in BACKENDS if b in backends]
+        settings[GROUP_BACKENDS_SETTING] = narrowed
+    else:
+        if not admin:
+            raise HostError("Only an admin sets which ways in hosts may use.")
+        settings[BACKENDS_SETTING] = None if backends is None else [b for b in BACKENDS if b in backends]
+    save_settings(settings)
+    _audit("host_backends_set", actor, {"group_id": group_id, "name": "hosts", "id": group_id or "install"},
+           detail={"backends": backends})
+    return allowed_backends(group_id)
 
 
 def list_hosts(user: Optional[str] = None, *, admin: bool = False,
@@ -251,6 +482,30 @@ def pick(name: Optional[str], user: Optional[str], *, admin: bool) -> Dict[str, 
             return load(h["id"])
     raise HostError(f"No host you may reach is called “{name}”. Yours are "
                     + ", ".join(f"“{h['name']}”" for h in hosts) + ".")
+
+
+def fix_host(summary: Optional[Dict[str, Any]], owner: Optional[str]) -> Optional[Dict[str, Any]]:
+    """`B2675`. The host a waiting fix card would run on: the one its run's
+    owner reaches by that name, as the fix itself resolves it. `None` when
+    the card is not a fix or the host is gone."""
+    name = (summary or {}).get("host") if (summary or {}).get("kind") == "host_fix" else None
+    if not name or not owner:
+        return None
+    from src.tool_execution import _owner_is_admin
+    try:
+        return pick(name, owner, admin=bool(_owner_is_admin(owner)))
+    except HostError:
+        return None
+
+
+def may_answer_fix(summary: Optional[Dict[str, Any]], owner: Optional[str], user: Optional[str],
+                   *, admin: bool) -> bool:
+    """`B2675`. Whether `user`, who is not the run's owner, may answer its
+    fix card: they may change the host it would run on. The first answer
+    wins, because the sealed approval is single use."""
+    host = fix_host(summary, owner)
+    return bool(host) and not host.get("local") and bool(host.get("group_id")) \
+        and may_change(host, user, admin=admin)
 
 
 # ── telemetry's alerts ───────────────────────────────────────────────────────
@@ -375,6 +630,14 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
     if owner and group_id:
         raise HostError("A host belongs to a person or to a group, not both.")
     enabled = data.get("enabled", ex.get("enabled", True))
+    refused = backend_refusal(backend, group_id or None)
+    if refused and backend != ex.get("backend"):
+        raise HostError(refused)
+    # `B2675`. A group's per-member rights stay with the host while it stays
+    # that group's, whatever else the edit changes.
+    rights = (ex.get("options") or {}).get("rights")
+    if rights and group_id and group_id == (ex.get("group_id") or ""):
+        options = dict(options, rights=rights)
     return {"name": name, "backend": backend, "address": base, "secret": secret or None,
             "keeps_secret": keeps_secret, "instances": instances, "owner": owner or None,
             "group_id": group_id or None, "options": options,
@@ -493,6 +756,9 @@ def delete_host(host_id: str) -> bool:
 
 async def diagnose(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, Any]:
     """Ask `host` one diagnose question through its backend. Never raises."""
+    refused = None if host.get("local") else backend_refusal(host.get("backend"), host.get("group_id"))
+    if refused:
+        return {"error": refused, "exit_code": 1}
     if host.get("backend") == "netagent":
         from src import netagent_client as N
         return await N.diag(host, verb, arg)
@@ -524,6 +790,9 @@ async def change(host: Dict[str, Any], command: str) -> Dict[str, Any]:
     if not command:
         return {"error": "An empty command is not a change.", "exit_code": 1}
     backend = host.get("backend")
+    refused = None if host.get("local") else backend_refusal(backend, host.get("group_id"))
+    if refused:
+        return {"error": refused, "exit_code": 1}
     if backend in ("ssh", "tailscale"):
         from src import host_ssh as S
         return await S.run(host, "change", command, timeout=S.CHANGE_SECONDS)

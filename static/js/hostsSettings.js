@@ -24,6 +24,8 @@ const BACKEND_WORDS = { netagent: 'network agent', ssh: 'SSH', runner: 'runner',
 let _wired = false;
 let _editing = null;   // the host being edited, or null when adding one
 let _admin = false;
+let _groupsHere = [];     // `B2675`: the groups this person may set up hosts for
+let _installWays = null; // the install's allowed ways in
 
 function _say(text, { error = false } = {}) {
   const out = $('hosts-result');
@@ -107,6 +109,7 @@ function _resetForm() {
   $('hosts-cancel').hidden = true;
   const secret = $('hosts-secret'); if (secret) secret.placeholder = '';
   _showBackend();
+  _allowWays();
 }
 
 function _edit(host) {
@@ -124,10 +127,9 @@ function _edit(host) {
   $('hosts-secret').value = '';
   $('hosts-secret').placeholder = host.has_secret ? 'Blank keeps the one stored' : '';
   $('hosts-instances').value = (host.instances || []).join(', ');
-  if (_admin) {
-    $('hosts-owner').value = host.owner || '';
-    $('hosts-group').value = host.group_id || '';
-  }
+  if (_admin) $('hosts-owner').value = host.owner || '';
+  if (_admin || _groupsHere.length) $('hosts-group').value = host.group_id || '';
+  _allowWays();
   $('hosts-form-title').textContent = `Edit “${host.name}”`;
   $('hosts-save').textContent = 'Save';
   $('hosts-cancel').hidden = false;
@@ -168,6 +170,11 @@ function _row(host) {
   text.appendChild(_el('span', 'git-host-sub', `${how} · ${_whose(host)}${also}`));
   row.appendChild(text);
   (host.warnings || []).forEach((w) => row.appendChild(_el('p', 'hosts-test-line git-settings-error', w)));
+  if (host.allowed_backends && !host.local && !host.allowed_backends.includes(host.backend)) {
+    row.appendChild(_el('p', 'hosts-test-line git-settings-error',
+      `${BACKEND_WORDS[host.backend] || host.backend} is turned off as a way in, so Apollo cannot reach it until it is turned back on or the host is moved to another.`));
+  }
+  if (host.people && host.people.length) row.appendChild(_rights(host));
   const line = _el('p', 'hosts-test-line', '');
   line.hidden = true;
   row.appendChild(_btn('Test', async () => {
@@ -252,18 +259,104 @@ function _row(host) {
   return row;
 }
 
-async function _groups() {
+// `B2675`. The groups this person may give a host to: every open group for
+// an admin, else those they own or manage. The list comes with `GET
+// /api/hosts`, so it never asks the groups page for more than it shows.
+function _groups() {
   const sel = $('hosts-group');
-  if (!sel || sel.dataset.filled) return;
-  const r = await _call('GET', '/api/groups?all=true');
-  if (!r.ok) return;
-  (r.data.groups || []).filter((g) => !g.archived).forEach((g) => {
+  if (!sel) return;
+  const keep = sel.value;
+  sel.textContent = '';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = _admin ? 'No group' : 'Just me';
+  sel.appendChild(none);
+  _groupsHere.forEach((g) => {
     const o = document.createElement('option');
     o.value = g.id;
     o.textContent = g.name;
     sel.appendChild(o);
   });
-  sel.dataset.filled = '1';
+  sel.value = keep;
+}
+
+// Only a way in this host's group (or the install) allows is offered.
+function _allowWays() {
+  const sel = $('hosts-backend');
+  if (!sel || !_installWays) return;
+  const gid = ($('hosts-group') || {}).value || '';
+  const g = _groupsHere.find((x) => x.id === gid);
+  const allowed = new Set(g ? g.allowed_backends : _installWays);
+  Array.from(sel.options).forEach((o) => {
+    o.disabled = !allowed.has(o.value) && !(_editing && _editing.backend === o.value);
+  });
+  if (sel.options[sel.selectedIndex] && sel.options[sel.selectedIndex].disabled) {
+    const first = Array.from(sel.options).find((o) => !o.disabled);
+    if (first) { sel.value = first.value; _showBackend(); }
+  }
+}
+
+function _waysRow(title, allowed, onSave, { clear = null } = {}) {
+  const box = _el('div', 'hosts-ways-row');
+  box.appendChild(_el('p', 'git-host-name', title));
+  const ticks = {};
+  Object.keys(BACKEND_WORDS).forEach((b) => {
+    const label = _el('label', 'hosts-check');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = allowed.includes(b);
+    ticks[b] = input;
+    label.appendChild(input);
+    label.appendChild(_el('span', '', ` ${BACKEND_WORDS[b]}`));
+    box.appendChild(label);
+  });
+  box.appendChild(_btn('Save', () => onSave(Object.keys(ticks).filter((b) => ticks[b].checked))));
+  if (clear) box.appendChild(_btn('Use the install\u2019s', clear));
+  return box;
+}
+
+async function _saveWays(backends, groupId) {
+  const out = $('hosts-ways-result');
+  const r = await _call('POST', '/api/hosts/backends', { backends, group_id: groupId || null });
+  out.hidden = false;
+  out.textContent = r.ok ? 'Saved.' : r.sentence;
+  out.classList.toggle('git-settings-error', !r.ok);
+  if (r.ok) await _load();
+}
+
+function _ways() {
+  const card = $('hosts-ways-card');
+  const box = $('hosts-ways');
+  if (!card || !box) return;
+  const mine = _groupsHere.filter((g) => g.runs);
+  card.hidden = !(_admin || mine.length);
+  box.textContent = '';
+  if (_admin) box.appendChild(_waysRow('Every host', _installWays || [], (b) => _saveWays(b, null)));
+  mine.forEach((g) => box.appendChild(_waysRow(`${g.name}\u2019s hosts`, g.allowed_backends,
+    (b) => _saveWays(b, g.id), { clear: g.narrowed ? () => _saveWays(null, g.id) : null })));
+}
+
+// On a group's host, its owner (or an admin) sees who may fix it and can
+// raise a member or lower a manager. Default is what the role gives.
+function _rights(host) {
+  const box = _el('div', 'hosts-rights');
+  box.appendChild(_el('p', 'hosts-test-line', 'Who may fix it (the rest may only diagnose):'));
+  (host.people || []).forEach((p) => {
+    const line = _el('label', 'hosts-right');
+    line.appendChild(_el('span', '', `${p.username} (${p.role})${p.may_fix ? '' : ' \u00b7 needs \u201cFix hosts\u201d in Users'} `));
+    const sel = document.createElement('select');
+    [['default', `As the role gives (${p.role === 'member' ? 'diagnose' : 'fix'})`], ['change', 'May fix'], ['diag', 'Diagnose only']]
+      .forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); });
+    sel.value = p.picked ? p.right : 'default';
+    sel.setAttribute('aria-label', `What ${p.username} may do on ${host.name}`);
+    sel.addEventListener('change', async () => {
+      const r = await _call('POST', `/api/hosts/${encodeURIComponent(host.id)}/rights`, { username: p.username, right: sel.value });
+      if (!r.ok) { _say(r.sentence, { error: true }); await _load(); }
+    });
+    line.appendChild(sel);
+    box.appendChild(line);
+  });
+  return box;
 }
 
 async function _load() {
@@ -282,9 +375,17 @@ async function _load() {
   if (body) body.hidden = false;
   if (form) form.hidden = false;
   _admin = !!r.data.admin;
+  _groupsHere = r.data.groups || [];
+  _installWays = r.data.allowed_backends || null;
   const ownerRow = $('hosts-owner-row');
-  if (ownerRow) ownerRow.hidden = !_admin;
-  if (_admin) await _groups();
+  if (ownerRow) ownerRow.hidden = !(_admin || _groupsHere.length);
+  const ownerField = $('hosts-owner-field');
+  if (ownerField) ownerField.hidden = !_admin;
+  const groupLabel = $('hosts-group-label');
+  if (groupLabel) groupLabel.textContent = _admin ? 'Or a group' : 'For';
+  _groups();
+  _allowWays();
+  _ways();
   if (!list) return;
   list.textContent = '';
   const hosts = r.data.hosts || [];
@@ -318,6 +419,8 @@ async function _save() {
   }
   if (_admin) {
     body.owner = $('hosts-owner').value.trim();
+    body.group_id = $('hosts-group').value;
+  } else if (_groupsHere.length) {
     body.group_id = $('hosts-group').value;
   }
   const r = _editing
@@ -432,6 +535,7 @@ export async function open() {
     $('hosts-save')?.addEventListener('click', _save);
     $('hosts-cancel')?.addEventListener('click', () => { _resetForm(); _say(''); });
     $('hosts-backend')?.addEventListener('change', _showBackend);
+    $('hosts-group')?.addEventListener('change', _allowWays);
     $('hosts-fetch-key')?.addEventListener('click', _fetchKey);
     $('hosts-ca-generate')?.addEventListener('click',
       () => _caAction({ action: 'generate' }, 'Made. Add an SSH host and run its setup script there.'));

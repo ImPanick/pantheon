@@ -4671,6 +4671,10 @@
               <label class="git-settings-field" id="telemetry-appkey-field" hidden><span>Application key</span>
                 <input id="telemetry-appkey" type="password" autocomplete="new-password" spellcheck="false"></label>
             </div>
+            <!-- `B2676`. Which groups may read it; none ticked is everyone who may read telemetry. -->
+            <div class="git-settings-row" id="telemetry-groups-row" hidden>
+              <fieldset class="git-settings-field" id="telemetry-groups"><legend>Who may read it (none ticked: everyone allowed to read telemetry)</legend></fieldset>
+            </div>
             <div class="git-settings-row">
               <button type="button" id="telemetry-save" class="memory-toolbar-btn">Link it</button>
               <button type="button" id="telemetry-cancel" class="memory-toolbar-btn" hidden>Cancel</button>
@@ -4979,9 +4983,9 @@
                 <input id="hosts-instances" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.5:9100, r430.lan"></label>
             </div>
             <div class="git-settings-row" id="hosts-owner-row" hidden>
-              <label class="git-settings-field"><span>Belongs to</span>
+              <label class="git-settings-field" id="hosts-owner-field"><span>Belongs to</span>
                 <input id="hosts-owner" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="A person's user name; blank for you"></label>
-              <label class="git-settings-field"><span>Or a group</span>
+              <label class="git-settings-field"><span id="hosts-group-label">Or a group</span>
                 <select id="hosts-group"><option value="">No group</option></select></label>
             </div>
             <div class="git-settings-row">
@@ -5021,6 +5025,14 @@
               </div>
             </div>
             <div id="hosts-ca-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+          <!-- `B2675`. Which ways in hosts may use: an admin's list for the
+               install, and each group's owner may narrow it for their hosts. -->
+          <div class="admin-card" id="hosts-ways-card" style="margin-top:12px;" hidden>
+            <h2>Ways in</h2>
+            <div class="admin-toggle-sub">A host may use only a way in that is ticked here. A group's owner can narrow its own hosts further. Turning one off stops hosts that use it at once.</div>
+            <div id="hosts-ways"></div>
+            <div id="hosts-ways-result" class="admin-toggle-sub" role="status" hidden></div>
           </div>
         </div>
 

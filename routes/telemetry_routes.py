@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from typing import Any, Dict, Optional
+
 from fastapi import APIRouter, HTTPException, Request
 
 from core.middleware import require_admin
@@ -32,6 +34,21 @@ def setup_telemetry_routes() -> APIRouter:
             raise HTTPException(400, "Send the source as JSON.")
         return data
 
+    def _audit_grants(request: Request, before: Optional[Dict[str, Any]], after: Dict[str, Any]) -> None:
+        """`B2676`. A change to which groups may read a source is an access
+        audit row, granted and revoked named."""
+        from src import telemetry_sources as T
+        from src.auth_helpers import get_current_user
+        was = set(T.granted_groups(before or {}))
+        now = set(T.granted_groups(after))
+        if was == now:
+            return
+        from src.events import record_access_audit
+        actor = get_current_user(request) or ""
+        record_access_audit("telemetry_source_granted", actor=actor, subject=after.get("name"),
+                            subject_id=after.get("id"),
+                            detail={"granted": sorted(now - was), "revoked": sorted(was - now)})
+
     @router.get("/sources")
     async def list_telemetry_sources(request: Request):
         require_admin(request)
@@ -50,6 +67,7 @@ def setup_telemetry_routes() -> APIRouter:
         except T.TelemetryError as exc:
             raise HTTPException(400, str(exc))
         logger.info("telemetry source %r linked (%s)", saved["name"], saved["kind"])
+        await asyncio.to_thread(_audit_grants, request, None, saved)
         return {"source": saved}
 
     @router.patch("/sources/{source_id}")
@@ -57,10 +75,12 @@ def setup_telemetry_routes() -> APIRouter:
         require_admin(request)
         from src import telemetry_sources as T
         data = await _body(request)
+        before = await asyncio.to_thread(T._load, source_id)
         try:
             saved = await asyncio.to_thread(T.save_source, data, source_id)
         except T.TelemetryError as exc:
             raise HTTPException(400, str(exc))
+        await asyncio.to_thread(_audit_grants, request, before, saved)
         return {"source": saved}
 
     @router.delete("/sources/{source_id}")
@@ -101,10 +121,10 @@ def setup_telemetry_routes() -> APIRouter:
         if not await asyncio.to_thread(T.may_query, person):
             raise HTTPException(403, "This account may not read telemetry. An admin allows it in "
                                      "Settings → Users (“Read telemetry”).")
-        sources = await asyncio.to_thread(T.list_sources, include_disabled=False)
+        sources = await asyncio.to_thread(T.list_sources, include_disabled=False, reader=person or "")
         try:
             if source:
-                chosen = await asyncio.to_thread(T.pick_source, source)
+                chosen = await asyncio.to_thread(T.pick_source, source, person or "")
             elif sources:
                 # The card opens on the first source (the received store when
                 # Receive is on) rather than asking which.

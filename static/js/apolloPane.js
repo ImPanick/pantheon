@@ -237,7 +237,11 @@ function _fixRow(a) {
   const f = fixWords(a.summary);
   const row = _el('div', 'apo-need apo-approval apo-fix');
   row.dataset.approvalId = a.approval_id;
-  row.appendChild(_btn('apo-link apo-need-t', f.title, () => _openTask(a.task_id)));
+  // `B2675`: a fix on a group's host, waiting on someone else's run, that
+  // this person may answer too. The goal is theirs, so it opens nothing.
+  if (a.task_id) row.appendChild(_btn('apo-link apo-need-t', f.title, () => _openTask(a.task_id)));
+  else row.appendChild(_el('p', 'apo-need-t', f.title));
+  if (a.shared_by) row.appendChild(_el('p', 'apo-card-line', `On ${a.shared_by}'s alert goal. Anyone who may fix this host can answer; the first answer counts.`));
   const list = _el('ol', 'apo-fix-steps');
   (a.summary.steps || []).forEach((st) => {
     const li = _el('li', `apo-fix-step apo-fix-${st.tag === 'destructive' ? 'destructive' : 'reversible'}`);
@@ -260,7 +264,7 @@ function _fixRow(a) {
   });
   pair.push(_btn('apo-primary', f.approve, answer('approve_task', 'Approved. Those commands run now, then the check.'),
     `${f.approve}: ${f.title}`));
-  pair.push(_btn('', 'Edit', () => {
+  if (a.task_id) pair.push(_btn('', 'Edit', () => {
     if (row.querySelector('.apo-fix-edit')) return;
     const box = _el('textarea', 'apo-input apo-review-text apo-fix-edit');
     box.value = f.edit;

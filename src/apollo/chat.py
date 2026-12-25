@@ -178,6 +178,43 @@ def post_line(session_manager: Any, owner: str, line: str, meta: Optional[Dict[s
     return True
 
 
+def group_fix_approvals(db, user: str) -> list:
+    """`B2675`. Fix cards on a group's hosts that someone else's lead is
+    waiting on and `user` may answer, because they may fix that host. The
+    first answer wins (the sealed approval is single use). Rows have the
+    `waiting_approvals` shape with `task_id` empty (the goal is not theirs)
+    and `shared_by` naming whose run it is."""
+    from core.database import ScheduledTask
+    from src import hosts as H
+    from src.task_scheduler import plain_waiting_list
+    from src.tool_execution import _owner_is_admin
+    if not user:
+        return []
+    fixes = [w for w in plain_waiting_list(db, None)
+             if isinstance((w.get("approval") or {}).get("summary"), dict)
+             and w["approval"]["summary"].get("kind") == "host_fix"]
+    if not fixes:
+        return []
+    owners = dict(db.query(ScheduledTask.id, ScheduledTask.owner)
+                  .filter(ScheduledTask.id.in_({w["task_id"] for w in fixes})).all())
+    admin = bool(_owner_is_admin(user))
+    out = []
+    for w in fixes:
+        owner, card = owners.get(w["task_id"]), w["approval"]
+        if not owner or owner == user or not card.get("approval_id"):
+            continue
+        if not H.may_answer_fix(card["summary"], owner, user, admin=admin):
+            continue
+        action = card.get("action") if isinstance(card.get("action"), dict) else {}
+        out.append({"task_id": None, "title": card["summary"].get("title") or w.get("task") or "",
+                    "run_task_id": w["task_id"], "run_id": w["run_id"],
+                    "approval_id": card["approval_id"], "tool": w.get("tool_label") or "host",
+                    "question": card["summary"].get("title") or "", "why": str(card.get("description") or ""),
+                    "lead": "the alert lead", "detail": str(action.get("content") or ""),
+                    "summary": card["summary"], "shared_by": owner})
+    return out
+
+
 def waiting_approvals(db, owner: str, space: Any = "all") -> list:
     """The approvals the owner's Apollo leads are waiting on right now, one per
     parked run: `{task_id, title, run_task_id, run_id, approval_id, tool,
