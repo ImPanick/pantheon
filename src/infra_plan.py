@@ -964,8 +964,9 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
     def read(db):
         row = _row(db)
         return (json.loads(row.plan), json.loads(row.results or "[]"), json.loads(row.saved or "{}"),
-                json.loads(row.made or "[]"), row.session_id, _map(db, owner, None), json.loads(row.card or "{}"))
-    plan, results, saved, made, session_id, whole, shown_card = await asyncio.to_thread(_db, read)
+                json.loads(row.made or "[]"), row.session_id, _map(db, owner, None), json.loads(row.card or "{}"),
+                (row.state, row.updated_at))
+    plan, results, saved, made, session_id, whole, shown_card, as_read = await asyncio.to_thread(_db, read)
     names = {I.key_of(e["name"]) for e in whole}
     try:
         _, steps, _ = fit({**plan, "add": [a for a in plan["add"] if I.key_of(a["name"]) not in names], "check": []}, whole, going_back=True)
@@ -994,11 +995,11 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
         raise I.InfraRefused(f"Nothing was changed. {problem}", 409)
 
     def take(db):
-        # In one step, so of two presses, or two copies of Pantheon, one puts it
-        # back and the other is told so.
-        row = _row(db)
+        # In one step, and only as it was read above, so of two presses, or two
+        # copies of Pantheon, one puts it back and the other is told so.
+        _row(db)
         took = db.query(InfraPlan).filter(
-            InfraPlan.id == plan_id, InfraPlan.state == row.state, InfraPlan.updated_at == row.updated_at).update(
+            InfraPlan.id == plan_id, InfraPlan.state == as_read[0], InfraPlan.updated_at == as_read[1]).update(
             {"state": "undoing", "updated_at": _now()}, synchronize_session=False)
         db.commit()
         if not took:
