@@ -8,6 +8,7 @@ import { initColorPickers, attachColorPicker } from './colorPicker.js';
 import { hexToRgb } from './color/hex.js';
 import { prefersReducedMotion, whenShut } from './motion.js';
 import { makeWindowDraggable } from './windowDrag.js';
+import { esc } from './util/escapeHtml.js';
 
 export const THEMES = {
   // The Pantheon look (getpantheon.ai): near-black ink, cool steel lines and a
@@ -1286,15 +1287,15 @@ export function initThemeUI() {
   if (customEntries.length > 0 && userGrid && userCard) {
     userCard.style.display = '';
     userGrid.innerHTML = customEntries.map(([name, c]) => `
-      <div class="theme-swatch${name === activeName ? ' active' : ''}" data-theme="${name}" data-custom="1">
+      <div class="theme-swatch${name === activeName ? ' active' : ''}" data-theme="${esc(name)}" data-custom="1">
         <div class="theme-swatch-colors">
-          <span style="background:${c.bg}"></span>
-          <span style="background:${c.panel}"></span>
-          <span style="background:${c.fg}"></span>
-          <span style="background:${c.red}"></span>
+          <span style="background:${esc(String(c.bg || ''))}"></span>
+          <span style="background:${esc(String(c.panel || ''))}"></span>
+          <span style="background:${esc(String(c.fg || ''))}"></span>
+          <span style="background:${esc(String(c.red || ''))}"></span>
         </div>
-        <span class="theme-swatch-name">${name}</span>
-        <button type="button" class="theme-delete-btn" data-delete="${name}" title="Delete theme"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+        <span class="theme-swatch-name">${esc(name)}</span>
+        <button type="button" class="theme-delete-btn" data-delete="${esc(name)}" title="Delete theme"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
     `).join('');
   } else if (userCard) {

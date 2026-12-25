@@ -600,10 +600,12 @@ async def do_ui_control(content: str, session_id: Optional[str] = None, owner: O
         # create_theme <name> <bg> <fg> <panel> <border> <accent> [key=value ...]
         if len(parts) < 7:
             return {"error": "create_theme needs: create_theme <name> <bg> <fg> <panel> <border> <accent> (all hex colors). Optional advanced color key=value pairs (" + advanced_keys_prose() + "). Optional background EFFECTS: bgPattern=<none|dots|synapse|rain|constellations|perlin-flow|petals|sparkles|embers|ascii>, bgEffectColor=#RRGGBB, bgEffectIntensity=<num e.g. 1>, bgEffectSize=<num e.g. 1>, frosted=true|false"}
-        name = parts[1].lower().replace(" ", "-")
+        import re as _re
+        # A name is letters, digits and dashes, as the theme editor saves one
+        # (`theme.js`), so it is a word wherever it is shown.
+        name = _re.sub(r"[^\w-]+", "", parts[1].lower()) or "custom"
         colors = {"bg": parts[2], "fg": parts[3], "panel": parts[4], "border": parts[5], "red": parts[6]}
         # Validate base hex colors
-        import re as _re
         for k, v in colors.items():
             if not _re.match(r'^#[0-9a-fA-F]{6}$', v):
                 return {"error": f"Invalid hex color for {k}: '{v}'. Use format #RRGGBB"}
