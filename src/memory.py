@@ -501,7 +501,7 @@ class MemoryManager:
             with open(self.memory_file, 'x', encoding='utf-8') as f:
                 f.write("[]")
         except FileExistsError:
-            pass
+            pass  # made already, here or by another process: that one is kept
     
     def _read_entries(self) -> List[Dict]:
         """Parse the store, or raise :class:`MemoryStoreUnreadable`.

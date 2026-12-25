@@ -111,7 +111,7 @@ def first_key(path: Any, make: Callable[[], bytes]) -> Tuple[bytes, bool]:
             with open(path, "rb") as f:
                 return f.read(), False
         except FileNotFoundError:
-            pass
+            pass  # the first time: made below
         key, tmp = make(), f"{path}.tmp.{uuid.uuid4().hex}"
         try:
             with open(tmp, "wb", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
@@ -123,7 +123,7 @@ def first_key(path: Any, make: Callable[[], bytes]) -> Tuple[bytes, bool]:
             try:
                 os.unlink(tmp)
             except OSError:
-                pass
+                pass  # it became the file
         safe_chmod(path, 0o600)
         return key, True
 

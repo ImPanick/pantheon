@@ -748,7 +748,7 @@ class PersonalDocsManager:
                     now = dict.fromkeys(_string_list(stored)) if as_list else stored
                     now = merged(seen[path], before, now)
                 except FileNotFoundError:
-                    pass
+                    pass  # the first save: nobody else's to keep
             atomic_write_json(path, list(now) if as_list else now, indent=indent,
                               preserve_unreadable=True)
         seen[path] = dict(now)
