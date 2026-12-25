@@ -112,9 +112,6 @@ STORES: dict[tuple[str, str], tuple[str, str]] = {
         STRICT_READ, "rename migration: the read is unguarded, so a bad file skips the write"),
     ("routes/auth_routes.py", "str(usage_path)"): (
         STRICT_READ, "rename migration: same shape"),
-    # `B2450`: erasing a removed person's rows. Each write follows a read that
-    # raises on a damaged file, and the except around it skips the write, so a
-    # file that could not be read is left exactly as it was.
     # Everybody's memories, one file. `save` puts a caller's change onto what
     # the file holds, and that read raises `MemoryStoreUnreadable`.
     ("src/memory.py", "self.memory_file"): (
@@ -123,6 +120,13 @@ STORES: dict[tuple[str, str], tuple[str, str]] = {
         STRICT_READ, "the boot migration that gives old memories an owner: `json.load` raises first"),
     ("routes/admin_wipe/admin_wipe_routes.py", "p"): (
         REBUILDABLE, "an admin emptying every memory on purpose"),
+    ("src/personal_docs.py", "path"): (
+        GUARDED, "the folders each person had indexed; `_keep` puts one manager's view onto the file"),
+    ("routes/research/research_routes.py", "str(path)"): (
+        STRICT_READ, "a research report, archived or restored: `json.loads` raises first"),
+    # `B2450`: erasing a removed person's rows. Each write follows a read that
+    # raises on a damaged file, and the except around it skips the write, so a
+    # file that could not be read is left exactly as it was.
     ("src/account_data.py", "MEMORY_FILE"): (
         STRICT_READ, "account erasure: `json.load` raises and the except skips the write"),
     ("src/account_data.py", "str(usage)"): (
