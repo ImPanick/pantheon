@@ -2294,6 +2294,27 @@ host revokes its certificates. To replace the CA key, press **Start a new CA
 key**, re-run each host's setup script (it then trusts both), and press
 **Finish the change**; the old key is revoked.
 
+**The runner (a host that dials Pantheon).** For a host behind NAT, or one
+whose owner will not open a port to it. Nothing listens on the host: it
+connects out to Pantheon over mutual TLS 1.3 with ML-DSA-65 certificates
+and the X25519MLKEM768 key exchange, and a side that cannot agree to that
+fails the handshake. Both ends need OpenSSL 3.5 or later (Debian 13,
+Ubuntu 26.04, RHEL 10; the Pantheon image has it); an older host is
+reached by SSH instead.
+
+1. Turn the listener on: set `PANTHEON_RUNNER_PORT=7443` and publish that
+   port (in Docker, `"7443:7443"` under the app's `ports`), then restart.
+   If hosts reach Pantheon at another name or port (NAT), set
+   `PANTHEON_RUNNER_ADDRESS=host:port` too.
+2. Add the host with *Reached by* Runner, and press **Enroll**. The file it
+   shows holds that host's new private key and is shown once; enrolling
+   again refuses the one before.
+3. On the host, with this repository's `netagent` folder:
+   `python3 -m netagent.runner --enroll pantheon-runner.txt`, delete the
+   file, then keep `python3 -m netagent.runner` running (a systemd unit or
+   a scheduled task). `--hold` keeps it connected and refusing every
+   question.
+
 **The network agent.** On the machine, start the network agent with its
 diagnose questions on, bound where Pantheon can reach it:
 

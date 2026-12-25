@@ -1581,6 +1581,38 @@ class ManagedHost(TimestampMixin, Base):
     enabled = Column(Boolean, default=True, nullable=False)
 
 
+class HostJob(Base):
+    """`B2666`, host-access phase H3. One question for a host reached by the
+    outbound runner (`src/host_runner.py`): queued by whichever copy of
+    Pantheon was asked, claimed by the copy the runner is connected to, and
+    answered there. `result` is the host's JSON answer. New table:
+    `create_all` is its migration."""
+    __tablename__ = "host_jobs"
+
+    id = Column(String, primary_key=True, index=True)
+    host_id = Column(String, nullable=False, index=True)
+    tier = Column(String, nullable=False, default="diag")   # diag; change from H5
+    verb = Column(String, nullable=False, default="")
+    arg = Column(String, nullable=False, default="")
+    status = Column(String, nullable=False, default="queued", index=True)  # queued, sent, done
+    result = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
+                        nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+
+
+class HostRunnerLink(Base):
+    """`B2666`. When a host's runner was last connected, and what it said of
+    itself: kept apart from `managed_hosts` so a heartbeat never writes over
+    an owner's edit."""
+    __tablename__ = "host_runner_links"
+
+    host_id = Column(String, primary_key=True, index=True)
+    seen_at = Column(DateTime, nullable=True)
+    connected = Column(Boolean, default=False, nullable=False)
+    about = Column(Text, nullable=True)   # JSON: system, version, library, held
+
+
 class TelemetryTarget(TimestampMixin, Base):
     """`B2621`. A device the bundled store polls through a collector (SNMP,
     blackbox, IPMI, Redfish, Proxmox) because it cannot push its own
