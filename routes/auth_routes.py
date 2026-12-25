@@ -27,7 +27,7 @@ from src.events import record_auth_event
 # `webhook_routes.py` and made `P11-02b`'s count wrong in both directions.
 from src.auth_helpers import (get_current_user, only_a_person_can, request_is_a_person,
                                require_user)
-from src.account_data import erase_owner, export_owner, held_or_owned
+from src.account_data import erase_owner, export_owner, held_or_owned, name_has_data
 from src import sso
 from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.roles import RoleError, describe as describe_role
@@ -550,6 +550,11 @@ def move_owner_files(app_state, old_username: str, new_username: str) -> None:
     invalidator = getattr(app_state, "invalidate_token_cache", None)
     if callable(invalidator):
         invalidator()
+
+    # Service connections, notification devices, mail, skill groups, agents,
+    # goal leads and projects.
+    from src.named_stores import rename as rename_named
+    rename_named(old_username, new_username)
 
 
 def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
@@ -1242,7 +1247,8 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(409, "Username already taken")
         # `B2450`: renaming into a name a deleted person's data sits under
         # would hand it all to this account.
-        held = held_or_owned(new_username, auth_manager, request.app.state)
+        account_id = auth_manager.account_id(old_username)
+        held = held_or_owned(new_username, auth_manager, request.app.state, for_account=account_id)
         if held:
             raise HTTPException(409, held)
 
@@ -1280,6 +1286,16 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(500, "Failed to rename user data")
 
         move_owner_files(request.app.state, old_username, new_username)
+        # The old name is not handed out while anything of this person's is
+        # still under it. A workstation's home and projects stay with the name
+        # they were made for, so where there is one the old name is held.
+        auth_manager.release_name(new_username)
+        left = name_has_data(old_username, app_state=request.app.state)
+        from src.workstation_client import enabled as workstation_enabled
+        if workstation_enabled():
+            left.append(f"the workstation home {new_username} had under this name")
+        if left:
+            auth_manager.hold_name(old_username, account_id=account_id, left=left)
         return {"ok": True, "username": new_username, "renamed_self": old_username == user}
 
     @router.put("/users/{username}/admin")

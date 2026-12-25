@@ -95,6 +95,9 @@ STORES: dict[tuple[str, str], tuple[str, str]] = {
                  "switched off; `_load` answers a damaged file with an empty store "
                  "so injection keeps working, and that empty store must never be "
                  "saved over it"),
+    ("src/named_stores.py", "store.path"): (
+        GUARDED, "service connections, push devices, skill groups and sent servers, with one "
+                 "person's rows moved or removed when their account is renamed or deleted"),
     ("src/mail_tls.py", "pins_path"): (
         GUARDED, "`B2096`. The mail server certificates each member's accounts trust, "
                  "and the only record of what a private mail server looked like: an "

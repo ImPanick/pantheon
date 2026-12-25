@@ -40,6 +40,14 @@ def db(monkeypatch, tmp_path):
     monkeypatch.setattr(constants, "SKILLS_DIR", str(tmp_path / "skills"))
     import routes.personal_routes as pr
     monkeypatch.setattr(pr, "UPLOADS_DIR", str(tmp_path / "personal_uploads"))
+    # Every other store beside the database is this test's own too.
+    import routes.email_helpers as email_helpers
+    import src.integrations as integrations
+    import src.web_push as web_push
+    monkeypatch.setattr(constants, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(integrations, "DATA_FILE", str(tmp_path / "integrations.json"))
+    monkeypatch.setattr(web_push, "SUBSCRIPTIONS_FILE", str(tmp_path / "push_subscriptions.json"))
+    monkeypatch.setattr(email_helpers, "SCHEDULED_DB", tmp_path / "scheduled_emails.db")
     prefs = {"_users": {}}
     import routes.prefs_routes as prefs_routes
     monkeypatch.setattr(prefs_routes, "_load", lambda: prefs)

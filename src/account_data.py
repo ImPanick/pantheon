@@ -134,6 +134,19 @@ def rename_references(db, old: str, new: str) -> None:
         attr = getattr(model, column)
         (db.query(model).filter(func.lower(attr) == old)
          .update({column: new}, synchronize_session=False))
+    # And the tables filed under `account` rather than `owner`: a vault, a map
+    # of machines, networks, git sign-ins and design systems stay their
+    # person's. Each spelling moves to the same spelling of the new name.
+    from core.database import Base
+    from src.workstation_access import account_of
+    spellings = ((old, new), (account_of(old), account_of(new)))
+    for mapper in Base.registry.mappers:
+        model = mapper.class_
+        if getattr(model, "__tablename__", None) not in ACCOUNT_TABLES:
+            continue
+        for spelled, becomes in spellings:
+            (db.query(model).filter(func.lower(model.account) == spelled.lower())
+             .update({"account": becomes}, synchronize_session=False))
 
 
 def _reference_models():
@@ -302,6 +315,8 @@ def _file_stores_holding(keys: List[str], app_state: Any) -> List[str]:
         found.append("personal knowledge uploads")
     if _prefs_keys(keys):
         found.append("preferences")
+    from src.named_stores import holding
+    found.extend(holding(keys))
     return found
 
 
@@ -534,6 +549,9 @@ def _erase_files(app_state: Any, keys: List[str]) -> Dict[str, int]:
                 out["preferences"] = len(gone)
     except Exception as e:  # noqa: BLE001
         logger.warning("Erasing preferences for %s failed: %s", keys, e)
+
+    from src.named_stores import erase as erase_named
+    out.update(erase_named(keys))
 
     sm = getattr(app_state, "session_manager", None)
     if sm is not None:
@@ -968,12 +986,16 @@ def _export_avatar(zf, app_state, name):
         zf.write(path, f"files/avatar/{avatar}")
 
 
-def held_or_owned(username: str, auth_manager: Any, app_state: Any = None) -> Optional[str]:
-    """Why a new account can't take *username* now, or None when it can."""
+def held_or_owned(username: str, auth_manager: Any, app_state: Any = None, *,
+                  for_account: Optional[str] = None) -> Optional[str]:
+    """Why a new account can't take *username* now, or None when it can.
+    *for_account* is the account being renamed to it, by id."""
     name = (username or "").strip().lower()
     held = getattr(auth_manager, "held_names", {}) or {}
+    if for_account and (held.get(name) or {}).get("id") == for_account:
+        return None     # held for the account that left it, which is taking it back
     if name in held:
-        return "That name belonged to a deleted account and can't be used yet."
+        return "That name still has an earlier account's data under it and can't be used yet."
     if name_has_data(name, app_state=app_state):
         return "That name belonged to a deleted account whose data is still here. An admin can erase it first."
     return None
