@@ -4676,3 +4676,96 @@ someone's chat are not its owner's.
 It grants no reach. An untrusted network is still never connected to, a run's scope and the LAN switch
 still hold, a host is still reached by whoever Host access says, and a login still asks the way its
 owner set it.
+
+---
+
+## D-2026-12-25-01 — A backup is sealed or it is not made
+
+*Rows `B2451`, `B2452`.*
+
+**Decided:** `pantheon-backup snapshot` seals by default and refuses to run without a passphrase;
+`--plain` is the only way to an unsealed one. The key is derived from the passphrase and used with
+AES-256-GCM, so there is no public key in it for a quantum computer to break. The move of the
+account files (`B2452`) keeps no retired copy, unlike `B2453`, because that copy would be the plain
+secrets.
+
+**What it costs:** a scheduled backup from before this stops, with an error that says why, until it is
+given a passphrase, and a lost passphrase loses the backup. Going back past the account move means
+restoring the backup taken before it. **What would reopen it:** a way to hold a recovery key off the
+machine that needs no passphrase on it.
+
+---
+
+## D-2026-12-25-02 — A day untouched ends a session, ninety days ends a token
+
+*Rows `B2740`, `B2741`.*
+
+**Decided:** both limits ship on, at values that interrupt little, and an admin sets either. Only a
+person's own input keeps a session alive; a page that polls does not. An upgrade starts every
+session's clock and gives no existing token an end date.
+
+**What it costs:** someone who comes back after a day away signs in again, and a script on a new token
+stops after ninety days unless it was given longer. The self check says so two weeks ahead.
+**What would reopen it:** a framework an operator must meet that names its own number.
+
+---
+
+## D-2026-12-25-03 — Admin changes are recorded at the gate, and four trails share one writer
+
+*Rows `B2745`, `B2746`.*
+
+**Decided:** the admin gates mark the request and one place writes the row, so a new admin route is
+covered without anyone remembering to add it. Never a request body; a settings value only when it is a
+switch, a number or a listed short choice. An erased person's sign-in rows are blanked with their
+hashes kept, and a later chained row names each one; a blank row that nothing names is a break. Rows
+from before the upgrade are counted as unchecked and never given a hash afterwards.
+
+**What it costs:** one row per admin change for six years, and a sign-in row now holds the client's
+address. **What would reopen it:** auditing reads of unlabeled data, which is far more rows and needs a
+retention of its own.
+
+---
+
+## D-2026-12-25-04 — The copy outside is what proves the chain, and only a signed-in admin says where it goes
+
+*Row `B2747`.*
+
+**Decided:** someone who can write the whole database can remake a chain, so rows leave with their
+hashes for a system the admin chooses. Delivery is at least once and in order, and retention waits for
+it. No address is filled in. The assistant and API tokens cannot add, change or remove a destination,
+and a stored credential is not sent to a changed address. No switch turns certificate checks off; a
+private authority is added instead. Plain TCP, UDP and `http://` stay possible because Wazuh's own
+listener takes no TLS, and the form says what each gives up.
+
+**What it costs:** a destination that is down for long holds old rows in the database, and a row can
+arrive twice; `row_hash` identifies the repeat. **What would reopen it:** a log server that requires
+client certificates.
+
+---
+
+## D-2026-12-25-05 — `up` never replaces an image that is already there
+
+*Rows `B2750`, `B2361`.*
+
+**Decided:** no `pull_policy` in the compose files. `up` downloads the published image when there is
+none, builds when nothing is published, and leaves an existing one alone; `docker compose pull` is how a
+published image replaces a local one. Measured on four Compose versions. The version moves ahead as
+soon as a release is out.
+
+**What it costs:** someone who built 0.3.0 before its release must run `pull` once. **What would reopen
+it:** a Compose change to the unset default.
+
+---
+
+## D-2026-12-25-06 — Images are signed keyless, and CI starts what ships
+
+*Rows `B2751`–`B2754`.*
+
+**Decided:** Sigstore keyless signing tied to `docker-publish.yml`, with no key to hold; an image
+without an SBOM and full provenance gets no name; pull requests sign with a throwaway key and write to
+no public log. CI starts Compose, the chart and the host-access tests from one set of images.
+
+**What it costs:** each publish is entered in Sigstore's public log, and the signatures are ECDSA, not
+post-quantum, because no registry standard has one; that matters for forging a signature on the day,
+not for anything recorded now. VM and phone guests, GPUs, arm64, Swarm and the operator's own proxy stay
+unproven by CI. **What would reopen it:** a registry signing standard with ML-DSA.

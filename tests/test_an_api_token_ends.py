@@ -77,7 +77,7 @@ def test_a_database_from_before_this_gains_the_column_and_its_tokens_keep_no_dat
                 "token_hash VARCHAR NOT NULL, token_prefix VARCHAR NOT NULL, scopes VARCHAR NOT NULL DEFAULT 'chat', "
                 "is_active BOOLEAN DEFAULT 1, last_used_at DATETIME, created_at DATETIME, updated_at DATETIME)")
     con.execute("INSERT INTO api_tokens (id, owner, name, token_hash, token_prefix) "
-                "VALUES ('old1', 'ada', 'phone', 'h', 'ody_abcd')")
+                "VALUES ('old1', 'ada', 'phone', 'h', 'pan_abcd')")
     con.commit()
     con.close()
     engine = create_engine(f"sqlite:///{path}")

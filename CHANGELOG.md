@@ -111,6 +111,11 @@ the next one is cut.
 
 ### Added
 
+- **Every admin change is on record, and the record can leave the machine** (2026-12-25, `B2745`,
+  `B2746`, `B2747`). Settings → Audit trail shows sign-ins, admin and settings changes, shares and
+  labeled chats, each row chained to the one before so an edited or missing one shows. Send it to
+  Wazuh, Splunk, Elasticsearch, an OpenTelemetry collector or any syslog server: nothing goes anywhere
+  until you give an address. See [the audit trail](docs/audit-trail.md).
 - **Backups are sealed with a passphrase** (2026-12-25, `B2451`). `scripts/pantheon-backup snapshot`
   writes an encrypted `.pbk` file instead of a plain tarball that carried the key to every secret in
   it. It runs in the container and leaves its files in `./backups` on the host, streams out of a pod

@@ -28,6 +28,7 @@ from core.atomic_io import (  # noqa: E402
     UnreadableTargetError,
     atomic_write_json as _atomic_write_json,
 )
+from core.platform_compat import safe_chmod  # noqa: E402
 
 DEFAULT_PRIVILEGES = {
     "can_use_agent": True,
@@ -522,6 +523,7 @@ class AuthManager:
         self._migrate_legacy_admin_role()
         self._assign_account_ids()
         self._seal_second_factors()
+        self._close_account_files()
 
     def _load(self):
         self._config_stamp = _file_stamp(self.auth_path)   # `B2462`: before the read
@@ -601,7 +603,7 @@ class AuthManager:
                 return
             with self._sessions_lock:
                 snapshot = dict(self._sessions)
-            _atomic_write_json(self._sessions_path, snapshot)
+            _atomic_write_json(self._sessions_path, snapshot, private=True)
         except Exception as e:
             logger.error(f"Failed to save sessions: {e}")
 
@@ -649,7 +651,7 @@ class AuthManager:
             merged = self._merged_with(self._read_sessions_file())
             now = time.time()
             merged = {k: v for k, v in merged.items() if (v or {}).get("expiry", 0) > now}
-            _atomic_write_json(self._sessions_path, merged)
+            _atomic_write_json(self._sessions_path, merged, private=True)
             self._sessions = _copied(merged)
             self._sessions_seen = _copied(merged)
             self._sessions_stamp = _file_stamp(self._sessions_path)
@@ -813,7 +815,8 @@ class AuthManager:
                 "memory is empty for that reason and not because there are no "
                 "users. Repair the file and restart."
             )
-        _atomic_write_json(self.auth_path, self._config, indent=2, preserve_unreadable=True)
+        _atomic_write_json(self.auth_path, self._config, indent=2, preserve_unreadable=True,
+                           private=True)
         self._config_stamp = _file_stamp(self.auth_path)   # `B2462`: our own write is not news
 
     @property
@@ -904,6 +907,13 @@ class AuthManager:
                          "could not be sealed this start: %s", self.auth_path, e)
             return
         logger.info("Sealed the second-factor secrets of %d account(s)", len(sealed))
+
+    def _close_account_files(self) -> None:
+        """The accounts and sessions are for the app alone. A save makes them
+        so; this is for files an earlier version left readable to everyone."""
+        for path in (self.auth_path, self._sessions_path):
+            if os.path.exists(path):
+                safe_chmod(path, 0o600)
 
     def reseal_second_factors(self, ring, *, write: bool) -> Dict[str, int]:
         """For a key rotation (`src.key_rotation`): seal every second-factor

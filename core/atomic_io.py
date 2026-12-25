@@ -73,14 +73,35 @@ def _refuse_if_unreadable(path: str) -> None:
         ) from exc
 
 
+def _private_opener(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
+
+
+def _keep_owner(fd: int, path: str) -> None:
+    """Root replacing the app's file gives it to whoever owns the one it
+    replaces (or the folder it is in), or the app could no longer read it."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    try:
+        was = os.stat(path)
+    except OSError:
+        was = os.stat(os.path.dirname(path) or ".")
+    os.fchown(fd, was.st_uid, was.st_gid)
+
+
 def atomic_write_json(
     path: str,
     data: Any,
     *,
     indent: Optional[int] = None,
     preserve_unreadable: bool = False,
+    private: bool = False,
 ) -> None:
     """Atomically persist `data` as JSON at `path`.
+
+    `private` is for a file nobody but the app has business reading (the
+    accounts and the sign-in sessions, `B2452`): it is made readable by its
+    owner alone. Run as root (a script in the container), it stays the app's.
 
     The temp file uses a random suffix so two concurrent writers saving the
     same file don't collide on the rename target. A PID suffix does not do
@@ -94,7 +115,9 @@ def atomic_write_json(
     tmp = f"{path}.tmp.{uuid.uuid4().hex}"
 
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8", opener=_private_opener if private else None) as f:
+            if private:
+                _keep_owner(f.fileno(), path)
             json.dump(data, f, indent=indent)
             f.flush()
             os.fsync(f.fileno())

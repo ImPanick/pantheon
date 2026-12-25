@@ -199,3 +199,30 @@ def test_the_reset_script_still_lets_a_locked_out_person_back_in(box):
     assert auth.verify_password(ADMIN, "a-new-password-1")
     assert not auth.users[ADMIN].get("totp_enabled")
     assert auth.totp_check(ADMIN, "anything") == "ok"   # no second factor to ask for
+
+
+@pytest.mark.skipif(os.name == "nt", reason="file modes are POSIX")
+def test_the_account_files_are_for_the_app_alone(box):
+    """They were made readable by every account on the machine. One an earlier
+    version left that way is closed at the next start, and a save keeps it so."""
+    _as_it_was_written_before(box)
+    files = [box / "auth.json", box / "sessions.json"]
+    for path in files:
+        path.chmod(0o644)
+    auth = _auth(box)
+    assert [oct(p.stat().st_mode & 0o777) for p in files] == ["0o600"] * 2
+    auth.create_session_trusted(ADMIN)
+    auth.signup_enabled = True
+    assert [oct(p.stat().st_mode & 0o777) for p in files] == ["0o600"] * 2
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() != 0, reason="only root can give a file away")
+def test_a_script_run_as_root_leaves_the_accounts_to_the_app(box):
+    """`docker compose exec` is root: a password reset there must not leave a
+    file the app's own user can no longer open."""
+    people(box)
+    files = [box / "auth.json", box / "sessions.json"]
+    for path in files:
+        os.chown(path, 1000, 1000)
+    _auth(box).reset_password(MEMBER, "a new long password")
+    assert [(p.stat().st_uid, p.stat().st_mode & 0o777) for p in files] == [(1000, 0o600)] * 2
