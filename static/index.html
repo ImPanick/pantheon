@@ -3830,8 +3830,23 @@
               </div>
               <label class="admin-switch"><input type="checkbox" id="adm-require2faToggle" aria-labelledby="adm-require2faLabel" aria-describedby="adm-require2faSub"><span class="admin-slider"></span></label>
             </div>
+            <!-- `B2740`: same card, same password box as the switch above. -->
+            <div class="admin-toggle-row" style="margin-top:10px;">
+              <div>
+                <div class="admin-toggle-label" id="adm-sessionIdleLabel">Sign people out when they step away</div>
+                <div class="admin-toggle-sub" id="adm-sessionIdleSub">A browser nobody has clicked, typed or scrolled in for this long goes back to the sign-in page, after a one-minute warning. Work already running, such as an agent's task, carries on. API tokens are not affected. Everyone signs in again after seven days either way.</div>
+              </div>
+              <select id="adm-sessionIdle" aria-labelledby="adm-sessionIdleLabel" aria-describedby="adm-sessionIdleSub">
+                <option value="15">After 15 minutes</option>
+                <option value="30">After 30 minutes</option>
+                <option value="60">After 1 hour</option>
+                <option value="480">After 8 hours</option>
+                <option value="1440">After 1 day</option>
+                <option value="0">Never</option>
+              </select>
+            </div>
             <div class="admin-add-form" style="margin-top:6px;">
-              <input id="adm-require2faPassword" type="password" placeholder="Your password, to change this" autocomplete="current-password" aria-label="Your password, to change whether two-factor is required">
+              <input id="adm-require2faPassword" type="password" placeholder="Your password, to change either of these" autocomplete="current-password" aria-label="Your password, to change whether two-factor is required or when people are signed out">
             </div>
             <div id="adm-require2faMsg" class="admin-toggle-sub" style="margin:6px 0 0 2px;" role="status"></div>
           </div>

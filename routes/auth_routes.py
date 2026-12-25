@@ -117,6 +117,11 @@ class RequireTwoFactorRequest(BaseModel):
     password: str
 
 
+class SessionIdleRequest(BaseModel):
+    minutes: int
+    password: str
+
+
 class SetupRequest(BaseModel):
     username: str
     password: str
@@ -718,10 +723,19 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             if not body.totp_code:
                 # Password OK but need TOTP — tell client to show code input
                 return {"ok": False, "requires_totp": True, "username": username}
-            if not auth_manager.totp_verify(username, body.totp_code):
+            # `B2452`: a code signs in once. Off the loop, since it is saved.
+            answer = await asyncio.to_thread(auth_manager.totp_check, username, body.totp_code)
+            if answer != "ok":
                 await _audit("login", actor=username, outcome="error",
-                             detail={"reason": "invalid_totp"})
-                raise HTTPException(401, "Invalid 2FA code")
+                             detail={"reason": {"used": "reused_totp", "unreadable": "totp_unreadable"}
+                                     .get(answer, "invalid_totp")})
+                if answer == "unreadable":
+                    raise HTTPException(503, "Pantheon can't open this account's two-factor secret: its "
+                                             "data key (data/.app_key) was replaced or can't be read. "
+                                             "Restore that file, or have whoever runs the server reset "
+                                             "your two-factor sign-in.")
+                raise HTTPException(401, "That code was already used. Wait for the next one your "
+                                         "authenticator shows." if answer == "used" else "Invalid 2FA code")
         elif auth_manager.require_2fa:
             # `B2455`. A second factor is required and this account has none:
             # no session until one is set up. The password has just been
@@ -742,7 +756,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                              detail={"reason": "invalid_totp_setup"})
                 raise HTTPException(401, "That code didn't match. Enter the six digits "
                                          "your authenticator shows now.")
-            backup_codes = list(auth_manager.users.get(username, {}).get("totp_backup_codes", []))
+            backup_codes = auth_manager.totp_backup_codes(username)
             await _audit("totp_enable", actor=username, detail={"via": "required_at_sign_in"})
         # All checks passed — create session (password already verified above)
         token = await asyncio.to_thread(auth_manager.create_session_trusted, username)
@@ -987,8 +1001,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(401, "Not authenticated")
         if not auth_manager.totp_confirm_enable(user, body.code):
             raise HTTPException(400, "Invalid code — try again")
-        backup = auth_manager.users.get(user, {}).get("totp_backup_codes", [])
-        return {"ok": True, "backup_codes": backup}
+        return {"ok": True, "backup_codes": auth_manager.totp_backup_codes(user)}
 
     class TotpDisableRequest(BaseModel):
         password: str
@@ -1782,6 +1795,38 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         await _audit("require_2fa", actor=actor,
                      detail={"enabled": body.enabled, "sessions_ended": ended})
         return {"ok": True, "enabled": auth_manager.require_2fa, "sessions_ended": ended}
+
+    @router.put("/session-idle")
+    async def set_session_idle(body: SessionIdleRequest, request: Request):
+        """`B2740`. How long a browser may sit untouched before it is signed
+        out: 0 for no limit, else 5 minutes to the seven days a session lasts
+        at most. Admin only, a person, password asked again. Read it from
+        `/api/auth/policy`."""
+        require_admin(request)
+        actor = get_current_user(request)
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("change when idle people are signed out"))
+        if not await asyncio.to_thread(auth_manager.verify_password, actor, body.password or ""):
+            await _audit("session_idle", actor=actor, outcome="error", detail={"reason": "bad_password"})
+            raise HTTPException(403, "That password isn't right")
+        was = auth_manager.session_idle_minutes
+        try:
+            auth_manager.session_idle_minutes = body.minutes
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        await _audit("session_idle", actor=actor, detail={"from": was, "to": body.minutes})
+        return {"ok": True, "minutes": auth_manager.session_idle_minutes}
+
+    @router.post("/activity")
+    async def person_is_here(request: Request):
+        """`B2740`. The page says its person pressed, clicked or tapped, so
+        their session isn't idle. Nothing else counts: a tab left open keeps
+        polling, and a poll is not a person. Answers how long is left."""
+        left = await asyncio.to_thread(auth_manager.touch_session,
+                                       request.cookies.get(SESSION_COOKIE))
+        if left is None:
+            raise HTTPException(401, "Not authenticated")
+        return {"ok": True, "idle_seconds": left}
 
     @router.post("/sessions/revoke-all")
     async def sign_everyone_out(request: Request):
