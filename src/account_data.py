@@ -499,8 +499,8 @@ def _erase_files(app_state: Any, keys: List[str]) -> Dict[str, int]:
         out["skills"] = n
     usage = Path(SKILLS_DIR) / "_usage.json"
     try:
-        if usage.is_file():
-            data = json.loads(usage.read_text(encoding="utf-8"))
+        with holding(usage):
+            data = json.loads(usage.read_text(encoding="utf-8")) if usage.is_file() else None
             if isinstance(data, dict):
                 kept = {k: v for k, v in data.items() if k.partition("::")[0].lower() not in keys}
                 if len(kept) != len(data):

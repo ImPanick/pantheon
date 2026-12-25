@@ -514,19 +514,20 @@ def move_owner_files(app_state, old_username: str, new_username: str) -> None:
             usage_path = skills_root / "_usage.json"
             if usage_path.is_file():
                 try:
-                    usage = json.loads(usage_path.read_text(encoding="utf-8"))
-                    if isinstance(usage, dict):
-                        new_usage = {}
-                        changed = False
-                        for k, v in usage.items():
-                            owner_part, sep, skill_part = k.partition("::")
-                            if sep and owner_part.lower() == old_username:
-                                new_usage[new_username + "::" + skill_part] = v
-                                changed = True
-                            else:
-                                new_usage[k] = v
-                        if changed:
-                            atomic_write_json(str(usage_path), new_usage)
+                    with holding(usage_path):
+                        usage = json.loads(usage_path.read_text(encoding="utf-8"))
+                        if isinstance(usage, dict):
+                            new_usage = {}
+                            changed = False
+                            for k, v in usage.items():
+                                owner_part, sep, skill_part = k.partition("::")
+                                if sep and owner_part.lower() == old_username:
+                                    new_usage[new_username + "::" + skill_part] = v
+                                    changed = True
+                                else:
+                                    new_usage[k] = v
+                            if changed:
+                                atomic_write_json(str(usage_path), new_usage)
                 except Exception as err:
                     logger.warning("Failed to update skills usage keys %s -> %s: %s", old_username, new_username, err)
     except Exception as e:

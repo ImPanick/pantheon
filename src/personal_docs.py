@@ -8,6 +8,8 @@ import threading
 from typing import BinaryIO, List, Dict, Set, Any, Optional, Tuple, Union
 from dataclasses import dataclass
 
+from core.atomic_io import atomic_write_json
+from core.shared_store import holding, merged
 from src.index_walk import (IndexBudget, IndexPacer, file_is_too_large,
                             is_indexable_file, max_file_bytes, prune_index_dirs)
 
@@ -706,9 +708,11 @@ class PersonalDocsManager:
                 if not isinstance(directories, list):
                     raise ValueError("indexed directories must be a list")
                 self.indexed_directories = _string_list(directories)
+                self._saw(self.directories_file, dict.fromkeys(self.indexed_directories))
                 logger.info(f"Loaded {len(self.indexed_directories)} indexed directories")
             else:
                 self.indexed_directories = []
+                self._saw(self.directories_file, {})
         except Exception as e:
             logger.error(f"Error loading directories: {e}")
             self.indexed_directories = []
@@ -721,25 +725,55 @@ class PersonalDocsManager:
                     raise ValueError("folder owners must be a mapping")
                 self.directory_owners = {d: o for d, o in owners.items()
                                          if isinstance(d, str) and isinstance(o, str) and o}
+                self._saw(self._owners_file, self.directory_owners)
+            else:
+                self._saw(self._owners_file, {})
         except Exception as e:
             logger.error(f"Error loading folder owners: {e}")
+
+    def _keep(self, path: str, before: Dict[str, Any], *, indent: Optional[int] = 2,
+              as_list: bool = False) -> Dict[str, Any]:
+        """Write *before*, this object's own view of one state file, onto what
+        the file holds now, and answer what it holds after. The knowledge MCP
+        server keeps a manager of its own in its own process, and each wrote its
+        whole view over what the other had added since it started. A file that
+        is there and can't be read is left as it is (`UnreadableTargetError`)."""
+        seen = self.__dict__.setdefault("_seen", {})
+        with holding(self.personal_dir):
+            now = before
+            if path in seen:
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        stored = json.load(f)
+                    now = dict.fromkeys(_string_list(stored)) if as_list else stored
+                    now = merged(seen[path], before, now)
+                except FileNotFoundError:
+                    pass
+            atomic_write_json(path, list(now) if as_list else now, indent=indent,
+                              preserve_unreadable=True)
+        seen[path] = dict(now)
+        return now
+
+    def _saw(self, path: str, value: Dict[str, Any]) -> None:
+        self.__dict__.setdefault("_seen", {})[path] = dict(value)
 
     def save_directories(self):
         """Save the list of indexed directories to persistent storage."""
         try:
-            with open(self.directories_file, 'w', encoding="utf-8") as f:
-                json.dump(_string_list(self.indexed_directories), f, indent=2)
+            self.indexed_directories = list(self._keep(
+                self.directories_file, dict.fromkeys(_string_list(self.indexed_directories)), as_list=True))
             logger.info(f"Saved {len(self.indexed_directories)} indexed directories")
         except Exception as e:
             logger.error(f"Error saving directories: {e}")
-        # `B1639`: only the folders still listed keep an owner.
-        listed = set(self.indexed_directories)
-        self.directory_owners = {d: o for d, o in self.directory_owners.items() if d in listed}
         try:
-            with open(self._owners_file, 'w', encoding="utf-8") as f:
-                json.dump(self.directory_owners, f, indent=2, sort_keys=True)
+            self.directory_owners = self._keep(self._owners_file, self._listed_owners(self.directory_owners))
         except Exception as e:
             logger.error(f"Error saving folder owners: {e}")
+
+    def _listed_owners(self, owners: Dict[str, str]) -> Dict[str, str]:
+        # `B1639`: only the folders still listed keep an owner.
+        listed = set(self.indexed_directories)
+        return {d: o for d, o in owners.items() if d in listed}
 
     def _load_excluded(self):
         """Load the set of excluded file paths from persistent storage."""
@@ -750,16 +784,19 @@ class PersonalDocsManager:
                 if not isinstance(excluded, list):
                     raise ValueError("excluded files must be a list")
                 self.excluded_files = set(_string_list(excluded))
+                self._saw(self._excluded_file, dict.fromkeys(self.excluded_files))
             else:
                 self.excluded_files = set()
+                self._saw(self._excluded_file, {})
         except Exception as e:
             logger.error(f"Error loading excluded files: {e}")
             self.excluded_files = set()
 
     def _save_excluded(self):
         try:
-            with open(self._excluded_file, 'w', encoding="utf-8") as f:
-                json.dump(_string_list(self.excluded_files), f)
+            self.excluded_files = set(self._keep(
+                self._excluded_file, dict.fromkeys(sorted(_string_list(self.excluded_files))),
+                indent=None, as_list=True))
         except Exception as e:
             logger.error(f"Error saving excluded files: {e}")
 
@@ -774,13 +811,15 @@ class PersonalDocsManager:
                     raise ValueError("file names must be a mapping")
                 self.file_names = {p: n for p, n in names.items()
                                    if isinstance(p, str) and isinstance(n, str) and n}
+                self._saw(self._names_file, self.file_names)
+            else:
+                self._saw(self._names_file, {})
         except Exception as e:
             logger.error(f"Error loading uploaded file names: {e}")
 
     def _save_names(self):
         try:
-            with open(self._names_file, 'w', encoding="utf-8") as f:
-                json.dump(self.file_names, f, indent=2, sort_keys=True, ensure_ascii=False)
+            self.file_names = self._keep(self._names_file, self.file_names)
         except Exception as e:
             logger.error(f"Error saving uploaded file names: {e}")
 
@@ -789,11 +828,11 @@ class PersonalDocsManager:
         it is stored at, so a refill gives its chunks that name again. A record
         whose file is gone (deleted from the index and the disk) is dropped
         here, so the record holds what is still there."""
-        merged = dict(self.file_names)
+        named = dict(self.file_names)
         for path, name in (names or {}).items():
             if isinstance(path, str) and isinstance(name, str) and name:
-                merged[os.path.abspath(path)] = name
-        self.file_names = {p: n for p, n in merged.items() if os.path.isfile(p)}
+                named[os.path.abspath(path)] = name
+        self.file_names = {p: n for p, n in named.items() if os.path.isfile(p)}
         self._save_names()
 
     def names_under(self, directory: str) -> Dict[str, str]:
@@ -803,8 +842,9 @@ class PersonalDocsManager:
 
     def exclude_file(self, filepath: str):
         """Exclude a file from the listing. Persists across restarts."""
-        self.excluded_files.add(os.path.abspath(filepath))
-        self._save_excluded()
+        with self._lock():
+            self.excluded_files.add(os.path.abspath(filepath))
+            self._save_excluded()
         # `B491`: an index not built yet is not built to be filtered — the
         # exclusion is persisted, and the first build honours it.
         if self._index is not None:
@@ -821,11 +861,12 @@ class PersonalDocsManager:
         # string prefix: a bare ``startswith(directory)`` also matches sibling
         # directories that merely share a name prefix (e.g. adding ``/docs``
         # would wrongly un-exclude files under ``/docs2``).
-        self.excluded_files = {
-            p for p in self.excluded_files
-            if not (p == directory or p.startswith(directory + os.sep))
-        }
-        self._save_excluded()
+        with self._lock():
+            self.excluded_files = {
+                p for p in self.excluded_files
+                if not (p == directory or p.startswith(directory + os.sep))
+            }
+            self._save_excluded()
 
         if directory not in self.indexed_directories:
             self.indexed_directories.append(directory)

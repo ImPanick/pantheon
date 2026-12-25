@@ -27,6 +27,7 @@ import re
 import time
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from core.shared_store import holding, holds
 from .skill_format import Skill, normalize_status, slugify
 from .skill_lint import skill_similarity
 
@@ -617,6 +618,11 @@ def describe_skill_gate(verdict: Optional[Dict]) -> str:
 # ---------------------------------------------------------------------------
 
 
+#: Every skill's counts and audit results are one file, for everyone: each
+#: write reads it, changes its own entry and saves before the next.
+_counts = holds(lambda self, *args, **kwargs: self.usage_file)
+
+
 class SkillsManager:
     """Read/write SKILL.md files under <data_dir>/skills/."""
 
@@ -695,6 +701,7 @@ class SkillsManager:
             return entry
         return {}
 
+    @_counts
     def set_audit(self, name: str, verdict: str, by_teacher: bool = False,
                   worker_model: str = "", teacher_model: str = "",
                   owner: Optional[str] = None, needs_approval: bool = False) -> None:
@@ -725,6 +732,7 @@ class SkillsManager:
                      by_teacher=bool(by_teacher) or None,
                      needs_approval=bool(needs_approval) or None)
 
+    @_counts
     def set_necessity(self, name: str, necessary: bool,
                       redundant_with=None, reason: str = "",
                       owner: Optional[str] = None) -> None:
@@ -1976,11 +1984,12 @@ class SkillsManager:
                 os.makedirs(os.path.dirname(new_dir), exist_ok=True)
                 os.rename(old_dir, new_dir)
                 # Also rename usage key
-                usage = self._load_usage()
-                old_usage_key = self._usage_key(skill_id, sk.owner)
-                if old_usage_key in usage:
-                    usage[self._usage_key(sk.name, sk.owner)] = usage.pop(old_usage_key)
-                    self._save_usage(usage)
+                with holding(self.usage_file):
+                    usage = self._load_usage()
+                    old_usage_key = self._usage_key(skill_id, sk.owner)
+                    if old_usage_key in usage:
+                        usage[self._usage_key(sk.name, sk.owner)] = usage.pop(old_usage_key)
+                        self._save_usage(usage)
             self._write_skill(sk, why=why)
             if sk.name != skill_id:
                 # `P8-50`. Groups and packages hold names, so a rename is
@@ -2011,11 +2020,12 @@ class SkillsManager:
             except Exception as e:
                 logger.warning(f"Failed to remove skill dir {skill_dir}: {e}")
                 return False
-            usage = self._load_usage()
-            usage_key = self._usage_key(skill_id, sk.owner)
-            if usage_key in usage:
-                del usage[usage_key]
-                self._save_usage(usage)
+            with holding(self.usage_file):
+                usage = self._load_usage()
+                usage_key = self._usage_key(skill_id, sk.owner)
+                if usage_key in usage:
+                    del usage[usage_key]
+                    self._save_usage(usage)
             try:
                 self.collections.forget_skill(owner, skill_id)
             except Exception:
@@ -2025,6 +2035,7 @@ class SkillsManager:
             return True
         return False
 
+    @_counts
     def record_use(self, skill_id: str, owner: Optional[str] = None) -> None:
         """One retrieval. `uses` counts what was **shown** to the model.
 
@@ -2048,6 +2059,7 @@ class SkillsManager:
         self._save_usage(usage)
         _skill_event(skill_id, "used", owner=owner)   # `P13-08`
 
+    @_counts
     def record_open(self, skill_id: str, owner: Optional[str] = None) -> None:
         """One open. `opens` counts what the model **fetched**. `P8-21`.
 
