@@ -1427,12 +1427,20 @@ async def build_chat_context(
     if _preface_kwargs["use_web"]:
         from src.chat_processor import generate_search_query
         _preface_kwargs["search_query"] = await generate_search_query(_ctx_msg, sess)
-    preface, rag_sources, web_sources = chat_processor.build_context_preface(**_preface_kwargs)
+    # Off the event loop: the preface opens the links in a message, searches the
+    # web and reads the document index, and a site that is slow to answer held
+    # every other request on the server while it did. One processor serves
+    # every chat and keeps what a build found on itself, so each build is given
+    # its own (`ChatProcessor.for_turn`) and two at once never read each
+    # other's memories.
+    _turn = getattr(type(chat_processor), "for_turn", lambda p: p)(chat_processor)
+    preface, rag_sources, web_sources = await asyncio.to_thread(
+        lambda: _turn.build_context_preface(**_preface_kwargs))
 
-    # Capture used memories immediately
-    used_memories = getattr(chat_processor, '_last_used_memories', [])
-    rag_off = str(getattr(chat_processor, '_last_rag_off', '') or '')   # `B1287`
-    web_sync = getattr(chat_processor, '_last_web_sync', None) or None   # `B492`
+    # What this build used, as it kept it
+    used_memories = getattr(_turn, '_last_used_memories', [])
+    rag_off = str(getattr(_turn, '_last_rag_off', '') or '')   # `B1287`
+    web_sync = getattr(_turn, '_last_web_sync', None) or None   # `B492`
 
     # Inject pre-fetched search context (compare mode)
     if search_context and allow_tool_preprocessing and not casual_low_signal:
