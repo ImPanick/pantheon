@@ -1075,6 +1075,22 @@ def _resolve_task_timezone(db, task) -> str | None:
     return None
 
 
+#: What a task's next time is worked out from.
+_SCHEDULE_COLUMNS = ("schedule", "scheduled_time", "scheduled_day", "scheduled_date",
+                     "cron_expression", "trigger_type", "tz_name", "crew_member_id", "status")
+
+
+def _read_schedule_again(db, task) -> None:
+    """The task's schedule as it is now, before a run that is ending works out
+    its next time: it read the row when it started, and a person may have
+    changed it since. A task deleted meanwhile, or a stand-in, is left as it is."""
+    from sqlalchemy.exc import SQLAlchemyError
+    try:
+        db.refresh(task, [c for c in _SCHEDULE_COLUMNS if c in type(task).__table__.columns])
+    except (SQLAlchemyError, AttributeError):
+        logger.debug("Could not read a task's schedule again", exc_info=True)
+
+
 def _task_crew_member(db, task):
     """The crew member a task is linked to, or `None`."""
     if not getattr(task, "crew_member_id", None):
@@ -4773,6 +4789,7 @@ class TaskScheduler:
                     # steps for; the other is the one that errored, below.
                     self._attach_run_steps(run_id, run_obj)
                 task.last_run = _utcnow()
+                _read_schedule_again(db, task)
                 if requeue:
                     # `_execute_task` writes the next queued row and holds the
                     # task's claim throughout; `next_run` is left where it was,
@@ -4813,6 +4830,7 @@ class TaskScheduler:
                 run.finished_at = _utcnow()
                 self._attach_run_steps(run_id, run)
                 task.last_run = _utcnow()
+                _read_schedule_again(db, task)
                 if test:
                     pass        # `B1852`: a *Test run* moves no next time
                 elif (task.trigger_type or "schedule") == "schedule":
@@ -4852,6 +4870,7 @@ class TaskScheduler:
             run.finished_at = _utcnow()
 
             # Update task
+            _read_schedule_again(db, task)
             task.last_run = _utcnow()
             task.run_count = (task.run_count or 0) + 1
             self._task_defer_counts.pop(task_id, None)
@@ -4995,6 +5014,8 @@ class TaskScheduler:
                 # Advance next_run even on failure so a broken task doesn't
                 # busy-loop the scheduler every tick with a stale past date.
                 task_obj = db.query(ScheduledTask).filter(ScheduledTask.id == task_id).first()
+                if task_obj is not None:
+                    _read_schedule_again(db, task_obj)
                 if test:
                     pass        # `B1852`: a *Test run* moves no next time and plans no retry
                 elif task_obj and (task_obj.trigger_type or "schedule") == "schedule":
@@ -5131,6 +5152,7 @@ class TaskScheduler:
         occurrence; for an event or webhook task (it runs when it is
         triggered) none — unless an event is queued for it
         (`_settle_event_next_run`). Callers commit straight after."""
+        _read_schedule_again(db, task)
         if (task.trigger_type or "schedule") != "schedule":
             self._settle_event_next_run(db, task)
             return
