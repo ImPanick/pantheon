@@ -494,6 +494,36 @@ def test_retention_purge_shreds_key(world):
     assert c.post("/api/admin/labels/retention/run").json()["purged_total"] == 0
 
 
+def test_a_chat_written_in_while_the_purge_runs_is_kept(world):
+    """A run works through its list one chat at a time. One that is written in,
+    or whose label is held longer, before its turn comes is not purged."""
+    from core.database import Session as DbSession, utcnow_naive
+    from src import label_retention
+    _set(world, "legal", {"retention_days": 7})
+    ids = [_labeled(world, f"w{n}", ["legal"]) for n in range(3)]
+    for sid in ids:
+        _age(world, sid, idle_days=8, born_days=20)
+    deleted = []
+
+    class _Manager:
+        def delete_session(self, sid):
+            deleted.append(sid)
+            db = world.db()
+            try:                                  # the person writes in the next one
+                other = next(i for i in ids if i not in deleted)
+                if len(deleted) == 1:
+                    db.query(DbSession).filter(DbSession.id == other).update(
+                        {DbSession.last_message_at: utcnow_naive()})
+                    db.commit()
+                    self.busy = other
+            finally:
+                db.close()
+            return True
+    manager = _Manager()
+    label_retention.run(manager)
+    assert manager.busy not in deleted and len(deleted) == 2
+
+
 # ── key health (`B2425`) ────────────────────────────────────────────────────
 
 def test_key_missing_locks_set_and_pauses_purge(world, monkeypatch):
