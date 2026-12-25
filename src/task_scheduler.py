@@ -3,6 +3,7 @@
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -5824,6 +5825,18 @@ class TaskScheduler:
         db.commit()
         return out
 
+    @staticmethod
+    def _checkin_may_read_mcp(owner) -> bool:
+        """What the agent loop asks before it offers this person any server's
+        tools: a standing privilege withhold drops them all."""
+        try:
+            from src.agent_loop import _standing_withholds
+            return not _standing_withholds(owner).privilege
+        except Exception:
+            logger.warning("Could not read what %r may use; the check-in skips the tool servers",
+                           owner, exc_info=True)
+            return False
+
     async def _execute_checkin(self, task, crew, db, session_id: str,
                                endpoint_url: str, model: str,
                                run_id: str | None = None,
@@ -5940,7 +5953,11 @@ class TaskScheduler:
                                 lines.append(f"- [{feed}] {title} — {url}")
                             return "\n".join(lines)
                     try:
-                        val = await _cached(("miniflux_unread", base_url), 180, _fetch_miniflux)
+                        # Whose account it is, is in the headers: two people on
+                        # one server share nothing but its address.
+                        who = hashlib.sha256(
+                            json.dumps(sorted(headers.items())).encode()).hexdigest()
+                        val = await _cached(("miniflux_unread", base_url, who), 180, _fetch_miniflux)
                         if val:
                             raw["rss_miniflux_unread"] = val
                     except Exception as e:
@@ -5949,8 +5966,13 @@ class TaskScheduler:
             logger.warning(f"Integrations discovery failed: {e}")
 
         # Auto-discover MCP sources
+        # The servers are the instance's, on accounts whoever runs it connected,
+        # so a check-in reads them for a person whose agent may (`non_admin_refusal`
+        # is a member's answer there), and never a tool an admin switched off.
         mcp = get_mcp_manager()
-        if mcp:
+        if mcp and self._checkin_may_read_mcp(task.owner):
+            from src.mcp_manager import load_disabled_map
+            switched_off = await asyncio.to_thread(load_disabled_map)
             discovered = set()
             for server_id, tools in mcp._tools.items():
                 if mcp.is_builtin(server_id):
@@ -5959,7 +5981,7 @@ class TaskScheduler:
                 if conn.get("status") != "connected":
                     continue
                 identity = conn.get("identity", "")
-                tool_names = {t["name"] for t in tools}
+                tool_names = {t["name"] for t in tools} - switched_off.get(server_id, set())
                 for pattern in self.CHECKIN_MCP_PATTERNS:
                     if pattern["detect"] not in tool_names:
                         continue
