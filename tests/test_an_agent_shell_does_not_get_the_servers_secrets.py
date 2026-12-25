@@ -102,3 +102,21 @@ def test_the_host_fallback_shell_cannot_print_a_secret(server_secrets, tmp_path,
     for name in server_secrets:
         assert name not in seen
     assert seen.get("PATH") == os.environ.get("PATH")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash env listing")
+def test_a_command_run_beside_git_cannot_print_a_secret(server_secrets, tmp_path, monkeypatch):
+    """`git` and `shell_with_login` run through one place (`git_tools._Place`);
+    on this machine it starts them as every other agent command is started, and
+    git still finds the person's settings and keys."""
+    from src.agent_tools import git_tools
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/run/agent.sock")
+    place = git_tools._Place(None, None)
+    assert not place.in_workstation
+    ran = asyncio.run(place.run("env", cwd=str(tmp_path), env={"LOGIN_USER": "rowan"}, timeout=20))
+    assert ran["exit_code"] == 0, ran
+    for name, value in server_secrets.items():
+        assert name not in ran["stdout"] and value not in ran["stdout"]
+    for line in (f"HOME={tmp_path}", "SSH_AUTH_SOCK=/run/agent.sock", "LOGIN_USER=rowan"):
+        assert line in ran["stdout"].splitlines()

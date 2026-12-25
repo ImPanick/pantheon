@@ -501,8 +501,18 @@ class _Place:
         # `B1640`: the person's projects folder, as the workstation's daemon
         # gives every command it runs — `shell_with_login`'s command is a
         # model's, and may `cd "$PANTHEON_PROJECTS"/…` as a runbook does.
+        # `B2470`: and never the server's own environment, which holds its
+        # secrets. Git also needs its own settings (`GIT_SSL_CAINFO`, `GIT_SSH`),
+        # less the ones that can carry a header with a password in it.
+        from src.agent_env import agent_subprocess_env, reads_like_a_credential
+        git_needs = {name: value for name, value in os.environ.items()
+                     if name in ("HOME", "SSH_AUTH_SOCK")
+                     or (name.startswith("GIT_") and not reads_like_a_credential(name)
+                         and not name.startswith(("GIT_CONFIG_VALUE", "GIT_CONFIG_COUNT",
+                                                  "GIT_CONFIG_PARAMETERS")))}
         proc = await _create_bash_subprocess(
-            command, cwd=cwd, env={**os.environ, **projects_env(self.owner), **base_env, **env},
+            command, cwd=cwd,
+            env=agent_subprocess_env({**git_needs, **projects_env(self.owner), **base_env, **env}),
             # `B1993`: not the server's terminal
             stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **own_process_group())
