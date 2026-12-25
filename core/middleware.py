@@ -333,6 +333,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
 
+        # What the API answers is the caller's. A cache in front of the app (a
+        # tunnel's edge keeps a `.png` or `.pdf` it is told nothing about) may
+        # not keep it for whoever asks next; the browser still may. A response
+        # that says something itself keeps its own word.
+        if path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "private")
+
         is_https = (
             request.url.scheme == "https"
             or request.headers.get("X-Forwarded-Proto") == "https"
