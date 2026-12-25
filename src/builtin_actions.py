@@ -3561,6 +3561,7 @@ async def action_cookbook_serve(
     from pathlib import Path
     from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN
     from core.atomic_io import atomic_write_json
+    from core.shared_store import holding
 
     headers = {INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN}
     try:
@@ -3719,56 +3720,57 @@ async def action_cookbook_serve(
     # state, so the Forge tab never shows it. We do the write here.
     if sid:
         try:
-            # Re-read fresh (the route may have updated state already).
-            try:
-                fresh = json.loads(state_path.read_text(encoding="utf-8"))
-            except Exception:
-                fresh = {}
-            if not isinstance(fresh, dict):
-                fresh = {}
-            tasks = fresh.get("tasks") if isinstance(fresh.get("tasks"), list) else []
-            existing = next(
-                (t for t in tasks if isinstance(t, dict) and t.get("sessionId") == sid),
-                None,
-            )
-            if existing is None:
-                display_name = repo_id.split("/")[-1] if "/" in repo_id else repo_id
-                ssh_port = str(srv.get("port") or cfg.get("ssh_port") or "")
-                platform = str(srv.get("platform") or cfg.get("platform") or "linux")
-                placeholder = (
-                    f"Launched by scheduled task {task_name!r} — waiting for tmux output…\n"
-                    f"  session: {sid}\n"
-                    f"  target:  {host or 'local'}\n"
-                    f"  cmd:     {cmd[:200]}{'…' if len(cmd) > 200 else ''}"
+            with holding(state_path):
+                # Re-read fresh (the route may have updated state already).
+                try:
+                    fresh = json.loads(state_path.read_text(encoding="utf-8"))
+                except Exception:
+                    fresh = {}
+                if not isinstance(fresh, dict):
+                    fresh = {}
+                tasks = fresh.get("tasks") if isinstance(fresh.get("tasks"), list) else []
+                existing = next(
+                    (t for t in tasks if isinstance(t, dict) and t.get("sessionId") == sid),
+                    None,
                 )
-                existing = {
-                    "id": sid,
-                    "sessionId": sid,
-                    "name": display_name,
-                    "modelId": repo_id,
-                    "type": "serve",
-                    "status": "running",
-                    "output": placeholder,
-                    "ts": int(_time.time() * 1000),
-                    "payload": {"repo_id": repo_id, "remote_host": host or "", "_cmd": cmd},
-                    "remoteHost": host or "",
-                    "sshPort": ssh_port or "",
-                    "platform": platform or "linux",
-                    "_serveReady": False,
-                    "_endpointAdded": bool(endpoint_id),
-                }
-                tasks.append(existing)
-            # Stamp ownership + end-at on the task entry.
-            existing["_scheduledByTask"] = task_name or ""
-            existing["_scheduledByOwner"] = owner or ""
-            if endpoint_id:
-                existing["_endpointId"] = endpoint_id
-                existing["endpointId"] = endpoint_id
-                existing["_endpointAdded"] = True
-            if end_after_min > 0:
-                existing["_scheduledStopAtMs"] = int(_time.time() * 1000) + end_after_min * 60 * 1000
-            fresh["tasks"] = tasks
-            atomic_write_json(state_path, fresh)
+                if existing is None:
+                    display_name = repo_id.split("/")[-1] if "/" in repo_id else repo_id
+                    ssh_port = str(srv.get("port") or cfg.get("ssh_port") or "")
+                    platform = str(srv.get("platform") or cfg.get("platform") or "linux")
+                    placeholder = (
+                        f"Launched by scheduled task {task_name!r} — waiting for tmux output…\n"
+                        f"  session: {sid}\n"
+                        f"  target:  {host or 'local'}\n"
+                        f"  cmd:     {cmd[:200]}{'…' if len(cmd) > 200 else ''}"
+                    )
+                    existing = {
+                        "id": sid,
+                        "sessionId": sid,
+                        "name": display_name,
+                        "modelId": repo_id,
+                        "type": "serve",
+                        "status": "running",
+                        "output": placeholder,
+                        "ts": int(_time.time() * 1000),
+                        "payload": {"repo_id": repo_id, "remote_host": host or "", "_cmd": cmd},
+                        "remoteHost": host or "",
+                        "sshPort": ssh_port or "",
+                        "platform": platform or "linux",
+                        "_serveReady": False,
+                        "_endpointAdded": bool(endpoint_id),
+                    }
+                    tasks.append(existing)
+                # Stamp ownership + end-at on the task entry.
+                existing["_scheduledByTask"] = task_name or ""
+                existing["_scheduledByOwner"] = owner or ""
+                if endpoint_id:
+                    existing["_endpointId"] = endpoint_id
+                    existing["endpointId"] = endpoint_id
+                    existing["_endpointAdded"] = True
+                if end_after_min > 0:
+                    existing["_scheduledStopAtMs"] = int(_time.time() * 1000) + end_after_min * 60 * 1000
+                fresh["tasks"] = tasks
+                atomic_write_json(state_path, fresh)
         except Exception as e:
             logger.warning(f"cookbook_serve: state register/stamp failed: {e}")
     # Don't try to render absolute clock time in the message — the
