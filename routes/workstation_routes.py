@@ -1376,9 +1376,11 @@ async def _relay(websocket: WebSocket, upstream: Any, still: Any) -> Optional[tu
             elif message.get("text") is not None:
                 await upstream.send(message["text"])
 
+    from src.jitter import sleep_jittered
+
     async def check() -> tuple:
         while True:
-            await asyncio.sleep(VIEW_CHECK_S)
+            await sleep_jittered(VIEW_CHECK_S)
             try:
                 over = await asyncio.to_thread(still)
             except Exception:  # noqa: BLE001 — not an answer: asked again next time
