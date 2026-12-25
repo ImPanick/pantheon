@@ -74,10 +74,15 @@ class RequestRefused(ValueError):
 
 # ── what is asked for ────────────────────────────────────────────────────────
 
+#: Letters by their class that no one can see: blank ones (Hangul's fillers, an
+#: empty Braille cell) and ones that only join what stands beside them.
+_BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u2800\u3164\uffa0")
+
+
 def unseen(text: str) -> bool:
     """Whether `text` holds a letter a person can't see on a card, or one that
     turns the ones around it: what they said yes to would not be what they read."""
-    return any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") and c not in "\n\t" for c in text)
+    return any((unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") or c in _BLANK) and c not in "\n\t" for c in text)
 
 
 def parse(raw: Any) -> Dict[str, Any]:

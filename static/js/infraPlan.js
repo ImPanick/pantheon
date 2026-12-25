@@ -72,7 +72,7 @@ export function planCard(plan, { pick = null } = {}) {
   });
   box.appendChild(steps);
   const line = (label, words) => { if (words) box.appendChild(_el('p', 'infra-plan-line', `${label}${words}`)); };
-  line('New on your map: ', _list(card.adds).map((a) => `${a.name}${a.inside_name ? ` in ${a.inside_name}` : ''}`).join(', '));
+  line('New on your map: ', _list(card.adds).map((a) => `${a.name}${a.inside_name ? ` in ${a.inside_name}` : ''}${a.says ? ` (${a.says})` : ''}`).join(', '));
   const checks = _list(plan.results).filter((r) => r.check);
   if (checks.length) checks.forEach((r) => line('Check: ', `${r.check} ${r.state === 'running' ? 'is being looked at' : r.ok ? 'is good' : 'is not'}. ${r.said || ''}`));
   else line('Then the check: ', _list(card.checks).join(', '));

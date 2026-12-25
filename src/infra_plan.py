@@ -57,6 +57,7 @@ import hashlib
 import json
 import logging
 import re
+import unicodedata
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -106,6 +107,9 @@ def _line(raw: Any, what: str, most: int = COMMAND_MAX) -> str:
         raise PlanRefused(f"{what} is one line, at most {most} characters. Split a script into steps.")
     if R.unseen(text):
         raise PlanRefused(f"{what} holds letters that can't be seen on a card. Write it without them.")
+    if any(c != " " and unicodedata.category(c) == "Zs" for c in text):
+        # It looks like a space and is a letter to a shell: one word where two are read.
+        raise PlanRefused(f"{what} holds a space that is not a plain one. Write it with plain spaces.")
     if text.startswith("@"):
         raise PlanRefused(f"{what} is a command, and none starts with “@”.")
     return text
@@ -201,6 +205,8 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(adds, list) or len(adds) > ADDS_MAX or not all(isinstance(a, dict) and a.get("name") for a in adds):
         raise PlanRefused(f"“add” is a list of at most {ADDS_MAX} new things, each with a “name”, and “inside”, "
                           "“address” and “port” where it has them.")
+    if R.unseen(json.dumps(adds, ensure_ascii=False)):
+        raise PlanRefused("“add” holds letters that can't be seen on a card. Write it without them.")
     for a in adds:
         try:
             I.clean({k: a[k] for k in _ADD if a.get(k) not in (None, "", []) and k not in ("inside", "connects")})
@@ -407,6 +413,19 @@ def _no_commands(entry: Dict[str, Any], what: str) -> str:
                 ", or use a request to its web API." if entry.get("url") else "."))
 
 
+def _new_says(add: Dict[str, Any]) -> str:
+    """What a new thing will say of itself on the map, beside its name on the
+    card: the map keeps it as the person's own, so they read it first."""
+    want = I.clean({k: v for k, v in add.items() if k != "inside"})
+    port = f":{want['port']}" if want.get("port") else ""
+    at = (want.get("address") or "") + port
+    said = [f"at {at}" if want.get("address") else f"port {port[1:]}" if port else "",
+            f"page {want['path']}" if want.get("path") else ""]
+    said += [f"connected to “{c['to']}”" + (f" ({c['label']})" if c["label"] else "") for c in want.get("connects") or []]
+    said.append(f"note: “{want['notes']}”" if want.get("notes") else "")
+    return ", ".join(t for t in said if t)
+
+
 def _where(act: Dict[str, Any]) -> str:
     """Where one act goes, beside it on the card: the machine when it is not the
     thing itself, or the address and the login's name."""
@@ -435,11 +454,13 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> Dict[str, Any]:
                      "If this cuts Pantheon off from it, it can't be put back from here." if risky else ""),
         })
     root = list(dict.fromkeys(a["machine"]["name"] for a in _acts(steps, checks) if a.get("root")))
+    says = {I.key_of(a["name"]): _new_says(a) for a in plan["add"]}
     no_way_back = [n for n, s in enumerate(steps, 1) if not s.get("undo")]
     return {
         "kind": "infra_plan", "title": plan["title"], "steps": rows, "logins": logins,
         "adds": [{"name": e["name"], "id": e["id"], "inside": e["inside"], "kind": e["shown_kind"], "port": e["port"],
-                  "at": e["at"], "inside_name": by_id[e["inside"]]["name"] if e["inside"] else ""} for e in new],
+                  "at": e["at"], "says": says.get(I.key_of(e["name"]), ""),
+                  "inside_name": by_id[e["inside"]]["name"] if e["inside"] else ""} for e in new],
         "checks": [c["entry"]["name"] + (f": {say(c)}" + (f" {_where(c)}" if _where(c) else "")
                                          if c.get("do") or c.get("request") else " is up") for c in checks],
         "targets": targets(steps, checks),
