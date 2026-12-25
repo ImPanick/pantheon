@@ -909,7 +909,7 @@ def _resolve_crew_member_id(db, crew_member_id, owner):
     return crew.id
 
 
-def _admin_refusal(owner, task_type, action, *, db=None, task=None) -> Optional[Dict]:
+def _admin_refusal(owner, task_type, action, *, output_target=None, db=None, task=None) -> Optional[Dict]:
     """The route's admin gate, asked of the same policy, as a tool reply.
 
     `B1038`. `routes/task/task_routes.py` refuses a non-admin an admin-only
@@ -928,7 +928,7 @@ def _admin_refusal(owner, task_type, action, *, db=None, task=None) -> Optional[
     when the action is allowed.
     """
     from src.task_action_policy import (
-        admin_refusal_message, is_admin_only_task_action,
+        admin_refusal_message, is_admin_only_delivery, is_admin_only_task_action,
         owner_has_admin_task_privileges,
     )
     if (task_type or "") == "workflow" and task is not None and db is not None:
@@ -942,6 +942,8 @@ def _admin_refusal(owner, task_type, action, *, db=None, task=None) -> Optional[
         return None
     if is_admin_only_task_action(task_type, action) and not owner_has_admin_task_privileges(owner):
         return {"error": admin_refusal_message(action), "exit_code": 1}
+    if is_admin_only_delivery(output_target) and not owner_has_admin_task_privileges(owner):
+        return {"error": admin_refusal_message(output_target), "exit_code": 1}
     return None
 
 
@@ -1104,7 +1106,8 @@ async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
             from src.task_scheduler import task_type_problem
             if task_type_problem(task_type):
                 return {"error": task_type_problem(task_type), "exit_code": 1}
-            refused = _admin_refusal(owner, task_type, args.get("action_name"))
+            refused = _admin_refusal(owner, task_type, args.get("action_name"),
+                                     output_target=args.get("output_target"))
             if refused:
                 return refused
 
@@ -1193,6 +1196,8 @@ async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
                 owner,
                 args["task_type"] if args.get("task_type") is not None else task.task_type,
                 args["action_name"] if args.get("action_name") is not None else task.action,
+                output_target=(args["output_target"] if args.get("output_target") is not None
+                               else task.output_target),
                 db=db, task=task)
             if refused:
                 return refused
@@ -1295,7 +1300,8 @@ async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
             if action == "resume":
                 # `B1038`. Pausing is always allowed; putting a refused task
                 # back on its schedule is not, as at the route.
-                refused = _admin_refusal(owner, task.task_type, task.action, db=db, task=task)
+                refused = _admin_refusal(owner, task.task_type, task.action,
+                                         output_target=task.output_target, db=db, task=task)
                 if refused:
                     return refused
                 if (task.task_type or "") == "workflow":
@@ -1335,7 +1341,7 @@ async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
             if owner and task.owner != owner:
                 return {"error": "Access denied", "exit_code": 1}
             refused = _admin_refusal(owner, task.task_type, task.action,
-                                     db=db, task=task)  # `B1038`
+                                     output_target=task.output_target, db=db, task=task)  # `B1038`
             if refused:
                 return refused
 
@@ -1455,7 +1461,8 @@ async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
             # task is PAUSED (`record_admin_refusal`) — a dry run that changed
             # the task would break the one promise it makes. (`B1038`: the same
             # question the other four doors now ask, in one place.)
-            refused = _admin_refusal(owner, task.task_type, task.action, db=db, task=task)
+            refused = _admin_refusal(owner, task.task_type, task.action,
+                                     output_target=task.output_target, db=db, task=task)
             if refused:
                 return refused
 

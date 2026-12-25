@@ -34,6 +34,7 @@ from src.owner_identity import REQUEST_SENTINEL_OWNERS
 from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.task_action_policy import (
     admin_only_action_of,
+    is_admin_only_delivery,
     is_admin_only_task_action,
     owner_has_admin_task_privileges,
     record_admin_refusal,
@@ -1525,6 +1526,10 @@ def dry_run_declined(task, db=None) -> str | None:
             and not owner_has_admin_task_privileges(task.owner)):
         from src.task_action_policy import admin_refusal_message
         return admin_refusal_message(task.action)
+    if (is_admin_only_delivery(task.output_target) and (task.task_type or "llm") != "workflow"
+            and not owner_has_admin_task_privileges(task.owner)):
+        from src.task_action_policy import admin_refusal_message
+        return admin_refusal_message(task.output_target)
     if db is not None and (task.task_type or "llm") == "workflow":
         from src.task_action_policy import admin_only_action_of, admin_refusal_message
         found = admin_only_action_of(db, task)
@@ -6777,8 +6782,13 @@ class TaskScheduler:
             and (getattr(task, "action", "") or "") in self._SILENT_ACTIONS
         ):
             return
-        if output.startswith("mcp__"):
-            await self._deliver_via_mcp(output, task, result)
+        if is_admin_only_delivery(output):
+            if not owner_has_admin_task_privileges(task.owner):
+                # The run's own gate (`admin_only_action_of`) stops this before
+                # anything runs; asked again where the operator's server is called.
+                from src.task_action_policy import admin_refusal_message
+                raise PermissionError(admin_refusal_message(output))
+            await self._deliver_via_mcp(output.strip(), task, result)
             return
 
         if self._is_email_output_target(output):
