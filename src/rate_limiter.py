@@ -13,6 +13,24 @@ from src.local_hosts import OPERATOR_SERVICE_NAMES, OPERATOR_SERVICE_SUFFIXES
 logger = logging.getLogger(__name__)
 
 
+def _whose(key: str) -> str:
+    """The caller an address stands for. One IPv6 customer is handed a /64 and
+    every address in it, so on the internet the /64 is the caller; on a local
+    network it is everyone there, and each address counts alone. An IPv4
+    address written as IPv6 is itself, and so is anything not an address."""
+    try:
+        address = ipaddress.ip_address(str(key).split("%", 1)[0])
+    except ValueError:
+        return key
+    if address.version == 4:
+        return str(address)
+    if address.ipv4_mapped is not None:
+        return str(address.ipv4_mapped)
+    if not address.is_global:
+        return str(address)
+    return str(ipaddress.ip_network((address, 64), strict=False))
+
+
 class RateLimiter:
     """Sliding-window rate limiter.
 
@@ -95,6 +113,7 @@ class RateLimiter:
 
     def check(self, key: str, owner: str | None = None) -> bool:
         """Return True if the request is allowed, False if rate-limited."""
+        key = _whose(key)
         now = time.monotonic()
         max_requests, window = self.effective(owner)
         with self._lock:
