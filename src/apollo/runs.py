@@ -372,6 +372,28 @@ def apollo_task_for_hire(db, hire_id: Optional[str]):
     return db.query(ApolloTask).filter(ApolloTask.hire_id == hire_id).first()
 
 
+class AlreadyStarted(ApolloRefused):
+    """Another start of the goal went through while this one was on its way."""
+
+
+def _give_lead(db, task, hire, had: Optional[str]) -> None:
+    """Put this hire on the goal in place of `had`, the one it had when it was
+    read. When another start has put one on it since, this start is one too
+    many: its hire goes and nothing else is touched."""
+    from sqlalchemy.orm.attributes import set_committed_value
+    from core.database import ApolloTask
+    from src.agents import hires as H
+    db.flush()
+    given = db.query(ApolloTask).filter(
+        ApolloTask.id == task.id,
+        ApolloTask.hire_id.is_(None) if had is None else ApolloTask.hire_id == had,
+    ).update({ApolloTask.hire_id: hire.id}, synchronize_session=False)
+    if not given:
+        H.fire(db, hire)
+        raise AlreadyStarted("Its lead has just been started.", 409)
+    set_committed_value(task, "hire_id", hire.id)
+
+
 def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
             auth_manager: Any = None) -> Tuple[Optional[str], str]:
     """Make (or reuse) the lead's hire for `task` and say which scheduled task
@@ -439,6 +461,7 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
             H.fire(db, hire)       # the lead changed: the old hire goes
             hire = None
     if hire is None:
+        had = task.hire_id
         try:
             hire = H.make_hire(db, owner=owner, manifest=manifest,
                                inputs=inputs_for(manifest, task),
@@ -446,7 +469,7 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
                                auth_manager=auth_manager)
         except H.HireRefused as refused:
             raise ApolloRefused(refused.sentence, refused.status)
-        task.hire_id = hire.id
+        _give_lead(db, task, hire, had)
     elif hire.status == "attention":
         # Starting the goal again is this hire's switch back on. A hire that
         # was parked (its run came back empty twice, or it hit its runs for
@@ -693,6 +716,8 @@ def prepare_all(db, owner: str, task_ids: List[str], endpoint_url: Optional[str]
             continue
         try:
             run, _why = prepare(db, owner, t, endpoint_url=endpoint_url)
+        except AlreadyStarted:
+            continue
         except ApolloRefused as refused:
             T.set_state(t, "needs_you", question=refused.sentence)
             run = None
