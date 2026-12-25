@@ -90,6 +90,7 @@ and the one step above that no test can do.
 
 One file per version, for the person deciding whether to upgrade.
 
+- **[0.3.0](docs/release-notes/0.3.0.md)**: a draft, not released yet.
 - **[0.2.0](docs/release-notes/0.2.0.md)** — the first release (`P10-12`). It
   leads with the Odysseus credit, then names every rename an Odysseus install
   has to follow, what each phase since the fork added, the gates still open, and
@@ -100,6 +101,8 @@ One file per version, for the person deciding whether to upgrade.
 ---
 
 ## [Unreleased]
+
+**This becomes `0.3.0`, which is not released yet.**
 
 The first fixes from `v0.2.0` in use: the owner ran the release on their own install and reported
 two things on 2026-10-09, then ruled on the two questions those fixes raised and reported a third

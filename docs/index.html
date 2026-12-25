@@ -202,12 +202,12 @@
   <div class="wrap prose">
     <h2>Get started</h2>
     <p>You need Docker with the Compose v2 plugin, and nothing else.</p>
-<pre><code>git clone https://github.com/ImPanick/pantheon.git
+<pre><code>git clone --branch dev https://github.com/ImPanick/pantheon.git
 cd pantheon
 cp .env.example .env
-docker compose up -d --build</code></pre>
-    <p>Open <code>http://localhost:7000</code> once the containers are healthy. Your first admin password is
-      printed in <code>docker compose logs pantheon</code> as <code>Temporary password:</code>. Native installs,
+docker compose up -d</code></pre>
+    <p>Open <code>http://localhost:7000</code> once the containers are healthy. The first visit asks you to make
+      the admin account. Native installs,
       GPUs, Windows and macOS, HTTPS and every setting are in the
       <a href="https://github.com/ImPanick/pantheon/blob/main/docs/setup.md">setup guide</a>.</p>
   </div>

@@ -223,22 +223,30 @@ Google's SDK licence. Put Docker's data root on fast local storage, not a networ
 
 ### First run
 
+<!-- which-checkout -->
+> **Which checkout.** These lines clone `dev`, because the version it carries is not released yet and
+> the last release, `v0.2.0`, is far behind it. `up` looks for ready-built images, finds none for this
+> version (`not found`, `denied`), and builds them from the checkout instead: about 15 minutes on four
+> cores and 10 GB of disk the first time. Once the release is out, these lines name its tag and the
+> same `up` downloads its images.
+<!-- /which-checkout -->
+
 Linux or macOS:
 
 ```bash
-git clone https://github.com/ImPanick/pantheon.git
+git clone --branch dev https://github.com/ImPanick/pantheon.git
 cd pantheon
 cp .env.example .env
-docker compose up -d --build
+docker compose up -d
 ```
 
 Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/ImPanick/pantheon.git
+git clone --branch dev https://github.com/ImPanick/pantheon.git
 Set-Location pantheon
 Copy-Item .env.example .env
-docker compose up -d --build
+docker compose up -d
 ```
 
 Open `http://localhost:7000` once `docker compose ps` shows `pantheon` as `healthy`. That takes 35

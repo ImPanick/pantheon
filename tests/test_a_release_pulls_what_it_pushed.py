@@ -87,8 +87,13 @@ def test_a_service_naming_an_image_no_release_pushes_is_caught(tree: Path):
 
 def test_a_tag_must_be_the_version_and_have_notes(tree: Path):
     version = CHECK.app_version(tree)
-    assert CHECK.problems_for_tag(f"v{version}", tree) == []
     assert CHECK.problems_for_tag(f"v{version}-rc.1", tree) == []
+    notes = tree / CHECK.NOTES_DIR / f"{version}.md"
+    if CHECK.is_draft(tree, version):   # between releases (`B2750`)
+        assert any("draft" in p for p in CHECK.problems_for_tag(f"v{version}", tree))
+        notes.write_text(notes.read_text(encoding="utf-8").replace(CHECK.DRAFT_MARK, ""),
+                         encoding="utf-8")
+    assert CHECK.problems_for_tag(f"v{version}", tree) == []
     assert CHECK.problems_for_tag("v9.9.9", tree)
     assert CHECK.problems_for_tag(version, tree)            # no leading v
     assert CHECK.problems_for_tag(f"v{version}.1", tree)    # not X.Y.Z

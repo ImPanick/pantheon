@@ -103,7 +103,7 @@ incident that produced it.
 Docker is the recommended path for normal testing:
 
 ```bash
-git clone https://github.com/ImPanick/pantheon.git
+git clone --branch dev https://github.com/ImPanick/pantheon.git
 cd pantheon
 cp .env.example .env
 docker compose up -d --build
