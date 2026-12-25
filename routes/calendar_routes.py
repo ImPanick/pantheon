@@ -883,7 +883,7 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
             return {"ok": True, "cleared": True}
         from src.caldav_sync import validate_caldav_url
         try:
-            validated_url = validate_caldav_url(body.get("url", ""))
+            validated_url = await asyncio.to_thread(lambda: validate_caldav_url(body.get("url", "")))
         except ValueError as e:
             raise HTTPException(400, str(e))
         if accounts:
@@ -937,7 +937,7 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
             body = {}
         from src.caldav_sync import validate_caldav_url
         try:
-            url = validate_caldav_url(body.get("url", ""))
+            url = await asyncio.to_thread(lambda: validate_caldav_url(body.get("url", "")))
         except ValueError as e:
             raise HTTPException(400, str(e))
         if not body.get("password"):
@@ -971,7 +971,7 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
         if body.get("url"):
             from src.caldav_sync import validate_caldav_url
             try:
-                acc["url"] = validate_caldav_url(body["url"])
+                acc["url"] = await asyncio.to_thread(lambda: validate_caldav_url(body["url"]))
             except ValueError as e:
                 raise HTTPException(400, str(e))
         if body.get("label") is not None:
@@ -1033,7 +1033,7 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
             return {"ok": False, "error": "Missing URL, username, or password"}
         from src.caldav_sync import validate_caldav_url
         try:
-            url = validate_caldav_url(url)
+            url = await asyncio.to_thread(lambda: validate_caldav_url(url))
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         import httpx

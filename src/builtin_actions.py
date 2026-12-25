@@ -1364,9 +1364,9 @@ async def action_email_auto_translate(owner: str, **kwargs) -> Tuple[str, bool]:
                 break
             imap = None
             try:
-                imap = _imap_connect(acct.id, owner=owner)
-                imap.select("INBOX", readonly=True)
-                status, data = imap.uid("SEARCH", None, f'(SINCE {since})')
+                imap = await asyncio.to_thread(_imap_connect, acct.id, owner=owner)
+                await asyncio.to_thread(imap.select, "INBOX", readonly=True)
+                status, data = await asyncio.to_thread(imap.uid, "SEARCH", None, f'(SINCE {since})')
                 if status != "OK" or not data or not data[0]:
                     continue
                 uids = list(reversed(data[0].split()))[:50]
@@ -1374,7 +1374,7 @@ async def action_email_auto_translate(owner: str, **kwargs) -> Tuple[str, bool]:
                     if processed >= max_process:
                         break
                     uid = uid_b.decode("utf-8", errors="ignore") if isinstance(uid_b, bytes) else str(uid_b)
-                    status, msg_data = imap.uid("FETCH", uid, "(RFC822)")
+                    status, msg_data = await asyncio.to_thread(imap.uid, "FETCH", uid, "(RFC822)")
                     if status != "OK" or not msg_data:
                         continue
                     raw = None
@@ -1432,7 +1432,7 @@ async def action_email_auto_translate(owner: str, **kwargs) -> Tuple[str, bool]:
             finally:
                 if imap:
                     try:
-                        imap.logout()
+                        await asyncio.to_thread(imap.logout)
                     except Exception:
                         pass
 

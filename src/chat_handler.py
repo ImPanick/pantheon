@@ -285,7 +285,8 @@ class ChatHandler:
                             except Exception:
                                 vl_desc = None
                         if not vl_desc:
-                            vl_result = analyze_image_with_vl_result(file_info["path"], owner=owner)
+                            vl_result = await asyncio.to_thread(   # a model call, up to two minutes a candidate
+                                analyze_image_with_vl_result, file_info["path"], owner=owner)
                             vl_desc = vl_result.get("text", "")
                             vl_model = vl_result.get("model", "")
                             # `B2097`: a Nobody turn's description is used and

@@ -599,7 +599,10 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
     conn = None
     try:
         await _emit_progress(progress_cb, "Connecting to mail…")
-        conn = _imap_connect(account_id, owner=account_owner)
+        # Every step that waits on the mail server waits in a worker thread:
+        # this pass runs on the event loop, and how long the server takes to
+        # answer is its choice.
+        conn = await asyncio.to_thread(_imap_connect, account_id, owner=account_owner)
         from datetime import timedelta as _td
         since = (utcnow_naive() - _td(days=max(1, days_back))).strftime("%d-%b-%Y")
         # uid_list carries real IMAP UIDs, matching the email UI/read routes.
@@ -610,7 +613,7 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
         if auto_cal:
             for sent_name in ("Sent", "INBOX/Sent", "Sent Items", "[Gmail]/Sent Mail"):
                 try:
-                    st, _ = conn.select(_q(sent_name), readonly=True)
+                    st, _ = await asyncio.to_thread(conn.select, _q(sent_name), readonly=True)
                     if st == "OK":
                         folders_to_scan.append(sent_name)
                         break
@@ -618,8 +621,8 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
                     continue
         for folder in folders_to_scan:
             try:
-                conn.select(_q(folder), readonly=True)
-                status, data = conn.uid("SEARCH", None, f'(SINCE {since})')
+                await asyncio.to_thread(conn.select, _q(folder), readonly=True)
+                status, data = await asyncio.to_thread(conn.uid, "SEARCH", None, f'(SINCE {since})')
                 if status == "OK" and data[0]:
                     for u in reversed(data[0].split()[-30:]):
                         uid_list.append((folder, u))
@@ -631,13 +634,14 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
         # the latest visible inbox messages so Clear cache -> Run again can
         # actually repopulate AI reply/summary/tag caches.
         if not uid_list:
-            _fb_uids, conn = _latest_inbox_fallback_uids(
+            _fb_uids, conn = await asyncio.to_thread(
+                _latest_inbox_fallback_uids,
                 conn, lambda: _imap_connect(account_id, owner=account_owner)
             )
             uid_list.extend(_fb_uids)
         # Re-select INBOX as default for downstream code (on a clean socket even
         # if the SEARCH ALL fallback above failed — see #1613).
-        conn.select("INBOX", readonly=True)
+        await asyncio.to_thread(conn.select, "INBOX", readonly=True)
         if not uid_list:
             return "No recent emails"
         await _emit_progress(progress_cb, f"Found {len(uid_list)} recent email(s); checking cache…")
@@ -739,9 +743,10 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
                 _folder, uid = "INBOX", _entry
             try:
                 if _folder != _current_folder:
-                    conn.select(_q(_folder), readonly=True)
+                    await asyncio.to_thread(conn.select, _q(_folder), readonly=True)
                     _current_folder = _folder
-                st, msg_data = conn.uid("FETCH", uid if isinstance(uid, bytes) else str(uid).encode(), "(RFC822)")
+                st, msg_data = await asyncio.to_thread(
+                    conn.uid, "FETCH", uid if isinstance(uid, bytes) else str(uid).encode(), "(RFC822)")
                 if st != "OK":
                     continue
                 examined += 1
@@ -795,7 +800,8 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
                 sender = _decode_header(msg.get("From", ""))
                 if need_away_reply:
                     try:
-                        sent_away, away_detail = _send_away_reply(
+                        sent_away, away_detail = await asyncio.to_thread(
+                            _send_away_reply,
                             settings, account_owner, account_id, msg, message_id, sender, subject
                         )
                         if sent_away:
@@ -1277,7 +1283,8 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
                                     outer_alert["Importance"] = "high"
                                     outer_alert.attach(MIMEText(alert_body, "plain", "utf-8"))
                                     outer_alert.attach(MIMEText(alert_html, "html", "utf-8"))
-                                    _send_smtp_message(cfg, cfg["from_address"], [to_addr], outer_alert.as_string())
+                                    await asyncio.to_thread(
+                                        _send_smtp_message, cfg, cfg["from_address"], [to_addr], outer_alert.as_string())
                                     logger.info(f"[urgency] Sent {urgency} alert email for: {subject!r}")
                                 except Exception as alert_err:
                                     logger.error(f"[urgency] Failed to send alert email: {alert_err}")
@@ -1345,7 +1352,8 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
 
                             moved_to = ""
                             if is_spam and auto_spam and spam_folder:
-                                if _imap_move(uid, spam_folder, account_id=account_id, owner=account_owner):
+                                if await asyncio.to_thread(
+                                        _imap_move, uid, spam_folder, account_id=account_id, owner=account_owner):
                                     moved_to = spam_folder
                                     logger.info(f"Auto-spam moved uid={uid.decode() if isinstance(uid, bytes) else str(uid)} to {spam_folder}: {spam_reason}")
 
@@ -1416,7 +1424,7 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
     finally:
         if conn:
             try:
-                conn.logout()
+                await asyncio.to_thread(conn.logout)
             except Exception:
                 pass
 
