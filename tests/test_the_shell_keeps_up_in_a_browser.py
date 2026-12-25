@@ -607,7 +607,40 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
     if (s.within === 'top') { await page.evaluate(() => { if (location.hash.startsWith('#/')) location.hash = ''; }); await sleep(600); }
     return ms;
   };
-  const out = { gpu, errors };
+  // What keeps animating with nobody touching the page: each running
+  // animation, by name and the element it moves. An endless one makes the
+  // compositor draw every frame for as long as it runs.
+  const running = async () => page.evaluate(() => {
+    const desc = (el) => {
+      if (!el || !el.tagName) return String(el);
+      const id = el.id ? '#' + el.id : '';
+      const cls = typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
+      const r = el.getBoundingClientRect();
+      const seen = r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+      return `${el.tagName.toLowerCase()}${id}${cls}${seen ? '' : ' (not shown)'}`;
+    };
+    const rows = {};
+    for (const a of document.getAnimations()) {
+      if (a.playState !== 'running') continue;
+      const t = a.effect && a.effect.getTiming ? a.effect.getTiming() : {};
+      const k = `${a.animationName || a.transitionProperty || a.constructor.name} on ${desc(a.effect && a.effect.target)}`
+        + (t.iterations === Infinity ? ' (endless)' : '');
+      rows[k] = (rows[k] || 0) + 1;
+    }
+    return Object.entries(rows).sort((x, y) => y[1] - x[1]).slice(0, 40).map(([k, n]) => n > 1 ? `${n}x ${k}` : k);
+  });
+  const idleDraw = async () => {
+    await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'viz'] });
+    await sleep(3000);
+    const ev = (JSON.parse((await browser.stopTracing()).toString()).traceEvents) || [];
+    let draw = 0, frames = 0;
+    for (const e of ev) {
+      if (['Paint', 'RasterTask', 'Display::DrawAndSwap', 'CompositeLayers'].includes(e.name) && e.dur) draw += e.dur;
+      if (e.name === 'Display::DrawAndSwap') frames++;
+    }
+    return { draw_ms_in_3s: Math.round(draw / 1000), frames_drawn_in_3s: frames };
+  };
+  const out = { gpu, errors, idle_home: { running: await running(), ...(await idleDraw()) } };
   let sheet = null;
   for (const mode of Object.keys(MODES)) {
     out[mode] = {};
@@ -630,6 +663,7 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
         }
         if (!pts.length) { out[mode][s.name] = { skipped: 'nothing to point at', ...oc }; await close(s); continue; }
         const r = await sweep(pts);
+        if (mode === 'shipped') { r.running = await running(); if (s.open) r.idle_open = await idleDraw(); }
         const close_ms = await close(s);
         out[mode][s.name] = { ...oc, close_ms, ...r };
       } catch (e) {
