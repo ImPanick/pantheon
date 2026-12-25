@@ -2584,7 +2584,7 @@ function initEndpointForm() {
           }
           const totalModels = items.reduce((n, i) => n + (i.models ? i.models.length : 0), 0);
           const serverNames = items.map(i =>
-            (_PROVIDER_DISPLAY[i.provider] || i.url.replace(/^https?:\/\//, '').split('/')[0])
+            esc(_PROVIDER_DISPLAY[i.provider] || i.url.replace(/^https?:\/\//, '').split('/')[0])
           );
           const parts = [
             `Found ${items.length} server${items.length !== 1 ? 's' : ''} (${serverNames.join(', ')}) with ${totalModels} model${totalModels !== 1 ? 's' : ''}`,
