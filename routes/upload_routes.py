@@ -12,6 +12,7 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 from fastapi import APIRouter, Request, File, UploadFile, HTTPException, Form
+from starlette.concurrency import run_in_threadpool
 from typing import List, Optional
 import logging
 from core.middleware import require_operator
@@ -98,6 +99,31 @@ UPLOAD_KIND_HEADER = "X-Upload-Kind"
 # has it.
 UPLOAD_READ_SCOPES = frozenset({"chat", "documents:read", "documents:write"})
 UPLOAD_WRITE_SCOPES = frozenset({"chat", "documents:write"})
+
+
+def _write_thumbnail(path: str, thumb_path: str) -> None:
+    """A preview of the picture at *path*, 320 pixels at most. Decoding a
+    photograph takes a good part of a second, so this runs on a worker thread,
+    and it is whole before it is there, so a second viewer never reads half."""
+    from PIL import Image, ImageOps
+    with Image.open(path) as im:
+        im.draft("RGB", (640, 640))      # a JPEG is decoded no larger than this needs
+        # iPhone / camera JPEGs encode rotation in EXIF rather than
+        # the pixel data. Browsers honour that on the original via
+        # image-orientation:from-image, but PIL strips EXIF when it
+        # saves the JPEG thumb, leaving the pixels sideways. Bake
+        # the rotation into the pixels before thumbnailing.
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((320, 320))
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        tmp = f"{thumb_path}.{uuid.uuid4().hex}.tmp"
+        try:
+            im.save(tmp, "JPEG", quality=80)
+            os.replace(tmp, thumb_path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
 
 
 def _token_upload_gate(request, file_owner: Optional[str] = None, *,
@@ -565,9 +591,12 @@ def setup_upload_routes(upload_handler):
         
         for u in files:
             try:
-                meta = upload_handler.save_upload(u, client_ip, owner=owner)
+                # Hashing, copying and probing up to the size limit's worth of
+                # bytes: on a worker thread, so nobody else waits for it.
+                meta = await run_in_threadpool(upload_handler.save_upload, u, client_ip, owner=owner)
                 gallery_id = (None if keeps_nothing
-                              else _promote_chat_image_to_gallery(meta, owner, session_id))
+                              else await run_in_threadpool(
+                                  _promote_chat_image_to_gallery, meta, owner, session_id))
                 item = {
                     "id": meta["id"],
                     # `P21-03`. What the chip, the markdown image's alt text and
@@ -928,31 +957,13 @@ def setup_upload_routes(upload_handler):
         # Downscaled thumbnail for image previews — generated once and cached.
         if thumb and mime.startswith("image/"):
             def _thumbnail() -> str:
-                from PIL import Image, ImageOps
                 thumb_dir = os.path.join(_upload_root(), ".thumbs")
                 os.makedirs(thumb_dir, exist_ok=True)
                 thumb_path = os.path.join(thumb_dir, file_id + ".jpg")
                 if (not os.path.exists(thumb_path)
                         or os.path.getmtime(thumb_path) < os.path.getmtime(path)):
                     with _making_thumbnails:
-                        im = Image.open(path)
-                        # iPhone / camera JPEGs encode rotation in EXIF rather than
-                        # the pixel data. Browsers honour that on the original via
-                        # image-orientation:from-image, but PIL strips EXIF when it
-                        # saves the JPEG thumb, leaving the pixels sideways. Bake
-                        # the rotation into the pixels before thumbnailing.
-                        im = ImageOps.exif_transpose(im)
-                        im.thumbnail((320, 320))
-                        if im.mode not in ("RGB", "L"):
-                            im = im.convert("RGB")
-                        # Whole or not there: another request may be reading it.
-                        made = f"{thumb_path}.{uuid.uuid4().hex}.tmp"
-                        try:
-                            im.save(made, "JPEG", quality=80)
-                            os.replace(made, thumb_path)
-                        finally:
-                            if os.path.exists(made):
-                                os.remove(made)
+                        _write_thumbnail(path, thumb_path)
                 return thumb_path
 
             try:

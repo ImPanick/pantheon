@@ -15,6 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Body, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from core.middleware import require_operator
 from src.auth_helpers import require_authenticated_request, require_user
@@ -68,10 +69,12 @@ async def _as_owner(request: Request, owner: str, fn, *args, **kwargs):
     request.state.current_user = owner
     request.state.api_token = False
     try:
-        result = fn(*args, **kwargs)
-        if asyncio.iscoroutine(result):
-            result = await result
-        return result
+        if asyncio.iscoroutinefunction(fn):
+            return await fn(*args, **kwargs)
+        # A plain `def` handler is one its own route runs on a worker thread
+        # (`B1609`): it reads files or the database, so not on the event loop.
+        result = await run_in_threadpool(fn, *args, **kwargs)
+        return await result if asyncio.iscoroutine(result) else result
     finally:
         request.state.current_user = orig
         if orig_api_token is None:

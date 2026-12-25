@@ -1879,11 +1879,13 @@ class UploadHandler:
         # can size itself to the right aspect ratio before the bytes arrive.
         if content_type.startswith("image/"):
             try:
-                from PIL import Image, ImageOps
+                from PIL import Image
                 with Image.open(file_path) as _im:
-                    _im = ImageOps.exif_transpose(_im)
-                    file_metadata["width"] = _im.width
-                    file_metadata["height"] = _im.height
+                    # Orientations 5 to 8 lie on their side. The size and the
+                    # tag are in the header, so no pixel is decoded for them.
+                    turned = _im.getexif().get(0x0112) in (5, 6, 7, 8)
+                    file_metadata["width"], file_metadata["height"] = (
+                        (_im.height, _im.width) if turned else (_im.width, _im.height))
             except Exception as e:
                 logger.warning(f"Failed to read image dimensions for {file_id}: {e}")
         
