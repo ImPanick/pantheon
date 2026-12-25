@@ -40,6 +40,7 @@ from fastapi import APIRouter, Query, UploadFile, File, BackgroundTasks, HTTPExc
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from src.constants import DATA_DIR
 from src import mail_auth, providers
+from src.imap_expunge import expunge_only
 from src import mail_tls as _mail_tls  # `B2096`: which certificate gets a password
 from src import mail_reach as _mail_reach  # `B2102`: which servers an account may reach
 
@@ -1633,7 +1634,7 @@ def _move_email_message(conn, uid: str, dest: str, role: str = "") -> bool:
         return False
     status, _ = conn.uid("STORE", _uid_bytes(uid), "+FLAGS", "\\Deleted")
     if status == "OK":
-        conn.expunge()
+        expunge_only(conn, [uid])
         return True
     return False
 
@@ -4353,7 +4354,8 @@ def setup_email_routes():
                 if not gone:
                     if not _store_email_flag(conn, uid, "\\Deleted", add=True):
                         return {"success": False, "error": "Could not delete email"}
-                    conn.expunge()
+                    if not expunge_only(conn, [uid]):
+                        return {"success": False, "error": "Could not delete email"}
             _email_index_delete(owner, account_id, folder, uid)
             _invalidate_list_cache(account_id, folder)
             return {"success": True, "already_deleted": True} if gone else {"success": True}
@@ -4392,6 +4394,7 @@ def setup_email_routes():
 
             with _imap(account_id, owner=owner) as conn:
                 sent_folder = _detect_sent_folder(conn)
+                trash = _resolve_mail_folder(conn, "Trash", "trash")
                 candidates = ["INBOX", sent_folder, "All Mail", "[Gmail]/All Mail"]
                 seen = set()
                 for folder_name in candidates:
@@ -4423,17 +4426,16 @@ def setup_email_routes():
                             uids.update(_search_uids(conn, f'(FROM {addr_q} SUBJECT {_search_quote("Reminder:")})'))
                         if not uids:
                             continue
+                        going = []
                         for uid in sorted(uids, key=lambda b: int(b)):
-                            if permanent:
-                                conn.uid("STORE", uid, "+FLAGS", "\\Deleted")
-                            else:
-                                copy_st, _ = conn.uid("COPY", uid, _q("Trash"))
-                                if copy_st == "OK":
-                                    conn.uid("STORE", uid, "+FLAGS", "\\Deleted")
-                                else:
-                                    conn.uid("STORE", uid, "+FLAGS", "\\Deleted")
-                            deleted += 1
-                        conn.expunge()
+                            # Not permanent means into Trash: one that did not
+                            # get there stays where it is.
+                            if not permanent and conn.uid("COPY", uid, _q(trash))[0] != "OK":
+                                continue
+                            if conn.uid("STORE", uid, "+FLAGS", "\\Deleted")[0] == "OK":
+                                going.append(uid)
+                        if expunge_only(conn, going):
+                            deleted += len(going)
                     except Exception as e:
                         logger.warning(f"Skipped reminder cleanup in {folder_name!r}: {e}")
             _invalidate_list_cache(account_id)

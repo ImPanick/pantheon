@@ -41,6 +41,7 @@ from src.secret_storage import decrypt as _decrypt
 from src import mail_auth as _mail_auth
 from src import mail_tls as _mail_tls  # `B2096`: which certificate gets a password
 from src import mail_reach as _mail_reach  # `B2102`: which servers an account may reach
+from src.imap_expunge import expunge_only
 
 logger = logging.getLogger(__name__)
 
@@ -1807,7 +1808,7 @@ def _imap_move(uid, dest, src="INBOX", account_id: str | None = None, owner: str
         if status != "OK":
             return False
         c.uid("STORE", uid, "+FLAGS", "\\Deleted")
-        c.expunge()
+        expunge_only(c, [uid])
         return True
     except Exception as e:
         logger.warning(f"IMAP move {uid} → {dest} failed: {e}")

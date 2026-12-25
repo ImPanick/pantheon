@@ -49,6 +49,7 @@ from src.file_names import display_name as _display_name, stored_name as _stored
 # P18-02/P18-03. In `src/` rather than `routes/` precisely so this process
 # can import it without reaching into a request-handler module.
 from src import mail_auth as _mail_auth
+from src.imap_expunge import expunge_only as _expunge_only
 from src import mail_tls as _mail_tls  # `B2096`: which certificate gets a password
 from src import mail_reach as _mail_reach  # `B2102`: which servers an account may reach
 # `B1232`. The header decode the routes use, so an 8-bit Subject reads the same
@@ -1959,8 +1960,8 @@ def _set_flag(uid, folder, flag, add=True, account=None):
     op = "+FLAGS" if add else "-FLAGS"
     try:
         status, data = conn.uid("STORE", _b(uid), op, flag)
-        if add and flag == "\\Deleted":
-            conn.expunge()
+        if add and flag == "\\Deleted" and status == "OK" and not _expunge_only(conn, [uid]):
+            return False
         return status == "OK" and bool(data and data[0])
     except Exception:
         return False
@@ -1993,9 +1994,9 @@ def _bulk_set_flag(uids, folder, flag, add=True, account=None):
         if status != "OK" or not touched:
             return 0
         status, data = conn.uid("STORE", _b(msg_set), op, flag)
-        if add and flag == "\\Deleted":
-            conn.expunge()
         if status != "OK":
+            return 0
+        if add and flag == "\\Deleted" and not _expunge_only(conn, uids):
             return 0
     finally:
         conn.logout()
@@ -2039,7 +2040,7 @@ def _bulk_move(uids, source_folder, dest_folder, account=None, role: str = ""):
             if status == "OK":
                 status, _ = conn.uid("STORE", _b(msg_set), "+FLAGS", "\\Deleted")
             if status == "OK":
-                conn.expunge()
+                _expunge_only(conn, uids)
         try:
             read_back, after = conn.uid("FETCH", _b(msg_set), "(UID)")
         except Exception:
@@ -2092,7 +2093,7 @@ def _move_message(uid, source_folder, dest_folder, account=None, role: str = "")
         status, _ = conn.uid("STORE", _b(uid), "+FLAGS", "\\Deleted")
         if status != "OK":
             return False
-        conn.expunge()
+        _expunge_only(conn, [uid])
         ok = True
     finally:
         conn.logout()
