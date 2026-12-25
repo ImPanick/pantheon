@@ -920,6 +920,7 @@ def _count_event(event_name: str, resolved_owner: Optional[str], trigger: dict,
     """`_handle_event`'s database half: move each listening task's counter and
     answer `[(task_id, name, threshold)]` for the ones it brought to their
     threshold, each already committed with `next_run` and its trigger."""
+    from sqlalchemy import func
     from core.database import SessionLocal, ScheduledTask
 
     due = []
@@ -951,10 +952,19 @@ def _count_event(event_name: str, resolved_owner: Optional[str], trigger: dict,
                             event_name, task.name)
                 continue
             threshold = task.trigger_count or DEFAULT_TRIGGER_COUNT
-            task.trigger_counter = (task.trigger_counter or 0) + 1
+            # Moved by the database, not from the row read above: two events
+            # counted at once would each write the same number. The write
+            # holds the row until this commits, so the reset below is this
+            # event's alone.
+            row = db.query(ScheduledTask).filter(ScheduledTask.id == task.id)
+            row.update({ScheduledTask.trigger_counter:
+                        func.coalesce(ScheduledTask.trigger_counter, 0) + 1},
+                       synchronize_session=False)
+            counted = (db.query(ScheduledTask.trigger_counter)
+                       .filter(ScheduledTask.id == task.id).scalar() or 0)
 
-            if task.trigger_counter >= threshold:
-                task.trigger_counter = 0
+            if counted >= threshold:
+                row.update({ScheduledTask.trigger_counter: 0}, synchronize_session=False)
                 # `B1865`. Behind the events already waiting for this task,
                 # in the order they came — or, with `PENDING_TRIGGERS_MAX`
                 # waiting, not at all: a `skipped` run says so, and the task
@@ -986,7 +996,7 @@ def _count_event(event_name: str, resolved_owner: Optional[str], trigger: dict,
                 due.append((task.id, task.name, threshold))
             else:
                 db.commit()
-                logger.debug(f"Event '{event_name}': task '{task.name}' counter {task.trigger_counter}/{threshold}")
+                logger.debug(f"Event '{event_name}': task '{task.name}' counter {counted}/{threshold}")
     finally:
         db.close()
     return due
