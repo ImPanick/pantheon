@@ -6,6 +6,7 @@ Registry of built-in automation actions that can be executed by the task
 scheduler without needing an LLM call.
 """
 
+import asyncio
 import logging
 import os
 import json
@@ -2109,33 +2110,41 @@ async def action_daily_brief(owner: str, **kwargs) -> Tuple[str, bool]:
         recent_subjects: list[tuple[str, str]] = []
         try:
             import email as _email
-            conn = _imap_connect(None)
-            try:
-                conn.select("INBOX", readonly=True)
-                status, data = conn.uid("SEARCH", None, "UNSEEN")
-                uids = (data[0].split() if status == "OK" and data and data[0] else [])
-                unread_count = len(uids)
-                # Grab headers for the most recent 5 unread (UIDs increase with arrival)
-                for uid in uids[-5:][::-1]:
-                    try:
-                        _, msg_data = conn.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])")
-                        if not msg_data or not msg_data[0]:
-                            continue
-                        hdr = msg_data[0][1] if isinstance(msg_data[0], tuple) else msg_data[0]
-                        parsed = _email.message_from_bytes(hdr)
-                        subject = _decode_header(parsed.get("Subject") or "") or "(no subject)"
-                        from_raw = _decode_header(parsed.get("From") or "") or "?"
-                        # Extract just the display name if "Name <addr>" form
-                        if "<" in from_raw:
-                            name = from_raw.split("<", 1)[0].strip().strip('"') or from_raw
-                        else:
-                            name = from_raw
-                        recent_subjects.append((name, subject))
-                    except Exception as fe:
-                        logger.debug(f"daily_brief: header fetch for uid {uid} failed: {fe}")
-            finally:
-                try: conn.logout()
-                except Exception: pass
+
+            def _read_inbox() -> tuple[int, list[tuple[str, str]]]:
+                # The person's own mailbox: with no owner named, the lookup
+                # answers with whichever account is the default on the install,
+                # and the brief listed that person's senders and subjects.
+                found: list[tuple[str, str]] = []
+                conn = _imap_connect(None, owner=owner or "")
+                try:
+                    conn.select("INBOX", readonly=True)
+                    status, data = conn.uid("SEARCH", None, "UNSEEN")
+                    uids = (data[0].split() if status == "OK" and data and data[0] else [])
+                    # Grab headers for the most recent 5 unread (UIDs increase with arrival)
+                    for uid in uids[-5:][::-1]:
+                        try:
+                            _, msg_data = conn.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])")
+                            if not msg_data or not msg_data[0]:
+                                continue
+                            hdr = msg_data[0][1] if isinstance(msg_data[0], tuple) else msg_data[0]
+                            parsed = _email.message_from_bytes(hdr)
+                            subject = _decode_header(parsed.get("Subject") or "") or "(no subject)"
+                            from_raw = _decode_header(parsed.get("From") or "") or "?"
+                            # Extract just the display name if "Name <addr>" form
+                            if "<" in from_raw:
+                                name = from_raw.split("<", 1)[0].strip().strip('"') or from_raw
+                            else:
+                                name = from_raw
+                            found.append((name, subject))
+                        except Exception as fe:
+                            logger.debug(f"daily_brief: header fetch for uid {uid} failed: {fe}")
+                    return len(uids), found
+                finally:
+                    try: conn.logout()
+                    except Exception: pass
+
+            unread_count, recent_subjects = await asyncio.to_thread(_read_inbox)
         except Exception as ee:
             logger.debug(f"daily_brief: email fetch failed: {ee}")
 
