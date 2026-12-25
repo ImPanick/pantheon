@@ -184,9 +184,12 @@ def _is_install_record(resolved: str) -> bool:
     # `ssh/` holds the install's keys; `mcp_oauth/` holds the Gmail OAuth
     # client secret and refresh token (`MCP_OAUTH_DIR`); `labels/` and
     # `label-backups/` hold the label compartments and their backups
-    # (`B2427`). None is the agent's to read, list or search.
+    # (`B2427`); `retired/` holds the account and session files a migration
+    # replaced (`B2453`). None is the agent's to read, list or search.
+    from src.retired_stores import RETIRED_DIRNAME
     for private in (os.path.join(data, "ssh"), os.path.join(data, "mcp_oauth"),
-                    os.path.join(data, "labels"), os.path.join(data, "label-backups")):
+                    os.path.join(data, "labels"), os.path.join(data, "label-backups"),
+                    os.path.join(data, RETIRED_DIRNAME)):
         try:
             if target == private or os.path.commonpath([target, private]) == private:
                 return True
