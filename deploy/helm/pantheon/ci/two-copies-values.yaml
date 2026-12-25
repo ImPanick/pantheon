@@ -1,0 +1,22 @@
+# `B2752`. Two copies of the app on PostgreSQL, behind two routers, on a
+# cluster with no /dev/kvm: what CI boots in kind to prove the shape
+# (`docs/deployment.md`, "More than one copy on Kubernetes"). Applied over
+# `no-kvm-values.yaml`, with `two-copies-cluster.yaml` for the PostgreSQL, its
+# Secret and the shared volumes a real cluster already has.
+app:
+  replicas: 2
+  existingSecret: pantheon-env
+  env:
+    DATABASE_URL: null
+    # Every private range, because a throwaway cluster's pod network is not
+    # known here. Yours is: name it alone.
+    FORWARDED_ALLOW_IPS: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+persistence:
+  data:
+    storageClass: smoke-shared
+    accessModes: [ReadWriteMany]
+  projects:
+    storageClass: smoke-shared
+    accessModes: [ReadWriteMany]
+workstation:
+  enabled: false

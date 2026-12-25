@@ -920,3 +920,239 @@ jobs:
           grep -q "replicas: 3" "$RUNNER_TEMP/stack.yaml"
       - name: docker compose config (KVM-node overlay)
         run: docker compose -f docker-compose.yml -f docker/swarm-vm-node.yml config --quiet
+
+  # `B2751`, `B2752`, `B2754`. The jobs above check pieces. These three start
+  # what ships and use it, so an install that does not come up, or loses
+  # something over a restart or an upgrade, is a red check and not a person's
+  # evening. The images are built once, here, from this commit; each job loads
+  # them under the names docker-compose.yml and the chart ask for. A change that
+  # is only documentation builds nothing, and the three are skipped.
+  boot-images:
+    name: Images for the boot checks
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.docs-check.outputs.docs_only }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # As in `python-tests` above: this collects paths and docs_only.py decides.
+      - name: Check for docs-only changes
+        id: docs-check
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -uo pipefail
+          changed="$RUNNER_TEMP/changed-files.txt"
+          git diff --name-only "$BASE" "$HEAD" > "$changed" 2>/dev/null || : > "$changed"
+          python3 .github/scripts/docs_only.py --changed-from "$changed" >> "$GITHUB_OUTPUT"
+      - name: Read APP_VERSION
+        id: version
+        run: |
+          set -euo pipefail
+          v=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' src/constants.py)
+          [ -n "$v" ] || { echo "APP_VERSION not found" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Make room for the images
+        if: steps.docs-check.outputs.docs_only != 'true'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        if: steps.docs-check.outputs.docs_only != 'true'
+      # The cache is written on a push and read by everything: a pull request's
+      # own copy would push the branch's out of GitHub's 10 GB.
+      - name: Build the app image
+        if: steps.docs-check.outputs.docs_only != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          tags: ghcr.io/impanick/pantheon:${{ steps.version.outputs.version }}
+          outputs: type=docker,dest=${{ runner.temp }}/app.tar
+          build-args: PANTHEON_BUILD_COMMIT=${{ github.sha }}
+          cache-from: |
+            type=gha,scope=boot-app
+            type=gha,scope=amd64
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=boot-app' || '' }}
+      - name: Build the workstation image
+        if: steps.docs-check.outputs.docs_only != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: workstation
+          tags: |
+            ghcr.io/impanick/pantheon-workstation:${{ steps.version.outputs.version }}
+            ghcr.io/impanick/pantheon-workstation:${{ steps.version.outputs.version }}-phone-off
+          outputs: type=docker,dest=${{ runner.temp }}/workstation.tar
+          cache-from: type=gha,scope=boot-workstation
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=boot-workstation' || '' }}
+      - name: Build the desktop VM service's image
+        if: steps.docs-check.outputs.docs_only != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: workstation
+          file: workstation/vm.Dockerfile
+          tags: ghcr.io/impanick/pantheon-workstation-vm:${{ steps.version.outputs.version }}
+          outputs: type=docker,dest=${{ runner.temp }}/workstation-vm.tar
+          cache-from: type=gha,scope=boot-workstation-vm
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=boot-workstation-vm' || '' }}
+      - name: Build the phone service's image
+        if: steps.docs-check.outputs.docs_only != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: workstation
+          file: workstation/android-vm.Dockerfile
+          tags: ghcr.io/impanick/pantheon-android-vm:${{ steps.version.outputs.version }}
+          outputs: type=docker,dest=${{ runner.temp }}/android-vm.tar
+          cache-from: type=gha,scope=boot-android-vm
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=boot-android-vm' || '' }}
+      - name: Compress them
+        if: steps.docs-check.outputs.docs_only != 'true'
+        run: zstd -T0 -3 --rm "$RUNNER_TEMP"/{app,workstation,workstation-vm,android-vm}.tar
+      - name: Keep the app image for the jobs below
+        if: steps.docs-check.outputs.docs_only != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: boot-app
+          path: ${{ runner.temp }}/app.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - name: Keep the workstation image for the jobs below
+        if: steps.docs-check.outputs.docs_only != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: boot-workstation
+          path: ${{ runner.temp }}/workstation.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - name: Keep the VM services' images for the Compose job
+        if: steps.docs-check.outputs.docs_only != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: boot-vm-services
+          path: ${{ runner.temp }}/*-vm.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  # `B2751`. `docker compose up -d` from this checkout, used the way a person
+  # uses it on the first day (`scripts/deploy-smoke.py`), restarted, taken down
+  # and up again; then the published 0.2.0 installed from its own compose file,
+  # used, and upgraded in place. All eight services start, the two VM ones
+  # included; no guest does (docs/security-ci.md).
+  boot-compose:
+    name: Clean install boots (Docker Compose)
+    needs: boot-images
+    if: needs.boot-images.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What this runner has
+        run: |
+          docker version --format 'docker {{.Server.Version}}'; docker compose version
+          if [ -e /dev/kvm ]; then ls -l /dev/kvm; else echo "no /dev/kvm"; fi
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h /
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: boot-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      - name: Load the images
+        run: |
+          set -euo pipefail
+          for f in "$RUNNER_TEMP"/images/*.tar.zst; do zstd -dc "$f" | docker load; rm "$f"; done
+      - name: A clean install, a restart, and new containers on the same data
+        env:
+          BOOT_LOGS: ${{ runner.temp }}/boot-logs
+        run: .github/scripts/boot-compose.sh clean
+      - name: The published 0.2.0, upgraded in place
+        env:
+          BOOT_LOGS: ${{ runner.temp }}/boot-logs
+        run: |
+          set -euo pipefail
+          git fetch --quiet --depth 1 origin tag v0.2.0
+          .github/scripts/boot-compose.sh upgrade v0.2.0
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: logs-boot-compose
+          path: ${{ runner.temp }}/boot-logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # `B2752`. The chart installed on a real cluster, not only rendered: one copy
+  # with its workstation, its pods deleted and the release upgraded; then two
+  # copies on PostgreSQL behind the router.
+  boot-kubernetes:
+    name: Clean install boots (Kubernetes)
+    needs: boot-images
+    if: needs.boot-images.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make room for the images
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: boot-{app,workstation}
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      - name: A kind cluster with this commit's images on it
+        run: |
+          set -euo pipefail
+          kind create cluster --name boot --wait 120s
+          for f in "$RUNNER_TEMP"/images/*.tar.zst; do
+            zstd -d --rm "$f"
+            kind load image-archive --name boot "${f%.zst}"
+            rm "${f%.zst}"
+          done
+      - name: One copy, its pods deleted, then helm upgrade
+        env:
+          BOOT_LOGS: ${{ runner.temp }}/boot-logs
+        run: .github/scripts/boot-kubernetes.sh one
+      - name: Two copies on PostgreSQL behind the router
+        env:
+          BOOT_LOGS: ${{ runner.temp }}/boot-logs
+        run: .github/scripts/boot-kubernetes.sh two
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: logs-boot-kubernetes
+          path: ${{ runner.temp }}/boot-logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # `B2754`. The host-access tests need OpenSSL 3.5, a real sshd and root. This
+  # runner has none of the three, so in `python-tests` they skip; here they run
+  # inside the app image, where a skip is a failure.
+  host-access:
+    name: Host access in the shipped image
+    needs: boot-images
+    if: needs.boot-images.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: boot-app
+          path: ${{ runner.temp }}/images
+      - name: The tests a runner cannot run, with no skip allowed
+        env:
+          VERSION: ${{ needs.boot-images.outputs.version }}
+        run: |
+          set -euo pipefail
+          zstd -dc "$RUNNER_TEMP/images/app.tar.zst" | docker load
+          rm "$RUNNER_TEMP/images/app.tar.zst"
+          .github/scripts/host-tools-tests.sh "ghcr.io/impanick/pantheon:$VERSION"

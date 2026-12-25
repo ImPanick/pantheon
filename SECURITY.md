@@ -67,7 +67,7 @@ These are not vulnerabilities in this project, and saying so up front saves you 
 | Anything older than current `main` | No |
 | `v0.2.0` (tagged 2026-10-07) | Only as `main` was that day — fixes land on `main` |
 
-**Which version am I running?** Ask the instance: `GET /api/version` returns `{"version": "0.2.0", "commit": null}` on a build nobody stamped, and the commit it was built from in `commit` on a build that was — the published image, and any build `pantheon deploy run` makes (`B453`). That is the `APP_VERSION` constant in `src/constants.py`; `GET /api/ready` and the `pantheon_build_info` metric report the same string, and so does `--version` on every `pantheon-*` command. [`CHANGELOG.md`](CHANGELOG.md) § *Versions* has the scheme, and how that string, the changelog's newest version heading and a release tag are kept equal. A version names a release, and between releases many commits on `main` report the same one — so the commit is the finer identifier, and a report should carry both.
+**Which version am I running?** Ask the instance: `GET /api/version` returns `{"version": "0.3.0", "commit": null}` on a build nobody stamped, and the commit it was built from in `commit` on a build that was — the published image, and any build `pantheon deploy run` makes (`B453`). That is the `APP_VERSION` constant in `src/constants.py`; `GET /api/ready` and the `pantheon_build_info` metric report the same string, and so does `--version` on every `pantheon-*` command. [`CHANGELOG.md`](CHANGELOG.md) § *Versions* has the scheme, and how that string, the changelog's newest version heading and a release tag are kept equal. A version names a release, and between releases many commits on `main` report the same one — so the commit is the finer identifier, and a report should carry both.
 
 If you self-host this, that means: track `main`, pull and redeploy to pick up a security fix, and pin to a commit rather than to a tag if you need a fixed target — the bug report form already asks for `git show -s --abbrev=12 --format='%h (%cs)' HEAD`. A fix does not get backported to the commit you happen to be sitting on; there is nowhere to backport it to. Watch the repository for pushes, or read [`CHANGELOG.md`](CHANGELOG.md): new entries land under `[Unreleased]` and move under a version heading when one is cut.
 
@@ -115,6 +115,17 @@ Stated here rather than left for you to find in a scan.
 **Why it is not fixed.** 13.0.0 is the newest release and the advisory has no fixed version. 12.3.0 and 12.2.0 carry it too, with fifty-seven more.
 
 **How far it reaches.** Only an ImageMath expression with a divide or modulo reaches it, and Pantheon never calls `ImageMath`; opening a crafted TIFF does not. The acceptance lasts thirty days (`D-2026-12-22-01`): on 2027-01-21 `.pantheon/check-pins.py` fails until someone checks for a fixed Pillow again, and the blocking audit fails as soon as the advisory stops being reported.
+
+## Images You Can Check
+
+From 0.3.0 (`B2753`), every image a release publishes to `ghcr.io/impanick/pantheon` and its siblings is signed, and carries an SPDX SBOM and SLSA provenance (`mode=max`). The signature is keyless ([Sigstore](https://www.sigstore.dev/)): `docker-publish.yml` signs with the identity GitHub gives that one run, so there is no key to steal, and the signature is entered in Sigstore's public log. An image is ours when both of these hold:
+
+- **Identity:** `https://github.com/ImPanick/pantheon/.github/workflows/docker-publish.yml@refs/tags/vX.Y.Z`, for the release `X.Y.Z`. A build of `main` (`:main`) ends in `@refs/heads/main` instead.
+- **Issuer:** `https://token.actions.githubusercontent.com`
+
+[The setup guide](docs/setup.md#check-that-an-image-is-ours) has the one line that checks it. What it does not say: that the code is free of bugs, or anything about an image published before 0.3.0 (0.2.0 is unsigned) or one you built. Somebody who can push a tag to this repository can have an image signed; the identity still names that tag.
+
+**These signatures are ECDSA, not post-quantum.** No registry signing standard takes ML-DSA yet. The exposure is a forgery made after a quantum computer that breaks P-256 exists; nothing signed today can be harvested and read later, because there is nothing secret in it.
 
 ## Deployment Guidance
 

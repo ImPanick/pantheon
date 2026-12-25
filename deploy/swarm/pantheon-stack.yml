@@ -28,7 +28,7 @@ version: "3.9"
 
 services:
   pantheon:
-    image: ghcr.io/impanick/pantheon:${PANTHEON_VERSION:-0.2.0}
+    image: ghcr.io/impanick/pantheon:${PANTHEON_VERSION:-0.3.0}
     # No published port: people reach the app through `router`, below.
     volumes:
       # Swarm takes absolute paths only, and each must exist on the data node
@@ -280,6 +280,9 @@ services:
           sed "s|__SEARXNG_SECRET__|$$secret|g" /tmp/searxng-settings.yml.template > /etc/searxng/settings.yml
         fi
         /usr/local/searxng/.venv/bin/python /tmp/migrate-searxng-settings.py /etc/searxng/settings.yml || true
+        # `B2755`: the image listens on `::`, and a host with IPv6 switched off
+        # has no such address: SearXNG exits, and the app waits on it.
+        [ -e /proc/net/if_inet6 ] || export GRANIAN_HOST=0.0.0.0
         exec /usr/local/searxng/entrypoint.sh
     volumes:
       - searxng-data:/etc/searxng
@@ -350,13 +353,13 @@ volumes:
 # its name and a new release makes new ones.
 configs:
   searxng_template:
-    name: pantheon_searxng_template_${PANTHEON_VERSION:-0.2.0}
+    name: pantheon_searxng_template_${PANTHEON_VERSION:-0.3.0}
     file: ../../config/searxng/settings.yml
   searxng_migrate:
-    name: pantheon_searxng_migrate_${PANTHEON_VERSION:-0.2.0}
+    name: pantheon_searxng_migrate_${PANTHEON_VERSION:-0.3.0}
     file: ../../scripts/migrate_searxng_settings.py
   router_template:
-    name: pantheon_router_template_${PANTHEON_VERSION:-0.2.0}
+    name: pantheon_router_template_${PANTHEON_VERSION:-0.3.0}
     file: ../helm/pantheon/files/router.conf.template
 
 # Made at deploy time from the files `deploy/swarm/setup.sh` writes; the KVM

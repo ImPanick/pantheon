@@ -487,13 +487,42 @@ _token_cache_version = 1
 _token_cache_built_version = 0
 
 
-def _token_cache_invalidate():
+# `B2756`. With more than one copy of Pantheon the map is one per copy, and a
+# token made or revoked on one was not made or revoked on the others: found by
+# booting two copies, where a revoked token went on answering on the copy that
+# had not heard. The copy that changes one says so on the line between them
+# (`src/bus.py`), and because that line can be off or down, a map on a shared
+# database is also read again after this many seconds.
+_TOKEN_CACHE_SHARED_MAX_AGE_S = 15.0
+_TOKENS_TOPIC = "tokens"
+_token_cache_built_at = 0.0
+
+
+def _token_cache_changed_elsewhere(_body=None, _origin: str = "") -> None:
     global _token_cache_version
     _token_cache_version += 1
 
 
+def _token_cache_invalidate():
+    _token_cache_changed_elsewhere()
+    from src import bus
+    bus.publish(_TOKENS_TOPIC, {"changed": True})
+
+
 def _token_cache_stale() -> bool:
-    return _token_cache_built_version != _token_cache_version
+    if _token_cache_built_version != _token_cache_version:
+        return True
+    from src import leader
+    return (not leader.alone()
+            and time.monotonic() - _token_cache_built_at > _TOKEN_CACHE_SHARED_MAX_AGE_S)
+
+
+def _listen_for_token_changes() -> None:
+    from src import bus
+    bus.on(_TOKENS_TOPIC, _token_cache_changed_elsewhere)
+
+
+_listen_for_token_changes()
 app.state.invalidate_token_cache = _token_cache_invalidate
 # Same setter, reachable without a `Request`. Routes keep using
 # `app.state.invalidate_token_cache` exactly as before; the agent's tool
@@ -542,9 +571,9 @@ def _bcrypt_match_bearer_token(raw_token: str, candidates):
 
 def _refresh_token_cache():
     """Rebuild the prefix→[(id,hash)] map from the DB."""
-    global _token_cache_built_version
+    global _token_cache_built_version, _token_cache_built_at
     from collections import defaultdict
-    building = _token_cache_version
+    building, started = _token_cache_version, time.monotonic()
     new_map = defaultdict(list)
     db = SessionLocal()
     try:
@@ -569,6 +598,7 @@ def _refresh_token_cache():
     for stale_prefix in [k for k in _token_cache if k not in new_map]:
         _token_cache.pop(stale_prefix, None)
     _token_cache_built_version = building
+    _token_cache_built_at = started
 
 # Headers that prove a request was forwarded by a proxy/tunnel (cloudflared,
 # nginx, Caddy, Tailscale Funnel, …). cloudflared connects to the app FROM

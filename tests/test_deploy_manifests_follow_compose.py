@@ -26,6 +26,7 @@ FILES = (
     "deploy/helm/pantheon/Chart.yaml",
     "deploy/helm/pantheon/values.yaml",
     "deploy/helm/pantheon/templates/app.yaml",
+    "deploy/helm/pantheon/templates/workstation.yaml",
     "deploy/helm/pantheon/templates/_helpers.tpl",
     "deploy/helm/pantheon/files/searxng-settings.yml",
     "deploy/helm/pantheon/files/migrate-searxng-settings.py",
@@ -105,10 +106,19 @@ def test_a_pinned_image_moved_in_compose_alone_is_caught(tree):
 
 
 def test_a_new_release_must_move_the_chart_and_stack(tree):
-    _edit(tree / "src/constants.py", 'APP_VERSION = "0.2.0"', 'APP_VERSION = "0.3.0"')
+    from src.constants import APP_VERSION
+    _edit(tree / "src/constants.py", f'APP_VERSION = "{APP_VERSION}"', 'APP_VERSION = "9.9.9"')
     found = _problems(tree)
     assert any("appVersion" in p for p in found)
     assert any("pantheon-stack.yml: pantheon pulls" in p for p in found)
+
+
+def test_a_pod_that_takes_service_variables_is_caught(tree):
+    """`B2752`: PANTHEON_WORKSTATION_PORT became `tcp://10.43.251.57:7040` and
+    the workstation crashed on it, on every install named `pantheon`."""
+    _edit(tree / "deploy/helm/pantheon/templates/workstation.yaml",
+          "      enableServiceLinks: false", "      # enableServiceLinks: false")
+    assert any("workstation.yaml" in p and "enableServiceLinks" in p for p in _problems(tree))
 
 
 def test_a_pairing_token_the_stack_forgets_is_caught(tree):

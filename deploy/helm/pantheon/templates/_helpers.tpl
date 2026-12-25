@@ -1,4 +1,13 @@
-{{/* Names and labels. */}}
+{{/*
+Names and labels.
+
+Every pod here says `enableServiceLinks: false` (`B2752`). Kubernetes otherwise
+gives each container a variable per Service in the namespace, named after the
+Service, and a release called `pantheon` turns those into Pantheon's own names:
+the Service `pantheon-workstation` became PANTHEON_WORKSTATION_PORT, the daemon
+read `tcp://10.43.251.57:7040` as its port, and the workstation never started.
+Services are found by DNS name, so nothing here reads those variables.
+*/}}
 {{- define "pantheon.fullname" -}}
 {{- if contains .Chart.Name .Release.Name -}}
 {{- .Release.Name | trunc 50 | trimSuffix "-" -}}

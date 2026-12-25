@@ -21,6 +21,11 @@ automatically; you do not start them.
 | **Container scan: Trivy** | Known security holes in the Docker image | Findings no; a failed build or a failed upload yes (`B435`) |
 | **CodeQL** | Real bugs in the app's own code: injection, auth mistakes, path traversal | No (advisory) — and it now runs on pull requests at all (`B433`) |
 
+| **Clean install boots (Docker Compose)** | An install that does not come up, or loses something over a restart or an upgrade from 0.2.0 | Not until you add it to the required checks |
+| **Clean install boots (Kubernetes)** | The same for the Helm chart, with one copy and with two | Not until you add it to the required checks |
+| **Host access in the shipped image** | Host-access tests that a runner can only skip | Not until you add it to the required checks |
+| **Signatures and SBOMs hold** | A release that would publish images nobody can check | Only on a pull request that changes how images are published |
+
 "Blocks a merge" means a red X appears on the pull request and, once you enable
 the setting below, the **Merge** button is disabled until it is fixed.
 
@@ -57,6 +62,48 @@ findings are advisory, and its name says so. The rule generalises, and
 `.pantheon/check-ci-contract.py` enforces it: **a `continue-on-error` job or
 step must say `advisory` or `report-only` in its name**, because the name is all
 a reader of the Checks tab gets.
+
+## What the boot checks prove, and what they cannot
+
+Until 2026-12-25 every deployment file was read, rendered and compared, and nothing was started. Three
+jobs in `ci.yml` start what ships (`B2751`, `B2752`, `B2754`). One job builds the images from the
+commit; the three load them. A change that is only documentation skips all four, by
+the same `docs_only.py` the test suite uses.
+
+| Job | What it does |
+|---|---|
+| **Clean install boots (Docker Compose)** | `docker compose up -d`, all eight services, then `scripts/deploy-smoke.py` makes an account with two-factor sign-in, a provider key, an API token, a note and a chat with a model, and asks the workstation to answer. Then a restart, then `down` and `up`, and all of it is checked again. Then the **published** 0.2.0, started from its own compose file, used, and upgraded in place. |
+| **Clean install boots (Kubernetes)** | The Helm chart in kind: one copy, its pods deleted, `helm upgrade`; then two copies on PostgreSQL behind the router, where a token revoked on one copy must stop on the other. |
+| **Host access in the shipped image** | The host-access and file-ownership tests, as root in the app image with a real sshd and OpenSSL 3.5. `PANTHEON_REQUIRE_EVERY_TEST=1` makes a skip a failure. |
+
+All three are scripts you can run on your own machine: `.github/scripts/boot-compose.sh`,
+`boot-kubernetes.sh` and `host-tools-tests.sh`, each with its options at the top. When a boot job
+fails, its containers' logs are kept with the run for seven days.
+
+They are not on the list of [required checks](#1-require-the-blocking-checks-before-merging) below,
+which is the owner's: a red one shows on the pull request and does not hold the merge. All three can
+go on it as they are. GitHub counts a check that was skipped, as these are on a documentation change,
+as passed.
+
+**What no job here proves:**
+
+- **VM and phone guests.** The Compose job starts both VM services and checks they are healthy, and
+  asks neither for a machine: a guest needs KVM and several gigabytes of image. The job prints
+  whether its runner has `/dev/kvm`.
+- **GPUs.** The two GPU overlays are checked against the main compose file, never started.
+- **Your reverse proxy, your certificate and your DNS.** The jobs speak plain HTTP to a local port.
+- **arm64.** A release builds those images on an arm64 runner; nothing starts one.
+- **Docker Swarm.** The stack is rendered by Swarm's own loader and not started.
+- **The systems beside Ubuntu.** The Debian and Fedora workstation images are built by a release, not here.
+
+**Signatures and SBOMs.** On a release, `docker-publish.yml` refuses to name an image that lost its
+SBOM or its provenance, signs the ones it names, and checks its own signature the way
+[the setup guide](setup.md#check-that-an-image-is-ours) tells an owner to. A pull request that changes
+that workflow runs the same script (`.github/scripts/release-image.sh prove`) on a small image in a
+registry of its own: it signs with a key it throws away, and has to refuse another image under the
+signed one's name, the good signature filed under the bad image, and somebody else's key. It writes to
+no public log. The keyless half, GitHub's identity and Sigstore's certificate, runs only on a real
+publish.
 
 ## How to tell whether CI is actually passing
 

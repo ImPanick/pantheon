@@ -131,19 +131,17 @@ def test_the_script_says_what_to_do_when_there_is_no_bundle():
         "already here")
 
 
-def test_the_pull_policy_trap_is_written_down_in_both_places():
-    """`pull_policy: always` fires only at container CREATION, so `up -d` on a
-    running container does not re-pull. That is how a server sat on a two-week
-    old build with every link above it green, and it is the one step of the
-    chain that looks done when it is not."""
+def test_what_moves_the_image_is_written_down_in_both_places():
+    """`up -d` leaves an image it already has alone, so a server on a moving
+    name, or one that built the version before it was released, sits on the old
+    build with every link above it green. The explicit pull is the one step of
+    the chain that looks done when it is not. (Until `B2750` the reason was
+    `pull_policy: always`, which refreshed nothing that was already running and
+    did replace what somebody had built.)"""
     for path in (SCRIPT, DOC):
         text = _flat(path)
         assert "docker compose pull" in text, f"{path.name} omits the pull"
-        # `CREAT` covers both: the doc reads "when a container is CREATED" and
-        # the script prints "at container CREATION". Matching the substance
-        # rather than one spelling, because the alternative is a test that
-        # dictates prose to keep its own regex happy.
-        assert re.search(r"container is CREAT|at container CREAT", text), (
+        assert re.search(r"image (by that name|it already has)", text), (
             f"{path.name} does not say why the explicit pull is needed")
 
 

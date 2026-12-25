@@ -31,7 +31,12 @@ from src.runtime_paths import get_app_root, get_default_data_dir
 # `0.2.0` since 2026-10-02 (`D-2026-10-02-04` §1): `0.1.0` was never tagged and
 # `P20`–`P22` landed after its heading, so this release is the next minor. The
 # tag waits for the owner's word. `scripts/_lib/cli.py` carries the same string.
-APP_VERSION = "0.2.0"
+#
+# `0.3.0` since 2026-12-25 (`D-2026-12-25-05`): the release being prepared, not
+# one that is out. It said `0.2.0` for 2,448 commits after `v0.2.0`, so compose
+# ran that release's image on this tree's data. `.pantheon/check-release.py`
+# refuses that now, and `.pantheon/cut-release.py next` moves every copy.
+APP_VERSION = "0.3.0"
 
 
 #: `B453`. Which commit this instance was built from — a label beside

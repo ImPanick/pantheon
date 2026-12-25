@@ -255,24 +255,28 @@ The full list, and what the fork added over Odysseus, is in [docs/features.md](d
 You need Docker with the Compose v2 plugin (`docker compose`, not `docker-compose`). Everything the
 app serves is in the image.
 
+<!-- which-checkout -->
+> **Which checkout.** These lines clone `dev`, because the version it carries is not released yet and
+> the last release, `v0.2.0`, is far behind it. `up` looks for ready-built images, finds none for this
+> version (`not found`, `denied`), and builds them from the checkout instead: about 15 minutes on four
+> cores and 10 GB of disk the first time. Once the release is out, these lines name its tag and the
+> same `up` downloads its images.
+<!-- /which-checkout -->
+
 ```bash
-git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
+git clone --branch dev https://github.com/ImPanick/pantheon.git
 cd pantheon
 cp .env.example .env
-docker compose pull --ignore-pull-failures
 docker compose up -d
 ```
-
-Use the newest version on the [Releases page](https://github.com/ImPanick/pantheon/releases); each
-release ships its images ready-built for amd64 and arm64, so `pull` downloads them instead of
-compiling.
 
 Open `http://localhost:7000` once the containers are healthy. The app binds to `127.0.0.1` unless
 you set `APP_BIND`, and the port is `APP_PORT`. The first visit asks you to create the admin
 account, or set `PANTHEON_ADMIN_PASSWORD` in `.env` first and it's made for you.
 
-`.env.example` is commented and works as it is. To update, check out the next release's tag and
-pull again: `git fetch --tags`, `git checkout <tag>`, `docker compose pull --ignore-pull-failures`, `docker compose up -d`
+`.env.example` is commented and works as it is. To update a checkout of `dev`: `git pull`, then
+`docker compose up -d --build`. To update a release: `git fetch --tags`, `git checkout` the new tag,
+`docker compose pull --ignore-pull-failures`, `docker compose up -d`. Your data stays where it is
 ([details](docs/setup.md#deploying-an-update)).
 
 Each person's Android phone is a VM of its own, run by the `android-vm` service beside the

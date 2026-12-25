@@ -1,10 +1,11 @@
 services:
   pantheon:
-    # `B2360`. The release this checkout is, pulled rather than built:
+    # `B2360`. The release this checkout is, pulled where it is published and
+    # built where it is not; no `pull_policy`, so `up` never pulls over an image
+    # you built (`B2750`).
     # `PANTHEON_VERSION` in `.env` overrides it, and `docker compose up -d
     # --build` still builds this checkout's own code under the same name.
-    image: ghcr.io/impanick/pantheon:${PANTHEON_VERSION:-0.2.0}
-    pull_policy: always
+    image: ghcr.io/impanick/pantheon:${PANTHEON_VERSION:-0.3.0}
     build: .
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-7000}:7000"
@@ -245,6 +246,9 @@ services:
         # not be what stops searxng from booting. It explains itself on stderr
         # and we carry on, letting searxng report anything genuinely wrong.
         /usr/local/searxng/.venv/bin/python /tmp/migrate-searxng-settings.py /etc/searxng/settings.yml || true
+        # `B2755`: the image listens on `::`, and a host with IPv6 switched off
+        # has no such address: SearXNG exits, and the app waits on it.
+        [ -e /proc/net/if_inet6 ] || export GRANIAN_HOST=0.0.0.0
         exec /usr/local/searxng/entrypoint.sh
     # `B2015`: the host side moves with SEARXNG_HOST_PORT, for a host whose 8080
     # is taken (llama-server's default), and SEARXNG_BASE_URL, the address
@@ -349,6 +353,7 @@ services:
     depends_on:
       pantheon:
         condition: service_started
+        restart: true
     restart: unless-stopped
 
   # `B2621`. The collectors that poll gear which cannot push its own telemetry
@@ -439,11 +444,11 @@ services:
   # namespace the workstation runs in (`network_mode` below) and is the only one
   # with CAP_NET_ADMIN — the one capability that writes the rules, argued in
   # `workstation/gate.py`: it changes this namespace's firewall and nothing on
-  # the host, and every other capability is dropped. Recreate the workstation
-  # after restarting this (`docker compose up -d`): a new namespace leaves the
-  # old one with loopback only, which fails closed.
+  # the host, and every other capability is dropped. Compose restarts the
+  # workstation with it (`restart: true` below); restarted any other way, a new
+  # namespace leaves the old workstation with loopback only, which fails closed.
   workstation-net:
-    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.2.0}
+    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.3.0}
     build:
       context: ./workstation
     entrypoint: ["/usr/bin/tini", "--", "python3", "-m", "workstation.gate"]
@@ -471,7 +476,7 @@ services:
   # away; no Pantheon volume but the pairing one and the projects folder
   # (`B1417`: one folder per person in it, never `./data` itself).
   workstation:
-    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.2.0}-phone-${WORKSTATION_PHONE:-off}
+    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.3.0}-phone-${WORKSTATION_PHONE:-off}
     build:
       context: ./workstation
       # `B1751`. The phone (a real Android device per person) is built in only
@@ -484,6 +489,9 @@ services:
     depends_on:
       workstation-net:
         condition: service_healthy
+        # `B2757`: restarted with the gate whose network it is in, or
+        # `docker compose restart` leaves it stopped.
+        restart: true
     cap_drop: [NET_RAW]
     environment:
       - PANTHEON_WORKSTATION_PAIRING_GID=${PGID:-1000}
@@ -528,7 +536,7 @@ services:
   # pairing volume of its own, and no CAP_NET_RAW, like Ubuntu's.
   workstation-debian:
     profiles: ["debian"]
-    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.2.0}-debian
+    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.3.0}-debian
     build:
       context: ./workstation
       args:
@@ -538,6 +546,7 @@ services:
     depends_on:
       workstation-net:
         condition: service_healthy
+        restart: true
     cap_drop: [NET_RAW]
     environment:
       - PANTHEON_WORKSTATION_PAIRING_GID=${PGID:-1000}
@@ -556,7 +565,7 @@ services:
 
   workstation-fedora:
     profiles: ["fedora"]
-    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.2.0}-fedora
+    image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.3.0}-fedora
     build:
       context: ./workstation
       args:
@@ -566,6 +575,7 @@ services:
     depends_on:
       workstation-net:
         condition: service_healthy
+        restart: true
     cap_drop: [NET_RAW]
     environment:
       - PANTHEON_WORKSTATION_PAIRING_GID=${PGID:-1000}
@@ -593,6 +603,7 @@ services:
     depends_on:
       workstation-net:
         condition: service_healthy
+        restart: true
     cap_drop: [NET_RAW]
     environment:
       - PANTHEON_WORKSTATION_PAIRING_GID=${PGID:-1000}
@@ -634,7 +645,7 @@ services:
   # The browser does NOT need it: Pantheon has one of its own, and uses it
   # whenever the workstation cannot answer yet.
   workstation-vm:
-    image: ghcr.io/impanick/pantheon-workstation-vm:${PANTHEON_VERSION:-0.2.0}
+    image: ghcr.io/impanick/pantheon-workstation-vm:${PANTHEON_VERSION:-0.3.0}
     build:
       context: ./workstation
       dockerfile: vm.Dockerfile
@@ -693,7 +704,7 @@ services:
   # rule for /dev/kvm, and NET_ADMIN only to write the service's kernel rules
   # at start; then every process runs as uid 500 with no capability at all.
   android-vm:
-    image: ghcr.io/impanick/pantheon-android-vm:${PANTHEON_VERSION:-0.2.0}
+    image: ghcr.io/impanick/pantheon-android-vm:${PANTHEON_VERSION:-0.3.0}
     build:
       context: ./workstation
       dockerfile: android-vm.Dockerfile

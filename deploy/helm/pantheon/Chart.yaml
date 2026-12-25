@@ -5,7 +5,7 @@ type: application
 # The chart's own version; appVersion is the release whose images it pulls and
 # `.pantheon/check-deploy.py` holds it to src/constants.py's APP_VERSION.
 version: 0.1.0
-appVersion: "0.2.0"
+appVersion: "0.3.0"
 home: https://github.com/ImPanick/pantheon
 sources:
   - https://github.com/ImPanick/pantheon
