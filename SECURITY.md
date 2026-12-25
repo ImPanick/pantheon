@@ -128,6 +128,9 @@ Stated here rather than left for you to find in a scan.
 - Leave registration off unless you intentionally want strangers to make accounts. It is the one sign-in switch an admin has — Settings → Users → *People can sign themselves up* — and it is off on a new install; an admin adds people under *Add User* either way.
 - Keep demo/test users non-admin, and remove them entirely on serious deployments.
 - Give admin accounts strong passwords and enable 2FA where possible.
+- Set how long an untouched browser stays signed in (Settings → Users → Registration → *Sign people out when they step away*). It is a day until you do; use 15 minutes where screens are shared.
+- Back up with `scripts/pantheon-backup`, which seals the backup with a passphrase, and keep that passphrase away from the server and from the backups. Destroy old unsealed `tar.gz` backups once you have a sealed one: each holds the key to every secret in it.
+- Give API tokens an end date (90 days is the default), and set *Longest a new API token may last* (Settings → System) if nobody should have one without.
 - Leave high-risk agent tools restricted to admins: shell, Python, file read/write, email send/read, MCP, app API, task/skill/memory management, settings, tokens, and model serving.
 - Rotate API keys, webhook secrets, and Pantheon API tokens if they appear in logs, screenshots, demos, or shared chats.
 - Treat shell, model-serving, MCP, email, calendar, and vault features as privileged admin functionality.

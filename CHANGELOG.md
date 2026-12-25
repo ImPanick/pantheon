@@ -108,6 +108,20 @@ the next one is cut.
 
 ### Added
 
+- **Backups are sealed with a passphrase** (2026-12-25, `B2451`). `scripts/pantheon-backup snapshot`
+  writes an encrypted `.pbk` file instead of a plain tarball that carried the key to every secret in
+  it. It runs in the container and leaves its files in `./backups` on the host, streams out of a pod
+  with `--out -`, and refuses a changed or cut backup before touching your data. Every old tarball
+  still restores, and restoring now works inside a container. See
+  [backup and restore](docs/backup-restore.md).
+- **People who step away are signed out** (2026-12-25, `B2740`). Settings → Users → Registration sets
+  how long a browser may sit untouched, from 15 minutes to never; it is a day until you change it. A
+  notice comes a minute before, and work already running carries on.
+- **API tokens have an end date** (2026-12-25, `B2741`). A new token lasts 90 days unless you choose
+  30 days, a year or no end; a paired phone lasts a year. Settings → MCP & Integrations shows when each
+  ends and gives it longer, the self check warns two weeks ahead, and an admin can cap how long any may
+  last. Tokens you already have keep working and have no end date.
+
 - **An admin chooses, per person, a desktop VM of their own or an account on a shared one**
   (2026-11-17). On the VM workstation, Settings → Workstation has *New people's machine* (a
   machine of their own, as before, or an account on the shared machine) and *Each person's
@@ -411,6 +425,19 @@ the next one is cut.
   button all close it. `/toggle mode [agent|chat]` is the same control, typed.
 
 ### Changed — read this before upgrading
+
+- **A scheduled `pantheon-backup snapshot` needs a passphrase now** (2026-12-25, `B2451`). Without one
+  it writes nothing and exits with an error, so give your cron job `--passphrase-file` (or
+  `PANTHEON_BACKUP_PASSPHRASE`), or `--plain` for the old tarball. The host's own `python3` may lack
+  the package that seals it: run it with `docker compose exec`, and recreate the container once
+  (`docker compose up -d`) so `./backups` is mounted.
+- **Two-factor secrets and sessions are no longer readable in the account files** (2026-12-25,
+  `B2452`). They are converted at the first start; nobody is signed out and nobody's authenticator
+  changes. A version from before this can't read them, so going back means restoring the backup you
+  took before upgrading. A two-factor code also works once now: signing in twice inside half a minute
+  needs the next code.
+- **A browser left untouched for a day is signed out** (2026-12-25, `B2740`). It used to stay signed in
+  for seven days. Set *Never* in Settings → Users → Registration for the old behavior.
 
 - **`use_rag` left out of a chat request now means no document search** (2026-11-15, `B2141`).
   `POST /api/chat_stream` and `POST /api/chat` used to search your personal documents on every turn
