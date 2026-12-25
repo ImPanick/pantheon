@@ -90,7 +90,13 @@ MAX_SVG_ELEMENTS = 200000
 _ACTIVE_ELEMENTS = ("script", "foreignObject", "iframe", "object", "embed")
 _RASTER_ELEMENTS = ("image",)
 
-_EVENT_HANDLER_PATTERN = br"\bon[a-z0-9_-]+\s*="
+# An `on…` name before an `=`, at the start of a run of name characters or after
+# a dash in one. Every pattern in this module reads its file once: written as
+# `\bon[…]+\s*=` this read the rest of the run again from each `-on` in it, so
+# the time went with the square of the file, and `re` holds the interpreter for
+# the whole of a match.
+_EVENT_HANDLER_PATTERN = (
+    br"(?<![a-z0-9_-])(?:(?!on[a-z0-9_-])[a-z0-9_]*+-)*+on[a-z0-9_-]++\s*+=")
 
 
 def _element_pattern(names) -> bytes:
@@ -131,13 +137,13 @@ EXTERNAL_REF_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Every attribute in the file that can name a resource, with or without a
-# namespace prefix, quoted or not. Deliberately wider than SVG's own grammar:
+# Every attribute in the file that can name a resource, quoted or not, whatever
+# its name starts with, so a namespace prefix needs no spelling here. Deliberately wider than SVG's own grammar:
 # `src=` is not an SVG attribute and `data-href=` is not a reference, and
 # matching them costs nothing but a refusal on a file that has no business
 # carrying either.
 _URL_ATTR_RE = re.compile(
-    br"""(?:[a-z_][a-z0-9_.-]*:)?(?:href|src)\s*=\s*"""
+    br"""(?:href|src)\s*=\s*"""
     br"""(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""",
     re.IGNORECASE,
 )
@@ -145,9 +151,9 @@ _URL_ATTR_RE = re.compile(
 # carrying `@import url(https://…)` passed the old scheme blacklist untouched
 # because it is not an attribute. `url(#gradient)` — the common, legitimate case
 # by a wide margin — goes through the same allowlist and is fine.
-_CSS_URL_RE = re.compile(
-    r"""url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"]*))\s*\)""", re.IGNORECASE
-)
+_CSS_URL_OPEN_RE = re.compile(r"url\s*+\(\s*+", re.IGNORECASE)
+_CSS_URL_STOP_RE = re.compile(r"[)'\"]")
+_CSS_URL_CLOSE_RE = re.compile(r"\s*+\)")
 _CSS_IMPORT_RE = re.compile(r"@import", re.IGNORECASE)
 # An entity declaration is either a way to smuggle a string past a byte scan
 # (`<!ENTITY x "javascript:…">` then `href="&x;"`) or a way to make a parser
@@ -504,6 +510,31 @@ def _reference_verdict(ref: str, allow_data_images: bool,
     return SVG_REFUSAL_EXTERNAL_REF
 
 
+def _css_urls(css: str):
+    """What every ``url(…)`` in *css* names, quoted or not, in one pass.
+
+    Where an unquoted one ends is looked up once and kept: a file of openings
+    that never close would otherwise be read to its end from each of them."""
+    at = 0
+    stop = -1
+    while opened := _CSS_URL_OPEN_RE.search(css, at):
+        at = start = opened.end()
+        quote = css[start:start + 1]
+        if quote in ('"', "'"):
+            start += 1
+            end = css.find(quote, start)
+            closed = _CSS_URL_CLOSE_RE.match(css, end + 1) if end >= 0 else None
+        else:
+            if stop < start:
+                found = _CSS_URL_STOP_RE.search(css, start)
+                stop = found.start() if found else len(css)
+            end = stop
+            closed = _CSS_URL_CLOSE_RE.match(css, end)
+        if closed:
+            at = closed.end()
+            yield css[start:end]
+
+
 def _scan_references(content: bytes, allow_data_images: bool,
                      hyperlink_spans: set | None = None):
     r"""``(scrubbed, refusal_or_None)`` — every reference in the file, checked.
@@ -568,9 +599,8 @@ def _scan_references(content: bytes, allow_data_images: bool,
         # `@import` in either spelling — `@import url(…)` and the bare
         # `@import "…"` that carries no `url(` for the loop below to find.
         return body, SVG_REFUSAL_EXTERNAL_REF
-    for match in _CSS_URL_RE.finditer(css):
-        group = next(i for i in (1, 2, 3) if match.group(i) is not None)
-        if _reference_verdict(match.group(group), allow_data_images) in ("local", "data-image"):
+    for value in _css_urls(css):
+        if _reference_verdict(value, allow_data_images) in ("local", "data-image"):
             continue
         return body, SVG_REFUSAL_EXTERNAL_REF
     return body, None
@@ -765,19 +795,41 @@ SVG_CAPTION_MAX_CHARS = 2000
 # these bytes are untrusted, and ``xml.etree`` on untrusted input is a parser
 # that expands entities. Nothing here is trying to understand the drawing — it
 # collects the character data of three element names and stops.
-_SVG_NAMED_RE = re.compile(br"<\s*(title|desc)\b[^>]*>(.*?)<\s*/\s*\1\s*>",
-                           re.IGNORECASE | re.DOTALL)
-_SVG_TEXT_RE = re.compile(br"<\s*text\b[^>]*>(.*?)<\s*/\s*text\s*>",
-                          re.IGNORECASE | re.DOTALL)
+_SVG_NAMED_RE = re.compile(br"<\s*+(title|desc)\b", re.IGNORECASE)
+_SVG_TEXT_RE = re.compile(br"<\s*+(text)\b", re.IGNORECASE)
+_SVG_CLOSE_RE = {name: re.compile(br"<\s*+/\s*+" + name + br"\s*+>", re.IGNORECASE)
+                 for name in (b"title", b"desc", b"text")}
 _SVG_INNER_TAG_RE = re.compile(br"<[^>]*>")
 _WHITESPACE_RE = re.compile(r"\s+")
 
 
 def _svg_chardata(fragment: bytes) -> str:
     """The words inside one element, with child markup (``<tspan>``) removed."""
-    stripped = _SVG_INNER_TAG_RE.sub(b" ", fragment)
+    # Past the last `>` no tag closes, and looking for one there from every `<`
+    # would read the rest each time.
+    last = fragment.rfind(b">") + 1
+    stripped = _SVG_INNER_TAG_RE.sub(b" ", fragment[:last]) + fragment[last:]
     text = html.unescape(stripped.decode("utf-8", errors="replace"))
     return _WHITESPACE_RE.sub(" ", text).strip()
+
+
+def _svg_elements(content: bytes, opening):
+    """The bytes inside each element *opening* names, in one pass: an element
+    that never closes ends the search for its name rather than the element."""
+    at = 0
+    unclosed = set()
+    while found := opening.search(content, at):
+        at = found.end()
+        name = found.group(1).lower()
+        if name in unclosed:
+            continue
+        begins = content.find(b">", at) + 1
+        closed = _SVG_CLOSE_RE[name].search(content, begins) if begins else None
+        if closed is None:
+            unclosed.add(name)
+            continue
+        at = closed.end()
+        yield content[begins:closed.start()]
 
 
 def svg_caption_text(content: bytes, max_chars: int = SVG_CAPTION_MAX_CHARS) -> str:
@@ -796,8 +848,8 @@ def svg_caption_text(content: bytes, max_chars: int = SVG_CAPTION_MAX_CHARS) -> 
     if not isinstance(content, bytes) or not content:
         return ""
     head = content[:MAX_PREVIEW_SVG_BYTES]
-    named = [_svg_chardata(m.group(2)) for m in _SVG_NAMED_RE.finditer(head)]
-    runs = [_svg_chardata(m.group(1)) for m in _SVG_TEXT_RE.finditer(head)]
+    named = [_svg_chardata(part) for part in _svg_elements(head, _SVG_NAMED_RE)]
+    runs = [_svg_chardata(part) for part in _svg_elements(head, _SVG_TEXT_RE)]
     lines = [part for part in named if part]
     joined_runs = " ".join(part for part in runs if part).strip()
     if joined_runs:
