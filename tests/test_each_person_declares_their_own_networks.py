@@ -43,7 +43,8 @@ def world(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'p.db'}", connect_args={"check_same_thread": False},
                            poolclass=NullPool)
     cdb.Base.metadata.create_all(engine, tables=[cdb.VaultKey.__table__, cdb.VaultItem.__table__,
-                                                 cdb.PersonNetworks.__table__])
+                                                 cdb.PersonNetworks.__table__, cdb.InfraEntry.__table__,
+                                                 cdb.InfraChange.__table__])
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(cdb, "SessionLocal", factory)
     monkeypatch.setattr(ss, "_KEY_PATH", tmp_path / ".app_key")

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// `B1475`, `D-2026-10-25-04` §5. Settings → My networks: the networks a person
+// `B1475`, `D-2026-10-25-04` §5. Settings → My infrastructure: the networks a person
 // declares for their own runs, each with a login from their own vault the agent
 // may sign in with there.
 //

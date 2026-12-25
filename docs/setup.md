@@ -1685,7 +1685,7 @@ are refused only a host in *another* declared network, so a run scoped to the
 lab keeps its own model and shell, and does not use a model in production.
 
 **Each person's own networks** (`B1475`). With *Each person may declare their
-own networks* on (Settings → Networks; off by default), Settings → My networks
+own networks* on (Settings → Networks; off by default), Settings → My infrastructure
 lets each person declare networks of their own, in the same shape, and link a
 login from their own vault to one. Theirs are read only in their own runs —
 beside yours, after them, so a name of yours wins — and nobody else's runs see
@@ -2245,6 +2245,53 @@ webhook contact point sends the same). That reaches what the 30-second look
 cannot: Grafana-managed rules, and an Alertmanager's grouping and silences.
 Name it and press **Make an alert token** in the Alerts card; the token holds
 `alerts:write` and nothing else, and the card shows the receiver to paste.
+
+---
+
+### My infrastructure — your machines and services, by name
+
+Settings → **My infrastructure** is where you write down what you run, so you
+can ask Apollo about it by the names you use: *"is the media server up?"*,
+*"check everything on the rack"*. Every person has a map of their own.
+
+**One kind of entry.** A name is enough; an address and a port let it be
+checked. *Runs inside* nests it as deep as your setup goes: a site, a rack, a
+hypervisor, a virtual machine, a container, a service. A service with only a
+port answers at the address of what it is inside. The address can be an IP
+(v4 or v6), a host name or a pasted link, which fills in the port and page. What
+it is can be one of the listed kinds or your own word.
+
+**List or Map.** *Map* draws the same entries: boxes in boxes, a zone for each
+network, and lines for what is connected. A solid zone is a network you
+declared under *Your networks* on the same page; a dashed one is a guess from
+the addresses. Drag a thing to move it, onto another to put it inside, or from
+the dot on its edge to what it is connected to; double-click an empty spot to
+add something there. *Arrange* lays it out again, *Full window* gives it room,
+and *Save picture* makes a PNG. All of it can also be done from an entry's
+details, without a pointer.
+
+**What a check does.** It opens the port, then reads the page and a health page
+if there is one (`/api/health`, `/health` or `/healthz`, or the page you name
+under *More*), from your workstation, or from Pantheon's own machine for
+someone who may run a shell there. It says what it tried and what came back:
+*up*, *not right* (it answers with an error, or its health page says so),
+*down*, or *not checked* and why. An untrusted network is never connected to,
+and *Agents may reach the local network* (Settings → Workstation) turns checks
+off for everyone. A UDP service cannot say whether it is there, so what it runs
+in is checked in its place.
+
+**Apollo keeps it as you talk.** Tell it *"the new database is on db2.lan,
+port 5432"* and it goes on the map, with *Undo* on the card. Only your own
+words do that: something Apollo read in a page or a file waits under
+*Apollo suggests these* until you add it. *Add what I mention in chats* turns
+the listening off. Nobody chats and labeled chats write nothing.
+
+**Logins.** *Link one…* picks a login from your vault, and *New login…* saves
+one there. Apollo uses it by name and never sees it, and no chat can link one.
+
+**What it does not do.** Being on the map gives no access. Networks, Host access
+and the vault decide that, as before. Your admin sees names, addresses and ports
+(Settings → Networks), and of a login only that one is linked.
 
 ---
 

@@ -56,7 +56,7 @@ NOT_CLAIMED = {
 #: Tables keyed by workstation account rather than by name, moved together or
 #: not at all: a vault's items are sealed with its key.
 ACCOUNT_GROUPS = (("vault_keys", "vault_items"), ("git_identities", "git_credentials"),
-                  ("design_systems",), ("person_networks",))
+                  ("design_systems",), ("person_networks",), ("infra_entries", "infra_changes"))
 
 
 def claim_json_entries(entries, owner):

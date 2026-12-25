@@ -243,6 +243,18 @@ _register(
     result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
 )
 _register(
+    # `B2722`. The person's own map of their infrastructure: reading it, asking
+    # the services on it whether they are up (at the map's addresses, never
+    # the model's: a brokered read, as `host` is), and changing it. Each call
+    # is classified by its action (`_ACTION_CAPABILITIES`); what a service
+    # answers is outside content.
+    {"infra"},
+    ToolEffect.READ_PRIVATE,
+    ToolEffect.BROKERED_NETWORK_READ,
+    ToolEffect.WRITE_PRIVATE,
+    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
+)
+_register(
     # `B2595`. Reading the Prometheus or Grafana an admin linked: the address
     # is the admin's, never the model's, so it is a brokered read as a search
     # is. What comes back carries labels and alert text whoever configured the
@@ -1037,6 +1049,7 @@ _ACTION_DEFAULTS: Mapping[str, str] = MappingProxyType(
         "apollo": "status",
         "fleet": "roster",
         "board": "boards",      # `B2465`: `src/boards/tool.parse`'s default
+        "infra": "list",      # `B2722`
         "collab": "groups",     # `B2572`: `src/tools/collab.parse`'s default
         "subtask": "start",      # `B2329`: the tool's own default
     }
@@ -1095,6 +1108,11 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                     "settings": "notify_settings", "list_shares": "shares",
                                     "unshare_with": "unshare", "list_templates": "templates",
                                     "use_template": "fill", "fill_template": "fill"}),
+        # `B2722`. `infra`'s spellings; the tool reads them from here.
+        "infra": MappingProxyType({"status": "check", "ping": "check", "health": "check", "map": "list",
+                                   "get": "show", "view": "show", "create": "add", "new": "add",
+                                   "edit": "update", "change": "update", "delete": "remove",
+                                   "revert": "undo"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
         "ledger_table": MappingProxyType(
             {"create": "add", "new": "add", "post": "add", "record": "add",
@@ -1319,6 +1337,18 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
         "playbooks": _capabilities(ToolEffect.READ_PRIVATE),
         "play": _capabilities(ToolEffect.EXTERNAL_SIDE_EFFECT, ToolEffect.DESTRUCTIVE,
                               result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+    }),
+    # `B2722`. Taking something off the map asks first, on any rung (its
+    # `DESTRUCTIVE`), though it can be undone.
+    "infra": MappingProxyType({
+        "list": _capabilities(ToolEffect.READ_PRIVATE),
+        "show": _capabilities(ToolEffect.READ_PRIVATE),
+        "check": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                               result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "add": _capabilities(ToolEffect.WRITE_PRIVATE),
+        "update": _capabilities(ToolEffect.WRITE_PRIVATE),
+        "undo": _capabilities(ToolEffect.WRITE_PRIVATE),
+        "remove": _capabilities(ToolEffect.WRITE_PRIVATE, ToolEffect.DESTRUCTIVE),
     }),
     "telemetry": MappingProxyType({
         "sources": _capabilities(ToolEffect.READ_PRIVATE),

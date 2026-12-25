@@ -255,7 +255,7 @@ NON_ADMIN_BLOCKED_REASONS.update(
 # its holder is the one typing — so for a token the yes would be the token's
 # own, which is the thing `B70` closed when it stopped a token answering the
 # approval it triggered.
-DELEGATED_CREDENTIAL_ONLY_BLOCKED_TOOLS = frozenset({"manage_documents"})
+DELEGATED_CREDENTIAL_ONLY_BLOCKED_TOOLS = frozenset({"manage_documents", "infra"})
 
 #: Held equal to the set above by `tests/test_the_blocklist_says_why.py`, like
 #: the non-admin register.
@@ -264,6 +264,10 @@ DELEGATED_CREDENTIAL_ONLY_BLOCKED_REASONS: dict = {
         "deletes and reorganises the owner's documents once the person answers "
         "\"Apply the plan\" in the chat — and a token's turn would be answering "
         "for them"
+    ),
+    "infra": (
+        "reads the owner's map of their machines, and puts on it what the person "
+        "says in the chat — and a token's turn is not the person saying it"
     ),
 }
 
@@ -442,6 +446,9 @@ _PLAN_MODE_KNOWN_MUTATORS = {
     # `P16-20`. A scan reaches out across the network; plan mode is read-only.
     # Its `list` only looks, but the allowlist is by tool name, as for `computer`.
     "network",
+    # `B2722`. Adds to and changes the person's map. Its list, show and check
+    # only read, but the allowlist is by tool name, as for `computer`.
+    "infra",
     # `P25-03`. Commits, pulls and pushes. Its status, diff and log only
     # read, but the allowlist is by tool name, as for `computer`.
     "git",

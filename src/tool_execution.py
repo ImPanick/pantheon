@@ -1939,6 +1939,14 @@ async def _execute_tool_block_impl(
         else:
             result = await run_host(content, owner=owner,
                                     agent_id=getattr(tool_policy, "agent_id", None))
+    elif tool == "infra":
+        # `B2722`. By name, with the owner, the chat and the workspace: whose
+        # map, whose words, and where a check runs.
+        from src.agent_tools.infra_tools import command_line as _infra_line, run_infra
+        desc = f"infra: {_infra_line(content)}"
+        result = await run_infra(content, owner=owner, session_id=session_id,
+                                 agent_id=getattr(tool_policy, "agent_id", None),
+                                 station_workspace=station_workspace)
     elif tool == "telemetry":
         # `B2595`. By name, with the owner: whether they may read telemetry.
         from src.agent_tools.telemetry_tools import command_line as _tel_line, run_telemetry
@@ -2289,6 +2297,9 @@ _FORMATTER_HANDLED_KEYS = {
     # already in `output` (capped at 12,000 characters); echoed here it would
     # reach the model a second time, up to 8,000 characters more of it.
     "body_json", "http_status",
+    # `B2722`. The map change a card's Undo answers; the sentence beside it is
+    # what the model is told.
+    "infra_change",
     # `B1885`. And its headers, for a workflow's HTTP step that hands them on;
     # a model that asks for a structured reply is not handed them as text.
     "response_headers",

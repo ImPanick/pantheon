@@ -4708,12 +4708,15 @@
             <div class="admin-toggle-row">
               <div>
                 <label class="admin-toggle-label" for="networks-per-person">Each person may declare their own networks</label>
-                <div class="admin-toggle-sub" id="networks-per-person-why">On: Settings → My networks lets each person name their own networks and link a login from their own vault to one. Theirs direct their runs only, beside these; they grant no reach the person did not have. You see every one of them below, and of a linked login only that one is linked. Off: these are the only networks.</div>
+                <div class="admin-toggle-sub" id="networks-per-person-why">On: Settings → My infrastructure lets each person name their own networks and link a login from their own vault to one. Theirs direct their runs only, beside these; they grant no reach the person did not have. You see every one of them below, and of a linked login only that one is linked. Off: these are the only networks.</div>
               </div>
               <label class="admin-switch"><input type="checkbox" id="networks-per-person" aria-describedby="networks-per-person-why"><span class="admin-slider"></span></label>
             </div>
             <div id="networks-people" class="settings-col"></div>
             <div id="networks-people-result" class="networks-probe-result" role="status" hidden></div>
+            <h3 class="networks-maps-head">Each person's infrastructure</h3>
+            <div class="admin-toggle-sub">What people put on their own maps in Settings → My infrastructure. Of a login, only that one is linked; their notes are theirs.</div>
+            <div id="networks-maps" class="settings-col"></div>
           </div>
 
           <div class="admin-card" style="margin-top:12px;">
@@ -4902,13 +4905,58 @@
           </div>
         </div>
 
-        <!-- ═══ MY NETWORKS TAB (`B1475`) ═══
-             Each person's own networks, while an admin allows them: a name,
+        <!-- ═══ MY INFRASTRUCTURE TAB (`B1475`, `B2721`, `B2723`) ═══
+             The first card is each person's own map: machines, what runs in
+             them, services by port, as a list or drawn. Drawn by
+             `static/js/infrastructure.js` from `GET /api/infrastructure`.
+             The second is where those stand. Each person's own networks, while an admin allows them: a name,
              ranges and hosts, a trust, and a login from their own vault the
              agent signs in with there. They direct this person's runs only.
              Drawn by `static/js/personNetworks.js` from `GET /api/networks/mine`. -->
         <div data-settings-panel="my-networks" class="hidden">
-          <div class="admin-card">
+          <div class="admin-card" id="infra-card">
+            <div class="infra-head">
+              <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><path d="M4 4h16v7H4ZM4 13h16v7H4ZM8 7.5h.01M8 16.5h.01M12 7.5h5M12 16.5h5"/></svg>Your infrastructure</h2>
+              <div class="infra-tools" id="infra-tools" hidden>
+                <div class="infra-switch" role="group" aria-label="Show as">
+                  <button type="button" id="infra-view-list" aria-pressed="true">List</button>
+                  <button type="button" id="infra-view-map" aria-pressed="false">Map</button>
+                </div>
+                <button type="button" id="infra-check-all" class="memory-toolbar-btn" data-infra-check>Check everything</button>
+                <button type="button" id="infra-add" class="memory-toolbar-btn active">Add</button>
+              </div>
+            </div>
+            <div id="infra-result" class="infra-result" role="status" hidden></div>
+            <div id="infra-suggestions" class="infra-suggestions" hidden></div>
+            <div id="infra-empty" hidden></div>
+            <div id="infra-add-form" hidden></div>
+            <datalist id="infra-kinds"></datalist>
+            <div id="infra-list" class="infra-list"></div>
+            <div id="infra-map-box" class="infra-map-box" hidden>
+              <div class="infra-map-tools">
+                <button type="button" id="infra-zoom-out" class="memory-toolbar-btn" aria-label="Zoom out">−</button>
+                <button type="button" id="infra-zoom-in" class="memory-toolbar-btn" aria-label="Zoom in">+</button>
+                <button type="button" id="infra-fit" class="memory-toolbar-btn">Fit</button>
+                <button type="button" id="infra-arrange" class="memory-toolbar-btn">Arrange</button>
+                <button type="button" id="infra-picture" class="memory-toolbar-btn">Save picture</button>
+                <button type="button" id="infra-wide" class="memory-toolbar-btn">Full window</button>
+              </div>
+              <div id="infra-map" class="infra-map"></div>
+              <div id="infra-under"></div>
+            </div>
+            <details id="infra-changes" class="infra-changes infra-card-changes" hidden>
+              <summary>Recent changes</summary>
+              <div id="infra-changes-list"></div>
+            </details>
+            <div class="admin-toggle-row infra-learn-row">
+              <div>
+                <label class="admin-toggle-label" for="infra-learn">Add what I mention in chats</label>
+                <div class="admin-toggle-sub" id="infra-learn-why">When you tell Apollo about a machine or service of yours and its address, it goes on the map. Only your own words count, and each can be undone. Being on the map gives no access by itself: networks, host access and your vault still decide that. Your admin sees names and addresses, and of a login only that one is linked.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="infra-learn" aria-describedby="infra-learn-why" checked><span class="admin-slider"></span></label>
+            </div>
+          </div>
+          <div class="admin-card" style="margin-top:12px;">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4"/><path d="M5 16v-2h14v2"/></svg>Your networks</h2>
             <div id="my-networks-off" class="admin-toggle-sub" hidden></div>
             <div id="my-networks-body">

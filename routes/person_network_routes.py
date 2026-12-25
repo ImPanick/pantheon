@@ -8,7 +8,8 @@
     POST /api/networks/mine/check    {networks, probe?} the problems with what is on
                                      screen, and which network claims `probe`
     GET  /api/networks/people        admin: every person's networks; of a linked login
-                                     only `login_linked` — never which, nor anything in it
+                                     only `login_linked` — never which, nor anything in it;
+                                     and everyone's infrastructure map on the same terms
 
 **Only a person** changes their list (`request_is_a_person`): linking a vault
 login to a network decides what the agent signs in with, and a token or the
@@ -135,7 +136,9 @@ def setup_person_network_routes() -> APIRouter:
         people = list((getattr(mgr, "users", None) or {}).keys())
         db = SessionLocal()
         try:
-            return {"enabled": PN.enabled(), "people": PN.everyone(db, people)}
+            from src.infra import everyone as everyones_maps      # `B2721`
+            return {"enabled": PN.enabled(), "people": PN.everyone(db, people),
+                    "maps": everyones_maps(db, people)}
         finally:
             db.close()
 
