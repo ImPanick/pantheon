@@ -2673,7 +2673,9 @@ def setup_code_routes() -> APIRouter:
         client, account = _owners_station(request, place)
         try:
             return await LV.join(client, account, full, user=owner, name=owner, room=room,
-                                 client_id=body.get("client"), autosave=body.get("autosave"))
+                                 client_id=body.get("client"),
+                                 # A viewer's window never writes what an editor has not saved.
+                                 autosave=body.get("autosave") if place.role != "viewer" else False)
         except LV.LiveError as e:
             raise _live_http(e)
         except WorkstationError as e:
@@ -2736,9 +2738,10 @@ def setup_code_routes() -> APIRouter:
         body = await _json(request)
         place, full, owner, room = await _live_place(request, body, read=True)
         try:
-            # A viewer's leaving never writes what an editor chose not to save.
+            # A viewer's leaving never writes what an editor chose not to save,
+            # and never throws away what one has not saved yet.
             return await LV.leave(room, full, user=owner, client_id=body.get("client"),
-                                  save=body.get("save", True) if place.role != "viewer" else False)
+                                  save=body.get("save", True), viewer=place.role == "viewer")
         except LV.LiveError as e:
             raise _live_http(e)
         except WorkstationError as e:
