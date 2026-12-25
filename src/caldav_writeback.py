@@ -312,13 +312,16 @@ async def writeback_event(owner: str, calendar_source: str, calendar_id: str,
     if calendar_source != "caldav":
         return {"skipped": "not a caldav calendar"}
     try:
-        target = await asyncio.to_thread(_writeback_account, owner, calendar_id)
+        from src.caldav_sync import asking_for
+        with asking_for(owner):   # `to_thread` carries it into the worker
+            target = await asyncio.to_thread(_writeback_account, owner, calendar_id)
         if isinstance(target, dict):
             return target
         url, user, pw, acc_id = target
-        result = await asyncio.to_thread(
-            _writeback_blocking, calendar_id, ev, delete, url, user, pw, owner, acc_id
-        )
+        with asking_for(owner):
+            result = await asyncio.to_thread(
+                _writeback_blocking, calendar_id, ev, delete, url, user, pw, owner, acc_id
+            )
         await asyncio.to_thread(_persist_writeback_result, owner, calendar_id,
                                 (ev or {}).get("uid", ""), result, delete=delete)
         if not result.get("ok"):

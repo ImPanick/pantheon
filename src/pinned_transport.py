@@ -276,12 +276,14 @@ class PinnedTransport(httpx.BaseTransport):
 
 
 class PinnedAsyncTransport(httpx.AsyncBaseTransport):
-    """Async httpx transport pinned to pre-resolved IP(s); HTTP/1.1."""
+    """Async httpx transport pinned to pre-resolved IP(s); HTTP/1.1.
+    `ssl_context` is for a caller with a trust of its own to keep (a calendar
+    server's, whose certificates the operator's bundle vouches for)."""
 
-    def __init__(self, ips: Addresses):
+    def __init__(self, ips: Addresses, *, ssl_context=None):
         self._pinned_ips = _addresses(ips)
         self._pool = httpcore.AsyncConnectionPool(
-            ssl_context=pinned_trust(),
+            ssl_context=ssl_context or pinned_trust(),
             http1=True,
             http2=False,
             network_backend=PinnedAsyncBackend(ips),

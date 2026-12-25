@@ -24,6 +24,8 @@ Design notes:
 """
 
 import asyncio
+import contextlib
+import contextvars
 import hashlib
 import ipaddress
 import json
@@ -34,6 +36,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlparse, urlunparse
 from src.local_hosts import NEVER_FETCHED_NAMES
+from src.outbound_fetch import CLOUD_METADATA_NETWORKS
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
 logger = logging.getLogger(__name__)
@@ -52,9 +55,42 @@ def _private_caldav_allowed() -> bool:
     return os.environ.get("PANTHEON_ALLOW_PRIVATE_CALDAV", "0").lower() in {"1", "true", "yes"}
 
 
+# Who a calendar's server is contacted for, set around the check and the
+# connect (`asking_for`), as `outbound_fetch.lan_reach_for` is for a fetch.
+# None is nobody named, and reaches the least; "" is an install with no accounts.
+_ASKED_FOR: "contextvars.ContextVar[str | None]" = contextvars.ContextVar("pantheon_caldav_owner", default=None)
+
+#: Carrier-grade NAT, where a tailnet's machines are. CPython calls it neither
+#: private nor public, so the check below named it to nobody.
+_SHARED = ipaddress.ip_network("100.64.0.0/10")
+
+
+@contextlib.contextmanager
+def asking_for(owner: str):
+    token = _ASKED_FOR.set(str(owner or ""))
+    try:
+        yield
+    finally:
+        _ASKED_FOR.reset(token)
+
+
+def _may_reach_shared() -> bool:
+    """A tailnet address: where private ones are allowed, and for a person who
+    may reach a private mail server (every admin; `mail_reach.PRIVILEGE`)."""
+    if _private_caldav_allowed():
+        return True
+    owner = _ASKED_FOR.get()
+    if owner is None:
+        return False
+    from src.mail_reach import reach_for
+    return reach_for(owner).private
+
+
 def _validate_caldav_address(addr: ipaddress._BaseAddress) -> None:
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
         addr = addr.ipv4_mapped
+    if any(addr in net for net in CLOUD_METADATA_NETWORKS):
+        raise ValueError("CalDAV URL host is not allowed")
     if (
         addr.is_loopback
         or addr.is_link_local
@@ -64,6 +100,8 @@ def _validate_caldav_address(addr: ipaddress._BaseAddress) -> None:
     ):
         raise ValueError("CalDAV URL host is not allowed")
     if addr.is_private and not _private_caldav_allowed():
+        raise ValueError("Private CalDAV IPs require PANTHEON_ALLOW_PRIVATE_CALDAV=1")
+    if addr in _SHARED and not _may_reach_shared():
         raise ValueError("Private CalDAV IPs require PANTHEON_ALLOW_PRIVATE_CALDAV=1")
 
 
@@ -87,10 +125,22 @@ def _resolve_caldav_host_ips(host: str) -> list[ipaddress._BaseAddress]:
     return addrs
 
 
-def _validate_caldav_hostname(host: str) -> None:
+def checked_addresses(url: str) -> list[ipaddress._BaseAddress]:
+    """Where `url`'s host is now, every address checked. Connect to these and
+    not to the name, which could answer the next lookup with another."""
+    host = (urlparse(url).hostname or "").lower()
+    try:
+        addrs = [ipaddress.ip_address(host)]
+    except ValueError:
+        return _validate_caldav_hostname(host)
+    _validate_caldav_address(addrs[0])
+    return addrs
+
+
+def _validate_caldav_hostname(host: str) -> list[ipaddress._BaseAddress]:
     try:
         ipaddress.ip_address(host.strip("[]"))
-        return
+        return []
     except ValueError:
         pass
     try:
@@ -101,6 +151,7 @@ def _validate_caldav_hostname(host: str) -> None:
         raise ValueError("CalDAV URL host does not resolve")
     for addr in addrs:
         _validate_caldav_address(addr)
+    return addrs
 
 
 def validate_caldav_url(raw_url: str) -> str:
@@ -251,8 +302,48 @@ def _build_dav_client(url: str, username: str, password: str):
     # test_build_dav_client_disables_redirects asserts it against installed
     # caldav in CI.
     client.session.max_redirects = 0
+    _check_what_it_connects_to(client, url)
     _pace_dav_session(client, url)
     return client
+
+
+def _check_what_it_connects_to(client, url: str) -> None:
+    """Ask of the addresses a connection is about to use what
+    ``validate_caldav_url`` asked of an earlier lookup. The library resolves
+    the name again for itself, and a name may answer that lookup otherwise.
+
+    The session's own resolver is where it does, so the check sits there and
+    the addresses connected to are the ones checked. Only the calendar's host
+    is asked about: a proxy named in the environment is the operator's."""
+    from niquests.adapters import HTTPAdapter
+
+    host = (urlparse(url).hostname or "").lower()
+    session = client.session
+    resolver = session.resolver
+    look_up = resolver.getaddrinfo
+
+    def checked(name, *args, **kwargs):
+        found = look_up(name, *args, **kwargs)
+        asked = name.decode("ascii", "replace") if isinstance(name, bytes) else str(name or "")
+        if asked.lower().rstrip(".") == host.rstrip(".") and not _is_literal(host):
+            for info in found:
+                try:
+                    _validate_caldav_address(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]))
+                except ValueError as e:
+                    raise socket.gaierror(socket.EAI_FAIL, str(e)) from None
+        return found
+
+    resolver.getaddrinfo = checked
+    for prefix in ("https://", "http://"):
+        session.mount(prefix, HTTPAdapter(resolver=resolver))
+
+
+def _is_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return True
 
 
 def _pace_dav_session(client, url: str):
@@ -689,8 +780,9 @@ async def sync_caldav(owner: str) -> dict:
             totals["errors"].append(f"{label}: missing URL, username, or password")
             continue
         try:
-            url = await asyncio.to_thread(validate_caldav_url, url)
-            result = await asyncio.to_thread(_sync_blocking, owner, url, user, pw, account_id)
+            with asking_for(owner):   # `to_thread` carries it into the workers
+                url = await asyncio.to_thread(validate_caldav_url, url)
+                result = await asyncio.to_thread(_sync_blocking, owner, url, user, pw, account_id)
         except ValueError as e:
             result = {"calendars": 0, "events": 0, "deleted": 0, "errors": [str(e)]}
         except Exception as e:

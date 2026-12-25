@@ -881,9 +881,10 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
         if not (body.get("url") or "").strip():
             _save_caldav_accounts(owner, [])
             return {"ok": True, "cleared": True}
-        from src.caldav_sync import validate_caldav_url
+        from src.caldav_sync import asking_for, validate_caldav_url
         try:
-            validated_url = await asyncio.to_thread(lambda: validate_caldav_url(body.get("url", "")))
+            with asking_for(owner):
+                validated_url = await asyncio.to_thread(lambda: validate_caldav_url(body.get("url", "")))
         except ValueError as e:
             raise HTTPException(400, str(e))
         if accounts:
@@ -935,9 +936,10 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
             body = await request.json()
         except Exception:
             body = {}
-        from src.caldav_sync import validate_caldav_url
+        from src.caldav_sync import asking_for, validate_caldav_url
         try:
-            url = await asyncio.to_thread(lambda: validate_caldav_url(body.get("url", "")))
+            with asking_for(owner):
+                url = await asyncio.to_thread(lambda: validate_caldav_url(body.get("url", "")))
         except ValueError as e:
             raise HTTPException(400, str(e))
         if not body.get("password"):
@@ -969,9 +971,10 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
             raise HTTPException(404, "Account not found")
         acc = dict(accounts[idx])
         if body.get("url"):
-            from src.caldav_sync import validate_caldav_url
+            from src.caldav_sync import asking_for, validate_caldav_url
             try:
-                acc["url"] = await asyncio.to_thread(lambda: validate_caldav_url(body["url"]))
+                with asking_for(owner):
+                    acc["url"] = await asyncio.to_thread(lambda: validate_caldav_url(body["url"]))
             except ValueError as e:
                 raise HTTPException(400, str(e))
         if body.get("label") is not None:
@@ -1031,9 +1034,10 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
                             pass
         if not (url and user and pw):
             return {"ok": False, "error": "Missing URL, username, or password"}
-        from src.caldav_sync import validate_caldav_url
+        from src.caldav_sync import asking_for, validate_caldav_url
         try:
-            url = await asyncio.to_thread(lambda: validate_caldav_url(url))
+            with asking_for(owner):
+                url = await asyncio.to_thread(lambda: validate_caldav_url(url))
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         import httpx
@@ -1060,7 +1064,14 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
                     _ssl_ctx.load_verify_locations(_ca_bundle)
                 else:
                     logger.warning("CalDAV test: CA bundle %s not found, using system CAs", _ca_bundle)
-            async with httpx.AsyncClient(timeout=8.0, follow_redirects=False, trust_env=False, verify=_ssl_ctx) as cx:
+            # Connected to the addresses that were checked, not to the name,
+            # which could answer this lookup with another.
+            from src.caldav_sync import checked_addresses
+            from src.pinned_transport import PinnedAsyncTransport
+            with asking_for(owner):
+                at = await asyncio.to_thread(lambda: checked_addresses(url))
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=False, trust_env=False, verify=_ssl_ctx,
+                                         transport=PinnedAsyncTransport(at, ssl_context=_ssl_ctx)) as cx:
                 r = await cx.request(
                     "PROPFIND", url,
                     auth=(user, pw),
