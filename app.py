@@ -77,6 +77,7 @@ from core.api_tokens import (
 from core.middleware import (
     ANOTHER_ORIGIN,
     SecurityHeadersMiddleware,
+    SignInBodyLimit,
     get_application_route_path,
     is_cors_preflight,
     path_is_route_or_child,
@@ -164,6 +165,11 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
 )
+
+# ========= THE SIGN-IN DOORS' BODIES =========
+# Innermost, so its refusal is raised in the route that was reading. The doors
+# are `AUTH_EXEMPT_EXACT`, below.
+app.add_middleware(SignInBodyLimit, is_door=lambda path: path in AUTH_EXEMPT_EXACT)
 
 # ========= CORS =========
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]

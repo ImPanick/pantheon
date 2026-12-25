@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.routing import get_route_path
 
 from src.owner_identity import INTERNAL_TOOL_USER, REQUEST_SENTINEL_OWNERS
@@ -135,6 +135,45 @@ def sent_from_another_origin(method: str, headers: Mapping[str, str], allowed) -
                     and page_port != here.port)
     except ValueError:
         return False
+
+
+#: The most a request may send before anyone is signed in. A sign-in is a few
+#: hundred bytes; an identity provider's SAML answer, with every group a person
+#: is in, some hundreds of kilobytes.
+SIGN_IN_BODY_MAX = 1024 * 1024
+TOO_LONG_TO_SIGN_IN = "That is longer than a sign-in can be."
+
+
+class SignInBodyLimit:
+    """Hold what the sign-in doors read to `SIGN_IN_BODY_MAX`.
+
+    `is_door(path)` names them. Every other route is behind the sign-in check,
+    which answers before a body is read; these answer anyone, and a route that
+    reads its body reads all of it into memory. Refused by the length it says,
+    or once it has sent more than that."""
+
+    def __init__(self, app, is_door):
+        self.app, self.is_door = app, is_door
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not self.is_door(get_application_route_path(scope)):
+            return await self.app(scope, receive, send)
+        taken = 0
+
+        async def held():
+            nonlocal taken
+            message = await receive()
+            taken += len(message.get("body") or b"")
+            if taken > SIGN_IN_BODY_MAX:
+                raise HTTPException(413, TOO_LONG_TO_SIGN_IN)
+            return message
+
+        said = next((v for k, v in scope.get("headers") or [] if k == b"content-length"), b"")
+        if said.isdigit() and int(said) > SIGN_IN_BODY_MAX:
+            answer = JSONResponse({"detail": TOO_LONG_TO_SIGN_IN}, status_code=413,
+                                  headers={"Connection": "close"})
+            return await answer(scope, receive, send)
+        await self.app(scope, held, send)
 
 
 def _internal_request_person(request: Request):
