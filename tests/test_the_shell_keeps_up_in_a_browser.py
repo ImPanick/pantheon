@@ -723,6 +723,10 @@ SETTINGS_IDLE_DRAW_CAP_MS = 1200
 # The home page at rest drew a frame every 16 ms (180 in 3 s) while anything
 # animated forever; at rest it draws only what changes.
 HOME_IDLE_FRAMES_CAP = 30
+# Each surface left open and untouched (Settings aside: the first-run tour's
+# glow is over it). Apollo's orb breathes at twelve frames a second, 36 in 3 s.
+OPEN_IDLE_FRAMES_CAP = 60
+OPEN_IDLE_SURFACES = ("composer_menu", "model_picker", "agents", "boards", "code", "apollo")
 
 
 def _cpu_and_memory(pid: int, seconds: float) -> dict:
@@ -775,5 +779,8 @@ def test_menus_and_hover_report_what_they_cost(served, tmp_path):
     # 2,261 ms in 3 s when the halo moved box-shadow over the blurred window.
     frames = report["idle_home"].get("frames_drawn_in_3s", 0)
     assert frames <= HOME_IDLE_FRAMES_CAP, f"the home page drew {frames} frames in 3 s with nobody touching it"
+    for name in OPEN_IDLE_SURFACES:
+        got = ((shipped.get(name) or {}).get("idle_open") or {}).get("frames_drawn_in_3s", 0)
+        assert got <= OPEN_IDLE_FRAMES_CAP, f"{name} open and untouched drew {got} frames in 3 s"
     idle = (shipped.get("settings") or {}).get("idle_open") or {}
     assert idle.get("draw_ms_in_3s", 0) <= SETTINGS_IDLE_DRAW_CAP_MS, f"Settings at rest drew {idle}"
