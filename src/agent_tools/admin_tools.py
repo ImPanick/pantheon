@@ -532,7 +532,7 @@ async def do_manage_webhooks(content: str, owner: Optional[str] = None) -> Dict:
                 return {"error": str(e), "exit_code": 1}
             wid = str(_uuid.uuid4())[:8]
             hook = Webhook(id=wid, name=name or url, url=url,
-                           events=events, is_active=True,
+                           events=events, is_active=True, public_only=True,
                            created_at=utcnow_naive(), updated_at=utcnow_naive())
             db.add(hook)
             db.commit()

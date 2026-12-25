@@ -837,7 +837,7 @@ def fire_message_event(request, webhook_manager, session_id: str, sess, message:
     if webhook_manager and not compare_mode:
         webhook_manager.fire_and_forget("chat.message", {
             "session_id": session_id, "model": sess.model, "message": message[:2000],
-        })
+        }, owner=getattr(sess, "owner", None))
     from src.event_bus import fire_event
     user = effective_user(request)
     # `P8-23`. Which chat, and what was said — so "when I send a message, log
@@ -2273,7 +2273,7 @@ async def run_post_response_tasks(
         webhook_manager.fire_and_forget("chat.completed", {
             "session_id": session_id, "model": sess.model,
             "user_message": message, "response": full_response[:2000],
-        })
+        }, owner=getattr(sess, "owner", None))
 
     # Auto-name
     if needs_auto_name(sess.name):

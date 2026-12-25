@@ -1824,6 +1824,13 @@ class Webhook(TimestampMixin, Base):
     last_triggered_at = Column(DateTime, nullable=True)
     last_status_code = Column(Integer, nullable=True)
     last_error = Column(String, nullable=True)
+    # Whose events it hears. NULL is every chat here: a webhook an admin added,
+    # and every one from before this column. An account's id is that person's
+    # own chats: one added by somebody who runs the instance and is no admin.
+    only_for_id = Column(String(36), nullable=True)
+    # Added by the agent, whose address was checked as a public one: delivery
+    # holds it to that, where a person's own may be on the LAN (`B692`).
+    public_only = Column(Boolean, nullable=True)
 
 
 # `B1467`. `UserTool` / `UserToolData` ("user-created sandboxed mini-apps")
@@ -5858,6 +5865,7 @@ def init_db():
     _migrate_add_template_scope_columns()        # `B2559`
     _migrate_add_chat_author_column()            # `B2562`
     _migrate_add_goal_handoff_column()           # `B2567`
+    _migrate_add_webhook_scope_columns()
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -6239,6 +6247,23 @@ def _migrate_add_chat_author_column(bind=None):
                 conn.execute(text("ALTER TABLE chat_messages ADD COLUMN author_id VARCHAR(36)"))
     except Exception as e:
         logging.getLogger(__name__).warning("chat author column migration failed: %s", e)
+
+
+def _migrate_add_webhook_scope_columns(bind=None):
+    """Whose events a webhook hears and where it may be delivered
+    (`webhooks.only_for_id`, `webhooks.public_only`). NULL in both is what every
+    webhook did before: every chat, and an address on the LAN allowed."""
+    bind = bind or engine
+    try:
+        if "webhooks" not in set(inspect(bind).get_table_names()):
+            return
+        with bind.begin() as conn:
+            have = {c["name"] for c in inspect(conn).get_columns("webhooks")}
+            for name, kind in (("only_for_id", "VARCHAR(36)"), ("public_only", "BOOLEAN")):
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE webhooks ADD COLUMN {name} {kind}"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("webhook scope column migration failed: %s", e)
 
 
 def _migrate_add_goal_handoff_column(bind=None):
