@@ -10,6 +10,7 @@ A code also signs in once, where the same six digits used to work for ninety
 seconds, whoever else had seen them.
 """
 import concurrent.futures
+import importlib
 import json
 import os
 import subprocess
@@ -20,12 +21,16 @@ from pathlib import Path
 import pyotp
 import pytest
 
+from core import auth as auth_module
 from src import secret_storage
 from tests.helpers.signed_in import ADMIN, MEMBER, PASSWORD, people
 
 ROOT = Path(__file__).resolve().parents[1]
 SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 CODES = ["aaaa1111", "bbbb2222"]
+# Taken as the file is collected: a dozen test files swap these two for a stand-in
+# and never put them back, and a script's own process hashes for real.
+_REAL = {name: getattr(auth_module, name) for name in ("_hash_password", "_verify_password")}
 
 
 @pytest.fixture
@@ -33,6 +38,9 @@ def box(tmp_path, monkeypatch):
     """Accounts and a data key of their own."""
     monkeypatch.setattr(secret_storage, "_KEY_PATH", tmp_path / ".app_key")
     secret_storage.reset_cache()
+    for name, real in _REAL.items():
+        # The module as it is now: some of those files load it again.
+        monkeypatch.setattr(importlib.import_module("core.auth"), name, real)
     yield tmp_path
     secret_storage.reset_cache()
 

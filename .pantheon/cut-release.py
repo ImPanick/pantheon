@@ -50,7 +50,7 @@ VERSION_COPIES = (
     *((name, "${{PANTHEON_VERSION:-{}}}") for name in CHECK.COMPOSE_FILES),
     (SECURITY, '`{{"version": "{}", "commit": null}}`'),
 )
-WHICH = re.compile(r"(<!-- which-checkout -->\n).*?(\n<!-- /which-checkout -->)", re.S)
+WHICH = ("<!-- which-checkout -->\n", "\n<!-- /which-checkout -->")
 UNRELEASED = "## [Unreleased]\n"
 NEXT_LINE = "**This becomes `{}`, which is not released yet.**\n"
 
@@ -62,6 +62,14 @@ def which_checkout(version: str) -> str:
             "[Releases page](https://github.com/ImPanick/pantheon/releases) lists them all. "
             "`up` downloads that release's images, built for amd64 and arm64 and signed. "
             "`dev` is where work lands first; clone it only to work on the code.")
+
+
+def _between_marks(text: str, said: str) -> str:
+    """`text` with `said` between each pair of the guide's marks."""
+    start, end = WHICH
+    before, *parts = text.split(start)
+    return before + "".join(
+        start + said + end + part.split(end, 1)[1] if end in part else start + part for part in parts)
 
 
 def _write(path: Path, text: str) -> None:
@@ -88,7 +96,7 @@ def prepare(root: Path, today: str) -> list[str]:
         new = CHECK.CLONE.sub(
             lambda m: m.group(0) if not m.group("branch") else
             m.group(0).replace(f"--branch {m.group('branch')} ", f"--branch {tag} "), text)
-        new = WHICH.sub(lambda m: m.group(1) + which_checkout(version) + m.group(2), new)
+        new = _between_marks(new, which_checkout(version))
         if new != text:
             _write(path, new)
             touched.append(rel)

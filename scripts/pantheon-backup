@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pantheon-backup: snapshot and restore of the data directory.
+"""pantheon-backup — snapshot and restore of the data directory.
 
 Backs up everything the app keeps under `data/`: the SQLite DB, the
 data key, JSON state files, RAG indexes, personal docs, attachments,
