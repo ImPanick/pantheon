@@ -247,6 +247,10 @@ def set_idle(db, owner: Optional[str], minutes: Any) -> None:
     if isinstance(minutes, bool) or not isinstance(minutes, int) or not 0 <= minutes <= IDLE_MAX_MINUTES:
         raise VaultRefused(f"“idle_minutes” is a whole number from 0 (never lock) to {IDLE_MAX_MINUTES}.")
     acct = account(owner)
+    if is_locked(db, owner):
+        # How long it stays open is what unlocks it: said from outside, it would
+        # open the vault with no password.
+        raise VaultRefused("Your vault is locked. Unlock it with your password first, then change when it locks.", 423)
     _vault_ring(db, acct, create=True)
     row = db.query(VaultKey).filter(VaultKey.account == acct).first()
     row.idle_minutes = minutes
