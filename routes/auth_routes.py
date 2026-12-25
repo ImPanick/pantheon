@@ -710,6 +710,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             )
         backup_codes: list = []
         # Verify password first
+        checked = (auth_manager.users.get(username) or {}).get("password_hash")
         if not await asyncio.to_thread(auth_manager.verify_password, username, body.password):
             # The reason is `invalid_credentials` whether the account exists or
             # not, deliberately: the 401 above does not distinguish them and an
@@ -750,7 +751,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             backup_codes = list(auth_manager.users.get(username, {}).get("totp_backup_codes", []))
             await _audit("totp_enable", actor=username, detail={"via": "required_at_sign_in"})
         # All checks passed — create session (password already verified above)
-        token = await asyncio.to_thread(auth_manager.create_session_trusted, username)
+        token = await asyncio.to_thread(auth_manager.create_session_trusted, username, checked)
         if not token:
             await _audit("login", actor=username, outcome="error",
                          detail={"reason": "session_refused"})
