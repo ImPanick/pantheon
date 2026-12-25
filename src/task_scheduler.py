@@ -3467,6 +3467,12 @@ class TaskScheduler:
         # settings read per tick and cannot miss a writer, including one that
         # does not exist yet.
         self._refresh_concurrency_cap()
+        # A copy that was suspended, or cut off from the database, past its
+        # lease starts nothing until it has renewed it: another copy may be
+        # running these by now (`src/leader.py`).
+        from src import leader
+        if not leader.is_leader():
+            return
         from core.database import SessionLocal, ScheduledTask
         db = SessionLocal()
         try:
