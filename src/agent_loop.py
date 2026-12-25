@@ -1980,7 +1980,24 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "list, show (name), check (name, or nothing for everything: is it up, with what it runs in), "
         "add and update (name, address, port, inside: what it runs in, kind, connects, scheme, path, "
         "notes — only what the person said about their machines, outermost first), undo (your last "
-        "change in this chat), remove (name; asks them). Never a login or a password."
+        "change in this chat), remove (name; asks them). Never a login or a password.\n"
+        "read asks a thing's own web API, signed in with its login: "
+        '{"action": "read", "name": "FIREWALL NAME", "request": "GET /api/status"}.\n'
+        "change makes a change on the things themselves: the whole plan in one call, which the person sees and "
+        "approves before anything runs. Each step is “on” a name from the map with “do” (one command, run on that "
+        "machine or the one it runs in) or “request” (to its web API), and “undo”, how to put it back. “add” is what "
+        "will be new on the map, “check” what must be up after. Look first (show, read, host diagnose): never guess a "
+        "command, a path or a port.\n"
+        '{"action": "change", "title": "Run a wiki, open to the office", "steps": ['
+        '{"on": "MACHINE NAME", "do": "docker run -d --name wiki -p 8080:80 wiki", "undo": "docker rm -f wiki"}, '
+        '{"on": "FIREWALL NAME", "request": "POST /api/rules", "body": {"to": "10.0.0.5:8080", "do": "allow"}, '
+        '"save": {"rule": "id"}, "undo": "DELETE /api/rules/{rule}"}], '
+        '"add": [{"name": "wiki", "inside": "MACHINE NAME", "port": 8080}], "check": ["wiki"]}\n'
+        "“on”, “inside” and “check” are names of things on the person's own map (or in “add”), written as they are there, never "
+        "a command, a service's unit name or these capitals. "
+        "{user}, {secret} and {otp} in a header or body are filled from its login when it is sent, and you never see "
+        "them; with none, it signs in by itself. “save” keeps a value of the answer for a later {name}. If a step or "
+        "check fails, the steps before it are put back."
     ),
     # `B2660`. The fenced form of the `host` schema.
     "host": (
@@ -9063,7 +9080,8 @@ async def stream_agent_loop(
     if owner and session_id and disabled_tools.allows("infra") and not guide_only:
         from src import infra_words
         try:
-            _infra_said = await asyncio.to_thread(infra_words.turn_messages, owner, _typed_words)
+            _infra_said = await asyncio.to_thread(infra_words.turn_messages, owner, _typed_words,
+                                                  getattr(tool_policy, "agent_id", None))
         except Exception as _infra_err:
             logger.warning("the infrastructure map was not read for this turn: %s", _infra_err)
             _infra_said = []
@@ -12921,8 +12939,10 @@ async def stream_agent_loop(
             # readers that honoured `email_tool_policy_names`; it is now the
             # same call every other reader makes.
             blocked_by_disabled_tools = disabled_tools.blocks(block.tool_type)
+            _plan_not_in_vm = (_vm.firm and not plan_mode   # `B2760`
+                               and _vmr.does_unwatched(block.tool_type, block.content))
             if (
-                (blocked_by_tool_policy or blocked_by_disabled_tools)
+                (blocked_by_tool_policy or blocked_by_disabled_tools or _plan_not_in_vm)
                 and not _pan_clamped_tool_allowed
             ):
                 # `B1101`. One rule with the dispatcher's backstop: the
@@ -12952,6 +12972,8 @@ async def stream_agent_loop(
                     reason = _policy_reason
                 elif WITHHELD_BY_VM_ASK in disabled_tools.reasons_for(block.tool_type):
                     reason = _vmr.refusal(block.tool_type)   # `B2760`
+                elif _plan_not_in_vm and not blocked_by_disabled_tools:
+                    reason = _vmr.plan_refusal()
                 else:
                     reason = (
                         f"Tool '{block.tool_type}' is disabled by the current "

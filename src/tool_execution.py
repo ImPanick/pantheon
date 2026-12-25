@@ -29,7 +29,7 @@ from src.tool_security import (
     non_admin_refusal,
     owner_is_admin,
 )
-from src.tool_capabilities import ToolRunSecurityContext, blocked_tool_result
+from src.tool_capabilities import ToolRunSecurityContext, asks_every_time, blocked_tool_result
 from src.tool_approvals import ExactToolApproval
 from src.tool_policy import ToolPolicy
 from src.constants import MAX_OUTPUT_CHARS, MAX_READ_CHARS, MAX_DIFF_LINES, DATA_DIR
@@ -1599,6 +1599,7 @@ async def execute_tool_block(
                 if approval_claimed
                 else None
             ),
+            approved_card=exact_approval.pending.shown if approval_claimed else None,
             station_workspace=station_workspace,
             workstation_only=workstation_only,
         )
@@ -1674,6 +1675,7 @@ async def _execute_tool_block_impl(
     approved_document_id: Optional[str] = None,
     approved_document_version: Optional[int] = None,
     approved_document_digest: Optional[str] = None,
+    approved_card: Optional[Dict[str, Any]] = None,
     station_workspace: Optional[str] = None,
     workstation_only: bool = False,
 ) -> Tuple[str, Dict]:
@@ -1681,6 +1683,9 @@ async def _execute_tool_block_impl(
 
     `workstation_only`: Computer Use let this step run without a card because
     it runs inside the workstation (`B1725`), so it runs there or not at all.
+
+    `approved_card` is the card the person said yes to, as it was made, for a
+    tool held to what it showed (`B2727`).
 
     `station_workspace` is the workspace when it is a folder in the person's
     workstation (`B968`); a workspace on this machine is bound by the caller.
@@ -1944,9 +1949,15 @@ async def _execute_tool_block_impl(
         # map, whose words, and where a check runs.
         from src.agent_tools.infra_tools import command_line as _infra_line, run_infra
         desc = f"infra: {_infra_line(content)}"
-        result = await run_infra(content, owner=owner, session_id=session_id,
-                                 agent_id=getattr(tool_policy, "agent_id", None),
-                                 station_workspace=station_workspace)
+        if _plan_mode_turn(disabled_tools) and asks_every_time("infra", content):
+            # `B2727`, as a host fix (`B2673`): plan mode looks and does not change.
+            result = {"error": "infra: plan mode only reads. Put the change in the plan; "
+                               "it runs once the plan is approved.", "exit_code": 1}
+        else:
+            result = await run_infra(content, owner=owner, session_id=session_id,
+                                     agent_id=getattr(tool_policy, "agent_id", None),
+                                     station_workspace=station_workspace,
+                                     shown=approved_card)
     elif tool == "telemetry":
         # `B2595`. By name, with the owner: whether they may read telemetry.
         from src.agent_tools.telemetry_tools import command_line as _tel_line, run_telemetry

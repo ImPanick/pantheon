@@ -70,6 +70,10 @@ DOING_TOOLS = frozenset({
     # screen and not on it; and two hands on one mouse is no way to work.
     "subtask",
 })
+#: Actions that do the job where nobody can watch, of tools whose other actions
+#: only read or keep the map: a plan's commands and web requests go straight to
+#: the machines (`infra_plan`). Reading, checking and writing the map stay.
+DOING_ACTIONS = {"infra": frozenset({"change"})}
 #: Prefix of the bundled browser's MCP tools, which never touch the VM's screen.
 BROWSER_MCP_PREFIX = "mcp__builtin_browser__"
 
@@ -423,8 +427,8 @@ RULES = (
     "3. Read the screenshot it returns before the next one. Repeat until the screen shows the job done.\n"
     "- Commands: open the terminal window on that desktop and type them there. Files: write them in "
     "an editor on that desktop, or in its terminal. Web pages: the browser on that desktop.\n"
-    "- The shell, file-writing and code tools are off for this job, because their work can't be "
-    "watched. Reading files and searching still work.\n"
+    "- The shell, file-writing and code tools are off for this job, and so are plans made with `infra` "
+    "`change`, because their work can't be watched. Reading files and searching still work.\n"
     "- If the VM is off, turn it on with `computer` action `power_on`, and restart it with `restart` when the job "
     "needs that. No need to ask: the person is notified. Then look at the screen and carry on "
     "where the job was.\n"
@@ -502,6 +506,26 @@ def soft_note(state: Standing) -> str:
     return _SOFT_NAMED if state.fresh else _SOFT_EARLIER.format(words=state.words)
 
 
+def does_unwatched(tool: object, content: object) -> bool:
+    """Whether this call is one of `DOING_ACTIONS`. A call its tool can't read
+    is not: the tool answers that itself and does nothing."""
+    if tool not in DOING_ACTIONS:
+        return False
+    from src.agent_tools.infra_tools import parse_args
+    args, problem = parse_args(content)
+    return not problem and args.get("action") in DOING_ACTIONS[tool]
+
+
+def plan_refusal() -> str:
+    """`refusal` for a plan on the person's infrastructure, which names machines
+    that are not this VM."""
+    return ("A plan with `infra` action `change` is off for this job: the person asked for it to be done in the "
+            "VM, on its screen, where they can watch. Make the change there with `computer` (its browser opens a "
+            "web page of theirs, its terminal window runs commands). `infra` still reads and checks the map. If "
+            "they meant a VM on their map and not this one, ask them which. If the screen can't be used, "
+            "tell them so and stop.")
+
+
 def refusal(tool: str) -> str:
     """Why a doing tool is off, for the model that calls it anyway."""
     return (f"{tool} is off for this job: the person asked for it to be done in the VM, on its screen, "
@@ -509,6 +533,6 @@ def refusal(tool: str) -> str:
             "commands). If the screen can't be used, tell them so and stop.")
 
 
-__all__ = ["Ask", "BRIEF_LINE", "BROWSER_MCP_PREFIX", "CANNOT_SEE", "DOING_TOOLS", "Hold", "NOTHING",
-           "ENDED_NOTE", "PLAN_RULE", "RULES", "SAID", "Standing", "asked_for_this_turn", "asked_in_chat", "brief_asks", "for_every_job", "keeps_the_shell",
-           "names_the_vm", "read", "refusal", "run_hold", "soft_note", "standing", "turn_rules", "with_line"]
+__all__ = ["Ask", "BRIEF_LINE", "BROWSER_MCP_PREFIX", "CANNOT_SEE", "DOING_ACTIONS", "DOING_TOOLS", "Hold", "NOTHING",
+           "ENDED_NOTE", "PLAN_RULE", "RULES", "SAID", "Standing", "asked_for_this_turn", "asked_in_chat", "brief_asks", "does_unwatched", "for_every_job", "keeps_the_shell",
+           "names_the_vm", "plan_refusal", "read", "refusal", "run_hold", "soft_note", "standing", "turn_rules", "with_line"]

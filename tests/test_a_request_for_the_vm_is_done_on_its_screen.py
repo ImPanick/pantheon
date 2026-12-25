@@ -172,6 +172,10 @@ def turn(monkeypatch):
     return go
 
 
+def _rows_of(frames, word):
+    return [f for f in frames if word in str(f.get("type"))]
+
+
 def _rows(frames):
     return [f for f in frames if f.get("type") == "vm_work"]
 
@@ -208,6 +212,31 @@ def test_a_shell_call_anyway_is_refused_with_the_reason(turn):
     blocked = [f for f in frames if f.get("type") == "tool_blocked"]
     assert [b["tool"] for b in blocked] == ["bash"]
     assert "in the VM, on its screen" in blocked[0]["reason"]
+
+
+def _infra(**args):
+    return {"id": "c1", "name": "infra", "arguments": json.dumps(args)}
+
+
+PLAN = {"action": "change", "title": "Open the port", "steps": [{"on": "gateway", "do": "ufw allow 8081/tcp",
+                                                               "undo": "ufw delete allow 8081/tcp"}]}
+
+
+@pytest.mark.parametrize("spelling", ["change", "deploy"])
+def test_a_plan_on_the_infrastructure_is_no_way_round_the_screen(turn, spelling):
+    """`infra` `change` runs commands on the person's machines, out of sight."""
+    frames, sent = turn("Use the VM to open port 8081 on the gateway",
+                        replies=(_infra(**dict(PLAN, action=spelling)), "I'll do it on the screen."))
+    assert not _rows_of(frames, "ask_user"), "no card asks for a plan that will not run"
+    assert vmr.plan_refusal() in sent[1]["text"]
+
+
+def test_the_map_is_still_read_in_the_vm_and_a_plan_runs_when_nobody_asked(turn):
+    _, sent = turn("Use the VM to open port 8081 on the gateway", replies=(_infra(action="list"), "Done."))
+    assert vmr.plan_refusal() not in sent[1]["text"]
+    frames, sent = turn("Open port 8081 on the gateway", replies=(_infra(**PLAN), "Done."))
+    assert vmr.plan_refusal() not in "".join(r["text"] for r in sent)
+    assert _rows_of(frames, "ask_user"), "it asks with its own card, as it did"
 
 
 def test_bash_for_the_installs_as_well_was_asked_for(turn):

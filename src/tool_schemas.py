@@ -835,39 +835,61 @@ FUNCTION_TOOL_SCHEMAS = [
             # `B2722` (`src/agent_tools/infra_tools.py`).
             "name": "infra",
             "description": (
-                "The person's own map of their infrastructure, by the names they use: machines, what "
-                "runs inside them, services by port. list; show one (where it is, what is in it, the way "
-                "in); check that one is up, with what it runs in (no name: everything); add or update "
-                "from what the person says about their machines, outermost first; undo your last change; "
-                "remove (asks them). Give only what they said: anything else waits for their yes. A "
-                "login never goes here: they link one in Settings, My infrastructure."
+                "The person's own map of their infrastructure, by the names they use. list; show one; check that one is up (no name: "
+                "everything); add or update from what the person says, outermost first; undo your last "
+                "change; remove (asks them). Give only what they said: anything else waits for their yes. "
+                "Never a login: they link one on the Network page. read: a GET to a thing's web API, "
+                "signed in with its login. change: one plan across machines, which the person sees and "
+                "approves before it runs. Look first; never guess a command, a path or a port."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
-                               "enum": ["list", "show", "check", "add", "update", "undo", "remove"],
-                               "description": "What to do."},
+                               "enum": ["list", "show", "check", "read", "change", "add", "update", "undo",
+                                        "remove"]},
                     "name": {"type": "string", "description": "What the person calls it."},
                     "address": {"type": "string",
-                                "description": "add, update: its IP or host name. Leave out for a service at "
-                                               "the address of what it is inside."},
-                    "port": {"type": "integer", "description": "add, update: the port it answers on."},
-                    "inside": {"type": "string",
-                               "description": "add, update: the name of the machine it runs in."},
+                                "description": "Leave out for a service at the address of what it is inside."},
+                    "port": {"type": "integer"},
+                    "inside": {"type": "string", "description": "The name of what it runs in."},
                     "kind": {"type": "string",
-                             "description": "add, update: what it is: internet, cloud, site, firewall, "
-                                            "router, switch, wifi, server, hypervisor, storage, vm, "
-                                            "container, database, service, computer, phone, camera, "
-                                            "printer, power, device, or the person's own word."},
-                    "connects": {"type": "array", "items": {"type": "string"},
-                                 "description": "add, update: names of what it is cabled or linked to."},
-                    "scheme": {"type": "string", "enum": ["https", "http", "tcp", "udp"],
-                               "description": "add, update: how it is spoken to; tcp and udp are not web pages."},
-                    "path": {"type": "string",
-                             "description": "add, update: the page a check reads, like /api/health."},
-                    "notes": {"type": "string", "description": "add, update: a note, in the person's words."},
-                    "new_name": {"type": "string", "description": "update: rename it."},
+                             "description": "firewall, router, switch, server, hypervisor, vm, container, storage, "
+                                            "service or such, or the person's own word."},
+                    "connects": {"type": "array", "items": {"type": "string"}},
+                    "scheme": {"type": "string", "enum": ["https", "http", "tcp", "udp"]},
+                    "path": {"type": "string"},
+                    "notes": {"type": "string"},
+                    "new_name": {"type": "string", "description": "To rename it."},
+                    "request": {"type": "string", "description": "read: like GET /api/status."},
+                    "title": {"type": "string", "description": "change: what it gets the person."},
+                    "steps": {
+                        "type": "array",
+                        "items": {"type": "object", "properties": {
+                            "on": {"type": "string", "description": "The thing's name on the map."},
+                            "do": {"type": "string",
+                                   "description": "One command, run on that machine or the one it runs in."},
+                            "request": {"type": "string",
+                                        "description": "Or a request to its web API, like POST /api/rules, signed "
+                                                       "in as it is sent; {user}, {secret} and {otp} in headers or "
+                                                       "body say where."},
+                            "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+                            "body": {},
+                            "form": {"type": "boolean"},
+                            "save": {"type": "object", "additionalProperties": {"type": "string"},
+                                     "description": "{\"rule\": \"data.id\"} keeps that value as {rule} for later steps."},
+                            "undo": {"description": "The command or request that puts it back. A firewall, route, "
+                                                    "interface or SSH needs one."},
+                            "why": {"type": "string"},
+                        }, "required": ["on"]},
+                    },
+                    "add": {"type": "array", "description": "change: what will be new on the map.",
+                            "items": {"type": "object", "properties": {
+                                "name": {"type": "string"}, "inside": {"type": "string"},
+                                "address": {"type": "string"}, "port": {"type": "integer"},
+                                "kind": {"type": "string"}}, "required": ["name"]}},
+                    "check": {"type": "array", "items": {"type": "string"},
+                              "description": "change: names that must be up after, or it is put back."},
                 },
                 "required": ["action"]
             }

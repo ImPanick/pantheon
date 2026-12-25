@@ -4716,3 +4716,114 @@ flight says so, and a click aimed at the screen that went away is not sent.
 
 **What would reopen it:** a person losing work to an agent's restart that the checks let through, or a hypervisor
 that can restart one person's part of a shared machine.
+
+---
+
+## D-2026-12-25-07 — One plan, one yes, and what may put a network back
+
+*Rows `B2727`, `B2728`. The owner, 2026-12-25: "then apollo can access everything it needs ... and the
+vault is where the credentials get injected in for Apollo to fully (and I mean fully) automate NetOps."*
+
+**Decided:** a change to a person's infrastructure is one plan on one card. It names things on the map,
+in order, with the way back and the proof. It asks every time, in every mode. A step is a command through
+the host's own gate or a web request to the thing's own address, signed in with the login linked to it.
+None of the rules a step meets is widened.
+
+### Why one card and not one a step
+
+Setting a service up and opening a port to it crosses three machines. A card a step would ask about the
+second before the person can see what the first is for, and a no in the middle leaves the first standing.
+The whole plan can be judged, and undone, as one thing.
+
+### Why it asks even in Auto
+
+The map says what is where, and an agent reads pages and answers from those same machines. `B2672` already
+holds a host fix to its own card for that reason. A plan reaches further than a fix, so it is held the same.
+Autopilot stays what it was: playbooks a person listed, on hosts they named.
+
+### Why the timer is on the host
+
+A rule that cuts Pantheon off also cuts off the undo. So the host is given the undo before the change is
+made, and keeps a clock Pantheon has to stop by signing in again. It survives a restart. A web API has
+nothing to keep a clock in, and the card says that rather than leave it to be found out.
+
+### What was weighed
+
+- **A module per product.** Each firewall and hypervisor has one somewhere. The owner's names are examples,
+  and a list of products is out of date the day it is written. The model knows the APIs; Pantheon gives it
+  an address, a sealed login and a card.
+- **Any command as root on a host.** It would let a plan do everything, and make the card the only thing
+  between a poisoned page and root. The lines listed on the host stay the limit. Moving it is the owner's
+  choice to make: he made it later the same day, for hosts a person picks (`D-2026-12-25-09`).
+- **Undoing the step that failed too.** Its undo may remove what stood there before it. The outcome names it
+  instead.
+
+---
+
+## D-2026-12-25-09 — Any command as root, for approved plans, on hosts a person picks
+
+*Row `B2731`. The owner, 2026-12-25, asked whether a plan keeps to each host's list or may run anything as
+root on hosts he picks, with his look at the plan as the only safeguard: "Any root command".*
+
+**Decided:** a switch on each host, off by default. On a host with it on, a step of a plan a person approved
+may run any command as root. Every other host keeps its list, and so does everything that is not such a plan.
+
+### Why an account of its own
+
+Giving the change account all of `sudo` would have been one line. A fix, a playbook and Autopilot use that
+account too, and nobody was asked about those. With a third account the host tells them apart: only a
+certificate made for a plan's step opens it, and taking the switch back closes it at once, whether or not
+the machine was set up again. Over Tailscale SSH there is no certificate; the tailnet policy has to let that
+account in, and `docs/setup.md` says what that means.
+
+### Why the word has to be on the card
+
+The person's look is the safeguard, so what is root has to be where they look. A step runs from that account
+only if `sudo` stands in the text they were shown, and the card marks it. A command that builds the word as it
+runs gets the ordinary account and fails.
+
+### What stays
+
+The guard compiled into the host's gate still refuses what it refuses for everyone (formatting a disk, a
+restart, a new user account), and the hold file still stops everything. The first is
+now said before the card, not halfway through the plan. Neither is a wall against a plan that is root, which could
+remove them: `THREAT_MODEL.md` says so.
+
+---
+
+## D-2026-12-25-08 — The map is one drawing, let in with one press, and told in sentences
+
+*Rows `B2724`–`B2726`, `B2729`, `B2730`. The owner, 2026-12-25: "Drag-And-Drop then Label. Then, I'd like
+them to "link" vault credentials, not the actual credentials"; "store its state in a way an LLM would find
+most useful".*
+
+**Decided:** Network and Settings → My infrastructure are two seats at one map: the same rows, the same
+drawing code, the same undo. A machine lets Apollo in through a login used once, by the person, after they
+said yes to its key. What a model reads of the map is sentences with the facts already worked out.
+
+### Why sentences
+
+Measured, not judged by eye: `scripts/network_map_suite.py` asks questions with one right answer over the
+same map written five ways, and has a model draft real plans that the real parser and the real map accept or
+refuse.
+
+| Model (4-bit, on a CPU runner) | What a turn is told now | All of it, in sentences | A line each | A tree | JSON | Calls it would carry out |
+|---|---|---|---|---|---|---|
+| Qwen2.5 1.5B | 18 | 13 | 8 | 8 | 8 | 8 of 8 |
+| Qwen2.5 3B | 19 | 14 | 6 | 10 | 11 | 5 of 8 |
+| Llama 3.2 3B | 16 | 10 | 9 | 9 | 12 | 8 of 8 |
+| Qwen3 4B | 15 | 13 | 10 | 7 | 10 | 8 of 8 |
+| Qwen3 8B | 22 | 15 | 9 | 8 | 14 | 6 of 8 |
+
+*Right of 22 questions, over two maps of about twenty things; a call counts when it is the right one and Pantheon would carry it out.*
+
+Small models lost the thread in a tree and in JSON: what is inside what, and which address a service without
+one answers at, had to be worked out on the way. So the text says it: "runs in", "answers at", "how to change
+it". Only what a turn names is told in full, and past 40 things the list is one short line each.
+
+### What was weighed
+
+- **A separate network document.** Two copies of one network disagree by the second week.
+- **The Workbench's canvas.** It joins an outgoing port to an incoming one and has no box in a box.
+- **Saving the first login for Apollo to sign in with.** It would work, and it would be root's password in use
+  every day. The accounts the setup script makes have a list of what they may do.

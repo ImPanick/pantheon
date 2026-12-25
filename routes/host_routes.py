@@ -105,6 +105,14 @@ def setup_host_routes() -> APIRouter:
         data["owner"] = person
         return data
 
+    def _any_root_by_a_person(request: Request, data: Dict[str, Any]) -> None:
+        """`B2731`. Letting plans run anything as root is a person's own press,
+        never a tool's or a token's."""
+        from src.auth_helpers import request_is_a_person
+        if data.get("any_root") is True and not request_is_a_person(request):
+            raise HTTPException(403, "Only a person lets plans run any command as root, in Settings → Host access or on "
+                                     "the Network page.")
+
     # ── SSH (`B2663`) ──────────────────────────────────────────────────────
     # Declared before the `/{host_id}` routes so `ssh` is never read as an id.
 
@@ -336,6 +344,7 @@ def setup_host_routes() -> APIRouter:
         from src import hosts as H
         person, admin = await _person(request)
         data = await _ownership(await _body(request), person, admin)
+        _any_root_by_a_person(request, data)
         try:
             saved = await asyncio.to_thread(H.save_host, data)
         except H.HostError as exc:
@@ -343,6 +352,7 @@ def setup_host_routes() -> APIRouter:
         logger.info("host %r set up by %s (%s)", saved["name"], person, saved["backend"])
         await asyncio.to_thread(H._audit, "host_registered", person, saved,
                                 detail={"backend": saved["backend"]})
+        await asyncio.to_thread(H.audit_root, person, saved, None)
         return {"host": saved}
 
     @router.patch("/{host_id}")
@@ -351,12 +361,14 @@ def setup_host_routes() -> APIRouter:
         person, admin = await _person(request)
         existing = await _mine(host_id, person, admin)
         data = await _ownership(await _body(request), person, admin, existing)
+        _any_root_by_a_person(request, data)
         try:
             saved = await asyncio.to_thread(H.save_host, data, host_id)
         except H.HostError as exc:
             raise HTTPException(400, str(exc))
         await asyncio.to_thread(H._audit, "host_changed", person, saved,
                                 detail={"backend": saved["backend"]})
+        await asyncio.to_thread(H.audit_root, person, saved, existing)
         return {"host": saved}
 
     @router.delete("/{host_id}")

@@ -53196,6 +53196,48 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-label { font-size: 10px; fill: var(--fg); text-anchor: middle; }
 .infra-label-back { fill: var(--bg); stroke: var(--border); stroke-width: 1; }
 @media (hover: none) { .infra-node > .infra-handle { opacity: 1; } }
+/* `B2729`. Let Apollo in. */
+.infra-way-in, .infra-way-in-next { display: flex; flex-direction: column; align-items: stretch; gap: 10px; min-width: 0; flex: 1 1 100%; }
+.infra-way-in .infra-form-line { align-items: flex-end; }
+.infra-way-in [hidden] { display: none; }
+.infra-way-in p { margin: 0; }
+.infra-way-in-key { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.infra-way-in-root { width: 100%; height: auto; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+/* `B2727`. Apollo's plan, on the drawing and as a card. */
+.infra-ghost > .infra-card { fill: color-mix(in srgb, var(--fg) 5%, var(--panel)); stroke: var(--fg); stroke-dasharray: 6 4; }
+.infra-ghost > .infra-name, .infra-ghost > .infra-sub { font-style: italic; }
+.infra-touched > .infra-card { stroke: var(--fg); stroke-width: 2; }
+.infra-touched-running > .infra-card { stroke-dasharray: 8 5; }
+.infra-touched-done > .infra-card { stroke: var(--green); }
+.infra-touched-failed > .infra-card { stroke: var(--color-error); }
+.infra-step rect { fill: var(--fg); }
+.infra-touched-done .infra-step rect { fill: var(--green); }
+.infra-touched-failed .infra-step rect { fill: var(--color-error); }
+.infra-step text { font-size: 10px; font-weight: 700; fill: var(--panel); text-anchor: middle; }
+@keyframes infra-march { to { stroke-dashoffset: -13; } }
+@media (prefers-reduced-motion: no-preference) { .infra-touched-running > .infra-card { animation: infra-march 1s linear infinite; } }
+.infra-plan { display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.5; }
+.infra-plan p { margin: 0; }
+.infra-plan-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.infra-plan-step { padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.infra-plan-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; }
+.infra-plan-n { flex: 0 0 auto; min-width: 18px; height: 18px; border-radius: 9px; font-size: 10.5px; font-weight: 700; line-height: 18px; text-align: center; background: var(--fg); color: var(--panel); }
+.infra-plan-done .infra-plan-n { background: var(--green); }
+.infra-plan-failed .infra-plan-n { background: var(--color-error); }
+.infra-plan-back .infra-plan-n { background: var(--fg-muted); }
+.infra-plan-on { font: inherit; font-weight: 600; color: inherit; }
+button.infra-plan-on { padding: 0; border: 0; background: none; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.infra-plan-tag { font-size: 11px; padding: 0 6px; border: 1px solid var(--color-error); border-radius: 8px; color: var(--color-error); }
+.infra-plan-state { margin-left: auto; font-size: 11px; font-weight: 600; }
+.infra-plan code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.infra-plan-do { display: block; margin: 4px 0 2px; }
+.infra-plan-line { color: color-mix(in oklab, var(--fg) 72%, var(--fg-muted)); overflow-wrap: anywhere; }
+.infra-plan-note, .infra-plan-problem { color: var(--fg); border-left: 3px solid var(--warn); padding-left: 8px; }
+.infra-plan-said, .infra-plan-said[open] { margin: 4px 0 0; border: 0; background: none; padding: 0; }
+.infra-plan-said > summary { justify-content: flex-start; padding: 2px 0; border: 0; background: none; font-size: 11.5px; cursor: pointer; }
+.infra-plan-said pre { margin: 4px 0 0; max-height: 180px; overflow: auto; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* `B2726`: a saved login is linked to it. */
+.infra-key { fill: none; stroke: color-mix(in oklab, var(--fg) 72%, var(--fg-muted)); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 @container settings-modal (max-width: 620px) {
   .infra-fact { grid-template-columns: 1fr; gap: 0; }
   .infra-row { min-height: 42px; }

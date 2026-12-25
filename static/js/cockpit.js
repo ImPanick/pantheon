@@ -48,6 +48,7 @@ export const ICONS = {
   flame: '<path d="M12 3.5c2.5 3.5 6 5.6 6 10a6 6 0 0 1-12 0c0-2.3 1.2-4.2 3-5.2 0 2 .8 3.2 2 3.7-.4-3 .1-5.6 1-8.5z"/>',
   research: '<circle cx="10.5" cy="10.5" r="6"/><path d="M20 20l-5-5M8 10.5h5M10.5 8v5"/>',
   compare: '<rect x="3.5" y="5" width="7.5" height="14" rx="1"/><rect x="13" y="5" width="7.5" height="14" rx="1"/>',
+  network: '<rect x="9.5" y="3" width="5" height="5" rx="1.2"/><rect x="3" y="16" width="5" height="5" rx="1.2"/><rect x="16" y="16" width="5" height="5" rx="1.2"/><path d="M12 8v4M5.5 16v-2a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2"/>',
   flow: '<rect x="3.5" y="4" width="6" height="5" rx="1"/><rect x="14.5" y="15" width="6" height="5" rx="1"/><path d="M9.5 6.5h3a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2.5"/>',
   brain: '<circle cx="12" cy="6" r="2.3"/><circle cx="6" cy="17" r="2.3"/><circle cx="18" cy="17" r="2.3"/><path d="M12 8.3v3.7M12 12l-4.4 3.3M12 12l4.4 3.3M8.3 17h7.4"/>',
   library: '<path d="M5 4h3v16H5zM10 4h3v16h-3zM15 5.2l2.8-.8 3.4 14.8-2.8.8z"/>',
@@ -126,7 +127,7 @@ const RAIL_BANDS = [
   [['ck-rail-sidebar', 'sidebar', 'Sidebar', 'toggle_sidebar'], ['rail-search-btn', 'search', 'Search', 'search'], ['rail-new-session', 'plus', 'New chat', 'new_session']],
   [['rail-chats', 'chat', 'Chats'], ['rail-documents', 'doc', 'Documents'], ['rail-agents', 'agents', 'Agents'], ['rail-tasks', 'tasks', 'Tasks']],
   [['rail-email', 'mail', 'Email'], ['rail-calendar', 'cal', 'Calendar'], ['rail-notes', 'notes', 'Notes'], ['rail-assistant', 'spark', 'Apollo'], ['rail-boards', 'board', 'Boards']],
-  [['rail-cookbook', 'flame', 'Forge'], ['rail-research', 'research', 'Deep Research'], ['rail-compare', 'compare', 'Compare'],
+  [['rail-cookbook', 'flame', 'Forge'], ['rail-network', 'network', 'Network'], ['rail-research', 'research', 'Deep Research'], ['rail-compare', 'compare', 'Compare'],
     ['rail-code', 'code', 'Code'], ['rail-workbench', 'flow', 'Workbench'], ['rail-memory', 'brain', 'Brain'], ['rail-archive', 'library', 'Library'], ['rail-gallery', 'image', 'Gallery']],
 ];
 const RAIL_FOOT = [['rail-theme', 'theme', 'Theme'], ['rail-settings', 'sliders', 'Settings', 'settings']];
