@@ -285,6 +285,7 @@ import re
 import shlex
 import shutil
 import time
+import weakref
 from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -312,6 +313,15 @@ _SNIFF = 8000
 #: the next.
 _VETTED_S = 30.0
 _vetted: Dict[Tuple[str, str], Tuple[float, str]] = {}
+
+#: One save of a file at a time: whether it is still as it was opened is asked
+#: of the workstation, and so is the write, and two saves in between each other
+#: both passed. Held only while a save uses it.
+_save_turns: "weakref.WeakValueDictionary[Tuple[str, str], asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def _save_turn(account: str, full: str) -> asyncio.Lock:
+    return _save_turns.setdefault((account, full), asyncio.Lock())
 
 ENTRY_ACTIONS = ("new_file", "new_folder", "rename", "delete")
 
@@ -1123,21 +1133,22 @@ def setup_code_routes() -> APIRouter:
         place = await _place(request, body.get("project"))
         full = place.path(rel)
         await place.real(rel, full)   # `B2433`: never through a link into Pantheon's own
-        now = None
-        if base is not None:
-            now = await _current(place, full)
-            if now is None or _sha256(now) != base:
-                raise HTTPException(409, detail={
-                    "message": ("This file changed in your workstation after you opened it "
-                                "— by a terminal, the agent or another window. Compare, "
-                                "then keep yours or take theirs."),
-                    "sha256": None if now is None else _sha256(now),
-                    "gone": now is None,
-                })
-        try:
-            await place.client.write(place.account, full, data, make_dirs=True)
-        except WorkstationError as e:
-            raise _http(e)
+        async with _save_turn(place.account, full):
+            now = None
+            if base is not None:
+                now = await _current(place, full)
+                if now is None or _sha256(now) != base:
+                    raise HTTPException(409, detail={
+                        "message": ("This file changed in your workstation after you opened it "
+                                    "— by a terminal, the agent or another window. Compare, "
+                                    "then keep yours or take theirs."),
+                        "sha256": None if now is None else _sha256(now),
+                        "gone": now is None,
+                    })
+            try:
+                await place.client.write(place.account, full, data, make_dirs=True)
+            except WorkstationError as e:
+                raise _http(e)
         await _into_timeline(place, full, data, before=now, who=require_user(request))
         return {"path": rel, "size": len(data), "sha256": _sha256(data)}
 
