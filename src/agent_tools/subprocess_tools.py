@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import asyncio
+import codecs
 import os
 import secrets
 import shlex
@@ -383,6 +384,48 @@ def _bash_command(content) -> str:
     return content
 
 
+#: How much of one stream is kept, in characters: this much of its start and as
+#: much of its end. Well over what any result shows, and a command that prints
+#: for an hour no longer fills the server's memory.
+KEPT_AT_EACH_END = 2_000_000
+#: A line longer than this is taken in pieces, so one is never held whole twice.
+_LINE_PIECE = 1_000_000
+_READ_CHUNK = 65_536
+_TAIL_LINE_MAX = 4_000
+
+
+class _Kept:
+    """What a command printed on one stream, start and end."""
+
+    def __init__(self, limit: int = KEPT_AT_EACH_END):
+        self._limit = limit
+        self._head: list[str] = []
+        self._head_room = limit
+        self._end: collections.deque = collections.deque()
+        self._end_size = 0
+        self._left_out = 0
+
+    def add(self, text: str) -> None:
+        if self._head_room > 0:
+            self._head.append(text[:self._head_room])
+            text, self._head_room = text[self._head_room:], self._head_room - len(self._head[-1])
+        if not text:
+            return
+        self._end.append(text)
+        self._end_size += len(text)
+        while self._end_size - len(self._end[0]) >= self._limit:
+            gone = len(self._end.popleft())
+            self._end_size -= gone
+            self._left_out += gone
+
+    def text(self) -> str:
+        """As the command wrote it, less the newline that ends its last line."""
+        between = (f"\n[… {self._left_out:,} characters of output left out …]\n"
+                   if self._left_out else "")
+        whole = "".join(self._head) + between + "".join(self._end)
+        return whole[:-1] if whole.endswith("\n") else whole
+
+
 async def _run_subprocess_streaming(
     proc: asyncio.subprocess.Process,
     *,
@@ -397,22 +440,33 @@ async def _run_subprocess_streaming(
     of it outlives the call or holds the pipes the readers are waiting on.
     `scrub` is applied to each line before it is kept (`_CwdReport.scrub`)."""
     started = time.time()
-    stdout_full: list[str] = []
-    stderr_full: list[str] = []
+    stdout_full, stderr_full = _Kept(), _Kept()
     tail = collections.deque(maxlen=PROGRESS_TAIL_LINES)
 
     async def _reader(stream, full_buf, label: str):
         if stream is None:
             return
+        # In chunks, never `readline`: that raises on a line over 64 KiB, which
+        # ended the reader, lost the output and left the command waiting on a
+        # full pipe until its time ran out.
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        clean = scrub or (lambda text: text)
+        rest = ""
         while True:
-            line = await stream.readline()
-            if not line:
+            chunk = await stream.read(_READ_CHUNK)
+            rest += decoder.decode(chunk, final=not chunk)
+            *lines, rest = rest.split("\n")
+            for line in lines:
+                line = clean(line)
+                full_buf.add(line + "\n")
+                tail.append(_tail_line(line[:_TAIL_LINE_MAX], label))
+            if rest and (not chunk or len(rest) >= _LINE_PIECE):
+                rest = clean(rest)
+                full_buf.add(rest)
+                tail.append(_tail_line(rest[:_TAIL_LINE_MAX], label))
+                rest = ""
+            if not chunk:
                 break
-            decoded = line.decode("utf-8", errors="replace").rstrip("\n")
-            if scrub is not None:
-                decoded = scrub(decoded)
-            full_buf.append(decoded)
-            tail.append(_tail_line(decoded, label))
 
     rd_out = asyncio.create_task(_reader(proc.stdout, stdout_full, "out"))
     rd_err = asyncio.create_task(_reader(proc.stderr, stderr_full, "err"))
@@ -459,8 +513,8 @@ async def _run_subprocess_streaming(
                 pass
 
     return (
-        "\n".join(stdout_full),
-        "\n".join(stderr_full),
+        stdout_full.text(),
+        stderr_full.text(),
         proc.returncode,
         timed_out,
     )
