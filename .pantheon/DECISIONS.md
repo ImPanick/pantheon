@@ -4485,3 +4485,39 @@ the code, but a dependency could start to, so the window is thirty days, as `orj
 
 A fixed Pillow release (pin it, delete the entry; the audit fails on a stale entry), any caller of
 `ImageMath` with a divide or modulo, or the review date.
+
+---
+
+## D-2026-12-22-02 — SSH reaches a host by a five-minute certificate, which amends `D-2026-09-11-01`
+
+*Rows `B2663`–`B2665`, phase H2 of the host-access plan. The owner, 2026-12-19, on the plan's three
+ways in: "Why not options for all 3?"; 2026-12-22: "Knock them out, and you have my yes on SSH
+certificates - imports." And 2026-12-20: "All encryption should incorporate post-quantum".*
+
+**Decided:** Pantheon may reach a host over SSH, but only with a certificate it signs for one call.
+`D-2026-09-11-01` refused *host SSH credentials in the container* because such a credential
+*survives the container and works from anywhere*. A certificate made this way is neither, so the
+refusal stands for stored keys and does not cover this:
+
+- **It does not survive.** A new key pair is made for each call, signed for five minutes (one minute
+  back for clock skew) and deleted with the call's folder. What Pantheon keeps is the CA's private
+  key, sealed with the install key like every other secret, never shown again, and never on a host.
+- **It does not work from anywhere.** The principal is the host (`pantheon-diag-<id>`), so a
+  certificate for one host opens no other; it carries `force-command` of the diagnose table, so it
+  runs nothing else; it carries no PTY or forwarding; and an admin can pin `source-address`.
+- **A host decides what it trusts**, on its side of the boundary: its setup script, which its owner
+  reads and runs as root, trusts the CA for one account through `AuthorizedPrincipalsFile` and reads
+  a revocation list that a timer fetches every five minutes. Removing a host revokes its key id; a
+  replaced or rolled-over CA key is revoked by key.
+- **Post-quantum or nothing.** A call offers only hybrid key exchange (`mlkem768x25519-sha256`,
+  `sntrup761x25519-sha512`), and a host that agrees to none is refused, not reached classically. An
+  admin can require ML-KEM alone. OpenSSH has no released post-quantum signature, so the CA and
+  certificates are Ed25519 (or the owner's imported key); what a recording could later break is the
+  session key, and that is the half protected now.
+- **Imports.** An admin may import the owner's own CA (Ed25519, ECDSA, or RSA of 3072 bits or more,
+  passphrase taken once and stripped), so hosts already trusting it need no new key.
+
+**What it costs:** a host keeps a trust line and a timer it did not have, and a stolen CA key signs
+for every host until it is rolled over — the same blast radius as the install key that seals it.
+**What would reopen it:** a released OpenSSH post-quantum signature (move the CA to it), or a need
+for any tier but diagnose (H5 adds a change tier through its own principal and its own approval).

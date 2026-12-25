@@ -4938,7 +4938,7 @@
             <div id="hosts-off" class="admin-toggle-sub" hidden></div>
             <div id="hosts-body">
               <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
-                Machines Apollo may ask how they are: disk, memory, failed services, a service's log, a container's log. It only reads, from a list of questions compiled into the agent on that machine, so nothing on a host changes. Start the network agent there with <code>python -m netagent.server --allow-diag --bind 0.0.0.0</code> and paste the address and the token it prints. When an alert names a host, the goal it opens asks that host too.
+                Machines Apollo may ask how they are: disk, memory, failed services, a service's log, a container's log. It only reads, from a list of questions fixed on that machine, so nothing on a host changes. Reach a host one of two ways. <b>SSH</b>: Pantheon signs a certificate for each call that lasts five minutes and can run only those questions, over a post-quantum key exchange; you pin the host's key and run its setup script there once. <b>Network agent</b>: start it there with <code>python -m netagent.server --allow-diag --bind 0.0.0.0</code> and paste the address and the token it prints. When an alert names a host, the goal it opens asks that host too.
               </div>
               <div id="hosts-list" class="git-hosts-list"></div>
             </div>
@@ -4948,11 +4948,23 @@
             <div class="git-settings-row">
               <label class="git-settings-field"><span>Name</span>
                 <input id="hosts-name" type="text" maxlength="48" autocomplete="off" spellcheck="false" placeholder="r430"></label>
-              <label class="git-settings-field"><span>Network agent's address</span>
-                <input id="hosts-address" type="text" autocomplete="off" spellcheck="false" placeholder="http://10.0.0.5:7010"></label>
+              <label class="git-settings-field"><span>Reached by</span>
+                <select id="hosts-backend"><option value="ssh">SSH certificates</option><option value="netagent">Network agent</option></select></label>
             </div>
             <div class="git-settings-row">
-              <label class="git-settings-field"><span>Token</span>
+              <label class="git-settings-field"><span id="hosts-address-label">Address</span>
+                <input id="hosts-address" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.5"></label>
+              <label class="git-settings-field" id="hosts-port-field"><span>SSH port</span>
+                <input id="hosts-port" type="number" min="1" max="65535" value="22"></label>
+            </div>
+            <div class="git-settings-row" id="hosts-key-row">
+              <label class="git-settings-field"><span>Host key</span>
+                <input id="hosts-host-key" type="text" autocomplete="off" spellcheck="false" placeholder="ssh-ed25519 AAAA… (from /etc/ssh/ssh_host_ed25519_key.pub)"></label>
+              <button type="button" id="hosts-fetch-key" class="memory-toolbar-btn">Fetch</button>
+            </div>
+            <div id="hosts-key-line" class="admin-toggle-sub" hidden></div>
+            <div class="git-settings-row">
+              <label class="git-settings-field" id="hosts-secret-field"><span>Token</span>
                 <input id="hosts-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
               <label class="git-settings-field"><span>Telemetry calls it</span>
                 <input id="hosts-instances" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.5:9100, r430.lan"></label>
@@ -4968,6 +4980,38 @@
               <button type="button" id="hosts-cancel" class="memory-toolbar-btn" hidden>Cancel</button>
             </div>
             <div id="hosts-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+          <div class="admin-card" id="hosts-ca-card" style="margin-top:12px;" hidden>
+            <h2>SSH certificate authority</h2>
+            <div id="hosts-ca-state" class="admin-toggle-sub" style="line-height:1.5;"></div>
+            <div id="hosts-kex-line" class="admin-toggle-sub" style="line-height:1.5;"></div>
+            <div id="hosts-ca-admin" hidden>
+              <div class="git-settings-row">
+                <button type="button" id="hosts-ca-generate" class="memory-toolbar-btn">Make a new CA</button>
+                <button type="button" id="hosts-ca-rollover" class="memory-toolbar-btn">Start a new CA key</button>
+                <button type="button" id="hosts-ca-finish" class="memory-toolbar-btn" hidden>Finish the change</button>
+              </div>
+              <details style="margin-top:8px;"><summary>Import your own CA</summary>
+                <div class="git-settings-row">
+                  <label class="git-settings-field"><span>CA private key</span>
+                    <textarea id="hosts-ca-private" rows="5" spellcheck="false" autocomplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+                </div>
+                <div class="git-settings-row">
+                  <label class="git-settings-field"><span>Its passphrase</span>
+                    <input id="hosts-ca-passphrase" type="password" autocomplete="off" spellcheck="false" placeholder="Blank if it has none"></label>
+                  <button type="button" id="hosts-ca-import" class="memory-toolbar-btn">Import it</button>
+                </div>
+              </details>
+              <div class="git-settings-row">
+                <label class="git-settings-field"><span>Certificates work only from</span>
+                  <input id="hosts-ca-sources" type="text" autocomplete="off" spellcheck="false" placeholder="Pantheon's address as hosts see it, like 10.0.0.2 or 10.0.0.0/24; blank for any"></label>
+              </div>
+              <label class="hosts-check"><input type="checkbox" id="hosts-ca-mlkem"> <span>Offer only ML-KEM key exchange (hosts need OpenSSH 9.9 or newer)</span></label>
+              <div class="git-settings-row">
+                <button type="button" id="hosts-ca-options-save" class="memory-toolbar-btn">Save</button>
+              </div>
+            </div>
+            <div id="hosts-ca-result" class="admin-toggle-sub" role="status" hidden></div>
           </div>
         </div>
 

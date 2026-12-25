@@ -8,6 +8,11 @@ carries a credential, so a token goes in once and never comes back out — the
 list says only that one is set — and a blank one on an edit keeps the one
 already there. A bearer token is refused: a host is set up by a person at a
 screen, not by a script holding a token.
+
+`B2663` adds the SSH backend: its certificate authority (an admin's, made
+here or imported), the key fetch a host form pins, each SSH host's setup
+script, and the revocation list a set-up host fetches by a path secret —
+the one route here that answers before a sign-in (`AUTH_EXEMPT_PATTERNS`).
 """
 from __future__ import annotations
 
@@ -16,6 +21,7 @@ import logging
 from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import PlainTextResponse, Response
 
 from core.middleware import require_admin
 
@@ -77,6 +83,95 @@ def setup_host_routes() -> APIRouter:
             data["owner"] = person
         return data
 
+    # ── SSH (`B2663`) ──────────────────────────────────────────────────────
+    # Declared before the `/{host_id}` routes so `ssh` is never read as an id.
+
+    @router.get("/ssh")
+    async def ssh_state(request: Request):
+        """What a host form needs to know: whether a CA is set up, its public
+        key, and which post-quantum key exchanges this server's OpenSSH offers."""
+        from src import host_ssh as S
+        _, admin = await _person(request)
+        state = await asyncio.to_thread(S.ca_state)
+        try:
+            kex, kex_sentence = await asyncio.to_thread(S.offered_kex), ""
+        except S.SSHError as no:
+            # Named from the module's own two sentences, never the exception text.
+            kex, kex_sentence = [], (S.NO_MLKEM if str(no) == S.NO_MLKEM else S.NO_HYBRID_KEX)
+        return {"ca": state, "openssh": await asyncio.to_thread(S.openssh),
+                "kex": kex, "kex_sentence": kex_sentence, "admin": admin}
+
+    @router.post("/ssh/ca")
+    async def ssh_ca(request: Request):
+        """An admin sets up the CA: `generate`, `import` (a pasted private key
+        and its passphrase), `rollover` (a second key beside the first) or
+        `finish` (the second key signs, the first is revoked)."""
+        from src import host_ssh as S
+        require_admin(request)
+        person, _ = await _person(request)
+        data = await _body(request)
+        action = str(data.get("action") or "")
+        try:
+            if action == "generate":
+                state = await asyncio.to_thread(S.make_ca)
+            elif action == "import":
+                state = await asyncio.to_thread(S.import_ca, str(data.get("private_key") or ""),
+                                                str(data.get("passphrase") or ""))
+            elif action == "rollover":
+                state = await asyncio.to_thread(S.start_rollover)
+            elif action == "finish":
+                state = await asyncio.to_thread(S.finish_rollover)
+            else:
+                raise HTTPException(400, "Say generate, import, rollover or finish.")
+        except S.SSHError as no:
+            raise HTTPException(400, str(no))
+        logger.info("SSH certificate authority: %s by %s", action, person)
+        return {"ca": state}
+
+    @router.post("/ssh/options")
+    async def ssh_options(request: Request):
+        """An admin narrows the certificates: the addresses they may be used
+        from, and whether only ML-KEM key exchange is offered."""
+        from src import host_ssh as S
+        require_admin(request)
+        await _person(request)
+        data = await _body(request)
+        mlkem = data.get("mlkem_only")
+        try:
+            state = await asyncio.to_thread(
+                S.set_options, source_addresses=data.get("source_addresses"),
+                mlkem_only=None if mlkem is None else bool(mlkem))
+        except S.SSHError as no:
+            raise HTTPException(400, str(no))
+        return {"ca": state}
+
+    @router.post("/ssh/scan")
+    async def ssh_scan(request: Request):
+        """Reads a host's keys for its owner to compare and pin. Nothing is
+        trusted by reading them."""
+        from src import host_ssh as S
+        from src import hosts as H
+        await _person(request)
+        data = await _body(request)
+        try:
+            address, port = H.ssh_target(data.get("address"), data.get("port", 22))
+            keys = await S.scan(address, port)
+        except (H.HostError, S.SSHError) as no:
+            raise HTTPException(400, str(no))
+        return {"keys": keys}
+
+    @router.get("/ssh/krl/{token}")
+    async def ssh_krl(token: str):
+        """The revocation list, for the timer each set-up host runs. The path
+        is its credential, compared in constant time; anything else is 404,
+        the same as a path that does not exist."""
+        from src import host_ssh as S
+        if not await asyncio.to_thread(S.krl_token_matches, token):
+            raise HTTPException(404, "Not Found")
+        body = await asyncio.to_thread(S.krl)
+        return Response(body, media_type="application/octet-stream",
+                        headers={"Cache-Control": "no-store"})
+
     @router.get("")
     async def list_hosts(request: Request):
         from src import hosts as H
@@ -135,5 +230,21 @@ def setup_host_routes() -> APIRouter:
         count = len(result.get("verbs") or [])
         return {"ok": True, "sentence": f"“{host['name']}” answers {count} diagnose questions.",
                 "verbs": result.get("verbs") or []}
+
+    @router.get("/{host_id}/setup")
+    async def host_setup(host_id: str, request: Request):
+        """The script an SSH host's owner reads and runs there as root."""
+        from src import host_ssh as S
+        from src import hosts as H
+        from src.public_origin import public_origin
+        person, admin = await _person(request)
+        host = await _mine(host_id, person, admin)
+        if host.get("backend") != "ssh":
+            raise HTTPException(400, "Only an SSH host has a setup script.")
+        try:
+            script = await asyncio.to_thread(S.setup_script, host, public_origin(request))
+        except S.SSHError as no:
+            raise HTTPException(400, str(no))
+        return PlainTextResponse(script, headers={"Cache-Control": "no-store"})
 
     return router
