@@ -66,6 +66,16 @@ export function _calBgImageUrl(c) {
   return _isCalBgImage(c) ? c.slice(3) : '';
 }
 
+// A calendar's or an event's colour as a CSS colour, or '' when it is anything
+// else. The value is whatever was stored (the API and the assistant write it
+// too) and goes into `style="…"`, where another declaration, or the end of the
+// attribute, would be markup.
+const _CSS_COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]+|var\(--[\w-]+\)|(?:rgb|hsl)a?\([\d\s.,%/]+\))$/i;
+export function _cssColor(c) {
+  const v = typeof c === 'string' ? c.trim() : '';
+  return _CSS_COLOR.test(v) ? v : '';
+}
+
 // Escape a value for safe embedding inside a single-quoted CSS `url('...')`.
 // Backslashes MUST be escaped first: otherwise a trailing/embedded `\` in the
 // (CalDAV-syncable, untrusted) bg-image URL would escape the closing quote we
@@ -86,7 +96,7 @@ export function _calBgCss(c, fallback) {
     const u = _calBgImageUrl(c);
     return u ? `center/cover no-repeat url('${_cssUrlEscape(u)}')` : (fallback || 'var(--accent)');
   }
-  return c || fallback || 'var(--accent)';
+  return _cssColor(c) || fallback || 'var(--accent)';
 }
 
 function _hexToRgb(c) {
