@@ -164,6 +164,11 @@ def classify_tool_intent(text: str) -> ToolIntent:
     """Classify whether a chat message should be promoted to agent mode."""
     if not text:
         return ToolIntent(False, reason="empty message")
+    # `B2760`. "Use the VM" asks for hands, whatever the job: chat mode has no
+    # screen to work, so the turn becomes an agent's.
+    from src import vm_request
+    if vm_request.read(text) is vm_request.Ask.VM:
+        return ToolIntent(True, category="vm", reason="asked for the work to be done in the VM")
     if _EXPLANATORY_PREFIX.search(text):
         return ToolIntent(False, reason="explanatory feature question")
     for category, reason, pattern in _ROUTING_PATTERNS:

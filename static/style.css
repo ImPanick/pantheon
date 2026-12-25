@@ -48476,6 +48476,45 @@ body.settings-sidebar-resize-active {
   color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
 }
 .wsv-hint[hidden] { display: none; }
+/* `B2762`: in the screen's place while the VM is off, with the way back on. */
+.wsv-off {
+  flex: 1 1 auto;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  color: var(--fg);
+}
+.wsv-off[hidden] { display: none; }
+.wsv-off-mark .ctl-i { width: 28px; height: 28px; }
+.wsv-off-title { font-size: 14px; font-weight: 600; }
+.wsv-off .wsv-power-on { height: 30px; padding: 0 14px; font-size: 12px; }
+/* `B2760`: a job asked for in the VM says so in the chat, with the way to watch it. */
+.vm-work-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-left: 3px solid color-mix(in srgb, var(--fg) 55%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.vm-work-note[data-state="blocked"] {
+  border-left-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 9%, transparent);
+}
+.vm-work-note[data-state="ended"] { border-left-color: var(--border); background: none; }
+.vm-work-note .agent-thread-ws-door { font-size: 11px; line-height: 20px; padding: 0 9px; }
 /* `D-2026-10-31-01`: the live desktop. KasmVNC's client fills the stage and
    scales the screen inside itself, keeping its shape; the stage's border and
    the `--green` ring while the person holds it are the same as for pictures.

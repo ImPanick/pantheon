@@ -136,7 +136,7 @@ def test_workspace_auto_escalation_keeps_shell_tools():
     """
     from routes.chat_helpers import escalation_withholds
     source = _CHAT_ROUTES.read_text(encoding="utf-8")
-    assert '_workspace_agent_intent = _tool_intent.category in {"shell", "workspace"}' in source
+    assert '_workspace_agent_intent = _tool_intent.category in {"shell", "workspace", "vm"}' in source
     assert "allow_bash = \"true\"" in source
     assert escalation_withholds(
         promoted=True, workspace_intent=True,

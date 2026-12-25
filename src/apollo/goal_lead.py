@@ -236,6 +236,9 @@ def fields(task_id: Any, *, title: Any, brief: Any = None, spec: Any = None, fit
     name = _line(spec.get("name"), NAME_MAX) or role_name(title, brief)
     role = _line(spec.get("role"), ROLE_MAX) or _line(f"Leads the goal “{title}” to done.", ROLE_MAX)
     kit = _kit(spec.get("tools"))
+    from src import vm_request
+    if "computer" not in kit and vm_request.brief_asks(title, brief):
+        kit = kit[:TOOLS_MAX - 1] + _kit(["computer"])   # `B2761`: the work is on the VM's screen
     return {"id": lead_id(task_id), "name": name, "tagline": role, "section": "personal-home",
             "icon": "bot", "inputs": [], "triggers": [{"on": "hand"}], "tools": kit,
             "delivers": [{"kind": "answer"}], "effects": _effects(kit),

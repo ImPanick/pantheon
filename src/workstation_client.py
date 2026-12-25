@@ -826,6 +826,16 @@ class WorkstationClient:
         backend's calls are given anyway (`_grace`)."""
         return await self._call("restart", account, timeout=240.0)
 
+    async def power(self, account: str, action: str = "status", *, by: str = "agent") -> Dict:
+        """`protocol.ROUTES["power"]`: whether the account's own VM is on and
+        what is open in it, or it turned on, off or restarted. `status` starts
+        nothing, so it gets no machine's boot in its wait. A daemon older than
+        the route answers `not_found`."""
+        if action not in P.POWER_ACTIONS:
+            raise WorkstationError("bad_request", f"“{action}” is not one of {', '.join(P.POWER_ACTIONS)}.")
+        return await self._call("power", account, {"action": action, "by": by},
+                                timeout=_TIMEOUT if action == "status" else 240.0)
+
     async def starting_point(self, account: str, action: str = "status") -> Dict:
         """`B1733`. `{"account", "saved", "at", "scope"}`: the account's
         starting point — asked, saved or forgotten

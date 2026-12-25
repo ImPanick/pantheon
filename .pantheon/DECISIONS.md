@@ -4676,3 +4676,43 @@ someone's chat are not its owner's.
 It grants no reach. An untrusted network is still never connected to, a run's scope and the LAN switch
 still hold, a host is still reached by whoever Host access says, and a login still asks the way its
 owner set it.
+
+---
+
+## D-2026-12-25-10 — "Use the VM" means its screen, and its power switch needs no card
+
+*Rows `B2760`–`B2763`. The owner, 2026-12-25: "if the user requests the Agent to use the VM instead of any
+CLI... the LLM should do so. Thats one of the reasons we put it in. The user can watch the job get done", and
+"It should be able to power cycle the VM as well... It should notify the User, but ultimately it should be able
+to power on/off and reboot the VM as it needs to."*
+
+**Decided:** a person's plain ask for the VM is read from their own words by the server and held for that job: the
+tools that would do the work unseen are off, and `computer` is on. The VM's own power switch files a notice and raises
+no card.
+
+### Why the server holds it, and not a sentence in the prompt
+
+The prompt already said to use the desktop when the person asks to watch, two lines above a stronger rule to prefer the
+shell, and models followed the stronger one. A tool that is off can't be preferred. The refusal says why and what to do,
+so a model of any size gets there. Only the person's messages are read; a page that says "use the VM" moves nothing.
+
+### What was weighed
+
+- **Every mention of the VM is an ask.** "Install it on the VM" may be a target. Such a message is told to the model,
+  which judges, and nothing is withheld.
+- **Leave the ask to the composer's switches.** Chat mode sends Shell as off without showing it, and Shell governs the
+  desktop, so the plainest ask was refused with "turn Shell on". Words for this job beat a switch for every job, for the
+  screen alone: no shell comes back.
+- **A card for the power switch.** He asked for none. What a card would have caught is a restart under someone's work,
+  so that is what is checked instead: who holds the screen, what is running, what else of theirs is in there, what is open.
+- **Give the switch the feature's own on and off.** An admin's *off* is a decision about who may use a workstation, and
+  no agent reverses it.
+
+### What a restart does to the job that asked for it
+
+The step answers when the VM is back, with its screen, so the job goes on from the next round and nothing has to be
+resumed. A reboot typed inside the VM ends the machine and the host starts it again with its settings; the step in
+flight says so, and a click aimed at the screen that went away is not sent.
+
+**What would reopen it:** a person losing work to an agent's restart that the checks let through, or a hypervisor
+that can restart one person's part of a shared machine.
