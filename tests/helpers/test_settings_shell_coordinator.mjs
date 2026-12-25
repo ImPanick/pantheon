@@ -48,6 +48,7 @@ const REAL_MODULES = new Set([
   // `B2514`. The Limits card, on System: real for the same reason —
   // `settings.js` imports it at load, and it imports nothing.
   path.join(JS, 'settings/limits.js'),
+  path.join(JS, 'settings/tokenExpiry.js'),   // `B2741`
   // `B2515`. The Profile card and the More instance settings card: real for
   // the same reason. `profileCard.js` imports nothing; `instanceSettings.js`
   // imports `appConfig.js` (stubbed below) and `workbench/refusal.js` (real).

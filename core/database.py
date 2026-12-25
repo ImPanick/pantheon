@@ -1809,6 +1809,9 @@ class ApiToken(TimestampMixin, Base):
     scopes = Column(String, nullable=False, default="chat")
     is_active = Column(Boolean, default=True)
     last_used_at = Column(DateTime, nullable=True)
+    # `B2741`. When it stops working, naive UTC. NULL never lapses: every
+    # token made before this column, and one an admin chose to keep for good.
+    expires_at = Column(DateTime, nullable=True)
 
 
 class Webhook(TimestampMixin, Base):
@@ -4825,6 +4828,11 @@ def _migrate_add_api_token_scopes_column():
             conn.execute("UPDATE api_tokens SET scopes = 'chat' WHERE scopes IS NULL OR scopes = ''")
             conn.commit()
             logging.getLogger(__name__).info("Migrated: added scopes column to api_tokens")
+        # `B2741`: NULL on every token already made, so none of them lapses.
+        if columns and "expires_at" not in columns:
+            conn.execute("ALTER TABLE api_tokens ADD COLUMN expires_at DATETIME")
+            conn.commit()
+            logging.getLogger(__name__).info("Migrated: added expires_at column to api_tokens")
     except Exception as e:
         logging.getLogger(__name__).warning(f"api_tokens.scopes migration failed: {e}")
     finally:

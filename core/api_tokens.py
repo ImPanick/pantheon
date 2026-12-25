@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import logging
 import secrets
-from typing import Callable, Optional, Tuple
+import uuid
+from datetime import datetime, timedelta
+from typing import Any, Callable, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +63,79 @@ TOKEN_PREFIX_LEN = 8
 def mint_raw_token() -> str:
     """A new token, prefix included. Returned to the caller exactly once."""
     return TOKEN_PREFIX + secrets.token_urlsafe(TOKEN_ENTROPY_BYTES)
+
+
+# ── `B2741`. How long a token lasts ─────────────────────────────────────────
+#
+# A token nobody remembers is a way in nobody is watching, so a new one lapses
+# unless its maker says otherwise. Tokens made before this carry no date and
+# keep working: they are in scripts and on phones that nobody is looking at.
+TOKEN_DAYS = 90
+#: A paired phone, and a machine that only sends or reads metrics or alerts:
+#: replacing one means going to it, so it is asked for once a year.
+LONG_TOKEN_DAYS = 365
+#: What the form offers; 0 is no end date.
+TOKEN_DAY_CHOICES: Tuple[int, ...] = (30, 90, 365, 0)
+TOKEN_DAYS_MAX = 3650
+#: An admin's ceiling on a new token's life, in days; 0 is none.
+MAX_DAYS_SETTING = "api_token_max_days"
+MAX_DAYS_RANGE = (0, TOKEN_DAYS_MAX)
+_MACHINE_SCOPES = frozenset({"metrics:read", "metrics:write", "alerts:write"})
+
+
+def longest_token_days() -> int:
+    """The admin's ceiling, in days; 0 when there is none."""
+    from src.settings import get_setting
+    try:
+        value = int(get_setting(MAX_DAYS_SETTING, 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+    return value if 0 < value <= TOKEN_DAYS_MAX else 0
+
+
+def default_token_days(scopes: str) -> int:
+    held = {s.strip() for s in (scopes or "").split(",") if s.strip()}
+    return LONG_TOKEN_DAYS if held and held <= _MACHINE_SCOPES else TOKEN_DAYS
+
+
+def expiry_for(days: int) -> Optional[datetime]:
+    """When a token made (or extended) now for *days* stops working; None for
+    no end date. Held to the admin's ceiling. Raises ValueError for a number
+    of days that is not one."""
+    if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= TOKEN_DAYS_MAX:
+        raise ValueError(f"A token lasts 1 to {TOKEN_DAYS_MAX} days, or 0 for no end date")
+    ceiling = longest_token_days()
+    if ceiling and (days == 0 or days > ceiling):
+        days = ceiling
+    from src.utc_clock import utcnow_naive
+    return utcnow_naive() + timedelta(days=days) if days else None
+
+
+def is_expired(expires_at: Optional[datetime]) -> bool:
+    from src.utc_clock import utcnow_naive
+    return expires_at is not None and utcnow_naive() >= expires_at
+
+
+def mint_token(db: Any, *, owner: str, name: str, scopes: str,
+               days: Optional[int] = None) -> Tuple[Any, str]:
+    """Add one API token's row to *db* and answer it with the raw token, which
+    exists nowhere else. Every mint goes through here, so a token can't be
+    made without the prefix, the owner and the end date the rest rely on."""
+    import bcrypt
+    from core.database import ApiToken
+    raw = mint_raw_token()
+    row = ApiToken(
+        id=str(uuid.uuid4())[:8],
+        owner=owner,
+        name=name,
+        token_hash=bcrypt.hashpw(raw.encode(), bcrypt.gensalt()).decode(),
+        token_prefix=raw[:TOKEN_PREFIX_LEN],
+        scopes=scopes,
+        is_active=True,
+        expires_at=expiry_for(default_token_days(scopes) if days is None else days),
+    )
+    db.add(row)
+    return row, raw
 
 
 def bearer_credential(auth_header: str) -> Optional[str]:

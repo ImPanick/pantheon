@@ -269,7 +269,44 @@ def events_store_size() -> Dict[str, Any]:
     )
 
 
+def api_tokens_ending() -> Dict[str, Any]:
+    """`B2741`. A token that lapses stops whatever uses it, and that thing is
+    usually a script or a phone nobody is looking at. Named two weeks before,
+    and after, while it still answers "expired" to something that asks with it."""
+    title = "API tokens"
+    try:
+        from datetime import timedelta
+        from core.database import ApiToken, SessionLocal
+        from src.utc_clock import utcnow_naive
+        now = utcnow_naive()
+        db = SessionLocal()
+        try:
+            rows = (db.query(ApiToken.name, ApiToken.expires_at, ApiToken.last_used_at)
+                    .filter(ApiToken.is_active.is_(True), ApiToken.expires_at.isnot(None),
+                            ApiToken.expires_at < now + timedelta(days=TOKEN_WARN_DAYS))
+                    .order_by(ApiToken.expires_at).all())
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001 - reported, not swallowed
+        return _check("api_tokens_ending", title, UNKNOWN, f"Could not read the API tokens: {e}")
+    if not rows:
+        return _check("api_tokens_ending", title, OK,
+                      f"No API token ends in the next {TOKEN_WARN_DAYS} days.")
+    said = [f"\u201c{name}\u201d {'ended' if ends <= now else 'ends'} {ends.date().isoformat()}"
+            for name, ends, _used in rows[:5]]
+    more = f", and {len(rows) - 5} more" if len(rows) > 5 else ""
+    lapsed = sum(1 for _n, ends, _u in rows if ends <= now)
+    return _check("api_tokens_ending", title, STUCK if lapsed else ATTENTION,
+                  f"{'; '.join(said)}{more}.", count=len(rows), lapsed=lapsed,
+                  action="Extend or remove them in Settings, under Integrations. What uses a "
+                         "token that has ended gets a 401 that says so.")
+
+
+#: How long before a token's last day the check starts naming it.
+TOKEN_WARN_DAYS = 14
+
 CHECKS = (
+    api_tokens_ending,
     agent_email_backlog,
     outbound_cooldowns,
     embedding_availability,
