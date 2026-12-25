@@ -159,7 +159,7 @@ def setup_host_routes() -> APIRouter:
         data = await _body(request)
         try:
             address, port = H.ssh_target(data.get("address"), data.get("port", 22))
-            keys = await S.scan(address, port)
+            keys = await S.scan(address, port, tailnet=data.get("backend") == "tailscale")
         except (H.HostError, S.SSHError) as no:
             raise HTTPException(400, str(no))
         return {"keys": keys}
@@ -276,10 +276,13 @@ def setup_host_routes() -> APIRouter:
         from src.public_origin import public_origin
         person, admin = await _person(request)
         host = await _mine(host_id, person, admin)
-        if host.get("backend") != "ssh":
-            raise HTTPException(400, "Only an SSH host has a setup script.")
+        if host.get("backend") not in ("ssh", "tailscale"):
+            raise HTTPException(400, "Only an SSH or Tailscale SSH host has a setup script.")
         try:
-            script = await asyncio.to_thread(S.setup_script, host, public_origin(request))
+            if host["backend"] == "tailscale":
+                script = await asyncio.to_thread(S.tailscale_setup_script, host)
+            else:
+                script = await asyncio.to_thread(S.setup_script, host, public_origin(request))
         except S.SSHError as no:
             raise HTTPException(400, str(no))
         return PlainTextResponse(script, headers={"Cache-Control": "no-store"})

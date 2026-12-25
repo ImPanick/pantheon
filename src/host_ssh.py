@@ -6,7 +6,7 @@ The owner, 2026-12-19, on the plan's three ways in: *"Why not options for all
 3?"*; on SSH certificates, 2026-12-22: *"you have my yes on SSH certificates -
 imports"*. That yes amends `D-2026-09-11-01`, which turned down "host SSH
 credentials in the container" because such a credential *"survives the
-container and works from anywhere"* (`D-2026-12-22-01` records the amendment).
+container and works from anywhere"* (`D-2026-12-22-02` records the amendment).
 Everything below is the answer to those two words.
 
 **NOTHING THAT SURVIVES.** Pantheon holds one thing at rest: the certificate
@@ -45,6 +45,18 @@ key refuses and says so; nothing is learned on the way.
 The executor is the system's OpenSSH (`ssh`, `ssh-keygen`, `ssh-keyscan`),
 which the image already carries for the Forge; nothing is added to
 `requirements.txt`.
+
+**TAILSCALE SSH (`B2669`).** The same executor with no certificate: the
+tailnet's policy says which account Pantheon's node (`tag:pantheon`) may log
+in as, so Pantheon holds no key at all. Inside Docker the connection goes
+through the `tailscale` sidecar's SOCKS5 proxy (`PANTHEON_TAILSCALE_SOCKS`,
+`src/socks_connect.py`); a native install on the tailnet connects directly.
+The host key is pinned the same way and the key exchange is hybrid or
+nothing, on top of WireGuard's own hybrid handshake. Tailscale SSH bypasses
+`sshd`, so nothing forces a command: Pantheon sends only `pantheon-diag` and
+its question, and what the account could do besides is the tailnet policy's
+and the account's to limit. The setup script makes that account
+unprivileged and installs the table.
 """
 from __future__ import annotations
 
@@ -448,9 +460,47 @@ def clean_host_key(raw: str) -> str:
     return ("@cert-authority " + line) if ca else line
 
 
-async def scan(address: str, port: int) -> List[Dict[str, str]]:
+async def _scan_through_proxy(address: str, port: int) -> str:
+    """`ssh-keyscan` cannot use a proxy, so through the tailnet's SOCKS proxy
+    the key is read by an `ssh` that records it and then fails to log in as
+    an account no policy names. Returns the known-hosts text it recorded."""
+    ssh = _bin("ssh")
+    if not ssh:
+        raise SSHError("ssh is not installed on the machine Pantheon runs on.")
+    tmp = Path(await asyncio.to_thread(tempfile.mkdtemp, "", "pantheon-scan-"))
+    try:
+        known = tmp / "known_hosts"
+        argv = [ssh, "-F", os.devnull, "-T", "-o", "BatchMode=yes", "-o", "IdentityAgent=none",
+                "-o", "PubkeyAuthentication=no", "-o", "IdentityFile=none",
+                "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={known}",
+                "-o", f"GlobalKnownHostsFile={os.devnull}", "-o", "HashKnownHosts=no",
+                "-o", f"KexAlgorithms={','.join(offered_kex())}", "-o", "ConnectTimeout=10",
+                *_proxy_option(), "-p", str(int(port)), "-l", "pantheon-keyscan", "--", address, "true"]
+        proc = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.DEVNULL,
+                                                    stderr=asyncio.subprocess.PIPE,
+                                                    stdin=asyncio.subprocess.DEVNULL, env=_clean_env())
+        try:
+            _, err = await asyncio.wait_for(proc.communicate(), timeout=20)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise SSHError(f"{address} did not answer through the tailnet proxy.")
+        text = known.read_text() if known.exists() else ""
+        if not text.strip():
+            said = err.decode(errors="replace").strip().splitlines()
+            raise SSHError(said[-1] if said else f"{address} did not answer with a host key.")
+        return text
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+async def scan(address: str, port: int, *, tailnet: bool = False) -> List[Dict[str, str]]:
     """The host's keys as it offers them, with fingerprints, for its owner to
-    check and pin. Nothing is trusted by this; saving the host is."""
+    check and pin. Nothing is trusted by this; saving the host is. `tailnet`
+    reads it through the tailscale sidecar's proxy when one is set."""
+    if tailnet and socks_proxy() is not None:
+        out_text = await _scan_through_proxy(address, port)
+        return _fingerprints(out_text)
     keyscan = _bin("ssh-keyscan")
     if not keyscan:
         raise SSHError("ssh-keyscan is not installed on the machine Pantheon runs on.")
@@ -463,8 +513,12 @@ async def scan(address: str, port: int) -> List[Dict[str, str]]:
     except asyncio.TimeoutError:
         proc.kill()
         raise SSHError(f"{address} did not answer on port {port}.")
+    return _fingerprints(out.decode(errors="replace"), address, port)
+
+
+def _fingerprints(text: str, address: str = "", port: int = 22) -> List[Dict[str, str]]:
     found = []
-    for line in out.decode(errors="replace").splitlines():
+    for line in text.splitlines():
         if not line or line.startswith("#"):
             continue
         try:
@@ -476,7 +530,7 @@ async def scan(address: str, port: int) -> List[Dict[str, str]]:
             finger = _keygen("-l", "-f", str(tmp / "k.pub")).stdout.decode().strip()
         found.append({"key": key, "fingerprint": finger})
     if not found:
-        raise SSHError(f"{address} did not answer with a host key on port {port}.")
+        raise SSHError(f"{address or 'The host'} did not answer with a host key on port {port}.")
     return found
 
 
@@ -499,26 +553,69 @@ def _known_hosts_line(host: Dict[str, Any]) -> str:
     return f"{alias} {key}"
 
 
+ENV_SOCKS = "PANTHEON_TAILSCALE_SOCKS"
+
+
+def socks_proxy() -> Optional[Tuple[str, int]]:
+    """`PANTHEON_TAILSCALE_SOCKS` as (host, port): the tailscale sidecar's
+    proxy, or None when this machine is on the tailnet itself."""
+    raw = os.environ.get(ENV_SOCKS, "").strip()
+    if not raw:
+        return None
+    host, _, port = raw.rpartition(":")
+    try:
+        number = int(port)
+    except ValueError:
+        number = 0
+    if not host or not 0 < number < 65536 or any(c in host for c in " '\"\\%"):
+        raise SSHError(f"{ENV_SOCKS} should be host:port, like tailscale:1055.")
+    return host.strip("[]"), number
+
+
+def _proxy_option() -> List[str]:
+    proxy = socks_proxy()
+    if proxy is None:
+        return []
+    import sys
+    script = Path(__file__).with_name("socks_connect.py")
+    return ["-o", f"ProxyCommand={sys.executable} -I {script} {proxy[0]} {proxy[1]} %h %p"]
+
+
+def login(host: Dict[str, Any], tier: str) -> str:
+    """The account a call logs in as: the tier's own account for a
+    certificate, the one the tailnet policy maps for Tailscale SSH."""
+    if host.get("backend") == "tailscale":
+        return str((host.get("options") or {}).get("login") or USERS[tier])
+    return USERS[tier]
+
+
 def _argv(host: Dict[str, Any], tier: str, tmp: Path, line: str, kex: List[str]) -> List[str]:
     ssh = _bin("ssh")
     if not ssh:
         raise SSHError("ssh is not installed on the machine Pantheon runs on.")
     options = (host.get("options") or {})
     port = int(options.get("port") or 22)
+    if host.get("backend") == "tailscale":
+        # No key: the tailnet's policy is the credential. The forced command a
+        # certificate would carry is sent instead.
+        who = ["-o", "PubkeyAuthentication=no", "-o", "IdentityFile=none", *_proxy_option()]
+        line = f"{DIAG_COMMAND} {line}".strip() if tier == "diag" else line
+    else:
+        who = ["-o", "PubkeyAuthentication=yes", "-o", f"IdentityFile={tmp / 'id'}",
+               "-o", f"CertificateFile={tmp / 'id-cert.pub'}"]
     return [
         ssh, "-F", os.devnull, "-T",
-        "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
-        "-o", f"IdentityFile={tmp / 'id'}", "-o", f"CertificateFile={tmp / 'id-cert.pub'}",
+        "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", *who,
         "-o", f"UserKnownHostsFile={tmp / 'known_hosts'}", "-o", f"GlobalKnownHostsFile={os.devnull}",
         "-o", f"HostKeyAlias=pantheon-{host['id']}", "-o", "StrictHostKeyChecking=yes",
         "-o", "UpdateHostKeys=no", "-o", "CheckHostIP=no",
         "-o", f"KexAlgorithms={','.join(kex)}",
-        "-o", "PubkeyAuthentication=yes", "-o", "PasswordAuthentication=no",
+        "-o", "PasswordAuthentication=no",
         "-o", "KbdInteractiveAuthentication=no", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
         "-o", "ClearAllForwardings=yes", "-o", "RequestTTY=no", "-o", "PermitLocalCommand=no",
         "-o", f"ConnectTimeout={CONNECT_SECONDS}", "-o", "ServerAliveInterval=10",
         "-o", "ServerAliveCountMax=3", "-o", "LogLevel=INFO",  # INFO says "no matching key exchange"; ERROR hides it
-        "-p", str(port), "-l", USERS[tier], "--", str(host["address"]),
+        "-p", str(port), "-l", login(host, tier), "--", str(host["address"]),
     ] + ([line] if line else [])
 
 
@@ -531,6 +628,11 @@ def _say_failure(code: int, stderr: str, host: Dict[str, Any]) -> str:
     if "no matching key exchange method" in low or "kex" in low and "no match" in low:
         return (f"“{host['name']}” offers no post-quantum key exchange, so Pantheon did not connect. "
                 "OpenSSH 9.0 or later on the host has one.")
+    if "permission denied" in low and host.get("backend") == "tailscale":
+        return (f"“{host['name']}” refused the login {login(host, 'diag')}. The tailnet policy's ssh rules "
+                "need to accept tag:pantheon as that account on this host, with \"action\": \"accept\".")
+    if "could not be reached" in low and "tailnet proxy" in low:
+        return said.splitlines()[-1]
     if "permission denied" in low:
         return (f"“{host['name']}” refused the certificate. Run its setup script there (Settings → Host "
                 "access), and check the install's source addresses match where Pantheon connects from.")
@@ -550,11 +652,12 @@ async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RU
     tmp = Path(await asyncio.to_thread(tempfile.mkdtemp, "", "pantheon-ssh-"))
     try:
         os.chmod(tmp, 0o700)
-        await asyncio.to_thread(_keygen, "-q", "-t", "ed25519", "-N", "", "-C", "pantheon-call",
-                                "-f", str(tmp / "id"))
-        public = (tmp / "id.pub").read_text().strip()
-        cert = await asyncio.to_thread(sign, public, host, tier)
-        (tmp / "id-cert.pub").write_text(cert + "\n")
+        if host.get("backend") != "tailscale":
+            await asyncio.to_thread(_keygen, "-q", "-t", "ed25519", "-N", "", "-C", "pantheon-call",
+                                    "-f", str(tmp / "id"))
+            public = (tmp / "id.pub").read_text().strip()
+            cert = await asyncio.to_thread(sign, public, host, tier)
+            (tmp / "id-cert.pub").write_text(cert + "\n")
         (tmp / "known_hosts").write_text(known + "\n")
         argv = _argv(host, tier, tmp, line, kex)
         proc = await asyncio.create_subprocess_exec(
@@ -599,6 +702,50 @@ def _diag_source() -> str:
     return (Path(__file__).resolve().parents[1] / "netagent" / "diag.py").read_text(encoding="utf-8")
 
 
+def _account_and_table(user: str, diag: str) -> str:
+    """The shell lines both setups share: an unprivileged account that may
+    read the journal, and the diagnose table installed for it."""
+    return f"""if ! id {user} >/dev/null 2>&1; then
+  useradd --system --create-home --home-dir /var/lib/{user} --shell /bin/sh {user}
+fi
+for g in systemd-journal adm; do
+  if getent group "$g" >/dev/null; then usermod -aG "$g" {user}; fi
+done
+
+cat > {DIAG_COMMAND} <<'PANTHEON_DIAG_END'
+#!/usr/bin/env python3
+{diag}
+PANTHEON_DIAG_END
+chmod 0755 {DIAG_COMMAND}
+"""
+
+
+_ACCOUNT = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+
+
+def tailscale_setup_script(host: Dict[str, Any]) -> str:
+    """For a host reached by Tailscale SSH: the account the tailnet policy
+    maps Pantheon to, and the diagnose table. No CA, no sshd change."""
+    user = login(host, "diag")
+    if not _ACCOUNT.match(user) or user == "root":
+        raise SSHError("The login should be an unprivileged account name, like pantheon-diag.")
+    diag = _diag_source()
+    return f"""#!/bin/sh
+# Pantheon host access over Tailscale SSH: {host['name']}. Run as root there.
+# Generated by Pantheon (B2669). Read it first; it changes only what it says.
+#
+#  - makes the account {user}, unprivileged, and installs the diagnose
+#    questions as {DIAG_COMMAND} (netagent/diag.py)
+#  - the tailnet policy decides that Pantheon (tag:pantheon) may log in as
+#    {user} here; this script does not touch sshd or Tailscale
+set -eu
+umask 022
+
+{_account_and_table(user, diag)}
+echo "Set up for {host['name']}. Allow tag:pantheon as {user} in the tailnet policy, then press Test."
+"""
+
+
 def setup_script(host: Dict[str, Any], origin: str) -> str:
     """The shell script a host's owner runs there as root: the diagnose
     account and its principal, the diagnose table as `pantheon-diag`, the
@@ -633,19 +780,8 @@ cat > /etc/ssh/pantheon/user_ca.pub <<'PANTHEON_CA_END'
 {ca_text}
 PANTHEON_CA_END
 
-if ! id {DIAG_USER} >/dev/null 2>&1; then
-  useradd --system --create-home --home-dir /var/lib/{DIAG_USER} --shell /bin/sh {DIAG_USER}
-fi
-for g in systemd-journal adm; do
-  if getent group "$g" >/dev/null; then usermod -aG "$g" {DIAG_USER}; fi
-done
+{_account_and_table(DIAG_USER, diag)}
 printf '%s\\n' '{principal(host, 'diag')}' > /etc/ssh/pantheon/principals/{DIAG_USER}
-
-cat > {DIAG_COMMAND} <<'PANTHEON_DIAG_END'
-#!/usr/bin/env python3
-{diag}
-PANTHEON_DIAG_END
-chmod 0755 {DIAG_COMMAND}
 
 printf '%s' '{krl_b64}' | base64 -d > /etc/ssh/pantheon/revoked.krl
 
