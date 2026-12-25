@@ -136,6 +136,7 @@ class HttpServer(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _HttpHandler)
         if cert:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(cert)
             self.socket = context.wrap_socket(self.socket, server_side=True)
         self.base = f"http{'s' if cert else ''}://127.0.0.1:{self.server_address[1]}"

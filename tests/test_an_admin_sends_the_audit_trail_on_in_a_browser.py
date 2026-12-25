@@ -12,13 +12,16 @@ Skipped, with the reason, where node, `playwright` or its Chromium is missing.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 
 import pytest
 
 from test_the_audit_trail_reaches_a_siem import HttpServer, _lines
-from test_the_command_palette_in_a_browser import NODE, _SKIP, app_url  # noqa: F401
+from test_the_command_palette_in_a_browser import NODE, ROOT, _SKIP, app_url  # noqa: F401
 
+if NODE is None and os.environ.get("PANTHEON_REQUIRE_BROWSER") == "1":
+    raise RuntimeError(f"PANTHEON_REQUIRE_BROWSER is set and {_SKIP}")
 pytestmark = pytest.mark.skipif(NODE is None, reason=_SKIP or "")
 
 _SCRIPT = r"""
@@ -106,6 +109,8 @@ const [BASE, HOOK, SHOTS] = process.argv.slice(2);
     return line();
   };
   out.sent = await until('rows sent');
+  // A long address in *What* wraps; it does not push *Detail* off the card.
+  out.tableFits = await page.evaluate(() => { const b = document.getElementById('audit-body'); return b.scrollWidth <= b.clientWidth + 1; });
   await shot('sending');
 
   // The far end breaks.
@@ -162,11 +167,13 @@ def receiver():
 
 @pytest.fixture(scope="module")
 def run(app_url, receiver, tmp_path_factory):  # noqa: F811
-    import os
     script = tmp_path_factory.mktemp("audit-pw") / "audit.cjs"
     script.write_text(_SCRIPT, encoding="utf-8")
-    proc = subprocess.run([NODE, str(script), app_url, receiver.base, os.environ.get("AUDIT_SHOTS", "")],
-                          capture_output=True, text=True, timeout=400, cwd=str(script.parent))
+    # The script is outside the checkout, so node is told where the packages are.
+    packages = os.pathsep.join(p for p in (str(ROOT / "node_modules"), os.environ.get("NODE_PATH", "")) if p)
+    proc = subprocess.run([NODE, str(script), app_url, receiver.base, os.environ.get("PANTHEON_SHOTS", "")],
+                          capture_output=True, text=True, timeout=400, cwd=str(script.parent),
+                          env=dict(os.environ, NODE_PATH=packages))
     assert proc.returncode == 0, proc.stderr[-4000:]
     return json.loads([ln for ln in proc.stdout.splitlines() if ln.strip()][-1])
 
@@ -229,6 +236,10 @@ def test_editing_never_shows_the_token(run):
     assert run["edit"] == {"title": "Edit “Log box”", "name": "Log box", "secret": "",
                            "hint": "Blank keeps the one stored"}
     assert "forget its sign-in" in run["asked"]
+
+
+def test_every_column_is_in_view_on_a_desktop(run):
+    assert run["tableFits"] is True
 
 
 def test_it_fits_a_phone(run):

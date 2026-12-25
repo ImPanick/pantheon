@@ -53173,6 +53173,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 #audit-csv { display: inline-flex; align-items: center; text-decoration: none; }
 #audit-body { overflow-x: auto; }
 #audit-body td:first-child { white-space: nowrap; }
+#audit-body td:nth-child(2) { min-width: 120px; overflow-wrap: anywhere; }
 #audit-body td:last-child { min-width: 180px; overflow-wrap: anywhere; }
 .git-settings-field[hidden] { display: none; }
 .telemetry-source-off .git-host-name { color: var(--fg-muted); }
