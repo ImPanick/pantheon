@@ -8759,7 +8759,9 @@ class TaskScheduler:
         kind = node.get("kind")
         if kind in (wd.NODE_KIND_IF, wd.NODE_KIND_SWITCH):
             from src import workflow_logic as wl
-            port = wl.choose_port(node, ctx)
+            # Off the loop: a step may hold twenty patterns, each over a whole
+            # document, and that is seconds in which nobody would be answered.
+            port = await asyncio.to_thread(wl.choose_port, node, ctx)
             word = _port_word(node, port)
             text = (f"Went the “{word}” way." if port != wd.PORT_OTHERWISE
                     else "None of its conditions held, so it went the “otherwise” way.")
