@@ -78,6 +78,27 @@ docker compose up -d
 
 [Check an image's signature](#check-that-an-image-is-ours) before you run it, if your policy asks for that.
 
+#### Check that an image is ours
+
+From 0.3.0, every image a release publishes is signed by the GitHub workflow that built it. There is no signing key to lose or steal: the signature says which repository, which workflow and which tag it came from. One line checks it, on any machine with Docker, PowerShell included (change `0.3.0` in both places for another release):
+
+```bash
+docker run --rm ghcr.io/sigstore/cosign/cosign:v3.1.5 verify ghcr.io/impanick/pantheon:0.3.0 --certificate-identity https://github.com/ImPanick/pantheon/.github/workflows/docker-publish.yml@refs/tags/v0.3.0 --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+It ends with *The following checks were performed* and the image's digest, or with an error and a non-zero exit if the image is not the one that release built. The workstation images are checked the same way: `ghcr.io/impanick/pantheon-workstation:0.3.0-phone-off`, and the rest of the list on the release's page. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 installed, leave out `docker run --rm ghcr.io/sigstore/cosign/cosign:v3.1.5` and write `cosign`.
+
+What is inside an image, and how it was built, travel with it:
+
+```bash
+docker buildx imagetools inspect ghcr.io/impanick/pantheon:0.3.0 --format "{{json .SBOM}}"
+docker buildx imagetools inspect ghcr.io/impanick/pantheon:0.3.0 --format "{{json .Provenance}}"
+```
+
+The first is the full list of packages (an SPDX SBOM), also attached to the release as a `.spdx.json` file for each image and architecture. The second names the commit, the workflow run and every build step. 0.2.0 was published before any of this and has neither records nor a signature, and nothing you build yourself is signed.
+
+These signatures use elliptic curves (ECDSA P-256), not a post-quantum algorithm: no container registry signing standard has one yet. What that leaves open is somebody with a quantum computer forging a new signature one day. There is nothing here to record now and read later, because a signature hides nothing.
+
 **A source checkout** (`main`, `dev`, or your own branch) builds what it has:
 
 ```bash

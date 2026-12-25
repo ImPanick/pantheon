@@ -116,6 +116,17 @@ Stated here rather than left for you to find in a scan.
 
 **How far it reaches.** Only an ImageMath expression with a divide or modulo reaches it, and Pantheon never calls `ImageMath`; opening a crafted TIFF does not. The acceptance lasts thirty days (`D-2026-12-22-01`): on 2027-01-21 `.pantheon/check-pins.py` fails until someone checks for a fixed Pillow again, and the blocking audit fails as soon as the advisory stops being reported.
 
+## Images You Can Check
+
+From 0.3.0 (`B2753`), every image a release publishes to `ghcr.io/impanick/pantheon` and its siblings is signed, and carries an SPDX SBOM and SLSA provenance (`mode=max`). The signature is keyless ([Sigstore](https://www.sigstore.dev/)): `docker-publish.yml` signs with the identity GitHub gives that one run, so there is no key to steal, and the signature is entered in Sigstore's public log. An image is ours when both of these hold:
+
+- **Identity:** `https://github.com/ImPanick/pantheon/.github/workflows/docker-publish.yml@refs/tags/vX.Y.Z`, for the release `X.Y.Z`. A build of `main` (`:main`) ends in `@refs/heads/main` instead.
+- **Issuer:** `https://token.actions.githubusercontent.com`
+
+[The setup guide](docs/setup.md#check-that-an-image-is-ours) has the one line that checks it. What it does not say: that the code is free of bugs, or anything about an image published before 0.3.0 (0.2.0 is unsigned) or one you built. Somebody who can push a tag to this repository can have an image signed; the identity still names that tag.
+
+**These signatures are ECDSA, not post-quantum.** No registry signing standard takes ML-DSA yet. The exposure is a forgery made after a quantum computer that breaks P-256 exists; nothing signed today can be harvested and read later, because there is nothing secret in it.
+
 ## Deployment Guidance
 
 - Sign-in is always on; there is no switch for it. `AUTH_ENABLED` and `LOCALHOST_BYPASS` are ignored since 0.2.0 and named once in the log if set (`D-2026-10-07-02` §2) — remove them from `.env`. What answers before a sign-in is exactly `app.py`'s `AUTH_EXEMPT_EXACT`, `AUTH_EXEMPT_PREFIXES` and `AUTH_EXEMPT_PATTERNS`: the sign-in page `/login` and the `/static` assets it loads; `/api/auth/login`, `logout` and `status`; `/api/auth/setup` (which refuses once any account exists) and `/api/auth/signup` (which refuses while registration is off); the public reads `/api/auth/features`, `/api/auth/settings` (secrets scrubbed) and `/api/auth/integrations/presets` — reads only: an exemption names the methods it covers, and the writes on those paths need an administrator's sign-in (`B542`); `/api/health`, `/api/version`, and `/api/ready`, which tells a caller with no session `ready` and nothing else (`B441`); and `/api/tasks/{id}/webhook/{token}`, whose token is its credential. A bearer API token is a sign-in of its own, a CORS preflight carries no credentials by design, and the agent's own loopback carries a per-process token and is asked about the person it names ([`THREAT_MODEL.md`](THREAT_MODEL.md)).
