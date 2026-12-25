@@ -21,6 +21,7 @@ from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.constants import DATA_DIR
 from src.upload_handler import reserve_upload_references
 from src.note_edits import note_base_is_current  # `B2490`
+from src.row_hold import take
 from src.note_versions import (  # `B2491`
     drop_note_versions, keep_note_version, note_snapshot, version_to_dict,
 )
@@ -844,6 +845,7 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
             def _as_seen():
                 return _note_to_dict(note) if access.mine else shared_note_dict(note, access.role, access.share_id)
 
+            take(db, note)   # until the save below: two saves are one after the other
             # `B2490`: the note changed since the editor opened it. Save
             # nothing and send the newer copy; the editor keeps its draft.
             if not note_base_is_current(note.title, note.content, note.items, body.base):

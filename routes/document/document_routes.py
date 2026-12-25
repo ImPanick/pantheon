@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Document routes — CRUD for living documents with version history."""
 
+from src.row_hold import take
 from src.owner_ids import account_id_of, owned as _owned  # `B2551`: account id first; `B2557`: version authors
 import asyncio
 import uuid
@@ -1042,6 +1043,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             doc = access.doc
             from src import document_access as da
             from src.design_access import AccessRefused
+            take(db, doc, "current_content", "version_count")   # until the save below: two saves are one after the other
             if not da.base_is_current(doc, req.base):
                 raise HTTPException(409, {"error": "document_changed", "document": _doc_for(access, db)})
 
@@ -1261,6 +1263,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
             if not old_ver:
                 raise HTTPException(404, "Version not found")
 
+            take(db, doc, "current_content", "version_count")
             new_ver_num = doc.version_count + 1
             ver = DocumentVersion(
                 id=str(uuid.uuid4()),
