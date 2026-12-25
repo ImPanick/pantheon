@@ -251,6 +251,9 @@ html.cockpit .ck-led.bad { background: var(--ck-danger); box-shadow: 0 0 0 3px c
 /* the wave mark, redrawn as three lit bars */
 html.cockpit .ck-wave { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
 html.cockpit .ck-wave i { display: block; width: 3px; border-radius: 3px; background: linear-gradient(to top, var(--ck-accent), var(--ck-accent-2)); transform-origin: bottom; animation: ck-bar calc(var(--ck-beat) / 2) var(--ck-ease) infinite alternate; }
+/* it rests where it is until Pantheon is working (cockpit.js `watchWorking`) */
+html.cockpit .ck-wave i { animation-play-state: paused; }
+html.cockpit.ck-working .ck-wave i { animation-play-state: running; }
 html.cockpit .ck-wave i:nth-child(1) { height: 40%; animation-delay: -.4s; }
 html.cockpit .ck-wave i:nth-child(2) { height: 70%; animation-delay: -.8s; }
 html.cockpit .ck-wave i:nth-child(3) { height: 100%; animation-delay: -1.2s; }

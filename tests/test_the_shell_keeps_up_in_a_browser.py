@@ -354,6 +354,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const m6 = await metrics();
   const t6 = Date.now();
   let streamTop = [];
+  // The logo's wave moves while the reply streams and rests once it is done.
+  await page.evaluate(() => { window.__waveMoved = false;
+    window.__waveObs = new MutationObserver(() => { if (document.documentElement.classList.contains('ck-working')) window.__waveMoved = true; });
+    window.__waveObs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] }); });
   streamTop = await profileTop(async () => {
     await page.keyboard.press('Enter');
     await finished;
@@ -364,6 +368,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   out.streaming = { ms: streamMs, ...delta(m6, m7),
                     busy_pct: Math.round(100 * (m7.TaskDuration - m6.TaskDuration) / ((Date.now() - t6) / 1000)),
                     long: await longTasks(), top: streamTop,
+                    wave: await page.evaluate(() => { window.__waveObs.disconnect();
+                      return { moved_while_streaming: window.__waveMoved,
+                               rests_after: !document.documentElement.classList.contains('ck-working') }; }),
                     rendered_chars: await page.evaluate(() => {
                       const b = [...document.querySelectorAll('#chat-history .msg')].pop();
                       return b ? b.textContent.length : 0; }) };
@@ -451,6 +458,11 @@ def test_the_shell_reports_what_it_costs(served, tmp_path):
         ms = float(row.split("ms", 1)[0])
         if ms > SELECTOR_CAP_MS:
             over.append(f"one selector took {row} while a reply streamed (cap {SELECTOR_CAP_MS} ms)")
+    wave = (report.get("streaming") or {}).get("wave") or {}
+    if not wave.get("moved_while_streaming"):
+        over.append(f"the logo's wave did not move while the reply streamed: {wave}")
+    if not wave.get("rests_after"):
+        over.append(f"the logo's wave kept moving after the reply finished: {wave}")
     assert not over, "the shell slid back:\n" + "\n".join(over)
 
 
@@ -703,10 +715,14 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
 # Hover and menu limits (CI renders in software, which is roughly what a GPU
 # busy with a local model leaves for the browser).
 LANDS_WITH_THE_POINTER = ("rail", "composer_menu", "settings")
-# The logo's wave and the tour halo's glow run on the compositor; nothing else
-# may run forever with nobody touching the page.
-ENDLESS_ALLOWED = ("ck-bar on ", "ck-halo-glow on ")
+# The tour halo's glow runs on the compositor while a tour points at
+# something; nothing else may run forever with nobody touching the page (the
+# logo's wave rests unless Pantheon is working: the owner, 2026-12-25).
+ENDLESS_ALLOWED = ("ck-halo-glow on ",)
 SETTINGS_IDLE_DRAW_CAP_MS = 1200
+# The home page at rest drew a frame every 16 ms (180 in 3 s) while anything
+# animated forever; at rest it draws only what changes.
+HOME_IDLE_FRAMES_CAP = 30
 
 
 def _cpu_and_memory(pid: int, seconds: float) -> dict:
@@ -757,5 +773,7 @@ def test_menus_and_hover_report_what_they_cost(served, tmp_path):
         assert not endless, f"{where}: endless animations at rest: {endless}"
     # Settings open, nobody touching it (the tour's halo over it): it drew
     # 2,261 ms in 3 s when the halo moved box-shadow over the blurred window.
+    frames = report["idle_home"].get("frames_drawn_in_3s", 0)
+    assert frames <= HOME_IDLE_FRAMES_CAP, f"the home page drew {frames} frames in 3 s with nobody touching it"
     idle = (shipped.get("settings") or {}).get("idle_open") or {}
     assert idle.get("draw_ms_in_3s", 0) <= SETTINGS_IDLE_DRAW_CAP_MS, f"Settings at rest drew {idle}"
