@@ -369,12 +369,21 @@ def check_workstation(run) -> str:
     """The agents' desktop, paired and answering the app (`--workstation`)."""
     if not run.args.workstation:
         return "the workstation was not asked about (--workstation)"
+    person, note = run.old_or_me(), ""
+    # An install upgraded from a version whose workstation was off keeps that
+    # answer (`D-2026-10-31-03`), so its admin switches it on, as here. A fresh
+    # one is on by itself, and being off there is a failure.
+    now = Client(run.base).ok("GET", "/api/version").get("version")
+    if (now != run.state.get("version", {}).get("version")
+            and person.ok("POST", "/api/workstation/check").get("state") == "off"):
+        person.ok("POST", "/api/auth/settings", body={"workstation_enabled": True})
+        note = "switched on after the upgrade, "
     deadline = time.monotonic() + 90
     while True:
-        said = run.old_or_me().ok("POST", "/api/workstation/check")
+        said = person.ok("POST", "/api/workstation/check")
         if said.get("state") == "up":
             inside = ((said.get("daemon") or {}).get("system") or {}).get("name")
-            return f"the workstation is paired and answers ({inside})"
+            return f"the workstation is {note}paired and answers ({inside})"
         if time.monotonic() > deadline:
             raise SmokeError(f"the workstation is {said.get('state')}: {_short(said.get('sentence'))}")
         time.sleep(3)
