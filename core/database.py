@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import asyncio
+import functools
 import os
 import re
 import logging
@@ -5845,6 +5846,39 @@ def _column_default_sql(column, bind):
     return None
 
 
+#: The Postgres advisory lock `init_db` holds: any number no one else uses.
+_INIT_LOCK = 0x50414E5448454F4E       # "PANTHEON"
+
+
+def _one_copy_at_a_time(work):
+    """Copies of Pantheon that start together on one Postgres database make and
+    upgrade it one after another. Side by side, each saw a table missing and
+    made it, and all but the first stopped with an error. The lock is the
+    database's own and goes with the connection, so a copy that dies in the
+    middle leaves none. Nothing on SQLite, which is one copy's file."""
+    @functools.wraps(work)
+    def run(*args, **kwargs):
+        if engine.dialect.name != "postgresql":
+            return work(*args, **kwargs)
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            held = False
+            try:
+                conn.exec_driver_sql("SET lock_timeout = '300s'")
+                conn.exec_driver_sql(f"SELECT pg_advisory_lock({_INIT_LOCK})")
+                held = True
+            except Exception as exc:  # noqa: BLE001 — go on as one copy alone would
+                logger.warning("Could not wait for another copy to set the database up: %s", exc)
+            finally:
+                conn.exec_driver_sql("RESET lock_timeout")
+            try:
+                return work(*args, **kwargs)
+            finally:
+                if held:
+                    conn.exec_driver_sql(f"SELECT pg_advisory_unlock({_INIT_LOCK})")
+    return run
+
+
+@_one_copy_at_a_time
 def init_db():
     """
     Initialize the database by creating all tables.
