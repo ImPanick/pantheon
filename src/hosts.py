@@ -45,7 +45,7 @@ import re
 import secrets
 import time
 import uuid
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -904,6 +904,7 @@ async def change(host: Dict[str, Any], command: str, *, root: bool = False) -> D
 #: often Pantheon tries to get back in meanwhile.
 GUARD_SECONDS = 120
 GUARD_RETRY_SECONDS = 3.0
+GUARD_RETRY_MOST = 15.0
 GUARD_GRACE_SECONDS = 45.0
 
 
@@ -924,23 +925,27 @@ async def change_guarded(host: Dict[str, Any], command: str, undo: str, *, root:
     waiting = result.pop("guard", None) == key
     if not waiting and not _lost(result):
         return result           # refused: it never ran
-    while waiting and time.monotonic() < ends - GUARD_RETRY_SECONDS:
+    for pause in _pauses() if waiting else ():
+        if time.monotonic() >= ends - GUARD_RETRY_SECONDS:
+            break
         kept = await change(host, f"@keep {key}", root=root)
         if kept.get("guard") == "kept":
             return {**result, "kept": True}     # and as it ended: a failed one failed, with the way in still open
         if kept.get("guard"):
             break
-        await asyncio.sleep(GUARD_RETRY_SECONDS)
+        await asyncio.sleep(max(0.0, min(pause, ends - time.monotonic())))
     # Pantheon could not get back in, or never heard how it ended: the host puts
     # it back, and is asked what it did once it answers.
     await asyncio.sleep(max(0.0, ends - time.monotonic()))
     give_up = time.monotonic() + GUARD_GRACE_SECONDS
     state: Dict[str, Any] = {}
-    while time.monotonic() < give_up:
+    for pause in _pauses():
+        if time.monotonic() >= give_up:
+            break
         state = await change(host, f"@state {key}", root=root)
         if state.get("guard") not in (None, "armed", "undoing"):
             break
-        await asyncio.sleep(GUARD_RETRY_SECONDS)
+        await asyncio.sleep(pause)
     if waiting and state.get("guard") == "kept":
         return {**result, "kept": True}         # it was kept, and only the word that it was got lost
     said = {"undone": "After it, Pantheon could not reach the host, so the host put it back by itself.",
@@ -952,6 +957,17 @@ async def change_guarded(host: Dict[str, Any], command: str, undo: str, *, root:
             "error": said or f"After it, Pantheon could not reach “{host.get('name')}”. The host puts it back by "
                              "itself, and has not answered yet.",
             "exit_code": 1, "put_back": state.get("guard") == "undone", "unknown": said is None}
+
+
+def _pauses() -> Iterator[float]:
+    """How long to wait between tries to get back in, longer each time: `sshd`
+    since 9.8 stops answering an address that keeps failing to sign in
+    (`PerSourcePenalties`: 5 seconds a failure, refused from 15), and that would
+    shut Pantheon out after the host had put the way in back."""
+    pause = GUARD_RETRY_SECONDS
+    while True:
+        yield pause
+        pause = min(pause * 2, GUARD_RETRY_MOST)
 
 
 async def guard_problem(host: Dict[str, Any], *, root: bool = False) -> Optional[str]:

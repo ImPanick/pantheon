@@ -259,14 +259,21 @@ def setup_infra_routes() -> APIRouter:
         user, admin, entry, body = got
         login = {"username": str(body.get("username") or "").strip(), "secret": str(body.get("secret") or "")}
         if body.get("item"):
-            db = SessionLocal()
+            by = "you (let Apollo in)"
+
+            def _mine():
+                db = SessionLocal()
+                try:
+                    item = V.for_use(db, user, str(body["item"]), by=by)
+                finally:
+                    db.close()
+                V.record_use(user, item, by=by)
+                return item
             try:
-                item = await V.resolve(db, user, str(body["item"]), by="you (let Apollo in)")
-                login = {"username": login["username"] or item["username"], "secret": item["secret"]}
+                item = await asyncio.to_thread(_mine)
             except V.VaultRefused as r:
                 return _refused(r.sentence, r.status)
-            finally:
-                db.close()
+            login = {"username": login["username"] or item["username"], "secret": item["secret"]}
         try:
             done = await W.open_up(user, entry, key=str(body.get("key") or ""), port=body.get("port") or 22, login=login,
                                    elevate=[str(x) for x in body.get("elevate") or []], origin=public_origin(request),

@@ -238,7 +238,7 @@ def lab(world, monkeypatch, tmp_path):  # noqa: F811
     from src import netagent_client as NC
     monkeypatch.setattr(NC, "_setting", lambda key: "")
     monkeypatch.setattr(H, "GUARD_SECONDS", 4)
-    monkeypatch.setattr(H, "GUARD_RETRY_SECONDS", 0.5)
+    monkeypatch.setattr(H, "GUARD_RETRY_SECONDS", 1.0)
     monkeypatch.setattr(H, "GUARD_GRACE_SECONDS", 15.0)
     S.make_ca()
     me = getpass.getuser()
@@ -694,6 +694,35 @@ def test_a_change_that_was_kept_is_not_called_put_back(monkeypatch):
     monkeypatch.setattr(H, "GUARD_RETRY_SECONDS", 0.3)
     got = _run(H.change_guarded({"name": "x"}, "a", "b"))
     assert got["kept"] is True and got["exit_code"] == 0 and "error" not in got
+
+
+def test_trying_to_get_back_in_does_not_get_pantheon_refused(monkeypatch):
+    """`sshd` since 9.8 adds 5 seconds for a sign-in that failed and, once 15 are
+    owed, answers that address nothing until all are served. Tried every 3
+    seconds, Pantheon was still shut out after the host had undone the change."""
+    now, owed, refused, back = [0.0], [0.0], [False], [False]
+
+    async def sleep(seconds):
+        now[0] += seconds
+
+    async def change(host, line, root=False):
+        now[0] += 0.5
+        if line.startswith("@guarded"):
+            return {"allowed": True, "exit_code": 0, "guard": json.loads(line[9:])["id"]}
+        if line.endswith("0" * 32):
+            return {"guard": "unknown"}
+        assert not (refused[0] and now[0] < owed[0]), f"refused at {now[0]}s"
+        if now[0] >= H.GUARD_SECONDS:
+            back[0] = True
+            return {"guard": "undone"}
+        owed[0] = max(owed[0], now[0]) + 5
+        refused[0] = owed[0] - now[0] >= 15
+        return {"error": "refused the certificate", "exit_code": 1}
+    monkeypatch.setattr(H, "change", change)
+    monkeypatch.setattr(H.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(H.asyncio, "sleep", sleep)
+    got = _run(H.change_guarded({"name": "x"}, "a", "b"))
+    assert back[0] and got["put_back"] is True
 
 
 def test_a_timer_survives_the_agent_that_held_it(timer, tmp_path):

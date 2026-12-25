@@ -717,6 +717,13 @@ async def resolve(db, owner: Optional[str], ref: Any, *, by: str = "agent",
         got = await _bw_for_use(owner, text[len(BW_PREFIX):].strip())
     else:
         got = for_use(db, owner, text, by=by if not agent else f"{agent} ({by})", agent=agent)
+    record_use(owner, got, by=by, session=session, agent=agent)
+    return got
+
+
+def record_use(owner: Optional[str], got: Dict[str, Any], *, by: str, session: Optional[str] = None,
+               agent: Optional[str] = None) -> None:
+    """What every use of a login leaves behind, whoever read it (`for_use`)."""
     note_chat_use(owner, session, got["id"])
     # `P27-08`. Every use is a row in the events table (`P14`, where the audit
     # trail lives): who, which item, by what, for which addresses — never a value.
@@ -724,7 +731,6 @@ async def resolve(db, owner: Optional[str], ref: Any, *, by: str = "agent",
     record_event("vault_use", name=got["label"], session_id=session, owner=owner,
                  detail={"item": got["id"], "by": by, "agent": agent or CHAT_AGENT,
                          "origins": got["origins"][:4]})
-    return got
 
 
 async def _bw_for_use(owner: Optional[str], item_id: str) -> Dict[str, Any]:
