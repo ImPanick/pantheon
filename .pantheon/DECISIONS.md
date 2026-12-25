@@ -4714,9 +4714,40 @@ nothing to keep a clock in, and the card says that rather than leave it to be fo
   an address, a sealed login and a card.
 - **Any command as root on a host.** It would let a plan do everything, and make the card the only thing
   between a poisoned page and root. The lines listed on the host stay the limit. Moving it is the owner's
-  choice to make, and none was built.
+  choice to make: he made it later the same day, for hosts a person picks (`D-2026-12-25-09`).
 - **Undoing the step that failed too.** Its undo may remove what stood there before it. The outcome names it
   instead.
+
+---
+
+## D-2026-12-25-09 — Any command as root, for approved plans, on hosts a person picks
+
+*Row `B2731`. The owner, 2026-12-25, asked whether a plan keeps to each host's list or may run anything as
+root on hosts he picks, with his look at the plan as the only safeguard: "Any root command".*
+
+**Decided:** a switch on each host, off by default. On a host with it on, a step of a plan a person approved
+may run any command as root. Every other host keeps its list, and so does everything that is not such a plan.
+
+### Why an account of its own
+
+Giving the change account all of `sudo` would have been one line. A fix, a playbook and Autopilot use that
+account too, and nobody was asked about those. With a third account the host tells them apart: only a
+certificate made for a plan's step opens it, and taking the switch back closes it at once, whether or not
+the machine was set up again. Over Tailscale SSH there is no certificate; the tailnet policy has to let that
+account in, and `docs/setup.md` says what that means.
+
+### Why the word has to be on the card
+
+The person's look is the safeguard, so what is root has to be where they look. A step runs from that account
+only if `sudo` stands in the text they were shown, and the card marks it. A command that builds the word as it
+runs gets the ordinary account and fails.
+
+### What stays
+
+The guard compiled into the host's gate still refuses what it refuses for everyone (formatting a disk, a
+restart, a new user account), and the hold file still stops everything. The first is
+now said before the card, not halfway through the plan. Neither is a wall against a plan that is root, which could
+remove them: `THREAT_MODEL.md` says so.
 
 ---
 

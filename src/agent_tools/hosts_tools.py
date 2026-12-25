@@ -325,13 +325,13 @@ async def run_host(content: Any, *, owner: Optional[str],
 
 def _audit(host: Dict[str, Any], owner: Optional[str], agent_id: Optional[str], step: int,
            command: str, result: Dict[str, Any], playbook: Optional[str] = None,
-           autopilot: Optional[Dict[str, Any]] = None) -> None:
+           autopilot: Optional[Dict[str, Any]] = None, tier: str = "change") -> None:
     """One step of a fix, in the hash-chained audit: the host, the exact
     command, who approved it (the person whose turn ran it), its exit code."""
     from src.events import record_access_audit
     record_access_audit("host_change", actor=owner or "", actor_id=str(agent_id or ""),
                         subject="host", subject_id=str(host.get("id") or ""),
-                        detail={"host": host.get("name"), "tier": "change", "step": step,
+                        detail={"host": host.get("name"), "tier": tier, "step": step,
                                 "command": command[:MAX_STEP_CHARS],
                                 "approved_by": (f"autopilot (window {autopilot['window_id']}, "
                                                 f"turned on by {autopilot['created_by']})"

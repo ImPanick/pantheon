@@ -135,7 +135,8 @@ def _way_in(e: Dict[str, Any], whole: List[Dict[str, Any]]) -> str:
     if e["host"]:
         ways.append(f"`host` can ask the machine itself (host “{e['host']}”)")
     if d["commands"]:
-        ways.append(f"commands in a `change` run on “{d['commands']['name']}”")
+        ways.append(f"commands in a `change` run on “{d['commands']['name']}”"
+                    + (", any of them as root with `sudo -n`" if d["commands"].get("host_root") else ""))
     if d["login"]:
         ways.append(f"`read` and `change` requests to it are signed in with the vault login “{d['login']['label']}” "
                     "(so are `shell_with_login` and the agent browser)")

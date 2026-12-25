@@ -53,10 +53,10 @@ export function wayInForm(e, logins, { took, cancel }) {
     const r = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/way-in/look`, { port: Number(port.value) || 22 });
     if (!r.ok) { say.textContent = r.sentence; return; }
     say.textContent = '';
-    ask(r.data.keys, r.data.elevate);
+    ask(r.data);
   };
 
-  const ask = (keys, may) => {
+  const ask = ({ keys, elevate: may, any_root: anyRoot }) => {
     const key = keys.find((k) => k.key.startsWith('ssh-ed25519')) || keys[0];
     const shown = _el('p', 'infra-way-in-key');
     shown.append('It showed this key: ', _el('code', '', key.fingerprint),
@@ -75,14 +75,19 @@ export function wayInForm(e, logins, { took, cancel }) {
     root.spellcheck = false;
     root.value = may.join('\n');
     root.placeholder = '/usr/bin/systemctl restart nginx';
+    const any = _el('input');
+    Object.assign(any, { type: 'checkbox', checked: anyRoot });
+    const all = _el('label', 'hosts-check');
+    all.append(any, _el('span', '', 'Any command, in a plan I approve'));
     const more = _el('details', 'infra-more');
-    more.open = !!may.length;
+    more.open = anyRoot || !!may.length;
     more.append(_el('summary', '', 'What it may run as root'),
-      _el('p', 'infra-hint', 'One command a line, by its full path. Without any, Apollo changes only what an ordinary account can. Each still waits for your yes.'), root);
+      _el('p', 'infra-hint', 'One command a line, by its full path. Without any, Apollo changes only what an ordinary account can. Each still waits for your yes.'), root, all,
+      _el('p', 'infra-hint', 'With this on, a plan can do anything to this machine once you press Go, so read it first. Fixes and Autopilot still keep to the list.'));
     const go = _btn('This is my machine. Let Apollo in', async () => {
       go.disabled = true;
       say.textContent = `Signing in to ${e.name} once and setting it up. This takes up to a minute…`;
-      const body = { key: key.key, port: Number(port.value) || 22, elevate: root.value.split('\n').map((l) => l.trim()).filter(Boolean) };
+      const body = { key: key.key, port: Number(port.value) || 22, any_root: any.checked, elevate: root.value.split('\n').map((l) => l.trim()).filter(Boolean) };
       if (pick.value) body.item = pick.value;
       else Object.assign(body, { username: user.value.trim(), secret: secret.value });
       secret.value = '';

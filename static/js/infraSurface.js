@@ -231,7 +231,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
     const wrap = el('span', 'infra-login');
     const form = () => wrap.replaceChildren(wayInForm(e, _data.logins, { took: _took, cancel: () => _render() }));
     wrap.append(el('span', '', !e.host ? 'Not let in to this machine yet'
-      : e.host_changes ? 'Can look at this machine, and run a command on it when you say yes' : 'Can look at this machine and change nothing'),
+      : e.host_changes ? `Can look at this machine, and run ${e.host_root ? 'any command, as root too, in a plan you approve' : 'a command on it when you say yes'}` : 'Can look at this machine and change nothing'),
     btn(e.host ? 'Set up again' : 'Let Apollo in', form));
     return wrap;
   }

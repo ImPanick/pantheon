@@ -2316,9 +2316,21 @@ there. Select it and press *Let Apollo in*: Pantheon shows the machine's key, yo
 say it is the right one and choose a login that is root or may use sudo, and it
 signs in once and makes its own accounts. It uses a certificate from then on and
 not that login. The commands Apollo may run as root are the lines you list there;
-nothing else runs as root. For something with no shell and a web page or API
+nothing else runs as root unless you tick the box below. For something with no shell and a web page or API
 instead, linking a login is enough. If its certificate is self-signed, press
 *Look at it* beside the certificate and trust the one you see.
+
+**Any command as root, on the machines you pick.** Under *What it may run as
+root* (and in Settings → Host access) is *Any command, in a plan I approve*. It is
+off until you tick it, machine by machine. With it on, a plan can do any setup
+there, and reading it before you press *Go* is the only check, so the card marks
+each step that runs as root and says so at the top. Only plans get this: a single
+fix, a playbook and Autopilot keep to the list. Some commands are refused on every
+machine whoever asks, such as formatting a disk, a restart or adding a user
+account. Do those yourself. Try it on a spare machine first.
+A machine set up earlier needs *Set up again* once. Untick the box and Pantheon
+stops using it at once; *Set up again* then removes it from the machine too.
+Giving the machine to another person or a group unticks it as well.
 
 **What happens when you ask for a change.** Apollo reads first, then puts one
 plan in front of you: each step on the thing it changes, numbered on the map,
@@ -2426,6 +2438,10 @@ which account, so Pantheon holds no key for them.
             "dst": ["tag:server"], "users": ["pantheon-diag"]}]
    ```
 
+   Add `pantheon-change` to `users` for changes you approve, and
+   `pantheon-root` only for a host where *Plans I approve may run any command
+   as root* is on.
+
 4. Add the host with *Reached by* Tailscale SSH, its tailnet name and that
    login, press **Fetch** for its key (read through the tailnet), compare it
    on the machine, save, then press **Setup script** and run it there as root
@@ -2434,7 +2450,10 @@ which account, so Pantheon holds no key for them.
 
 Tailscale SSH does not go through `sshd`, so no command is forced on the
 host: Pantheon sends only `pantheon-diag` and its question, and the account
-being unprivileged is what limits it. The SSH key exchange is still hybrid
+being unprivileged is what limits it. `pantheon-root` is not unprivileged, so
+on the hosts where you allow it, anything that carries `tag:pantheon` on your
+tailnet is root there. Prefer an SSH host for that, where a certificate forces
+the gate. The SSH key exchange is still hybrid
 or nothing, on top of WireGuard's own hybrid ML-KEM handshake, which needs
 Tailscale 1.106 or newer on the host (`tailscale version` there; Pantheon
 cannot read a peer's version).
@@ -2503,7 +2522,9 @@ and proposes the next fix if it is not fixed.
   guard, and may run as root only what you list under *Fixes may run as
   root*, one command per line, written into
   `/etc/sudoers.d/pantheon-change` (re-run the setup script after changing
-  the list). A runner makes changes only when started with
+  the list). *Plans I approve may run any command as root* adds a third
+  account, `pantheon-root`, for plans from the Network page only
+  ([above](#network--build-it-by-dragging-then-ask-apollo-to-run-it)). A runner makes changes only when started with
   `--allow-change`.
 - **Playbooks:** under the host, *Playbooks* ticks named fixes (restart a
   service, trim the journal, start a Proxmox VM or container, restart a

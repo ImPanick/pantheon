@@ -39,6 +39,7 @@ export function planCard(plan, { pick = null } = {}) {
   const card = plan.card || {};
   const box = _el('div', 'infra-plan');
   if (card.problem) box.appendChild(_el('p', 'infra-plan-problem', card.problem));
+  if (card.root) box.appendChild(_el('p', 'infra-plan-line infra-plan-note', card.root));
   const steps = _el('ol', 'infra-plan-steps');
   _list(card.steps).forEach((s, i) => {
     const got = stepState(plan, i + 1);

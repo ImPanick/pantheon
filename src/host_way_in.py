@@ -85,7 +85,8 @@ async def look(owner: str, entry: Dict[str, Any], port: Any, *, admin: bool) -> 
     except (H.HostError, S.SSHError) as e:
         raise WayInRefused(str(e)) from None
     there = await asyncio.to_thread(_mine, owner, entry, admin)
-    return {"keys": keys, "elevate": ((there or {}).get("options") or {}).get("elevate") or []}
+    options = (there or {}).get("options") or {}
+    return {"keys": keys, "elevate": options.get("elevate") or [], "any_root": options.get("any_root") is True}
 
 
 # The script arrives on standard input, by its length, and then the password on a
@@ -159,7 +160,7 @@ def _why(name: str, who: str, code: int, said: str, host: Dict[str, Any]) -> str
 
 
 async def open_up(owner: str, entry: Dict[str, Any], *, key: str, port: Any, login: Dict[str, str], elevate: List[str],
-                  origin: str, admin: bool) -> Dict[str, Any]:
+                  origin: str, admin: bool, any_root: bool = False) -> Dict[str, Any]:
     """Set up `entry`'s machine with `login`, once: `{host, sentence}`, or
     `WayInRefused` with nothing left behind."""
     if not login.get("username") or not login.get("secret"):
@@ -173,9 +174,11 @@ async def open_up(owner: str, entry: Dict[str, Any], *, key: str, port: Any, log
     made = there is None
     before = None if made else {"backend": "ssh", "address": there["address"], "port": there["options"].get("port"),
                                 "host_key": there["options"].get("host_key"),
-                                "elevate": there["options"].get("elevate") or []}
+                                "elevate": there["options"].get("elevate") or [],
+                                # Taking it back holds, whatever became of the setup.
+                                "any_root": any_root and there["options"].get("any_root") is True}
     try:
-        data = {"backend": "ssh", "address": entry["at"], "port": port, "host_key": key, "elevate": elevate}
+        data = {"backend": "ssh", "address": entry["at"], "port": port, "host_key": key, "elevate": elevate, "any_root": any_root}
         if made:
             taken = {h["name"] for h in await asyncio.to_thread(H.list_hosts, None, admin=True)}
             base, n = _named(entry["name"]), 2
@@ -199,10 +202,12 @@ async def open_up(owner: str, entry: Dict[str, Any], *, key: str, port: Any, log
         if made:
             await asyncio.to_thread(H.delete_host, host["id"])
         else:       # the way in it had is the way in it keeps
-            await asyncio.to_thread(H.save_host, before, there["id"])
+            kept = await asyncio.to_thread(H.save_host, before, there["id"])
+            await asyncio.to_thread(H.audit_root, owner, kept, there)
         raise WayInRefused(str(e) if isinstance(e, (WayInRefused, S.SSHError)) else "SSH could not start here.") from None
     await asyncio.to_thread(H._audit, "host_registered" if made else "host_changed", owner, host,
                             detail={"backend": "ssh", "how": "let in from the map, with a login used once"})
+    await asyncio.to_thread(H.audit_root, owner, host, there)
     changes = await asyncio.to_thread(H.may_change, host, owner, admin=admin)
     return {"host": host["name"], "sentence": f"Apollo is in. It answers {len(answered.get('verbs') or [])} questions about “{entry['name']}”"
             + (", and runs a command there only when you say yes to it." if changes else

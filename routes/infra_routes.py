@@ -270,7 +270,7 @@ def setup_infra_routes() -> APIRouter:
         try:
             done = await W.open_up(user, entry, key=str(body.get("key") or ""), port=body.get("port") or 22, login=login,
                                    elevate=[str(x) for x in body.get("elevate") or []], origin=public_origin(request),
-                                   admin=admin)
+                                   admin=admin, any_root=body.get("any_root") is True)
         except W.WayInRefused as r:
             return _refused(r.sentence)
         return await _do(request, lambda db, who: done["sentence"])

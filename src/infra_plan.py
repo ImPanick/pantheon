@@ -42,6 +42,12 @@ scope holds, a host is changed only by whom its owner lets, a login is used only
 by the agents it is granted to and only at an address it names, and a locked
 vault is locked. Everything is asked for before the first step runs, so a plan
 that can't finish for one of those reasons changes nothing.
+
+ONE THING A PERSON CAN WIDEN (`B2731`): on a machine they pick, a plan they
+approve may run any command as root, not only the lines listed for it. The step
+says so on the card, runs from an account only such a step signs in to, and a
+card from before they turned that on does not count for it. A fix, a playbook
+and Autopilot keep the list everywhere.
 """
 
 from __future__ import annotations
@@ -55,6 +61,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from netagent import guard
 from src import infra as I
 from src import infra_request as R
 
@@ -128,6 +135,10 @@ def _act(raw: Any, what: str) -> Dict[str, Any]:
         if any(f"{{{slot}}}" in text for slot in ("user", "secret", "otp")):
             raise PlanRefused(f"{what} puts a login in a command, where it would be seen on that machine. A login "
                               "goes only in a request to the thing it is linked to.")
+        # What every host's own gate refuses, whoever asks: said now, not halfway.
+        verdict = guard.check(text)
+        if not verdict.allowed:
+            raise PlanRefused(f"{what} would be refused on any machine. {verdict.reason}")
         return {"do": text}
     if not raw.get("request") and not raw.get("path"):
         raise PlanRefused(f"{what} does nothing: it needs “do” with a command, or “request” like “POST /api/rules”. What "
@@ -296,7 +307,13 @@ def new_entries(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> List[Dict[
 Fit = Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]
 
 
-def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> Fit:
+#: A command that asks to be root. On a machine whose owner lets plans do that,
+#: only a command with this word in it, as the card shows it, runs from the
+#: account that may (`host_ssh.ROOT_USER`): one that hid it would find no rights.
+_ROOT = re.compile(r"\bsudo\b")
+
+
+def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool = False) -> Fit:
     """`(new things, each step with what it runs on, each check)` or
     `PlanRefused`, saying what is there instead. Reads only the map: the card and
     the run both ask it."""
@@ -320,6 +337,7 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> Fit:
             if ways["commands"] is None:
                 raise PlanRefused(_no_commands(entry, what))
             out["machine"] = ways["commands"]
+            out["root"] = bool(ways["commands"].get("host_root") and _ROOT.search(act["do"]))
         elif act.get("request"):
             if not entry.get("url"):
                 signs_in = [f"“{e['name']}”" for e in whole if e.get("url") and doors(e, by_id)["login"]][:6]
@@ -338,6 +356,9 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> Fit:
         if step.get("undo"):
             s["undo"] = _on({"on": step["on"], **step["undo"]}, f"The undo of step {n}")
         s["timer"] = bool(step.get("do") and step.get("undo", {}).get("do") and _risky(step))
+        if s["timer"] and s["root"] != s["undo"]["root"] and not going_back:
+            raise PlanRefused(f"Step {n} has a timer on “{s['machine']['name']}”, which runs it and its undo from one account. "
+                              "Write `sudo -n` in both or in neither.")
         steps.append(s)
     return new, steps, [_on(c, f"Check {n}") for n, c in enumerate(plan["check"], 1)]
 
@@ -357,15 +378,20 @@ def _acts(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> List[Dic
 
 
 def targets(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> List[List[Any]]:
-    """`[is it new, digest]` for every step, undo and check, in order."""
-    return [[bool(a["entry"].get("ghost")), _target(a, bool(a["entry"].get("ghost")))] for a in _acts(steps, checks)]
+    """`[is it new, digest, may it be root]` for every step, undo and check, in
+    order."""
+    return [[bool(a["entry"].get("ghost")), _target(a, bool(a["entry"].get("ghost"))), bool(a.get("root"))]
+            for a in _acts(steps, checks)]
 
 
 def _moved(seen: Any, acts: List[Dict[str, Any]]) -> Optional[str]:
     """The sentence for what is not what the card showed, or None."""
     if not isinstance(seen, list) or len(seen) != len(acts):
         return "This plan was not shown on a card, so it does not run."
-    for (new, digest), a in zip(seen, acts):
+    for (new, digest, root), a in zip(seen, acts):
+        if a.get("root") and not root:
+            return (f"“{a['machine']['name']}” lets a plan run any command as root now, and did not when you saw this "
+                    "plan. Ask for the plan again and look at it.")
         if _target(a, new) != digest:
             return (f"“{a['entry']['name']}” is not what it was when you saw this plan: its address, its login or the "
                     "machine under it is another now. Ask for the plan again and look at it.")
@@ -386,7 +412,8 @@ def _where(act: Dict[str, Any]) -> str:
     thing itself, or the address and the login's name."""
     if act.get("do"):
         machine = act["machine"]
-        return f"on “{machine['name']}”" if machine["id"] != act["entry"]["id"] else ""
+        return ", ".join([f"on “{machine['name']}”"] * (machine["id"] != act["entry"]["id"])
+                         + ["as root"] * bool(_ROOT.search(act["do"])))
     if not act.get("request"):
         return ""
     return f"to {act['entry']['url']}" + (f", signed in with “{act['login']['label']}”" if act.get("login") else "")
@@ -407,6 +434,7 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> Dict[str, Any]:
             "note": ("Puts itself back if Pantheon can't get in after it." if s["timer"] else
                      "If this cuts Pantheon off from it, it can't be put back from here." if risky else ""),
         })
+    root = list(dict.fromkeys(a["machine"]["name"] for a in _acts(steps, checks) if a.get("root")))
     no_way_back = [n for n, s in enumerate(steps, 1) if not s.get("undo")]
     return {
         "kind": "infra_plan", "title": plan["title"], "steps": rows, "logins": logins,
@@ -415,6 +443,8 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> Dict[str, Any]:
         "checks": [c["entry"]["name"] + (f": {say(c)}" + (f" {_where(c)}" if _where(c) else "")
                                          if c.get("do") or c.get("request") else " is up") for c in checks],
         "targets": targets(steps, checks),
+        "root": (f"On {' and '.join(f'“{n}”' for n in root)} you let a plan run any command as root, so what you see here is "
+                 "the only check." if root else ""),
         "back": ("If a step or a check fails, the steps before it are put back."
                  + (f" Step{'s' if len(no_way_back) > 1 else ''} {', '.join(map(str, no_way_back))} can't be: no way was "
                     "given." if no_way_back else "")),
@@ -535,13 +565,14 @@ def waiting(owner: Optional[str]) -> List[Dict[str, Any]]:
 _SUDO = re.compile(r"(?:^|[;&|(]\s*)sudo((?:\s+-[a-zA-Z]+)*)\s+([^;&|()<>]+)")
 
 
-def _root_problem(host: Dict[str, Any], name: str, command: str) -> Optional[str]:
+def _root_problem(host: Dict[str, Any], act: Dict[str, Any]) -> Optional[str]:
     """A command run as root that this machine would refuse, before anything
     runs: its change account may run as root only the lines its owner listed
     (`host_ssh.elevate_of`), so a plan would stop there halfway."""
-    if host.get("backend") not in ("ssh", "tailscale"):
-        return None
     from src import host_ssh as S
+    if host.get("backend") not in ("ssh", "tailscale") or act.get("root"):
+        return None
+    name, command = act["machine"]["name"], act["do"]
 
     def _same(line: str) -> str:
         first, _, rest = " ".join(line.split()).partition(" ")
@@ -549,8 +580,9 @@ def _root_problem(host: Dict[str, Any], name: str, command: str) -> Optional[str
     may = [_same(line) for line in S.elevate_of(host)]
     for _, line in _SUDO.findall(command):
         if _same(line) not in may:
-            return (f"“{line.strip()[:200]}” would run as root on “{name}”, which its owner has not allowed. They add that "
-                    "exact line, by its full path, under “Set up again” in its details on the Network page.")
+            return (f"“{line.strip()[:200]}” would run as root on “{name}”, which its owner has not allowed. Under “Set up "
+                    "again” in its details on the Network page they add that exact line, by its full path, or let the plans "
+                    "they approve run any command as root there.")
     return None
 
 
@@ -593,22 +625,22 @@ class _Run:
                 problem = await asyncio.to_thread(self._login_problem, a)
                 if problem:
                     return problem
-        machines = {a["machine"]["host"]: any(s.get("timer") and s["machine"]["host"] == a["machine"]["host"]
-                                              for s in steps) for a in acts if a.get("machine")}
-        for name, timer in machines.items():
+        for name in dict.fromkeys(a["machine"]["host"] for a in acts if a.get("machine")):
             try:
                 host = await asyncio.to_thread(H.pick, name, self.owner, admin=self.admin)
             except H.HostError as e:
                 return str(e)
             if not await asyncio.to_thread(H.may_change, host, self.owner, admin=self.admin):
                 return (f"This account may not change “{name}”. Its owner, holding “Fix hosts”, or an admin does.")
-            for a in acts:
-                if a.get("machine") and a["machine"]["host"] == name:
-                    problem = await asyncio.to_thread(_root_problem, host, a["machine"]["name"], a["do"])
-                    if problem:
-                        return problem
-            if timer:
-                problem = await H.guard_problem(host)
+            here = [a for a in acts if a.get("machine") and a["machine"]["host"] == name]
+            for a in here:
+                problem = await asyncio.to_thread(_root_problem, host, a)
+                if problem:
+                    return problem
+            # The account a plan is root from, and a timer, are there once the
+            # host's setup was run again: asked now, not halfway.
+            for root in {bool(a.get("root")) for a in here if a.get("timer") or a.get("root")}:
+                problem = await H.guard_problem(host, root=root)
                 if problem:
                     return problem
         return None
@@ -664,8 +696,11 @@ class _Run:
             host = await asyncio.to_thread(H.pick, act["machine"]["host"], self.owner, admin=self.admin)
         except H.HostError as e:
             return {"ok": False, "said": str(e)}
-        result = await (H.change_guarded(host, command, timer_undo) if timer_undo else H.change(host, command))
-        await asyncio.to_thread(_audit, host, self.owner, self.agent, act.get("n", 0), command, result)
+        root = bool(act.get("root"))
+        result = await (H.change_guarded(host, command, timer_undo, root=root) if timer_undo else
+                        H.change(host, command, root=root))
+        await asyncio.to_thread(_audit, host, self.owner, self.agent, act.get("n", 0), command, result,
+                                **({"tier": "root"} if root else {}))
         code = result.get("exit_code")
         ok = not result.get("error") and code == 0
         out = "\n".join(t for t in ((result.get("output") or "").rstrip(), (result.get("stderr") or "").rstrip()) if t)
@@ -912,7 +947,7 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
     plan, results, saved, made, session_id, whole, shown_card = await asyncio.to_thread(_db, read)
     names = {I.key_of(e["name"]) for e in whole}
     try:
-        _, steps, _ = fit({**plan, "add": [a for a in plan["add"] if I.key_of(a["name"]) not in names], "check": []}, whole)
+        _, steps, _ = fit({**plan, "add": [a for a in plan["add"] if I.key_of(a["name"]) not in names], "check": []}, whole, going_back=True)
     except PlanRefused as e:
         raise I.InfraRefused(f"It can't be put back from here any more. {e}", 409) from None
     run = _Run(owner, session_id, None, None)
@@ -925,7 +960,11 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
         if gone:
             raise I.InfraRefused(f"Undoing it on “{s['entry']['name']}” needs {{{gone[0]}}}, a one-time value that was "
                                  "not kept. Ask Apollo to plan the way back.", 409)
-    seen = [t for t, a in zip(shown_card.get("targets") or [], _acts(steps, [])) if any(a is s["undo"] for s in need)]
+    flags = list(zip(shown_card.get("targets") or [], _acts(steps, [])))
+    for (_, _, root), a in flags:
+        if not root:        # it ran from the account that has the list, and goes back from there
+            a["root"] = False
+    seen = [t for t, a in flags if any(a is s["undo"] for s in need)]
     problem = _moved(seen, [s["undo"] for s in steps if any(s is n for n in need)])
     if problem:
         raise I.InfraRefused(f"Nothing was changed. {problem}", 409)

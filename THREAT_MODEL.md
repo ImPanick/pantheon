@@ -172,7 +172,19 @@ time the plan runs or is put back, nothing runs. A letter that can't be seen on 
   logind ends what an account left behind can keep no timer, and says so before anything runs.
 - *Afterwards* each step is a row in the access audit (`host_change`, `infra_request`), and *Put it back* undoes a plan.
 
-*What is left.* A login for a web API has whatever rights that API gives it, and Pantheon can't narrow them: link one
+- *Any command as root* (`B2731`, `D-2026-12-25-09`) is the one thing here that widens a rule, and it is off. A person who
+  may set the host up turns it on for that host, never a tool or a token, and turning it on or off is a row in the access
+  audit. It covers steps of an approved plan and nothing else: they run from an account of their own (`pantheon-root`),
+  which only a certificate made for such a step signs in to, so a fix, a playbook and Autopilot still meet the list in the
+  host's sudoers file. A step gets that account only when the word `sudo` stands in it on the card, which marks it; one that
+  hides it finds no rights. A card shown before it was turned on does not count for it, and once it is off no step
+  starts from that account, before the host is set up again. Giving the host to someone else turns it off. The hold file and the guard are asked first as always.
+
+*What is left.* On a host with *any command as root* the card is the only thing between what a model wrote and root there.
+A person who presses Go without reading it has no other limit, a plan can remove the hold file or the gate itself, and
+anyone who can sign as Pantheon's certificate authority can be root on that host and not only run its list. Over
+Tailscale SSH no certificate forces the gate, so there it is every machine the tailnet policy lets in as `pantheon-root`. On a group's
+host it holds for every member the group lets change it. A login for a web API has whatever rights that API gives it, and Pantheon can't narrow them: link one
 that can do no more than you would let a plan do. A web API has no timer, so a request that cuts Pantheon off stays
 until someone undoes it at the machine, and the card says so. Which commands touch the network is judged by name
 (`NETWORK_WORDS`); one that hides it gets no timer. `infra read` sends GET or HEAD without a card, and a service that
@@ -185,7 +197,7 @@ and runs the Host Access setup script there. The machine's keys are read first a
 yes to the one shown; that key is pinned. A password goes to `ssh` through its askpass door in that one process's
 environment and to `sudo` on standard input, a key sits in a private folder while the call lasts, and one typed there is
 not kept. It takes a signed-in person: no tool, token or schedule can. What it grants is what the script grants, with
-root for the lines the person listed. A host it made is removed again if anything fails.
+root for the lines the person listed, or for any command in an approved plan where they tick that. A host it made is removed again if anything fails.
 
 ## Host Access (`B2660`–`B2685`, `D-2026-12-22-02` to `-07`)
 
@@ -198,7 +210,8 @@ Apollo reaches a person's own machines in two tiers, and the host, not Pantheon,
 - **Change** runs through the host's own gate (`netagent/change.py`): the `/etc/pantheon/hold` file
   refuses everything, the compiled guard is asked, and the command runs as an unprivileged change
   account that reaches root only through the sudoers lines its setup script wrote (the owner's list
-  and every line the host's playbooks can produce, never a shell or a wildcard).
+  and every line the host's playbooks can produce, never a shell or a wildcard). A host whose owner
+  lets approved plans run any command as root has a third account for those alone (`B2731`, above).
 
 **Ways in, and what Pantheon holds.** SSH certificates: an Ed25519 CA sealed in settings, 5-minute
 certificates with `force-command` to the tier's gate, `source-address` when set, revoked through a

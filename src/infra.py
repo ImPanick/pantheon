@@ -931,6 +931,7 @@ def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[st
         host = host_at(hosts, at)
         e["host"] = host["name"] if host else None
         e["host_changes"] = bool(host) and may_change[host["name"]]
+        e["host_root"] = bool(host) and (host.get("options") or {}).get("any_root") is True
         e["login"], e["login_missing"] = _login_for(e, r, items, usable, net, net_logins), False
         if r.login and r.login not in {i.id for i in items}:
             e["login_missing"] = True

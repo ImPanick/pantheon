@@ -5058,6 +5058,11 @@
               <label class="git-settings-field"><span>Fixes may run as root (one per line)</span>
                 <textarea id="hosts-elevate" rows="3" spellcheck="false" autocomplete="off" placeholder="/usr/bin/systemctl restart nginx&#10;/usr/bin/journalctl --vacuum-time=7d"></textarea></label>
             </div>
+            <!-- `B2731`. Per host: an approved plan may run anything as root. -->
+            <div id="hosts-any-root-row">
+              <label class="hosts-check"><input type="checkbox" id="hosts-any-root" aria-describedby="hosts-any-root-why"> <span>Plans I approve may run any command as root</span></label>
+              <div class="admin-toggle-sub" id="hosts-any-root-why">For changes Apollo plans on the Network page. Once you press Go such a plan can do anything to this machine, so read it first. Fixes and Autopilot keep to the list above. Run the setup script again after changing this.</div>
+            </div>
             <div class="git-settings-row">
               <label class="git-settings-field" id="hosts-secret-field"><span>Token</span>
                 <input id="hosts-secret" type="password" autocomplete="new-password" spellcheck="false"></label>

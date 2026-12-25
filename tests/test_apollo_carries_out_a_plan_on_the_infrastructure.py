@@ -242,7 +242,7 @@ def lab(world, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(H, "GUARD_GRACE_SECONDS", 15.0)
     S.make_ca()
     me = getpass.getuser()
-    for tier in ("diag", "change"):
+    for tier in ("diag", "change", "root"):
         monkeypatch.setitem(S.USERS, tier, me)
     gate = tmp_path / "pantheon-change"
     gate.write_text(f"#!/bin/sh\nHOME={tmp_path / 'home'} exec {sys.executable} -I -c \"import sys; "
@@ -683,7 +683,7 @@ def test_a_host_that_ends_what_an_account_left_behind_keeps_no_timer(timer, monk
 
 def test_a_change_that_was_kept_is_not_called_put_back(monkeypatch):
     """The word that it was kept got lost on the way; the host still knows."""
-    async def change(host, line):
+    async def change(host, line, root=False):
         if line.startswith("@guarded"):
             return {"allowed": True, "exit_code": 0, "output": "ok", "guard": json.loads(line[9:])["id"]}
         if line.endswith("0" * 32):
@@ -1013,3 +1013,161 @@ def test_the_suite_scores_a_call_as_pantheon_would(monkeypatch, capsys):
     monkeypatch.setattr(suite, "ask", answer)
     assert suite.main(["--url", "http://x", "--formats", "turn", "--sizes", "3"]) == 0
     assert "acting   3/4 calls Pantheon would carry out" in capsys.readouterr().out
+
+
+# ── any command as root, on a machine a person picked (`B2731`) ─────────────
+
+def _rack():
+    return next(h for h in H.list_hosts(None, admin=True) if h["name"] == "rack-box")
+
+
+def _signed(monkeypatch):
+    """Every certificate made from here on, by its tier: which account a command ran from."""
+    tiers, real = [], S.sign
+    monkeypatch.setattr(S, "sign", lambda public, host, tier: tiers.append(tier) or real(public, host, tier))
+    return tiers
+
+
+def _any_root(lab, on=True):
+    H.save_host({"any_root": on}, _rack()["id"])
+    with open(lab["who"], "a") as f:       # what the setup, run again, writes on the machine
+        f.write(S.principal(_rack(), "root") + "\n")
+
+
+def _root_plan(lab, *more):
+    f = lab["dir"] / "as-root"
+    return f, _change({"on": "Rack", "do": f"sudo mkdir {f}", "undo": f"sudo rmdir {f}"}, *more)
+
+
+def test_a_plan_runs_any_command_as_root_only_where_its_person_said_so(lab, monkeypatch):
+    f, plan = _root_plan(lab, {"on": "Rack", "do": f"touch {lab['dir'] / 'plain'}"})
+    no = _tool(plan)
+    assert no["exit_code"] == 1 and "its owner has not allowed" in no["output"] and not f.exists()
+
+    _any_root(lab)
+    tiers = _signed(monkeypatch)
+    card = P.shown(P.parse(plan), "ada")
+    assert card["root"] == ("On “Rack” you let a plan run any command as root, so what you see here is the only check.")
+    assert [s["where"] for s in card["steps"]] == ["as root", ""]
+    assert "any of them as root" in _tool({"action": "show", "name": "Rack"})["output"]
+    done = _tool(plan)
+    assert done["exit_code"] == 0 and f.is_dir(), done
+    assert [t for t in tiers if t != "diag"] == ["root", "root", "change"], "asked first, then the step; the other keeps its account"
+    ran = [kw["detail"] for a, kw in lab["audit"] if a == "host_change"]
+    assert [d["tier"] for d in ran] == ["root", "change"]
+
+
+def test_a_yes_from_before_it_was_turned_on_or_after_it_was_taken_back_runs_nothing_as_root(lab, monkeypatch):
+    f, plan = _root_plan(lab)
+    parsed = P.parse(plan)
+    before = P.shown(parsed, "ada")["targets"]
+    _any_root(lab)
+    late = _run(P.carry_out(parsed, owner="ada", seen=before))
+    assert not late["ok"] and "did not when you saw this" in late["text"] and not f.exists()
+    after = P.shown(parsed, "ada")["targets"]
+    H.save_host({"any_root": False}, _rack()["id"])
+    gone = _run(P.carry_out(parsed, owner="ada", seen=after))
+    assert not gone["ok"] and "its owner has not allowed" in gone["text"] and not f.exists()
+    refused = _run(H.change(_rack(), f"sudo mkdir {f}", root=True))
+    assert refused["refused"] and not f.exists(), "no certificate for that account without it"
+
+
+def test_a_fix_and_a_step_that_hides_sudo_never_get_the_root_account(lab, monkeypatch):
+    _any_root(lab)
+    tiers = _signed(monkeypatch)
+    _run(H.change(_rack(), f"sudo touch {lab['dir'] / 'fix'}"))
+    assert tiers == ["change"], "a fix, a playbook and Autopilot run from the account that has the list"
+    f = lab["dir"] / "hidden"
+    plan = _change({"on": "Rack", "do": f"s=su; ${{s}}do touch {f}"})
+    assert P.shown(P.parse(plan), "ada")["root"] == ""
+    del tiers[:]
+    _tool(plan)
+    assert set(tiers) == {"change"}
+
+
+def test_a_machine_not_set_up_again_says_so_before_anything_runs(lab):
+    H.save_host({"any_root": True}, _rack()["id"])
+    first = lab["dir"] / "first"
+    _, plan = _root_plan(lab)
+    plan["steps"].insert(0, {"on": "Rack", "do": f"touch {first}"})
+    no = _tool(plan)
+    assert no["exit_code"] == 1 and "Run its setup script there" in no["output"] and not first.exists()
+
+
+def test_a_risky_step_as_root_keeps_its_timer_under_the_same_account(lab, monkeypatch):
+    _any_root(lab)
+    tiers = _signed(monkeypatch)
+    f = lab["dir"] / "sshd_root"
+    ok = _tool(_change({"on": "Rack", "do": f"sudo touch {f} && echo sshd", "undo": f"sudo rm {f}"}))
+    assert ok["exit_code"] == 0 and f.exists() and set(tiers) == {"root"}, (ok, tiers)
+
+
+@pytest.mark.parametrize("do, undo", [("s=su; ${{s}}do touch {f} && echo sshd", "sudo rm {f}"), ("sudo touch {f} && echo sshd", "rm {f}")])
+def test_a_timer_never_lends_the_root_account_to_a_half_that_does_not_say_so(lab, do, undo):
+    _any_root(lab)
+    f = lab["dir"] / "half"
+    plan = _change({"on": "Rack", "do": do.format(f=f), "undo": undo.format(f=f)})
+    assert "in both or in neither" in T.card_summary(json.dumps(plan), "ada")["problem"]
+    no = _tool(plan, shown={"targets": [[False, "x", True], [False, "x", True]]})
+    assert no["exit_code"] == 1 and "in both or in neither" in str(no) and not f.exists()
+
+
+def test_a_plan_from_before_the_switch_goes_back_from_the_account_it_ran_from(lab, monkeypatch):
+    f, plan = _root_plan(lab)
+    mk, rm = shutil.which("mkdir"), shutil.which("rmdir")
+    H.save_host({"elevate": [f"{mk} {f}", f"{rm} {f}"]}, _rack()["id"])
+    done = _tool(plan)
+    assert done["exit_code"] == 0 and f.is_dir(), done
+    _any_root(lab)
+    tiers = _signed(monkeypatch)
+    row = P.listing(lab["db"], "ada")[0]
+    assert "put back" in _run(P.put_back("ada", row["id"])) and not f.exists()
+    assert set(tiers) == {"change"}
+
+
+def test_what_every_machine_refuses_is_said_before_the_card(lab):
+    _any_root(lab)
+    no = _tool(_change({"on": "Rack", "do": "sudo mkfs.ext4 /dev/sdb1"}))
+    assert no["exit_code"] == 1 and "would be refused on any machine" in no["error"]
+
+
+def test_the_setup_gives_the_root_account_only_where_it_was_asked_for(lab, tmp_path):
+    host = _rack()
+    plain = S.setup_script(host, "http://x")
+    assert "ALL=(ALL)" not in plain and "useradd --system --create-home --home-dir /var/lib/pantheon-root" not in plain
+    assert "rm -f /etc/ssh/pantheon/principals/pantheon-root" in plain, "run again without it, the machine takes it back"
+    host = {**host, "options": {**host["options"], "any_root": True, "elevate": ["/usr/bin/systemctl restart nginx"]}}
+    # The lab signs every account in as this user; a real machine has three.
+    script = S.setup_script(host, "http://x")
+    assert "pantheon-root ALL=(ALL) NOPASSWD: ALL" in script and S.principal(host, "root") in script
+    assert "pantheon-change ALL=(root) NOPASSWD: /usr/bin/systemctl restart nginx" in script
+    assert "ANYTHING as root" in script
+    over = {**host, "backend": "tailscale", "options": {"any_root": True, "login": "pantheon-diag", "change_login": "pantheon-change"}}
+    assert "pantheon-root ALL=(ALL) NOPASSWD: ALL" in S.tailscale_setup_script(over)
+    for text in (plain, script, S.tailscale_setup_script(over)):
+        assert subprocess.run(["sh", "-n"], input=text, text=True, capture_output=True).returncode == 0
+        if shutil.which("visudo"):
+            drop = tmp_path / "drop"
+            drop.write_text(text.split("<<'PANTHEON_SUDO_END'\n")[1].split("PANTHEON_SUDO_END")[0])
+            assert subprocess.run(["visudo", "-cf", str(drop)], capture_output=True).returncode == 0
+    with pytest.raises(H.HostError):
+        H.save_host({"name": "ts", "backend": "tailscale", "address": "box", "host_key": host["options"]["host_key"],
+                     "change_login": "pantheon-root"})
+
+
+def test_only_a_person_turns_it_on_and_both_presses_are_kept(lab, shut, monkeypatch):
+    web, path, h = shut["web"], shut["path"], shut["h"]
+    key = web.post(path + "/look", json={"port": lab["port"]}, headers=h).json()
+    assert key["any_root"] is False
+    own = {"port": lab["port"], "key": key["keys"][0]["key"], "username": lab["me"], "secret": (lab["dir"] / "own").read_text()}
+    got = web.post(path, json={**own, "any_root": True}, headers=h)
+    assert got.status_code == 200, got.text
+    assert next(e for e in got.json()["entries"] if e["name"] == "Rack")["host_root"] is True
+    assert web.post(path + "/look", json={"port": lab["port"]}, headers=h).json()["any_root"] is True
+    assert web.post(path, json=own, headers=h).status_code == 200
+    assert web.post(path, json={**own, "any_root": True}, headers=h).status_code == 200
+    # Taken back with a login that does not work: the setup failed, the taking back did not.
+    assert web.post(path, json={**own, "secret": "wrong"}, headers=h).status_code == 400
+    assert web.post(path + "/look", json={"port": lab["port"]}, headers=h).json()["any_root"] is False
+    acts = [a for a, _ in lab["audit"] if a.startswith("host_root")]
+    assert acts == ["host_root_on", "host_root_off"] * 2 and set(acts) < set(H.HISTORY_ACTIONS)
