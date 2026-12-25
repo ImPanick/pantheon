@@ -101,5 +101,27 @@ def charge(task, tokens: Any, endpoint_url: Optional[str]) -> int:
         n = 0
     if not n or not billed(endpoint_url):
         return 0
-    task.spent_tokens = int(task.spent_tokens or 0) + n
+    add_to(task, spent_tokens=n)
     return n
+
+
+def add_to(row, **amounts: int) -> None:
+    """Add to counters on a row, onto what the database holds at the write: a
+    goal's team can finish at the same moment, each in a thread of its own,
+    and a sum made from what each had read kept only the last one's tokens."""
+    from sqlalchemy import func
+    from sqlalchemy.orm import object_session
+    from sqlalchemy.orm.exc import UnmappedInstanceError
+    try:
+        db = object_session(row)
+    except UnmappedInstanceError:
+        db = None
+    if db is not None:
+        db.flush()      # a new row is written before it is added to
+    for name, n in amounts.items():
+        if db is None:
+            setattr(row, name, int(getattr(row, name) or 0) + n)
+        else:
+            setattr(row, name, func.coalesce(getattr(type(row), name), 0) + n)
+    if db is not None:
+        db.flush()
