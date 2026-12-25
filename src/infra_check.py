@@ -309,7 +309,7 @@ def _picked(whole: List[Dict[str, Any]], ref: Any) -> Tuple[Optional[Dict[str, A
         full = {e["inside"] for e in whole if e["inside"]}
         return None, [e for e in whole if e["at"] and (e["port"] or e["id"] not in full)]
     text = str(ref).strip()
-    target = by_id.get(text) or next((e for e in whole if I.key_of(e["name"]) == I.key_of(text)), None)
+    target = I.pick(whole, text)
     if target is None:
         names = ", ".join(f"“{e['name']}”" for e in whole[:30])
         raise I.InfraRefused(f"Nothing on the map is called “{text[:I.NAME_MAX]}”."

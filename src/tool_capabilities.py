@@ -247,7 +247,9 @@ _register(
     # the services on it whether they are up (at the map's addresses, never
     # the model's: a brokered read, as `host` is), and changing it. Each call
     # is classified by its action (`_ACTION_CAPABILITIES`); what a service
-    # answers is outside content.
+    # answers is outside content. A `change` is a plan on the machines
+    # themselves (`B2727`), which its own card asks for every time
+    # (`asks_every_time`, `_infra_change_capabilities`).
     {"infra"},
     ToolEffect.READ_PRIVATE,
     ToolEffect.BROKERED_NETWORK_READ,
@@ -1111,8 +1113,9 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
         # `B2722`. `infra`'s spellings; the tool reads them from here.
         "infra": MappingProxyType({"status": "check", "ping": "check", "health": "check", "map": "list",
                                    "get": "show", "view": "show", "create": "add", "new": "add",
-                                   "edit": "update", "change": "update", "delete": "remove",
-                                   "revert": "undo"}),
+                                   "edit": "update", "delete": "remove", "revert": "undo",
+                                   "plan": "change", "apply": "change", "deploy": "change", "fix": "change",
+                                   "request": "read", "fetch": "read", "ask": "read"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
         "ledger_table": MappingProxyType(
             {"create": "add", "new": "add", "post": "add", "record": "add",
@@ -1349,6 +1352,12 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
         "update": _capabilities(ToolEffect.WRITE_PRIVATE),
         "undo": _capabilities(ToolEffect.WRITE_PRIVATE),
         "remove": _capabilities(ToolEffect.WRITE_PRIVATE, ToolEffect.DESTRUCTIVE),
+        # `B2727`. A GET of a mapped thing's own web API, and a plan that
+        # changes things (its widest: `_infra_change_capabilities` narrows it).
+        "read": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                              result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "change": _capabilities(ToolEffect.EXTERNAL_SIDE_EFFECT, ToolEffect.DESTRUCTIVE,
+                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
     }),
     "telemetry": MappingProxyType({
         "sources": _capabilities(ToolEffect.READ_PRIVATE),
@@ -1983,15 +1992,19 @@ def asks_every_time(tool_name: Any, content: Any) -> bool:
     """`B2672`. A call no standing yes covers: a host fix. Auto, Computer
     Use, a task's or chat's earlier yes and Apollo's earned trust all leave
     it to its own card, so every fix shows its exact commands before it runs
-    (Autopilot, phase H8, is the one way past, through playbooks)."""
-    if tool_name != "host":
+    (Autopilot, phase H8, is the one way past, through playbooks). `B2727`: and
+    a change to a person's infrastructure (`infra change`), which has none."""
+    if tool_name not in ("host", "infra"):
         return False
     try:
-        from src.agent_tools.hosts_tools import parse_args
+        if tool_name == "infra":
+            from src.agent_tools.infra_tools import parse_args
+        else:
+            from src.agent_tools.hosts_tools import parse_args
         args, problem = parse_args(content)
     except Exception:  # noqa: BLE001 — unreadable: ask
         return True
-    return problem is None and args.get("action") in ("fix", "play")
+    return problem is None and args.get("action") in ("fix", "play", "change")
 
 
 def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
@@ -2010,6 +2023,20 @@ def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
         if book is None or book["destructive"]:
             effects.add(ToolEffect.DESTRUCTIVE)
     elif any(_command_reading("bash", step)[0] is not None for step in args.get("steps") or []):
+        effects.add(ToolEffect.DESTRUCTIVE)
+    return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
+
+
+def _infra_change_capabilities(content: Any) -> "ToolCapabilities | None":
+    """`B2727`. An `infra change`'s effects, read from its steps; None for any
+    other action. One that can't be read keeps the widest."""
+    from src import infra_plan as P
+    from src.agent_tools.infra_tools import parse_args
+    args, problem = parse_args(content)
+    if problem or args.get("action") != "change":
+        return None
+    effects = {ToolEffect.EXTERNAL_SIDE_EFFECT}
+    if any(P.tag(step) == "destructive" for step in args["plan"]["steps"]):
         effects.add(ToolEffect.DESTRUCTIVE)
     return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
 
@@ -2050,6 +2077,10 @@ def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) 
         fix = _host_fix_capabilities(content)
         if fix is not None:
             return fix
+    if tool_name == "infra":
+        change = _infra_change_capabilities(content)
+        if change is not None:
+            return change
 
     # `B1622`. A shell's or Python's call: destructive when its command says
     # so, or cannot be read; `B1652`, reaching the network the same way —
@@ -3367,7 +3398,7 @@ class ToolRunSecurityContext:
 
     def _vault_use_decision_for(self, tool_name: Any, content: Any = None):
         """`P27-08`. A card for a vault login set to ask, or `None`."""
-        if self.vault_use_lookup is None or tool_name not in ("agent_browser", "shell_with_login"):
+        if self.vault_use_lookup is None or tool_name not in ("agent_browser", "shell_with_login", "infra"):
             return None
         try:
             sentence = self.vault_use_lookup(tool_name, content)

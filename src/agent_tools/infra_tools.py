@@ -14,6 +14,11 @@ this based on conversation (like memory)"*.
     else is kept as a suggestion they answer (`src/infra_words.py`).
   * **undo** — take back the last change made in this chat.
   * **remove** — always asks the person first (`tool_capabilities`).
+  * **read** — ask a thing's own web API something, signed in with the login
+    linked to it (`src/infra_request.py`): a GET, so it only looks.
+  * **change** — a plan on the things themselves, across machines: shown whole
+    on one card, carried out on a yes, checked, and put back when it fails
+    (`src/infra_plan.py`, `B2727`).
 
 No action takes a login, a password or a key: a login is linked by a person in
 Settings → My infrastructure.
@@ -27,7 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from src import infra as I
 
 TOOL_NAME = "infra"
-ACTIONS = ("list", "show", "check", "add", "update", "undo", "remove")
+ACTIONS = ("list", "show", "check", "read", "change", "add", "update", "undo", "remove")
 LIST_MAX = 150
 WHERE = "Settings → My infrastructure"
 _FIELDS = ("address", "port", "scheme", "path", "inside", "kind", "notes", "connects")
@@ -52,8 +57,16 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
     name = " ".join(str(raw.get("name") or "").split())
     if name:
         out["name"] = name
-    elif action in ("show", "add", "update", "remove"):
+    elif action in ("show", "read", "add", "update", "remove"):
         return {}, f"`{action}` needs “name”: what the person calls it."
+    if action == "change":
+        from src import infra_plan as P
+        try:
+            out["plan"] = P.parse(raw)
+        except P.PlanRefused as e:
+            return {}, str(e)
+    if action == "read":
+        out["request"] = {k: raw[k] for k in ("request", "path", "method", "headers") if raw.get(k)}
     if action in ("add", "update"):
         out["data"] = {k: raw[k] for k in _FIELDS if raw.get(k) not in (None, "", [])}
         if raw.get("new_name"):
@@ -73,6 +86,11 @@ def describe(args: Dict[str, Any]) -> str:
         return f"check {name}" if name else "check everything on the map"
     if action == "undo":
         return "undo the last change to the map"
+    if action == "change":
+        n = len(args["plan"]["steps"])
+        return f"{args['plan']['title']} ({n} step{'s' if n != 1 else ''})"
+    if action == "read":
+        return f"ask {name}: {str(args['request'].get('request') or args['request'].get('path') or '')[:120]}"
     if action in ("add", "update"):
         said = ", ".join(f"{k} {v}" for k, v in args["data"].items() if k != "name" and isinstance(v, (str, int)))
         return f"{action} {name}" + (f" ({said[:120]})" if said else "")
@@ -84,6 +102,24 @@ def command_line(content: Any) -> str:
     return str(content or "").strip()[:200] if problem else describe(args)
 
 
+def card_summary(content: Any, owner: Optional[str]) -> Optional[Dict[str, Any]]:
+    """What the approval card shows for a change: the plan read against the
+    person's map (`infra_plan.card`), or None for anything else. A plan that no
+    longer fits the map says why, and running it would say the same."""
+    from src import infra_plan as P
+    args, problem = parse_args(content)
+    if problem or args["action"] != "change":
+        return None
+    try:
+        return P.shown(args["plan"], owner)
+    except P.PlanRefused as e:
+        return {"kind": "infra_plan", "title": args["plan"]["title"], "problem": str(e), "logins": [], "adds": [],
+                "steps": [{"on": s["on"], "command": P.say(s), "undo": P.say(s["undo"]) if s.get("undo") else "",
+                           "tag": P.tag(s), "why": s.get("why", ""), "where": "", "note": "", "id": ""}
+                          for s in args["plan"]["steps"]],
+                "checks": [], "back": "", "approve_label": "Go"}
+
+
 # ── words ────────────────────────────────────────────────────────────────────
 
 def _where(e: Dict[str, Any]) -> str:
@@ -91,60 +127,95 @@ def _where(e: Dict[str, Any]) -> str:
     return (at + (f":{e['port']}" if e["port"] else "")) or "no address"
 
 
-def _way_in(e: Dict[str, Any]) -> str:
+def _way_in(e: Dict[str, Any], whole: List[Dict[str, Any]]) -> str:
+    """How Apollo gets at a thing: what asks it, what changes it, as whom."""
+    from src.infra_plan import doors
+    d = doors(e, {k["id"]: k for k in whole})
     ways = []
     if e["host"]:
         ways.append(f"`host` can ask the machine itself (host “{e['host']}”)")
-    if e["login"] and e["login"]["here"]:
-        ways.append(f"the vault login “{e['login']['label']}” is for it (`shell_with_login` or the agent browser)")
+    if d["commands"]:
+        ways.append(f"commands in a `change` run on “{d['commands']['name']}”"
+                    + (", any of them as root with `sudo -n`" if d["commands"].get("host_root") else ""))
+    if d["login"]:
+        ways.append(f"`read` and `change` requests to it are signed in with the vault login “{d['login']['label']}” "
+                    "(so are `shell_with_login` and the agent browser)")
     elif e["login"]:
         ways.append(f"the vault login “{e['login']['label']}” goes with it but does not name this address; the "
                     f"person allows it in {WHERE}")
     return "; ".join(ways)
 
 
+#: Over this many things, the whole list is a line each and `show` says the rest.
+WHOLE_MAX = 40
+
+
+def about(e: Dict[str, Any], whole: List[Dict[str, Any]], *, inside: bool = True) -> str:
+    """One thing in sentences a model of any size reads right: everything about it
+    said here, what is not there said too, and nothing left to work out from other
+    lines. Measured against a tree, a table and JSON by `scripts/network_map_suite.py`
+    (`B2730`): a small model does not walk a tree, so the walking is done here."""
+    from src.infra_plan import doors
+    d = doors(e, {k["id"]: k for k in whole})
+    said = [f"“{e['name']}” is a {e['shown_kind']} at {_where(e)}."]
+    if e["inside_names"]:
+        first, *outer = e["inside_names"]
+        said.append(f"It runs directly in “{first}”." + (f" “{first}” runs in " + ", which runs in ".join(f"“{n}”" for n in outer) + "."
+                                                        if outer else ""))
+    within = [k["name"] for k in whole if e["id"] in _above(k, whole)] if inside else []
+    if within:
+        said.append("Inside it: " + ", ".join(f"“{n}”" for n in within) + ".")
+    if e["links"]:
+        said.append("Connected to: " + ", ".join(f"“{k['name']}”" + (f" ({k['label']})" if k["label"] else "")
+                                                 for k in e["links"]) + ".")
+    if e["network"] and e["network"]["trust"] == "untrusted":
+        said.append("It is in an untrusted network, which nothing here ever connects to.")
+    said.append(f"Last check: {e['seen']['state']}." if e["seen"] else "Not checked yet.")
+    said.append(f"Commands for it run on “{d['commands']['name']}”." if d["commands"] else "No machine to run commands for it is set up.")
+    said.append(f"Login: “{d['login']['label']}”." if d["login"] else "Login: none.")
+    if e["notes"]:
+        said.append(f"The person's note: {e['notes']}")
+    return " ".join(said)
+
+
+def _above(e: Dict[str, Any], whole: List[Dict[str, Any]]) -> List[str]:
+    by_id, out = {k["id"]: k for k in whole}, []
+    at = by_id.get(e["inside"] or "")
+    while at is not None and at["id"] not in out:
+        out.append(at["id"])
+        at = by_id.get(at["inside"] or "")
+    return out
+
+
 def list_text(whole: List[Dict[str, Any]]) -> str:
     if not whole:
         return (f"Nothing is on the map yet. The person can add things in {WHERE}, or tell you a machine's name "
                 "and address and you add it.")
-    kids: Dict[Any, List[Dict[str, Any]]] = {}
-    for e in whole:
-        kids.setdefault(e["inside"], []).append(e)
-    lines: List[str] = []
-
-    def _walk(parent: Any, depth: int) -> None:
-        for e in kids.get(parent, []):
-            net = f", network “{e['network']['name']}”" if e["network"] and not depth else ""
-            seen = f", last check: {e['seen']['state']} ({e['seen'].get('at', '')})" if e["seen"] else ""
-            lines.append("  " * depth + f"- “{e['name']}”: {_where(e)}{net}{seen}")
-            _walk(e["id"], depth + 1)
-
-    _walk(None, 0)
-    more = len(lines) - LIST_MAX
-    return "\n".join(["The person's infrastructure (indented things run inside the one above):"]
-                     + lines[:LIST_MAX] + ([f"…and {more} more; show or check one by name."] if more > 0 else []))
+    head = [f"The person's infrastructure, {len(whole)} thing{'s' if len(whole) != 1 else ''}."]
+    for state, words in (("down", "Down at the last check"), ("error", "Up but not right at the last check")):
+        bad = [f"“{e['name']}”" for e in whole if e["seen"] and e["seen"]["state"] == state]
+        if bad:
+            head.append(f"{words}: {', '.join(bad[:60])}.")
+    if len(whole) <= WHOLE_MAX:
+        return "\n".join(head + [about(e, whole) for e in whole])
+    lines = [f"“{e['name']}” is a {e['shown_kind']} at {_where(e)}" + (f", in “{e['inside_names'][0]}”." if e["inside_names"] else ".")
+             for e in whole[:LIST_MAX]]
+    more = len(whole) - LIST_MAX
+    return "\n".join(head + ["`show` with a name says everything about one."] + lines
+                     + ([f"…and {more} more; show or check one by name."] if more > 0 else []))
 
 
 def show_text(e: Dict[str, Any], whole: List[Dict[str, Any]]) -> str:
-    lines = [f"“{e['name']}”: {_where(e)}"]
-    if e["inside_names"]:
-        lines.append("Runs in: " + ", in ".join(f"“{n}”" for n in e["inside_names"]))
-    inside = [f"“{k['name']}” ({_where(k)})" for k in whole if k["inside"] == e["id"]]
-    if inside:
-        lines.append("Inside it: " + ", ".join(inside))
-    if e["links"]:
-        lines.append("Connected to: " + ", ".join(
-            f"“{k['name']}”" + (f" ({k['label']})" if k["label"] else "") for k in e["links"]))
+    lines = [about(e, whole)]
     if e["network"]:
         lines.append(f"Network: “{e['network']['name']}” ({e['network']['trust']})")
     if e["url"]:
         lines.append(f"Its page: {e['url']}{e['path']}")
-    if e["notes"]:
-        lines.append(f"The person's note: {e['notes']}")
     if e["seen"]:
-        lines.append(f"Last check: {e['seen']['state']}, {e['seen'].get('at', '')}. Check again before saying it is up.")
-    lines.append("The way in: " + (_way_in(e) or "none is set up. A host goes in Settings → Host access, and a "
-                                   f"login in {WHERE}; never ask for a password in the chat."))
+        lines.append(f"Checked {e['seen'].get('at', '')}. Check again before saying it is up.")
+    lines.append("The way in: " + (_way_in(e, whole) or "none is set up. The person opens one on the Network page: "
+                                          "“Let Apollo in” for a machine, a saved login dragged onto anything with a "
+                                          "web page. Never ask for a password in the chat."))
     return "\n".join(lines)
 
 
@@ -172,7 +243,7 @@ def check_text(got: Dict[str, Any], whole: List[Dict[str, Any]]) -> str:
         lines.append(f"{got['left']} more were not checked; name one to check it.")
     target = by_id.get(got["target"] or "")
     chain = [target] + [e for e in whole if target and e["name"] in target["inside_names"]] if target else []
-    ways = [f"“{e['name']}”: {_way_in(e)}" for e in chain if e and _way_in(e)]
+    ways = [f"“{e['name']}”: {_way_in(e, whole)}" for e in chain if e and _way_in(e, whole)]
     if ways:
         lines.append("To look further, the way in is set up: " + ". ".join(ways) + ".")
     return "\n".join(lines)
@@ -195,7 +266,7 @@ def _labeled(session_id: Optional[str]) -> bool:
         db.close()
 
 
-def _read(owner: Optional[str], agent_id: Optional[str]) -> List[Dict[str, Any]]:
+def read_map(owner: Optional[str], agent_id: Optional[str]) -> List[Dict[str, Any]]:
     from core.database import SessionLocal
     from src.agent_tools.hosts_tools import _admin
     db = SessionLocal()
@@ -243,7 +314,10 @@ def _changed(owner: Optional[str], session_id: Optional[str], args: Dict[str, An
 
 
 async def run_infra(content: Any, *, owner: Optional[str], session_id: Optional[str] = None,
-                    agent_id: Optional[str] = None, station_workspace: Optional[str] = None) -> Dict[str, Any]:
+                    agent_id: Optional[str] = None, station_workspace: Optional[str] = None,
+                    shown: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """`shown` is the card a person said yes to (`PendingToolApproval.shown`); a
+    `change` without one, or whose things are not what it showed, does nothing."""
     args, problem = parse_args(content)
     if problem:
         return {"error": problem, "exit_code": 1}
@@ -258,11 +332,26 @@ async def run_infra(content: Any, *, owner: Optional[str], session_id: Optional[
             from src.infra_check import check
             got = await check(owner, args.get("name"), admin=await asyncio.to_thread(_admin, owner),
                               station_workspace=station_workspace)
-            return {"output": check_text(got, await asyncio.to_thread(_read, owner, agent_id)), "exit_code": 0}
-        whole = await asyncio.to_thread(_read, owner, agent_id)
+            return {"output": check_text(got, await asyncio.to_thread(read_map, owner, agent_id)), "exit_code": 0}
+        if action in ("read", "change"):
+            from src import infra_plan as P
+            if await asyncio.to_thread(_labeled, session_id):
+                return {"error": "This chat is labeled, and what a request or a command carries is not. Nothing was "
+                                 "sent.", "exit_code": 1}
+            if action == "read":
+                said = await P.read_one(owner, args["name"], args["request"], session_id=session_id,
+                                        agent=agent_id, station_workspace=station_workspace)
+                return {"output": said, "exit_code": 0}
+            try:
+                got = await P.carry_out(args["plan"], owner=owner, seen=(shown or {}).get("targets"), session_id=session_id,
+                                        agent=agent_id, station_workspace=station_workspace)
+            except P.PlanRefused as e:
+                return {"error": f"Nothing was changed. {e}", "exit_code": 1}
+            return {"output": got["text"], "exit_code": 0 if got["ok"] else 1, "infra_plan": got["plan"]}
+        whole = await asyncio.to_thread(read_map, owner, agent_id)
         if action == "list":
             return {"output": list_text(whole), "exit_code": 0}
-        entry = next((e for e in whole if I.key_of(e["name"]) == I.key_of(args["name"])), None)
+        entry = I.pick(whole, args["name"])
         if entry is None:
             names = ", ".join(f"“{e['name']}”" for e in whole[:30])
             return {"error": f"Nothing on the map is called “{args['name'][:I.NAME_MAX]}”."
@@ -282,5 +371,5 @@ class InfraTool:
                                agent_id=c.get("agent_id"))
 
 
-__all__ = ["ACTIONS", "InfraTool", "check_text", "command_line", "describe", "list_text", "parse_args",
+__all__ = ["ACTIONS", "InfraTool", "card_summary", "check_text", "command_line", "describe", "list_text", "parse_args",
            "run_infra", "show_text"]

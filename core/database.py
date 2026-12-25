@@ -2531,6 +2531,27 @@ class InfraChange(TimestampMixin, Base):
     session_id = Column(String, nullable=True)
 
 
+class InfraPlan(TimestampMixin, Base):
+    """`B2727`. One plan a person approved for their infrastructure: the plan
+    as approved, the card they said yes to, what each step answered, and what
+    it put on their map (`src/infra_plan.py`). Never a login's value: a plan
+    says `{secret}`, and what came back is scrubbed. New table: `create_all`
+    is its migration."""
+    __tablename__ = "infra_plans"
+
+    id = Column(String, primary_key=True, index=True)
+    account = Column(String, nullable=False, index=True)
+    session_id = Column(String, nullable=True)
+    title = Column(String, nullable=False)
+    plan = Column(Text, nullable=False)
+    card = Column(Text, nullable=False, default="{}")
+    results = Column(Text, nullable=False, default="[]")
+    saved = Column(Text, nullable=False, default="{}")     # plain ids a later undo needs
+    made = Column(Text, nullable=False, default="[]")      # infra_changes ids
+    state = Column(String, nullable=False, default="running")   # infra_plan.STATES
+    said = Column(Text, nullable=False, default="")
+
+
 class GitIdentity(TimestampMixin, Base):
     """`P25-02`. Who a person's commits say they are. One row per account
     (`workstation_access.account_of`: one person, one spelling)."""

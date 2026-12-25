@@ -32,6 +32,7 @@ import { makeWindowDraggable } from './windowDrag.js';
 import uiModule from './ui.js';
 import * as M from './apolloPaneModel.js';
 import { renderText } from './apolloText.js';
+import { isPlan, planCard } from './infraPlan.js';   // `B2727`
 
 const POLL_MS = 8000;
 const FLOAT_PREFIX = 'apollo-chat-';
@@ -89,15 +90,34 @@ async function _tellApollo(taskId, words) {
   } catch (_) { /* the line is a courtesy; the words already reached the lead */ }
 }
 
-/**
- * Build one task's chat. Returns `{ el, taskId, refresh, destroy }`; `el` is
- * kept across the pane's redraws, so a half-typed message survives them.
- */
+/** One task's chat. Returns `{ el, taskId, refresh, destroy }`. */
 export function createTaskChat(taskId, { onTitle } = {}) {
+  const chat = createSideChat({
+    find: () => _readChat(taskId),
+    who: 'the lead',
+    heading: 'Chat with the lead',
+    aria: 'Message the lead on this task',
+    empty: (lead) => `Nothing here yet. Ask ${lead} anything about the task.`,
+    note: 'Only this task\'s lead reads this. Apollo gets one line about it.',
+    onTitle,
+    said: (words) => _tellApollo(taskId, words),
+  });
+  chat.el.dataset.taskId = String(taskId);
+  return { ...chat, taskId: String(taskId) };
+}
+
+/**
+ * A chat at the side of something else: a task's, or Apollo's own beside the
+ * Network page (`networkRoom.js`). `find()` answers `{session_id, lead?,
+ * lead_agent?}`. Returns `{ el, refresh, destroy, focus, say, answer }`; `el`
+ * is kept across its host's redraws, so a half-typed message survives them.
+ * `wording(words)` is what is sent for what was typed, `done()` hears the end of each answer, and `asked(approval | null)` what
+ * waits for a yes: answering true keeps it from being drawn here too.
+ */
+export function createSideChat({ find, who, heading, aria, empty, note, onTitle, wording = (w) => w, said = () => {}, done = () => {}, asked = () => false }) {
   const el = _el('section', 'apo-chat');
-  el.dataset.taskId = String(taskId);
   const head = _el('div', 'apo-chat-h');
-  const title = _el('h5', 'apo-sec-t', 'Chat with the lead');
+  const title = _el('h5', 'apo-sec-t', heading);
   head.appendChild(title);
   el.appendChild(head);
   const log = _el('div', 'apo-chat-log');
@@ -110,18 +130,17 @@ export function createTaskChat(taskId, { onTitle } = {}) {
   const input = _el('textarea', 'apo-input apo-chat-input');
   input.rows = 2;
   input.maxLength = 8000;
-  input.placeholder = 'Message the lead';
-  input.setAttribute('aria-label', 'Message the lead on this task');
+  input.placeholder = `Message ${who}`;
+  input.setAttribute('aria-label', aria);
   const send = _el('button', 'apo-btn apo-primary', 'Send');
   send.type = 'submit';
   form.appendChild(input);
   form.appendChild(send);
   el.appendChild(form);
-  const note = _el('p', 'apo-empty apo-chat-note', 'Only this task\'s lead reads this. Apollo gets one line about it.');
-  el.appendChild(note);
+  if (note) el.appendChild(_el('p', 'apo-empty apo-chat-note', note));
 
   let sid = '';
-  let lead = 'the lead';
+  let lead = who;
   let leadAgent = '';
   let alive = true;
   let busy = false;
@@ -137,7 +156,7 @@ export function createTaskChat(taskId, { onTitle } = {}) {
   function _drawLines(entries) {
     const stick = _atBottom();
     log.textContent = '';
-    if (!entries.length) log.appendChild(_el('p', 'apo-empty', `Nothing here yet. Ask ${lead} anything about the task.`));
+    if (!entries.length) log.appendChild(_el('p', 'apo-empty', empty(lead)));
     for (const e of entries) {
       if (e.role === 'apollo') {
         // Apollo's handoff that started the lead's run: a line, not a bubble.
@@ -157,9 +176,10 @@ export function createTaskChat(taskId, { onTitle } = {}) {
   function _drawAsk(approval) {
     held = approval || null;
     asking.textContent = '';
-    if (!approval) return;
+    if (asked(held) || !approval) return;
     const box = _el('div', 'apo-need');
     box.appendChild(_el('p', 'apo-q', approval.question));
+    if (isPlan(approval.summary)) box.appendChild(planCard({ card: approval.summary }));
     const acts = _el('div', 'apo-acts');
     for (const o of approval.options) {
       acts.appendChild(_btn(o.decision === 'deny' ? '' : 'apo-primary', o.label, () => _answer(approval, o)));
@@ -174,7 +194,7 @@ export function createTaskChat(taskId, { onTitle } = {}) {
     if (timer) { clearTimeout(timer); timer = null; }
     try {
       if (!sid) {
-        const found = await _readChat(taskId);
+        const found = await find();
         if (!alive || g !== gen) return;
         sid = found.session_id;
         lead = found.lead || lead;
@@ -258,6 +278,7 @@ export function createTaskChat(taskId, { onTitle } = {}) {
       live = null;
       busy = false;
       refresh();
+      done();
     }
   }
 
@@ -281,10 +302,15 @@ export function createTaskChat(taskId, { onTitle } = {}) {
     return 'answered';
   }
 
-  form.addEventListener('submit', async (e) => {
+  form.addEventListener('submit', (e) => {
     e.preventDefault();
     const words = input.value.trim();
-    if (!words || busy || !sid) return;
+    if (words) say(words);
+  });
+
+  /** Send `words`, typed here or beside it. False when it can't go just now. */
+  async function say(words) {
+    if (busy || !sid) return false;
     busy = true;
     send.disabled = true;
     const mine = _el('div', 'apo-msg apo-msg-you');
@@ -296,9 +322,9 @@ export function createTaskChat(taskId, { onTitle } = {}) {
     held = null;
     asking.textContent = '';
     try {
-      const how = await _send(words, leadAgent);
+      const how = await _send(wording(words), leadAgent);
       if (how === 'steered') _say(`${lead} takes that at its next step.`);
-      _tellApollo(taskId, words);
+      said(words);
     } catch (err) {
       _say(err.message || 'That did not reach the lead.');
       input.value = words;
@@ -308,8 +334,10 @@ export function createTaskChat(taskId, { onTitle } = {}) {
       busy = false;
       send.disabled = false;
       refresh();
+      done();
     }
-  });
+    return true;
+  }
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -326,7 +354,13 @@ export function createTaskChat(taskId, { onTitle } = {}) {
   }
 
   refresh();
-  return { el, taskId: String(taskId), refresh, destroy, focus: () => input.focus() };
+  return {
+    el, refresh, destroy, say, focus: () => input.focus(),
+    /** Answer what waits, from outside this chat (a plan on the drawing). */
+    answer: (id, decision) => _answer({ id }, { decision }),
+    /** The chat it is, once found: whose cards it can answer. */
+    session: () => sid,
+  };
 }
 
 /* ───────────── floating windows ───────────── */

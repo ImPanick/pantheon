@@ -321,9 +321,9 @@ def test_no_tool_call_can_link_a_login_or_touch_another_chats_change(world):
     s = world()
     assert I._rows(s, I.account("ada"))[0].login == ""
     assert _tool({"action": "undo"}, session="chat-9")["exit_code"] == 1
-    schema = json.dumps(next(t for t in __import__("src.tool_schemas", fromlist=["x"]).FUNCTION_TOOL_SCHEMAS
-                             if t["function"]["name"] == "infra")["function"]["parameters"])
-    assert "password" not in schema and "login" not in schema
+    takes = next(t for t in __import__("src.tool_schemas", fromlist=["x"]).FUNCTION_TOOL_SCHEMAS
+                 if t["function"]["name"] == "infra")["function"]["parameters"]["properties"]
+    assert not {"login", "item", "password", "secret", "username"} & set(takes)
 
 
 def test_removing_always_asks_and_a_check_never_counts_as_the_models_own_reach():
@@ -353,7 +353,8 @@ def test_a_turn_is_told_what_it_named_and_what_is_new(world):
     I.add(s, "ada", {"name": "Wiki", "address": "172.16.9.8", "port": 8081, "inside": "Basement host"})
     told = W.turn_messages("ada", "can you get on the basement host and make sure the wiki's ok")
     text = "\n".join(m["content"] for m in told)
-    assert "“Wiki”: 172.16.9.8:8081" in text and "“Basement host”: 10.20.0.4:9090" in text and '"check"' in text
+    assert "“Wiki” is a service at 172.16.9.8:8081. It runs directly in “Basement host”." in text
+    assert "“Basement host” is a" in text and "at 10.20.0.4:9090. Inside it: “Wiki”." in text and '"check"' in text
     assert W.turn_messages("ada", "what's the weather like") == []
     assert W.turn_messages("bob", "is the wiki up") == [], "another person's names mean nothing here"
     fresh = W.turn_messages("ada", "the NAS is 10.0.0.5:5000 now")

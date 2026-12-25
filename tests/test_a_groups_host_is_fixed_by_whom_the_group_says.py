@@ -315,6 +315,30 @@ def test_a_groups_manager_sets_up_a_host_for_it_and_a_member_cannot(client, worl
     assert world["audit"][0]["actor"] == "manny" and world["audit"][0]["group_id"] == "g-ops"
 
 
+def test_only_a_person_lets_plans_be_root_on_a_host(client, world, monkeypatch):
+    """`B2731`. The agent's own loopback carries the owner's name and is refused."""
+    from core.middleware import INTERNAL_TOOL_HEADER
+    host = _group_host(world)
+    path, tool = f"/api/hosts/{host['id']}", {INTERNAL_TOOL_HEADER: "x"}
+    no = client.patch(path, json={"any_root": True}, headers=tool)
+    assert no.status_code == 403 and "Only a person" in no.json()["detail"]
+    assert client.post("/api/hosts", json=_ssh(name="two", any_root=True), headers=tool).status_code == 403
+    assert "any_root" not in H.load(host["id"])["options"]
+    client.who["name"] = "mem"
+    assert client.patch(path, json={"any_root": True}).status_code == 404
+    client.who["name"] = "olive"
+    assert client.patch(path, json={"any_root": "yes"}).json()["host"]["options"].get("any_root") is None
+    assert client.patch(path, json={"any_root": True}).json()["host"]["options"]["any_root"] is True
+    assert client.patch(path, json={"instances": "r430.lan"}, headers=tool).json()["host"]["options"]["any_root"] is True
+    assert client.patch(path, json={"any_root": False}).status_code == 200
+    assert [a["action"] for a in world["audit"] if a["action"].startswith("host_root")] == ["host_root_on", "host_root_off"]
+    # Given to someone else, it is theirs to turn on, not something that comes along.
+    client.patch(path, json={"any_root": True})
+    client.who["name"] = "root"
+    assert "any_root" not in client.patch(path, json={"group_id": "", "owner": "out"}).json()["host"]["options"]
+    assert world["audit"][-1]["action"] == "host_root_off"
+
+
 def test_rights_and_ways_in_through_the_routes(client, world):
     host = _group_host(world)
     r = client.post(f"/api/hosts/{host['id']}/rights", json={"username": "mem", "right": "change"})
