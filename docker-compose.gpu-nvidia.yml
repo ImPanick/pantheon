@@ -266,6 +266,9 @@ services:
         # not be what stops searxng from booting. It explains itself on stderr
         # and we carry on, letting searxng report anything genuinely wrong.
         /usr/local/searxng/.venv/bin/python /tmp/migrate-searxng-settings.py /etc/searxng/settings.yml || true
+        # `B2755`: the image listens on `::`, and a host with IPv6 switched off
+        # has no such address: SearXNG exits, and the app waits on it.
+        [ -e /proc/net/if_inet6 ] || export GRANIAN_HOST=0.0.0.0
         exec /usr/local/searxng/entrypoint.sh
     # `B2015`: the host side moves with SEARXNG_HOST_PORT, for a host whose 8080
     # is taken (llama-server's default), and SEARXNG_BASE_URL, the address

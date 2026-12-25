@@ -280,6 +280,9 @@ services:
           sed "s|__SEARXNG_SECRET__|$$secret|g" /tmp/searxng-settings.yml.template > /etc/searxng/settings.yml
         fi
         /usr/local/searxng/.venv/bin/python /tmp/migrate-searxng-settings.py /etc/searxng/settings.yml || true
+        # `B2755`: the image listens on `::`, and a host with IPv6 switched off
+        # has no such address: SearXNG exits, and the app waits on it.
+        [ -e /proc/net/if_inet6 ] || export GRANIAN_HOST=0.0.0.0
         exec /usr/local/searxng/entrypoint.sh
     volumes:
       - searxng-data:/etc/searxng
