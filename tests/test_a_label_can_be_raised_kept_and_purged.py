@@ -201,6 +201,8 @@ def _client(world, *, token=False, mm=None, mv=None):
     @app.middleware("http")
     async def _token(request, call_next):
         request.state.api_token = token
+        # A real token always has an owner and its scopes.
+        request.state.api_token_owner, request.state.api_token_scopes = "alice", ["chat"]
         return await call_next(request)
 
     world.monkeypatch.setattr(lr, "require_admin", lambda request: None)

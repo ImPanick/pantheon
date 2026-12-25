@@ -851,6 +851,8 @@ def setup_upload_routes(upload_handler):
         from src.context_budget import context_window_report
         from src.document_processor import build_user_content
 
+        # A token reads its owner's files here only with a scope that reads them.
+        _token_upload_gate(request, write=False, check_owner=False)
         owner = effective_user(request)
         wanted = [part.strip() for part in str(ids or "").split(",") if part.strip()]
         # Ownership is enforced one layer down: `build_user_content` resolves

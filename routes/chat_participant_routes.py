@@ -19,12 +19,12 @@ import logging
 import time
 from typing import Any, Callable, Dict, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from core.database import SessionLocal
 from src import chat_participants as cp
-from src.auth_helpers import effective_user
+from src.auth_helpers import effective_user, require_chat_api_token_scope
 from src.design_access import AccessRefused
 
 logger = logging.getLogger(__name__)
@@ -68,7 +68,9 @@ def _run(work: Callable[[Any], Any], *, write: bool = False) -> Any:
 
 
 def setup_chat_participant_routes(session_manager) -> APIRouter:
-    router = APIRouter()
+    # `effective_user` answers a token with its owner, so the scope is asked
+    # first, as it is on the chat, session and history routers.
+    router = APIRouter(dependencies=[Depends(require_chat_api_token_scope)])
 
     def _history(sid: str):
         try:
