@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, NamedTuple, Tuple
 
 from core.auth import RESERVED_USERNAMES
+from src.background_tasks import spawn_tracked
 from src.event_bus import (
     EVENT_DOCUMENT_CREATED,
     EVENT_MEMORY_ADDED,
@@ -2573,7 +2574,7 @@ class TaskScheduler:
             # run waited, not the way background work does — otherwise the
             # failure branch of a run somebody is watching waits for them to
             # leave the page.
-            asyncio.create_task(self._run_chained(
+            spawn_tracked(self._run_chained(
                 chain_id, handoff=self._handoff_from(db, task, run_id, run_status),
                 started_by=self._run_started_by(run_id)))
             return
@@ -3165,7 +3166,7 @@ class TaskScheduler:
                 if task_id in self._executing:
                     continue
                 self._executing.add(task_id)
-            asyncio.create_task(self._run_queued_again(task_id, runs))
+            spawn_tracked(self._run_queued_again(task_id, runs))
             dispatched += len(runs)
         if dispatched:
             logger.info("Running %d queued run(s) a restart interrupted", dispatched)
@@ -3484,7 +3485,7 @@ class TaskScheduler:
                                       tz_name=_resolve_task_timezone(db, task)),
                     ))
             for task_id, hold in to_dispatch:
-                asyncio.create_task(self._dispatch_after(task_id, hold))
+                spawn_tracked(self._dispatch_after(task_id, hold))
         finally:
             db.close()
         # `P22-11`. Parked workflow runs whose wait is over go on.
@@ -5315,7 +5316,7 @@ class TaskScheduler:
     def _spawn_resume(self, task_id: str, run_id: str, *, started_by: str, answer=None):
         """Go on with a parked run whose claim is held. Spawned, so whoever
         asked — the answer route, the sweeper — is not held for the run."""
-        return asyncio.create_task(self._execute_task(
+        return spawn_tracked(self._execute_task(
             task_id, resume_run_id=run_id, started_by=started_by, answer=answer))
 
     async def resume_workflow_run(self, run_id: str, *, started_by: str = STARTED_BY_BACKGROUND,
@@ -6220,7 +6221,7 @@ class TaskScheduler:
                 await asyncio.sleep(0.25)    # the run is still letting go of its claim
             logger.warning("Apollo could not answer %s: the task stayed busy", run_id)
         try:
-            asyncio.get_running_loop().create_task(_answer())
+            spawn_tracked(_answer())
         except RuntimeError:
             return False
         return True
@@ -6607,7 +6608,7 @@ class TaskScheduler:
                                            endpoint_url=endpoint_url,
                                            steps=self.run_steps(run_id),
                                            post=self._post_to_apollo,
-                                           start=lambda nxt, _rid=run_id: asyncio.create_task(
+                                           start=lambda nxt, _rid=run_id: spawn_tracked(
                                                self._start_apollo_after(_rid, nxt)))
             except Exception:
                 logger.warning("Could not move the Apollo task for %s's run", task.name, exc_info=True)
@@ -9947,7 +9948,7 @@ class TaskScheduler:
                 trigger=trigger, dry=dry, started_by=started_by, queued_run_id=queued)
             if dry:
                 return await coro
-            asyncio.create_task(coro)
+            spawn_tracked(coro)
             return True
         async with self._executing_lock:
             if task_id in self._executing:
@@ -9961,7 +9962,7 @@ class TaskScheduler:
                                   started_by=started_by, queued_run_id=queued, test=test)
         if dry:
             return await coro
-        asyncio.create_task(coro)
+        spawn_tracked(coro)
         return True
 
     def _seed_retry(self, run_id: str, retry: dict) -> None:

@@ -38,6 +38,7 @@ from email.mime.multipart import MIMEMultipart
 
 from fastapi import APIRouter, Query, UploadFile, File, BackgroundTasks, HTTPException, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from src.background_tasks import spawn_tracked
 from src.constants import DATA_DIR
 from src import mail_auth, providers
 from src.imap_expunge import expunge_only
@@ -773,7 +774,7 @@ def _record_email_received_events(owner: str, account_id: str | None, folder: st
                     "an event — none of the %d listed had been seen before, so they cannot be told "
                     "from older mail", not_announced, folder, account_key, len(keys))
             try:
-                loop = asyncio.get_running_loop()
+                asyncio.get_running_loop()
 
                 async def _run_away_reply_check():
                     try:
@@ -788,7 +789,7 @@ def _record_email_received_events(owner: str, account_id: str | None, folder: st
                     except Exception:
                         logger.warning("Auto away-reply pass after email_received failed", exc_info=True)
 
-                loop.create_task(_run_away_reply_check())
+                spawn_tracked(_run_away_reply_check())
             except RuntimeError:
                 logger.debug("No running event loop for immediate away-reply check")
         return (len(announced), not_announced) if count else (0, 0)
@@ -3661,7 +3662,7 @@ def setup_email_routes():
                     await _asyncio.sleep(0.35)
 
         try:
-            _asyncio.create_task(_warm())
+            spawn_tracked(_warm())
         except RuntimeError:
             pass
 

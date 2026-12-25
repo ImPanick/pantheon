@@ -16,6 +16,7 @@ import time
 from contextlib import contextmanager
 from typing import NamedTuple, Optional
 
+from src.background_tasks import spawn_tracked
 from src.constants import AUTH_FILE
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
@@ -714,7 +715,7 @@ def fire_event(event_name: str, owner: Optional[str] = None,
     origin = _RUN_ORIGIN.get()
 
     def _schedule():
-        asyncio.get_running_loop().create_task(
+        spawn_tracked(
             _handle_event(event_name, owner, payload, origin=origin))
 
     try:

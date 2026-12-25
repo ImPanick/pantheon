@@ -19,6 +19,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, HTTPException, Request, Depends
 
 from src.auth_helpers import require_user
+from src.background_tasks import spawn_tracked
 from src.constants import COOKBOOK_STATE_FILE
 from pydantic import BaseModel
 
@@ -2652,7 +2653,7 @@ def setup_cookbook_routes() -> APIRouter:
         # created. Skipped for diffusion (different image-endpoint cleanup
         # path) and pip-install tasks (no endpoint to drop).
         if endpoint_id and not is_image_endpoint and not is_pip_install:
-            asyncio.create_task(_serve_crash_watchdog(
+            spawn_tracked(_serve_crash_watchdog(
                 endpoint_id=endpoint_id,
                 session_id=session_id,
                 remote=remote,

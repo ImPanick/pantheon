@@ -7,6 +7,7 @@ import asyncio
 import collections
 import hashlib
 import time
+from src.background_tasks import spawn_tracked
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
 # On Windows, asyncio.create_subprocess_exec/shell require the ProactorEventLoop.
@@ -330,7 +331,7 @@ class _InteractiveActivityMiddleware(_BaseHTTPMiddleware):
                 await task_scheduler.stop_background_tasks_for_foreground(reason=f"foreground request {request.method} {path}")
             except Exception:
                 logging.getLogger("app.foreground_gate").debug("foreground task stop failed", exc_info=True)
-        asyncio.create_task(_stop_background())
+        spawn_tracked(_stop_background())
         async with track_interactive_request(path, request.method):
             return await call_next(request)
 
@@ -698,7 +699,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                             await _asyncio.to_thread(_do)
                         except Exception as _e:
                             logger.debug("Failed to update token last_used_at", exc_info=_e)
-                    _asyncio.create_task(_touch_last_used(matched_id))
+                    spawn_tracked(_touch_last_used(matched_id))
                     # Keep bearer-token callers out of normal cookie/user
                     request.state.current_user = "api"
                     request.state.api_token = True
