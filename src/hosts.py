@@ -37,10 +37,13 @@ in, so this module adds no way of its own to ask the question
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import logging
 import re
+import secrets
+import time
 import uuid
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -879,6 +882,80 @@ async def change(host: Dict[str, Any], command: str) -> Dict[str, Any]:
         return await N.exec_on(host, command)
     return {"error": f"“{host.get('name')}” is reached by {backend}, which cannot make changes.",
             "exit_code": 1}
+
+
+#: `B2728`. How long a change with a timer waits on its host to be kept, and how
+#: often Pantheon tries to get back in meanwhile.
+GUARD_SECONDS = 120
+GUARD_RETRY_SECONDS = 3.0
+GUARD_GRACE_SECONDS = 45.0
+
+
+async def change_guarded(host: Dict[str, Any], command: str, undo: str, *,
+                         seconds: Optional[int] = None) -> Dict[str, Any]:
+    """`B2728`. A change that could cut the way in: the host arms `undo` first,
+    runs `command`, and puts it back by itself unless Pantheon reaches it again
+    over a new connection and says to keep it (`netagent/change.py`). `change`'s
+    answer, with `kept` when it stands, or `put_back` when the host undid it."""
+    problem = await guard_problem(host)
+    if problem:
+        return {"error": f"{problem} Nothing was changed.", "exit_code": 1, "refused": True}
+    key = secrets.token_hex(16)
+    seconds = seconds or GUARD_SECONDS
+    ends = time.monotonic() + seconds
+    result = await change(host, "@guarded " + json.dumps({"id": key, "do": command, "undo": undo,
+                                                          "seconds": int(seconds)}))
+    waiting = result.pop("guard", None) == key
+    if not waiting and not _lost(result):
+        return result           # refused: it never ran
+    while waiting and time.monotonic() < ends - GUARD_RETRY_SECONDS:
+        kept = await change(host, f"@keep {key}")
+        if kept.get("guard") == "kept":
+            return {**result, "kept": True}     # and as it ended: a failed one failed, with the way in still open
+        if kept.get("guard"):
+            break
+        await asyncio.sleep(GUARD_RETRY_SECONDS)
+    # Pantheon could not get back in, or never heard how it ended: the host puts
+    # it back, and is asked what it did once it answers.
+    await asyncio.sleep(max(0.0, ends - time.monotonic()))
+    give_up = time.monotonic() + GUARD_GRACE_SECONDS
+    state: Dict[str, Any] = {}
+    while time.monotonic() < give_up:
+        state = await change(host, f"@state {key}")
+        if state.get("guard") not in (None, "armed", "undoing"):
+            break
+        await asyncio.sleep(GUARD_RETRY_SECONDS)
+    if waiting and state.get("guard") == "kept":
+        return {**result, "kept": True}         # it was kept, and only the word that it was got lost
+    said = {"undone": "After it, Pantheon could not reach the host, so the host put it back by itself.",
+            "undo_failed": "After it, Pantheon could not reach the host. The host tried to put it back and that "
+                           "failed, so look at it there.",
+            "failed": "The host refused it, so nothing was changed.",
+            }.get(str(state.get("guard")))
+    return {**{k: v for k, v in result.items() if k in ("output", "stderr")},
+            "error": said or f"After it, Pantheon could not reach “{host.get('name')}”. The host puts it back by "
+                             "itself, and has not answered yet.",
+            "exit_code": 1, "put_back": state.get("guard") == "undone", "unknown": said is None}
+
+
+async def guard_problem(host: Dict[str, Any]) -> Optional[str]:
+    """Why `host` can't keep a timer now, or None: it does not answer, or its
+    change gate is from before it had one. Changes nothing."""
+    answer = await change(host, f"@state {'0' * 32}")
+    if answer.get("guard"):
+        return None
+    if answer.get("error") and answer.get("exit_code") != 127 and not str(answer.get("rule") or ""):
+        return str(answer["error"])
+    return (f"“{host.get('name')}” has an older change gate, which can't put a change back by itself. Run its "
+            "setup script there again (Settings → Host access).")
+
+
+def _lost(result: Dict[str, Any]) -> bool:
+    """Whether an answer says the way there broke rather than that the change
+    did: it may have run, and its timer may be going."""
+    return bool(result.get("error")) and not (result.get("refused") or result.get("held")
+                                              or result.get("allowed") is False
+                                              or result.get("refused_by") or result.get("rule"))
 
 
 async def verbs(host: Dict[str, Any]) -> Dict[str, Any]:

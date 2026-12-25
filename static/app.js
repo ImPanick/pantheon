@@ -252,6 +252,7 @@ function initRailHoverLabels() {
     'rail-workbench': 'Workbench',   // P22-02
     'rail-agents': 'Agents',         // P24-12
     'rail-code': 'Code',             // code-ide P12
+    'rail-network': 'Network',       // B2724
     'rail-boards': 'Boards',         // B2465
     'rail-settings': 'Settings',
   };
@@ -1245,6 +1246,22 @@ function initializeEventListeners() {
   if (_onCodeRoute()) _routeCode();
   const toolCodeBtn = el('tool-code-btn');
   if (toolCodeBtn) toolCodeBtn.addEventListener('click', () => { _codePage().then((p) => p.go()).catch(() => _routeCode()); });
+
+  // `B2724`. Network, the page a person draws their machines on and Apollo works
+  // from, at `#/network`. A page as Code is one: Back returns to the chat, and
+  // the module is fetched only when the address asks for it.
+  const _networkPage = () => import('./js/networkPage.js').then((m) => m.networkPage());
+  const _onNetworkRoute = () => /^#\/network(\/|$)/.test(window.location.hash);
+  const _networkPaged = () => document.documentElement.classList.contains('network-paged');
+  const _routeNetwork = () => _networkPage().then((p) => p.route()).catch((err) => {
+    console.error('The Network page did not load:', err);
+    uiModule.showError('The Network page did not load. Reload the page and try again.');
+  });
+  window.addEventListener('hashchange', () => { if (_onNetworkRoute() || _networkPaged()) _routeNetwork(); });
+  document.addEventListener('pantheon:session-changed', () => { if (_networkPaged() && !_onNetworkRoute()) _routeNetwork(); });
+  if (_onNetworkRoute()) _routeNetwork();
+  const toolNetworkBtn = el('tool-network-btn');
+  if (toolNetworkBtn) toolNetworkBtn.addEventListener('click', () => { _networkPage().then((p) => p.go()).catch(() => _routeNetwork()); });
 
   // Pantheon Boards (`B2465`). Apollo first: with Apollo's page up, the
   // sidebar's Boards and `#rail-boards` open the board in Apollo's deck; from
@@ -3995,6 +4012,7 @@ function startPantheonApp() {
     'rail-workbench': 'tool-workbench-btn',   // P22-02
     'rail-agents':    'tool-agents-btn',      // P24-12
     'rail-code':      'tool-code-btn',        // code-ide P12
+    'rail-network':   'tool-network-btn',     // B2724
     'rail-boards':    'tool-boards-btn',      // B2465
     'rail-email':     'email-section-title',
   };

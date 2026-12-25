@@ -156,6 +156,11 @@ def session(state: Path, *, held: bool, allow_change: bool = False, log=print) -
                 continue
             stream.write(json.dumps(reply).encode() + b"\n")
             stream.flush()
+            if (reply.get("result") or {}).get("seconds"):
+                # `B2728`. A change that is waiting to be kept: dial again, so
+                # keeping it proves a new connection still gets out, not that
+                # this old one was left standing.
+                return
     finally:
         try:
             stream.close()
@@ -166,6 +171,8 @@ def session(state: Path, *, held: bool, allow_change: bool = False, log=print) -
 
 def serve(state: Path, *, held: bool, allow_change: bool = False, once: bool = False) -> int:
     wait = 1.0
+    if allow_change:
+        change.resume()
     while True:
         started = time.monotonic()
         try:

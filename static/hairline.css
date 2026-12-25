@@ -227,6 +227,10 @@ html.cockpit[data-ck-finish="hairline"] .apo-deck-board .apo-chat-form .apo-chat
 html.cockpit[data-ck-finish="hairline"] .apo-earlier { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .reply-quote-pop { border-radius: 6px; -webkit-backdrop-filter: none; backdrop-filter: none; }
 html.cockpit[data-ck-finish="hairline"] .reply-quote-chip { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .net-item { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .net-carry { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .net-result { border-radius: 6px; }
+html.cockpit[data-ck-finish="hairline"] .net-name { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-seg { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-btn.bd-seg-b { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] .bd-seg[data-v="auto"] .bd-seg-b.is-on { box-shadow: none; }

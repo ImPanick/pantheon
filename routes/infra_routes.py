@@ -13,6 +13,12 @@
     PUT    /api/infrastructure/{id}/links/{to}  {label} draw a line; DELETE takes it off
     PUT    /api/infrastructure/positions        {positions} where things stand in the drawing
     POST   /api/infrastructure/changes/{id}/{undo|accept|dismiss}
+    POST   /api/infrastructure/{id}/way-in/look {port?} its SSH keys, to compare, and what it may
+                                                run as root now (`B2729`)
+    POST   /api/infrastructure/{id}/way-in      {key, port, item | username + secret, elevate?}
+                                                let Apollo in: set it up for host access
+    GET    /api/infrastructure/plans            the plans alone, while one runs (`B2727`)
+    POST   /api/infrastructure/plans/{id}/back  put back what a plan changed (`B2727`)
 
 Every answer after a change is the whole map again, so the list and the
 drawing never disagree with what is stored. **Only a person** changes it
@@ -53,9 +59,13 @@ def _whole(db, user: str, admin: bool) -> Dict[str, Any]:
     from src import infra as I
     from src import networks as N
     from src import vault as V
+    from src import infra_plan as P
     from src.infra_words import learns
+    entries = I.entries(db, user, admin=admin)
     return {
-        "entries": I.entries(db, user, admin=admin),
+        "entries": entries,
+        # What waits for a yes, drawn before it runs, and what ran.
+        "plans": P.waiting(user) + P.listing(db, user),
         "suggestions": I.changes(db, user, state="proposed"),
         "changes": I.changes(db, user),
         "logins": [{"id": r.id, "label": r.label} for r in V._rows(db, V.account(user)) if r.kind != "note"],
@@ -193,6 +203,104 @@ def setup_infra_routes() -> APIRouter:
         if answer not in verbs:
             return _refused("A change is undone, and a suggestion is accepted or dismissed.", 404)
         return await _do(request, lambda db, user: verbs[answer](db, user, change_id))
+
+    async def _machine(request: Request, entry_id: str):
+        """`(person, whether an admin, the thing, what was sent)` for *Let
+        Apollo in* (`B2729`), or the refusal: a signed-in person who may set
+        hosts up, as Settings → Host access asks."""
+        from src import hosts as H
+        from src import infra as I
+        user = require_user(request)
+        if not request_is_a_person(request):
+            return _refused(ONLY_A_PERSON, 403)
+        if not await asyncio.to_thread(H.may_use, user):
+            return _refused("This account may not reach hosts. An admin allows it in Settings → Users (“Reach hosts”).", 403)
+        body = await _read(request)
+        if isinstance(body, JSONResponse):
+            return body
+        admin = _as_admin(request)
+
+        def _entry():
+            db = SessionLocal()
+            try:
+                return next((e for e in I.entries(db, user, admin=admin) if e["id"] == entry_id), None)
+            finally:
+                db.close()
+        entry = await asyncio.to_thread(_entry)
+        if entry is None:
+            return _refused("That is not on the map any more.", 404)
+        if not entry["at"]:
+            return _refused(f"“{entry['name']}” has no address yet. Give it one first.")
+        return user, admin, entry, body
+
+    @router.post("/{entry_id}/way-in/look")
+    async def look_at_machine(entry_id: str, request: Request):
+        """The machine's SSH keys, for the person to compare. Trusts none."""
+        from src import host_way_in as W
+        got = await _machine(request, entry_id)
+        if isinstance(got, JSONResponse):
+            return got
+        user, admin, entry, body = got
+        try:
+            return await W.look(user, entry, body.get("port") or 22, admin=admin)
+        except W.WayInRefused as r:
+            return _refused(r.sentence)
+
+    @router.post("/{entry_id}/way-in")
+    async def let_apollo_in(entry_id: str, request: Request):
+        """Set the machine up for host access, signed in once with a login of
+        the person's vault or one typed here, which is not kept."""
+        from src import host_way_in as W
+        from src import vault as V
+        from src.public_origin import public_origin
+        got = await _machine(request, entry_id)
+        if isinstance(got, JSONResponse):
+            return got
+        user, admin, entry, body = got
+        login = {"username": str(body.get("username") or "").strip(), "secret": str(body.get("secret") or "")}
+        if body.get("item"):
+            db = SessionLocal()
+            try:
+                item = await V.resolve(db, user, str(body["item"]), by="you (let Apollo in)")
+                login = {"username": login["username"] or item["username"], "secret": item["secret"]}
+            except V.VaultRefused as r:
+                return _refused(r.sentence, r.status)
+            finally:
+                db.close()
+        try:
+            done = await W.open_up(user, entry, key=str(body.get("key") or ""), port=body.get("port") or 22, login=login,
+                                   elevate=[str(x) for x in body.get("elevate") or []], origin=public_origin(request),
+                                   admin=admin)
+        except W.WayInRefused as r:
+            return _refused(r.sentence)
+        return await _do(request, lambda db, who: done["sentence"])
+
+    @router.get("/plans")
+    async def my_plans(request: Request):
+        """Only the plans: what the page asks for while one runs."""
+        user = require_user(request)
+
+        def _db_work():
+            from src import infra_plan as P
+            db = SessionLocal()
+            try:
+                return {"plans": P.waiting(user) + P.listing(db, user)}
+            finally:
+                db.close()
+        return await asyncio.to_thread(_db_work)
+
+    @router.post("/plans/{plan_id}/back")
+    async def put_plan_back(plan_id: str, request: Request):
+        from src import infra as I
+        from src import infra_plan as P
+        user = require_user(request)
+        if not request_is_a_person(request):
+            return _refused(ONLY_A_PERSON, 403)
+        try:
+            said = await P.put_back(user, plan_id)
+        except I.InfraRefused as r:
+            return _refused(r.sentence, r.status)
+        return await _do(request, lambda db, who: said)
 
     @router.put("/{entry_id}")
     async def change_entry(entry_id: str, request: Request):

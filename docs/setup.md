@@ -2293,6 +2293,51 @@ one there. Apollo uses it by name and never sees it, and no chat can link one.
 and the vault decide that, as before. Your admin sees names, addresses and ports
 (Settings → Networks), and of a login only that one is linked.
 
+### Network — build it by dragging, then ask Apollo to run it
+
+**Network**, in the bar on the left, is the same map with a page to itself. What
+you draw here is in *My infrastructure*, and the other way round.
+
+1. **Drag** a thing from the left onto the canvas, then type its name. Type the
+   address too if it has one: `10.1.4.9:8443` or a pasted link fills in the port.
+   Drop it on another thing to say it runs there.
+2. **Connect** two things by dragging from the dot on the edge of one to the
+   other.
+3. **Link a login.** Your vault is at the bottom left. Drag an entry onto what it
+   signs in to. Only its name is here; the login stays sealed in your vault.
+4. **Say what you want** in the chat on the right.
+
+Without a pointer, press a kind to add one in the middle; the panel on the right
+sets what it runs in, what it is connected to and its login. On a phone the kinds
+and your vault are a strip under the map, and *Apollo* opens over it.
+
+**Letting Apollo in.** To run commands on a machine Apollo needs an account
+there. Select it and press *Let Apollo in*: Pantheon shows the machine's key, you
+say it is the right one and choose a login that is root or may use sudo, and it
+signs in once and makes its own accounts. It uses a certificate from then on and
+not that login. The commands Apollo may run as root are the lines you list there;
+nothing else runs as root. For something with no shell and a web page or API
+instead, linking a login is enough. If its certificate is self-signed, press
+*Look at it* beside the certificate and trust the one you see.
+
+**What happens when you ask for a change.** Apollo reads first, then puts one
+plan in front of you: each step on the thing it changes, numbered on the map,
+with how it is undone and what proves it worked, and anything new drawn dashed.
+Nothing runs until you press *Go*, in any mode. If a step or a check fails, the
+steps before it are undone. When it worked, what was made is on your map, and
+*Put it back* undoes it later.
+
+**So a bad rule can't lock Apollo out.** A command that touches a firewall, a
+route, an interface or SSH runs with a timer on the machine itself. If Pantheon
+can't sign in again within two minutes, the machine undoes it alone. A web API has
+no such timer. The card says when a step has none, so have another way in to that
+box before you press *Go*.
+
+**What it does not do.** A login for a web API can do whatever that API lets it,
+so make one with no more rights than you want a plan to have. A setup script from
+before this page has no timer: press *Set up again* on that machine, or run the
+script under Host access again. Chats with a sensitivity label can't change anything.
+
 ---
 
 ### Host access — Apollo asks your machines how they are

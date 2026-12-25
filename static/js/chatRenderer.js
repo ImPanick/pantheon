@@ -26,6 +26,7 @@ import { scrollBehavior } from './motion.js';
 import { forkIcon } from './icons.js';
 import replyQuotes from './replyQuotes.js';   // `B2262` reply-to quotes
 import reactionsModule from './reactions.js';   // `B1736`
+import { isPlan, planCard } from './infraPlan.js';   // `B2727`
 import { buildReplyError } from './chatStreamErrors.js';   // `B1200`
 import { memoryConfidencePill } from './memoryFacts.js';
 import { applyAgentThreadNode, verifierCardOptions, approvalOutcome,
@@ -3973,6 +3974,9 @@ export function renderAskUserCard(payload, options) {
   // destructive, and the check that proves it worked, above the sealed call.
   const fix = isToolApproval && aq.summary && aq.summary.kind === 'host_fix' ? aq.summary : null;
   if (fix) card.appendChild(buildHostFix(fix));
+  // `B2727`. A plan for the infrastructure: its steps, each with its way back.
+  const plan = isToolApproval && isPlan(aq.summary) ? aq.summary : null;
+  if (plan) card.appendChild(planCard({ card: plan }));
 
   if (isToolApproval && aq.action) {
     // Above the technical block, because it is the part that decides the
@@ -4007,8 +4011,8 @@ export function renderAskUserCard(payload, options) {
   // what the button beside it will mean and a person has to have read it before
   // they press one. `null` on every build that has no rule store — see
   // `buildAllowRuleChooser`.
-  // A host fix offers no standing rule: every fix is its own card (`B2672`).
-  const allowRule = isToolApproval && aq.action && !fix ? buildAllowRuleChooser(aq) : null;
+  // A host fix and a plan offer no standing rule: each is its own card (`B2672`).
+  const allowRule = isToolApproval && aq.action && !fix && !plan ? buildAllowRuleChooser(aq) : null;
   if (allowRule) card.appendChild(allowRule);
 
   const list = document.createElement('div');

@@ -474,8 +474,11 @@ def approval_message(pending: Any) -> Dict[str, Any]:
     approval_id = str(getattr(pending, "approval_id", "") or "")
     title, body = "Pantheon is asking before it acts", (f"{words}: {first}" if first else words)
     from src.tool_approvals import card_summary
-    summary = card_summary(tool, content)
-    if summary:
+    summary = getattr(pending, "shown", None) or card_summary(tool, content, str(getattr(pending, "owner", "") or ""))
+    if summary and summary["kind"] == "infra_plan":      # `B2727`: what it gets them
+        n = len(summary["steps"])
+        title, body = summary["title"][:120], f"{n} step{'s' if n != 1 else ''} on your network, waiting for your yes"
+    elif summary:
         # `B2672`. A host fix says what is wrong first.
         n = len(summary["steps"])
         title = f"Error detected on {summary['host']}"[:120]
@@ -537,7 +540,7 @@ async def _fixers_besides(pending: Any, owner: str) -> list:
     if not summary:
         return []
     from src import hosts as H
-    host = await asyncio.to_thread(H.fix_host, summary, owner)
+    host = await asyncio.to_thread(H.fix_host, summary, owner)      # None for anything but a host fix
     if not host or not host.get("group_id"):
         return []
     people = await asyncio.to_thread(H.changers, host)

@@ -486,12 +486,14 @@ class _Place:
         path = os.path.normpath(os.path.join(self.base(), os.path.expanduser(raw or ".")))
         return path
 
-    async def run(self, command: str, cwd: str, env: Dict[str, str], timeout: float) -> Dict[str, Any]:
+    async def run(self, command: str, cwd: str, env: Dict[str, str], timeout: float,
+                  stdin: Optional[str] = None) -> Dict[str, Any]:
         base_env = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/false", "SSH_ASKPASS": "/bin/false",
                     "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C.UTF-8"}
         if self.in_workstation:
             r = await self.client.exec(self.account, command, shell="bash", cwd=cwd, timeout_s=timeout,
-                                       env={**base_env, **self.names_env, **self.run_env, **env})
+                                       env={**base_env, **self.names_env, **self.run_env, **env},
+                                       **({"stdin": stdin} if stdin is not None else {}))
             return {"stdout": r.get("stdout") or "", "stderr": r.get("stderr") or "",
                     "exit_code": r.get("exit_code"), "timed_out": bool(r.get("timed_out"))}
         from src.agent_tools.subprocess_tools import _create_bash_subprocess, kill_tree, own_process_group
@@ -501,10 +503,12 @@ class _Place:
         # model's, and may `cd "$PANTHEON_PROJECTS"/…` as a runbook does.
         proc = await _create_bash_subprocess(
             command, cwd=cwd, env={**os.environ, **projects_env(self.owner), **base_env, **env},
-            stdin=asyncio.subprocess.DEVNULL,   # `B1993`: not the server's terminal
+            # `B1993`: not the server's terminal
+            stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **own_process_group())
         try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            out, err = await asyncio.wait_for(proc.communicate(*([stdin.encode()] if stdin is not None else [])),
+                                              timeout=timeout)
         except asyncio.TimeoutError:
             kill_tree(proc)
             return {"stdout": "", "stderr": "", "exit_code": None, "timed_out": True}

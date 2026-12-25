@@ -145,6 +145,48 @@ request does (`request_is_a_person`), and a password typed there goes to the vau
 log. The person's sentence is not kept beside a change, because people type passwords beside addresses. What is left:
 a person who pastes a stranger's text as their own message has said it, and the card's Undo is what answers that.
 
+**Changes from that map (`B2727`, `B2728`, `D-2026-12-25-07`).** With `infra change` Apollo proposes a whole plan: steps
+on several things in order, how each is undone, and what proves it worked. A step is a command through that host's own
+change gate (its hold file, guard, change account and root list, as under Host Access) or one web request to the thing's
+address on the map. The adversary is the same as there, whoever wrote what the model read, and what they can reach is a
+**card**: every step, address, login name, way back and warning is on it, it asks in every mode (Auto, earned trust and
+an earlier yes do not cover it), and a labeled chat has no such tool. The yes is for exactly that text and for what its
+names stood for when the card was made: when a thing, its address, the machine under it or its login is another by the
+time the plan runs or is put back, nothing runs. A letter that can't be seen on a card is refused.
+
+- *Before the first step* every host, right, network, login and root line the plan needs is checked, so a plan that would
+  stop halfway for one of those reasons changes nothing.
+- *A login* is read from the vault as a request is made and given on standard input to the one process that sends it: the
+  system's own Python, isolated from the folder it starts in, so a file a model wrote is not loaded beside it. It is not in
+  the model's call, the card, the plan that is kept, a command line, an environment or a log, and every spelling of it is
+  taken out of what comes back (plain, HTML, URL-quoted, JSON, base64), with whatever the service answered under a name
+  like token or password. It goes in a header made for one or in what is sent, never in one that services log. The vault's own rules hold: who it is granted to, an ask, a lock, and only at an address the item names.
+- *Where a request goes* is the map's address, resolved and checked as a check is, then exactly that address. Over
+  https the certificate is one the machine trusts or the one the person pinned, compared before a byte is sent. No
+  redirect is followed, and no login goes over plain http to a public address, nor to the plain http of an address it is
+  kept for over https, whatever a check found there.
+- *Locking itself out.* A command that touches a firewall, a route, an interface or SSH must say how it is undone, and
+  runs with a timer kept **on the host** (`netagent/change.py`, two minutes): if Pantheon can't sign in again after it,
+  the host undoes it alone, a restart in between included. The change is ended before its timer is up, with all it started,
+  so it can't land after its own undo, and one that ended badly keeps its timer until Pantheon is back in. A host whose
+  logind ends what an account left behind can keep no timer, and says so before anything runs.
+- *Afterwards* each step is a row in the access audit (`host_change`, `infra_request`), and *Put it back* undoes a plan.
+
+*What is left.* A login for a web API has whatever rights that API gives it, and Pantheon can't narrow them: link one
+that can do no more than you would let a plan do. A web API has no timer, so a request that cuts Pantheon off stays
+until someone undoes it at the machine, and the card says so. Which commands touch the network is judged by name
+(`NETWORK_WORDS`); one that hides it gets no timer. `infra read` sends GET or HEAD without a card, and a service that
+changes something on a GET would be changed by it. A step that fails is not undone itself, because its undo could take
+away what stood there before, and the outcome says which one it was, or that what it did is not known. What already runs
+under the person's own workstation account could watch the process that sends a login, as it could any of theirs.
+
+**Let Apollo in (`B2729`, `D-2026-12-25-08`).** A person's own press signs in to a machine once with a login they choose
+and runs the Host Access setup script there. The machine's keys are read first and none is trusted until the person says
+yes to the one shown; that key is pinned. A password goes to `ssh` through its askpass door in that one process's
+environment and to `sudo` on standard input, a key sits in a private folder while the call lasts, and one typed there is
+not kept. It takes a signed-in person: no tool, token or schedule can. What it grants is what the script grants, with
+root for the lines the person listed. A host it made is removed again if anything fails.
+
 ## Host Access (`B2660`–`B2685`, `D-2026-12-22-02` to `-07`)
 
 Apollo reaches a person's own machines in two tiers, and the host, not Pantheon, holds each one.
