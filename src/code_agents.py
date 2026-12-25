@@ -218,7 +218,10 @@ def tools_of(fields: Dict[str, Any]) -> Tuple[Optional[FrozenSet[str]], FrozenSe
             if on is False:
                 key = str(name)
                 if "*" in key:
-                    pat = re.compile("^" + re.escape(key.lower()).replace(r"\*", ".*") + "$")
+                    # A run of stars means what one does, and costs a match
+                    # that multiplies with each: the file is the project's.
+                    pat = re.compile("^" + ".*".join(
+                        re.escape(p) for p in re.split(r"\*+", key.lower())) + "$")
                     for k, names in TOOL_NAMES.items():
                         if pat.match(k):
                             denied.update(names)
