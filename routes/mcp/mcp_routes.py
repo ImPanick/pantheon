@@ -16,6 +16,7 @@ import httpx
 
 from core.database import McpServer, SessionLocal
 from core.middleware import require_admin
+from src import audit_context
 from src.constants import DATA_DIR, MCP_OAUTH_DIR
 from src.mcp_manager import (
     McpManager,
@@ -413,6 +414,7 @@ def setup_mcp_routes(mcp_manager: McpManager):
                 db.close()
         # `B1223`: the server's row is written off the event loop; connecting it is the loop's.
         await asyncio.to_thread(_write)
+        audit_context.about(server_id=server_id, transport=transport)   # `B2745`
 
         # Check if OAuth token already exists — skip connection attempt if not
         needs_oauth = False

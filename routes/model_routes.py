@@ -18,6 +18,7 @@ import httpx
 # `follow_redirects=False`: `_ping_endpoint` reads a redirect to tell a model
 # server from this app's own login page.
 from src import paced_http
+from src import audit_context
 from typing import List, Dict, Any, Optional
 from urllib.parse import urlparse, urlunparse
 from fastapi import APIRouter, HTTPException, Form, Query, Body, Request, Response
@@ -2613,6 +2614,7 @@ def setup_model_routes(model_discovery):
             )
             db.add(ep)
             db.commit()
+            audit_context.about(endpoint_id=ep.id)   # `B2745`
             if should_probe:
                 _store_listing(ep, model_ids, _create_outcome)   # the line's reason
             # Auto-set as default chat endpoint when none is usable yet — either

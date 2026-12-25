@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Form
 from core.api_tokens import TOKEN_PREFIX_LEN, mint_raw_token
 from core.database import get_db_session, ApiToken
 from core.middleware import require_admin
+from src import audit_context
 from src.auth_helpers import get_current_user
 
 MAX_NAME_LEN = 100
@@ -172,6 +173,7 @@ def setup_api_token_routes() -> APIRouter:
                 is_active=True,
             ))
         _invalidate_cache(request)
+        audit_context.about(token_id=token_id, scopes=scopes_value)   # `B2745`
 
         return {
             "id": token_id,

@@ -47,6 +47,12 @@ ACCOUNT_TABLES = ("person_networks", "git_identities", "git_credentials",
 #: row's hash and whose retention is the label's, not the person's.
 KEPT_EVENT_KINDS = ("label_audit",)
 
+#: `B2745`. Rows an erase takes the person out of rather than deletes: the
+#: sign-in trail is a hash chain, and a row taken from its middle would read
+#: as tampering. What is left has no name and no detail, and a later row says
+#: it was erased (`src/audit_chain.erase_person`).
+BLANKED_EVENT_KINDS = ("auth",)
+
 #: `B2550`. Columns that name a person on a row filed under someone else: a
 #: card, comment or feed entry on another person's board, a note on another
 #: person's design, a comment on another person's document. `(table, column, erase, exported)`: an erase writes
@@ -431,7 +437,10 @@ def _erase_rows(keys: List[str]) -> Dict[str, int]:
         # Reverse dependency order, so a child table empties before its parent.
         for table, column in reversed(_person_tables()):
             ks = _account_keys(keys) if column == "account" else keys
-            n = db.execute(delete(table).where(_match(table, column, ks))).rowcount or 0
+            clause = _match(table, column, ks)
+            if table.name == "events":
+                clause = clause & ~table.c.kind.in_(BLANKED_EVENT_KINDS)
+            n = db.execute(delete(table).where(clause)).rowcount or 0
             if n:
                 out[table.name] = out.get(table.name, 0) + n
         db.commit()
@@ -441,6 +450,13 @@ def _erase_rows(keys: List[str]) -> Dict[str, int]:
         return {}
     finally:
         db.close()
+    try:
+        from src.audit_chain import erase_person
+        n = erase_person(BLANKED_EVENT_KINDS, keys)
+        if n:
+            out["events"] = out.get("events", 0) + n
+    except Exception as e:  # noqa: BLE001 — `name_has_data` still finds them, so the name stays held
+        logger.error("Taking %s out of the sign-in trail failed: %s", keys, e)
     return out
 
 
@@ -979,5 +995,5 @@ def held_or_owned(username: str, auth_manager: Any, app_state: Any = None) -> Op
     return None
 
 
-__all__ = ["ACCOUNT_TABLES", "KEPT_EVENT_KINDS", "erase_owner", "export_owner",
+__all__ = ["ACCOUNT_TABLES", "BLANKED_EVENT_KINDS", "KEPT_EVENT_KINDS", "erase_owner", "export_owner",
            "held_or_owned", "name_has_data"]

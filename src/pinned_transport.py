@@ -35,13 +35,18 @@ Address = ipaddress._BaseAddress
 Addresses = Union[Address, Sequence[Address]]
 
 
-def pinned_trust():
+def pinned_trust(ca_pem: Optional[str] = None):
     """The trust every pinned transport verifies against: what `httpx`'s own
     default client builds with `trust_env` on — `SSL_CERT_FILE` when set, else
     `SSL_CERT_DIR`, else certifi's bundle — and never the system store alone,
     which is what `ssl.create_default_context()` would give. Never
-    `verify=False`."""
-    return httpx.create_ssl_context()
+    `verify=False`. `ca_pem` (`B2747`) is one more authority to believe, for
+    one connection: the certificate of the private CA a log server is signed
+    by, given with that server's address."""
+    context = httpx.create_ssl_context()
+    if ca_pem:
+        context.load_verify_locations(cadata=ca_pem)
+    return context
 
 
 # httpcore raises its own exception hierarchy; map the ones a request can
@@ -215,12 +220,13 @@ class PinnedTransport(httpx.BaseTransport):
 
 
 class PinnedAsyncTransport(httpx.AsyncBaseTransport):
-    """Async httpx transport pinned to pre-resolved IP(s); HTTP/1.1."""
+    """Async httpx transport pinned to pre-resolved IP(s); HTTP/1.1. `ca_pem`
+    as in `pinned_trust`."""
 
-    def __init__(self, ips: Addresses):
+    def __init__(self, ips: Addresses, *, ca_pem: Optional[str] = None):
         self._pinned_ips = _addresses(ips)
         self._pool = httpcore.AsyncConnectionPool(
-            ssl_context=pinned_trust(),
+            ssl_context=pinned_trust(ca_pem),
             http1=True,
             http2=False,
             network_backend=PinnedAsyncBackend(ips),

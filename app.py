@@ -732,6 +732,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
             logger.warning("Could not set the routing cookie", exc_info=_e)
         return response
 
+# `B2745`: inside the sign-in check, so it knows who is asking. A change behind
+# an admin gate leaves a row in the admin audit (`src/audit_middleware.py`).
+from src.audit_middleware import AdminAuditMiddleware
+app.add_middleware(AdminAuditMiddleware)
 app.add_middleware(AuthMiddleware)
 # `B2463`: outermost. With more than one copy, a request about tasks is
 # passed to the copy that runs them (`src/leader_forward.py`), which checks
@@ -1160,6 +1164,9 @@ app.include_router(setup_group_routes(auth_manager))
 # `B2554`: Admin > Access review, every share on this Pantheon.
 from routes.access_routes import setup_access_routes
 app.include_router(setup_access_routes(auth_manager))
+# `B2745`, `B2747`: the audit trail an admin reads, checks and sends to a SIEM.
+from routes.audit_routes import setup_audit_routes
+app.include_router(setup_audit_routes())
 # `B2555`. Each person's inbox: mentions and shares, pushed and mailed as
 # they choose, held through their quiet hours.
 from routes.notification_routes import setup_notification_routes
@@ -2264,6 +2271,12 @@ async def _startup_event():
     # runs it (the duties lease), or every copy would fire each alert.
     from src.telemetry_alerts import watch_loop as _telemetry_alert_watch_loop
     _as_leader(lambda: _telemetry_alert_watch_loop(auth_manager))
+
+    # `B2747`. The audit trails, sent on to every destination an admin gave;
+    # nothing where none is. One copy runs it (the duties lease), so rows go
+    # in order and once.
+    from src.audit_forward import forward_loop as _audit_forward_loop
+    _as_leader(_audit_forward_loop)
 
     # `B2667`. The listener a host's outbound runner dials, when
     # PANTHEON_RUNNER_PORT names a port; every copy listens, and the queue is

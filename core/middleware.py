@@ -11,6 +11,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 from starlette.routing import get_route_path
 
+from src import audit_context
 from src.owner_identity import INTERNAL_TOOL_USER, REQUEST_SENTINEL_OWNERS
 
 
@@ -146,15 +147,21 @@ def require_admin(request: Request):
     route. A single-user install's owner is its first account, the admin.
     `FORBIDDEN.md` Part 2 lists this control: tightened, never lifted.
 
+    `B2745`. Whatever it answers is noted on the request, and the request path
+    writes the admin audit's row (`src/audit_middleware.py`).
+
     `D-2026-10-07-02` §2: there is always authentication, so there is no
     auth-off install to pass. Until 2026-10-07 `AUTH_ENABLED=false` returned
     here for everyone, a caller with no session included.
     """
-    auth_mgr, user = _gated_person(request, "Admin only")
-    if user is None:
-        return
-    if not auth_mgr.is_admin(user):
-        raise HTTPException(403, "Admin only")
+    try:
+        auth_mgr, user = _gated_person(request, "Admin only")
+        if user is not None and not auth_mgr.is_admin(user):
+            raise HTTPException(403, "Admin only")
+    except HTTPException:
+        audit_context.note_gate("admin", False)
+        raise
+    audit_context.note_gate("admin", True)
 
 
 def _gated_person(request: Request, refusal: str):
@@ -223,12 +230,14 @@ def require_operator(request: Request):
         return
     except HTTPException:
         pass
+    audit_context.note_gate("operator", False)   # `B2745`; a yes below says so
     auth_mgr, user = _gated_person(request, OPERATOR_REFUSAL)
     if user is None:  # Pantheon itself — `require_admin` already said yes
         return
     from core.auth import OPERATOR_PRIVILEGE
     from src.auth_helpers import privileges_or_refuse, resolve_privilege
     if resolve_privilege(privileges_or_refuse(auth_mgr, user), OPERATOR_PRIVILEGE) is True:
+        audit_context.note_gate("operator", True)
         return
     raise HTTPException(403, OPERATOR_REFUSAL)
 
@@ -241,7 +250,8 @@ def runs_instance(request: Request) -> bool:
     workstation's status — asked of the gate itself rather than restated.
     """
     try:
-        require_operator(request)
+        with audit_context.only_asking():   # `B2745`: a question, not a gate
+            require_operator(request)
     except HTTPException:
         return False
     return True

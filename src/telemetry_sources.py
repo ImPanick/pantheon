@@ -446,16 +446,28 @@ async def request(source: Dict[str, Any], method: str, path: str, *,
     adds the source's own sign-in; a backend that signs another way passes
     its own header and False. `B2629`: Prometheus and the other backends
     (`src/telemetry_backends.py`) share this."""
-    import httpx
-    from src import paced_http
-    from src.integrations import _validated_ips
-    from src.networks import NetworkScopeViolation
-    from src.pinned_transport import PinnedAsyncTransport
-    from src.rate_limiter import OutboundRateLimited
-    from src.url_safety import _default_resolver, check_outbound_url
-
     url = url or (base_url(source) + path)
     name = source.get("name") or "the source"
+    sent, basic = _credentials(source) if signed else ({}, None)
+    sent.update(headers or {})
+    sent.setdefault("Accept", "application/json")
+    status, body, _ = await send_pinned(
+        name, method, url, headers=sent, auth=basic, params=params, content=content,
+        authenticated=signed and (source.get("auth") or "none") != "none" or "Authorization" in sent)
+    if len(body) > MAX_BODY_BYTES:
+        raise TelemetryError(f"{name} answered with more than {MAX_BODY_BYTES // (1024 * 1024)} MB. "
+                             "Narrow the query.")
+    if status in (401, 403):
+        raise TelemetryError(f"{name} refused the sign-in (HTTP {status}). "
+                             "An admin checks the token or password in Settings → Telemetry.")
+    return status, body
+
+
+async def approved_addresses(name: str, url: str) -> List[Any]:
+    """The addresses `url`'s host resolves to, once, if the outbound guard
+    allows every one of them; `TelemetryError` with its reason if not."""
+    from src.integrations import _validated_ips
+    from src.url_safety import _default_resolver, check_outbound_url
     resolved: List[str] = []
 
     def _recording_resolver(host: str) -> List[str]:
@@ -470,16 +482,30 @@ async def request(source: Dict[str, Any], method: str, path: str, *,
     pinned = _validated_ips(resolved)
     if not pinned:
         raise TelemetryError(f"{name}: the address did not resolve to a usable address.")
-    sent, basic = _credentials(source) if signed else ({}, None)
-    sent.update(headers or {})
-    sent.setdefault("Accept", "application/json")
+    return pinned
+
+
+async def send_pinned(name: str, method: str, url: str, *, headers: Dict[str, str], auth: Any = None,
+                      params: Optional[Dict[str, Any]] = None, content: Optional[bytes] = None,
+                      authenticated: bool = False, ca_pem: Optional[str] = None,
+                      ) -> Tuple[int, bytes, Dict[str, str]]:
+    """One request to an address an admin gave: checked by the outbound guard,
+    pinned to what the guard approved, paced. (status, body, headers). Shared
+    by the sources read here and the audit trail sent out (`B2747`,
+    `src/audit_forward.py`)."""
+    import httpx
+    from src import paced_http
+    from src.networks import NetworkScopeViolation
+    from src.pinned_transport import PinnedAsyncTransport
+    from src.rate_limiter import OutboundRateLimited
+
+    pinned = await approved_addresses(name, url)
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS,
-                                     transport=PinnedAsyncTransport(pinned)) as client:
+                                     transport=PinnedAsyncTransport(pinned, ca_pem=ca_pem)) as client:
             response = await paced_http.request(
-                method, url, client=client,
-                authenticated=signed and (source.get("auth") or "none") != "none" or "Authorization" in sent,
-                params=params or None, headers=sent, auth=basic,
+                method, url, client=client, authenticated=authenticated,
+                params=params or None, headers=headers, auth=auth,
                 **({"content": content} if content is not None else {}))
     except OutboundRateLimited as exc:
         raise TelemetryError(f"{name}: {exc}") from exc
@@ -489,15 +515,7 @@ async def request(source: Dict[str, Any], method: str, path: str, *,
         raise TelemetryError(f"{name} did not answer within {int(TIMEOUT_SECONDS)} seconds.") from exc
     except httpx.RequestError as exc:
         raise TelemetryError(f"{name} could not be reached: {exc.__class__.__name__}.") from exc
-
-    body = response.content or b""
-    if len(body) > MAX_BODY_BYTES:
-        raise TelemetryError(f"{name} answered with more than {MAX_BODY_BYTES // (1024 * 1024)} MB. "
-                             "Narrow the query.")
-    if response.status_code in (401, 403):
-        raise TelemetryError(f"{name} refused the sign-in (HTTP {response.status_code}). "
-                             "An admin checks the token or password in Settings → Telemetry.")
-    return response.status_code, body
+    return response.status_code, response.content or b"", dict(response.headers)
 
 
 async def ask(source: Dict[str, Any], op: str, params: Optional[Dict[str, Any]] = None) -> Any:

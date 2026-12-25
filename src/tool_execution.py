@@ -660,6 +660,38 @@ _ADMIN_ONLY_TOOLS = {
 }
 
 
+#: `B2745`. What an admin tool may be asked that changes nothing.
+_ADMIN_TOOL_READS = frozenset({"list", "get", "list_tools"})
+
+
+def _admin_tool_row(tool: Any, content: Any, outcome: str) -> Optional[Dict[str, Any]]:
+    """`B2745`. The admin audit's row for an admin tool the assistant ran, or
+    None: for a tool that is not one, for a read, and for `app_api`, whose
+    request is recorded where it is answered (`src/audit_middleware.py`).
+    What it acted on is given by id or name; its other arguments may hold a
+    key, so they are not."""
+    if tool not in _ADMIN_ONLY_TOOLS or tool == "app_api":
+        return None
+    try:
+        args = json.loads(content) if isinstance(content, str) else (content or {})
+    except (TypeError, ValueError):
+        args = {}
+    args = args if isinstance(args, dict) else {}
+    asked = str(args.get("action") or "")[:40]
+    if asked in _ADMIN_TOOL_READS:
+        return None
+    detail: Dict[str, Any] = {"tool": tool}
+    if asked:
+        detail["asked"] = asked
+    ids = [f"{k}={str(args[k])[:80]}" for k in ("id", "endpoint_id", "server_id", "webhook_id", "token_id",
+                                                "session_id", "repo_id", "model", "preset", "name")
+           if isinstance(args.get(k), (str, int)) and str(args[k]).strip()]
+    if ids:
+        detail["ids"] = ids
+    return {"action": f"{tool} {asked}".strip(), "detail": detail,
+            "outcome": {"ok": "ok", "blocked": "refused"}.get(outcome, "error")}
+
+
 def _owner_is_admin(owner: Optional[str]) -> bool:
     """Mirror route-level admin behavior for agent tool execution."""
     return owner_is_admin(owner)
@@ -1568,6 +1600,7 @@ async def execute_tool_block(
     _tool_name = getattr(block, "tool_type", None)
     _tool_outcome = "ok"
     _tool_detail = None
+    _refused_at_the_door = False
     # `B2500`. A step that changes something says so before it runs, so a stop
     # that cuts it off can be told apart from one that never started.
     from src import step_ledger
@@ -1576,6 +1609,11 @@ async def execute_tool_block(
     if autopilot_claim is not None:
         from src import host_autopilot
         autopilot_token = host_autopilot.current_claim.set(autopilot_claim)
+    # `B2745`. An admin tool acts as its person through the assistant, whatever
+    # started the turn: a setting it saves is recorded as theirs, and so is it.
+    from src import audit_context
+    acting_token = (audit_context.current.set(audit_context.Acting(normalize_owner(owner), audit_context.ASSISTANT))
+                    if _tool_name in _ADMIN_ONLY_TOOLS else None)
     try:
         output = await _execute_tool_block_impl(
             block,
@@ -1613,6 +1651,7 @@ async def execute_tool_block(
         # common way a tool fails in this codebase — which is exactly the sort
         # of metric that is worse than none.
         result = output[1] if isinstance(output, tuple) and len(output) > 1 else None
+        _refused_at_the_door = result is not None and str(output[0]).endswith(": BLOCKED")
         # `B2340`. A failed run says why, once, here: every tool passes through
         # this wrapper, and the card, the reloaded card and the text the model
         # reads back (`format_tool_result`) all take it from the result.
@@ -1644,6 +1683,14 @@ async def execute_tool_block(
                 # Claimed and never reached the host (refused before it ran,
                 # or cut off): the slot is given back.
                 await asyncio.to_thread(host_autopilot.finish, autopilot_claim, outcome="not_run")
+        if acting_token is not None:
+            audit_context.current.reset(acting_token)
+            _row = _admin_tool_row(_tool_name, getattr(block, "content", None),
+                                   "blocked" if _refused_at_the_door else _tool_outcome)
+            if _row is not None:
+                from src.events import record_admin_audit
+                audit_context.off_loop(record_admin_audit, actor=normalize_owner(owner),
+                                       via=audit_context.ASSISTANT, **_row)
         _active_workspace.reset(token)
         _tool_person.reset(person_token)
         _hired_call.reset(hired_token)
