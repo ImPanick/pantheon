@@ -19,6 +19,7 @@ import asyncio
 import json
 import logging
 import uuid
+import weakref
 from contextlib import contextmanager
 from typing import AsyncGenerator, Dict, Iterator, Optional
 
@@ -104,6 +105,24 @@ def _schedule_evict(session_id: str, expected_run: Optional[_Run] = None) -> Non
             _RUNS.pop(session_id, None)
 
     run.evict_task = asyncio.create_task(_evict(run))
+
+
+# Whose turn a chat is preparing: the request's own asyncio task, from when it
+# is let in to when its run starts (`start`). Held weakly and read by whether
+# the task is done, so a turn that is refused or fails on the way holds nobody
+# up and nothing has to let go of it.
+_PREPARING: "weakref.WeakValueDictionary[str, asyncio.Task]" = weakref.WeakValueDictionary()
+
+
+def claim_turn(session_id: str) -> bool:
+    """Say that this request is preparing the chat's next turn. False while
+    another one is."""
+    me = asyncio.current_task()
+    other = _PREPARING.get(session_id)
+    if other is not None and other is not me and not other.done():
+        return False
+    _PREPARING[session_id] = me
+    return True
 
 
 def is_active(session_id: str) -> bool:
@@ -271,6 +290,7 @@ def start(session_id: str, agen: AsyncGenerator[str, None],
             prev_task = prev.task   # new run awaits this before it starts writing
         if prev.evict_task and not prev.evict_task.done():
             prev.evict_task.cancel()
+    _PREPARING.pop(session_id, None)      # the run says it is busy from here on
     run = _Run()
     run.steerable = bool(steerable)
     _RUNS[session_id] = run

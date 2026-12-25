@@ -2296,6 +2296,11 @@ def setup_chat_routes(
                 turn_policy = turn_policy.stricter(_participants.GUEST)
             if agent_runs.is_active(session) and await asyncio.to_thread(_participants.shared_now, session):
                 raise HTTPException(409, _participants.BUSY)
+            # And while one is being prepared: its answer has not started, and
+            # starting this one would stop it before it said a word.
+            if (not compare_mode and not agent_runs.claim_turn(session)
+                    and await asyncio.to_thread(_participants.shared_now, session)):
+                raise HTTPException(409, _participants.BUSY)
             incognito = not turn_policy.keeps_history
             if tool_approval_id:
                 _reject_delegated_tool_approval(request)
