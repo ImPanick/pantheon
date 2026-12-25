@@ -503,8 +503,10 @@ class ChatHandler:
             except MemoryStoreUnreadable as e:
                 logger.error("Refusing to add a memory, store unreadable: %s", e)
                 return "The memory store can't be read right now, so nothing was saved."
-            if not self.memory_manager.find_duplicates(memory_text, mem):
-                new_entry = self.memory_manager.add_entry(memory_text)
+            owner = getattr(session, "owner", None) or None
+            if not self.memory_manager.find_duplicates(
+                    memory_text, [e for e in mem if (e.get("owner") or None) == owner]):
+                new_entry = self.memory_manager.add_entry(memory_text, owner=owner)
                 mem.append(new_entry)
                 self.memory_manager.save(mem)
 

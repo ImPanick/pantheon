@@ -144,3 +144,19 @@ def test_a_remember_command_never_writes_over_a_store_it_could_not_read(tmp_path
     said = asyncio.run(handler.handle_memory_command(object(), "remember: buy milk"))
     assert "nothing was saved" in said
     assert (tmp_path / "memory.json").read_text(encoding="utf-8") == damaged
+
+
+def test_what_a_person_asks_to_be_remembered_is_theirs_and_nobody_elses(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from src.chat_handler import ChatHandler
+
+    mm = MemoryManager(str(tmp_path))
+    add(mm, "is allergic to nuts", owner="bo")
+    handler = ChatHandler.__new__(ChatHandler)
+    handler.memory_manager, handler.session_manager = mm, MagicMock()
+    ada = SimpleNamespace(id="s", owner="ada", add_message=lambda m: None)
+    for _ in range(2):      # asked twice, kept once
+        asyncio.run(handler.handle_memory_command(ada, "remember: is allergic to nuts"))
+    assert [e["text"] for e in mm.load("ada")] == ["is allergic to nuts"]
+    assert len(mm.load("bo")) == 1 and len(mm.load()) == 2
