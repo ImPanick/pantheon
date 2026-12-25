@@ -2457,7 +2457,13 @@ async def _shutdown_event():
             await upload_cleanup_task
         except asyncio.CancelledError:
             pass
-    # `B2459`: give the duties lease up, so the next copy takes it at once
+    # Stop task scheduler (no-op if it never started under the gate)
+    try:
+        await task_scheduler.stop()
+    except Exception as e:
+        logger.warning(f"Error stopping the task scheduler: {e}")
+    # `B2459`: give the duties lease up, so the next copy takes it at once.
+    # After the runs here have ended: the copy that takes it goes on with them.
     try:
         from src import leader as _leader
         await _leader.stop()
@@ -2477,11 +2483,6 @@ async def _shutdown_event():
         _bus.stop()
     except Exception as e:
         logger.warning(f"Error closing the line to the other copies: {e}")
-    # Stop task scheduler (no-op if it never started under the gate)
-    try:
-        await task_scheduler.stop()
-    except Exception:
-        pass
     # Close webhook manager
     try:
         await webhook_manager.close()

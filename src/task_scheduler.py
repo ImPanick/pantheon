@@ -1864,6 +1864,7 @@ REQUEUED_AFTER_RESTART = ("Queued again: Pantheon restarted before this run star
 REQUEUED_AFTER_RESTART_STEP = "Queued again after Pantheon restarted"
 #: The slot key that says a run is one of those (`_execute_task_locked`).
 REQUEUED_AFTER_RESTART_KEY = "requeued_after_restart"
+RESTART_ENDED = "Server restarted while task was {}"
 RESTART_PARKED = ("Waiting for Pantheon to be idle: Pantheon restarted while this ran, "
                   "so the step it was on stopped. It goes on from that step once "
                   "Pantheon is idle; the steps that finished are kept.")
@@ -2978,7 +2979,7 @@ class TaskScheduler:
                     for r in stale:
                         old_status = r.status or "running"
                         r.status = "aborted"
-                        r.error = "Server restarted while task was " + old_status
+                        r.error = RESTART_ENDED.format(old_status)
                         # `B1868`. And the result says it too. The result was
                         # left as the old process last wrote it, so the Runs
                         # list (which shows a run's result) showed an aborted
@@ -3211,6 +3212,7 @@ class TaskScheduler:
         # re-reads it every tick as well (`P6-08`); this call is what makes the
         # start-up log line report the cap the first dispatch will actually use.
         self._refresh_concurrency_cap()
+        self._stopping = False
         self._sweep_runs_left_by_a_restart()
         # `B1494`. An event or webhook task's retry that the last process was
         # holding when it stopped is armed again, from its run's row.
@@ -3330,8 +3332,19 @@ class TaskScheduler:
         except Exception as e:
             logger.debug(f"Cluster audit skipped: {e}")
 
+    #: How long `stop` waits for the runs it stops to put themselves away.
+    STOP_WAITS_SECONDS = 5.0
+
+    def _cut_by_a_stop(self, run_id: str) -> bool:
+        """Is this run ending because Pantheon is stopping, not because anyone
+        stopped it? Then what the next start goes on with is left as a crash
+        leaves it: a queued run queued with its trigger, a workflow's step
+        `running` (`_runs_a_restart_keeps`, `B1896`)."""
+        return bool(getattr(self, "_stopping", False)) and not self._stopped_as(run_id)
+
     async def stop(self):
         self._running = False
+        self._stopping = True
         if self._task:
             self._task.cancel()
             try:
@@ -3344,6 +3357,15 @@ class TaskScheduler:
                 t.cancel()
                 try: await t
                 except asyncio.CancelledError: pass
+        # The runs still going, here rather than at the loop's own end, so
+        # what they write is written before this copy gives its duties up.
+        beside = [h for runs in self._beside_map().values() for h in runs]
+        going = {h for h in [*self._task_handles.values(), *beside]
+                 if h is not None and not h.done() and h is not asyncio.current_task()}
+        for run in going:
+            run.cancel()
+        if going:
+            await asyncio.wait(going, timeout=self.STOP_WAITS_SECONDS)
         logger.info("Task scheduler stopped")
 
     async def _note_pings_loop(self):
@@ -3833,11 +3855,12 @@ class TaskScheduler:
             # _execute_task_locked never runs and cannot update the Activity row.
             # (`B1047`: a stop that already wrote why is kept — this only
             # writes a row nobody has ended.)
-            self._mark_run_aborted(task_id, run_id)
-            if self._was_stopped(current, task_id):
-                self._pass_over_stopped_occurrence(task_id)
-            else:
-                self._defer_immediately_due_task(task_id, delay=timedelta(minutes=15))
+            if not self._cut_by_a_stop(run_id):
+                self._mark_run_aborted(task_id, run_id)
+                if self._was_stopped(current, task_id):
+                    self._pass_over_stopped_occurrence(task_id)
+                else:
+                    self._defer_immediately_due_task(task_id, delay=timedelta(minutes=15))
             raise
         finally:
             # A run stopped while it waited never reached `_execute_task_locked`,
@@ -4615,6 +4638,16 @@ class TaskScheduler:
                 # mislabel one level down — while the workflow's own row said
                 # it was paused and would run again. The outer run is asked.
                 inside = self._runs().get(run_id, {}).get("inside") or None
+                if not said and self._cut_by_a_stop(run_id):
+                    if task_type == "workflow":
+                        # Its step is left `running` (`_stop_steps`), and the
+                        # next start parks the run on it.
+                        run_obj = db.query(TaskRun).filter(TaskRun.id == run_id).first()
+                        if run_obj is not None:
+                            self._attach_run_steps(run_id, run_obj)
+                            db.commit()
+                        return
+                    said = RESTART_ENDED.format("running")
                 takeover_inside = bool(inside) and self._is_takeover(inside.get("run"))
                 # `B1138`. The gate leaves a workflow run's row alone and says
                 # so in the run's slot instead (`_is_takeover` reads both).
@@ -8660,6 +8693,7 @@ class TaskScheduler:
         from src import workflow_runs as wr
 
         takeover = self._is_takeover(w.run_id)
+        restarting = not takeover and self._cut_by_a_stop(w.run_id)
         for step in list(w.running):
             step.cancel()
         for step in list(w.running):
@@ -8680,6 +8714,8 @@ class TaskScheduler:
                                       status="waiting",
                                       detail="Stopped because Pantheon became active; it "
                                              "runs again once Pantheon is idle")
+            elif restarting:
+                continue        # left `running`: the next start parks the run on it
             else:
                 wr.record_node_end(w.db, rec, status="aborted", error=NODE_STOPPED,
                                    steps=steps, model=model, owner=w.task.owner)
