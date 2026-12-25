@@ -888,6 +888,67 @@ function initRequire2fa() {
   });
 }
 
+// `B2740`: how long a browser may sit untouched. The value in force is read
+// from the policy everyone may read; changing it asks for the same password
+// as the switch above it.
+let sessionIdleNow = '';
+function showSessionIdle(minutes) {
+  const menu = el('adm-sessionIdle');
+  const value = String(minutes);
+  if (![...menu.options].some((o) => o.value === value)) {
+    // Set through the API to a length the menu does not offer: say it as it is.
+    const own = document.createElement('option');
+    own.value = value;
+    own.textContent = `After ${minutes} minutes`;
+    menu.appendChild(own);
+  }
+  menu.value = sessionIdleNow = value;
+}
+
+async function loadSessionIdle() {
+  if (!el('adm-sessionIdle')) return;
+  try {
+    const res = await fetch('/api/auth/policy', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const d = await res.json();
+    if (typeof d.session_idle_minutes === 'number') showSessionIdle(d.session_idle_minutes);
+  } catch (_) { /* the menu keeps the last answer */ }
+}
+
+function initSessionIdle() {
+  const menu = el('adm-sessionIdle');
+  const msg = el('adm-require2faMsg');
+  if (!menu) return;
+  menu.addEventListener('change', async () => {
+    const pw = el('adm-require2faPassword').value;
+    if (!pw) { menu.value = sessionIdleNow; msg.textContent = 'Type your password first.'; return; }
+    menu.disabled = true;
+    try {
+      const res = await fetch('/api/auth/session-idle', {
+        method: 'PUT', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minutes: Number(menu.value), password: pw }),
+      });
+      if (!res.ok) {
+        menu.value = sessionIdleNow;
+        msg.textContent = (await readRefusal(res, 'Not changed.')).sentence;
+        return;
+      }
+      const d = await res.json();
+      showSessionIdle(d.minutes);
+      el('adm-require2faPassword').value = '';
+      msg.textContent = d.minutes
+        ? 'Saved. Everyone starts from now.'
+        : 'Saved. Nobody is signed out for stepping away.';
+    } catch (_) {
+      menu.value = sessionIdleNow;
+      msg.textContent = 'Pantheon did not answer. Nothing changed.';
+    } finally {
+      menu.disabled = false;
+    }
+  });
+}
+
 // `B2456`: single sign-on. The form mirrors `src/sso.py` DEFAULTS, keyed by
 // each field's whole id; the client secret is never sent back, only whether
 // one is stored.
@@ -4192,7 +4253,7 @@ function initAll(mayAdminister = true) {
 }
 
 const _adminInits = [
-  initSignupToggle, initAddUser, initKeys, initRequire2fa, initSso, initCalDAV, initBackup, initDangerZone,
+  initSignupToggle, initAddUser, initKeys, initRequire2fa, initSessionIdle, initSso, initCalDAV, initBackup, initDangerZone,
   initRoles,   // `P11-11`
   initProfilePolicy,   // `B2552`
   () => settingsModule.initIntegrations()
@@ -4224,6 +4285,7 @@ function refreshAll(mayAdminister = true) {
   loadLeftBehind();
   loadKeys();
   loadRequire2fa();
+  loadSessionIdle();
   loadSso();
   loadProfilePolicy();   // `B2552`
   loadBuiltinTools();

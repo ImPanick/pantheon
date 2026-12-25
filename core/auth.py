@@ -7,6 +7,7 @@ Config stored in data/auth.json. Uses bcrypt directly.
 import copy
 import enum
 import functools
+import hashlib
 import json
 import os
 import secrets
@@ -175,6 +176,50 @@ from src.roles import ROLE_CATALOGUE_KEY, USER_ROLE_FIELD
 DEFAULT_AUTH_PATH = AUTH_FILE
 TOKEN_TTL = 60 * 60 * 24 * 7  # 7 days
 
+# ── `B2452`. What the account files hold at rest ─────────────────────────────
+#
+# Someone who gets a copy of the data directory's JSON (a stray backup, a
+# mounted volume, a support bundle) must not get in with what they read there.
+# So a session is filed under the SHA-256 of its token, never the token: the
+# token is 256 random bits, so a fast digest is enough and nothing can be
+# worked back from it. The second factor has to be opened to be checked, so it
+# is sealed with the data key like every other saved secret
+# (`src.secret_storage`, AES-256-GCM).
+SESSION_DIGEST = "sha256:"
+SECOND_FACTOR_FIELDS = ("totp_secret", "totp_secret_pending")
+BACKUP_CODES_FIELD = "totp_backup_codes"
+#: The last 30-second step this account signed in with: a code works once.
+TOTP_STEP_FIELD = "totp_last_step"
+
+# ── `B2740`. Idle sign-out ───────────────────────────────────────────────────
+#
+# A session nobody touches for this long ends (HIPAA 164.312(a)(2)(iii)). What
+# counts as touching is the person: the page says so when there is a key press,
+# a click or a tap (`touch_session`), and a tab left open that only polls does
+# not. 24 hours unless an admin sets it; 0 is no idle limit, and the seven days
+# above end a session either way.
+SESSION_IDLE_KEY = "session_idle_minutes"
+SESSION_IDLE_DEFAULT = 24 * 60
+SESSION_IDLE_MAX = TOKEN_TTL // 60
+
+
+def _session_key(token: str) -> str:
+    """What a session is filed under: a digest of its token, not the token."""
+    return SESSION_DIGEST + hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+def _digested(sessions: Dict[str, Any]) -> Dict[str, Any]:
+    """*sessions* with every key a digest. A file written before `B2452` (or
+    by an older copy sharing the directory) is keyed by the tokens themselves;
+    the same people stay signed in, because their token digests to its key."""
+    return {k if str(k).startswith(SESSION_DIGEST) else _session_key(k): v
+            for k, v in sessions.items()}
+
+
+def _is_idle(session: Dict[str, Any], idle_seconds: int, now: float) -> bool:
+    last = session.get("last_active")
+    return bool(idle_seconds) and isinstance(last, (int, float)) and now - last > idle_seconds
+
 # Usernames the auth + middleware layer reserves for request sentinels and
 # internal storage owners; they must never belong to a real login account.
 # "internal-tool" is the most dangerous because `core.middleware.require_admin`
@@ -263,6 +308,18 @@ def _dummy_password_hash() -> str:
     Made with bcrypt itself, not `_hash_password`, so a test's stand-in for that
     can never leave a hash here that bcrypt cannot read."""
     return bcrypt.hashpw(secrets.token_hex(16).encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def _totp_step(secret: str, code: str) -> Optional[int]:
+    """The 30-second step *code* is right for, now or one either side (the
+    window a phone's clock is given), or None. The newest is asked first."""
+    totp = pyotp.TOTP(secret)
+    now = int(time.time())
+    for offset in (1, 0, -1):
+        at = now + offset * totp.interval
+        if totp.verify(str(code or ""), for_time=at, valid_window=0):
+            return at // totp.interval
+    return None
 
 
 class SetAdminResult(enum.Enum):
@@ -436,7 +493,8 @@ class AuthManager:
         # decides whether this process offers first-run setup to a stranger and
         # then saves their new account over everybody else's.
         self._load_error: Optional[str] = None
-        self._sessions: Dict[str, Dict[str, Any]] = {}  # token -> {username, expiry}
+        # The token's digest (`_session_key`) -> {username, uid, expiry, last_active}
+        self._sessions: Dict[str, Dict[str, Any]] = {}
         # Guards mutations of self._sessions and the on-disk sessions.json.
         # Validate/create/revoke run concurrently from the FastAPI threadpool.
         self._sessions_lock = threading.RLock()
@@ -447,6 +505,8 @@ class AuthManager:
         self._config_stamp = None
         self._sessions_stamp = None
         self._sessions_seen: Dict[str, Dict[str, Any]] = {}
+        # `B2740`: when each session's last activity was last written.
+        self._active_saved: Dict[str, float] = {}
         # Guards all mutations of self._config and the on-disk auth.json so
         # concurrent create/delete/rename/privilege operations don't interleave
         # and corrupt the user database. `B2462`: and, on a shared data
@@ -461,6 +521,7 @@ class AuthManager:
         self._drop_reserved_loaded_users()
         self._migrate_legacy_admin_role()
         self._assign_account_ids()
+        self._seal_second_factors()
 
     def _load(self):
         self._config_stamp = _file_stamp(self.auth_path)   # `B2462`: before the read
@@ -510,12 +571,22 @@ class AuthManager:
             if os.path.exists(self._sessions_path):
                 self._sessions_stamp = _file_stamp(self._sessions_path)
                 with open(self._sessions_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
+                    raw = json.load(f)
+                data = _digested(raw)
                 self._sessions_seen = _copied(data)
                 now = time.time()
-                self._sessions = {k: v for k, v in data.items() if v.get("expiry", 0) > now}
-                pruned = len(data) - len(self._sessions)
-                if pruned > 0:
+                self._sessions = _copied({k: v for k, v in data.items() if v.get("expiry", 0) > now})
+                changed = len(data) != len(self._sessions)
+                if any(not k.startswith(SESSION_DIGEST) for k in raw):
+                    changed = True
+                    logger.info("Session tokens on disk replaced by their digests; nobody is signed out")
+                for sess in self._sessions.values():
+                    # `B2740`: a session from before idle sign-out starts its
+                    # idle clock now, so an upgrade signs nobody out.
+                    if not isinstance(sess.get("last_active"), (int, float)):
+                        sess["last_active"] = now
+                        changed = True
+                if changed:
                     self._save_sessions()
                 logger.info(f"Loaded {len(self._sessions)} session(s) from disk")
         except Exception as e:
@@ -542,7 +613,7 @@ class AuthManager:
                 data = json.load(f)
         except FileNotFoundError:
             return {}
-        return data if isinstance(data, dict) else {}
+        return _digested(data) if isinstance(data, dict) else {}
 
     def _merged_with(self, disk: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
         """Three-way: what this copy last saw (`_sessions_seen`), what it
@@ -564,6 +635,12 @@ class AuthManager:
             else:
                 keep = ours
             if keep is not None:
+                if ours and theirs:
+                    # `B2740`: the person was last here when either copy saw them.
+                    seen = [s["last_active"] for s in (ours, theirs)
+                            if isinstance(s.get("last_active"), (int, float))]
+                    if seen and max(seen) != keep.get("last_active"):
+                        keep = {**keep, "last_active": max(seen)}
                 merged[token] = keep
         return merged
 
@@ -771,7 +848,163 @@ class AuthManager:
         """The secret an unfinished set-up is waiting on, so a second look at
         the sign-in page shows the same code the phone may already hold."""
         user = self.users.get(username.strip().lower())
-        return (user or {}).get("totp_secret_pending") or None
+        return self._opened((user or {}).get("totp_secret_pending")) or None
+
+    # `B2452`. The second factor at rest.
+
+    @staticmethod
+    def _sealed(value: str) -> str:
+        from src.secret_storage import encrypt
+        return encrypt(value)
+
+    @staticmethod
+    def _opened(value: Any) -> str:
+        """A stored second-factor value as it is used, or "" when the data key
+        can't open it (logged there, and named by `/api/ready`)."""
+        from src.secret_storage import decrypt
+        return decrypt(value) if isinstance(value, str) else ""
+
+    def _seal_second_factors(self) -> None:
+        """Seal every second-factor secret and backup code still in plain text.
+        Runs at every start and does nothing once they are sealed. A data key
+        that can't be used leaves them as they are and tries again next start:
+        what is on disk still signs people in."""
+        if self._load_error or not isinstance(self._config.get("users"), dict):
+            return
+        from src.secret_storage import is_encrypted
+
+        def plain(value: Any) -> bool:
+            return isinstance(value, str) and bool(value) and not is_encrypted(value)
+
+        def needs(row: Any) -> bool:
+            return isinstance(row, dict) and (
+                any(plain(row.get(f)) for f in SECOND_FACTOR_FIELDS)
+                or any(plain(c) for c in row.get(BACKUP_CODES_FIELD) or []))
+
+        if not any(needs(row) for row in self._config["users"].values()):
+            return
+        try:
+            with self._config_lock:
+                sealed: Dict[str, Dict[str, Any]] = {}
+                for name, row in self._config["users"].items():
+                    if not needs(row):
+                        continue
+                    new = {f: self._sealed(row[f]) for f in SECOND_FACTOR_FIELDS if plain(row.get(f))}
+                    if row.get(BACKUP_CODES_FIELD):
+                        new[BACKUP_CODES_FIELD] = [self._sealed(c) if plain(c) else c
+                                                   for c in row[BACKUP_CODES_FIELD]]
+                    sealed[name] = new
+                # Every value sealed before any row changes, so a key that
+                # fails half way leaves the accounts as they were.
+                for name, new in sealed.items():
+                    self._config["users"][name].update(new)
+                self._save()
+        except Exception as e:  # noqa: BLE001 — logged; the plain values still work
+            logger.error("Second-factor secrets are still in plain text in %s, because they "
+                         "could not be sealed this start: %s", self.auth_path, e)
+            return
+        logger.info("Sealed the second-factor secrets of %d account(s)", len(sealed))
+
+    def reseal_second_factors(self, ring, *, write: bool) -> Dict[str, int]:
+        """For a key rotation (`src.key_rotation`): seal every second-factor
+        value again under the ring's newest key. Here and not in a pass over
+        the file, because this object holds the accounts in memory and its
+        next save would put the old values back. With *write* off, only
+        counts. The tally is the rotation's own."""
+        from src.secret_storage import _PREFIX, is_encrypted
+        tally = {"current": 0, "resealed": 0, "unreadable": 0}
+
+        def again(value: Any) -> Any:
+            if not (isinstance(value, str) and is_encrypted(value)):
+                return value
+            token = value[len(_PREFIX):]
+            state = ring.state(token)
+            if state != "stale":
+                tally[state] += 1
+                return value
+            tally["resealed"] += 1
+            return _PREFIX + ring.reseal(token) if write else value
+
+        with self._config_lock:
+            for row in (self._config.get("users") or {}).values():
+                if not isinstance(row, dict):
+                    continue
+                for field in SECOND_FACTOR_FIELDS:
+                    if row.get(field):
+                        row[field] = again(row[field])
+                if row.get(BACKUP_CODES_FIELD):
+                    row[BACKUP_CODES_FIELD] = [again(c) for c in row[BACKUP_CODES_FIELD]]
+            if write and tally["resealed"]:
+                self._save()
+        return tally
+
+    def second_factors_unreadable(self) -> List[str]:
+        """The accounts whose second factor the data key can't open: they
+        can't sign in until the key is back or an admin resets it."""
+        from src.secret_storage import get_ring, is_encrypted
+        from src.sealing import Unsealable
+        names = []
+        for name, row in self.users.items():
+            value = row.get("totp_secret") if isinstance(row, dict) and row.get("totp_enabled") else None
+            if isinstance(value, str) and is_encrypted(value):
+                try:
+                    get_ring().open(value[4:])
+                except Unsealable:
+                    names.append(name)
+        return names
+
+    # `B2740`. Idle sign-out.
+
+    @property
+    def session_idle_minutes(self) -> int:
+        """Minutes without the person before a session ends; 0 is no limit."""
+        self._refresh_config()
+        value = self._config.get(SESSION_IDLE_KEY, SESSION_IDLE_DEFAULT)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= SESSION_IDLE_MAX:
+            return SESSION_IDLE_DEFAULT
+        return value
+
+    @session_idle_minutes.setter
+    def session_idle_minutes(self, minutes: int):
+        if isinstance(minutes, bool) or not isinstance(minutes, int) or not (
+                minutes == 0 or 5 <= minutes <= SESSION_IDLE_MAX):
+            raise ValueError(f"The idle limit is 0 (off) or 5 to {SESSION_IDLE_MAX} minutes")
+        # Whoever is over the new limit already gets a fresh clock rather than
+        # being signed out by the change itself, the admin making it included.
+        with self._config_lock:
+            self._config[SESSION_IDLE_KEY] = minutes
+            self._save()
+        now = time.time()
+        self._refresh_sessions()
+        with self._sessions_lock:
+            for sess in self._sessions.values():
+                if _is_idle(sess, minutes * 60, now):
+                    sess["last_active"] = now
+        self._save_sessions()
+
+    def touch_session(self, token: Optional[str]) -> Optional[int]:
+        """The person behind this session did something. Answers the seconds
+        left before it goes idle (0 for no limit), or None when the session is
+        over. The file is written once the saved time is a tenth of the limit
+        old (a minute to a quarter of an hour), not on every key press."""
+        if self.get_username_for_token(token) is None:
+            return None
+        idle = self.session_idle_minutes * 60
+        now = time.time()
+        key = _session_key(token)
+        with self._sessions_lock:
+            sess = self._sessions.get(key)
+            if sess is None:
+                return None
+            sess["last_active"] = now
+            every = min(max(idle / 10, 60), 900) if idle else 900
+            stale = now - self._active_saved.get(key, 0) >= every
+            if stale:
+                self._active_saved = {k: v for k, v in self._active_saved.items() if k in self._sessions}
+                self._active_saved[key] = now
+        if stale:
+            self._save_sessions()
+        return idle
 
     def revoke_sessions_without_2fa(self) -> int:
         """`B2455`. End the sessions of everyone who has no second factor, so
@@ -811,7 +1044,8 @@ class AuthManager:
                 return False
             logger.warning("Auth config readable again (was: %s); accounts loaded", previous)
             for step in (self._migrate_single_user, self._drop_reserved_loaded_users,
-                         self._migrate_legacy_admin_role, self._assign_account_ids):
+                         self._migrate_legacy_admin_role, self._assign_account_ids,
+                         self._seal_second_factors):
                 try:
                     step()
                 except Exception:
@@ -840,6 +1074,7 @@ class AuthManager:
             "signup_enabled": self.signup_enabled,
             "require_2fa": self.require_2fa,
             "session_days": TOKEN_TTL // 86400,
+            "session_idle_minutes": self.session_idle_minutes,
         }
 
     # ------------------------------------------------------------------
@@ -1588,7 +1823,7 @@ class AuthManager:
             rec = self._config["users"][username]
             rec["password_hash"] = _hash_password(new_password)
             if disable_2fa:
-                for key in ("totp_secret", "totp_secret_pending", "totp_backup_codes"):
+                for key in (*SECOND_FACTOR_FIELDS, BACKUP_CODES_FIELD, TOTP_STEP_FIELD):
                     rec.pop(key, None)
                 rec["totp_enabled"] = False
             self._save()
@@ -1613,7 +1848,7 @@ class AuthManager:
             return None
         secret = pyotp.random_base32()
         with self._config_lock:
-            self._config["users"][username]["totp_secret_pending"] = secret
+            self._config["users"][username]["totp_secret_pending"] = self._sealed(secret)
             self._save()
         return secret
 
@@ -1625,48 +1860,74 @@ class AuthManager:
     def totp_confirm_enable(self, username: str, code: str) -> bool:
         """Verify a TOTP code against the pending secret, then enable 2FA."""
         username = username.strip().lower()
-        user = self.users.get(username, {})
-        secret = user.get("totp_secret_pending")
+        secret = self.totp_pending_secret(username)
         if not secret:
             return False
-        totp = pyotp.TOTP(secret)
-        if not totp.verify(code, valid_window=1):
+        step = _totp_step(secret, code)
+        if step is None:
             return False
         # Enable 2FA
         with self._config_lock:
-            self._config["users"][username]["totp_secret"] = secret
-            self._config["users"][username]["totp_enabled"] = True
-            self._config["users"][username].pop("totp_secret_pending", None)
+            row = self._config["users"][username]
+            row["totp_secret"] = self._sealed(secret)
+            row["totp_enabled"] = True
+            row.pop("totp_secret_pending", None)
+            row[TOTP_STEP_FIELD] = step
             # Generate backup codes
-            backup = [secrets.token_hex(4) for _ in range(8)]
-            self._config["users"][username]["totp_backup_codes"] = backup
+            row[BACKUP_CODES_FIELD] = [self._sealed(secrets.token_hex(4)) for _ in range(8)]
             self._save()
         logger.info(f"2FA enabled for '{username}'")
         return True
 
+    def totp_backup_codes(self, username: str) -> List[str]:
+        """The account's unused backup codes, for the one screen that shows
+        them when two-factor is turned on."""
+        user = self.users.get(username.strip().lower()) or {}
+        return [c for c in (self._opened(v) for v in user.get(BACKUP_CODES_FIELD) or []) if c]
+
     def totp_verify(self, username: str, code: str) -> bool:
         """Verify a TOTP code for login."""
+        return self.totp_check(username, code) == "ok"
+
+    def totp_check(self, username: str, code: str) -> str:
+        """`B2452`. The second factor, once: "ok", "invalid", "used" (a right
+        code this account already signed in with) or "unreadable" (the data
+        key can't open the secret). A code is good for one sign-in, checked and
+        marked in one critical section, so two requests racing with the same
+        code can't both get in; nor can two copies of Pantheon on one data
+        directory."""
         username = username.strip().lower()
-        user = self.users.get(username, {})
-        if not user.get("totp_enabled"):
-            return True  # 2FA not enabled, always pass
-        secret = user.get("totp_secret")
-        if not secret:
+        if not (self.users.get(username) or {}).get("totp_enabled"):
+            return "ok"  # 2FA not enabled, always pass
+        with self._config_lock:
+            user = (self._config.get("users") or {}).get(username) or {}
             # 2FA is enabled but no secret is stored (corrupt/partially-written
-            # auth.json). Fail closed — returning True here bypassed the second
-            # factor entirely.
-            return False
-        # Check backup codes first
-        backup = user.get("totp_backup_codes", [])
-        if code in backup:
-            with self._config_lock:
-                backup.remove(code)
-                self._config["users"][username]["totp_backup_codes"] = backup
-                self._save()
-            logger.info(f"Backup code used for '{username}' ({len(backup)} remaining)")
-            return True
-        totp = pyotp.TOTP(secret)
-        return totp.verify(code, valid_window=1)
+            # auth.json), or the key that sealed it is gone. Fail closed:
+            # answering yes here bypassed the second factor entirely.
+            if not user.get("totp_secret"):
+                return "invalid"
+            secret = self._opened(user["totp_secret"])
+            if not secret:
+                return "unreadable"
+            # Check backup codes first
+            backup = list(user.get(BACKUP_CODES_FIELD) or [])
+            for i, stored in enumerate(backup):
+                known = self._opened(stored)
+                if known and secrets.compare_digest(known.encode(), str(code or "").encode()):
+                    del backup[i]
+                    user[BACKUP_CODES_FIELD] = backup
+                    self._save()
+                    logger.info(f"Backup code used for '{username}' ({len(backup)} remaining)")
+                    return "ok"
+            step = _totp_step(secret, code)
+            if step is None:
+                return "invalid"
+            last = user.get(TOTP_STEP_FIELD)
+            if isinstance(last, int) and step <= last:
+                return "used"
+            user[TOTP_STEP_FIELD] = step
+            self._save()
+            return "ok"
 
     def totp_disable(self, username: str, password: str) -> bool:
         """Disable 2FA for a user. Requires password confirmation."""
@@ -1677,6 +1938,7 @@ class AuthManager:
             self._config["users"][username].pop("totp_secret", None)
             self._config["users"][username].pop("totp_secret_pending", None)
             self._config["users"][username].pop("totp_backup_codes", None)
+            self._config["users"][username].pop(TOTP_STEP_FIELD, None)
             self._config["users"][username]["totp_enabled"] = False
             self._save()
         logger.info(f"2FA disabled for '{username}'")
@@ -1712,65 +1974,41 @@ class AuthManager:
                 logger.warning("Refused to issue session for missing user '%s'", username)
                 return None
             with self._sessions_lock:
-                self._sessions[token] = {
+                self._sessions[_session_key(token)] = {
                     "username": username,
                     # `B2450`: the account, not only the name it had.
                     "uid": self.users[username].get("id"),
                     "expiry": time.time() + TOKEN_TTL,
+                    "last_active": time.time(),
                 }
         self._save_sessions()
         return token
 
     def validate_token(self, token: Optional[str]) -> bool:
-        if not token:
-            return False
-        self._refresh_sessions()
-        expired = False
-        deleted_user = False
-        with self._sessions_lock:
-            session = self._sessions.get(token)
-            if session is None:
-                return False
-            if time.time() > session["expiry"]:
-                self._sessions.pop(token, None)
-                expired = True
-            else:
-                # SECURITY: if the user record has since been removed (admin
-                # deleted them while their cookie was still valid), drop the
-                # session so the next request kicks them out instead of
-                # silently authenticating against a non-existent account.
-                if not self._session_account_matches(session):
-                    self._sessions.pop(token, None)
-                    deleted_user = True
-        if expired or deleted_user:
-            self._save_sessions()
-            return False
-        return True
+        return self.get_username_for_token(token) is not None
 
     def get_username_for_token(self, token: Optional[str]) -> Optional[str]:
         """Return the username associated with a valid token."""
         if not token:
             return None
         self._refresh_sessions()
-        expired = False
-        deleted_user = False
+        idle = self.session_idle_minutes * 60
+        key = _session_key(token)
+        now = time.time()
         with self._sessions_lock:
-            session = self._sessions.get(token)
+            session = self._sessions.get(key)
             if session is None:
                 return None
-            if time.time() > session["expiry"]:
-                self._sessions.pop(token, None)
-                expired = True
-            else:
-                _u = session["username"]
-                # SECURITY: orphan check — same rationale as validate_token.
-                if not self._session_account_matches(session):
-                    self._sessions.pop(token, None)
-                    deleted_user = True
-                else:
-                    return _u
-        if expired or deleted_user:
-            self._save_sessions()
+            # SECURITY: if the user record has since been removed (admin
+            # deleted them while their cookie was still valid), drop the
+            # session so the next request kicks them out instead of
+            # silently authenticating against a non-existent account.
+            # `B2740`: and one nobody has touched for the idle limit is over.
+            if (now <= session["expiry"] and not _is_idle(session, idle, now)
+                    and self._session_account_matches(session)):
+                return session["username"]
+            self._sessions.pop(key, None)
+        self._save_sessions()
         return None
 
     def _session_account_matches(self, session: Dict[str, Any]) -> bool:
@@ -1787,18 +2025,19 @@ class AuthManager:
     def revoke_token(self, token: str):
         self._refresh_sessions()   # `B2462`: a sign-in made on another copy
         with self._sessions_lock:
-            self._sessions.pop(token, None)
+            self._sessions.pop(_session_key(token), None)
         self._save_sessions()
 
     def revoke_user_sessions(self, username: str, except_token: Optional[str] = None) -> int:
         """Revoke active browser sessions for a user, optionally preserving one."""
         username = username.strip().lower()
         revoked = 0
+        kept = _session_key(except_token) if except_token else None
         self._refresh_sessions()   # `B2462`: another copy's sign-ins too
         with self._sessions_lock:
             to_drop = [
                 token for token, session in self._sessions.items()
-                if token != except_token and (session or {}).get("username") == username
+                if token != kept and (session or {}).get("username") == username
             ]
             for token in to_drop:
                 self._sessions.pop(token, None)
@@ -1811,8 +2050,9 @@ class AuthManager:
         """`B2454`. Sign everyone out, the caller's own session aside. Session
         tokens are random and signed by no key, so this is what "rotating"
         them means."""
+        kept = _session_key(except_token) if except_token else None
         with self._sessions_lock:
-            to_drop = [token for token in self._sessions if token != except_token]
+            to_drop = [token for token in self._sessions if token != kept]
             for token in to_drop:
                 self._sessions.pop(token, None)
             if to_drop:
@@ -1830,6 +2070,7 @@ class AuthManager:
         }
         if authenticated:
             result["id"] = self.account_id(username)
+            result["session_idle_minutes"] = self.session_idle_minutes
         if authenticated:
             result["privileges"] = self.get_privileges(username)
             # `P11-02`. The resolved privileges already carry the role's effect;

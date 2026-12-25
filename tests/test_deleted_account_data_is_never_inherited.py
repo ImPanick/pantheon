@@ -113,7 +113,9 @@ def test_accounts_from_before_ids_get_one_and_keep_it(tmp_path, monkeypatch):
     manager = auth_mod.AuthManager(str(path))
     uid = manager.account_id("old")
     assert uid and json.loads(path.read_text())["users"]["old"]["id"] == uid
-    assert json.loads((tmp_path / "sessions.json").read_text())["tok"]["uid"] == uid
+    # `B2452`: filed under the token's digest, not the token.
+    (key, kept), = json.loads((tmp_path / "sessions.json").read_text()).items()
+    assert kept["uid"] == uid and key == auth_mod._session_key("tok")
     assert manager.validate_token("tok")
 
 
@@ -155,12 +157,13 @@ def test_no_retired_copy_means_no_migration(tmp_path, monkeypatch):
 def test_a_session_belongs_to_the_account_not_the_name(am):
     assert am.create_user("alice", "password1")
     token = am.create_session("alice", "password1")
-    stale = dict(am._sessions[token])
+    from core.auth import _session_key
+    stale = dict(am._sessions[_session_key(token)])
     assert am.delete_user("alice", "root")
     assert am.create_user("alice", "password2")
     # A session that outlived the first alice somehow (a copied sessions.json)
     # names her id, and the new alice has another.
-    am._sessions[token] = stale
+    am._sessions[_session_key(token)] = stale
     assert am.validate_token(token) is False
     assert am.get_username_for_token(token) is None
 

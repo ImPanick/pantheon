@@ -22,6 +22,9 @@ services:
     volumes:
       - ${APP_DATA_DIR:-./data}:/app/data:z
       - ${APP_LOGS_DIR:-./logs}:/app/logs:z
+      # `B2451`: where `scripts/pantheon-backup` leaves its backups, so one made
+      # in the container is on the host. Outside ./data, which it replaces.
+      - ${APP_BACKUP_DIR:-./backups}:/app/backups:z
       # Forge remote-server SSH identity. Pantheon can generate a key here;
       # add the shown public key to each remote server's authorized_keys.
       - ${APP_DATA_DIR:-./data}/ssh:/app/.ssh:z

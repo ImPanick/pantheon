@@ -34,6 +34,10 @@ export const GROUPS = [
     ['approval_timeout_seconds', 'How long an approval card waits before it closes as denied, in seconds', 'number'],
     ['workflow_approval_timeout_seconds', 'How long a workflow waits on an approval, in seconds', 'number'],
   ]],
+  // `B2741`: held in `core/api_tokens.py`; the menu in the token form is cut to it.
+  ['API tokens', [
+    ['api_token_max_days', 'Longest a new API token may last, in days (0 is no limit; tokens already made keep theirs)', 'number'],
+  ]],
   ['Knowledge index', [
     ['index_max_file_mb', 'Largest file the index reads, in MB (0 is no limit)', 'number'],
     ['index_budget_mb', 'Most memory the index may use, in MB (0 is no limit)', 'number'],

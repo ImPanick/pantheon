@@ -72,6 +72,7 @@ from core.constants import (
 from core.database import SessionLocal, ApiToken
 from core.api_tokens import (
     bearer_credential as _bearer_credential,
+    is_expired as _token_expired,
     register_cache_invalidator as _register_token_cache_invalidator,
 )
 from core.middleware import (
@@ -469,7 +470,7 @@ def _is_auth_exempt(path: str, method: str) -> bool:
         return True
     return any(p.match(path) for p in AUTH_EXEMPT_PATTERNS)
 
-# In-memory token cache: prefix → list[(token_id, token_hash, owner, scopes)]. The DB
+# In-memory token cache: prefix → list[(token_id, token_hash, owner, scopes, expires_at)]. The DB
 # query was running on every API-bearer request and scanning bcrypt
 # checks linearly. With this cache, we hit the DB only when the cache
 # version bumps (token created/revoked) — see _token_cache_invalidate
@@ -558,7 +559,8 @@ def _refresh_token_cache():
                 )
                 continue
             scopes = [s.strip() for s in (getattr(r, "scopes", "") or "chat").split(",") if s.strip()]
-            new_map[r.token_prefix].append((r.id, r.token_hash, owner_key, scopes))
+            new_map[r.token_prefix].append((r.id, r.token_hash, owner_key, scopes,
+                                            getattr(r, "expires_at", None)))
     finally:
         db.close()
     # Swap without an empty moment: the refresh runs in a thread while the
@@ -672,8 +674,15 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     # for that long, once per bearer-authenticated call.
                     hit = await _asyncio.to_thread(_bcrypt_match_bearer_token, raw_token, candidates)
                 if hit is not None:
-                    matched_id, _thash, matched_owner, matched_scopes = hit
+                    matched_id, _thash, matched_owner, matched_scopes, *_ends = hit
                     matched_scopes = matched_scopes or []
+                    # `B2741`. Asked of the clock on every request, since the
+                    # map it came from may be older than its end date. Said
+                    # plainly: whoever holds the token already knows it is one.
+                    if _ends and _token_expired(_ends[0]):
+                        return JSONResponse(status_code=401, content={
+                            "error": "This API token has expired. An admin can extend it or "
+                                     "make a new one in Settings, Integrations."})
                 if matched_id:
                     # Update last_used_at off the hot path. Doing it
                     # inline used to keep the request open across an

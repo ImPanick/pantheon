@@ -83,6 +83,7 @@ import { initConversation, toggleConversation } from './js/conversation.js';   /
 import spinnerModule from './js/spinner.js';
 import { initKeyboardShortcuts, KEYBIND_DEFAULTS, formatKeybind, ariaKeyshortcuts } from './js/keyboard-shortcuts.js';
 import { getSettings, getAuthStatus, getAuthFeatures, getDefaultChat } from './js/appConfig.js';
+import { startIdleSignOut } from './js/idleSignOut.js';   // `B2740`
 // `syncRailSide` is not named here: initSidebarLayout() publishes it as
 // window.syncRailSide, which is how the call sites left in this file reach
 // it. The direct binding existed only for the rail-gear handler that P1-05
@@ -1642,6 +1643,15 @@ function initializeEventListeners() {
         try {
           if (typeof window.__pantheonSetChatMode === 'function') window.__pantheonSetChatMode('chat');
         } catch (_) {}
+      }
+      // `B2740`: a browser nobody is at signs itself out, as the admin set it.
+      if (d.authenticated && d.username) {
+        startIdleSignOut({
+          minutes: d.session_idle_minutes,
+          leave: () => { window.location.href = '/login'; },
+          warn: (msg, opts) => uiModule.showToast(msg, opts),
+          calm: () => el('toast')?.classList.remove('show'),
+        });
       }
     })
     // `B1525`: an admin-only load waiting on this answer stops waiting; unknown asks.

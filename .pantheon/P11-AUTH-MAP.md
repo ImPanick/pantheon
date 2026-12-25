@@ -167,6 +167,7 @@ derived: direct 134 · Depends 14 · total 148
 | `routes/auth_routes.py` | `sign_everyone_out` | `POST /api/auth/sessions/revoke-all` | ends every person's browser session but the caller's. `B2454` |
 | `routes/auth_routes.py` | `get_require_2fa` | `GET /api/auth/require-2fa` | whether a second factor is required, and the names of everyone who has none yet. `B2455` |
 | `routes/auth_routes.py` | `set_require_2fa` | `PUT /api/auth/require-2fa` | requires a second factor for everyone, or stops requiring it; turning it on ends every session without one. `B2455` |
+| `routes/auth_routes.py` | `set_session_idle` | `PUT /api/auth/session-idle` | sets how long anybody's browser may sit untouched before it is signed out, or that none ever is. `B2740` |
 | `routes/auth_routes.py` | `get_sso_config` | `GET /api/auth/sso` | the single sign-on set-up: providers, addresses and switches, the client secret only as set or not. `B2456` |
 | `routes/auth_routes.py` | `set_sso_config` | `PUT /api/auth/sso` | turns single sign-on on or off and points it at an identity provider, which decides who can sign in. `B2456` |
 | `routes/auth_routes.py` | `set_settings` | `POST /api/auth/settings` | writes every app setting, credentials included. Not auth-exempt since `B542`; on this gate since `B543` |
@@ -394,7 +395,7 @@ The largest file in the fifteen and the one that matters most. Until `B543` (202
 
 The four role routes (`P11-02`) were the first here on `require_admin`, and they are the reason § A's superuser tier moved from 37 to 41 and this file's count from 35 to 39.
 
-routes: 70
+routes: 72
 
 | route | handler | gate | intended |
 |---|---|---|---|
@@ -459,6 +460,8 @@ routes: 70
 | `POST /api/auth/sessions/revoke-all` | `sign_everyone_out` | `middleware + get_current_user + require_admin` | yes — `B2454`: signs every other person out. Admin and a person; it keeps the caller's own session. |
 | `GET /api/auth/require-2fa` | `get_require_2fa` | `middleware + require_admin` | yes — `B2455`: the switch and who has no second factor. Admin. |
 | `PUT /api/auth/require-2fa` | `set_require_2fa` | `middleware + get_current_user + require_admin` | yes — `B2455`: admin and a person, password asked again, and the admin's own second factor first so it can't lock them out. |
+| `PUT /api/auth/session-idle` | `set_session_idle` | `middleware + get_current_user + require_admin` | yes — `B2740`: admin and a person, password asked again. Read from `GET /api/auth/policy`, which every signed-in person may. |
+| `POST /api/auth/activity` | `person_is_here` | `middleware` | yes — `B2740`: acts on the caller's own cookie session and no other; a token has none, so it is told 401. |
 | `GET /api/auth/sso/oidc/start` | `sso_oidc_start` | `exempt + _get_current_user` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; rate limited like the password sign-in, and with `link=1` it needs the caller's own session and links only that account. |
 | `GET /api/auth/sso/oidc/callback` | `sso_oidc_callback` | `exempt` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; the answer must carry a state this browser started (the binding cookie), used once, and an ID token signed by the provider's published key for this client and nonce. |
 | `GET /api/auth/sso/saml/start` | `sso_saml_start` | `exempt + _get_current_user` | yes — `B2456`: a sign-in door, so nobody has a session yet. 404 until an admin turns single sign-on on; sends the browser to the identity provider; with `link=1` it needs the caller's own session. |

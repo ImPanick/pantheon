@@ -7,7 +7,7 @@ Pantheon holds two keys of its own:
   endpoint and provider keys, MCP server environments and tokens, mail
   passwords and tokens, git tokens, each person's vault key, signatures, the
   CardDAV and CalDAV passwords, integration and embedding keys, the Hugging
-  Face token) and is the root every simple sensitivity label's key is wrapped
+  Face token, each account's two-factor secret and backup codes) and is the root every simple sensitivity label's key is wrapped
   under.
 * `data/.key` seals the outbound webhook signing secrets and
   `data/api_keys.json`.
@@ -184,6 +184,15 @@ def _json_pass(ring: sealing.Ring, *, write: bool) -> Dict[str, Dict[str, int]]:
     return counts
 
 
+def _accounts_pass(ring: sealing.Ring, *, write: bool) -> Dict[str, Dict[str, int]]:
+    """`B2452`. Each account's two-factor secret and backup codes in
+    `auth.json`. Through the live `AuthManager`, never the file: it holds the
+    accounts in memory, and its next save would put old values back."""
+    from src.auth_manager_access import shared_auth_manager
+    tally = shared_auth_manager().reseal_second_factors(ring, write=write)
+    return {"auth.json": tally} if any(tally.values()) else {}
+
+
 def _old_left(*passes: Dict[str, Dict[str, int]]) -> int:
     # In a read-only pass "resealed" counts what would still need it.
     return sum(t["resealed"] for p in passes for t in p.values())
@@ -234,7 +243,7 @@ def rotate_app_key(data_dir: str) -> Dict[str, Any]:
 
         from core.database import SessionLocal
         sql = _sql_pass(ring, write=True)
-        stores = _json_pass(ring, write=True)
+        stores = {**_json_pass(ring, write=True), **_accounts_pass(ring, write=True)}
         db = SessionLocal()
         try:
             labels = label_crypto.rewrap_for_app_key(db)
@@ -247,7 +256,8 @@ def rotate_app_key(data_dir: str) -> Dict[str, Any]:
         left = 0
         for _ in range(3):
             left = _old_left(_sql_pass(ring, write=False),
-                             _json_pass(ring, write=False))
+                             _json_pass(ring, write=False),
+                             _accounts_pass(ring, write=False))
             db = SessionLocal()
             try:
                 labels_done = label_crypto.simple_keys_all_under(db, ring_keys[0])
@@ -257,6 +267,7 @@ def rotate_app_key(data_dir: str) -> Dict[str, Any]:
                 break
             _sql_pass(ring, write=True)
             _json_pass(ring, write=True)
+            _accounts_pass(ring, write=True)
             db = SessionLocal()
             try:
                 label_crypto.rewrap_for_app_key(db)
@@ -424,7 +435,8 @@ def _older_format(data_dir: str) -> int:
             return sum(walk(v) for v in node)
         return 0
 
-    for path in json_stores():
+    from src.constants import AUTH_FILE
+    for path in json_stores() + [AUTH_FILE]:
         try:
             with open(path, encoding="utf-8") as fh:
                 n += walk(json.load(fh))
