@@ -19,7 +19,7 @@ from core.auth import (
     AuthManager, DEFAULT_PRIVILEGES, PASSWORD_TOO_LONG, RESERVED_USERNAMES, SetAdminResult,
     TOKEN_TTL, PROFILE_FIELDS, clean_profile, password_too_long, username_error,
 )
-from core.middleware import require_admin, require_operator
+from core.middleware import require_admin, require_operator, sent_from_another_origin
 from src.events import record_auth_event
 # Imported under its own name, never aliased. An aliased auth call is
 # invisible to `.pantheon/check-auth-map.py`'s call-graph closure — which
@@ -1617,6 +1617,9 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(429, "Too many requests — try again later")
         link_uid = None
         if link:
+            # A change made by following a link, so asked as a change is.
+            if sent_from_another_origin("POST", request.headers, ()):
+                raise HTTPException(403, "Link your account from Settings, Account.")
             user = _get_current_user(request)
             if not user:
                 raise HTTPException(401, "Sign in first to link your account")

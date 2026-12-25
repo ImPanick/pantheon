@@ -193,6 +193,21 @@ def test_a_person_links_their_account_then_signs_in_with_it(am, idp):
     assert am.get_username_for_token(r.cookies["pantheon_session"]) == "bob"
 
 
+def test_linking_starts_only_from_pantheons_own_page(am, idp):
+    """Linking adds a way into the account, and it starts with a plain link
+    the session cookie travels on, so it is taken from Settings alone. Signing
+    in, which changes nobody's account, starts from anywhere."""
+    _turn_on_oidc(am)
+    c = _browser(am)
+    c.cookies.set("pantheon_session", am.create_session_trusted("bob"))
+    for site in ("cross-site", "same-site"):
+        r = c.get("/api/auth/sso/oidc/start", params={"link": 1}, headers={"sec-fetch-site": site})
+        assert r.status_code == 403 and "Settings" in r.json()["detail"]
+        assert c.get("/api/auth/sso/oidc/start", headers={"sec-fetch-site": site}).status_code == 303
+    r = c.get("/api/auth/sso/oidc/start", params={"link": 1}, headers={"sec-fetch-site": "same-origin"})
+    assert r.status_code == 303
+
+
 @pytest.mark.parametrize("bad", ["nonce", "aud", "iss", "key"])
 def test_a_token_that_does_not_check_out_is_refused(am, idp, bad):
     from src import sso
