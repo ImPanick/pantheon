@@ -147,6 +147,7 @@ html.cockpit[data-ck-finish="hairline"] .toast::before { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] .context-menu-item, html.cockpit[data-ck-finish="hairline"] .dropdown-menu-item { border-radius: 6px !important; }
 html.cockpit[data-ck-finish="hairline"] #styled-confirm-overlay { -webkit-backdrop-filter: none; backdrop-filter: none; }
 html.cockpit[data-ck-finish="hairline"] .tour-halo { border-radius: 8px !important; }
+html.cockpit[data-ck-finish="hairline"] .tour-halo::after { box-shadow: none; }
 html.cockpit[data-ck-finish="hairline"] :is(.tour-hint, #tour-tooltip) { -webkit-backdrop-filter: none; backdrop-filter: none; border-radius: 8px !important; }
 html.cockpit[data-ck-finish="hairline"] .tour-nav button { border-radius: 6px !important; }
 html.cockpit[data-ck-finish="hairline"] .apollo-orb-bubble { border-radius: 8px; }
@@ -340,6 +341,9 @@ html.cockpit[data-ck-finish="hairline"] .inbox-panel { border-radius: 6px; }
 html.cockpit[data-ck-finish="hairline"] :is(.ck-slab, .icon-rail, .sidebar, .chat-container, #ck-workspace)::after { display: none; }
 html.cockpit[data-ck-finish="hairline"] :is(.ck-slab, .icon-rail, .sidebar, .chat-container, #ck-workspace) { background-image: none; }
 html.cockpit[data-ck-finish="hairline"] #ck-field::after { display: none; }
+/* the field is invisible here (alpha 0), so its four blurred lights do not
+   drift either: drifting they kept the compositor drawing every frame */
+html.cockpit[data-ck-finish="hairline"] #ck-field span { display: none; }
 
 /* the drawer */
 html.cockpit[data-ck-finish="hairline"] .sidebar-header { border-bottom: 1px solid var(--ck-edge-lo) !important; margin-bottom: 8px; }

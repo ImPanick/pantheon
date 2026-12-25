@@ -629,6 +629,25 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
     }
     return Object.entries(rows).sort((x, y) => y[1] - x[1]).slice(0, 40).map(([k, n]) => n > 1 ? `${n}x ${k}` : k);
   });
+  // Does the highlight land with the pointer? Move onto a row, read its
+  // colour on the next frame and again once any fade is over: the same colour
+  // means the lit row is never behind the cursor.
+  const land = async (s, pts) => {
+    if (!s.items || pts.length < 3) return null;
+    const [x, y] = pts[Math.min(3, pts.length - 1)];
+    await page.mouse.move(x - 40, y - 60, { steps: 1 }); await sleep(400);
+    await page.mouse.move(x, y, { steps: 1 });
+    const read = () => page.evaluate(({ x, y, items }) => new Promise((r) => requestAnimationFrame(() => {
+      const hit = document.elementFromPoint(x, y);
+      const el = hit && (hit.closest(items) || hit);
+      const cs = getComputedStyle(el);
+      r(cs.backgroundColor + ' / ' + cs.color);
+    })), { x, y, items: s.items });
+    const first = await read();
+    await sleep(600);
+    const settled = await read();
+    return { first_frame: first, settled, landed: first === settled };
+  };
   const idleDraw = async () => {
     await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'viz'] });
     await sleep(3000);
@@ -663,7 +682,7 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
         }
         if (!pts.length) { out[mode][s.name] = { skipped: 'nothing to point at', ...oc }; await close(s); continue; }
         const r = await sweep(pts);
-        if (mode === 'shipped') { r.running = await running(); if (s.open) r.idle_open = await idleDraw(); }
+        if (mode === 'shipped') { r.running = await running(); r.lands = await land(s, pts); if (s.open) r.idle_open = await idleDraw(); }
         const close_ms = await close(s);
         out[mode][s.name] = { ...oc, close_ms, ...r };
       } catch (e) {
