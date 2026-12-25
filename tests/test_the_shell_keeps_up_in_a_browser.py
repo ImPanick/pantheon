@@ -479,7 +479,7 @@ const [BASE, USER, PASSWORD] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SURFACES = [
   { name: 'rail', items: '#icon-rail [id^="rail-"]:not(#rail-resize-handle)' },
-  { name: 'sidebar', items: '#sidebar .session-item' },
+  { name: 'sidebar', reveal: ['.hamburger-btn', '#rail-chats', '#sidebar-toggle'], items: '#sidebar .session-item' },
   { name: 'composer_menu', open: '#overflow-plus-btn', items: '#overflow-menu .overflow-menu-item', close: 'Escape' },
   { name: 'model_picker', open: '#model-picker-btn', items: '#model-picker-menu button, #model-picker-list > *', close: 'Escape' },
   { name: 'settings', open: '#rail-settings', within: '#settings-modal', items: '.settings-sidebar button, .settings-sidebar [role="tab"], .settings-sidebar a', close: 'Escape' },
@@ -488,8 +488,18 @@ const SURFACES = [
   { name: 'code', open: '#rail-code', within: 'top', close: 'Escape' },
   { name: 'apollo', open: '#rail-assistant', within: 'top', close: 'Escape' },
 ];
-const OFF = `*, *::before, *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
-  filter: none !important; transition: none !important; animation: none !important; }`;
+const ALL = '*, *::before, *::after';
+const MODES = {
+  shipped: '',
+  no_backdrop: `${ALL} { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }`,
+  no_filter: `${ALL} { filter: none !important; }`,
+  no_transition: `${ALL} { transition: none !important; }`,
+  no_animation: `${ALL} { animation: none !important; }`,
+  effects_off: `${ALL} { backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+    filter: none !important; transition: none !important; animation: none !important; }`,
+};
+// The one-effect-at-a-time modes sweep the surfaces that measured heaviest.
+const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo']);
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -597,13 +607,27 @@ const OFF = `*, *::before, *::after { backdrop-filter: none !important; -webkit-
     if (s.within === 'top') { await page.evaluate(() => { if (location.hash.startsWith('#/')) location.hash = ''; }); await sleep(600); }
     return ms;
   };
-  const out = { gpu, errors, shipped: {}, effects_off: {} };
-  for (const mode of ['shipped', 'effects_off']) {
-    if (mode === 'effects_off') await page.addStyleTag({ content: OFF });
+  const out = { gpu, errors };
+  let sheet = null;
+  for (const mode of Object.keys(MODES)) {
+    out[mode] = {};
+    if (sheet) { await sheet.evaluate((el) => el.remove()); sheet = null; }
+    if (MODES[mode]) sheet = await page.addStyleTag({ content: MODES[mode] });
+    await sleep(300);
     for (const s of SURFACES) {
+      if (mode !== 'shipped' && mode !== 'effects_off' && !HEAVY.has(s.name)) continue;
       try {
         const oc = await openClose(s);
-        const pts = await targets(s);
+        let pts = await targets(s);
+        // The chat list may be put away: open it the way a person would.
+        for (const r of (pts.length ? [] : (s.reveal || []))) {
+          const did = await page.evaluate((sel) => { const el = document.querySelector(sel);
+            if (!el || !el.getClientRects().length) return false; el.click(); return true; }, r);
+          if (!did) continue;
+          await sleep(700);
+          pts = await targets(s);
+          if (pts.length) { oc.revealed_by = r; break; }
+        }
         if (!pts.length) { out[mode][s.name] = { skipped: 'nothing to point at', ...oc }; await close(s); continue; }
         const r = await sweep(pts);
         const close_ms = await close(s);
