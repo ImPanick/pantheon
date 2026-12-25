@@ -577,7 +577,7 @@ def setup_workstation_routes() -> APIRouter:
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e))
         from src.settings import load_settings, save_settings
-        settings = dict(load_settings())
+        settings = load_settings()
         settings["workstation_backend"] = choice
         save_settings(settings)
         wa.wc.forget_vm_accel()

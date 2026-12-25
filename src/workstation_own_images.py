@@ -395,7 +395,7 @@ async def remove(image: str) -> Dict[str, Any]:
     people who ran it are back on Pantheon's own desktop."""
     answer = await host_client().own_image_remove(image)
     from src.settings import load_settings, save_settings
-    settings = dict(load_settings())
+    settings = load_settings()
     people = settings.get("workstation_own_image_people")
     people = dict(people) if isinstance(people, dict) else {}
     moved = sorted(n for n, i in people.items() if i == image)

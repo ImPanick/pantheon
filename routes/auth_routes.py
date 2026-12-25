@@ -2033,7 +2033,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         # "workstation_url": "http://ws/v1/x"}` answered 400 and
         # `get_setting("workstation_enabled")` then said True. A refusal
         # refuses the whole request.
-        current = dict(_load_settings())
+        current = _load_settings()
         # Per-key validation for numeric settings: coerce to int and clamp to a
         # sane range so a bad value can't disable the agent or let it run away.
         #

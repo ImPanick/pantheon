@@ -7,6 +7,7 @@ All modules should import from here instead of accessing files directly.
 """
 
 import copy
+import functools
 import json
 import time
 import logging
@@ -117,8 +118,14 @@ def _owned_copy(value: Any) -> Any:
 # a real default for several keys. See `setting_is_explicit`.
 _UNSET = object()
 
+# Moves on every save, so a read that began before one doesn't put
+# what it read back in the cache after it: the setting just changed then
+# answered its old value for `_CACHE_TTL`.
+_saves = 0
+
 def _invalidate_caches():
-    global _settings_cache, _features_cache
+    global _settings_cache, _features_cache, _saves
+    _saves += 1
     _settings_cache = None
     _features_cache = None
 
@@ -1583,8 +1590,41 @@ DEFAULT_FEATURES = {
 def load_settings() -> dict:
     """Load settings merged with defaults. Always returns a complete dict, and
     the caller owns it: assigning into it changes nothing anyone else reads
-    until it is passed to `save_settings` (`B957`)."""
-    return _owned_copy(_cached_settings())
+    until it is passed to `save_settings` (`B957`), which writes what the
+    caller changed and nothing else."""
+    return _as_read(_cached_settings())
+
+
+def _as_read(merged: dict) -> dict:
+    """The caller's own copy of what a store holds, with the store's
+    own beside it, so the save can tell what the caller changed. The original
+    is only ever replaced, never assigned into (`B957`), so it needs no copy."""
+    from core.shared_store import Read
+    owned = Read(_owned_copy(merged))
+    owned.as_read = merged
+    return owned
+
+
+def _keeping_others_changes(store: Callable[[], str], read: Callable[[], dict]):
+    """Around a save: one writer at a time, across threads and other
+    copies on the same files, and only the keys the caller changed since its
+    `load_*` go onto what the file holds now. Twenty callers write these two
+    files with `s = load(); s[k] = v; save(s)`, some with an `await` or a model
+    call between, and the later one used to put its whole older copy back over
+    whatever had been saved meanwhile. A plain dict (no `load_*` behind it) is
+    written as it is."""
+    def around(save):
+        @functools.wraps(save)
+        def held(values: dict):
+            from core.shared_store import holding, merged
+            with holding(store()):
+                as_read = getattr(values, "as_read", None)
+                if as_read is not None:
+                    _invalidate_caches()      # what the file says, not what it said
+                    values = merged(as_read, values, read())
+                return save(values)
+        return held
+    return around
 
 
 def _read_aloud_as_it_was(saved: dict) -> bool:
@@ -1613,7 +1653,7 @@ def _cached_settings() -> dict:
     caller outside this module.** `load_settings` copies it; `get_setting`
     copies only the value it hands back. `B957`."""
     global _settings_cache
-    now = time.monotonic()
+    now, saves = time.monotonic(), _saves
     if _settings_cache and (now - _settings_cache[0]) < _CACHE_TTL:
         return _settings_cache[1]
     try:
@@ -1647,7 +1687,8 @@ def _cached_settings() -> dict:
             exc.__class__.__name__, exc,
         )
         return dict(DEFAULT_SETTINGS)
-    _settings_cache = (now, merged)
+    if saves == _saves:
+        _settings_cache = (now, merged)
     return merged
 
 
@@ -1670,6 +1711,7 @@ def _serving_settings() -> dict:
     return _cached_settings()
 
 
+@_keeping_others_changes(lambda: SETTINGS_FILE, lambda: _cached_settings())
 def save_settings(settings: dict):
     """Persist settings to disk (atomic; see core.atomic_io).
 
@@ -2203,13 +2245,13 @@ def load_features() -> dict:
     """Load feature flags merged with defaults. The caller owns the dict it
     gets back — the same defect as `load_settings` had, on the same cache
     (`B957`): `POST /api/import` updates what this returns before it saves."""
-    return _owned_copy(_cached_features())
+    return _as_read(_cached_features())
 
 
 def _cached_features() -> dict:
     """The merged feature flags; never returned outside this module (`B957`)."""
     global _features_cache
-    now = time.monotonic()
+    now, saves = time.monotonic(), _saves
     if _features_cache and (now - _features_cache[0]) < _CACHE_TTL:
         return _features_cache[1]
     try:
@@ -2231,10 +2273,12 @@ def _cached_features() -> dict:
             exc.__class__.__name__, exc,
         )
         return dict(DEFAULT_FEATURES)
-    _features_cache = (now, merged)
+    if saves == _saves:
+        _features_cache = (now, merged)
     return merged
 
 
+@_keeping_others_changes(lambda: FEATURES_FILE, lambda: _cached_features())
 def save_features(features: dict):
     """Persist feature flags to disk (atomic). `preserve_unreadable`: `P3-16`."""
     from core.atomic_io import atomic_write_json
