@@ -1237,6 +1237,9 @@ def _init_scheduled_db():
             )
         if "owner" not in cols:
             conn.execute("ALTER TABLE scheduled_emails ADD COLUMN owner TEXT DEFAULT ''")
+        if "claimed_at" not in cols:
+            # When a poller took the row to send it (`_give_back_cut_off_sends`).
+            conn.execute("ALTER TABLE scheduled_emails ADD COLUMN claimed_at TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_scheduled_emails_owner_status ON scheduled_emails(owner, status)")
         # Backfill owner on legacy rows from the owning email account so the
         # owner-scoped list/cancel routes surface pre-migration scheduled

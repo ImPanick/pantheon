@@ -4912,12 +4912,22 @@ def setup_email_routes():
         import sqlite3
         try:
             conn = sqlite3.connect(SCHEDULED_DB)
-            conn.execute(
-                "DELETE FROM scheduled_emails WHERE id = ? AND status = 'pending' AND owner = ?",
+            # A failed one goes too: it is listed, and this is its only way off
+            # the list. One a poller has taken to send is not cancelled, and
+            # says so rather than answering as if it were.
+            gone = conn.execute(
+                "DELETE FROM scheduled_emails WHERE id = ? AND status IN ('pending', 'failed') "
+                "AND owner = ?",
                 (sid, owner or ""),
-            )
+            ).rowcount
+            left = None if gone else conn.execute(
+                "SELECT status FROM scheduled_emails WHERE id = ? AND owner = ?",
+                (sid, owner or "")).fetchone()
             conn.commit()
             conn.close()
+            if left and left[0] in ("sending", "sent"):
+                return {"success": False, "error": "Too late to cancel: it is being sent."
+                        if left[0] == "sending" else "Too late to cancel: it was already sent."}
             return {"success": True}
         except Exception as e:
             logger.error(f"cancel_scheduled {sid!r} failed: {e}")

@@ -5045,7 +5045,9 @@ async function _loadScheduled(grid, sp) {
       const ok = await styledConfirm(`Cancel scheduled email "${subject}"?`, { confirmText: 'Cancel Send', cancelText: 'Keep', danger: true });
       if (!ok) return;
       try {
-        await fetch(`${API_BASE}/api/email/scheduled/${it.id}`, { method: 'DELETE' });
+        const res = await fetch(`${API_BASE}/api/email/scheduled/${it.id}`, { method: 'DELETE' });
+        const said = await res.json().catch(() => ({}));
+        if (said.success === false && said.error) showToast?.(said.error);
         _loadEmails();
       } catch (err) { console.error(err); }
     });

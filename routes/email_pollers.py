@@ -29,7 +29,7 @@ import re
 import html
 import logging
 import inspect
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -1433,6 +1433,28 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
 # `summarize_emails` task replaced it.)
 
 
+#: How long a send may take before its row is read as one a stop cut off. A
+#: send's own time limits (`_send_smtp_message`, the Sent folder's) end it well
+#: before this, however large the mail.
+SEND_CUT_OFF_AFTER = timedelta(minutes=30)
+SEND_CUT_OFF_WORDS = ("Pantheon stopped while it was sending this, so it may or may not have "
+                      "gone. Look in your Sent folder before you send it again.")
+
+
+def _give_back_cut_off_sends(conn) -> int:
+    """A row is `sending` only while a poller sends it. Pantheon killed in that
+    moment left it so for good: not sent, not failed, and not listed. It is
+    `failed` now, with words that say it may have gone, never sent again by
+    itself. A row from before `claimed_at` was kept has none and is as old."""
+    before = (utcnow_naive() - SEND_CUT_OFF_AFTER).isoformat()
+    changed = conn.execute(
+        "UPDATE scheduled_emails SET status='failed', error=? "
+        "WHERE status='sending' AND (claimed_at IS NULL OR claimed_at < ?)",
+        (SEND_CUT_OFF_WORDS, before)).rowcount
+    conn.commit()
+    return changed
+
+
 def _scheduled_poll_once() -> dict:
     """One pass of the scheduled-email queue: pick up any rows whose
     `send_at` is past, deliver via SMTP, append to Sent, update status.
@@ -1446,6 +1468,12 @@ def _scheduled_poll_once() -> dict:
         now_iso = utcnow_naive().isoformat()
         conn = sqlite3.connect(SCHEDULED_DB)
         cols = [row[1] for row in conn.execute("PRAGMA table_info(scheduled_emails)").fetchall()]
+        if "claimed_at" not in cols:      # a file only the CLI has opened since the upgrade
+            conn.execute("ALTER TABLE scheduled_emails ADD COLUMN claimed_at TEXT")
+        cut_off = _give_back_cut_off_sends(conn)
+        if cut_off:
+            logger.warning("%d scheduled email(s) were being sent when Pantheon last stopped; "
+                           "listed as failed", cut_off)
         kind_expr = "pantheon_kind" if "pantheon_kind" in cols else "'scheduled' AS pantheon_kind"
         owner_expr = "owner" if "owner" in cols else "'' AS owner"
         rows = conn.execute(f"""
@@ -1476,8 +1504,9 @@ def _scheduled_poll_once() -> dict:
                 # a duplicate.
                 claim_conn = sqlite3.connect(SCHEDULED_DB)
                 claim_cur = claim_conn.execute(
-                    "UPDATE scheduled_emails SET status='sending' WHERE id=? AND status='pending'",
-                    (sid,),
+                    "UPDATE scheduled_emails SET status='sending', claimed_at=? "
+                    "WHERE id=? AND status='pending'",
+                    (utcnow_naive().isoformat(), sid),
                 )
                 claim_conn.commit()
                 claimed = claim_cur.rowcount == 1
@@ -1533,7 +1562,7 @@ def _scheduled_poll_once() -> dict:
                 _cleanup_compose_uploads(attachments)
 
                 conn2 = sqlite3.connect(SCHEDULED_DB)
-                conn2.execute("UPDATE scheduled_emails SET status='sent' WHERE id=?", (sid,))
+                conn2.execute("UPDATE scheduled_emails SET status='sent', error=NULL WHERE id=?", (sid,))
                 conn2.commit()
                 conn2.close()
                 logger.info(f"Sent scheduled email {sid}")
