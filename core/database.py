@@ -4999,8 +4999,8 @@ def _migrate_assign_legacy_owner():
                     m["owner"] = admin_user
                     changed = True
             if changed:
-                with open(mem_path, "w", encoding="utf-8") as f:
-                    _json.dump(memories, f, ensure_ascii=False, indent=2)
+                from core.atomic_io import atomic_write_text
+                atomic_write_text(mem_path, _json.dumps(memories, ensure_ascii=False, indent=2))
                 logger.info(f"Assigned {sum(1 for _ in memories)} legacy memories in memory.json to '{admin_user}'")
     except Exception as e:
         logger.warning(f"memory.json legacy migration failed: {e}")

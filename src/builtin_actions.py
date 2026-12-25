@@ -941,8 +941,8 @@ async def action_consolidate_memory(owner: str, **kwargs) -> Tuple[str, bool]:
             # what this run read; one added, edited or deleted meanwhile stays
             # as it is. The strict read: an unreadable store is not written.
             tidied = {m.get("id"): m for m in all_memories}
-            current = []
-            for row in manager.load_all_for_update():
+            stored, current = manager.load_all_for_update(), []
+            for row in stored:
                 rid = row.get("id")
                 if read_as.get(rid) != (row.get("text"), row.get("category")):
                     current.append(row)
@@ -952,7 +952,8 @@ async def action_consolidate_memory(owner: str, **kwargs) -> Tuple[str, bool]:
                     continue
                 row["text"], row["category"] = mine.get("text"), mine.get("category")
                 current.append(row)
-            manager.save(current)
+            stored[:] = current
+            manager.save(stored)
             if ai_used:
                 reasons = ai_reasons[:3]
                 reason_text = f": {'; '.join(reasons)}" if reasons else ""

@@ -461,18 +461,20 @@ def _erase_rows(keys: List[str]) -> Dict[str, int]:
 
 def _erase_files(app_state: Any, keys: List[str]) -> Dict[str, int]:
     from core.atomic_io import atomic_write_json
+    from core.shared_store import holding
     from src.constants import MEMORY_FILE, SKILLS_DIR
     out: Dict[str, int] = {}
 
     try:
-        if os.path.isfile(MEMORY_FILE):
-            with open(MEMORY_FILE, encoding="utf-8") as fh:
-                rows = json.load(fh)
-            if isinstance(rows, list):
-                kept = [r for r in rows if not (isinstance(r, dict) and str(r.get("owner") or "").strip().lower() in keys)]
-                if len(kept) != len(rows):
-                    atomic_write_json(MEMORY_FILE, kept)
-                    out["memory.json"] = len(rows) - len(kept)
+        with holding(MEMORY_FILE):
+            if os.path.isfile(MEMORY_FILE):
+                with open(MEMORY_FILE, encoding="utf-8") as fh:
+                    rows = json.load(fh)
+                if isinstance(rows, list):
+                    kept = [r for r in rows if not (isinstance(r, dict) and str(r.get("owner") or "").strip().lower() in keys)]
+                    if len(kept) != len(rows):
+                        atomic_write_json(MEMORY_FILE, kept)
+                        out["memory.json"] = len(rows) - len(kept)
     except Exception as e:  # noqa: BLE001
         logger.warning("Erasing memory.json entries for %s failed: %s", keys, e)
 

@@ -427,7 +427,7 @@ async def do_manage_memory(content: str, session_id: Optional[str] = None, owner
                 full_id = m["id"]
                 delete_id = m["id"]
                 break
-        memories = [m for m in memories if m.get("id") != delete_id]
+        memories[:] = [m for m in memories if m.get("id") != delete_id]
         if len(memories) == original_len:
             return {"error": f"Memory '{memory_id}' not found"}
         _memory_manager.save(memories)

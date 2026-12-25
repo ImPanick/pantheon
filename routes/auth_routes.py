@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 from core.atomic_io import atomic_write_json, atomic_write_text
+from core.shared_store import holding
 from core.auth import (
     AuthManager, DEFAULT_PRIVILEGES, PASSWORD_TOO_LONG, RESERVED_USERNAMES, SetAdminResult,
     TOKEN_TTL, PROFILE_FIELDS, clean_profile, password_too_long, username_error,
@@ -448,9 +449,11 @@ def move_owner_files(app_state, old_username: str, new_username: str) -> None:
     # field. memory_manager.load(owner=user) filters on it, so stale
     # entries disappear from the memory panel.
     try:
-        if os.path.isfile(MEMORY_FILE):
-            with open(MEMORY_FILE, encoding="utf-8") as fh:
-                entries = json.loads(fh.read())
+        with holding(MEMORY_FILE):
+            entries = None
+            if os.path.isfile(MEMORY_FILE):
+                with open(MEMORY_FILE, encoding="utf-8") as fh:
+                    entries = json.loads(fh.read())
             if isinstance(entries, list):
                 changed = False
                 for entry in entries:

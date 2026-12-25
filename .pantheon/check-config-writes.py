@@ -115,6 +115,14 @@ STORES: dict[tuple[str, str], tuple[str, str]] = {
     # `B2450`: erasing a removed person's rows. Each write follows a read that
     # raises on a damaged file, and the except around it skips the write, so a
     # file that could not be read is left exactly as it was.
+    # Everybody's memories, one file. `save` puts a caller's change onto what
+    # the file holds, and that read raises `MemoryStoreUnreadable`.
+    ("src/memory.py", "self.memory_file"): (
+        STRICT_READ, "`load_all_for_update` raises on a file it can't read, and `save` reads again"),
+    ("core/database.py", "mem_path"): (
+        STRICT_READ, "the boot migration that gives old memories an owner: `json.load` raises first"),
+    ("routes/admin_wipe/admin_wipe_routes.py", "p"): (
+        REBUILDABLE, "an admin emptying every memory on purpose"),
     ("src/account_data.py", "MEMORY_FILE"): (
         STRICT_READ, "account erasure: `json.load` raises and the except skips the write"),
     ("src/account_data.py", "str(usage)"): (

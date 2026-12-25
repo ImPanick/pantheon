@@ -1096,7 +1096,7 @@ def setup_memory_routes(memory_manager: MemoryManager, session_manager: SessionM
             # than re-deriving the same sentences from history the person just
             # asked us to forget. That is what makes the delete meaningful.
             _record_style_edit(memory_id, "deleted", user)
-        all_mem = [m for m in all_mem if m["id"] != memory_id]
+        all_mem[:] = [m for m in all_mem if m["id"] != memory_id]
         memory_manager.save(all_mem)
         # Sync vector index
         if memory_vector and memory_vector.healthy:
