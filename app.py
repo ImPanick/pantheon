@@ -1971,10 +1971,14 @@ async def _startup_event():
     except Exception as e:
         logger.debug(f"Incognito purge skipped: {e}")
     # `B2500`. A step the last stop cut off is closed, and its chat told, before
-    # any turn can open a new one.
+    # any turn can open a new one. With more than one copy, by the one holding
+    # the duties lease and for the copies that have stopped: a step open now
+    # may be running on another.
     try:
-        from src.step_ledger import sweep_interrupted as _sweep_interrupted
-        await asyncio.to_thread(_sweep_interrupted)
+        from src import leader as _leader_of_steps
+        from src import step_ledger as _step_ledger
+        if _leader_of_steps.alone():
+            await asyncio.to_thread(_step_ledger.sweep_interrupted)
     except Exception as e:
         logger.warning(f"Cut-off step sweep skipped: {e}")
     # `B2503`. A browser a crash left running is stopped before any is opened.
@@ -1996,6 +2000,9 @@ async def _startup_event():
 
     def _as_leader(duty):
         _startup_tasks.append(asyncio.create_task(_leader.run_as_leader(duty)))
+    if not _leader.alone():
+        from src.step_ledger import sweep_loop as _cut_off_step_sweep_loop
+        _as_leader(_cut_off_step_sweep_loop)
     # `B2569`. The line between copies: which chat holds which file, who has a
     # Code file open, and an agent's tool asking the copy keeping the live
     # documents to hold them (`src/bus.py`). Nothing to say on SQLite.
