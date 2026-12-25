@@ -745,7 +745,7 @@ def _syslog_write(host: str, port: int, addresses: List[Any], transport: str,
             try:
                 sock.recv(1)
             except TimeoutError:
-                pass
+                pass   # silence is what an open port answers
         return "UDP says nothing back, so this shows only that it was sent"
     raw = _connected(addresses, port, socket.SOCK_STREAM)
     sock: socket.socket = raw
