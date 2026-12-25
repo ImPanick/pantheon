@@ -278,7 +278,7 @@ What a restart of each service interrupts:
 | `workstation-vm` | Every person's desktop VM. Each is shut down cleanly (`stop_grace_period: 2m`), because its disk is someone's work. | The app, the phones |
 | `android-vm` | Every person's phone, each shut down cleanly (`stop_grace_period: 2m`) | The app, the desktops |
 | `workstation` | The container-backend desktops | The VM backend |
-| `workstation-net` | Recreate `workstation` right after (`docker compose up -d workstation`): a new namespace leaves the old one with loopback only, which fails closed | |
+| `workstation-net` | The container-backend desktops: `workstation` lives in its network, so Compose restarts it too | The VM backend |
 | `chromadb`, `searxng`, `ntfy` | Memory search, web search, push, for the seconds they're down | |
 
 On a release install, `docker compose pull` fetches the new release's images before the

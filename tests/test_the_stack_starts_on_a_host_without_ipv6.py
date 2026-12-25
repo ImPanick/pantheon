@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2755`. Two things a first start met that nobody had met yet.
+"""`B2755`, `B2757`. Three things booting the stack met that nobody had met yet.
 
 SearXNG's image listens on `::`. On a host whose kernel has IPv6 switched off
 there is no such address, so it exited at once, and because the app waits for
@@ -9,6 +9,10 @@ nothing. Found by the first run of the Compose boot job's steps on such a host.
 And the workstation image, built where Mozilla's package repository could not
 be reached, came out with Ubuntu's `firefox`, a wrapper around a snap that does
 not run in a container: a green build of a desktop with no browser.
+
+And `docker compose restart` stopped the workstation and could not start it
+again: it lives in the network gate's namespace, and Compose restarted the two
+side by side.
 """
 from __future__ import annotations
 
@@ -67,3 +71,16 @@ def test_a_workstation_never_gets_ubuntus_firefox_wrapper(tmp_path):
             for stanza in written.strip().split("\n\n")]
     assert {"Package": "*", "Pin": "origin packages.mozilla.org", "Pin-Priority": "1000"} in pins
     assert {"Package": "firefox", "Pin": "release o=Ubuntu", "Pin-Priority": "-1"} in pins
+
+
+@pytest.mark.parametrize("rel", [f for f in STACKS if f.startswith("docker-compose")])
+def test_a_service_restarts_with_the_one_whose_network_it_is_in(rel):
+    services = yaml.safe_load((ROOT / rel).read_text(encoding="utf-8"))["services"]
+    joined = {name: spec["network_mode"].partition("service:")[2]
+              for name, spec in services.items()
+              if str(spec.get("network_mode", "")).startswith("service:")}
+    assert {"workstation", "tailscale"} <= set(joined)
+    for name, owner in joined.items():
+        assert services[name]["depends_on"][owner].get("restart") is True, (
+            f"{rel}: `docker compose restart` would stop {name} and fail to start it again: "
+            f"it joins {owner}'s network and is not restarted after it")

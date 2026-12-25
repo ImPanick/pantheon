@@ -373,6 +373,7 @@ services:
     depends_on:
       pantheon:
         condition: service_started
+        restart: true
     restart: unless-stopped
 
   # `B2621`. The collectors that poll gear which cannot push its own telemetry
@@ -463,9 +464,9 @@ services:
   # namespace the workstation runs in (`network_mode` below) and is the only one
   # with CAP_NET_ADMIN — the one capability that writes the rules, argued in
   # `workstation/gate.py`: it changes this namespace's firewall and nothing on
-  # the host, and every other capability is dropped. Recreate the workstation
-  # after restarting this (`docker compose up -d`): a new namespace leaves the
-  # old one with loopback only, which fails closed.
+  # the host, and every other capability is dropped. Compose restarts the
+  # workstation with it (`restart: true` below); restarted any other way, a new
+  # namespace leaves the old workstation with loopback only, which fails closed.
   workstation-net:
     image: ghcr.io/impanick/pantheon-workstation:${PANTHEON_VERSION:-0.3.0}
     build:
@@ -508,6 +509,9 @@ services:
     depends_on:
       workstation-net:
         condition: service_healthy
+        # `B2757`: restarted with the gate whose network it is in, or
+        # `docker compose restart` leaves it stopped.
+        restart: true
     cap_drop: [NET_RAW]
     environment:
       - PANTHEON_WORKSTATION_PAIRING_GID=${PGID:-1000}
@@ -562,6 +566,7 @@ services:
     depends_on:
       workstation-net:
         condition: service_healthy
+        restart: true
     cap_drop: [NET_RAW]
     environment:
       - PANTHEON_WORKSTATION_PAIRING_GID=${PGID:-1000}
@@ -590,6 +595,7 @@ services:
     depends_on:
       workstation-net:
         condition: service_healthy
+        restart: true
     cap_drop: [NET_RAW]
     environment:
       - PANTHEON_WORKSTATION_PAIRING_GID=${PGID:-1000}
@@ -617,6 +623,7 @@ services:
     depends_on:
       workstation-net:
         condition: service_healthy
+        restart: true
     cap_drop: [NET_RAW]
     environment:
       - PANTHEON_WORKSTATION_PAIRING_GID=${PGID:-1000}
