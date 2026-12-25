@@ -2376,8 +2376,21 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   // `B1741`. The two edges a steered row waits on. Both on `window`, as the
   // events are, and outside any function the harnesses slice out of this file.
   try {
-    window.addEventListener('pantheon:steer-applied', () => {
-      const landed = _queuedAgentRequests.filter(it => it && it.steering);
+    window.addEventListener('pantheon:steer-applied', (ev) => {
+      let landed = _queuedAgentRequests.filter(it => it && it.steering);
+      const steers = ev && ev.detail && ev.detail.steers;
+      if (Array.isArray(steers)) {
+        // Only the rows whose words this step picked up. One steered since is
+        // still on its way; taken off here, a run that ends without another
+        // step would leave its words nowhere.
+        const words = steers.map(t => String(t).trim());
+        landed = landed.filter(it => {
+          const at = words.indexOf(String(it.message || '').trim());
+          if (at < 0) return false;
+          words.splice(at, 1);
+          return true;
+        });
+      }
       if (!landed.length) return;
       for (const it of landed) _removeQueuedRequest(it.id);
       try { queuePanel.refresh(); } catch (_) {}
