@@ -796,13 +796,35 @@ async def sync_caldav(owner: str) -> dict:
     return totals
 
 
+#: The event being pushed now, by owner and uid: `[lock, how many hold or wait
+#: for it]`, dropped when nobody does.
+_pushing: dict = {}
+
+
+@contextlib.asynccontextmanager
+async def _one_push_at_a_time(owner: str, uid: str):
+    """Pushes of one event go in the order they were asked, each reading the
+    event once it is its turn. Side by side, a slow one that carried an
+    earlier edit could land last, and the next pull would bring that back."""
+    held = _pushing.setdefault((owner, uid), [asyncio.Lock(), 0])
+    held[1] += 1
+    try:
+        async with held[0]:
+            yield
+    finally:
+        held[1] -= 1
+        if not held[1]:
+            _pushing.pop((owner, uid), None)
+
+
 async def push_event_create(owner: str, uid: str) -> dict:
-    loaded = await asyncio.to_thread(_load_event_for_writeback, owner, uid)  # `B1598`
-    if not loaded:
-        return {"ok": True, "skipped": True}
-    source, calendar_id, payload = loaded
-    from src.caldav_writeback import writeback_event
-    return await writeback_event(owner, source, calendar_id, payload)
+    async with _one_push_at_a_time(owner, uid):
+        loaded = await asyncio.to_thread(_load_event_for_writeback, owner, uid)  # `B1598`
+        if not loaded:
+            return {"ok": True, "skipped": True}
+        source, calendar_id, payload = loaded
+        from src.caldav_writeback import writeback_event
+        return await writeback_event(owner, source, calendar_id, payload)
 
 
 async def push_event_update(owner: str, uid: str) -> dict:
@@ -810,12 +832,13 @@ async def push_event_update(owner: str, uid: str) -> dict:
 
 
 async def push_event_delete(owner: str, uid: str) -> dict:
-    loaded = await asyncio.to_thread(_load_delete_for_writeback, owner, uid)  # `B1598`
-    if not loaded:
-        return {"ok": True, "skipped": True}
-    source, calendar_id, payload = loaded
-    from src.caldav_writeback import writeback_event
-    return await writeback_event(owner, source, calendar_id, payload, delete=True)
+    async with _one_push_at_a_time(owner, uid):
+        loaded = await asyncio.to_thread(_load_delete_for_writeback, owner, uid)  # `B1598`
+        if not loaded:
+            return {"ok": True, "skipped": True}
+        source, calendar_id, payload = loaded
+        from src.caldav_writeback import writeback_event
+        return await writeback_event(owner, source, calendar_id, payload, delete=True)
 
 
 async def push_pending_events(owner: str) -> dict:
