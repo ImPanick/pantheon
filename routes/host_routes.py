@@ -258,7 +258,9 @@ def setup_host_routes() -> APIRouter:
                 h["runner"] = await asyncio.to_thread(R.link, h["id"])
                 h["enrolled"] = bool((h.get("options") or {}).get("serial"))
             out.append(h)
+        from src import host_playbooks as P
         return {"hosts": out, "backends": list(H.BACKENDS), "admin": admin,
+                "playbooks": P.catalogue(),
                 "allowed_backends": H.allowed_backends(None),
                 "groups": await asyncio.to_thread(H.groups_for_setup, person, admin=admin)}
 

@@ -4970,6 +4970,26 @@
               <button type="button" id="hosts-fetch-key" class="memory-toolbar-btn">Fetch</button>
             </div>
             <div id="hosts-key-line" class="admin-toggle-sub" hidden></div>
+            <!-- `B2678`. Playbooks: named fixes with fixed commands, the only
+                 kind Autopilot may run. Their root commands go into the
+                 host's sudoers list when its setup script is run again. -->
+            <details class="hosts-playbooks" id="hosts-playbooks">
+              <summary>Playbooks (named fixes)</summary>
+              <div class="admin-toggle-sub">Tick what this host offers. Each runs fixed commands with values from the lists below, then its check. Re-run the setup script after changing them, so the host's sudoers list matches.</div>
+              <div id="hosts-playbook-list"></div>
+              <div class="git-settings-row">
+                <label class="git-settings-field"><span>Services</span>
+                  <input id="hosts-list-services" type="text" autocomplete="off" spellcheck="false" placeholder="nginx, postgresql"></label>
+                <label class="git-settings-field"><span>Docker containers</span>
+                  <input id="hosts-list-containers" type="text" autocomplete="off" spellcheck="false" placeholder="grafana, prometheus"></label>
+                <label class="git-settings-field"><span>Proxmox VM ids</span>
+                  <input id="hosts-list-vms" type="text" autocomplete="off" spellcheck="false" placeholder="100, 101"></label>
+                <label class="git-settings-field"><span>Proxmox container ids</span>
+                  <input id="hosts-list-cts" type="text" autocomplete="off" spellcheck="false" placeholder="200"></label>
+              </div>
+              <label class="git-settings-field"><span>This host's own playbooks (JSON)</span>
+                <textarea id="hosts-own-playbooks" rows="5" spellcheck="false" autocomplete="off" placeholder='[{"name": "vip-failover", "title": "Move the VIP to the standby", "steps": ["sudo -n /usr/bin/systemctl stop keepalived"], "check": {"verb": "service", "arg": "keepalived"}}]'></textarea></label>
+            </details>
             <div class="git-settings-row" id="hosts-change-row">
               <label class="git-settings-field" id="hosts-change-login-field" hidden><span>Login for fixes</span>
                 <input id="hosts-change-login" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="pantheon-change"></label>

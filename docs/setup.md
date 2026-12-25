@@ -2413,6 +2413,15 @@ and proposes the next fix if it is not fixed.
   `/etc/sudoers.d/pantheon-change` (re-run the setup script after changing
   the list). A runner makes changes only when started with
   `--allow-change`.
+- **Playbooks:** under the host, *Playbooks* ticks named fixes (restart a
+  service, trim the journal, start a Proxmox VM or container, restart a
+  Docker container, and more) and lists the host's services, containers and
+  Proxmox ids they may name. A playbook runs only its fixed commands, with a
+  value from those lists, then its check, so its card is quick to read; the
+  lead proposes one when it fits. A host's own playbooks are JSON (name,
+  title, params, steps, check); a step run as root starts `sudo -n` and names
+  its program by full path. Every command they can run as root goes into the
+  host's sudoers list, so re-run the setup script after changing them.
 - **Record:** each command, its exit code and who approved it is a row in
   the hash-chained access audit, as are setting up, editing and removing a
   host, a group's per-person rights, the ways in, and a source's grants.

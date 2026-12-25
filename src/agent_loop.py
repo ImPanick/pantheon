@@ -1975,7 +1975,10 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "argument: a service, a container, a disk or a time back like 6h), which only reads; and "
         "fix, which proposes a change the person approves before it runs: "
         '{"action": "fix", "host": "r430", "found": "/var at 94%", "steps": '
-        '["journalctl --vacuum-time=7d"], "check": {"verb": "disk"}}.'
+        '["journalctl --vacuum-time=7d"], "check": {"verb": "disk"}}. '
+        "playbooks lists a host's named fixes, and play proposes one (prefer it when one fits): "
+        '{"action": "play", "host": "r430", "playbook": "restart_service", '
+        '"params": {"service": "nginx"}, "found": "nginx failed at 03:12"}.'
     ),
     "telemetry": (
         "```telemetry\n"

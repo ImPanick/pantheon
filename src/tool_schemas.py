@@ -842,15 +842,21 @@ FUNCTION_TOOL_SCHEMAS = [
                 "one argument (a service, a container, a disk, or a time back like 6h); it only "
                 "reads. fix proposes a change: found (one line, with the evidence), steps (the "
                 "exact commands, in order) and check (a diagnose verb that proves it worked); the "
-                "person approves it before anything runs, every time."
+                "person approves it before anything runs, every time. playbooks lists a host's "
+                "named fixes; play proposes one: playbook, params (each from its listed choices) "
+                "and found. Prefer play when a playbook fits."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["hosts", "verbs", "diagnose", "fix"],
+                    "action": {"type": "string",
+                               "enum": ["hosts", "verbs", "diagnose", "fix", "playbooks", "play"],
                                "description": "What to do."},
+                    "playbook": {"type": "string", "description": "play: the playbook's name."},
+                    "params": {"type": "object", "additionalProperties": {"type": "string"},
+                               "description": "play: each parameter and its choice."},
                     "found": {"type": "string",
-                              "description": "fix: what is wrong and the evidence, one line."},
+                              "description": "fix and play: what is wrong and the evidence, one line."},
                     "steps": {"type": "array", "items": {"type": "string"},
                               "description": "fix: the exact commands, in order, one per item."},
                     "check": {"type": "object", "description": "fix: the diagnose question that proves it worked.",
