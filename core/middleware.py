@@ -5,6 +5,7 @@
 import os
 import secrets
 from collections.abc import Mapping
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -91,6 +92,49 @@ def is_cors_preflight(method: str, headers) -> bool:
     401s the preflight and breaks every cross-origin browser/WebView client.
     Pure so it can be unit-tested without standing up the app."""
     return method == "OPTIONS" and "access-control-request-method" in headers
+
+
+#: Said to a page of another origin that sends a change with a person's cookie.
+ANOTHER_ORIGIN = ("This request came from a page that isn't Pantheon's, so nothing was changed. "
+                  "If you run that page, add its address to ALLOWED_ORIGINS.")
+
+_READS = frozenset({"GET", "HEAD", "OPTIONS"})
+_FORWARDING = ("x-forwarded-for", "x-forwarded-host", "x-real-ip", "forwarded")
+
+
+def sent_from_another_origin(method: str, headers: Mapping[str, str], allowed) -> bool:
+    """Whether a browser sent this change from a page that is not Pantheon's.
+
+    `SameSite=Lax` keeps the session cookie off a request from another *site*,
+    and a site is wider than an origin: another port of the same host, or a
+    neighbour under the same domain, is the same site, and a plain form there
+    needs no preflight. The browser says where a request came from in
+    `Sec-Fetch-Site`, which no proxy has a reason to touch, so that is the
+    answer wherever it is sent (https, and localhost).
+
+    Over plain HTTP it is not sent, and `Origin` against `Host` is all there
+    is. A proxy may have rewritten `Host`, so only the one mismatch a proxy
+    does not make is refused: the same host name on another port, with no sign
+    of a proxy. A request with neither header is a program, not a page.
+    `allowed` is `ALLOWED_ORIGINS`.
+    """
+    if method in _READS:
+        return False
+    origin = headers.get("origin") or ""
+    if origin and ("*" in allowed or origin in allowed):
+        return False
+    site = headers.get("sec-fetch-site")
+    if site:
+        return site in ("same-site", "cross-site")
+    if any(headers.get(h) for h in _FORWARDING):
+        return False
+    try:
+        page, here = urlsplit(origin), urlsplit("//" + (headers.get("host") or ""))
+        page_port = page.port or {"http": 80, "https": 443}.get(page.scheme)
+        return bool(page.hostname and here.port and page.hostname == here.hostname
+                    and page_port != here.port)
+    except ValueError:
+        return False
 
 
 def _internal_request_person(request: Request):

@@ -75,10 +75,12 @@ from core.api_tokens import (
     register_cache_invalidator as _register_token_cache_invalidator,
 )
 from core.middleware import (
+    ANOTHER_ORIGIN,
     SecurityHeadersMiddleware,
     get_application_route_path,
     is_cors_preflight,
     path_is_route_or_child,
+    sent_from_another_origin,
     with_asgi_root_path,
 )
 from core.auth import AuthManager, normalize_known_username
@@ -165,7 +167,9 @@ app = FastAPI(
 
 # ========= CORS =========
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
-allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost,http://127.0.0.1").split(",")
+allowed_origins = [o.strip() for o in
+                   os.getenv("ALLOWED_ORIGINS", "http://localhost,http://127.0.0.1").split(",")]
+_allowed_origins = frozenset(allowed_origins)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -714,6 +718,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 url=with_asgi_root_path(request.scope, "/login"),
                 status_code=302,
             )
+
+        # The cookie says who; it does not say which page. A change sent from
+        # another origin with it goes no further.
+        if sent_from_another_origin(request.method, request.headers, _allowed_origins):
+            return JSONResponse(status_code=403, content={"detail": ANOTHER_ORIGIN})
 
         # Attach current username to request state for downstream routes
         request.state.current_user = auth_manager.get_username_for_token(token)
