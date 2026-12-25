@@ -2273,6 +2273,13 @@ async def _startup_event():
         await _host_runner.start()
     except Exception:  # noqa: BLE001 — a host-access listener never stops a start
         logger.warning("Host access: the runner listener did not start", exc_info=True)
+    # `B2681`. Autopilot's clock: windows end on time, and each sends its
+    # daily digest. Every copy ticks; only the duties lease's holder acts.
+    try:
+        from src import host_autopilot as _host_autopilot
+        _host_autopilot.start()
+    except Exception:  # noqa: BLE001
+        logger.warning("Host access: Autopilot's clock did not start", exc_info=True)
 
     # `B2621`. The device lists and credentials the store's collectors read,
     # written before the collectors start (compose waits on this app being
@@ -2438,6 +2445,8 @@ async def _shutdown_event():
     try:
         from src import host_runner as _host_runner
         await _host_runner.stop()
+        from src import host_autopilot as _host_autopilot
+        await _host_autopilot.stop()
     except Exception as e:
         logger.warning(f"Error stopping the runner listener: {e}")
     # `B2569`: close the line to the other copies

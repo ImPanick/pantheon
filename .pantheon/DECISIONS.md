@@ -4616,3 +4616,30 @@ after it rather than running the new commands. A play is a fix: it asks every ti
 after changing them. **What would reopen it:** a parameter that has to be free text, such as a
 path; that would need its own escaping and its own sudoers rule, and is not offered.
 
+## D-2026-12-22-07 — Autopilot: a host's playbooks run without a card inside a window
+
+*Rows `B2681`–`B2684`, phase H8 of the host-access plan. The owner, 2026-12-19: "and can even be
+selected into an "Autopilot mode" where it automatically acts because the user is, say, on
+vacation"; 2026-12-22: "Knock them out", on the plan's defaults (decisions 2 to 5 and 9).*
+
+**Decided:** a person opens a window over named hosts, for at most 14 days. Inside it, a `host`
+`play` of one of those hosts' playbooks that removes nothing runs without a card, for the run of
+anyone who may fix that host. A `fix` of commands a model wrote, and a playbook that removes things,
+keep their card. One change in flight per host, at most 3 an hour per host, one host per run; past
+a limit the play is asked as a card. A failed step, a failed check or a refusing host stops
+Autopilot on that host until someone turns it back on, and two failed fixes do too; the person and
+their backup are paged. Turned on only by a person holding `can_auto_approve` and
+`can_autopilot_hosts`, for hosts they may fix (a group's host: its owner), on their acceptance of
+its warning (`AutoApproveAcceptance.subject = "autopilot"`), re-checked at every call; never by a
+token. Off never asks: Apollo's pane, every notice, Settings, the admin's switch for every window,
+and the host's hold file. Only the copy holding the `duties` lease acts. It is the fifth amendment
+to FORBIDDEN Part 2's post-external gate.
+
+**The adversary:** whoever wrote the alert or a log line the lead reads can choose which of a
+host's non-removing playbooks runs, with which listed value. `D-2026-12-22-06` bounds that to
+commands known in advance.
+
+**What it costs:** an outage can be met by the wrong playbook, at most three times an hour per host
+before a person is asked. **What would reopen it:** a destructive playbook under Autopilot (decision
+3 says never), or a free-form fix under it (decision 2 says never).
+

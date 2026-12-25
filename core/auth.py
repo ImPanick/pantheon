@@ -101,6 +101,10 @@ DEFAULT_PRIVILEGES = {
     # `B2672`. May this person approve the fixes Apollo proposes for hosts
     # they own: each one the exact commands, run only after the approval.
     "can_change_hosts": False,
+    # `B2681`: turn Autopilot on for hosts they may fix, so Apollo runs those
+    # hosts' playbooks without asking until the window ends. Needs
+    # `can_auto_approve` too, and a warning accepted each time.
+    "can_autopilot_hosts": False,
     "max_messages_per_day": 0,
     "allowed_models": [],
     "allowed_models_restricted": False,
