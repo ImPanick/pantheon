@@ -299,6 +299,29 @@ git. It tags the image it replaces, and `./scripts/pantheon-deploy rollback` put
 won't roll back on its own, because schema migrations are forward-only and rolling back data is a
 decision for you, not a script. Details in the [setup guide](setup.md#deploying-an-update).
 
+If your policy only runs signed images, the setup guide has
+[the one line that checks ours](setup.md#check-that-an-image-is-ours), and Kubernetes admission
+tools (Kyverno, Sigstore's policy controller) take the same identity and issuer.
+
+### Prove an install works
+
+`scripts/deploy-smoke.py` uses a running install the way a person does on the first day, then checks
+that all of it is still there after whatever you did next. It needs only Python, it works on any
+target on this page, and CI runs it on every change (*Clean install boots*).
+
+**It is for a new, empty install**: it makes the first admin account itself.
+
+```bash
+python3 scripts/deploy-smoke.py seed   --url http://127.0.0.1:7000 --state smoke.json
+docker compose down && docker compose up -d      # or a reboot, an upgrade, a restore
+python3 scripts/deploy-smoke.py verify --url http://127.0.0.1:7000 --state smoke.json
+```
+
+`seed` makes the account, turns two-factor sign-in on, saves a provider with a key, makes an API
+token, a note and a chat. `verify` checks that the browser session, the password with a fresh code,
+the key, the token and what was written all still work. `smoke.json` holds what it made up, passwords
+included, so delete it when you are done.
+
 ### Profiles and overlays
 
 Optional services sit behind profiles, set in `.env`:
@@ -592,7 +615,10 @@ one person to two copies.
 
 `.pantheon/check-deploy.py` holds the stack to `docker-compose.yml` (the app's environment entry for
 entry, the pinned images, every pairing path, one copy by default behind the router), and CI renders
-it with Swarm's own loader, with one copy and with three.
+it with Swarm's own loader, with one copy and with three. No job starts the stack: on Swarm, the
+first real run is yours. The same images, the same router and two copies on PostgreSQL are started
+and used on [Kubernetes](#kubernetes-and-k3s), and `scripts/deploy-smoke.py` checks a Swarm install
+as well as any other.
 
 ---
 
@@ -612,6 +638,20 @@ Every default in `values.yaml` is what `docker-compose.yml` does with nothing se
 passwords go in a Secret you name in `app.existingSecret`. The chart makes the pairing tokens once
 and keeps them across upgrades. CI lints the chart, renders it with its defaults and with
 everything on, and sends both to a real API server with `--dry-run=server`.
+
+CI also installs it, on a throwaway kind cluster with the images built from the same commit, and
+uses it (*Clean install boots (Kubernetes)*, `B2752`). Once with one copy: an account with
+two-factor sign-in, a saved provider key, an API token, a note and a chat are made, the app's pod is
+deleted, `helm upgrade` changes a setting and the workstation's pod is replaced, and everything is
+still there. Once with two copies on PostgreSQL behind the router, where a token revoked on one copy
+has to stop on the other. The values it uses are in `deploy/helm/pantheon/ci/`, and
+`no-kvm-values.yaml` there is a starting point for a laptop. To run the same thing on a throwaway
+cluster of your own that has this version's images: `.github/scripts/boot-kubernetes.sh one`, or
+`two`.
+
+**Installed the chart before 0.3.0?** The workstation's pod could not start there. After
+`helm upgrade`, delete the old one once (`kubectl delete pod pantheon-workstation-0`): Kubernetes
+does not replace a StatefulSet's pod that has never become ready.
 
 The workstation pod's gate holds `NET_ADMIN`, so its namespace needs a Pod Security level that
 allows it (`privileged`).

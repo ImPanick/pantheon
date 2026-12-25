@@ -111,6 +111,14 @@ the next one is cut.
 
 ### Added
 
+- **An install is started before it reaches you** (2026-12-25, `B2751`, `B2752`, `B2754`). Every change
+  now starts the images it builds: Docker Compose from nothing, across a restart, new containers and an
+  upgrade from the published 0.2.0; the Helm chart in a real cluster, with one copy and with two; and
+  the host-access tests inside the shipped image. `scripts/deploy-smoke.py` is what asks, and works on
+  your own new install too: [Prove an install works](docs/deployment.md#prove-an-install-works).
+- **Images you can check** (2026-12-25, `B2753`). From 0.3.0 each published image is signed by the
+  workflow that built it and carries a list of what is in it (SBOM) and how it was built (provenance).
+  [One line checks it](docs/setup.md#check-that-an-image-is-ours).
 - **An admin chooses, per person, a desktop VM of their own or an account on a shared one**
   (2026-11-17). On the VM workstation, Settings → Workstation has *New people's machine* (a
   machine of their own, as before, or an account on the shared machine) and *Each person's
@@ -414,6 +422,12 @@ the next one is cut.
   button all close it. `/toggle mode [agent|chat]` is the same control, typed.
 
 ### Changed — read this before upgrading
+
+- **`docker compose up -d` leaves the image you built alone** (2026-12-25, `B2361`, `B2750`). It used to
+  replace it with a published one of the same version. After a release, `docker compose pull` is what
+  fetches the published images, even over your own.
+- **This checkout calls itself 0.3.0** (2026-12-25, `B2750`), so it no longer runs under the name of the
+  published 0.2.0. Rebuild with `docker compose up -d --build`.
 
 - **`use_rag` left out of a chat request now means no document search** (2026-11-15, `B2141`).
   `POST /api/chat_stream` and `POST /api/chat` used to search your personal documents on every turn
@@ -809,6 +823,18 @@ the next one is cut.
   arming that a non-empty memory store did on its own.
 
 ### Fixed
+
+- **The stack starts on a host with IPv6 off** (2026-12-25, `B2755`): SearXNG only listened on IPv6 and
+  kept restarting there.
+- **A workstation always has a real Firefox** (2026-12-25, `B2755`). When Mozilla's repository could not
+  be reached, the build quietly took Ubuntu's placeholder, which needs snap and opens nothing. It now
+  fails and says why.
+- **The workstation starts on Kubernetes** (2026-12-25, `B2752`). Kubernetes put its own values in the
+  settings Pantheon reads, and the workstation's pod never came up.
+- **An API token revoked on one copy stops on every copy** (2026-12-25, `B2756`), within about a second.
+  It used to keep working on the others until they restarted.
+- **`docker compose restart` keeps the workstation reachable** (2026-12-25, `B2757`). It used to be cut
+  off until the next `down` and `up`.
 
 - **Android image choice survives an unavailable runtime and an open browser preview**
   (2026-11-09, `B2104`). Selecting the Google Play developer image saves the preference

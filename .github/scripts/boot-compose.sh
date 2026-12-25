@@ -8,8 +8,8 @@
 #
 # CI's "Clean install boots (Docker Compose)" runs both; a person with Docker
 # can too. The images are the ones this checkout's compose files name, already
-# built or loaded (`docker compose build pantheon workstation workstation-net`),
-# and nothing here builds or pulls them: `up` finding them and leaving them
+# built or loaded (`docker compose build`), and nothing here builds or pulls
+# them: `up` finding them and leaving them
 # alone is part of what is proven. The projects, volumes and folders are made
 # for the run and taken away after it. `scripts/deploy-smoke.py` does the
 # asking.
@@ -31,9 +31,6 @@ URL="http://127.0.0.1:$APP_PORT"
 MODEL_PORT="${MODEL_PORT:-8099}"
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/pantheon-boot.XXXXXX")"
 STATE="$WORK/state.json"
-# The app's helpers a machine without /dev/kvm can run: everything the stack
-# starts but the two VM services, whose guests need it.
-SERVICES=(pantheon chromadb searxng ntfy workstation-net workstation)
 export APP_DATA_DIR="$WORK/data" APP_LOGS_DIR="$WORK/logs"
 
 smoke() { python3 "$ROOT/scripts/deploy-smoke.py" "$@"; }
@@ -90,25 +87,42 @@ same_image() {
   echo "  ok      up runs the image that was here"
 }
 
+# Every service the stack starts, not only the ones the smoke talks to. The two
+# VM services come up on a machine with no /dev/kvm too; a guest is made when a
+# person asks for one, and none does here.
+all_up() {
+  local states deadline=$((SECONDS + 240))
+  while :; do
+    states="$(new ps -a --format '{{.Service}} {{.State}} {{.Health}}')"
+    grep -qvE ' running (healthy)?$' <<<"$states" || break
+    [ "$SECONDS" -lt "$deadline" ] || { echo "not every service came up:" >&2; echo "$states" >&2; return 1; }
+    sleep 3
+  done
+  echo "  ok      $(wc -l <<<"$states") services running, none unhealthy"
+}
+
 clean() {
   PROJECT=pantheon-clean
   start_model
   built="$(docker image inspect --format '{{.Id}}' "$(app_image)")"
 
   say "a clean install: docker compose up -d"
-  new up -d "${SERVICES[@]}"
+  new up -d
   same_image "$built"
   smoke seed --url "$URL" --state "$STATE" --model-url "$MODEL_URL" --workstation
+  all_up
 
   say "docker compose restart"
   new restart
   smoke verify --url "$URL" --state "$STATE" --workstation
+  all_up
 
   say "docker compose down, then up: every container is new"
   new down
-  new up -d "${SERVICES[@]}"
+  new up -d
   same_image "$built"
   smoke verify --url "$URL" --state "$STATE" --workstation
+  all_up
 
   # The app is what the logs are about; a traceback in a run that passed is
   # something the smoke does not ask about yet.
@@ -119,7 +133,7 @@ clean() {
 }
 
 upgrade() {
-  local from="$1" version="${1#v}" old_compose
+  local from="$1" version="${1#v}"
   PROJECT=pantheon-upgrade
   start_model
   git -C "$ROOT" worktree add --detach "$WORK/old" "$from" >/dev/null
@@ -151,9 +165,10 @@ YML
     --admin-password "$PANTHEON_ADMIN_PASSWORD"
 
   say "the same install, upgraded in place to this checkout"
-  new up -d "${SERVICES[@]}"
+  new up -d
   smoke verify --url "$URL" --state "$STATE" --workstation \
     --expect-version "$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' "$ROOT/src/constants.py")"
+  all_up
 
   say "and restarted once more, on the migrated data"
   new restart pantheon

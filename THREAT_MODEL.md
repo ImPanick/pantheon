@@ -263,6 +263,16 @@ These are open, acknowledged, and contributor help is welcome. Each one was re-c
    no access to its referenced file. A rooted Android device or the user's own
    VM root may alter that user's storage; neither may select another user's VM.
 
+5. **What a release's checks prove, and what they do not** (`B2751`–`B2754`, 2026-12-25). Every change that is
+   not only documentation starts the images it builds: Docker Compose from nothing, over a restart and new
+   containers, and over an upgrade from the published 0.2.0; the Helm chart in a real cluster with one copy and
+   with two; and the host-access tests inside the shipped image, where a skipped test is a failed one. A
+   published image is signed and carries its SBOM and provenance (`B2753`, `SECURITY.md`). No check starts a
+   VM or phone guest, a GPU, the arm64 images, a Swarm stack, or a reverse proxy like the one in front of your
+   install. Those rest on their own tests and on somebody having run them. A signature says which workflow
+   built an image, not that the code in it is good: the people who can push a tag, and GitHub itself, are
+   trusted. The signatures are ECDSA, not post-quantum.
+
 ### Closed gaps
 
 - ~~**An admin's webhook could not reach anything the operator runs.**~~ Decided (`B692`, `D-2026-10-26-01` §2). A webhook an admin types may point at the LAN, a tailnet (CGNAT) or an IPv6 ULA — n8n, Home Assistant — and the route logs that it does; loopback, link-local (cloud metadata), multicast and the unspecified address stay refused, and delivery stays pinned to the addresses that were checked, so a name that rebinds to loopback is refused at the socket. The agent's own `webhooks add` keeps the public-only rule, now with CGNAT in it.
