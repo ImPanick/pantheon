@@ -235,10 +235,6 @@ class StaticAccessAtDebug(logging.Filter):
 if not any(isinstance(f, StaticAccessAtDebug) for f in logging.getLogger("uvicorn.access").filters):
     logging.getLogger("uvicorn.access").addFilter(StaticAccessAtDebug())
 
-# ========= SECURITY HEADERS MIDDLEWARE =========
-app.add_middleware(SecurityHeadersMiddleware)
-
-
 # ========= REQUEST TIMEOUT (FALLBACK FOR HUNG HANDLERS) =========
 # If a single request takes longer than REQUEST_HARD_TIMEOUT, abort it and
 # return 504 instead of holding the event loop hostage. Whitelisted paths
@@ -602,7 +598,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         path = get_application_route_path(request.scope)
         # A genuine CORS preflight (OPTIONS + Access-Control-Request-Method)
         # carries no credentials by design and must reach CORSMiddleware to be
-        # answered. AuthMiddleware is the outermost middleware, so gating the
+        # answered. AuthMiddleware runs before CORSMiddleware, so gating the
         # preflight on auth 401s it before CORS can respond -- which blocks
         # every cross-origin browser/WebView client before the real request
         # is sent. Let real preflights through (only OPTIONS w/ the ACRM
@@ -742,11 +738,17 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return response
 
 app.add_middleware(AuthMiddleware)
-# `B2463`: outermost. With more than one copy, a request about tasks is
+# `B2463`: outside the sign-in check. With more than one copy, a request about tasks is
 # passed to the copy that runs them (`src/leader_forward.py`), which checks
 # who is asking itself. A no-op on SQLite.
 from src.leader_forward import ForwardToTheLeader
 app.add_middleware(ForwardToTheLeader)
+
+# ========= SECURITY HEADERS MIDDLEWARE =========
+# Outside everything above, so the answers those give themselves (nobody is
+# signed in, a change from another origin, no copy is running tasks) carry the
+# same headers as a page's.
+app.add_middleware(SecurityHeadersMiddleware)
 logger.info("Auth middleware enabled")
 
 # ========= STATIC FILES =========
