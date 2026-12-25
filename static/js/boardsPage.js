@@ -21,6 +21,10 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
   let _view = null;
   let _prev = '';
   let _busy = null;
+  // The address this page last opened or wrote. Any other one is somebody going
+  // elsewhere, and is not written over: a card's drawer says it closed a moment
+  // after it does, and used to put the old board's address back.
+  let _at = null;
 
   function _host() {
     let host = doc.getElementById(HOST_ID);
@@ -41,8 +45,10 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
 
   function _follow({ board, card }) {
     if (!isShown() || !isBoardsRoute(win.location.hash)) return;
+    if (_at !== null && win.location.hash !== _at) return;
     const next = routeFor(board, card);
     if (win.location.hash !== next) win.history.replaceState(win.history.state, '', next);
+    _at = next;
   }
 
   async function show({ board = '', card = '' } = {}) {
@@ -85,8 +91,10 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
 
   /** Follow the address: on the route, show the page; off it, take it down. */
   function route() {
-    const want = parseRoute(win.location.hash);
+    const hash = win.location.hash;
+    const want = parseRoute(hash);
     const run = async () => {
+      _at = want ? hash : null;
       if (want) return show(want);
       if (isShown()) hide();
       return false;
