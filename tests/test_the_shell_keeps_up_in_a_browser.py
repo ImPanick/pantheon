@@ -495,6 +495,8 @@ const MODES = {
   no_filter: `${ALL} { filter: none !important; }`,
   no_transition: `${ALL} { transition: none !important; }`,
   no_animation: `${ALL} { animation: none !important; }`,
+  // the logo's wave alone at rest: the one animation left that never stops
+  wave_still: '.ck-wave i { animation: none !important; }',
   effects_off: `${ALL} { backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
     filter: none !important; transition: none !important; animation: none !important; }`,
 };
@@ -641,7 +643,8 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
       const hit = document.elementFromPoint(x, y);
       const el = hit && (hit.closest(items) || hit);
       const cs = getComputedStyle(el);
-      r(cs.backgroundColor + ' / ' + cs.color);
+      const tag = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '');
+      r(tag + ' ' + cs.backgroundColor + ' / ' + cs.color);
     })), { x, y, items: s.items });
     const first = await read();
     await sleep(600);
