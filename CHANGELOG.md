@@ -856,6 +856,9 @@ the next one is cut.
 
 ### Fixed
 
+- **Going to another board as a card closed could leave you on the old one.** The card's
+  drawer says it closed a moment after it does, and the page then wrote the old board's
+  address over the new one.
 - **The stack starts on a host with IPv6 off** (2026-12-25, `B2755`): SearXNG only listened on IPv6 and
   kept restarting there.
 - **A workstation always has a real Firefox** (2026-12-25, `B2755`). When Mozilla's repository could not
