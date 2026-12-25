@@ -888,6 +888,22 @@ def apply_interval_floor(next_run: datetime | None,
     return max(next_run, earliest)
 
 
+def _comes_round_again(local: datetime) -> bool:
+    """Whether this is the second time the day shows this clock time: the hour
+    repeated when the clocks go back."""
+    return local.replace(fold=0).utcoffset() != local.replace(fold=1).utcoffset() \
+        and local.utcoffset() == local.replace(fold=1).utcoffset() \
+        and local.replace(fold=0).utcoffset() > local.utcoffset()
+
+
+def _names_its_hours(cron_expression: str) -> bool:
+    """Whether a cron expression is set for certain hours, as `cron` itself
+    asks: those run once on the day an hour repeats, and one that runs every
+    hour (`*`, `*/2`, `@hourly`) runs through it."""
+    fields = cron_expression.split()
+    return fields[0].lower() != "@hourly" if len(fields) < 2 else "*" not in fields[1]
+
+
 def compute_next_run(schedule: str, scheduled_time: str,
                      scheduled_day: int = None,
                      scheduled_date: datetime = None,
@@ -937,6 +953,8 @@ def compute_next_run(schedule: str, scheduled_time: str,
             nxt = cron.get_next(datetime)
             if tz is not None and nxt.tzinfo is None:
                 nxt = nxt.replace(tzinfo=tz)
+            while tz is not None and _comes_round_again(nxt) and _names_its_hours(cron_expression):
+                nxt = cron.get_next(datetime)
             out = _to_utc_naive(nxt) if tz is not None else nxt
             # `P15-08`. The floor applies to what is ALREADY in the database as
             # well as to what the API will accept from here on — a `* * * * *`
