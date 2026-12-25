@@ -4876,6 +4876,7 @@ export function addMessage(role, content, modelName, metadata) {
                 ranOn: ev.ran_on,   // `B2502`
                 // `B1878`: persisted with the event, so its workflow's door survives.
                 workflowId: ev.workflow_id,
+                infraChange: ev.infra_change,   // `B2722`
                 command: ev.command, fullCommand: ev.full_command,
                 // A call that never ran has no output to show; the gate's own
                 // "Waiting for an exact user approval." is not one.

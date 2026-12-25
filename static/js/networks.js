@@ -373,7 +373,7 @@ async function showGuard() {
 // anything in it (`person_networks.everyone`), so there is nothing here to
 // leak (`D-2026-10-25-04` §5).
 
-function personRow(person, net) {
+function personRow(person, net, { trust = true } = {}) {
   const row = document.createElement('div');
   row.className = 'networks-row networks-person-row';
   const cell = (cls, text) => {
@@ -388,13 +388,28 @@ function personRow(person, net) {
   cell('networks-person-name', net.name || '');
   const where = [...(net.cidrs || []), ...(net.hosts || [])].join(' ') || 'nothing';
   cell('networks-person-where', where);
-  cell('networks-person-trust', net.trust === 'untrusted' ? 'untrusted' : 'trusted');
+  if (trust) cell('networks-person-trust', net.trust === 'untrusted' ? 'untrusted' : 'trusted');
   if (net.enabled === false) cell('networks-person-off', 'off');
   if (net.login_linked) {
     const badge = cell('networks-person-login', 'login linked');
     badge.title = 'A login from their vault is linked. Which one, and what is in it, is theirs.';
   }
   return row;
+}
+
+/** `B2721`. Everyone's map, on the same terms: endpoints, and of a login only
+ *  that one is linked. */
+function _drawMaps(maps) {
+  const host = $('networks-maps');
+  if (!host) return;
+  host.textContent = '';
+  const rows = (Array.isArray(maps) ? maps : []).flatMap((m) => (m.entries || []).map((e) => personRow(m, {
+    name: e.name,
+    hosts: [e.at ? `${e.at}${e.port ? `:${e.port}` : ''}` : 'no address', ...(e.inside ? [`in ${e.inside}`] : [])],
+    login_linked: e.login_linked,
+  }, { trust: false })));
+  if (rows.length) host.append(...rows);
+  else uiModule.renderEmptyState(host, { kind: 'empty', icon: null, title: 'Nobody has put anything on a map yet.' });
 }
 
 async function loadPeople() {
@@ -420,6 +435,7 @@ async function loadPeople() {
     return;
   }
   if (box) box.checked = !!state.enabled;
+  _drawMaps(state.maps);
   const people = Array.isArray(state.people) ? state.people : [];
   if (!people.length) {
     uiModule.renderEmptyState(host, {
@@ -444,7 +460,7 @@ async function savePerPerson(on) {
   });
   if (out) {
     out.textContent = res.ok
-      ? (on ? 'On. Each person declares their own networks in Settings → My networks.'
+      ? (on ? 'On. Each person declares their own networks in Settings → My infrastructure.'
         : 'Off. Only the networks above apply; what people saved is kept.')
       : `Not saved (${res.status}).`;
     out.classList.toggle('networks-probe-hit', res.ok);

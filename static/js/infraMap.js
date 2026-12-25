@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// `B2723`. A person's infrastructure, drawn: the same entries as the list, as
+// boxes in boxes with lines between them, and changed by drawing on it.
+//
+// It draws and says what the hand did; `infrastructure.js` asks the server and
+// draws the answer. Everything done here with a pointer has a way without one
+// in the details under the map (Edit's "Runs inside", "Connected to").
+//
+// Its own SVG and not the Workbench's canvas: that one joins an outgoing port to
+// an incoming one and has no box inside a box. The view helpers are shared.
+
+import { clampZoom, fitView } from './workbench/graphLayout.js';
+import { KEY_STEP, MOVE_THRESHOLD } from './windowDrag.js';
+import { HEAD_H, fitText, inside, layoutMap, linePath, nodeAt, prefixAt } from './infraLayout.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+
+/** What each kind looks like, 24 × 24, drawn with a line. A word of the
+ *  person's own gets the plain one. */
+const ICONS = {
+  internet: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  cloud: 'M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 10a4 4 0 0 1 0 8Z',
+  site: 'M4 21V8l8-5 8 5v13M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01',
+  firewall: 'M3 5h18v14H3ZM3 9.7h18M3 14.3h18M9 5v4.7M15 5v4.7M12 9.7v4.6M9 14.3V19M15 14.3V19',
+  router: 'M3 13h18v6H3ZM7 16h.01M11 16h.01M12 13V8M8.5 7.5a5 5 0 0 1 7 0M6 5a8.500 8.500 0 0 1 12 0',
+  switch: 'M3 8h18v8H3ZM7 12h.01M10.500 12h.01M14 12h.01M17 12h.01M7 16v3M12 16v3M17 16v3',
+  wifi: 'M12 18h.01M8.500 14.500a5 5 0 0 1 7 0M5.500 11a9.500 9.500 0 0 1 13 0M2.500 7.500a14 14 0 0 1 19 0',
+  server: 'M4 4h16v7H4ZM4 13h16v7H4ZM8 7.500h.01M8 16.500h.01M12 7.500h5M12 16.500h5',
+  hypervisor: 'M3 4h18v16H3ZM7 8h4v4H7ZM13 8h4v4h-4ZM7 15h10',
+  storage: 'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0ZM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0',
+  database: 'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0ZM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0',
+  vm: 'M3 4h18v12H3ZM8 20h8M12 16v4M9 8l3 2 3-2M12 10v3',
+  container: 'M12 3l8 4.500v9L12 21l-8-4.500v-9ZM4 7.500l8 4.500 8-4.500M12 12v9',
+  service: 'M4 5h16v14H4ZM4 9h16M7 7h.01M10 7h.01M8 13h8',
+  computer: 'M3 4h18v12H3ZM8 20h8M12 16v4',
+  phone: 'M7 2h10v20H7ZM11 18.500h2',
+  camera: 'M3 7h4l2-3h6l2 3h4v13H3ZM12 10a3.500 3.500 0 1 0 0 7a3.500 3.500 0 1 0 0-7',
+  printer: 'M7 8V3h10v5M7 17H3V8h18v9h-4M7 14h10v7H7Z',
+  power: 'M13 2L5 13h6l-1 9 8-12h-6Z',
+  device: 'M5 5h14v14H5ZM9 9h6v6H9ZM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3',
+};
+
+/** A status by its shape as well as its color. */
+export const STATES = {
+  up: { word: 'up', mark: 'M-3 0l2 2.500 4-5' },
+  error: { word: 'answers, but something is wrong', mark: 'M0-3.500v4M0 3v.01' },
+  down: { word: 'down', mark: 'M-2.500-2.500l5 5M2.500-2.500l-5 5' },
+  blocked: { word: 'not checked', mark: 'M-3 0h6' },
+};
+
+export const iconPath = (kind) => ICONS[kind] || ICONS.device;
+
+function _s(tag, attrs = {}, kids = []) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined && v !== '') n.setAttribute(k, v);
+  for (const k of kids) if (k) n.appendChild(typeof k === 'string' ? document.createTextNode(k) : k);
+  return n;
+}
+
+export function where(e) {
+  if (!e.at) return e.port ? `port ${e.port}` : '';
+  const at = e.at.includes(':') && e.port ? `[${e.at}]` : e.at;
+  return at + (e.port ? `:${e.port}` : '');
+}
+
+/** What a thing is, in words, for someone who does not see the drawing. */
+export function spoken(e) {
+  const seen = e.seen && STATES[e.seen.state];
+  return [e.name, e.shown_kind, where(e), seen ? seen.word : 'not checked yet',
+    e.inside_names && e.inside_names.length ? `inside ${e.inside_names[0]}` : '',
+    e.links && e.links.length ? `connected to ${e.links.map((l) => l.name).join(', ')}` : '',
+  ].filter(Boolean).join(', ');
+}
+
+export function statusDot(e, x, y) {
+  const st = e.seen && STATES[e.seen.state];
+  return _s('g', { class: `infra-dot infra-dot-${st ? e.seen.state : 'none'}`, transform: `translate(${x} ${y})` },
+    [_s('circle', { r: 6.5 }), st ? _s('path', { d: st.mark }) : null]);
+}
+
+/**
+ * Draw into `host`. `on` hears what the hand did:
+ *   select(id | null) · selectLine(a, b) · moved({id: [x, y]}) ·
+ *   putInside(id, parentId | '', [x, y]) · connected(a, b) · addAt({x, y}, prefix)
+ */
+export function mountMap(host, on) {
+  let entries = [];
+  let map = layoutMap([]);
+  let view = null;
+  let chosen = null;        // an entry's id, or "a b" for a line
+  let hand = null;          // what the pointer is doing
+  const fingers = new Map();
+  const nodeEls = new Map();
+  const lineEls = new Map();
+
+  const world = _s('g');
+  const svg = _s('svg', { class: 'infra-svg', role: 'group', 'aria-label': 'Your infrastructure, drawn' }, [world]);
+  host.replaceChildren(svg);
+
+  const at = (ev) => {
+    const r = svg.getBoundingClientRect();
+    return { x: (ev.clientX - r.left - view.x) / view.zoom, y: (ev.clientY - r.top - view.y) / view.zoom };
+  };
+  const show = () => world.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.zoom})`);
+  const node = (id) => map.nodes.find((n) => n.id === id);
+
+  function fit() {
+    const r = svg.getBoundingClientRect();
+    view = fitView(map.bounds, r.width, r.height, 24);
+    show();
+  }
+
+  function zoomBy(factor, cx, cy) {
+    const r = svg.getBoundingClientRect();
+    const [px, py] = [cx === undefined ? r.width / 2 : cx - r.left, cy === undefined ? r.height / 2 : cy - r.top];
+    const zoom = clampZoom(view.zoom * factor);
+    view = { zoom, x: px - ((px - view.x) / view.zoom) * zoom, y: py - ((py - view.y) / view.zoom) * zoom };
+    show();
+  }
+
+  function _node(n) {
+    const { e } = n;
+    const text = _s('text', { x: 42, y: 22, class: 'infra-name' }, [fitText(e.name, n.w - 72, 12.5)]);
+    const sub = where(e) || e.shown_kind;
+    const g = _s('g', {
+      class: `infra-node${n.box ? ' infra-box' : ''}${chosen === n.id ? ' infra-chosen' : ''}`,
+      transform: `translate(${n.x} ${n.y})`, tabindex: 0, role: 'button', 'aria-label': spoken(e), 'data-id': n.id,
+    }, [
+      _s('rect', { class: 'infra-card', width: n.w, height: n.h, rx: 9 }),
+      _s('path', { class: 'infra-icon', d: iconPath(e.shown_kind), transform: 'translate(12 15) scale(.92)' }),
+      text,
+      _s('text', { x: 42, y: 39, class: 'infra-sub' }, [fitText(sub, n.w - 54, 10.5)]),
+      statusDot(e, n.w - 15, 17),
+      _s('g', { class: 'infra-handle', 'data-handle': n.id, transform: `translate(${n.w} ${Math.min(n.h, HEAD_H) / 2})` },
+        [_s('circle', { r: 11, class: 'infra-handle-reach' }), _s('circle', { r: 5 }),
+          _s('title', {}, ['Drag to something it is connected to'])]),
+      _s('title', {}, [spoken(e)]),
+    ]);
+    nodeEls.set(n.id, g);
+    return g;
+  }
+
+  function _line(l) {
+    const [a, b] = [node(l.a), node(l.b)];
+    const p = linePath(a, b);
+    const key = `${l.a} ${l.b}`;
+    const g = _s('g', {
+      class: `infra-join${chosen === key ? ' infra-chosen' : ''}`, tabindex: 0, role: 'button', 'data-line': key,
+      'aria-label': `${a.e.name} is connected to ${b.e.name}${l.label ? `, ${l.label}` : ''}`,
+    }, [_s('path', { class: 'infra-line-reach', d: p.d }), _s('path', { class: 'infra-line', d: p.d })]);
+    lineEls.set(key, g);
+    return g;
+  }
+
+  /** The words on the lines, over every line, so that none runs through them. */
+  function _labels() {
+    return _s('g', { class: 'infra-labels', 'aria-hidden': 'true' }, map.links.filter((l) => l.label).map((l) => {
+      const p = linePath(node(l.a), node(l.b));
+      const text = fitText(l.label, 130, 10);
+      return _s('g', {}, [
+        _s('rect', { class: 'infra-label-back', x: p.x - text.length * 3.1 - 5, y: p.y - 8, width: text.length * 6.2 + 10, height: 16, rx: 5 }),
+        _s('text', { class: 'infra-label', x: p.x, y: p.y + 3.5 }, [text])]);
+    }));
+  }
+
+  function redraw() {
+    const held = document.activeElement && world.contains(document.activeElement)
+      ? document.activeElement.getAttribute('data-id') || document.activeElement.getAttribute('data-line') : null;
+    nodeEls.clear();
+    lineEls.clear();
+    const zones = map.zones.map((z) => _s('g', { class: `infra-zone${z.declared ? '' : ' infra-zone-guess'}${z.trust === 'untrusted' ? ' infra-zone-untrusted' : ''}` }, [
+      _s('rect', { x: z.x, y: z.y, width: z.w, height: z.h, rx: 16 }),
+      _s('text', { x: z.x + 14, y: z.y + 20 }, [fitText(z.trust === 'untrusted' ? `${z.name} (untrusted)` : z.name, z.w - 24, 11.5)]),
+    ]));
+    // Lines over the boxes they leave and under nothing: a line to something
+    // inside a box would be hidden by the box.
+    world.replaceChildren(...zones, ...map.nodes.map(_node), ...map.links.map(_line), _labels());
+    if (held) (nodeEls.get(held) || lineEls.get(held))?.focus({ preventScroll: true });
+  }
+
+  function draw(next, { refit = false } = {}) {
+    entries = next;
+    map = layoutMap(entries);
+    if (!view || refit) fit();
+    redraw();
+  }
+
+  function choose(id) {
+    chosen = id;
+    for (const [key, g] of [...nodeEls, ...lineEls]) g.classList.toggle('infra-chosen', key === id);
+  }
+
+  /** Everything outermost where it stands now, so that moving one thing for
+   *  the first time never moves another. */
+  function _places(changed) {
+    const roots = map.nodes.filter((n) => !n.depth);
+    const all = roots.some((n) => !Number.isFinite(n.e.x));
+    const out = {};
+    for (const n of roots) if (all || n.id === changed) out[n.id] = [Math.round(n.x), Math.round(n.y)];
+    return out;
+  }
+
+  function _shift(id, dx, dy) {
+    const all = new Set(inside(map.nodes, id));
+    for (const n of map.nodes) {
+      if (!all.has(n.id)) continue;
+      n.x += dx;
+      n.y += dy;
+      nodeEls.get(n.id).setAttribute('transform', `translate(${n.x} ${n.y})`);
+    }
+    for (const l of map.links) {
+      if (!all.has(l.a) && !all.has(l.b)) continue;
+      const old = lineEls.get(`${l.a} ${l.b}`);
+      old.replaceWith(_line(l));
+    }
+    world.querySelector('.infra-labels')?.replaceWith(_labels());
+  }
+
+  const _drop = (id) => { for (const [k, g] of nodeEls) g.classList.toggle('infra-drop', k === id); };
+
+  // ── the pointer ────────────────────────────────────────────────────────
+
+  svg.addEventListener('pointerdown', (ev) => {
+    if (ev.button) return;
+    fingers.set(ev.pointerId, ev);
+    if (fingers.size === 2) {
+      if (hand && hand.moved && hand.kind === 'node') { map = layoutMap(entries); redraw(); }
+      hand = { kind: 'pinch', apart: _apart() };
+      return;
+    }
+    const handle = ev.target.closest('[data-handle]');
+    const box = ev.target.closest('[data-id]');
+    const line = ev.target.closest('[data-line]');
+    const p = at(ev);
+    if (handle) {
+      const draft = _s('path', { class: 'infra-line infra-line-draft' });
+      world.appendChild(draft);
+      hand = { kind: 'line', id: handle.getAttribute('data-handle'), draft, start: p };
+    } else if (box) hand = { kind: 'node', id: box.getAttribute('data-id'), last: p, x0: ev.clientX, y0: ev.clientY };
+    else if (line) hand = { kind: 'join', id: line.getAttribute('data-line') };
+    else hand = { kind: 'pan', x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY };
+    svg.setPointerCapture?.(ev.pointerId);
+  });
+
+  function _apart() {
+    const [a, b] = [...fingers.values()];
+    return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+  }
+
+  svg.addEventListener('pointermove', (ev) => {
+    if (fingers.has(ev.pointerId)) fingers.set(ev.pointerId, ev);
+    if (!hand) return;
+    if (hand.kind === 'pinch') {
+      if (fingers.size < 2) return;
+      const now = _apart();
+      view.x += now.x - hand.apart.x;
+      view.y += now.y - hand.apart.y;
+      zoomBy(now.d / hand.apart.d, now.x, now.y);
+      hand.apart = now;
+      return;
+    }
+    if (hand.kind === 'pan') {
+      if (!hand.moved && Math.hypot(ev.clientX - hand.x0, ev.clientY - hand.y0) < MOVE_THRESHOLD) return;
+      hand.moved = true;
+      view.x += ev.clientX - hand.x;
+      view.y += ev.clientY - hand.y;
+      hand.x = ev.clientX;
+      hand.y = ev.clientY;
+      show();
+      return;
+    }
+    const p = at(ev);
+    if (hand.kind === 'line') {
+      hand.moved = true;
+      const over = nodeAt(map.nodes, p);
+      hand.over = over && over.id !== hand.id ? over.id : null;
+      _drop(hand.over);
+      hand.draft.setAttribute('d', `M${hand.start.x} ${hand.start.y}L${p.x} ${p.y}`);
+    } else if (hand.kind === 'node') {
+      if (!hand.moved) {
+        if (Math.hypot(ev.clientX - hand.x0, ev.clientY - hand.y0) < MOVE_THRESHOLD) return;
+        hand.moved = true;
+        for (const id of inside(map.nodes, hand.id)) {
+          const g = nodeEls.get(id);
+          g.classList.add('infra-moving');
+          world.appendChild(g);
+        }
+      }
+      _shift(hand.id, p.x - hand.last.x, p.y - hand.last.y);
+      hand.last = p;
+      const over = nodeAt(map.nodes, p, hand.id);
+      hand.over = over ? over.id : null;
+      _drop(hand.over && hand.over !== node(hand.id).e.inside ? hand.over : null);
+    }
+  });
+
+  function _up(ev) {
+    fingers.delete(ev.pointerId);
+    const did = hand;
+    if (did && did.kind === 'pinch') { if (!fingers.size) hand = null; return; }
+    hand = null;
+    if (!did) return;
+    _drop(null);
+    if (did.kind === 'line') {
+      did.draft.remove();
+      if (did.over) on.connected(did.id, did.over);
+      else if (!did.moved) on.select(did.id);
+    } else if (did.kind === 'join') {
+      choose(did.id);
+      on.selectLine(...did.id.split(' '));
+    } else if (did.kind === 'pan') {
+      if (!did.moved) { choose(null); on.select(null); }
+    } else if (!did.moved) {
+      choose(did.id);
+      nodeEls.get(did.id)?.focus({ preventScroll: true });
+      on.select(did.id);
+    } else {
+      const n = node(did.id);
+      const spot = [Math.round(n.x), Math.round(n.y)];
+      const parent = n.e.inside || '';
+      if ((did.over || '') !== parent) on.putInside(did.id, did.over || '', spot);
+      else if (parent) { map = layoutMap(entries); redraw(); }      // back in its row
+      else on.moved(_places(did.id));
+    }
+  }
+  svg.addEventListener('pointerup', _up);
+  svg.addEventListener('pointercancel', (ev) => {
+    fingers.delete(ev.pointerId);
+    hand = null;
+    map = layoutMap(entries);
+    redraw();
+  });
+
+  svg.addEventListener('dblclick', (ev) => {
+    if (ev.target.closest('[data-id], [data-line]')) return;
+    const p = at(ev);
+    on.addAt({ x: Math.round(p.x), y: Math.round(p.y) }, prefixAt(map, p));
+  });
+
+  // A plain wheel scrolls Settings, as over anything else there; with Ctrl (a
+  // trackpad's pinch), or once the map fills the window, it zooms.
+  svg.addEventListener('wheel', (ev) => {
+    if (!ev.ctrlKey && !ev.metaKey && !host.closest('.infra-wide')) return;
+    ev.preventDefault();
+    zoomBy(Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015)), ev.clientX, ev.clientY);
+  }, { passive: false });
+
+  let saving = 0;
+  svg.addEventListener('keydown', (ev) => {
+    const id = ev.target.getAttribute?.('data-id');
+    const line = ev.target.getAttribute?.('data-line');
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      if (!id && !line) return;
+      ev.preventDefault();
+      choose(id || line);
+      if (id) on.select(id); else on.selectLine(...line.split(' '));
+      return;
+    }
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+    if (!step || !id || node(id).depth) return;
+    ev.preventDefault();
+    _shift(id, step[0] * KEY_STEP, step[1] * KEY_STEP);
+    clearTimeout(saving);
+    saving = setTimeout(() => on.moved(_places(id)), 500);
+  });
+
+  /** The drawing as a PNG, whole and at twice its size, in the colors on
+   *  screen: every style a class gives is written onto the copy. */
+  async function picture() {
+    const was = chosen;
+    choose(null);
+    const copy = world.cloneNode(true);
+    const [from, to] = [world.querySelectorAll('*'), copy.querySelectorAll('*')];
+    from.forEach((el, i) => {
+      const css = getComputedStyle(el);
+      for (const k of ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'font-size', 'font-weight', 'font-family', 'text-anchor', 'display']) {
+        to[i].style.setProperty(k, css.getPropertyValue(k));
+      }
+    });
+    choose(was);
+    copy.querySelectorAll('.infra-handle, .infra-line-reach').forEach((el) => el.remove());
+    copy.removeAttribute('transform');
+    const b = map.bounds;
+    const [w, h] = [b.w + 48, b.h + 48];
+    const out = _s('svg', { xmlns: NS, width: w * 2, height: h * 2, viewBox: `${b.x - 24} ${b.y - 24} ${w} ${h}` }, [
+      _s('rect', { x: b.x - 24, y: b.y - 24, width: w, height: h, fill: getComputedStyle(svg).backgroundColor }), copy]);
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(out)], { type: 'image/svg+xml' }));
+    try {
+      const img = new Image();
+      await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+      const canvas = Object.assign(document.createElement('canvas'), { width: w * 2, height: h * 2 });
+      canvas.getContext('2d').drawImage(img, 0, 0);
+      return await new Promise((ok) => { canvas.toBlob(ok, 'image/png'); });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  return { draw, choose, fit, zoomBy, picture, middle: () => {
+    const r = svg.getBoundingClientRect();
+    return at({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
+  } };
+}
+
+export default { mountMap };

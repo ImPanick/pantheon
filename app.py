@@ -1461,6 +1461,10 @@ app.include_router(setup_telemetry_routes())
 # `B2660`: the hosts Apollo may reach to diagnose (Settings → Host access).
 from routes.host_routes import setup_host_routes
 app.include_router(setup_host_routes())
+# `B2721`: each person's own map of their infrastructure (Settings → My
+# infrastructure).
+from routes.infra_routes import setup_infra_routes
+app.include_router(setup_infra_routes())
 # `B2597`: the doors telemetry is pushed through, to the bundled Prometheus.
 from routes.telemetry_ingest_routes import setup_telemetry_ingest_routes
 app.include_router(setup_telemetry_ingest_routes())

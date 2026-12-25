@@ -2,7 +2,7 @@
 //
 // `B1475`. The rows of a network list — name, ranges, hosts, trust, on — drawn
 // once for both lists that have them: the install's (Settings → Networks,
-// `networks.js`) and a person's own (Settings → My networks,
+// `networks.js`) and a person's own (Settings → My infrastructure,
 // `personNetworks.js`), which adds a column for the vault login it links.
 // One editor, so the two cannot come to disagree about what a network is.
 //

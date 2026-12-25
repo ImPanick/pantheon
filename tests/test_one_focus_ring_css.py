@@ -283,8 +283,8 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
     """The row's other stale number, measured in both of its readings."""
     occurrences = len(re.findall(r":focus-visible", CSS))
     rules = sum(1 for sel, _b in _rules() if ":focus-visible" in sel)
-    assert (occurrences, rules) == (62, 59), (
-        f"expected 62 occurrences across 59 rules, found {occurrences} / {rules}. "
+    assert (occurrences, rules) == (65, 62), (
+        f"expected 65 occurrences across 62 rules, found {occurrences} / {rules}. "
         "The row says 35 rules; it said so on 2026-08-27, and it was 45 "
         "occurrences across 42 rules the morning this one landed — `P10-01` "
         "adds the armoured guard and `P10-03` adds `:focus-visible` to three "
@@ -326,6 +326,10 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
         " 61/58 → 62/59 on 2026-12-15: the Code editor's reference counts "
         "(`B2584`, `.cde-lens-btn`), a new focusable control whose hover "
         "colour and underline show on keyboard focus too."
+        " 62/59 → 65/62 on 2026-12-24: the infrastructure map (`B2723`), whose "
+        "drawn things and lines are focusable: what a hover shows (the border, "
+        "the dot to connect from, the thicker line) shows on keyboard focus too, "
+        "on top of the global ring."
     )
 
 

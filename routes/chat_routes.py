@@ -2758,6 +2758,7 @@ def setup_chat_routes(
                 "telemetry",
                 # `B2660`: nor is a host's diagnose answer.
                 "host",
+                "infra",              # `B2722`: nor the person's own machines
                 "search_chats", "read_chat", "manage_skills", "use_skill",
                 "manage_memory",
                 "read_file", "write_file", "edit_file",

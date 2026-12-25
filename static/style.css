@@ -53051,6 +53051,118 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 #hosts-ca-private { width: 100%; font-family: var(--font-mono, monospace); font-size: 12px; }
 .hosts-setup-script { flex-basis: 100%; max-height: 260px; overflow: auto; font-size: 11px; white-space: pre; margin: 4px 0 0; }
 
+/* ── `B2721`, `B2723` · Settings → My infrastructure ─────────────────────────
+   The list, one thing's details, and the drawing. Colors are the theme's own
+   tokens, and every state has a word or a mark beside its color. */
+.infra-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.infra-head h2 { margin: 0; flex: 1 1 auto; }
+.infra-tools, .infra-map-tools, .infra-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.infra-tools[hidden], .infra-map-box[hidden], .infra-list[hidden], .infra-suggestions[hidden] { display: none; }
+.infra-switch { display: inline-flex; border: 1px solid var(--border-control, var(--border)); border-radius: 7px; overflow: hidden; }
+.infra-switch button {
+  border: 0; background: none; color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted));
+  font: inherit; font-size: 11px; height: 24px; padding: 0 12px; cursor: pointer;
+}
+.infra-switch button.active { background: color-mix(in srgb, var(--fg) 14%, transparent); color: var(--fg); font-weight: 600; }
+.infra-result { margin-top: 8px; font-size: 12px; line-height: 1.5; }
+.infra-result.infra-bad { border-left: 3px solid var(--color-error); padding-left: 8px; }
+.infra-hint { font-size: 11px; line-height: 1.5; color: color-mix(in oklab, var(--fg) 65%, var(--fg-muted)); }
+
+.infra-list { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.infra-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; text-align: left;
+  padding: 4px 8px 4px calc(8px + var(--infra-depth, 0) * 18px);
+  border: 1px solid transparent; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: 13px; cursor: pointer;
+}
+.infra-row:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.infra-row-open { background: color-mix(in srgb, var(--fg) 8%, transparent); border-color: var(--border); }
+.infra-kind-icon { width: 17px; height: 17px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.infra-row-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.infra-row-where { flex: 1 1 60px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; color: color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); }
+.infra-chip { flex: 0 0 auto; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; }
+.infra-state { flex: 0 0 auto; font-size: 11px; display: inline-flex; align-items: center; gap: 5px; }
+.infra-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--infra-state, var(--fg-muted)); }
+.infra-state-none, .infra-state-blocked { color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.infra-state-none::before { background: none; border: 1.5px solid var(--fg-muted); box-sizing: border-box; }
+.infra-state-up, .infra-dot-up { --infra-state: var(--green); }
+.infra-state-error, .infra-dot-error { --infra-state: var(--warn); }
+.infra-state-down, .infra-dot-down { --infra-state: var(--color-error); }
+
+.infra-details { margin: 2px 0 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--fg) 4%, transparent); display: flex; flex-direction: column; gap: 7px; font-size: 12px; line-height: 1.5; }
+.infra-details-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.infra-fact { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
+.infra-fact-label { font-size: 11px; color: color-mix(in oklab, var(--fg) 65%, var(--fg-muted)); }
+.infra-links, .infra-login { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.infra-link { display: inline-flex; align-items: center; gap: 4px; padding-right: 3px; font-size: 11px; max-width: none; }
+.infra-link-x { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; min-width: 20px; min-height: 20px; border-radius: 50%; }
+.infra-link-x:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); }
+.infra-link-pick, .infra-login-pick { width: auto; max-width: 200px; }
+.infra-open { display: inline-flex; align-items: center; text-decoration: none; }
+.infra-remove { margin-left: auto; }
+.infra-form, .infra-new-login { display: flex; flex-direction: column; gap: 10px; }
+.infra-new-login { flex-flow: row wrap; align-items: flex-end; }
+#infra-add-form { margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.infra-form-line { display: flex; flex-wrap: wrap; gap: 8px; }
+.infra-grow { flex: 1 1 150px; }
+.infra-form .infra-port { width: 78px; }
+.infra-more, .infra-changes, .infra-more[open], .infra-changes[open] { margin: 0; border: 0; background: none; }
+.infra-more > summary, .infra-changes > summary { justify-content: flex-start; font-size: 12px; background: none; border: 0; padding: 4px 0; color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted)); }
+.infra-more > summary::after, .infra-changes > summary::after { margin-left: 0; }
+.infra-labels { pointer-events: none; }
+.infra-more .infra-form-line, .infra-changes > div { margin-top: 8px; }
+.infra-suggestions { margin-top: 10px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--fg) 30%, var(--border)); border-radius: 10px; }
+.infra-suggestion { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 0; font-size: 12px; overflow-wrap: anywhere; }
+.infra-card-changes { margin-top: 12px; }
+.infra-learn-row { margin-top: 12px; }
+.networks-maps-head { margin: 14px 0 2px; font-size: 13px; }
+.agent-thread-infra-said { font-size: 11px; }
+
+.infra-map-box { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.infra-map { height: clamp(280px, 52vh, 560px); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.infra-svg {
+  display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
+  background: var(--bg);
+}
+.infra-svg:active { cursor: grabbing; }
+.infra-wide { position: fixed; inset: 0; margin: 0 !important; border-radius: 0; overflow: auto; display: flex; flex-direction: column; background: var(--panel); padding: 14px; }
+.infra-wide .infra-map-box { flex: 1 1 auto; min-height: 0; }
+.infra-wide .infra-map { flex: 1 1 320px; height: auto; min-height: 260px; }
+.infra-wide .infra-learn-row, .infra-wide .infra-changes { display: none; }
+.infra-zone rect { fill: color-mix(in srgb, var(--fg) 5%, transparent); stroke: color-mix(in srgb, var(--fg) 26%, var(--bg)); stroke-width: 1.2; }
+.infra-zone-guess rect { stroke-dasharray: 6 5; }
+.infra-zone text { font-size: 11.5px; font-weight: 600; fill: color-mix(in oklab, var(--fg) 72%, var(--fg-muted)); stroke: none; }
+.infra-zone-untrusted rect { stroke: var(--warn); }
+.infra-node { cursor: pointer; }
+.infra-card { fill: var(--panel); stroke: var(--border); stroke-width: 1.2; }
+.infra-box > .infra-card { fill: color-mix(in srgb, var(--fg) 5%, var(--panel)); }
+.infra-node:hover > .infra-card { stroke: color-mix(in srgb, var(--fg) 60%, var(--border)); }
+.infra-node.infra-chosen > .infra-card, .infra-node:focus-visible > .infra-card { stroke: var(--fg); stroke-width: 2.2; }
+.infra-node.infra-drop > .infra-card { stroke: var(--green); stroke-width: 3; }
+.infra-moving > .infra-card { fill-opacity: .82; }
+.infra-icon { fill: none; stroke: var(--fg); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.infra-name { font-size: 12.5px; font-weight: 600; fill: var(--fg); }
+.infra-sub { font-size: 10.5px; fill: color-mix(in oklab, var(--fg) 72%, var(--fg-muted)); }
+.infra-dot circle { fill: var(--infra-state, none); stroke: var(--infra-state, var(--fg-muted)); stroke-width: 1.3; }
+.infra-dot path { fill: none; stroke: var(--panel); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.infra-dot-blocked path { stroke: var(--fg-muted); }
+.infra-handle { opacity: 0; cursor: crosshair; }
+.infra-handle circle { fill: var(--fg); stroke: var(--panel); stroke-width: 1.5; }
+.infra-handle .infra-handle-reach { fill: transparent; stroke: none; }
+.infra-node:hover > .infra-handle, .infra-node.infra-chosen > .infra-handle, .infra-node:focus-visible > .infra-handle { opacity: 1; }
+.infra-join { cursor: pointer; }
+.infra-line { fill: none; stroke: color-mix(in srgb, var(--fg) 55%, var(--bg)); stroke-width: 1.8; stroke-linejoin: round; pointer-events: none; }
+.infra-line-reach { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.infra-line-draft { stroke-dasharray: 5 4; }
+.infra-join:hover .infra-line, .infra-join.infra-chosen .infra-line, .infra-join:focus-visible .infra-line { stroke: var(--fg); stroke-width: 2.6; }
+.infra-label { font-size: 10px; fill: var(--fg); text-anchor: middle; }
+.infra-label-back { fill: var(--bg); stroke: var(--border); stroke-width: 1; }
+@media (hover: none) { .infra-node > .infra-handle { opacity: 1; } }
+@container settings-modal (max-width: 620px) {
+  .infra-fact { grid-template-columns: 1fr; gap: 0; }
+  .infra-row { min-height: 42px; }
+  .infra-row .infra-chip { display: none; }
+}
+
 /* ── `B2595` · Settings → Telemetry (the Git panel's rows) ─────────────────── */
 #telemetry-result.git-settings-error { color: var(--red); }
 .git-settings-field[hidden] { display: none; }

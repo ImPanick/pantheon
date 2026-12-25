@@ -242,8 +242,9 @@ def test_the_surface_is_three_shapes_and_the_rows_numbers_were_stale():
     # `lsp_tools.LspTool`; 38 and 22 since `B2327` added `debug_tools.DebugTool`;
     # 39 and 23 since `B2434` added `code_tools.CodeTool`; 40 and 24 since
     # `B2595` added `telemetry_tools.TelemetryTool`; 41 and 25 since `B2660`
-    # added `hosts_tools.HostTool`.
-    assert classes == 41 and len(modules) == 25, (classes, len(modules))
+    # added `hosts_tools.HostTool`; 42 and 26 since `B2722` added
+    # `infra_tools.InfraTool`.
+    assert classes == 42 and len(modules) == 26, (classes, len(modules))
     assert len(_BUILTIN_SERVERS) == 3, "memory stopped being connected in B67"
     assert len(list((ROOT / "mcp_servers").glob("*_server.py"))) == 4, (
         "four server files, three of them connected — the row counted files")

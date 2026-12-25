@@ -33,6 +33,7 @@ from .connections_tools import ConnectionsTool
 from .network_tools import NetworkTool
 from .telemetry_tools import TelemetryTool
 from .hosts_tools import HostTool
+from .infra_tools import InfraTool
 from .subprocess_tools import BashTool, PythonTool
 from .web_tools import WebSearchTool, WebFetchTool
 from .filesystem_tools import ReadFileTool, WriteFileTool, EditFileTool, ApplyPatchTool, LsTool, GlobTool, GrepTool, GetWorkspaceTool
@@ -126,6 +127,9 @@ TOOL_HANDLERS = {
     # `B2660`. A person's own hosts, diagnosed. Dispatched by name, as
     # `telemetry` is (it needs the owner).
     "host": HostTool().execute,
+    # `B2722`. The person's own map of their infrastructure. Dispatched by
+    # name too: whose map, and which chat's words, are the whole question.
+    "infra": InfraTool().execute,
 }
 # Config/integration admin tools (manage_endpoints/mcp/webhooks/tokens/settings).
 TOOL_HANDLERS.update(ADMIN_TOOL_HANDLERS)
@@ -210,6 +214,8 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              "telemetry",
              # `B2660`. Diagnosing the person's own hosts.
              "host",
+             # `B2722`. The person's own map of their infrastructure.
+             "infra",
              # Email tool names come from BUILTIN_EMAIL_TOOLS (unioned below)
              # so the fence regex, dispatch, and non-admin blocklist all cover
              # the same set.

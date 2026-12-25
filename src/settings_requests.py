@@ -91,6 +91,9 @@ TOOL_TOGGLE_ALIASES: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "host": ("host",),
     "hosts": ("host",),
     "host access": ("host",),
+    # `B2722`. The person's own map of their infrastructure.
+    "infra": ("infra",),
+    "infrastructure": ("infra",),
     "terminal": ("bash",),
     "search": ("web_search", "web_fetch"),
     "web": ("web_search", "web_fetch"),

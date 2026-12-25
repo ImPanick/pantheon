@@ -832,6 +832,50 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            # `B2722` (`src/agent_tools/infra_tools.py`).
+            "name": "infra",
+            "description": (
+                "The person's own map of their infrastructure, by the names they use: machines, what "
+                "runs inside them, services by port. list; show one (where it is, what is in it, the way "
+                "in); check that one is up, with what it runs in (no name: everything); add or update "
+                "from what the person says about their machines, outermost first; undo your last change; "
+                "remove (asks them). Give only what they said: anything else waits for their yes. A "
+                "login never goes here: they link one in Settings, My infrastructure."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": ["list", "show", "check", "add", "update", "undo", "remove"],
+                               "description": "What to do."},
+                    "name": {"type": "string", "description": "What the person calls it."},
+                    "address": {"type": "string",
+                                "description": "add, update: its IP or host name. Leave out for a service at "
+                                               "the address of what it is inside."},
+                    "port": {"type": "integer", "description": "add, update: the port it answers on."},
+                    "inside": {"type": "string",
+                               "description": "add, update: the name of the machine it runs in."},
+                    "kind": {"type": "string",
+                             "description": "add, update: what it is: internet, cloud, site, firewall, "
+                                            "router, switch, wifi, server, hypervisor, storage, vm, "
+                                            "container, database, service, computer, phone, camera, "
+                                            "printer, power, device, or the person's own word."},
+                    "connects": {"type": "array", "items": {"type": "string"},
+                                 "description": "add, update: names of what it is cabled or linked to."},
+                    "scheme": {"type": "string", "enum": ["https", "http", "tcp", "udp"],
+                               "description": "add, update: how it is spoken to; tcp and udp are not web pages."},
+                    "path": {"type": "string",
+                             "description": "add, update: the page a check reads, like /api/health."},
+                    "notes": {"type": "string", "description": "add, update: a note, in the person's words."},
+                    "new_name": {"type": "string", "description": "update: rename it."},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             # `B2660` (`src/agent_tools/hosts_tools.py`).
             "name": "host",
             "description": (
