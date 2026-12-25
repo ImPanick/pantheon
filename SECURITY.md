@@ -129,6 +129,7 @@ Stated here rather than left for you to find in a scan.
 - Keep demo/test users non-admin, and remove them entirely on serious deployments.
 - Give admin accounts strong passwords and enable 2FA where possible.
 - Leave high-risk agent tools restricted to admins: shell, Python, file read/write, email send/read, MCP, app API, task/skill/memory management, settings, tokens, and model serving.
+- Send the audit trail to a system of yours that Pantheon's own machine cannot write to (Settings → Audit trail; [`docs/audit-trail.md`](docs/audit-trail.md)). Its hash chain shows an edited row; only a copy elsewhere shows a chain that was made again by someone holding the whole database.
 - Rotate API keys, webhook secrets, and Pantheon API tokens if they appear in logs, screenshots, demos, or shared chats.
 - Treat shell, model-serving, MCP, email, calendar, and vault features as privileged admin functionality.
 - Host access (Settings → Host access): keep the change tier's account unprivileged and list only what fixes may run as root; touch `/etc/pantheon/hold` on a host to stop Pantheon changing it; set the SSH certificates' *source addresses* to where Pantheon reaches hosts from; and keep the runner's port (`PANTHEON_RUNNER_PORT`) reachable only from the hosts that dial it. `/api/hosts/ssh/krl/{token}` answers without a sign-in by design: hosts fetch the revocation list with that token, and it holds only revoked serials.

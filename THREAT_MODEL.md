@@ -171,6 +171,41 @@ hash-chained access audit, which Settings → Host access shows per host (*Histo
 (the owner of the machine is trusted with it). Teleport is not a backend yet. SSH signatures are
 Ed25519 until OpenSSH ships a post-quantum signature; the CA has a rollover slot for that day.
 
+## The Audit Trail (`B2745`–`B2747`, `D-2026-12-25-03`, `-04`)
+
+Four trails in one table (`src/events.py`): sign-ins and accounts, admin changes, groups and shares,
+labeled chats. [docs/audit-trail.md](docs/audit-trail.md) says what is in each.
+
+- **Admin changes are recorded where the gate is, not route by route.** `require_admin` and
+  `require_operator` mark the request, and `src/audit_middleware.py` writes the row when the handler is
+  done: who, the method and the declared route, the ids in its path, the answer, and whether it came
+  from a browser, a token or the assistant. A refused request is a row too. Never a body. Every save of
+  settings or features names the keys that changed (`src/settings_audit.py`), with values only for
+  switches, numbers and short closed lists.
+- **Each trail is a hash chain with one writer** (`src/audit_chain.py`): a lock per trail inside a copy,
+  and an advisory lock on Postgres between copies. An edit or a removal in the middle shows where.
+- **Erasure keeps the chain.** A deleted person's sign-in rows lose their name, address and detail and
+  keep their hashes; a later chained row names each. One blanked without that is a break.
+
+**The adversary** is whoever can change the record of what they did. Someone who can act as an admin can
+change settings, add and remove accounts and shorten the sign-in trail's retention, and each of those is
+a row they cannot remove through Pantheon. Someone who can write the database directly can edit rows,
+cut rows off either end of a trail, or recompute a whole chain, and the chain alone does not prove it.
+Forwarding (`src/audit_forward.py`) is the answer to that one: rows leave within seconds for a system
+the admin chose, with their hashes, and `scripts/verify_audit_copy.py` compares the copy with the
+database. A machine that is fully taken over can still stop sending, or send lies from then on; what had
+left stays true.
+
+**Where it goes** is set by an admin signed in themselves. The assistant and API tokens are refused, so a
+page the assistant read cannot turn the forwarding off or point it elsewhere. A stored credential is not
+sent to a changed address. Addresses pass the same outbound check as every other an admin gives (cloud
+metadata and link-local refused) and are pinned after it; the certificate is always verified, against the
+usual authorities and one the admin adds. Plain TCP, UDP and `http://` are possible, and the form says what each gives up.
+
+**Not covered.** Reading unlabeled chats, documents and memories is not recorded. Client certificates for
+a log server are not supported. An admin-only scheduled action is recorded when it is set up and in its own
+run history, not as an admin change each time it runs.
+
 ## Prompt-Injection Hardening
 
 Everything the server adds to a turn reaches the LLM in a `user`-role message, because `src/llm_core.py` hoists

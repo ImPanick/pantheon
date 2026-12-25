@@ -240,6 +240,14 @@ function onSettingsPanelActivated(tab) {
       .catch((e) => console.error('Access review failed to load', e));
   }
 
+  // `B2745`, `B2747`. Same shape: the audit trail and where it is sent, read
+  // on activation.
+  if (tab === 'audit') {
+    import('./auditTrail.js')
+      .then((mod) => mod.open())
+      .catch((e) => console.error('Audit trail failed to load', e));
+  }
+
   // `P20-02`. Same shape again: it asks the workstation whether it answers,
   // which is a request to another machine, and nobody should pay for that by
   // opening Settings to change a theme.

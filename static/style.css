@@ -53053,6 +53053,15 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 
 /* ── `B2595` · Settings → Telemetry (the Git panel's rows) ─────────────────── */
 #telemetry-result.git-settings-error { color: var(--red); }
+/* `B2745`. Settings, Audit trail: the filters wrap, and a wide trail scrolls in
+   its own box rather than pushing the page sideways on a phone. */
+[data-settings-panel="audit"] .git-settings-error { color: var(--red); }
+[data-settings-panel="audit"] .usage-controls { flex-wrap: wrap; }
+[data-settings-panel="audit"] #audit-party { flex: 1 1 180px; min-width: 0; }
+#audit-csv { display: inline-flex; align-items: center; text-decoration: none; }
+#audit-body { overflow-x: auto; }
+#audit-body td:first-child { white-space: nowrap; }
+#audit-body td:last-child { min-width: 180px; overflow-wrap: anywhere; }
 .git-settings-field[hidden] { display: none; }
 .telemetry-source-off .git-host-name { color: var(--fg-muted); }
 .telemetry-test-line { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
