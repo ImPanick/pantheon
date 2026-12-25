@@ -184,6 +184,32 @@ def _acceptance(value: Any) -> List[Dict[str, Any]]:
     return out
 
 
+def _merged_ticks(want: List[Dict[str, Any]], was: Any, now: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The checklist after an edit made on `was`: what the edit changed is
+    changed, and a line somebody else ticked, added or took off meanwhile stays
+    as they left it. With no `was`, the list as sent."""
+    if was is None:
+        return want
+
+    def keyed(items):
+        seen: Dict[str, int] = {}
+        out = {}
+        for i in items:
+            seen[i["text"]] = seen.get(i["text"], 0) + 1
+            out[(i["text"], seen[i["text"]])] = bool(i.get("done"))
+        return out
+    want_by, was_by, now_by = keyed(want), keyed(_acceptance(was)), keyed(now)
+    out = []
+    for key, done in now_by.items():
+        if key in was_by and key not in want_by:
+            continue                                # this edit took it off
+        if key in want_by and want_by[key] != was_by.get(key, done):
+            done = want_by[key]
+        out.append({"text": key[0], "done": done})
+    out += [{"text": k[0], "done": d} for k, d in want_by.items() if k not in was_by and k not in now_by]
+    return out
+
+
 def _due(value: Any) -> Optional[datetime]:
     if value in (None, ""):
         return None
@@ -268,9 +294,33 @@ def role_of(board, person: str) -> Optional[str]:
 _RANK = {"viewer": 0, "commenter": 1, "editor": 2, "admin": 3, "owner": 4}
 
 
-def board_for(db, actor: Actor, board_id: Any, *, need: str = "viewer"):
+def _hold(db, board, *read) -> None:
+    """Take the board for the rest of this transaction, and read it and what was
+    read before (`read`) again: whoever changes it at the same moment waits, then
+    sees what this one did. Once per transaction; a row lock where the database
+    has them, the file's write lock on SQLite. Without it two people pressing the
+    same button both found it unpressed."""
+    from sqlalchemy import inspect
+    if not inspect(board).persistent:
+        return
+    now = (db.get_transaction(), db.get_nested_transaction())
+    held = db.info.setdefault("boards_held", {})
+    root, nested = held.get(board.id, (None, None))
+    if root is not None and root is now[0] and nested in (None, now[1]):
+        return
+    table = type(board).__table__
+    db.connection().execute(table.update().where(table.c.id == board.id)
+                            .values(seq=table.c.seq, updated_at=table.c.updated_at))
+    held[board.id] = (db.get_transaction(), now[1])
+    for row in (board, *read):
+        if inspect(row).persistent and not inspect(row).modified:
+            db.refresh(row)
+
+
+def board_for(db, actor: Actor, board_id: Any, *, need: str = "viewer", read: tuple = ()):
     """The board, if the actor's person may `need` on it; else "not found"
-    (no access) or a refusal naming the role it needs."""
+    (no access) or a refusal naming the role it needs. To change it is to hold it
+    (`_hold`), with what was `read` of it already."""
     from core.database import Board
     board = db.query(Board).filter(Board.id == str(board_id or "")).first()
     role = role_of(board, actor.person) if board is not None else None
@@ -280,6 +330,8 @@ def board_for(db, actor: Actor, board_id: Any, *, need: str = "viewer"):
         words = {"commenter": "comment on it", "editor": "edit it", "admin": "change its settings",
                  "owner": "do that"}[need]
         raise BoardRefused(f"You can see this board but not {words}; its owner can share more.", 403)
+    if need != "viewer":
+        _hold(db, board, *read)
     return board
 
 
@@ -337,17 +389,35 @@ def card_for(db, actor: Actor, card_id: Any, *, need: str = "viewer"):
                         break
     if card is None:
         raise BoardRefused("That card isn't on one of your boards.", 404)
-    board = board_for(db, actor, card.board_id, need=need)
+    board = board_for(db, actor, card.board_id, need=need, read=(card,))
     return card, board
 
 
 # ── the feed ─────────────────────────────────────────────────────────────────
 
+def _next(db, board, counter: str) -> int:
+    """The board's next number of one kind, taken in the database in one step:
+    two changes at the same moment each get their own, where counting up from
+    what each had read gave both the same one and refused the second. Said to
+    the connection, because a goal's change is followed while a flush runs."""
+    from sqlalchemy import func, inspect, select
+    from sqlalchemy.orm.attributes import set_committed_value
+    if not inspect(board).persistent:       # it is being made, so nobody else has it
+        setattr(board, counter, int(getattr(board, counter) or 0) + 1)
+        return getattr(board, counter)
+    table, conn = type(board).__table__, db.connection()
+    count = table.c[counter]
+    conn.execute(table.update().where(table.c.id == board.id).values({counter: func.coalesce(count, 0) + 1}))
+    number = int(conn.execute(select(count).where(table.c.id == board.id)).scalar_one())
+    set_committed_value(board, counter, number)
+    return number
+
+
 def record(db, board, card, kind: str, actor: Actor, /, **data) -> Any:
     """One event on the board's feed: its activity tab, audit trail and live
     feed. `seq` counts per board, so a watcher asks for what came after."""
     from core.database import CardEvent
-    board.seq = int(board.seq or 0) + 1
+    _next(db, board, "seq")
     ev = CardEvent(id=str(uuid.uuid4()), board_id=board.id, owner=board.owner,
                    card_id=getattr(card, "id", None), seq=board.seq, kind=kind,
                    actor=actor.name, data=json.dumps(data, default=str) if data else None)
@@ -706,8 +776,7 @@ def add_card(db, actor: Actor, board_id: Any, *, title: Any, body: Any = None, k
             raise BoardRefused("A sub-card lives on its parent's board.", 409)
         if kind == "epic":
             raise BoardRefused("An epic isn't inside another card.", 409)
-    number = int(board.next_number or 1)
-    board.next_number = number + 1
+    number = _next(db, board, "next_number") - 1
     card = Card(id=str(uuid.uuid4()), board_id=board.id, owner=board.owner, number=number,
                 title=title, body=_text(body, BODY_MAX, "A card's description"),
                 kind=kind,
@@ -763,7 +832,8 @@ def _column_kind(db, card) -> str:
 
 def update_card(db, actor: Actor, card_id: Any, fields: Dict[str, Any]):
     card, board = card_for(db, actor, card_id, need="editor")
-    fields = fields if isinstance(fields, dict) else {}
+    fields = dict(fields) if isinstance(fields, dict) else {}
+    ticks_were = fields.pop("acceptance_was", None)     # the checklist the edit was made on
     unknown = set(fields) - EDIT_FIELDS
     if unknown:
         raise BoardRefused(f"A card has no {sorted(unknown)[0]} to change.")
@@ -813,7 +883,8 @@ def update_card(db, actor: Actor, card_id: Any, fields: Dict[str, Any]):
         if card.assignee and card.assignee != was:
             _handed(db, actor, board, card)
     if "acceptance" in fields:
-        card.acceptance = json.dumps(_acceptance(fields["acceptance"]))
+        card.acceptance = json.dumps(_acceptance(_merged_ticks(
+            _acceptance(fields["acceptance"]), ticks_were, _json_list(card.acceptance))))
         changed["acceptance"] = sum(1 for a in _json_list(card.acceptance) if a.get("done"))
     if "plan" in fields:
         card.plan = _text(fields["plan"], TEXT_MAX, "A plan")
