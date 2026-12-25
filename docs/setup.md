@@ -1570,6 +1570,7 @@ Key settings:
 | `APP_PORT` | `7000` | Docker Compose host port for the web UI. |
 | `APP_DATA_DIR` | `./data` | Docker Compose host directory for application data volumes. |
 | `APP_LOGS_DIR` | `./logs` | Docker Compose host directory for application logs. |
+| `APP_BACKUP_DIR` | `./backups` | Docker Compose host directory for [backups](backup-restore.md). |
 | `AUTH_ENABLED` | — | Ignored since 0.2.0: sign-in is always on. Named once in the log if set. |
 | `LOCALHOST_BYPASS` | — | Ignored since 0.2.0: a request from this machine signs in like any other. Named once in the log if set. |
 | `ALLOWED_ORIGINS` | `http://localhost,http://127.0.0.1` | Comma-separated exact permitted origins for cross-origin browser/API clients. |

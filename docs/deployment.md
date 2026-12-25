@@ -407,8 +407,10 @@ loopback for a reason.
 
 ### Operating it
 
-- **Backups:** `./scripts/pantheon-backup snapshot` takes a consistent snapshot through SQLite's
-  own backup API, safe while the app runs. Schedule it and ship the tarball off the box. See
+- **Backups:** `docker compose exec pantheon python scripts/pantheon-backup snapshot` takes a
+  consistent snapshot through SQLite's own backup API, safe while the app runs, and seals it with
+  a passphrase you choose. Schedule it, ship the file off the box, and keep the passphrase
+  somewhere else. On Kubernetes, `--out -` streams it out of the pod. See
   [backup and restore](backup-restore.md). Desktop disks live on the `workstation-vm` volume and
   are backed up with your Docker volume tooling, not this script.
 - **Health:** `GET /api/ready` answers without a sign-in, `{"ready": true}` with 200 or 503.

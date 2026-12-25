@@ -8,6 +8,7 @@ services:
       - portable-data:/app/data
       - portable-projects:/app/data/projects
       - portable-logs:/app/logs
+      - portable-backups:/app/backups
       - portable-ssh:/app/.ssh
       - portable-model-cache:/app/.cache/huggingface
       - portable-python-tools:/app/.local
@@ -30,6 +31,7 @@ volumes:
   portable-data:
   portable-projects:
   portable-logs:
+  portable-backups:
   portable-ssh:
   portable-model-cache:
   portable-python-tools:
