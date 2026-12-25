@@ -877,7 +877,6 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
             body = await request.json()
         except Exception:
             body = {}
-        accounts = _get_caldav_accounts(owner)
         if not (body.get("url") or "").strip():
             _save_caldav_accounts(owner, [])
             return {"ok": True, "cleared": True}
@@ -887,6 +886,8 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
                 validated_url = await asyncio.to_thread(lambda: validate_caldav_url(body.get("url", "")))
         except ValueError as e:
             raise HTTPException(400, str(e))
+        # Read after the name is looked up, so nothing is saved in between.
+        accounts = _get_caldav_accounts(owner)
         if accounts:
             acc = dict(accounts[0])
         else:
@@ -965,18 +966,27 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
             body = await request.json()
         except Exception:
             body = {}
-        accounts = _get_caldav_accounts(owner)
-        idx = next((i for i, a in enumerate(accounts) if a.get("id") == account_id), None)
-        if idx is None:
-            raise HTTPException(404, "Account not found")
-        acc = dict(accounts[idx])
+        def _read():
+            accounts = _get_caldav_accounts(owner)
+            idx = next((i for i, a in enumerate(accounts) if a.get("id") == account_id), None)
+            if idx is None:
+                raise HTTPException(404, "Account not found")
+            return accounts, idx
+        accounts, idx = _read()
+        url = None
         if body.get("url"):
             from src.caldav_sync import asking_for, validate_caldav_url
             try:
                 with asking_for(owner):
-                    acc["url"] = await asyncio.to_thread(lambda: validate_caldav_url(body["url"]))
+                    url = await asyncio.to_thread(lambda: validate_caldav_url(body["url"]))
             except ValueError as e:
                 raise HTTPException(400, str(e))
+            # Read again: another account may have been saved while the name
+            # was looked up.
+            accounts, idx = _read()
+        acc = dict(accounts[idx])
+        if url:
+            acc["url"] = url
         if body.get("label") is not None:
             acc["label"] = (body.get("label") or "").strip() or "CalDAV"
         if body.get("username") is not None:

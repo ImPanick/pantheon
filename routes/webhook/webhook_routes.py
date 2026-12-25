@@ -336,7 +336,7 @@ def setup_webhook_routes(
             direct_base_url = body.base_url.strip().rstrip("/") if body.base_url else None
             if direct_base_url:
                 try:
-                    base_url = validate_public_http_url(direct_base_url)
+                    base_url = await asyncio.to_thread(validate_public_http_url, direct_base_url)
                 except ValueError as e:
                     detail = str(e).replace("URL", "base_url", 1)
                     raise HTTPException(400, detail)

@@ -1055,8 +1055,8 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
             elif img.get("url"):
                 # Download external URL and save locally (DALL-E returns temp URLs)
                 result_url = img["url"]
-                ok, reason = check_outbound_url(
-                    result_url,
+                ok, reason = await asyncio.to_thread(
+                    check_outbound_url, result_url,
                     block_private=env_flag("IMAGE_BLOCK_PRIVATE_IPS", False),
                 )
                 if not ok:
@@ -1363,8 +1363,8 @@ async def do_edit_image(
                 image_url, image_id = _save_image_bytes(base64.b64decode(img.get("b64_json")))
             elif img.get("url"):
                 result_url = img["url"]
-                ok, reason = check_outbound_url(
-                    result_url,
+                ok, reason = await asyncio.to_thread(
+                    check_outbound_url, result_url,
                     block_private=env_flag("IMAGE_BLOCK_PRIVATE_IPS", False),
                 )
                 if not ok:
