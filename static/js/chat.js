@@ -8411,6 +8411,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     try { variants = JSON.parse(aiMsgElement.dataset.variants || '[]'); } catch(_) {}
     if (variants.length === 0) {
       // First regen — save the original as variant 0
+      _drawnHere.add(oldHtml);
       variants.push({ raw: oldRaw, html: oldHtml, label: 'original' });
     }
 
@@ -8471,6 +8472,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     const newHtml = msgElement.querySelector('.body')?.innerHTML || '';
     const varLabel = _pendingVariantLabel || 'regen';
     _pendingVariantLabel = null;
+    _drawnHere.add(newHtml);
     variants.push({ raw: newRaw, html: newHtml, label: varLabel });
 
     msgElement.dataset.variants = JSON.stringify(variants);
@@ -8564,11 +8566,15 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     }
   }
 
+  // The markup of versions this page drew itself: shown again as they stood,
+  // sources box and all. Any other version is drawn from its text.
+  const _drawnHere = new Set();
+
   function _switchVariant(msgElement, variants, newIdx) {
     if (newIdx < 0 || newIdx >= variants.length) return;
     const v = variants[newIdx];
     const body = msgElement.querySelector('.body');
-    if (body) body.innerHTML = v.html;
+    if (body) body.innerHTML = _drawnHere.has(v.html) ? v.html : chatRenderer.variantHtml(v);
     msgElement.dataset.raw = v.raw;
     msgElement.dataset.variantIndex = String(newIdx);
     if (window.hljs) {
@@ -9138,6 +9144,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     let variants = [];
     try { variants = JSON.parse(aiMsgElement.dataset.variants || '[]'); } catch(_) {}
     if (variants.length === 0) {
+      _drawnHere.add(oldHtml);
       variants.push({ raw: oldRaw, html: oldHtml, label: 'original' });
     }
 
@@ -9248,6 +9255,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         }
 
         // Save the new response as a variant
+        if (bodyEl) _drawnHere.add(bodyEl.innerHTML);
         variants.push({ raw: newText, html: bodyEl ? bodyEl.innerHTML : '', label: varLabel });
         aiMsgElement.dataset.variants = JSON.stringify(variants);
         aiMsgElement.dataset.variantIndex = String(variants.length - 1);
