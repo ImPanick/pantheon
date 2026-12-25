@@ -410,6 +410,7 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
     # Lazy imports so a missing `caldav` dep doesn't break app startup —
     # the integrations form still works, sync just no-ops with an error.
     from caldav.lib.error import AuthorizationError, NotFoundError
+    from sqlalchemy import or_
     from core.database import CalendarCal, CalendarEvent, SessionLocal
     from routes.calendar_routes import _ensure_positive_duration
 
@@ -495,6 +496,11 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
                     # duplicate UIDs within the same batch are updated, not re-inserted
                     # (which would violates the UNIQUE constraint on commit).
                     pending: dict = {}
+                    # Changes to events already here, written together at the
+                    # end and only onto rows still as they were read: a year of
+                    # events takes a while to read, and one edited here in that
+                    # time keeps the edit.
+                    updates: dict = {}
                     parse_failed = False
                     try:
                         objs = remote_cal.date_search(start=start, end=end, expand=False)
@@ -556,19 +562,21 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
                                 if existing.caldav_sync_pending in {"create", "update"}:
                                     result["events"] += 1
                                     continue
-                                existing.calendar_id = local_cal.id
-                                existing.summary = summary
-                                existing.description = description
-                                existing.location = location
-                                existing.dtstart = start_dt
-                                existing.dtend = end_dt
-                                existing.all_day = all_day
-                                existing.is_utc = row_is_utc
-                                existing.rrule = rrule
-                                existing.origin = "caldav"
-                                existing.remote_href = str(getattr(obj, "url", "") or "") or None
-                                existing.remote_etag = _event_etag(obj) or None
-                                existing.caldav_sync_pending = None
+                                pulled = {
+                                    "calendar_id": local_cal.id, "summary": summary,
+                                    "description": description, "location": location,
+                                    "dtstart": start_dt, "dtend": end_dt, "all_day": all_day,
+                                    "is_utc": row_is_utc, "rrule": rrule, "origin": "caldav",
+                                    "remote_href": str(getattr(obj, "url", "") or "") or None,
+                                    "remote_etag": _event_etag(obj) or None,
+                                    "caldav_sync_pending": None}
+                                if existing is pending.get(uid_val):
+                                    for name, value in pulled.items():
+                                        setattr(existing, name, value)
+                                else:
+                                    updates[uid_val] = (existing.updated_at, {
+                                        name: value for name, value in pulled.items()
+                                        if getattr(existing, name) != value})
                             else:
                                 new_ev = CalendarEvent(
                                     uid=uid_val,
@@ -588,6 +596,14 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
                                 db.add(new_ev)
                                 pending[uid_val] = new_ev
                             result["events"] += 1
+                    for uid_val, (as_read, values) in updates.items():
+                        if values:
+                            db.query(CalendarEvent).filter(
+                                CalendarEvent.uid == uid_val,
+                                CalendarEvent.updated_at == as_read,
+                                or_(CalendarEvent.caldav_sync_pending.is_(None),
+                                    CalendarEvent.caldav_sync_pending.notin_(("create", "update"))),
+                            ).update(values, synchronize_session=False)
                     db.commit()
 
                     # Prune locally-cached CalDAV events that vanished

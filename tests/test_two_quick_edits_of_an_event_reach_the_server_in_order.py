@@ -85,3 +85,69 @@ async def test_an_edit_made_during_a_push_is_still_to_be_pushed(calendar, monkey
     move(11)
     assert (await caldav_sync.push_event_update("alice", "ev"))["ok"]
     assert pending() == "update", "the next pull would bring the earlier time back"
+
+
+def _ics(uid, hour, title):
+    return (f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:{title}\r\n"
+            f"DTSTART:{_DAY:%Y%m%d}T{hour:02d}0000\r\nDTEND:{_DAY:%Y%m%d}T{hour + 1:02d}0000\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n")
+
+
+_DAY = datetime.now()
+
+
+def test_an_edit_made_while_a_pull_is_read_is_not_written_over(calendar, monkeypatch):
+    """A pull reads a whole year of events before it writes them. An event
+    edited in that time keeps the edit, and it is pushed as it was edited."""
+    move, pending = calendar
+    url = "https://dav.example/alice/home/"
+    cal_id = caldav_sync._stable_cal_id(url, owner="alice", account_id="acc")
+    with cdb.SessionLocal() as db:
+        db.add(cdb.CalendarCal(id=cal_id, owner="alice", name="Home", source="caldav"))
+        db.get(cdb.CalendarEvent, "ev").calendar_id = cal_id
+        db.commit()
+
+    class _Event:
+        def __init__(self, uid, hour, title, then=None):
+            self.url, self._ics, self._then = url + uid, _ics(uid, hour, title), then
+
+        @property
+        def data(self):
+            if self._then:
+                self._then()
+            return self._ics
+
+    class _Remote:
+        name = "Home"
+
+        def __init__(self):
+            self.url = url
+
+        def date_search(self, **_):
+            return [_Event("ev", 9, "Dentist (moved)"), _Event("other", 12, "Lunch", lambda: move(15))]
+
+    class _Client:
+        def principal(self):
+            return self
+
+        def calendars(self):
+            return [_Remote()]
+
+        def close(self):
+            pass
+    monkeypatch.setattr(caldav_sync, "_build_dav_client", lambda *a: _Client())
+    out = caldav_sync._sync_blocking("alice", url, "u", "p", "acc")
+    assert out["errors"] == [] and out["events"] == 2
+
+    with cdb.SessionLocal() as db:
+        ev = db.get(cdb.CalendarEvent, "ev")
+        assert (ev.dtstart.hour, ev.summary) == (15, "Dentist"), "the pull wrote over the edit"
+        assert db.get(cdb.CalendarEvent, "other").summary == "Lunch"
+    assert pending() == "update"
+
+    monkeypatch.setattr(_Remote, "date_search",
+                        lambda self, **_: [_Event("other", 12, "Lunch with Sam"), _Event("ev", 9, "x")])
+    caldav_sync._sync_blocking("alice", url, "u", "p", "acc")
+    with cdb.SessionLocal() as db:
+        assert db.get(cdb.CalendarEvent, "other").summary == "Lunch with Sam", "a pull still updates"
+        assert db.get(cdb.CalendarEvent, "ev").dtstart.hour == 15
