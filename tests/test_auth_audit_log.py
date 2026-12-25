@@ -73,7 +73,9 @@ def _rows(maker, action=None):
 
 
 def _detail(row):
-    return json.loads(row.detail) if row.detail else {}
+    """What was recorded, without the chain's own fields (`B2745`)."""
+    from src.audit_chain import recorded
+    return recorded(json.loads(row.detail)) if row.detail else {}
 
 
 def _mgr(tmp_path):

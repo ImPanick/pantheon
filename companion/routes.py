@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from core.middleware import require_admin
+from src import audit_context
 from src.auth_helpers import get_current_user
 
 from companion import pairing as _pairing
@@ -203,6 +204,7 @@ def setup_companion_routes() -> APIRouter:
         owner = get_current_user(request)
         invalidate = getattr(request.app.state, "invalidate_token_cache", None)
         token_id, raw_token = mint_pairing_token(owner, invalidate)
+        audit_context.about(token_id=token_id, scopes="chat")   # `B2745`
 
         if configured_origin:
             host, port = configured_origin

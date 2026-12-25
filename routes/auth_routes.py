@@ -374,6 +374,9 @@ def move_owner_rows(old_username: str, new_username: str) -> None:
                 )
             )
 
+        # `B2745`: a chained audit row keeps the name its hash was made with.
+        from src.audit_chain import keep_name_through_rename
+        keep_name_through_rename(db, old_username)
         for mapper in Base.registry.mappers:
             model = mapper.class_
             if not hasattr(model, "owner"):
@@ -1293,6 +1296,9 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(500, "Failed to rename user data")
 
         move_owner_files(request.app.state, old_username, new_username)
+        # `B2745`. Both names, so the trail joins what each of them did.
+        record_auth_event("user_rename", actor=user, subject=old_username,
+                          detail={"to": new_username})
         return {"ok": True, "username": new_username, "renamed_self": old_username == user}
 
     @router.put("/users/{username}/admin")

@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request, Form
 from pydantic import BaseModel, Field
 
 from core.database import SessionLocal, Webhook, ModelEndpoint
+from src import audit_context
 from src.auth_helpers import owner_filter
 from src.chat_helpers import CHAT_GONE   # `B1216`
 from src.url_security import validate_public_http_url
@@ -139,6 +140,7 @@ def setup_webhook_routes(
             encrypted_secret = secret_val  # Fallback if no encryption available
 
         webhook_id = str(uuid.uuid4())[:8]
+        audit_context.about(webhook_id=webhook_id)   # `B2745`
         db = SessionLocal()
         try:
             db.add(Webhook(

@@ -305,6 +305,62 @@ def api_tokens_ending() -> Dict[str, Any]:
 #: How long before a token's last day the check starts naming it.
 TOKEN_WARN_DAYS = 14
 
+# ---------------------------------------------------------------------------
+# B2747 — the audit trail's outside copy
+# ---------------------------------------------------------------------------
+
+#: How long a destination may refuse before this says so: a restart of the far
+#: end is not news, an hour without its copy is.
+FORWARDING_LATE_SECONDS = 15 * 60
+FORWARDING_STUCK_SECONDS = 24 * 60 * 60
+
+
+def audit_forwarding() -> Dict[str, Any]:
+    """Whether every system the audit trail is sent to is taking it.
+
+    While one is not, its copy is falling behind, which is exactly when an
+    outside copy matters, and nothing else on this machine looks wrong. Rows
+    are not lost: they wait here, and retention waits with them.
+    """
+    from datetime import datetime, timezone
+
+    title = "Audit trail forwarding"
+    try:
+        from src.audit_forward import list_destinations
+
+        on = [d for d in list_destinations() if d["enabled"]]
+    except Exception as e:
+        return _check("audit_forwarding", title, UNKNOWN,
+                      f"Could not read the audit destinations: {e}")
+    if not on:
+        return _check("audit_forwarding", title, OK,
+                      "The audit trail is not sent anywhere. Settings, Audit trail adds a system.")
+
+    now = datetime.now(timezone.utc)
+    late = []
+    for d in on:
+        if d["failing_since"]:
+            since = datetime.fromisoformat(d["failing_since"].replace("Z", "+00:00"))
+            age = (now - since).total_seconds()
+            if age >= FORWARDING_LATE_SECONDS:
+                late.append((age, d))
+    if not late:
+        waiting = sum(d["waiting"] or 0 for d in on)
+        return _check("audit_forwarding", title, OK,
+                      f"Sent to {', '.join(d['name'] for d in on)}; {waiting} waiting.", count=waiting)
+    age, worst = max(late, key=lambda item: item[0])
+    how_long = f"{age / 3600:.0f} hours" if age >= 7200 else f"{age / 60:.0f} minutes"
+    return _check(
+        "audit_forwarding", title,
+        STUCK if age >= FORWARDING_STUCK_SECONDS else ATTENTION,
+        f"{worst['name']} has not taken the audit trail for {how_long}; {worst['waiting'] or 0} "
+        f"rows are waiting. It says: {worst['last_error']}",
+        count=worst["waiting"] or 0,
+        action="Send a test event from Settings, Audit trail to see its answer. Nothing is lost: "
+               "the rows are kept here until it takes them.",
+    )
+
+
 CHECKS = (
     api_tokens_ending,
     agent_email_backlog,
@@ -312,6 +368,7 @@ CHECKS = (
     embedding_availability,
     abandoned_followups,
     events_store_size,
+    audit_forwarding,
 )
 
 _RANK = {STUCK: 0, ATTENTION: 1, UNKNOWN: 2, OK: 3}

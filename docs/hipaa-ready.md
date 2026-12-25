@@ -71,15 +71,23 @@ per label under **Settings → Sensitivity labels**.
 - Rows are kept for the longest audit retention of their labels (six years by
   default, matching the documentation-retention period of 164.316(b)(2)).
 - Admins can filter the audit and download it as CSV from the panel.
+- Beyond labeled chats, sign-ins, every change an admin makes (settings
+  named key by key), and groups and shares are recorded too, admin changes
+  and shares for six years. Sign-ins follow the usage window, 90 days unless
+  you set it: set *Sign-ins and access changes* in Settings, System to 2190
+  or 0 for six years or for ever.
+- All of it can be sent to a SIEM as it happens ([audit-trail.md](audit-trail.md)).
+- Reads of chats, documents and memories without a label are not recorded.
 
 ## 164.312(c) Integrity
 
 - AES-GCM authenticates every sealed message with the chat id, message id and
   label set bound in, so a changed, swapped or moved message fails to open
   rather than reading wrong.
-- The label audit is hash-chained: each row carries the hash of the one
-  before it, and the panel's chain check says where an edit or deletion broke
-  the chain.
+- The label audit and the three other audit trails are hash-chained: each row
+  carries the hash of the one before it, and the chain check says where an
+  edit or deletion broke the chain. A copy sent to a SIEM is what shows a
+  chain that somebody with the whole database made again.
 
 ## 164.312(d) Person or entity authentication
 

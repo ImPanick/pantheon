@@ -1675,6 +1675,31 @@ class TelemetryTarget(TimestampMixin, Base):
     enabled = Column(Boolean, default=True, nullable=False)
 
 
+class AuditDestination(TimestampMixin, Base):
+    """`B2747`. A system outside Pantheon that the audit trails are sent to: a
+    SIEM, a log server, a collector (`src/audit_forward.py`). Instance-level
+    like a telemetry source, so it has no `owner`. The credential is sealed at
+    rest and `key_rotation` finds it by its type. How far it has got is
+    `cursor`, one event id per kind of audit row, moved only once the far end
+    took them. New table: `create_all` is its migration."""
+    __tablename__ = "audit_destinations"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    kind = Column(String, nullable=False)            # syslog | splunk | elastic | otlp | webhook
+    address = Column(String, nullable=False)         # host:port for syslog, an address for the rest
+    options = Column(Text, nullable=True)            # JSON: transport, format, index, a CA certificate; never a secret
+    auth = Column(String, nullable=False, default="none")  # none | bearer | basic | api_key | splunk
+    username = Column(String, nullable=True)
+    secret = Column(EncryptedText, nullable=True)    # token, API key or password
+    enabled = Column(Boolean, default=True, nullable=False)
+    cursor = Column(Text, nullable=True)             # JSON: {kind of row: the last events.id taken}
+    sent_rows = Column(Integer, default=0, nullable=False)
+    last_sent_at = Column(DateTime, nullable=True)
+    failing_since = Column(DateTime, nullable=True)
+    last_error = Column(Text, nullable=True)
+
+
 class McpServer(TimestampMixin, Base):
     """Admin-configured MCP (Model Context Protocol) tool servers."""
     __tablename__ = "mcp_servers"
@@ -3750,6 +3775,9 @@ class Event(Base):
         Index("ix_events_kind_name_ts", "kind", "name", "ts"),
         Index("ix_events_owner_ts", "owner", "ts"),
         Index("ix_events_session_ts", "session_id", "ts"),
+        # `B2745`: the end of one audit chain, and what a destination has not
+        # had yet, are both one kind of row by id.
+        Index("ix_events_kind_id", "kind", "id"),
     )
 
 
@@ -3957,6 +3985,8 @@ def _migrate_add_events_name_column():
                      "ON events(kind, name, ts)")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_events_run_id "
                      "ON events(run_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_events_kind_id "
+                     "ON events(kind, id)")            # `B2745`
         conn.commit()
     except Exception as e:
         logging.getLogger(__name__).warning(f"events.name migration failed: {e}")

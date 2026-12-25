@@ -10,6 +10,7 @@ from core.api_tokens import (
 )
 from core.database import get_db_session, ApiToken
 from core.middleware import require_admin
+from src import audit_context
 from src.auth_helpers import get_current_user
 
 MAX_NAME_LEN = 100
@@ -183,6 +184,7 @@ def setup_api_token_routes() -> APIRouter:
             row, raw_token = mint_token(db, owner=owner, name=name, scopes=scopes_value, days=days)
             token_id, ends = row.id, _ends(row.expires_at)
         _invalidate_cache(request)
+        audit_context.about(token_id=token_id, scopes=scopes_value)   # `B2745`
 
         return {
             "id": token_id,

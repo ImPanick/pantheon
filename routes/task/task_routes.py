@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from core.database import SessionLocal, ScheduledTask, TaskRun, CrewMember
 from core.constants import internal_api_base
+from src.audit_context import note_gate
 from src.auth_helpers import get_current_user, request_is_a_person
 from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.constants import DATA_DIR, EMAIL_URGENCY_CACHE_DIR
@@ -731,11 +732,15 @@ def setup_task_routes(task_scheduler) -> APIRouter:
             # is the engine's one answer for a task's own action or any action
             # step in its document, so this door and the run refuse alike.
             found = admin_only_action_of(db, task)
-            if found and not _is_admin(user):
-                raise HTTPException(403, admin_refusal_message(found))
+            if found:
+                note_gate("admin", _is_admin(user))   # `B2745`
+                if not _is_admin(user):
+                    raise HTTPException(403, admin_refusal_message(found))
             return
-        if is_admin_only_task_action(task_type, action) and not _is_admin(user):
-            raise HTTPException(403, admin_refusal_message(action))
+        if is_admin_only_task_action(task_type, action):
+            note_gate("admin", _is_admin(user))   # `B2745`
+            if not _is_admin(user):
+                raise HTTPException(403, admin_refusal_message(action))
 
     def _validate_then_task_id(db, then_task_id: Optional[str], user: Optional[str], current_task_id: Optional[str] = None) -> Optional[str]:
         target_id = (then_task_id or "").strip()
