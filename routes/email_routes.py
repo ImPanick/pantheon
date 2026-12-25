@@ -3824,12 +3824,18 @@ def setup_email_routes():
                 # the same to `Q3 – chart.png`. Only an image reaches here
                 # (the `image/` check above, `FORBIDDEN.md` Part 2), so it
                 # stays `inline`, named by the ASCII fold.
-                from src.file_names import ascii_filename
+                from src.file_names import ascii_filename, attachment_disposition
                 shown = _attachment_name(msg, idx) or filepath.name
+                # An SVG, like any `image/…+xml`, is a picture in an `<img>` and
+                # a page of this app's own address when it is opened, so opened
+                # it is a download. An `<img>` reads no disposition: the mail
+                # shows the same.
+                disposition = (attachment_disposition(shown, "image") if "xml" in ct.lower()
+                               else f'inline; filename="{ascii_filename(shown, "image")}"')
                 return FileResponse(
                     path=str(filepath),
                     media_type=ct,
-                    headers={"Content-Disposition": f'inline; filename="{ascii_filename(shown, "image")}"'},
+                    headers={"Content-Disposition": disposition},
                 )
             raise HTTPException(status_code=404, detail="Inline image not found")
         except HTTPException:
