@@ -46,7 +46,7 @@ _PROXIES = frozenset({"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"})
 
 # A name like this is never passed on, even when it is on `_PASSED`.
 _CREDENTIAL_NAME = re.compile(
-    r"KEY|TOKEN|SECRET|PASSW|PASSPHRASE|AUTH|CREDENTIAL|PRIVATE|COOKIE|SESSION|DATABASE_URL|DSN",
+    r"KEY|TOKEN|SECRET|PASSW|PASSPHRASE|_PASS\b|_PWD\b|AUTH|CREDENTIAL|PRIVATE|COOKIE|SESSION|DATABASE_URL|DSN",
     re.IGNORECASE,
 )
 
@@ -63,6 +63,12 @@ def _proxy_has_credentials(value: str) -> bool:
         if parts.username or parts.password or "@" in (parts.netloc or ""):
             return True
     return False
+
+
+def reads_like_a_credential(name: str) -> bool:
+    """Whether a variable's NAME says its value is a secret: the one test, for
+    what a child is started with and for what may be shown of its settings."""
+    return bool(_CREDENTIAL_NAME.search(name or ""))
 
 
 def agent_subprocess_env(extra: Optional[Mapping[str, str]] = None,
