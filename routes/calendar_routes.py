@@ -17,6 +17,7 @@ from dateutil.rrule import rrulestr
 
 from core.database import SessionLocal, CalendarCal, CalendarDeletedEvent, CalendarEvent
 from src.auth_helpers import effective_user, require_user
+from src.calendar_series import move_what_is_skipped, times_for_the_series
 from src.upload_limits import read_upload_limited, resolve_byte_limit
 from src.upload_handler import reserve_upload_references
 
@@ -1323,15 +1324,20 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
                     ev.description = data.description
                 if data.location is not None:
                     ev.location = data.location
-                if data.dtstart is not None:
-                    ev.dtstart, _s_utc = _parse_dt_pair(data.dtstart)
+                starts, _s_utc = _parse_dt_pair(data.dtstart) if data.dtstart is not None else (None, False)
+                ends, _e_utc = _parse_dt_pair(data.dtend) if data.dtend is not None else (None, False)
+                # `B2943`: an edit made on one occurrence gives that one's times.
+                starts, ends = times_for_the_series(ev, uid, starts, ends, data.all_day)
+                if starts is not None:
+                    move_what_is_skipped(ev, starts - ev.dtstart)
+                    ev.dtstart = starts
                     # When the incoming payload carries tz info, mark the row as
                     # UTC-stored so the serializer adds Z. Don't flip the flag
                     # off if start arrives naive but end was UTC — only escalate.
                     if _s_utc:
                         ev.is_utc = True
-                if data.dtend is not None:
-                    ev.dtend, _e_utc = _parse_dt_pair(data.dtend)
+                if ends is not None:
+                    ev.dtend = ends
                     if _e_utc:
                         ev.is_utc = True
                 if data.all_day is not None:

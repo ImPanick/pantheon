@@ -86,7 +86,15 @@ def refusal(chat, db=None) -> Optional[str]:
         from src.label_policy import policy_for_set
         if policy_for_set(db, chat.label_set).isolation == "airgap":
             return AIRGAPPED
+    if db is not None and _in_an_airgapped_space(db, chat):
+        return AIRGAPPED
     return None
+
+
+def _in_an_airgapped_space(db, chat) -> bool:
+    """`B2944`. An airgapped Apollo space is its owner's alone."""
+    from src.apollo.spaces import edge_of_chat
+    return edge_of_chat(db, getattr(chat, "owner", None), getattr(chat, "id", None)) is not None
 
 
 def has_participants(db, chat) -> bool:

@@ -109,6 +109,10 @@ _ONLY_LOOKS = re.compile(r"^\s*(sudo\s+(-n\s+)?)?(cat|ls|grep|head|tail|ss|ping|
                          r"systemctl\s+(status|is-active|is-enabled|show|cat))\b[^;&|`$<>]*$", re.I)
 
 
+#: A request that isn't a DELETE and removes all the same (`POST …/destroy`).
+_REMOVES = re.compile(r"(?:^|[/_.-])(?:delete|del|destroy|remove|purge|wipe|erase|rollback|format|factory-?reset)(?=$|[/_.-])", re.I)
+
+
 class PlanRefused(ValueError):
     """A sentence: what is wrong with the plan, for the model or the person."""
 
@@ -297,7 +301,7 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
                 raise PlanRefused(f"Check {n} only looks, so its request is a GET.")
             req.pop("save", None)
             _known(req, known, f"Check {n}")
-        elif _risky(act) or tag(act) == "destructive":
+        elif _risky(act) or _destroys(act):
             raise PlanRefused(f"Check {n} would change something, and a check only looks. Make it a step, with its "
                               "“undo”.")
         if c.get("expect"):
@@ -347,14 +351,26 @@ def _risky(act: Dict[str, Any]) -> bool:
     return touches_network(act["do"]) if act.get("do") else R.touches_network(act["request"])
 
 
+def _destroys(act: Dict[str, Any]) -> bool:
+    """Whether what it does is known to remove something."""
+    if act.get("do"):
+        from src.agent_tools.hosts_tools import destroys
+        return destroys(act["do"])
+    req = act.get("request") or {}
+    return req.get("method") == "DELETE" or req.get("method") not in R.READS and bool(_REMOVES.search(req.get("path", "").split("?")[0]))
+
+
 def tag(act: Dict[str, Any]) -> str:
-    """`destructive` for what removes or overwrites, as a host fix's step is read."""
+    """`destructive` for what removes or overwrites, as a host fix's step is read,
+    and for what isn't known to be otherwise and has no way back in the plan."""
     if act.get("type"):
         return "destructive" if any(re.match(r"(no|clear|default|shutdown)\b", ln, re.I) for ln in act["type"]) else "reversible"
     if act.get("do"):
         from src.agent_tools.hosts_tools import step_tag
-        return step_tag(act["do"])
-    return "destructive" if act["request"]["method"] == "DELETE" else "reversible"
+        return step_tag(act["do"], bool(act.get("undo")))
+    if _destroys(act):
+        return "destructive"
+    return "reversible" if act.get("undo") or act["request"]["method"] in R.READS else "destructive"
 
 
 def say(act: Dict[str, Any]) -> str:

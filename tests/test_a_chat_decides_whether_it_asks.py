@@ -353,7 +353,7 @@ def test_the_ladder_itself_is_untouched():
     every rung must hold is still held, and `validate_trust_ladder` still
     passes at import."""
     assert FLOOR_STOP_CONDITIONS == {
-        StopCondition.MORE_REACH, StopCondition.AFTER_UNTRUSTED,
+        StopCondition.MORE_REACH, StopCondition.BEFORE_DELETING, StopCondition.AFTER_UNTRUSTED,   # `B2942`
     }
     assert [rung for rung, _ in TRUST_LADDER] != []
     for _rung, conditions in TRUST_LADDER:

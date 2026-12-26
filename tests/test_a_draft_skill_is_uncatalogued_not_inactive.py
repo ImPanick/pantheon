@@ -302,8 +302,10 @@ def test_the_skills_block_arms_the_gate():
     ("send_email", '{"to": "a@b.c", "subject": "s", "body": "b"}'),
 ])
 def test_a_turn_that_got_a_skill_asks_before_it_acts(tool, content):
-    clean = ToolRunSecurityContext()
-    assert clean.decision_for(tool, content).allowed is True
+    # `B2942`: a deletion asks in a clean run too, and there for its own sake.
+    clean = ToolRunSecurityContext().decision_for(tool, content)
+    assert clean.allowed is ("rm -rf" not in content)
+    assert "untrusted" not in (clean.reason or "").lower()
 
     tainted = ToolRunSecurityContext()
     tainted.observe_messages([untrusted_context_message("skills", "- `x` — y")])

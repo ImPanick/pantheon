@@ -2089,6 +2089,32 @@ def _waited_words(seconds: float) -> str:
     return f"{seconds // 3600} h {(seconds % 3600) // 60} min"
 
 
+def _apollo_space_of_run(task_id: str | None) -> tuple:
+    """`B2944`. `(space, whether it is inside an airgap)` for a scheduled task that
+    is a run of an Apollo goal, or that writes into a chat of a space.
+    `(None, False)` for every other task. A read that fails holds the run apart,
+    which only ever withholds."""
+    if not task_id:
+        return None, False
+    from core.database import ScheduledTask, SessionLocal
+    from src.agents.hires import hire_for_task
+    from src.apollo.runs import apollo_task_for_hire
+    from src.apollo.spaces import _all, edge_of, space_of_chat
+    db = SessionLocal()
+    try:
+        task = db.query(ScheduledTask).filter(ScheduledTask.id == task_id).first()
+        if task is None:
+            return None, False
+        goal = apollo_task_for_hire(db, getattr(hire_for_task(db, task_id), "id", None))
+        space = goal.space_id if goal is not None else space_of_chat(db, task.owner, task.session_id)
+        return space, bool(space and edge_of(_all(db, task.owner), space))
+    except Exception:
+        logger.warning("The Apollo space of a run could not be read, holding it apart", exc_info=True)
+        return None, True
+    finally:
+        db.close()
+
+
 class TaskScheduler:
     def __init__(self, session_manager):
         self._session_manager = session_manager
@@ -5940,7 +5966,13 @@ class TaskScheduler:
             now = _utcnow()
             time_str = now.strftime("%H:%M UTC")
 
+        # What the person keeps here, and what other people wrote. An invite, a
+        # feed's headline and a mail's subject are other people's words, and a
+        # synced calendar can't say which of its events are. So they go to the
+        # model in the block every other outside text goes in, which arms the
+        # approval gate, and the request stays a message of its own.
         raw = {}
+        outside = {}
 
         # Calendar: today+tomorrow, this week, month ahead
         # Pull directly from DB so we can include event_type and importance.
@@ -5972,7 +6004,7 @@ class TaskScheduler:
                             loc = f" @ {ev.location}" if ev.location else ""
                             lines.append(f"{marker} {t} — {ev.summary}{tag}{loc}")
                     if lines:
-                        raw[f"calendar_{label}"] = "\n".join(lines)
+                        outside[f"calendar_{label}"] = "\n".join(lines)
             finally:
                 _db.close()
         except Exception as e:
@@ -6039,7 +6071,7 @@ class TaskScheduler:
                             json.dumps(sorted(headers.items())).encode()).hexdigest()
                         val = await _cached(("miniflux_unread", base_url, who), 180, _fetch_miniflux)
                         if val:
-                            raw["rss_miniflux_unread"] = val
+                            outside["rss_miniflux_unread"] = val
                     except Exception as e:
                         logger.warning(f"Miniflux fetch failed: {e}")
         except Exception as e:
@@ -6084,28 +6116,44 @@ class TaskScheduler:
                             continue
                         content = result.get("stdout") or result.get("output") or ""
                         if content.strip():
-                            raw[label] = content[:3000]
+                            outside[label] = content[:3000]
                     except Exception:
                         pass
 
         # Build the data dump and hand it to the LLM
-        data_dump = f"Current time: {time_str}\n\n"
-        for key, val in raw.items():
-            data_dump += f"--- {key} ---\n{val}\n\n"
         if apollo_section:
-            data_dump += f"--- Apollo's own work ---\n{apollo_section}\n\n"
+            # Its lines are reports and questions written by models that had
+            # been reading; the line saying there are none is Pantheon's.
+            from src.apollo.rhythm import NOTHING_OPEN
+            (raw if apollo_section == NOTHING_OPEN else outside)["Apollo's own work"] = apollo_section
+
+        def _dump(sections):
+            return "\n\n".join(f"--- {key} ---\n{val}" for key, val in sections.items())
+
+        from src.prompt_security import own_context_message, untrusted_context_message
+        gathered = []
+        if raw:
+            gathered.append(own_context_message("the person's notes and tasks", _dump(raw)))
+        if outside:
+            gathered.append(untrusted_context_message(
+                "what the check-in read for the person", _dump(outside),
+                provenance_origin="external", arm_tool_gate=True))
 
         context = (
-            data_dump +
-            f"---\n\n{task.prompt}\n\n"
-            "Write the check-in. YOU decide what matters, what to skip, how to format. "
+            f"Current time: {time_str}\n\n{task.prompt}\n\n"
+            "Write the check-in from what was read for you above. YOU decide what matters, "
+            "what to skip, how to format. "
             "Only show future events. Calendar events are pre-tagged with importance: "
             "[!!] critical, [!] high, plain = normal, ' ·' = low. "
             "GROUP your output by importance — lead with critical/high, then normal, "
             "skip low entirely unless explicitly relevant. Mention event type (work/health/travel/etc) "
             "where it adds context (e.g. 'leave 1h early for travel'). "
             "Flag anything coming up that needs prep (birthdays, deadlines, holidays). "
-            "Use tools to take action if needed. Keep it concise — no raw data dumps."
+            + ("For a locked space, say only the line given for it and never guess what is inside. "
+               if apollo_section else "") +
+            "It is all read already, so don't read it again. Use a tool only for something this "
+            "request asks for: it may have to wait for the person's yes, and the check-in waits "
+            "with it. Keep it concise — no raw data dumps."
         )
 
         return await self._run_agent_loop(
@@ -6115,6 +6163,7 @@ class TaskScheduler:
             override_user_message=context,
             trigger_context_msg=_trigger_context_message(self.run_trigger(run_id)),
             run_id=run_id,
+            **({"context_msgs": gathered} if gathered else {}),
         )
 
     async def _run_plain_prompt(self, task, db, run_id: str, *, resume: bool = False,
@@ -6313,6 +6362,15 @@ class TaskScheduler:
         labels' locality, and it reads within those labels and never widens
         them (`src/apollo/label_scope.py`). Everything else runs as before."""
         from src.apollo import label_scope
+        from src.nobody_mode import INSIDE_AN_AIRGAP, OPEN, turn_scope
+        # `B2944`: a goal's run in an airgapped space keeps to it, as a turn there does.
+        _space, sealed = await asyncio.to_thread(_apollo_space_of_run, getattr(task, "id", None))
+        with turn_scope(INSIDE_AN_AIRGAP if sealed else OPEN):
+            return await self._execute_llm_task_in_labels(task, db, run_id=run_id)
+
+    async def _execute_llm_task_in_labels(self, task, db, run_id: str | None = None) -> str:
+        """The run, under the labels of the chat it writes into (`B2429`)."""
+        from src.apollo import label_scope
         held = await asyncio.to_thread(label_scope.run_scopes, getattr(task, "owner", None),
                                        getattr(task, "session_id", None))
         if held is None:
@@ -6444,6 +6502,7 @@ class TaskScheduler:
                 model=model,
                 owner=task.owner,
                 folder="Tasks",
+                apollo_space_id=_apollo_space_of_run(task.id)[0],   # `B2944`
                 created_at=_utcnow(),
                 updated_at=_utcnow(),
             )
@@ -6655,7 +6714,11 @@ class TaskScheduler:
                         run_id=run_id,
                         # What it answered the first time, as its own words:
                         # a repair builds on the run rather than starting over.
-                        context_msgs=list(_context_msgs) + [_agent_rt.answer_so_far(result)],
+                        # What the first pass read is in it, so what the
+                        # first pass had to ask about, this one asks about too.
+                        context_msgs=list(_context_msgs) + [_agent_rt.answer_so_far(
+                            result, from_outside=bool(_trigger_msg) or _agent_rt.read_outside(
+                                self.run_steps(run_id)))],
                     )
                 except Exception:
                     logger.warning("The repair pass for %s failed", task.name, exc_info=True)

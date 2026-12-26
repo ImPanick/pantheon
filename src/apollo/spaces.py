@@ -257,6 +257,14 @@ def set_airgap(db, owner: str, space_id: Any, on: bool, *, move_lines=None) -> A
     for sid in inside:
         if before[sid] != after[sid]:
             move_lines(owner, sid, before[sid], after[sid])
+    if row.airgapped:
+        # `B2944`: what its chats said is no longer found by meaning from outside.
+        try:
+            from src.chat_vector import chat_index
+            for session_id in sealed_chats(db, owner):
+                chat_index().forget_session(session_id)
+        except Exception:  # noqa: BLE001 — every hit is read back through the database anyway
+            pass
     return row
 
 
@@ -433,7 +441,7 @@ def chat_for(db, owner: str, space_id: Optional[str]) -> str:
     sess = DbSession(id=sid, name=f"{(crew.name if crew else None) or 'Apollo'} · {row.name}",
                      endpoint_url=(base.endpoint_url if base else "") or "",
                      model=(base.model if base else "") or "",
-                     owner=owner, mode="agent", folder="Apollo",
+                     owner=owner, mode="agent", folder="Apollo", apollo_space_id=row.id,
                      created_at=now, updated_at=now)
     if crew is not None:
         sess.crew_member_id = crew.id
@@ -460,6 +468,66 @@ def space_of_session(db, owner: Optional[str], session_id: Optional[str]) -> Tup
     return False, None
 
 
+# -- an airgap, asked by everything outside Apollo ---------------------------
+
+SEALED_CHAT = ("That chat is in an airgapped space, which shares nothing in or out: no other chat reads it, "
+               "writes to it or changes it.")
+
+
+def space_of_chat(db, owner: Optional[str], session_id: Optional[str]) -> Optional[str]:
+    """`B2944`. The space any chat of `owner` belongs to, None for the open: the
+    one it says (`sessions.apollo_space_id`: a space's chat, its earlier
+    conversations, a fork of either, a goal's chat), else the one whose chat or
+    whose task's chat it is."""
+    if not session_id:
+        return None
+    from core.database import ApolloTask, Session as DbSession
+    said = db.query(DbSession.apollo_space_id).filter(DbSession.id == session_id).first()
+    if said and said[0]:
+        return said[0]
+    ok, space_id = space_of_session(db, owner, session_id)
+    if ok:
+        return space_id
+    task = (db.query(ApolloTask.space_id)
+            .filter(ApolloTask.owner == owner, ApolloTask.session_id == session_id).first()) if owner else None
+    return task[0] if task else None
+
+
+def edge_of_chat(db, owner: Optional[str], session_id: Optional[str]) -> Optional[str]:
+    """`B2944`. The airgapped space whose edge a chat is inside, or None."""
+    if not owner or not session_id:
+        return None
+    spaces = _all(db, owner)
+    if not any(s.airgapped for s in spaces.values()):
+        return None
+    return edge_of(spaces, space_of_chat(db, owner, session_id))
+
+
+def sealed_chats(db, owner: Optional[str]) -> List[str]:
+    """`B2944`. The ids of `owner`'s chats inside an airgap: what no chat
+    outside may find, read or change, and what is not indexed by meaning."""
+    if not owner:
+        return []
+    sealed = sealed_ids(db, owner)
+    if not sealed:
+        return []
+    from core.database import ApolloTask, Session as DbSession
+    S = _model()
+    found = {r[0] for r in db.query(DbSession.id).filter(DbSession.apollo_space_id.in_(sealed))}
+    found |= {r[0] for r in db.query(S.session_id).filter(S.id.in_(sealed))}
+    found |= {r[0] for r in db.query(ApolloTask.session_id).filter(ApolloTask.space_id.in_(sealed))}
+    return sorted(found - {None})
+
+
+def keep_chat_in(db, session_id: Optional[str], space_id: Optional[str]) -> None:
+    """`B2944`. Say on a chat that it belongs to `space_id`."""
+    if not session_id or not space_id:
+        return
+    from core.database import Session as DbSession
+    db.query(DbSession).filter(DbSession.id == session_id, DbSession.apollo_space_id.is_(None)).update(
+        {DbSession.apollo_space_id: space_id}, synchronize_session=False)
+
+
 def local_only_for_session(db, owner: Optional[str], session_id: Optional[str]) -> Optional[str]:
     """The name of the local-only space `session_id` works in (its Apollo chat,
     or the chat of one of its tasks), or None when nothing pins it."""
@@ -468,13 +536,7 @@ def local_only_for_session(db, owner: Optional[str], session_id: Optional[str]) 
     spaces = _all(db, owner)
     if not any(s.local_only for s in spaces.values()):
         return None
-    ok, sid = space_of_session(db, owner, session_id)
-    if not ok:
-        from core.database import ApolloTask
-        t = (db.query(ApolloTask)
-             .filter(ApolloTask.owner == owner, ApolloTask.session_id == session_id).first())
-        sid = t.space_id if t is not None else None
-    return _local_only_name(spaces, sid)
+    return _local_only_name(spaces, space_of_chat(db, owner, session_id))
 
 
 def local_only_for_space(db, owner: Optional[str], space_id: Optional[str]) -> Optional[str]:

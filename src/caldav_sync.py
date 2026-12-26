@@ -412,7 +412,6 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
     from caldav.lib.error import AuthorizationError, NotFoundError
     from sqlalchemy import or_
     from core.database import CalendarCal, CalendarEvent, SessionLocal
-    from routes.calendar_routes import _ensure_positive_duration
 
     result = {"calendars": 0, "events": 0, "deleted": 0, "errors": []}
 
@@ -490,6 +489,7 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
                     # resources; each may contain one VEVENT (most servers) or
                     # several (rare).
                     from icalendar import Calendar as iCal
+                    from src.ical_in_place import as_seen, main_event, read_fields
 
                     seen_uids = set()
                     # Track events added to the session but not yet committed so
@@ -516,60 +516,38 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
                             parse_failed = True
                             continue
 
-                        for comp in ical.walk():
-                            if comp.name != "VEVENT":
-                                continue
-                            uid_val = str(comp.get("uid", "")) or str(uuid.uuid4())
+                        by_uid: dict = {}
+                        for comp in ical.walk("VEVENT"):
+                            by_uid.setdefault(str(comp.get("uid", "")) or str(uuid.uuid4()), []).append(comp)
+                        for uid_val, comps in by_uid.items():
                             seen_uids.add(uid_val)
-
-                            dtstart_p = comp.get("dtstart")
-                            if not dtstart_p:
+                            # `B2943`. A moved occurrence is a VEVENT of its own
+                            # under the series' uid: read as one more event, it
+                            # took the series' place in the row they share.
+                            comp = main_event(comps)
+                            try:
+                                fields = read_fields(comp, [c for c in comps if c is not comp])
+                            except Exception as e:
+                                result["errors"].append(f"{display_name}: event not read ({e})")
+                                parse_failed = True
                                 continue
-                            start_dt, all_day = _to_utc_naive(dtstart_p.dt)
-
-                            dtend_p = comp.get("dtend")
-                            if dtend_p:
-                                end_dt, _ = _to_utc_naive(dtend_p.dt)
-                            elif all_day:
-                                end_dt = start_dt + timedelta(days=1)
-                            else:
-                                end_dt = start_dt + timedelta(hours=1)
-                            # A synced event with DTEND <= DTSTART (e.g. a single-day
-                            # all-day event whose source wrote DTEND equal to DTSTART)
-                            # would be stored zero-duration and silently dropped by the
-                            # list_events overlap filter. Clamp to a positive span.
-                            end_dt = _ensure_positive_duration(start_dt, end_dt, all_day)
-
-                            # is_utc reflects whether the source carried a TZ
-                            # we converted from. All-day = no TZ semantics.
-                            row_is_utc = (
-                                not all_day
-                                and isinstance(dtstart_p.dt, datetime)
-                                and dtstart_p.dt.tzinfo is not None
-                            )
-
-                            summary = str(comp.get("summary", ""))
-                            description = str(comp.get("description", ""))
-                            location = str(comp.get("location", ""))
-                            rrule = (
-                                comp.get("rrule").to_ical().decode()
-                                if comp.get("rrule")
-                                else ""
-                            )
+                            if fields is None:
+                                continue
+                            pulled = {
+                                **fields,
+                                "recurrence_exdates": json.dumps(fields["recurrence_exdates"])
+                                if fields["recurrence_exdates"] else "",
+                                "calendar_id": local_cal.id, "origin": "caldav",
+                                "remote_href": str(getattr(obj, "url", "") or "") or None,
+                                "remote_etag": _event_etag(obj) or None,
+                                "remote_seen": as_seen(fields),
+                                "caldav_sync_pending": None}
 
                             existing = _find_existing_event(db, pending, uid_val, local_cal.id)
                             if existing:
                                 if existing.caldav_sync_pending in {"create", "update"}:
                                     result["events"] += 1
                                     continue
-                                pulled = {
-                                    "calendar_id": local_cal.id, "summary": summary,
-                                    "description": description, "location": location,
-                                    "dtstart": start_dt, "dtend": end_dt, "all_day": all_day,
-                                    "is_utc": row_is_utc, "rrule": rrule, "origin": "caldav",
-                                    "remote_href": str(getattr(obj, "url", "") or "") or None,
-                                    "remote_etag": _event_etag(obj) or None,
-                                    "caldav_sync_pending": None}
                                 if existing is pending.get(uid_val):
                                     for name, value in pulled.items():
                                         setattr(existing, name, value)
@@ -578,21 +556,7 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
                                         name: value for name, value in pulled.items()
                                         if getattr(existing, name) != value})
                             else:
-                                new_ev = CalendarEvent(
-                                    uid=uid_val,
-                                    calendar_id=local_cal.id,
-                                    summary=summary,
-                                    description=description,
-                                    location=location,
-                                    dtstart=start_dt,
-                                    dtend=end_dt,
-                                    all_day=all_day,
-                                    is_utc=row_is_utc,
-                                    rrule=rrule,
-                                    origin="caldav",
-                                    remote_href=str(getattr(obj, "url", "") or "") or None,
-                                    remote_etag=_event_etag(obj) or None,
-                                )
+                                new_ev = CalendarEvent(uid=uid_val, **pulled)
                                 db.add(new_ev)
                                 pending[uid_val] = new_ev
                             result["events"] += 1
@@ -656,6 +620,8 @@ def _event_payload(ev) -> dict:
         "is_utc": ev.is_utc,
         "rrule": ev.rrule or "",
         "recurrence_exdates": json.loads(ev.recurrence_exdates or "[]") if getattr(ev, "recurrence_exdates", "") else [],
+        "remote_href": getattr(ev, "remote_href", None),
+        "remote_seen": getattr(ev, "remote_seen", None),
     }
 
 

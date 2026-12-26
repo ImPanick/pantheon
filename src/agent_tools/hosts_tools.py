@@ -193,11 +193,21 @@ def rendered(args: Dict[str, Any], host: Optional[Dict[str, Any]] = None) -> Tup
                 playbook_id=book.get("id") or book.get("name"), destructive=bool(book["destructive"])), None
 
 
-def step_tag(command: str) -> str:
-    """`destructive` when the command deletes or overwrites, or cannot be
-    read; `reversible` otherwise. The same reading the approval gate uses."""
+def destroys(command: str) -> bool:
+    """Whether it is known to delete or end something, or can't be read. The
+    same reading the approval gate uses."""
     from src.tool_capabilities import _command_reading
-    return "destructive" if _command_reading("bash", command)[0] is not None else "reversible"
+    return _command_reading("bash", command)[0] is not None
+
+
+def step_tag(command: str, way_back: bool = False) -> str:
+    """`reversible` only for a command known to be (`src/step_undo.py`), or a
+    known program's with a way back beside it on the card (`way_back`);
+    `destructive` for every other, one nobody has listed included."""
+    from src.step_undo import can_be_undone, is_known
+    if destroys(command):
+        return "destructive"
+    return "reversible" if can_be_undone(command) or (way_back and is_known(command)) else "destructive"
 
 
 NOT_THEIRS = "This account may not change “{name}”. Its owner, holding “Fix hosts”, or an admin approves fixes."

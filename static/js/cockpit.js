@@ -351,7 +351,7 @@ function readyCells() {
   cells.push({
     key: 'approval', led: 'warn',
     v: apLabel || (auto ? 'Auto-approve' : 'Manual'),
-    s: auto ? 'Steps run without asking' : 'Every step asks first',
+    s: auto ? 'Asks only before it deletes or overwrites' : 'Asks before a step that needs your yes',
     go: () => { const b = byId('approval-mode-btn'); if (b && b.offsetParent) b.click(); else byId('turn-chip')?.click(); },
   });
   return cells;

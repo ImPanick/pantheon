@@ -753,6 +753,8 @@ _DELETERS = {
     "dropdb": "dropdb deletes a database", "dropuser": "dropuser deletes a database user",
     "lvremove": "lvremove deletes a volume", "vgremove": "vgremove deletes a volume group",
     "pvremove": "pvremove wipes a volume",
+    "userdel": "userdel deletes an account", "deluser": "deluser deletes an account",
+    "groupdel": "groupdel deletes a group", "delgroup": "delgroup deletes a group",
 }
 #: A subcommand anywhere among the plain words removes what was installed.
 _REMOVERS = {
@@ -763,7 +765,16 @@ _REMOVERS = {
     "pip": {"uninstall"}, "pip3": {"uninstall"}, "npm": {"uninstall", "remove", "rm", "un", "r"},
     "pnpm": {"remove", "rm", "uninstall", "un"}, "yarn": {"remove"}, "gem": {"uninstall"},
     "cargo": {"uninstall"}, "conda": {"remove", "uninstall"}, "helm": {"uninstall", "delete"},
-    "kubectl": {"delete"}, "zfs": {"destroy"}, "zpool": {"destroy"}, "virsh": {"undefine"},
+    "kubectl": {"delete"}, "zfs": {"destroy", "rollback"}, "zpool": {"destroy", "labelclear"},
+    "virsh": {"undefine", "vol-delete", "vol-wipe", "pool-delete", "snapshot-delete", "snapshot-revert"},
+    # A guest or its disk, a storage, a node, a volume, and what a file describes.
+    "qm": {"destroy", "rollback", "delsnapshot", "unlink"}, "pct": {"destroy", "rollback", "delsnapshot"},
+    "pvesm": {"remove", "free", "prune-backups"}, "pvesh": {"delete"}, "pvecm": {"delnode"},
+    "pveceph": {"destroy", "purge"}, "ha-manager": {"remove"}, "lxc": {"delete"}, "incus": {"delete"},
+    "terraform": {"destroy"}, "tofu": {"destroy"}, "pulumi": {"destroy"}, "btrfs": {"delete", "del"},
+    "ceph": {"purge", "destroy", "rm", "delete"}, "rbd": {"rm", "remove", "purge"},
+    "cryptsetup": {"erase", "luksformat", "luksremovekey", "lukskillslot"},
+    "nvme": {"format", "sanitize"}, "etcdctl": {"del"}, "vault": {"delete", "destroy"},
 }
 #: Wrappers that run the rest of their words, and their options that take a value.
 _WRAPPERS = {
@@ -2263,6 +2274,14 @@ class _Judge:
         if name in _DB_CLIENTS:
             self._database(name, args)
             return
+        if name in ("pct", "qm", "lxc", "incus"):
+            # A command run inside a guest is read as one run here.
+            at = next((j for j, w in enumerate(args) if w.text == "exec"), None)
+            if at is not None:
+                rest = args[at + 1:]
+                dashes = next((j for j, w in enumerate(rest) if w.text == "--"), None)
+                self._remote(rest[dashes + 1:] if dashes is not None else rest[1:])
+                return
         if name in _REMOVERS:
             plain = [p.lower() for p in _plain_words(args)]
             hit = next((p for p in plain if p in _REMOVERS[name]), None)

@@ -33,6 +33,7 @@ import pytest
 import src.agent_loop as agent_loop
 from src.tool_approvals import ToolApprovalStore
 from src.tool_capabilities import capabilities_for_action
+from src.tool_policy import ToolPolicy
 
 
 EFFECT_KEYS = frozenset(
@@ -134,6 +135,11 @@ def _run(monkeypatch, model_replies, **kwargs):
             **kwargs,
         )
     )
+
+
+#: `B2942`. A deletion waits for a yes in any run but one whose person hired it
+#: to delete, so the cards below are read off such a run.
+MAY_DELETE = {"tool_policy": ToolPolicy(allow_effects=frozenset({"destructive"}))}
 
 
 def _first(events, event_type):
@@ -259,6 +265,7 @@ def test_content_not_tool_name_decides_the_rank(monkeypatch):
             monkeypatch,
             ["```manage_memory\ndelete\nproject-notes\n```"],
             relevant_tools={"manage_memory"},
+            **MAY_DELETE,
         ),
         "tool_start",
     )
@@ -283,6 +290,7 @@ def test_effect_travels_on_tool_output_too(monkeypatch):
         monkeypatch,
         ["```bash\nrm -rf /tmp/scratch\n```"],
         relevant_tools={"bash"},
+        **MAY_DELETE,
     )
     start = _first(events, "tool_start")
     output = _first(events, "tool_output")
@@ -544,6 +552,7 @@ def test_the_persisted_tool_event_carries_the_effect(monkeypatch):
         monkeypatch,
         ["```bash\nrm -rf /tmp/scratch\n```"],
         relevant_tools={"bash"},
+        **MAY_DELETE,
     )
     saved = _persisted(events)
     assert len(saved) == 1

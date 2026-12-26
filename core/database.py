@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import asyncio
 import functools
+import json
 import os
 import re
 import logging
@@ -603,6 +604,27 @@ class EncryptedText(TypeDecorator):
         return decrypt(value)
 
 
+class EncryptedJSON(EncryptedText):
+    """`B2945`. A JSON object sealed as `EncryptedText` seals a string, so a key
+    rotation and the "is everything sealed" checks cover it with the rest. An
+    empty one holds no secret and is kept as it is."""
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if not value:
+            return None if value is None else "{}"
+        return super().process_bind_param(json.dumps(value), dialect)
+
+    def process_result_value(self, value, dialect):
+        # A database other than SQLite gives the object itself until the
+        # column is changed at startup.
+        opened = super().process_result_value(value, dialect) if isinstance(value, str) else value
+        try:
+            return json.loads(opened) if isinstance(opened, str) else opened
+        except ValueError:
+            return {}   # a key that is not here opens nothing; the endpoint's own is asked again
+
+
 class Session(TimestampMixin, Base):
     """
     SQLAlchemy model for Session table.
@@ -628,7 +650,8 @@ class Session(TimestampMixin, Base):
     folder = Column(String, nullable=True, default=None)
     
     # Headers stored as JSON
-    headers = Column(JSON, default=dict)
+    # The provider's key goes with the model the chat is on (`B2945`: sealed).
+    headers = Column(EncryptedJSON, default=dict)
     
     # Timestamps are provided by TimestampMixin
     last_accessed = Column(DateTime, default=func.now(), onupdate=func.now())
@@ -659,6 +682,9 @@ class Session(TimestampMixin, Base):
     # another chat and never what a chat starts at.
     approval_mode = Column(String, nullable=True)
     crew_member_id = Column(String, nullable=True)  # links to crew_members.id
+    # `B2944`. The Apollo space the chat was held in, kept when the space starts
+    # a new conversation and when the chat is forked. NULL: none, or the top layer.
+    apollo_space_id = Column(String, nullable=True, index=True)
     # `B2411`. The chat's sensitivity labels as one canonical key, sorted and
     # joined with "+" (`health`, `financial+health`); NULL is an unlabeled
     # chat. A cache of `session_labels`, written in the same transaction.
@@ -3926,6 +3952,49 @@ class Memory(Base):
         Index('ix_memories_session', 'session_id', 'timestamp'),  # Composite for session-based queries
     )
 
+def _migrate_add_session_apollo_space():
+    """`B2944`. Say on each chat which Apollo space it was held in: the space's
+    own chat, its tasks' chats, and its earlier conversations, which nothing
+    tied to it but their name (`src/apollo/conversations._file_as_earlier`:
+    "Apollo · <space>, Dec 3, 2026")."""
+    import sqlite3
+    db_path = DATABASE_URL.replace("sqlite:///", "")
+    if not os.path.exists(db_path):
+        return
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        columns = [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]
+        if "sessions" not in tables or "apollo_space_id" in columns:
+            return
+        conn.execute("ALTER TABLE sessions ADD COLUMN apollo_space_id VARCHAR")
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_sessions_apollo_space_id ON sessions(apollo_space_id)")
+        if "apollo_spaces" in tables:
+            conn.execute("UPDATE sessions SET apollo_space_id = "
+                         "(SELECT s.id FROM apollo_spaces s WHERE s.session_id = sessions.id) "
+                         "WHERE id IN (SELECT session_id FROM apollo_spaces WHERE session_id IS NOT NULL)")
+            for space_id, owner, name in conn.execute("SELECT id, owner, name FROM apollo_spaces").fetchall():
+                conn.execute("UPDATE sessions SET apollo_space_id = ? WHERE apollo_space_id IS NULL "
+                             "AND owner = ? AND folder = 'Apollo · earlier' AND instr(name, ?) > 0",
+                             (space_id, owner, f" · {name}, "))
+        if "apollo_tasks" in tables:
+            links = ["SELECT t.space_id FROM apollo_tasks t WHERE t.session_id = sessions.id"]
+            if "agent_hire_tasks" in tables:       # the chat a goal's lead writes its runs into
+                links.append("SELECT t.space_id FROM apollo_tasks t JOIN agent_hire_tasks h ON h.hire_id = t.hire_id "
+                             "JOIN scheduled_tasks r ON r.id = h.task_id WHERE r.session_id = sessions.id")
+            for link in links:
+                conn.execute(f"UPDATE sessions SET apollo_space_id = ({link} AND t.space_id IS NOT NULL LIMIT 1) "
+                             "WHERE apollo_space_id IS NULL")
+        conn.commit()
+        logging.getLogger(__name__).info("Migrated: added 'apollo_space_id' to sessions")
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"sessions.apollo_space_id migration failed: {e}")
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def _migrate_add_apollo_space_columns():
     """Add `space_id` to `apollo_tasks` and `apollo_notes` (Apollo phase 3,
     Spaces), and a goal's picked `model` and `endpoint_url` to `apollo_tasks`.
@@ -5726,6 +5795,9 @@ class CalendarEvent(TimestampMixin, Base):
     remote_href = Column(String, nullable=True)        # CalDAV object URL for updates/deletes
     remote_etag = Column(String, nullable=True)        # Last seen CalDAV ETag, when available
     caldav_sync_pending = Column(String, nullable=True) # create | update | delete retry marker
+    # `B2943`. JSON of what the server's copy said when it and this row last
+    # agreed, so a push writes what was changed here since and nothing else.
+    remote_seen = Column(Text, nullable=True)
 
     calendar = relationship("CalendarCal", back_populates="events")
 
@@ -6080,6 +6152,7 @@ def init_db():
     _migrate_add_last_message_at_column()
     _migrate_add_events_name_column()
     _migrate_add_apollo_space_columns()          # Apollo phase 3, Spaces
+    _migrate_add_session_apollo_space()          # `B2944`
     _migrate_add_reasoning_cache_model_columns() # B2242, B2241's model-swap columns
     _migrate_add_telemetry_source_options()      # B2629, a non-Prometheus source's options
     _migrate_tool_allow_rule_effects()           # `B2328`, code-ide P8: deny, ask, per project
@@ -6123,6 +6196,7 @@ def init_db():
     _migrate_encrypt_email_passwords()
     _migrate_encrypt_signatures()
     _migrate_encrypt_endpoint_keys()
+    _migrate_seal_chat_keys()          # `B2945`
     _migrate_encrypt_mcp_env()
     _migrate_backfill_task_folders()
     _migrate_reclassify_admin_refusals()
@@ -6771,6 +6845,36 @@ def _migrate_encrypt_endpoint_keys():
         logger.warning(f"Endpoint-key encryption migration skipped: {e}")
 
 
+def _migrate_seal_chat_keys():
+    """`B2945`. Seal the provider keys the chats' rows still hold in plain text.
+    A row already sealed, or with no key, is left alone. On SQLite the pages the
+    keys stood on are wiped too, and so is the write-ahead log, or the file would
+    go on holding them."""
+    try:
+        from src.secret_storage import encrypt, is_encrypted
+        with engine.connect() as conn:
+            sqlite = conn.dialect.name == "sqlite"
+            if sqlite:
+                conn.execute(text("PRAGMA secure_delete=ON"))
+            else:
+                kind = next((c["type"] for c in inspect(conn).get_columns("sessions") if c["name"] == "headers"), None)
+                if isinstance(kind, JSON):
+                    conn.execute(text("ALTER TABLE sessions ALTER COLUMN headers TYPE TEXT USING headers::text"))
+            rows = conn.execute(text("SELECT id, headers FROM sessions WHERE headers IS NOT NULL "
+                                     "AND headers NOT IN ('{}', 'null', '') AND headers NOT LIKE 'enc:%'")).fetchall()
+            for sid, headers in rows:
+                if not is_encrypted(headers):
+                    conn.execute(text("UPDATE sessions SET headers = :h WHERE id = :id AND headers = :was"),
+                                 {"h": encrypt(headers), "id": sid, "was": headers})
+            conn.commit()
+            if rows:
+                if sqlite:
+                    conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)")).fetchall()
+                logger.info(f"Sealed the provider key kept with {len(rows)} chat(s)")
+    except Exception as e:
+        logger.warning(f"Sealing the chats' provider keys was skipped: {e.__class__.__name__}")
+
+
 def _migrate_encrypt_mcp_env():
     """Encrypt any plaintext `mcp_servers.env` blobs still in the table.
 
@@ -6972,6 +7076,8 @@ def _migrate_add_caldav_sync_columns():
             conn.execute("ALTER TABLE calendar_events ADD COLUMN remote_etag TEXT")
         if ev_columns and "caldav_sync_pending" not in ev_columns:
             conn.execute("ALTER TABLE calendar_events ADD COLUMN caldav_sync_pending TEXT")
+        if ev_columns and "remote_seen" not in ev_columns:
+            conn.execute("ALTER TABLE calendar_events ADD COLUMN remote_seen TEXT")
 
         cal_columns = [row[1] for row in conn.execute("PRAGMA table_info(calendars)").fetchall()]
         if cal_columns and "caldav_base_url" not in cal_columns:

@@ -638,13 +638,22 @@ def repair_prompt(checks: List[Dict[str, Any]]) -> str:
             "ending with your Report section.")
 
 
-def answer_so_far(answer: str) -> dict:
+def read_outside(steps: List[Dict[str, Any]]) -> bool:
+    """Whether a run's steps include a tool whose result armed its gate."""
+    from src.tool_capabilities import ResultIntegrity, capabilities_for_action
+    return any(s.get("kind") == "tool" and s.get("status") != "blocked"
+               and capabilities_for_action(s.get("tool"), s.get("detail")).result_integrity
+               is not ResultIntegrity.SYSTEM for s in steps or ())
+
+
+def answer_so_far(answer: str, *, from_outside: bool = False) -> dict:
     """The first pass's answer, handed to the repair pass as data: it may
-    quote mail or a page the run read, so it never arms the gate and is never
-    an instruction."""
+    quote mail or a page the run read, so it is never an instruction. The
+    repair pass is the same run, so when the first pass had read something
+    from outside (`read_outside`) its gate stays armed."""
     from src.prompt_security import untrusted_context_message
     return untrusted_context_message("your answer so far (this run)", (answer or "")[:ANSWER_MAX_CHARS],
-                                     arm_tool_gate=False)
+                                     arm_tool_gate=from_outside)
 
 
 # ── `P24-09` · the judge, second and optional ───────────────────────────────

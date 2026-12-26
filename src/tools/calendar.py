@@ -9,8 +9,10 @@ from src.owner_ids import owned as _owned  # `B2551`: account id first
 import json
 import logging
 import re
+from types import SimpleNamespace
 from typing import Dict, Optional
 
+from src.calendar_series import move_what_is_skipped, times_for_the_series
 from src.tools._common import _parse_tool_args
 from src.tool_utils import get_upload_handler
 from src.upload_handler import reserve_upload_references
@@ -647,6 +649,7 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
                 ev.location = args["location"]
             prev_span = (ev.dtend - ev.dtstart) if (ev.dtstart and ev.dtend) else None
             prev_all_day = bool(ev.all_day)
+            before = SimpleNamespace(dtstart=ev.dtstart, dtend=ev.dtend, rrule=ev.rrule, all_day=ev.all_day)
             _eff_all_day = (
                 args["all_day"] if args.get("all_day") is not None else ev.all_day
             )
@@ -676,6 +679,12 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
                     ev.dtend = _ensure_positive_duration(ev.dtstart, ev.dtend, True)
                 else:
                     ev.dtend, _eu = _parse_event_dt(args["dtend"])
+            # `B2943`: an edit made on one occurrence gives that one's times.
+            starts, ends = times_for_the_series(
+                before, uid, ev.dtstart if ev.dtstart != before.dtstart else None,
+                ev.dtend if ev.dtend != before.dtend else None, _eff_all_day)
+            ev.dtstart, ev.dtend = starts or ev.dtstart, ends or ev.dtend
+            move_what_is_skipped(ev, ev.dtstart - before.dtstart)
             if args.get("all_day") is not None:
                 ev.all_day = args["all_day"]
             # Tag/category + importance updates (any of these aliases).

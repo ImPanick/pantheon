@@ -27,6 +27,7 @@ from src.tool_capabilities import (
     POST_EXTERNAL_BLOCKED_EFFECTS,
     RUNG_BLOCKED_EFFECTS,
     TOOL_CLASSIFICATION_RECOGNISED,
+    ToolEffect,
     ToolRunSecurityContext,
     TrustRung,
     call_reasons,
@@ -375,11 +376,14 @@ def _gate_before_p7_02(context, tool_name, content):
     if context.approval_gate_bypassed and context.rung not in _ASKING_RUNGS:
         return True, None
     tainted = context.external_untrusted_context_seen
-    if not tainted and context.rung not in _ASKING_RUNGS:
-        return True, None
     capabilities = capabilities_for_action(tool_name, content)
+    # `B2942`: on the default rung a clean run asks before it deletes, and only then.
+    deleting = not tainted and context.rung not in _ASKING_RUNGS
+    if deleting and (not capabilities.known or tool_name == "host_shell"):
+        return True, None
     blocked = capabilities.effects & (
-        POST_EXTERNAL_BLOCKED_EFFECTS if tainted else RUNG_BLOCKED_EFFECTS
+        POST_EXTERNAL_BLOCKED_EFFECTS if tainted
+        else frozenset({ToolEffect.DESTRUCTIVE}) if deleting else RUNG_BLOCKED_EFFECTS
     )
     if capabilities.known and not blocked:
         return True, None
@@ -396,6 +400,7 @@ def _gate_before_p7_02(context, tool_name, content):
     why = (
         "External untrusted context has already influenced this run. "
         if tainted
+        else "What deletes or overwrites something waits for your yes. " if deleting
         else "This conversation is set to confirm every effectful action. "
     )
     # `B1670` added what in the call carries what tripped it, in the words a

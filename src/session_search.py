@@ -59,7 +59,7 @@ RRF_K = 60
 
 def _meaning_results(db, query: str, limit: int, owner: str | None, include_archived: bool,
                      restrict_owner: bool, include_legacy_owner: bool,
-                     report: dict | None) -> list[SessionSearchResult]:
+                     report: dict | None, without: tuple = ()) -> list[SessionSearchResult]:
     """`P9-15c`. The messages whose meaning is nearest `query`, read back from
     `chat_messages` through the keyword search's own filters — so a vector
     whose message is gone, archived, or someone else's finds nothing. Empty,
@@ -94,6 +94,8 @@ def _meaning_results(db, query: str, limit: int, owner: str | None, include_arch
     q = q.filter(~DBSession.name.like("SFT trace batch%"))
     if restrict_owner:
         q = _owner_filter(q, owner, include_legacy_owner)
+    if without:
+        q = q.filter(DBSession.id.notin_(without))
     found = {msg.id: (msg, name) for msg, name in q.all()}
     rows = [(found[mid][0], found[mid][1], _snippet(found[mid][0].content or "", ""))
             for mid in order if mid in found][:limit]
@@ -326,6 +328,7 @@ def _search_like(
     context_messages: int,
     restrict_owner: bool,
     include_legacy_owner: bool,
+    without: tuple = (),
 ) -> list[SessionSearchResult]:
     safe_q = _escape_like(query)
     q = (
@@ -343,6 +346,8 @@ def _search_like(
     q = q.filter(~DBSession.name.like("SFT trace batch%"))
     if restrict_owner:
         q = _owner_filter(q, owner, include_legacy_owner)
+    if without:
+        q = q.filter(DBSession.id.notin_(without))
     rows = q.order_by(DBChatMessage.timestamp.desc()).limit(limit).all()
     shaped = ((msg, session_name, _snippet(msg.content or "", query)) for msg, session_name in rows)
     return _rows_to_results(db, shaped, query, context_messages)
@@ -375,6 +380,7 @@ def _search_fts(
     context_messages: int,
     restrict_owner: bool,
     include_legacy_owner: bool,
+    without: tuple = (),
 ) -> list[SessionSearchResult] | None:
     fts_query = _sanitize_fts_query(query)
     if not fts_query or not _has_fts_table(db):
@@ -392,6 +398,11 @@ def _search_fts(
     params: dict[str, Any] = {"fts_query": fts_query, "limit": limit}
     if restrict_owner and owner is not None:
         params["owner"] = owner
+    without_clause = ""
+    if without:
+        names = [f"without_{i}" for i in range(len(without))]
+        params.update(zip(names, without, strict=True))
+        without_clause = "AND s.id NOT IN (" + ", ".join(f":{n}" for n in names) + ")"
 
     sql = text(
         f"""
@@ -404,6 +415,7 @@ def _search_fts(
         WHERE chat_messages_fts MATCH :fts_query
           {archived_clause}
           {owner_clause}
+          {without_clause}
           AND s.name NOT LIKE 'SFT trace batch%'
           AND m.role IN ('user', 'assistant')
           AND s.label_set IS NULL
@@ -441,6 +453,7 @@ def search_session_messages(
     include_legacy_owner: bool = True,
     db=None,
     report: dict | None = None,
+    for_a_chat: bool = False,
 ) -> list[SessionSearchResult]:
     """Search session transcripts by keyword (FTS5 when available, `LIKE`
     otherwise) and by meaning, in one list.
@@ -454,6 +467,9 @@ def search_session_messages(
     the answer is the keyword search exactly as before, and `report` — when
     given — carries `{"meaning": bool, "sentence": str}`, the sentence the
     search box shows the person.
+
+    `B2944`. `for_a_chat` is a search another chat makes, not the person at
+    their search box: it finds nothing said inside an airgapped Apollo space.
     """
     query = (query or "").strip()
     if not query:
@@ -468,6 +484,10 @@ def search_session_messages(
     try:
         # `P23-07` (`PERF-M-13`): both paths find hits without context; the
         # merged list gets its context once, below.
+        without: tuple = ()
+        if for_a_chat:
+            from src.apollo.spaces import sealed_chats
+            without = tuple(sealed_chats(db, owner))
         fts_results = _search_fts(
             db,
             query,
@@ -477,6 +497,7 @@ def search_session_messages(
             0,
             restrict_owner,
             include_legacy_owner,
+            without,
         )
         like_results = _search_like(
             db,
@@ -487,6 +508,7 @@ def search_session_messages(
             0,
             restrict_owner,
             include_legacy_owner,
+            without,
         )
         keyword: list[SessionSearchResult] = []
         seen: set[str] = set()
@@ -498,7 +520,7 @@ def search_session_messages(
             if len(keyword) >= limit:
                 break
         meaning = _meaning_results(db, query, limit, owner, include_archived,
-                                   restrict_owner, include_legacy_owner, report)
+                                   restrict_owner, include_legacy_owner, report, without)
         return _with_context(db, _fuse(keyword, meaning, limit), context_messages)
     finally:
         if owns_db:

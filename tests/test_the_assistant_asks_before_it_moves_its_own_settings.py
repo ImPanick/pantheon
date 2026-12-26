@@ -199,7 +199,10 @@ _NARROWINGS = [
 def test_narrowing_and_no_op_calls_are_not_asked_about(stored, start, content):
     stored(start)
     assert self_escalation_for("manage_settings", content) is None, content
-    assert ToolRunSecurityContext().decision_for("manage_settings", content).allowed is True
+    decision = ToolRunSecurityContext().decision_for("manage_settings", content)
+    # `B2942`: a reset forgets the value it had, so it asks as every deletion does.
+    assert decision.allowed is ('"reset"' not in content), decision.reason
+    assert "reach" not in (decision.reason or "")
 
 
 def test_a_value_that_is_not_a_mode_is_refused_rather_than_stored(stored):

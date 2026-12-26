@@ -19,6 +19,7 @@ import {
   _isCalBgImage, _calBgImageUrl, _calBgCss, _cssColor, _cssUrlEscape,
   _calReadableTextColor,
   _ds, _addDays, _shiftDT, _tzOffset, _localDateOf, _firstOccurrenceKey,
+  ownRuleOption,   // `B2943`
 } from './calendar/utils.js';
 import { BOARDS_CAL, boardHash, createBoardDates } from './calendar/boardDates.js';   // `B2713`
 
@@ -3032,6 +3033,7 @@ function _showEventForm(existing, defaultDate, defaultEndDate) {
         <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" ${existing?.rrule === 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' ? 'selected' : ''}>Weekdays</option>
         <option value="FREQ=MONTHLY" ${existing?.rrule === 'FREQ=MONTHLY' ? 'selected' : ''}>Monthly</option>
         <option value="FREQ=YEARLY" ${existing?.rrule === 'FREQ=YEARLY' ? 'selected' : ''}>Yearly</option>
+        ${ownRuleOption(existing?.rrule, _e)}
       </select>
       <textarea id="cal-f-desc" placeholder="Description" class="cal-input" rows="2">${_e(existing?.description || '')}</textarea>
       ${(() => {

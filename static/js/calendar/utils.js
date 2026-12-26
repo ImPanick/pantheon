@@ -234,3 +234,13 @@ export function _firstOccurrenceKey(ev) {
   }
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(start) ? start.slice(0, 16) : '';
 }
+
+// `B2943`. The repeat rules the event form has a name for. A rule from another
+// calendar app is seldom one of them ("weekly on Tuesday"); the form showed
+// "Does not repeat" for it, and saving a new title ended the series.
+const _NAMED_RULES = ['', 'FREQ=DAILY', 'FREQ=WEEKLY', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'FREQ=MONTHLY', 'FREQ=YEARLY'];
+
+export function ownRuleOption(rrule, esc) {
+  return _NAMED_RULES.includes(rrule || '') ? ''
+    : `<option value="${esc(rrule)}" selected>As it repeats now</option>`;
+}
