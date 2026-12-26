@@ -91,6 +91,15 @@ def _stored(db, acct: str) -> List[Dict[str, Any]]:
     return _decode(row.networks) if row else []
 
 
+def held(db, acct: str) -> List[Dict[str, Any]]:
+    """`_stored`, for a change that starts from it: the row is this session's until
+    it saves, or closes, so whoever comes second reads what the first one wrote."""
+    from core.database import PersonNetworks
+    db.query(PersonNetworks).filter(PersonNetworks.account == acct).update(
+        {"account": acct, "updated_at": PersonNetworks.updated_at}, synchronize_session=False)
+    return _stored(db, acct)
+
+
 def _vault_labels(db, acct: str) -> Dict[str, str]:
     """`{item id: label}` for the person's own vault — which links still point
     at something, and what the person (and their agent) call it."""

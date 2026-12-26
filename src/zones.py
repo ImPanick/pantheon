@@ -45,7 +45,6 @@ import ipaddress
 import json
 import logging
 import re
-import threading
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from src import networks as N
@@ -553,9 +552,6 @@ def words(e: Dict[str, Any], nets: List[N.Network]) -> str:
 
 # ── drawing them ─────────────────────────────────────────────────────────────
 
-_lock = threading.Lock()
-
-
 def drawer(owner: Optional[str], *, admin: bool) -> str:
     """Whose list a zone drawn here goes in: the install's for an admin, a
     person's own where an admin lets people have them, or ""."""
@@ -599,7 +595,7 @@ def _change(owner: Optional[str], *, admin: bool, work: Callable[[List[Dict[str,
         from src import person_networks as PN
         db = SessionLocal()
         try:
-            nets = PN._stored(db, PN.account(owner))
+            nets = PN.held(db, PN.account(owner))
             got = work(nets)
             PN.save(db, owner, nets)
             return got
@@ -608,9 +604,13 @@ def _change(owner: Optional[str], *, admin: bool, work: Callable[[List[Dict[str,
             raise ZoneRefused(e.sentence, e.status) from None
         finally:
             db.close()
-    from src.settings import load_settings, save_settings
-    with _lock:
-        settings = load_settings()
+    from core.shared_store import holding
+    from src import settings as S
+    # From the read to the write, so a zone another tab, another admin or another
+    # copy of Pantheon draws at the same moment is kept too.
+    with holding(S.SETTINGS_FILE):
+        S._invalidate_caches()
+        settings = S.load_settings()
         nets = settings.get("networks")
         nets = json.loads(nets) if isinstance(nets, str) and nets.strip() else list(nets or [])
         got = work(nets)
@@ -618,7 +618,7 @@ def _change(owner: Optional[str], *, admin: bool, work: Callable[[List[Dict[str,
         if problems:
             raise ZoneRefused(" ".join(problems))
         settings["networks"] = nets
-        save_settings(settings)
+        S.save_settings(settings)
     return got
 
 
