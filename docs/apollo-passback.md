@@ -66,6 +66,8 @@ everyday messages with neither, one was looked at and none was passed on.
 | Model | Clearly for Apollo (44): passed on · asked · kept | For the agent (58): kept · asked · passed on by mistake | A part for each (11): split · asked · whole to one | Nobody could tell (18): kept · asked · passed on |
 |---|---|---|---|---|
 | Gemma 4 E4B | 40 · 3 · 1 | 46 · 8 · 4 | 4 · 7 · 0 | 12 · 5 · 1 |
+| Qwen 3.5 4B | 33 · 9 · 1 | 47 · 9 · 2 | 8 · 3 · 0 | 14 · 4 · 0 |
+| Llama 3.2 3B | 21 · 8 · 15 | 54 · 1 · 3 | 0 · 5 · 6 | 18 · 0 · 0 |
 <!-- /results -->
 
 One set (87 messages, `test`) was measured with Gemma 4 before the last change and showed 5 of its 40
