@@ -289,11 +289,11 @@ class Handler(BaseHTTPRequestHandler):
         # `B2672`. The host's own off switch for changes: while
         # /etc/pantheon/hold exists, the one writer refuses, whoever asks.
         from netagent import change as host_change
-        if host_change.held():
+        body = self._body()
+        command = str(body.get("command") or "").strip()
+        if host_change.held() and not host_change.only_asks(command):
             self._send(403, {"allowed": False, "error": host_change.HELD, "held": True})
             return
-        body = self._body()
-        command = str(body.get("command") or "")
 
         def _execute(line: str, most: Optional[int] = None) -> Dict:
             return host_exec.run(
@@ -302,6 +302,7 @@ class Handler(BaseHTTPRequestHandler):
                 elevated=bool(body.get("elevated")),
                 timeout=most or body.get("timeout"),
                 cwd=(str(body.get("cwd")) if body.get("cwd") else None),
+                ceiling=max(host_exec.MAX_TIMEOUT, most or 0),      # a long job (`@long`) runs to its own end
             )
         # `B2728`. A change with a timer, and the word to keep it: each command
         # in it runs as any other does here, by the same policy.

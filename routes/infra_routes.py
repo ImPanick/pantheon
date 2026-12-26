@@ -519,6 +519,24 @@ def setup_infra_routes() -> APIRouter:
                 db.close()
         return await asyncio.to_thread(_db_work)
 
+    @router.get("/plans/{plan_id}/record")
+    async def plan_record(plan_id: str, request: Request):
+        """`B2922`. One plan as a page to file with the change it was for."""
+        user = require_user(request)
+
+        def _work():
+            from src import infra_record as K
+            db = SessionLocal()
+            try:
+                return K.one(db, user, plan_id)
+            finally:
+                db.close()
+        from src.infra import InfraRefused
+        try:
+            return await asyncio.to_thread(_work)
+        except InfraRefused as r:
+            return _refused(r.sentence, r.status)
+
     @router.post("/plans/{plan_id}/back")
     async def put_plan_back(plan_id: str, request: Request):
         from src import infra as I

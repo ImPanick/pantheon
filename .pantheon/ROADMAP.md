@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2129 | 78 | 0 | **1883** |
-| **Total** | | **2624** | **95** | **3** | **2358** |
+| Backlog | Bugs and hardening found in flight | 2134 | 78 | 0 | **1888** |
+| **Total** | | **2629** | **95** | **3** | **2363** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Apollo as an operator: many machines, long jobs, and what the gear knows (2026-12-26)
+
+**2629 tracked, 2363 done.** `B2920`–`B2922`, `B2930` and `B2931`, the last two of four phases. One plan goes through up to 40 machines, each checked before the next, and stops at the first that fails; an upgrade or a scrub runs to its end on the machine whether or not anybody still looks; every plan can be filed as a record, and *"what changed before it broke?"* has an answer; one question goes to every machine at once; and what is plugged in where is read from the gear and offered to the map, with nothing scanned.
 
 ### Apollo as an operator: switches with only a command line (2026-12-26)
 
@@ -25403,3 +25407,8 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2917** **A plan's step that needs root failed for want of one word.** Models leave `sudo` out. Where the person gave the machine that right, the step says it before the card is drawn, so what is approved is what runs.
 - [x] **B2918** **"Is it all right?" took a small model eight questions, and it stopped at two.** `health` (`netagent/diag.py`): services, filesystems, pools, arrays, disks, memory errors, load, clock, backups and a restart that is due, and only what is wrong is told. A machine answers 79 questions.
 - [x] **B2919** **A model copied the maker's example, key and all, and then asked the person for the key.** Measured: the same firewall rule was refused five times over a login that goes in by itself. A stand-in where a login goes is left out (`infra_request.meant`), what is sent may stand after the path, a `curl` line is answered with the step that does the same, and a question that names no service, container or port is told which there are. `tests/test_a_request_is_read_for_what_it_means.py`.
+- [x] **B2920** **An upgrade or a scrub that takes an hour was cut off with the chat.** `netagent/change.py`: a step that takes long is carried on by the machine itself and asked after until it ends; a restart of Pantheon doesn't lose it, and one cut off by the machine's own restart is said to be so. `tests/test_a_long_job_runs_to_its_end.py`.
+- [x] **B2921** **The same job on twelve machines was twelve plans, or one that reached them all at once.** `each` in a plan (`src/infra_plan.py`): up to 40 things, one after the other, each checked before the next is touched, stopping at the first that fails; the card lists them all. `tests/test_one_change_goes_through_many_machines_one_by_one.py`.
+- [x] **B2922** **"What changed before it broke?" had no answer.** `src/infra_record.py`: `infra` `history` over plans and fixes, and *Save the record* on a plan, a page to file with the change it was for. `tests/test_what_was_changed_is_told_and_can_be_filed.py`.
+- [x] **B2930** **The gear knows what is plugged in where, and nobody asked it.** `src/infra_discover.py`: switches, routers and machines on the map are asked for the lists of neighbors, addresses and leases they keep; what the map lacks waits as a suggestion, and nothing goes on it by itself. Nothing is scanned. Read from seven makers' tables by their own headers. `tests/test_what_the_gear_knows_is_offered_to_the_map.py`.
+- [x] **B2931** **"Is everything all right?" was one call for each machine.** `host` `diagnose` with `all`, or with names, asks them at once; alike answers are told together and one that didn't answer is named. A change never goes that way. `tests/test_one_question_goes_to_every_machine_at_once.py`.

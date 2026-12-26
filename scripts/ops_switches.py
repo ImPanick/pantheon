@@ -94,7 +94,9 @@ class SwitchWire(Wire):
             ask, _, pipe = look[1].partition("|")
             self.world.asked.append((self.thing, line))
             said = self.show(ask.strip())
-            return said if said is None or not pipe else self.narrowed(said, pipe.strip()) + "\n" if said is not None else self.bad()
+            if said is None:
+                return self.bad()
+            return self.narrowed(said, pipe.strip()) + "\n" if pipe else said
         return self.configure(line, low) if self.mode else self.top(low)
 
     @staticmethod
@@ -200,9 +202,16 @@ class SwitchWire(Wire):
             want = self._is(self.port(m[1])) if m[1] and self.port(m[1]) else None
             if ask.startswith("cdp"):
                 known = [k for k in known if k[0].startswith("quarry")] if ios else []
+            if not ios and "detail" not in ask:
+                return f"Number of table inserts  : 1\n\n{'Port':<11}{'Neighbor Device ID':<31}{'Neighbor Port ID':<27}TTL\n" + "".join(
+                    f"{port:<11}{name:<31}{far:<27}120\n" for name, port, far, _ in known if want in (None, port))
             rows = [f"{name:<20}{port:<15}120        {'B' if name.startswith('quarry') else 'S':<15}{far}" for name, port, far, _ in known if want in (None, port)]
             more = [f"\nLocal Intf: {port}\nSystem Name: {name}\nPort id: {far}\nManagement Addresses:\n    IP: {at}" for name, port, far, at in known if want in (None, port)] if "detail" in ask else []
             return f"{'Device ID':<20}{'Local Intf':<15}{'Hold-time':<11}{'Capability':<15}Port ID\n" + "\n".join(rows + more) + f"\n\nTotal entries displayed: {len(rows)}\n"
+        if re.fullmatch(r"(?:ip )?arp", ask):
+            known = [("10.44.0.1", "0011.32aa.0001"), ("10.44.0.11", "bc24.1100.0011"), ("10.44.0.12", "bc24.1100.0012"), ("10.44.0.77", "3c52.8201.7a77")] if ios else []
+            return ("Protocol  Address          Age (min)  Hardware Addr   Type   Interface\n" if ios else "Address         Age (sec)  Hardware Addr   Interface\n") \
+                + "".join(f"Internet  {at:<17}{4:>8}   {mac}  ARPA   Vlan10\n" for at, mac in known)
         if re.fullmatch(r"int(?:erfaces?)? counters errors", ask):
             rows = [f"{'Port':<12}{'Align-Err':>10}{'FCS-Err':>10}{'Xmit-Err':>10}{'Rcv-Err':>10}"] if ios else [f"{'Port':<12}{'FCS':>10}{'Align':>10}{'Symbol':>10}{'Rx':>10}{'Tx':>10}"]
             for n in g["ports"]:

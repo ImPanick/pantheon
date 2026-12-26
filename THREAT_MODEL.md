@@ -254,6 +254,13 @@ admin at a screen, with that in the audit, and reach a model only as lines that 
 way of writing a secret that no pattern here knows would be shown. The login has whatever rights the device gives it. With an older key exchange, allowed on one device by a person, a
 recording may be read one day.
 
+**One plan for many machines, and jobs that outlast it (`B2920`–`B2922`, `B2930`, `B2931`).** A plan with “each” is held to every rule
+once for every machine, names on its card what each one is on the map, and is never typed on a console. A value one machine gave,
+such as the number of a rule, is used on that machine only. A long job runs under the same guard, hold and account as any change,
+and pressing *Stop* does not end it: the plan says so, and nothing is put back under it while it runs or while its machine can't
+say. What gear says of its neighbors is written by whatever is plugged in. It is offered to the person, twenty at a time, and never
+put on the map by itself. Commands in the history and in a saved record are shown without the passwords a pattern here knows.
+
 **Zones a person draws (`B2797`–`B2799`, `B2786`–`B2789`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
 into and out of it. Every step and way back of a plan is read against them, and with one drawn, a change to a filter, a
 route, a tunnel, a link or a VLAN, to a device those stand on, or by a command that hides what it runs, happens only in a plan

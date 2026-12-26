@@ -380,6 +380,11 @@ def short(text: str, find: str = "") -> str:
 
 async def ask(owner: Optional[str], entry: Dict[str, Any], raw: Any, *, find: str = "", agent: Optional[str], session_id: Optional[str]) -> str:
     """`infra read` with `say`: up to a few lines that only look, in one session."""
+    return "\n\n".join(f"`{line}`:\n" + short(said, find) for line, said in await looks(owner, entry, raw, agent=agent, session_id=session_id))
+
+
+async def looks(owner: Optional[str], entry: Dict[str, Any], raw: Any, *, agent: Optional[str], session_id: Optional[str]) -> List[Tuple[str, str]]:
+    """Each line that only looks, with all it said. Every one is held to that here, and written in the audit."""
     c = await asyncio.to_thread(load, owner, entry["id"], agent=agent, for_agent=True)
     problem = usable(c.entry["name"], _state(c))
     if problem:
@@ -402,13 +407,13 @@ async def ask(owner: Optional[str], entry: Dict[str, Any], raw: Any, *, find: st
         async with session(c, owner=owner, who="Apollo", agent=agent, session_id=session_id) as s:
             for text in lines:
                 said = await s.look(text)
-                out.append(f"`{text}`:\n" + short(said, find))
+                out.append((text, said))
     except ConsoleRefused as e:
         outcome = e.sentence[:300]
         raise
     finally:
         await asyncio.to_thread(C._audit, "line_look", owner, c.entry, {"line": "; ".join(lines), "outcome": outcome}, agent)
-    return "\n\n".join(out)
+    return out
 
 
 LOOKS = {**{k: v.replace("On this console it is", "Here it is") for k, v in C.LOOKS.items()}}

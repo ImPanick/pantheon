@@ -520,7 +520,10 @@ export function createNetworkRoom(host) {
           surface.took(await Store.ask('POST', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/back`));
         }));
       }
-      acts.append(_press('Close', () => { _shut = p.id; _plan = null; _planSig = ''; _drawPlan(); surface.redraw(); }));
+      acts.append(_press('Save the record', async () => {
+        const got = await Store.ask('GET', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/record`);
+        if (got.ok) Store.saveText(got.data); else surface.say(got.sentence);
+      }), _press('Close', () => { _shut = p.id; _plan = null; _planSig = ''; _drawPlan(); surface.redraw(); }));
     }
     parts.plan.replaceChildren(head, ...(p.said ? [el('p', 'net-plan-said', p.said)] : []),
       planCard(p, { pick: (id) => { if (surface.entry(id)) { surface.select(id); surface.map().reveal(id); } } }), acts);

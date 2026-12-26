@@ -2417,6 +2417,25 @@ can't sign in again within two minutes, the machine undoes it alone. A web API h
 no such timer. The card says when a step has none, so have another way in to that
 box before you press *Go*.
 
+**The same job on many machines.** *"Update all the web servers, one at a time."* One plan names up to 40 of them. The first
+is done and checked before the second is touched, and it stops at the first that fails, so a bad update reaches one machine
+and not forty. The card lists them all, with how far it got.
+
+**Jobs that take long.** An upgrade, a copy or a scrub can run for hours. The machine carries it on by itself, so closing
+the chat, pressing *Stop* or restarting Pantheon doesn't cut it off. Apollo waits for its end before the next step. If the
+plan was stopped meanwhile, the steps after it don't run, and *Put it back* waits until the job has ended.
+
+**What changed?** *"What changed on the file server this week?"* lists every plan and fix with the day, who approved it and
+how it ended. *Save the record* on a plan keeps it as a page: what was planned, what each step did, what proved it, and
+how it goes back.
+
+**Is everything all right?** One question can go to every machine at once: *"is everything healthy?"*, *"which of them still
+run the old firmware?"*, *"can they all reach the new DNS server?"* A machine that didn't answer is named.
+
+**What is plugged in where.** *"Find out what is connected to what."* Switches, routers and machines already keep a list of
+their neighbors, and Apollo asks the ones on your map for it. What the map lacks waits there as a suggestion for you to add
+or dismiss. It also names addresses in use that nothing on the map has. Nothing is scanned.
+
 **What it does not do.** A login for a web API can do whatever that API lets it,
 so make one with no more rights than you want a plan to have. A setup script from
 before this page has no timer: press *Set up again* on that machine, or run the
