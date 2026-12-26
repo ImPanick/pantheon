@@ -128,7 +128,9 @@ this sense: an agent says so and never switches it on.
 **A job on the watched screen (`B2760`).** Asked for in the VM, a job is typed on a display its person, an admin and
 an invited pair can see. So the login tools that hand a command a vault secret (`shell_with_login`) are off for that job,
 no tool types a vault value on the screen, and the agent is told to stop at a password and have the person take over.
-Commands that delete or overwrite ask when they are typed on the screen as they do in a shell.
+Commands that delete or overwrite ask when they are typed on the screen as they do in a shell, and one typed in parts
+over a turn is read whole. *Not covered*: a command put together another way (pasted, picked from the shell's history,
+or written to a file and run), or in parts across two turns.
 
 **The backend switch and the host's Docker (`B1478`).** Where the operator added `docker/host-docker.yml` — the
 The Forge's opt-in, broad control of the host's Docker daemon — an admin's *Backend* choice also starts that backend's

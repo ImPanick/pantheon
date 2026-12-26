@@ -417,6 +417,54 @@ def test_a_deleting_command_typed_on_the_screen_asks_as_it_does_in_a_shell(text,
     assert ctx.decision_for("computer", json.dumps({"action": "type", "text": text})).allowed is not asks
 
 
+@pytest.mark.parametrize("steps,asks", [
+    ([("type", "r"), ("type", "m -rf ~/work\n")], True),
+    ([("type", "rm"), ("key", "space"), ("type", "-rf ~/work")], True),
+    ([("type", "git reset --ha"), ("key", "r d")], True),
+    ([("key", "l s Return"), ("key", "ctrl+l")], False),
+    ([("key", "r m space n o t e s Return")], True),
+    ([("type", "ls -la"), ("key", "Return"), ("type", "cd ~/work\n")], False),
+    ([("type", "echo r"), ("key", "ctrl+c"), ("type", "m x")], False),
+    ([("type", "Dear Bob, "), ("type", "please delete the old file.")], False),
+])
+def test_a_command_typed_in_parts_is_read_whole(steps, asks):
+    from src.run_files import RunFiles, bind_run_files, note_typed
+    from src.tool_capabilities import ToolRunSecurityContext
+    ctx = ToolRunSecurityContext(workstation_lift=True, workstation_lookup=lambda tool, content: True,
+                                 files=RunFiles())
+    ctx.external_untrusted_context_seen = True
+    bind_run_files(ctx.files)
+    allowed = []
+    for action, text in steps:
+        call = {"action": action, "text" if action == "type" else "keys": text}
+        allowed.append(ctx.decision_for("computer", json.dumps(call)).allowed)
+        note_typed(action, text)
+    bind_run_files(None)
+    assert all(allowed) is not asks
+
+
+def test_a_command_the_person_allowed_is_sent_without_asking_again(host):
+    """The screen's own steps keep the line, a card's resumed run has it, and
+    Enter on what was asked about when it was typed is not a second card."""
+    from src.run_files import RunFiles, bind_run_files
+    from src.tool_capabilities import ToolRunSecurityContext
+    files = RunFiles()
+    computer("screenshot")
+
+    async def steps():
+        bind_run_files(files)
+        for step in ({"action": "type", "text": "cd site\nrm "}, {"action": "type", "text": "-rf build"}):
+            out = await ComputerTool().execute(json.dumps(step), {"owner": "ada", "session_id": "s1"})
+            assert out["exit_code"] == 0, out
+    run(steps())
+    assert files.typed == "rm -rf build"
+    ctx = ToolRunSecurityContext(workstation_lift=True, workstation_lookup=lambda tool, content: True,
+                                 files=RunFiles(carried=files.carried()))
+    ctx.external_untrusted_context_seen = True
+    assert not ctx.decision_for("computer", json.dumps({"action": "type", "text": "/old"})).allowed
+    assert ctx.decision_for("computer", json.dumps({"action": "key", "keys": "Return"})).allowed
+
+
 def test_the_card_says_what_it_does():
     assert command_line(json.dumps({"action": "reboot"})) == "restart the VM"
     assert command_line(json.dumps({"action": "power_on", "screen": "phone"})) == "turn the VM on"

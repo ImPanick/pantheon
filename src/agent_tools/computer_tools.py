@@ -653,6 +653,9 @@ class ComputerTool:
                     fields = {k: v for k, v in fields.items() if k not in ("x", "y")}
                 answer = await client.input(account, action, screenshot_after=True, **fields)
                 shot = answer.get("screenshot")
+                if action in ("type", "key"):
+                    from src.run_files import note_typed
+                    note_typed(action, fields.get("text" if action == "type" else "keys"))
         except WorkstationError as e:
             desktop_activity.finish(account, drawn, False)
             if e.code == "busy":
