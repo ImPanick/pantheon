@@ -3,6 +3,7 @@ from src.owner_ids import owned as _owned  # `B2551`: account id first
 from src.document_provenance import after_agent_edit  # `B1325`
 from src.row_hold import take
 from typing import Any, Dict, List, Optional
+import asyncio
 import contextvars
 import logging
 import re
@@ -820,7 +821,7 @@ class UpdateDocumentTool:
             current_text = doc.current_content or ""
             if not is_email_doc and known is not None and known != current_text:
                 from src.code_claims import merge_onto
-                merged = merge_onto(known, current_text, new_content)
+                merged = await asyncio.to_thread(merge_onto, known, current_text, new_content)
                 merged_since = merged != new_content
                 new_content = merged
 

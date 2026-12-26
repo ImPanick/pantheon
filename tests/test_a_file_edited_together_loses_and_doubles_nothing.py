@@ -226,6 +226,66 @@ def test_a_big_file_with_alike_lines_is_compared_quickly(a, b):
     assert time.process_time() - started < 6
 
 
+def _nest(n):
+    a = [f"{x}\n" for k in range(n) for x in (k + 1, k)]
+    return "".join(a), "".join(x for k in range(0, len(a), 2) for x in (a[k + 1], a[k]))
+
+
+@pytest.mark.parametrize("a,b", [
+    ("\n}\n" * 995, "}\n\n\n" * 663),                                   # 4 KB of blank lines and braces
+    (_lines(random.Random(1), 1900), _lines(random.Random(2), 1900)),
+    _nest(20_000),
+    ("".join(f"k{n}\n" + "a, " * 900 + "\n" for n in range(50)), "".join(f"k{n}\n" + "a; b " * 600 + "\n" for n in range(50))),
+])
+def test_no_two_texts_take_long_to_compare(a, b):
+    started = time.process_time()
+    assert LV.apply_edits(a, LV.diff(a, b)) == b
+    assert time.process_time() - started < 2
+
+
+def test_many_changes_on_both_sides_merge_quickly():
+    lines = [f"{n} foo bar\n" for n in range(30_000)]
+    ours = "".join(x.replace("foo", "baz") if n % 2 else x for n, x in enumerate(lines))
+    theirs = "".join(x.replace("bar", "qux") if n % 2 else x for n, x in enumerate(lines))
+    started = time.process_time()
+    got = LV.apply_edits(ours, LV.merge3("".join(lines), ours, theirs))
+    assert time.process_time() - started < 5
+    assert got.count("foo bar") == 15_000 and "29999 baz" in got and "29999 baz bar" not in got
+
+
+def test_a_small_change_in_alike_lines_stays_small():
+    a = _lines(random.Random(4), 1500).splitlines(keepends=True)
+    b = a[:]
+    b[100] = "Q\n"
+    del b[1200]
+    edits = LV.diff("".join(a), "".join(b))
+    assert LV.apply_edits("".join(a), edits) == "".join(b)
+    assert sum(t - f + len(ins) for f, t, ins in edits) < 60
+
+
+def test_others_go_on_while_a_file_is_compared(monkeypatch):
+    """The comparing is done beside the loop, whoever made the change."""
+    import threading
+    on = []
+    real = LV.diff
+    monkeypatch.setattr(LV, "diff", lambda a, b: on.append(threading.current_thread() is threading.main_thread()) or real(a, b))
+
+    async def go():
+        disk = _Disk({PATH: "one\ntwo\n"})
+        await _join(disk, "ann", "ea", autosave=False)
+        disk.files[PATH] = b"one\ntwo\nthree\n"
+        await LV.check_disk(LV.doc_for("acct", PATH), force=True)
+        turn = LV.AgentTurn("acct", "chat", "Code chat")
+        await turn.__aenter__()
+        await _push("ann", "ea", 1, 0, "zero\n", 14)
+        await LV.save("acct", PATH, user="ann", client_id="ea")
+        disk.files[PATH] = b"zero\none\ntwo\nfour\n"
+        await turn.finish([PATH])
+        assert LV.doc_for("acct", PATH).text == "zero\none\ntwo\nfour\n"
+    asyncio.run(go())
+    assert on and not any(on)
+
+
 def test_replacing_everywhere_in_a_big_file_is_quick():
     text = "é" + "foo bar\n" * 60_000
     changes = [1] + [p for _ in range(20_000) for p in ([3, "baz"], 5)] + [40_000 * 8]
