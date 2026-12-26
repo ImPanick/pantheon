@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2129 | 78 | 0 | **1883** |
-| **Total** | | **2624** | **95** | **3** | **2358** |
+| Backlog | Bugs and hardening found in flight | 2134 | 78 | 0 | **1888** |
+| **Total** | | **2629** | **95** | **3** | **2363** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Recovers cleanly, installs first time (2026-12-26)
+
+**2629 tracked, 2363 done.** `B2940`–`B2944`, five faults a test against other harnesses found, each fixed for the general case and not for the example it was found on: a tool call nobody could read, a model that no longer takes what Pantheon sends, a cached answer to another question, a coding agent's unreviewed writes, and a reply lost to a restart. The start on a host without IPv6 (`B2755`) and the install lines that fall back to building (`B2750`) were tried from a fresh clone.
 
 ### Apollo as an operator: switches with only a command line (2026-12-26)
 
@@ -25403,3 +25407,8 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2917** **A plan's step that needs root failed for want of one word.** Models leave `sudo` out. Where the person gave the machine that right, the step says it before the card is drawn, so what is approved is what runs.
 - [x] **B2918** **"Is it all right?" took a small model eight questions, and it stopped at two.** `health` (`netagent/diag.py`): services, filesystems, pools, arrays, disks, memory errors, load, clock, backups and a restart that is due, and only what is wrong is told. A machine answers 79 questions.
 - [x] **B2919** **A model copied the maker's example, key and all, and then asked the person for the key.** Measured: the same firewall rule was refused five times over a login that goes in by itself. A stand-in where a login goes is left out (`infra_request.meant`), what is sent may stand after the path, a `curl` line is answered with the step that does the same, and a question that names no service, container or port is told which there are. `tests/test_a_request_is_read_for_what_it_means.py`.
+- [x] **B2940** **One tool call with a slip in its JSON ended the turn.** The answer was empty and nobody was told why. The call now goes back to the model with what was wrong and where, for a structured call and for one written in the reply's text (`src/tool_schemas.py`, `src/tool_parsing.py`, `src/agent_loop.py`), and a model that keeps making it stops with a sentence that says so. `tests/test_a_call_that_cannot_be_read_goes_back_to_the_model.py`.
+- [x] **B2941** **A new model answered nothing until Pantheon learned what its maker had stopped taking.** Newer Claude models refuse a temperature, GPT-6 refuses `max_tokens`, Kimi fixes its own sampling, and each reasons inside the length it was given, so a scheduled task or a research step could spend it all and return nothing. The rules live in one file and go by the version in the name (`src/model_request_rules.py`), a length no person set leaves room to reason, and a field that any other provider refuses by name is left out, sent again once and remembered for that model. Context windows and prices for the current models are in. `tests/test_a_new_model_answers_whatever_its_maker_stopped_taking.py`.
+- [x] **B2942** **The reasoning cache could answer a question it had no answer for.** A stored conclusion holds under a condition; nothing checked it, so a question that only looked alike got it. The condition is checked against the question asked, and what cannot be checked goes to the model. *Automatic* now starts by watching (Shadow) and answers only where it has shown it would be right (`src/reasoning_cache/gate.py`, `src/reasoning_cache/invoke.py`). `tests/test_the_cache_answers_only_what_an_entry_is_for.py`.
+- [x] **B2943** **What an outside coding agent wrote with its own tools never came up for review.** Claude Agent and Codex say only that a step finished. The project is asked instead: what differs from the checkpoint waits for Accept or Deny, also after a stop or a crash, and what the person saves meanwhile stays theirs. Both are put in their mode that asks before each edit (`src/code_acp.py`). `tests/test_an_outside_agents_own_writes_are_reviewed.py`.
+- [x] **B2944** **A restart in the middle of a reply lost all of it.** With a page open the server waited for the reply to end, and Docker killed it first. Told to stop, it now gives the replies in progress six seconds and saves each as far as it got, before anything they lean on goes (`src/agent_runs.py`, `app.py`). `tests/test_a_restart_keeps_the_reply_in_progress.py` stops a real server.

@@ -230,7 +230,13 @@ What holds it to Pantheon's rules:
   "stop asking" rule it offers for Pantheon's own steps. Whatever you answer,
   the agent is only ever told *allow once*, so it asks again next time.
 - **Each is started in its own asking mode** where it has one (OpenCode asks
-  before edits, commands and fetches; Goose runs in approve mode).
+  before edits, commands and fetches; Goose runs in approve mode; Codex and
+  Claude Agent are put in the mode that asks before each edit).
+- **Whatever it changes waits for you to Accept or Deny**, also what it wrote
+  with its own tools and told nobody about: after each step and at the end of
+  each message Pantheon looks at the project itself. That holds when you stop
+  it or it crashes. What you save in the editor meanwhile stays yours; a file
+  you change in the terminal while it works is listed with its changes.
 - **A checkpoint is taken before each message**, so its changes can be put
   back from the Changes view.
 - **Its network is your workstation's**, behind the workstation's gate.
@@ -238,6 +244,7 @@ What holds it to Pantheon's rules:
   when you pick another agent, or when the window closes. Nobody else sees
   them.
 
-An agent that changes files with its own built-in tools without asking first
-cannot be held this way: that is why each is started in its asking mode, and
-why the checkpoint is there.
+An agent that runs a command or changes a file with its own built-in tools
+without asking first cannot be stopped beforehand: that is why each is started
+in its asking mode, and why what it changed is reviewed afterwards. The review
+covers the project's files, not what a command did outside the project.

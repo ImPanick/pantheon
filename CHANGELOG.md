@@ -856,6 +856,20 @@ the next one is cut.
 
 ### Fixed
 
+- **A tool call with a slip in it no longer ends the turn** (2026-12-26, `B2940`). The model is told what
+  was wrong and tries again, where before you got an empty reply.
+- **The newest models answer** (2026-12-26, `B2941`). Current Claude, GPT-6 and Kimi models refuse
+  settings older ones took, so chats, scheduled tasks and research on them failed or came back empty. A
+  setting any provider refuses is now left out and the request sent again, and their context sizes and
+  prices are right.
+- **The reasoning cache checks that an answer fits the question** (2026-12-26, `B2942`). A question that
+  only looked like an earlier one could get that one's answer. On *Automatic* the cache now watches
+  first and answers once it has shown it would be right.
+- **What an outside coding agent changes always waits for your review** (2026-12-26, `B2943`), also what
+  Claude Agent and Codex write with their own tools, and after a stop or a crash.
+  [What holds an outside agent to your rules](docs/acp.md#outside-agents-in-the-code-window).
+- **A restart in the middle of a reply keeps what was written** (2026-12-26, `B2944`). A short reply
+  finishes first.
 - **Going to another board as a card closed could leave you on the old one.** The card's
   drawer says it closed a moment after it does, and the page then wrote the old board's
   address over the new one.
