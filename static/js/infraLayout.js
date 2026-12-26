@@ -29,7 +29,7 @@ export const ZONE_GAP = 56;
 export const PER_ROW = 5;
 export const LINE_W = 1500;    // zones wrap to a new line past this
 
-/** What a zone nobody is in yet is drawn as (`B2801`). */
+/** What a zone nobody is in yet is drawn as (`B2787`). */
 export const EMPTY_W = 230;
 export const EMPTY_H = 120;
 
@@ -117,7 +117,7 @@ const hits = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && 
  *  `nodes` is outermost first, so a later one is drawn on what it is in; each is
  *  `{id, e, x, y, w, h, depth, box, root}`. `networks`, as the server lists them,
  *  adds the zones that were drawn and hold nothing yet, what each is kept from,
- *  and `zoneLines`, what may talk to what (`B2801`). */
+ *  and `zoneLines`, what may talk to what (`B2787`). */
 export function layoutMap(entries, { ignorePlaces = false, networks = [] } = {}) {
   const roots = treeOf(entries || []);
   const placed = [];
@@ -272,7 +272,7 @@ export function zoneAt(zones, p) {
   return zones.filter((z) => p.x >= z.x && p.x <= z.x + z.w && p.y >= z.y && p.y <= z.y + z.h).sort((a, b) => a.w * a.h - b.w * b.h)[0] || null;
 }
 
-/** What is known of a zone on the real network (`B2802`), in a word or two. A
+/** What is known of a zone on the real network (`B2788`), in a word or two. A
  *  drawing is never said to be so until something says that it is. */
 export const STANDS = { not_yet: 'not in place yet', leaks: 'not holding', holds: 'holds', partly: 'checked in part', unchecked: 'not checked' };
 

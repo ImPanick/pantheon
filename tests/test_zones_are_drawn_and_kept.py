@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2797`-`B2800`: zones drawn on the Network page, what may talk to what, and
+"""`B2797`-`B2799`, `B2786`: zones drawn on the Network page, what may talk to what, and
 Apollo held to it.
 
 The owner, 2026-12-25: *"need to be able to build the network stuff around adding

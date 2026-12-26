@@ -130,7 +130,7 @@ export function createNetworkRoom(host) {
   let _box = null;          // the name being given to something just dropped
   let _shelfSig = '';
   let _about = null;        // the thing chosen, which Apollo is told of
-  let _aboutZone = '';      // or the zone (`B2801`)
+  let _aboutZone = '';      // or the zone (`B2787`)
   let _plan = null;         // the plan shown: one that waits or runs, or one picked to read
   let _planSig = '';
   let _shut = '';           // the plan the person closed
@@ -318,7 +318,7 @@ export function createNetworkRoom(host) {
       if (!r.ok) { ending = false; why.textContent = r.sentence; why.hidden = false; return; }
       close();
       surface.took(r, { undo: `Added “${body.name}”.` });
-      // Dropped in a zone its address does not already say (`B2801`).
+      // Dropped in a zone its address does not already say (`B2787`).
       const landed = r.data.entries.find((e) => e.id === r.data.entry);
       if (zone && !(landed.network && landed.network.name === zone)) surface.took(await putInZone(r.data.entry, zone));
       surface.select(r.data.entry);
@@ -341,7 +341,7 @@ export function createNetworkRoom(host) {
     form.style.top = `${Math.max(8, Math.min(at.y - room.top, room.height - form.offsetHeight - 8))}px`;
   }
 
-  let _drawing = false;     // the next drag draws a box (`B2802`)
+  let _drawing = false;     // the next drag draws a box (`B2788`)
 
   function _boxing(on) {
     _box?.close();
@@ -382,7 +382,7 @@ export function createNetworkRoom(host) {
     _drift(data.drawing);
   }
 
-  // ── what is drawn and not so (`B2802`) ────────────────────────────────────
+  // ── what is drawn and not so (`B2788`) ────────────────────────────────────
   //
   // A drawing is finished when it rests: every change starts the wait again, one
   // that is undone leaves nothing to do, and Wait stops it. Then Apollo is asked,
@@ -520,10 +520,7 @@ export function createNetworkRoom(host) {
           surface.took(await Store.ask('POST', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/back`));
         }));
       }
-      acts.append(_press('Save the record', async () => {
-        const got = await Store.ask('GET', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/record`);
-        if (got.ok) Store.saveText(got.data); else surface.say(got.sentence);
-      }), _press('Close', () => { _shut = p.id; _plan = null; _planSig = ''; _drawPlan(); surface.redraw(); }));
+      acts.append(_press('Close', () => { _shut = p.id; _plan = null; _planSig = ''; _drawPlan(); surface.redraw(); }));
     }
     parts.plan.replaceChildren(head, ...(p.said ? [el('p', 'net-plan-said', p.said)] : []),
       planCard(p, { pick: (id) => { if (surface.entry(id)) { surface.select(id); surface.map().reveal(id); } } }), acts);

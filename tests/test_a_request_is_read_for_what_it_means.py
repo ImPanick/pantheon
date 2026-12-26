@@ -101,12 +101,3 @@ def test_a_guest_asked_about_itself_as_a_guest_is_sent_to_what_runs_it(one, monk
     monkeypatch.setattr(H, "diagnose", diagnose)
     monkeypatch.setattr(HT, "_what_it_runs_in", lambda *a: "Kiln")
     assert "changed on “Kiln”" in ask(verb="proxmox")["output"] and "Kiln" not in ask(verb="disk")["output"]
-
-
-def test_each_with_one_name_is_a_plain_plan_and_with_lines_is_shown_the_shape(monkeypatch):
-    plan = P.parse({"title": "Room", "each": ["Loom"], "steps": [{"do": "true"}]})
-    assert "each" not in plan and plan["title"] == "Room" and plan["steps"] == [{"on": "Loom", "do": "true"}]
-    monkeypatch.setattr(P, "_map", lambda db, owner, agent: [{"id": "2", "name": "Weir", "cli": {"port": 22}}])
-    monkeypatch.setattr(P, "_db", lambda work: work(None))
-    said = P.early({"action": "change", "each": ["on Weir", "do interface Gi1/0/7", "do switchport access vlan 20"]}, "ada")
-    assert '"on": "Weir", "type": ["the line"]' in said

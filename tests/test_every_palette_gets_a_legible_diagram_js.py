@@ -228,7 +228,7 @@ def test_the_measurement_still_has_all_sixteen_palettes_and_both_schemes(palette
     assert set(mermaid_schemes) >= {"light", "dark", "unset"}, sorted(mermaid_schemes)
     for name, got in mermaid_schemes.items():
         assert got["ink"]["lineColor"], (name, got["ink"])
-        assert got["securityLevel"] == "loose", (name, got)
+        assert got["securityLevel"] == "strict", (name, got)
 
 
 def test_every_palette_gets_a_theme_mermaid_actually_has(mermaid_report, mermaid_schemes):

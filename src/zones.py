@@ -23,7 +23,7 @@ because a model was told to or did not think of it. So:
   3. a zone Apollo is not let into is closed to Pantheon's own connections and,
      by the kernel, to every command in a workstation (`networks.closed_ranges`).
 
-THE DRAWING IS WHAT THE PERSON WANTS (`B2802`). The same day: *"The moment that
+THE DRAWING IS WHAT THE PERSON WANTS (`B2788`). The same day: *"The moment that
 gets drawn, Apollo should verify the change, and then make the change where
 applicable"*, and, asked how: *"Wait for my Go"*, *"these are protected and rule
 based boundaries. They shouldnt be auto-piloted"*. So `difference` says what is
@@ -432,7 +432,7 @@ PLAN_IT = ("An edge of a zone is only ever changed by a plan the person says yes
 
 
 def host_refusal(host: Dict[str, Any], command: str) -> Optional[str]:
-    """`B2803`. Why a change outside a plan may not run on `host`: it touches an
+    """`B2789`. Why a change outside a plan may not run on `host`: it touches an
     edge, may touch one, or goes across one."""
     if not kept_apart(N.declared_networks()):
         return None
@@ -504,7 +504,7 @@ def gear() -> Dict[str, str]:
 
 
 def gear_refusal(tool: str, text: str) -> Optional[str]:
-    """`B2803`. Why a tool that can connect may not name `text`: it goes to gear an
+    """`B2789`. Why a tool that can connect may not name `text`: it goes to gear an
     edge is on, where what it does could not be read (a shell with a login of its
     own, a browser's click). `infra` reads and changes it, where it can be."""
     if not kept_apart(N.declared_networks()):
@@ -515,7 +515,7 @@ def gear_refusal(tool: str, text: str) -> Optional[str]:
 
 
 def integration_refusal(method: str, url: str) -> Optional[str]:
-    """`B2803`. Why a connected service may not be called: it is gear an edge is on,
+    """`B2789`. Why a connected service may not be called: it is gear an edge is on,
     and this may change it."""
     if str(method or "GET").upper() in ("GET", "HEAD") or not kept_apart(N.declared_networks()):
         return None
@@ -995,7 +995,7 @@ def _tries(whole: List[Dict[str, Any]], nets: List[N.Network]) -> Tuple[List[Dic
 
 
 async def check(owner: Optional[str], *, admin: bool) -> Dict[str, Any]:
-    """`B2800`. Try, from the machines Apollo is let into, what the drawing says
+    """`B2786`. Try, from the machines Apollo is let into, what the drawing says
     can't be reached. One connection each, closed as it opens; nothing is sent and
     nothing changed. A person's press only: no tool calls it."""
     import asyncio
@@ -1044,7 +1044,7 @@ WATCH_SECONDS = 900
 
 
 async def watch() -> int:
-    """`B2802`. Try again, for whoever checked their zones once, and tell them when
+    """`B2788`. Try again, for whoever checked their zones once, and tell them when
     something gets through that did not: a drawing that was true may stop being so.
     How many were tried."""
     import asyncio

@@ -81,8 +81,6 @@ from src import infra_request as R
 logger = logging.getLogger(__name__)
 
 STEPS_MAX = 12
-#: `B2921`. How many machines one plan may go through, one after the other.
-EACH_MAX = 40
 ADDS_MAX = 12
 CHECKS_MAX = 8
 LINES_MAX = 60
@@ -182,8 +180,6 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
     steps = raw.get("steps")
     if isinstance(steps, dict):
         steps = [steps]
-    if raw.get("each") and isinstance(steps, list) and steps:
-        return _each(raw, steps, title)
     if not isinstance(steps, list) or not steps:
         raise PlanRefused("`change` needs “steps”: a list, each with “on” (a name on the map) and “do” (a command) or "
                           "“request” (like “POST /api/rules”).")
@@ -250,7 +246,7 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
             raise PlanRefused(f"“{str(a['name'])[:60]}”: {e.sentence}") from None
         out["add"].append({k: a[k] for k in _ADD if a.get(k) not in (None, "", [])})
     if raw.get("drawing"):
-        # `B2802`. It brings the network to what the person drew.
+        # `B2788`. It brings the network to what the person drew.
         said = raw["drawing"]
         out["drawing"] = [_said(z) for z in said][:STEPS_MAX] if isinstance(said, list) else [_said(said)] if isinstance(said, str) else []
         by_hand = raw.get("by_hand") or []
@@ -296,35 +292,6 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
         if s in typed and not any(c.get("say") and I.key_of(c["on"]) == I.key_of(s["on"]) for c in out["check"]):
             raise PlanRefused(f"Step {n} types on “{s['on']}”, so “check” needs a look there: {{\"on\": \"{s['on']}\", \"say\": "
                               "\"show …\", \"expect\": \"what it must say\"}.")
-    return out
-
-
-def _each(raw: Dict[str, Any], steps: List[Any], title: str) -> Dict[str, Any]:
-    """`B2921`. The same steps on many machines, one machine after the other: the whole
-    of it on the first, its checks, and only then the next. What is written once is held
-    to the same rules as any plan, once for each machine."""
-    names = raw["each"] if isinstance(raw["each"], list) else [raw["each"]]
-    names = list(dict.fromkeys(_said(n) for n in names if _said(n)))
-    if not names or len(names) > EACH_MAX or not all(isinstance(n, str) for n in names):
-        raise PlanRefused(f"“each” is a list of names on the map, at most {EACH_MAX}: the machines it goes through, one after the other.")
-    if any(raw.get(k) for k in ("add", "adds", "drawing")) or any(isinstance(s, dict) and s.get("moves") for s in steps):
-        raise PlanRefused("A plan with “each” does the same on every one of them. New things, new addresses and the drawing go in a plan of their own.")
-    named = [s for s in steps if isinstance(s, dict) and (s.get("on") or s.get("name")) and _said(s.get("on") or s.get("name")) not in names
-             and _said(s.get("on") or s.get("name")).lower() not in ("each", "all", "each of them")]
-    if named:
-        raise PlanRefused(f"With “each”, the steps have no “on”: they run on each of those. What is done on “{_said(named[0].get('on') or named[0].get('name'))}” "
-                          "goes in a plan of its own.")
-    if len(names) == 1:         # the same on one is a plain plan
-        return parse({**{k: v for k, v in raw.items() if k != "each"}, "steps": [{**s, "on": names[0]} if isinstance(s, dict) else s for s in steps]})
-    checks = raw.get("check") or raw.get("checks") or []
-    checks = checks if isinstance(checks, list) else [checks]
-    out: Dict[str, Any] = {"title": title or "The same on each", "steps": [], "add": [], "check": [], "each": names}
-    for lot, name in enumerate(names):
-        mine = [{k: v for k, v in c.items() if k not in ("on", "name")} | {"on": name} for c in checks if isinstance(c, dict)] or [{"on": name}]
-        got = parse({"title": out["title"], "steps": [{**s, "on": name} if isinstance(s, dict) else s for s in steps], "check": mine})
-        out["title"] = got["title"] if not title and not lot else out["title"]
-        out["steps"] += [{**s, "lot": lot} for s in got["steps"]]
-        out["check"] += [{**c, "lot": lot} for c in got["check"]]
     return out
 
 
@@ -673,7 +640,6 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, owner: Optional[s
     no_way_back = [n for n, s in enumerate(steps, 1) if not s.get("undo")]
     return {
         "kind": "infra_plan", "title": plan["title"], "steps": rows, "logins": logins,
-        **({"each": plan["each"]} if plan.get("each") else {}),
         "adds": [{"name": e["name"], "id": e["id"], "inside": e["inside"], "kind": e["shown_kind"], "port": e["port"],
                   "at": e["at"], "inside_name": by_id[e["inside"]]["name"] if e["inside"] else ""} for e in new],
         "checks": [c["entry"]["name"] + (f": {say(c)}" + (f" {_where(c)}" if _where(c) else "")
@@ -683,9 +649,7 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, owner: Optional[s
         "targets": targets(steps, checks),
         "root": (f"On {' and '.join(f'“{n}”' for n in root)} you let a plan run any command as root, so what you see here is "
                  "the only check." if root else ""),
-        "back": ("One after the other, in that order. At the first that fails, what was done on it is put back, the ones before it "
-                 "stay as they are, and the ones after it are not touched." if plan.get("each") else
-                 "If a step or a check fails, the steps before it are put back."
+        "back": ("If a step or a check fails, the steps before it are put back."
                  + (f" Step{'s' if len(no_way_back) > 1 else ''} {', '.join(map(str, no_way_back))} can't be: no way was "
                     "given." if no_way_back else "")),
         "approve_label": "Go",
@@ -714,7 +678,7 @@ def _line_card(typed: List[Dict[str, Any]], steps: List[Dict[str, Any]], whole: 
 
 
 def _drawing_card(plan, steps, whole: List[Dict[str, Any]], owner: Optional[str]) -> Dict[str, Any]:
-    """`B2802`. What a plan for the drawing is for: what is drawn and not so, what
+    """`B2788`. What a plan for the drawing is for: what is drawn and not so, what
     is left to the person, and what hangs on the things it changes."""
     from src import zones as Z
     from src.agent_tools.hosts_tools import _admin
@@ -930,7 +894,7 @@ class _Run:
         self.opened = 0
         self.consoles: Dict[str, Any] = {}    # entry id -> its console (`B2796`)
         self.lines: Dict[str, Any] = {}       # entry id -> its command line (`B2911`)
-        self.at: Dict[str, str] = {}          # host -> the address a step gave it (`B2802`)
+        self.at: Dict[str, str] = {}          # host -> the address a step gave it (`B2788`)
         self.plan_id = ""
 
     def moved(self, move: Dict[str, Any], to: str) -> None:
@@ -1059,7 +1023,7 @@ class _Run:
         and what is said of it."""
         from src import command_lines as L
         said = []
-        for thing, clean in [(k[6:], v) for k, v in self.saved.items() if k.startswith("clean:") and f"kept:{k[6:]}" not in self.saved]:
+        for thing, clean in [(k[6:], v) for k, v in self.saved.items() if k.startswith("clean:")]:
             got = await L.keep_for_good(self.lines[thing], clean == "yes", owner=self.owner, agent=self.agent, session_id=self.session_id)
             if got["ok"]:
                 self.saved[f"kept:{thing}"] = "yes"
@@ -1339,7 +1303,6 @@ async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, se
     plan_id = await asyncio.to_thread(_begin, owner, session_id, plan, shown_now or card(plan, whole, owner=owner))
     _running[plan_id], run.plan_id = True, plan_id
     results: List[Dict[str, Any]] = []
-    beat = asyncio.ensure_future(_beat(plan_id))
     try:
         return await _carry(run, plan, steps, checks, plan_id, results, zones)
     except asyncio.CancelledError:
@@ -1356,20 +1319,8 @@ async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, se
                                 said="Pantheon broke off partway. Nothing was put back.")
         raise
     finally:
-        beat.cancel()
         _running.pop(plan_id, None)
         await run.close()
-
-
-async def _beat(plan_id: str) -> None:
-    """`B2920`. A step may take an hour. Written down as alive meanwhile, so another copy
-    of Pantheon does not take it for one that was cut off (`_live`)."""
-    while True:
-        await asyncio.sleep(_QUIET.total_seconds() / 3)
-        try:
-            await asyncio.to_thread(_keep, plan_id, updated_at=_now())
-        except Exception:  # noqa: BLE001 — the next beat says it
-            logger.warning("a running plan could not be written down as running", exc_info=True)
 
 
 async def _called_off(run: _Run, steps, results, plan_id: str) -> None:
@@ -1414,61 +1365,8 @@ async def _carry(run: _Run, plan, steps, checks, plan_id: str, results: List[Dic
     async def note(**more):
         await asyncio.to_thread(_keep, plan_id, results=results, saved=_plain(run), **more)
 
-    if plan.get("each"):
-        return await _carry_each(run, plan, steps, checks, plan_id, results, note)
-    failed = await _one_go(run, list(enumerate(steps, 1)), checks, results, note)
-    if failed:
-        stuck, left = await _undo(run, steps, results, note)
-        state = "failed" if stuck else "put_back"
-        said = f"{failed} {left}"
-        await note(state=state, said=said)
-        return {"ok": False, "text": _text(plan, results, said), "plan": plan_id}
-    made = await asyncio.to_thread(_put_on_map, run, plan)
-    made += await asyncio.to_thread(_moved_on_map, run, steps)
-    said = "Every step ran" + (" and every check passed." if checks else ". Nothing was checked, so look before saying it works.")
-    said += await run.save_lines()
-    if _over_console(steps):
-        said += " It is not saved on the device: tell the person to look, and to save it on its console when they are happy."
-    if "drawing" in plan:
-        said += await _in_place(run, plan, zones or [])
-    await note(state="done", said=said, made=[m["change"] for m in made if m.get("change")])
-    return {"ok": True, "text": _text(plan, results, said + "".join(f" {m['said']}" for m in made)), "plan": plan_id}
-
-
-async def _carry_each(run: _Run, plan, steps, checks, plan_id: str, results: List[Dict[str, Any]], note: Any) -> Dict[str, Any]:
-    """`B2921`. One machine at a time. One that passed its checks is done, whatever
-    becomes of the next; the first that fails is put back, and nothing goes on to the rest."""
-    names, failed, said = plan["each"], "", ""
-    for lot, name in enumerate(names):
-        mine: List[Dict[str, Any]] = []
-
-        async def on_it(**more):
-            results[len(results) - on_it.had:] = mine
-            on_it.had = len(mine)
-            await note(**more)
-        on_it.had = 0
-        failed = await _one_go(run, [(n, s) for n, s in enumerate(steps, 1) if s["lot"] == lot], [c for c in checks if c["lot"] == lot], mine, on_it)
-        if failed:
-            stuck, left = await _undo(run, steps, mine, on_it)
-            before, after = names[:lot], names[lot + 1:]
-            said = (f"It stopped at “{name}”, {lot + 1} of {len(names)}. {failed} {left}"
-                    + (f" Done and checked before it: {', '.join(before)}." if before else " Nothing else had been touched.")
-                    + (f" Not touched: {', '.join(after)}." if after else ""))
-            state = "failed" if stuck else "stopped" if before else "put_back"
-            await on_it(state=state, said=said)
-            return {"ok": False, "text": _text(plan, results, said), "plan": plan_id}
-        kept = await run.save_lines()       # what this one's checks proved is saved before the next is begun
-        said += kept
-        await on_it()
-    said = f"All {len(names)} are done, and each was checked before the next." + said
-    await note(state="done", said=said)
-    return {"ok": True, "text": _text(plan, results, said), "plan": plan_id}
-
-
-async def _one_go(run: _Run, steps: List[Tuple[int, Dict[str, Any]]], checks, results: List[Dict[str, Any]], note: Any) -> str:
-    """Steps in order, then checks, to the first that fails: what failed, or ""."""
     failed = ""
-    for n, s in steps:
+    for n, s in enumerate(steps, 1):
         row = {"step": n, "on": s["entry"]["name"], "what": say(s), "state": "running", "ok": False}
         results.append(row)
         await note()
@@ -1496,7 +1394,22 @@ async def _one_go(run: _Run, steps: List[Tuple[int, Dict[str, Any]]], checks, re
             if not got["ok"]:
                 failed = f"The check on “{c['entry']['name']}” failed."
                 break
-    return failed
+    if failed:
+        stuck, left = await _undo(run, steps, results, note)
+        state = "failed" if stuck else "put_back"
+        said = f"{failed} {left}"
+        await note(state=state, said=said)
+        return {"ok": False, "text": _text(plan, results, said), "plan": plan_id}
+    made = await asyncio.to_thread(_put_on_map, run, plan)
+    made += await asyncio.to_thread(_moved_on_map, run, steps)
+    said = "Every step ran" + (" and every check passed." if checks else ". Nothing was checked, so look before saying it works.")
+    said += await run.save_lines()
+    if _over_console(steps):
+        said += " It is not saved on the device: tell the person to look, and to save it on its console when they are happy."
+    if "drawing" in plan:
+        said += await _in_place(run, plan, zones or [])
+    await note(state="done", said=said, made=[m["change"] for m in made if m.get("change")])
+    return {"ok": True, "text": _text(plan, results, said + "".join(f" {m['said']}" for m in made)), "plan": plan_id}
 
 
 def _plain(run: _Run) -> Dict[str, str]:
@@ -1584,7 +1497,7 @@ def _hosts_at(run: _Run, at: Dict[str, str]) -> None:
 
 
 async def _in_place(run: _Run, plan: Dict[str, Any], zones: List[str]) -> str:
-    """`B2802`. The network was brought to the drawing: try the lines, and keep that
+    """`B2788`. The network was brought to the drawing: try the lines, and keep that
     it was, but for what is still the person's to do."""
     from src import zones as Z
     names = zones or None

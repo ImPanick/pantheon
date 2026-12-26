@@ -4679,6 +4679,46 @@ owner set it.
 
 ---
 
+## D-2026-12-25-10 — "Use the VM" means its screen, and its power switch needs no card
+
+*Rows `B2760`–`B2763`. The owner, 2026-12-25: "if the user requests the Agent to use the VM instead of any
+CLI... the LLM should do so. Thats one of the reasons we put it in. The user can watch the job get done", and
+"It should be able to power cycle the VM as well... It should notify the User, but ultimately it should be able
+to power on/off and reboot the VM as it needs to."*
+
+**Decided:** a person's plain ask for the VM is read from their own words by the server and held for that job: the
+tools that would do the work unseen are off, and `computer` is on. The VM's own power switch files a notice and raises
+no card.
+
+### Why the server holds it, and not a sentence in the prompt
+
+The prompt already said to use the desktop when the person asks to watch, two lines above a stronger rule to prefer the
+shell, and models followed the stronger one. A tool that is off can't be preferred. The refusal says why and what to do,
+so a model of any size gets there. Only the person's messages are read; a page that says "use the VM" moves nothing.
+
+### What was weighed
+
+- **Every mention of the VM is an ask.** "Install it on the VM" may be a target. Such a message is told to the model,
+  which judges, and nothing is withheld.
+- **Leave the ask to the composer's switches.** Chat mode sends Shell as off without showing it, and Shell governs the
+  desktop, so the plainest ask was refused with "turn Shell on". Words for this job beat a switch for every job, for the
+  screen alone: no shell comes back.
+- **A card for the power switch.** He asked for none. What a card would have caught is a restart under someone's work,
+  so that is what is checked instead: who holds the screen, what is running, what else of theirs is in there, what is open.
+- **Give the switch the feature's own on and off.** An admin's *off* is a decision about who may use a workstation, and
+  no agent reverses it.
+
+### What a restart does to the job that asked for it
+
+The step answers when the VM is back, with its screen, so the job goes on from the next round and nothing has to be
+resumed. A reboot typed inside the VM ends the machine and the host starts it again with its settings; the step in
+flight says so, and a click aimed at the screen that went away is not sent.
+
+**What would reopen it:** a person losing work to an agent's restart that the checks let through, or a hypervisor
+that can restart one person's part of a shared machine.
+
+---
+
 ## D-2026-12-25-07 — One plan, one yes, and what may put a network back
 
 *Rows `B2727`, `B2728`. The owner, 2026-12-25: "then apollo can access everything it needs ... and the
@@ -4855,7 +4895,7 @@ back, which is the last way out when everything else failed. Saving it is the pe
 
 ## D-2026-12-25-22 — A drawn zone is what is wanted, and its edge moves only on a person's Go
 
-*Rows `B2797`–`B2803`. The owner, 2026-12-25: "The moment that gets drawn, Apollo should verify the change, and
+*Rows `B2797`–`B2799`, `B2786`–`B2789`. The owner, 2026-12-25: "The moment that gets drawn, Apollo should verify the change, and
 then make the change where applicable"; asked whether it waits or runs by itself, "Wait for my Go"; "these
 are protected and rule based boundaries. They shouldnt be auto-piloted."*
 
@@ -4879,6 +4919,9 @@ seconds first, so a slip of the hand starts nothing.
 A program beside Pantheon with its own way into the firewall (an MCP server somebody added), a script whose text
 doesn't show what it does, a name that only DNS turns into the firewall's address, and, in an approved plan, a shell
 that hides its command on a host with any command as root. `THREAT_MODEL.md` lists them.
+
+---
+
 ## D-2026-12-26-01 — A question may be read as root, where a person ticks it, and by nothing else
 
 *Row `B2902`. The owner, 2026-12-25: "Give Apollo ALL of the tools and skills necessary for full DcOps/NetOps".*
@@ -4939,3 +4982,25 @@ what it signs in with.
 
 The sheets were read in the documents and tried against stand-ins that answer as those say. A real box can differ by
 version. A sheet names the version it was read in so that a wrong answer can be traced.
+
+---
+
+## D-2026-12-26-03 — A switch's command line is worked by Pantheon, and the model writes only the lines
+
+*Rows `B2910`, `B2911`, `B2916`. The owner, 2026-12-25: "Give Apollo ALL of the tools and skills necessary for full DcOps/NetOps etc..."; on boundaries: "They shouldnt be auto-piloted."*
+
+**Decided:** a plan names the lines to type and the lines that undo them. Signing in, entering configuration, the device's own put-back timer, proving the way in still works, keeping the change and saving it are `src/command_lines.py`, one dialect each in `src/cli_dialects.py`. Erasing, restarting, firmware, accounts, keys, and the way Pantheon signs in are refused whatever the plan says. A thing in an out-of-band network is not reached this way at all.
+
+### Why
+
+The lines that cut a person off from a switch are ordinary ones, and the order of the lines around them (timer first, save last) is what makes them survivable. A small model gets that order wrong some of the time, and once is enough. The makers' timers put a change back even when Pantheon is the thing that was cut off.
+
+### What was weighed
+
+- **A library that speaks to every maker.** It carries its own sign-in and its own idea of what is safe, and the guards on consoles would have to be written a second time around it.
+- **Letting the model type, as on a console.** Every line would need its own yes, and a change half typed is the worst state a switch can be in.
+- **Allowing old key exchanges because many switches have no other.** The owner asked for post-quantum or hybrid. It stays refused until he says otherwise twice: *Old gear*, and a tick on that one device.
+
+### What stays
+
+NX-OS and anything that only talks like a Cisco have no timer. The card says so, and the change is typed back if a check fails. None of it has met a real switch.

@@ -2513,7 +2513,7 @@ class InfraEntry(TimestampMixin, Base):
 
 
 class InfraZones(TimestampMixin, Base):
-    """`B2802`. What is known of the network under a person's zones (`src/zones.py`),
+    """`B2788`. What is known of the network under a person's zones (`src/zones.py`),
     as JSON: `done`, the drawing it was last brought to; `found`, what the last
     check got through; `by_hand`, what a plan left for them, by zone. `account` is ""
     for the install's own zones. New table: `create_all` is its migration."""

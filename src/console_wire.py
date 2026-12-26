@@ -354,6 +354,7 @@ class SerialWire(Wire):
     @classmethod
     async def open(cls, *, device: str, baud: int) -> "SerialWire":
         try:
+            import errno
             import fcntl
             import termios
             import tty
@@ -371,7 +372,8 @@ class SerialWire(Wire):
             raise WireRefused(f"Pantheon may not open {device}. Give its container the port and its group "
                               "(docker/serial.yml).") from None
         except OSError as e:
-            raise WireRefused(f"{device} did not open: {e.strerror}.") from None
+            raise WireRefused(f"Something else has {device} open." if e.errno == errno.EBUSY
+                              else f"{device} did not open: {e.strerror}.") from None
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             fcntl.ioctl(fd, termios.TIOCEXCL)
@@ -424,8 +426,12 @@ class SerialWire(Wire):
         if fd is None:
             return
         self._loop.remove_reader(fd)
+        import fcntl
         import termios
         try:
+            # Exclusive is the port's, not this handle's: left on, it outlives
+            # the close for as long as anything else holds the port.
+            fcntl.ioctl(fd, termios.TIOCNXCL)
             if self._before is not None:
                 termios.tcsetattr(fd, termios.TCSANOW, self._before)
         except (OSError, termios.error):

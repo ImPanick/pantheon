@@ -20,6 +20,7 @@ import pytest
 from netagent import diag as D
 from src import host_ssh as S
 from src import hosts as H
+from src import infra as I
 
 ROOT = Path(__file__).resolve().parents[1]
 ARGS = {"unit": "nginx.service", "container": "web", "disk": "sda", "since": "6h", "word": "timeout", "interface": "eth0", "target": "10.0.0.5",
@@ -332,6 +333,34 @@ def test_a_machine_is_not_sent_into_an_untrusted_network(asked):
     asked.clear()
     assert _go(H.diagnose(host, "connects", "10.0.0.5:22"))["output"] == "fine"
     assert asked == [("connects", "10.0.0.5:22")]
+
+
+@pytest.mark.parametrize("mark,said", [({"trust": "out-of-band"}, "highest privilege here"), ({"trust": "trusted", "apart": True, "apollo": False}, "a zone kept apart")])
+def test_nor_into_the_out_of_band_network_nor_a_zone_kept_apart(asked, monkeypatch, mark, said):
+    """`B2790`, `B2797`. A machine that may be asked is no way round what keeps those closed, and
+    neither is a login for a web page in there."""
+    import src.networks as N
+    from src import addressing as A
+    from src import infra_plan as P
+    monkeypatch.setattr(N, "_raw_networks", lambda: [{"name": "cabinet", "cidrs": ["10.99.0.0/24"], **mark}])
+    host = {"name": "rack-1", "backend": "netagent", "local": True}
+    for verb, arg in (("ping", "10.99.0.14"), ("connects", "10.99.0.14:22"), ("certificate", "10.99.0.14:443"), ("trace", "10.99.0.14"),
+                      ("connects", "camera.example:443"), ("certificate", "camera.example:443")):
+        got = _go(H.diagnose(host, verb, arg))
+        assert said in got["error"] and "cabinet" in got["error"], (verb, got)
+    assert {verb for verb, _ in asked} <= {"lookup"}
+
+    def nobody(*a, **k):
+        raise AssertionError("a machine in there was asked")
+    monkeypatch.setattr(H, "pick", nobody)
+    whole = [{"id": "1", "name": "controller", "host": "rack-9", "address": "10.99.0.14", "at": "10.99.0.14", "inside": None, "links": []}]
+    known, saw, not_asked = _go(A.taken(A.network("10.99.0.0/24"), whole, owner="ada", admin=True))
+    assert saw == [] and len(known) == 1
+    entry = {**whole[0], "host": None, "port": 443, "scheme": "https", "url": "https://10.99.0.14", "path": "", "login": None, "kind": "server"}
+    monkeypatch.setattr(P, "_map", lambda db, owner, agent: [entry])
+    with pytest.raises(I.InfraRefused) as no:
+        _go(P.read_one("ada", "controller", {"request": "GET /redfish/v1/Systems"}))
+    assert "cabinet" in str(no.value.sentence), no.value.sentence
 
 
 def test_a_name_is_asked_by_the_address_that_was_judged(monkeypatch):

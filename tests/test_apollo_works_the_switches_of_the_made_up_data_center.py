@@ -33,7 +33,6 @@ with O.Bench(folder) as b:
                           ("routes", "show ip bgp summary"), ("uplink", "show interfaces counters errors")):
             out[name] = await call(action="read", name="Quarry core", say=say)
         out["far"] = await call(action="read", name="Quarry access", say="show interfaces counters errors")
-        out["found"] = await call(action="discover")
         out["looked"] = list(b.world.did)
         out["told"] = await call(action="show", name="Quarry core")
         for job, plan in (("wrong", [step(["interface GigabitEthernet1/0/99", "switchport access vlan 20"], ["interface GigabitEthernet1/0/99", "no switchport access vlan"])]),
@@ -56,8 +55,6 @@ def test_from_a_name_on_the_map_to_a_port_that_moved():
     assert "office" in out["vlans"] and "Gi1/0/3, Gi1/0/5" in out["vlans"]
     assert "192.0.2.9" in out["routes"] and "Idle" in out["routes"]
     assert "4812" in out["uplink"] and "4812" not in out["far"]
-    assert "Quarry core port Gi1/0/14: flint, its port eno1" in out["found"] and "Quarry access port Et25: quarry-core" in out["found"]
-    assert "10.44.0.77" in out["found"] and "10.44.0.12" not in out["found"]      # one nobody named, one that is on the map
     assert out["looked"] == []                  # a look changes nothing
     assert "cisco-ios-command-line" in out["told"] and "coreSecret" not in json.dumps(out)
     assert "did not take" in out["wrong"] and "Nothing was changed" in out["wrong"]

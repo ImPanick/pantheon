@@ -932,7 +932,7 @@ def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[st
         e["shown_kind"] = shown_kind(e, r.id in parents)
         net = zones.of(at, nets, r.id)
         e["network"] = {"name": net.name, "trust": net.trust, "apart": net.apart, "closed": net.closed} if net else None
-        # `B2802`. Drawn in a zone its address is not in yet.
+        # `B2788`. Drawn in a zone its address is not in yet.
         want = next((n.name for n in nets if r.id in n.things), None)
         e["drawn"] = want if want and at and not (net and net.name == want) else None
         host = host_at(hosts, at)

@@ -1118,9 +1118,7 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                    "request": "read", "fetch": "read", "ask": "read",
                                    "subnet": "addresses", "subnets": "addresses", "split": "addresses",
                                    "free_address": "addresses", "address": "addresses",
-                                   "trial": "rehearse", "dry_run": "rehearse",
-                                   "neighbors": "discover", "neighbours": "discover", "scan": "discover", "topology": "discover",
-                                   "changes": "history", "changed": "history", "recent": "history", "log": "history"}),
+                                   "trial": "rehearse", "dry_run": "rehearse"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
         "ledger_table": MappingProxyType(
             {"create": "add", "new": "add", "post": "add", "record": "add",
@@ -1264,10 +1262,20 @@ def _action_from_content(tool_name: str, content: Any) -> str | None:
 # after untrusted content (the tool's own classification above). The result
 # stays `EXTERNAL_UNTRUSTED`: what the screen shows is still a stranger's page.
 _OBSERVE_ONLY_ACTIONS: Mapping[str, frozenset[str]] = MappingProxyType({
-    "computer": frozenset({"screenshot", "wait", "usb_status"}),
+    "computer": frozenset({"screenshot", "wait", "usb_status", "power_status"}),
 })
+#: `B2762`. The power switch of the person's own VM. It changes what is on their
+#: screen and nothing else of theirs: the disk is kept, no one else's machine is
+#: reached, and the run's own open work is asked about before it is closed.
+POWER_ACTIONS = frozenset({"power_on", "power_off", "restart", "reboot", "power_cycle"})
+#: How a reading of a command nobody can follow opens (`src/shell_reading.py`).
+UNREADABLE = "it cannot be read"
 _OBSERVE_ONLY_CAPABILITIES = _capabilities(
     ToolEffect.READ_WORKSPACE,
+    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
+)
+_POWER_CAPABILITIES = _capabilities(
+    ToolEffect.UI_SIDE_EFFECT,
     result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
 )
 
@@ -1350,14 +1358,8 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
     # `DESTRUCTIVE`), though it can be undone.
     "infra": MappingProxyType({
         "list": _capabilities(ToolEffect.READ_PRIVATE),
-        "zones": _capabilities(ToolEffect.READ_PRIVATE),        # `B2802`
+        "zones": _capabilities(ToolEffect.READ_PRIVATE),        # `B2788`
         "show": _capabilities(ToolEffect.READ_PRIVATE),
-        # `B2930`. Switches and machines on the map, asked for lists they keep; what
-        # is found waits as a suggestion, so it writes nothing the map shows.
-        "discover": _capabilities(ToolEffect.READ_PRIVATE, ToolEffect.BROKERED_NETWORK_READ,
-                                  result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
-        # `B2922`. Titles, commands and what they answered, as written down here.
-        "history": _capabilities(ToolEffect.READ_PRIVATE, result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "check": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         # `B2903`. It asks machines who they have spoken to, and only the
@@ -2044,6 +2046,27 @@ def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
     return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
 
 
+def _types_a_command_that_destroys(content: Any) -> bool:
+    """`B2762`. Whether what `computer` types is a shell command that deletes or
+    overwrites. A job done on the VM's screen runs its commands in a terminal
+    window, and "only a command that deletes or overwrites still asks" has to
+    hold there as it does in `bash`. Only a reading that names the command that
+    does it counts: prose, a file's text and a web address typed into a page
+    read as commands nobody can follow, and are not one."""
+    args = _call_object(content)
+    text = args.get("text") if args else None
+    if not isinstance(text, str) or not text.strip() or args.get("screen") == "phone":
+        return False
+    for line in [text, *text.splitlines()]:
+        try:
+            why = _command_reading("bash", line)[0]
+        except Exception:  # noqa: BLE001 — not a command that could be read
+            continue
+        if why and not why.startswith(UNREADABLE):
+            return True
+    return False
+
+
 def _infra_change_capabilities(content: Any) -> "ToolCapabilities | None":
     """`B2727`. An `infra change`'s effects, read from its steps; None for any
     other action. One that can't be read keeps the widest."""
@@ -2156,6 +2179,12 @@ def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) 
         return _UNKNOWN_CAPABILITIES
     if action in _OBSERVE_ONLY_ACTIONS.get(tool_name, ()):
         return _OBSERVE_ONLY_CAPABILITIES
+    if tool_name == "computer":
+        if action in POWER_ACTIONS:
+            return _POWER_CAPABILITIES
+        if action == "type" and _types_a_command_that_destroys(content):
+            return ToolCapabilities(frozenset(base.effects | {ToolEffect.DESTRUCTIVE}),
+                                    base.result_integrity, known=base.known)
     if tool_name in _ACTION_CAPABILITIES:
         return _ACTION_CAPABILITIES[tool_name].get(action, base)
     destructive = action in _ACTION_DESTRUCTIVE.get(tool_name, ())
@@ -3256,6 +3285,13 @@ class ToolRunSecurityContext:
             # and before the ladder and Auto: a step inside the workstation
             # with Computer Use on runs, and says so.
             return inside
+        if self._is_own_power_switch(tool_name, content):
+            # `B2762` / `D-2026-12-25-10`. The owner: Apollo "should notify the
+            # User, but ultimately it should be able to power on/off and reboot
+            # the VM as it needs to". Told, not asked — after the person's
+            # rules and a hire's table, and never on a rung they set to ask.
+            return ToolGateDecision(True, None, tripped_effects=(ToolEffect.UI_SIDE_EFFECT.value,),
+                                    classification=TOOL_CLASSIFICATION_RECOGNISED)
         decision = self._ladder_decision_for(tool_name, content)
         if decision.allowed or not self.auto_approved:
             return decision
@@ -3323,6 +3359,16 @@ class ToolRunSecurityContext:
             classification=decision.classification,
             auto_approved=True,
         )
+
+    def _is_own_power_switch(self, tool_name: Any, content: Any = None) -> bool:
+        """The VM's power, asked for by a run whose person left the ladder where
+        it asks only about what outside content could have caused."""
+        if tool_name != "computer" or self.rung is not DEFAULT_TRUST_RUNG:
+            return False
+        try:
+            return _action_from_content(tool_name, content) in POWER_ACTIONS
+        except Exception:  # noqa: BLE001 — unreadable is not this
+            return False
 
     def _runs_in_workstation(self, tool_name: Any, content: Any = None) -> bool:
         """`B1725`. The caller's answer to *does this call run inside the

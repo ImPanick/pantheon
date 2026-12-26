@@ -135,7 +135,7 @@ export function lineFact(e, data, api) {
       const row = _el('li', '');
       row.append(_el('span', 'infra-grow', `${api.when(k.at)}, ${k.why}`), _btn('Save as a file', async () => {
         const got = await Store.ask('POST', `${url}/copies`, { id: k.id });
-        if (got.ok) Store.saveText(got.data);
+        if (got.ok) _download(got.data);
         else say.textContent = got.sentence;
       }));
       return row;
@@ -148,6 +148,15 @@ export function lineFact(e, data, api) {
 }
 
 const COPIES_SHOWN = 12;
+
+/** Straight to a file: it holds password hashes, so it is not put on the page. */
+function _download({ name, text }) {
+  const a = _el('a', '');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 
 /** Its port and what Apollo may do. What kind it is, its own prompt says. */
 function _lineForm(e, data, { took, cancel }, url) {

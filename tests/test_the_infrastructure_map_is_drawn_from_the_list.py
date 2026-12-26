@@ -115,7 +115,7 @@ def test_a_damaged_loop_is_drawn_and_a_line_is_drawn_once():
 
 @needs_node
 def test_a_drawn_zone_stands_with_nothing_in_it_and_says_what_it_is_kept_from():
-    """`B2801`, `B2802`. A thing drawn in a zone stands there, whatever its address
+    """`B2787`, `B2788`. A thing drawn in a zone stands there, whatever its address
     says; a zone inside another machine's box is named and not lost; no zone covers
     a thing that is not in it."""
     m = _layout("""

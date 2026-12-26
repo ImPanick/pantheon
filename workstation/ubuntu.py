@@ -1382,6 +1382,27 @@ class XDisplay(Screen):
             raise WorkstationError("unavailable", "The accessibility tree answered nothing.")
         return got
 
+    def windows(self) -> List[str]:
+        """The titles of the application windows on this desktop, minimised
+        ones too, for `ROUTES["power"]`: what a restart would close. Only a
+        window the window manager gave a desktop counts, so not the panel, the
+        wallpaper or a helper. A display that is not up is not started."""
+        if self.role != "desktop" or not self.running():
+            return []
+        titles: List[str] = []
+        try:
+            count = int(self._run(["xdotool", "get_num_desktops"], None, 5.0).strip() or 1)
+        except (WorkstationError, ValueError):
+            count = 1
+        for desktop in range(max(1, min(count, 8))):
+            try:
+                out = self._run(["xdotool", "search", "--desktop", str(desktop), "--name", ".",
+                                 "getwindowname", "%@"], None, 5.0)
+            except WorkstationError:
+                continue  # xdotool answers 1 for "no window there"
+            titles += [t.strip()[:200] for t in out.decode("utf-8", "replace").splitlines() if t.strip()]
+        return titles
+
     def send(self, action: Dict) -> None:
         argv, stdin = xdotool_argv(action)
         timeout = 60.0 if action["action"] == "type" else _INPUT_TIMEOUT_S

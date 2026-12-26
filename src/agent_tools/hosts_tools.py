@@ -86,15 +86,7 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
     if action not in ACTIONS:
         return {}, f"“{raw.get('action')}” is not a `host` action. It is one of {', '.join(ACTIONS)}."
     out: Dict[str, Any] = {"action": action}
-    named = raw.get("host") or raw.get("name") or raw.get("hosts") or ""
-    if isinstance(named, list):         # `B2931`: several by name, one question to each
-        many = list(dict.fromkeys(str(n).strip() for n in named if str(n).strip()))
-        if action == "diagnose" and len(many) > 1:
-            out["many"] = many
-        elif len(many) > 1:
-            return {}, f"`{action}` is for one host at a time. The same change on many machines is one plan with “each” (`infra` change)."
-        named = many[0] if many else ""
-    host = str(named).strip()
+    host = str(raw.get("host") or raw.get("name") or "").strip()
     if host:
         out["host"] = host
     if action == "fix":
@@ -363,48 +355,6 @@ async def _which_one(host: Dict[str, Any], args: Dict[str, Any]) -> str:
     return f" It has {', '.join(disks[:24])}: ask for each." if disks else ""
 
 
-ALL = ("all", "every", "everything", "*", "all hosts", "every host", "each")
-ALL_MAX, ALL_AT_ONCE, ALL_SECONDS, ALL_CHARS = 60, 8, 60.0, 24_000
-
-
-async def _ask_many(names: List[str], verb: str, arg: str, owner: Optional[str], admin: bool) -> Dict[str, Any]:
-    """`B2931`. One question to many machines at once: what each answers is under its
-    name, those that answer alike are told together, and one that didn't is said to be so."""
-    from src import hosts as H
-    left, names = names[ALL_MAX:], names[:ALL_MAX]
-    gate = asyncio.Semaphore(ALL_AT_ONCE)
-
-    async def ask(name: str) -> Tuple[str, bool, str]:
-        async with gate:
-            try:
-                host = await asyncio.to_thread(H.pick, name, owner, admin=admin, look=True)
-                got = await asyncio.wait_for(H.diagnose(host, verb, arg), ALL_SECONDS)
-            except H.HostError as exc:
-                return name, False, str(exc)
-            except asyncio.TimeoutError:
-                return name, False, "it did not answer in time"
-        if got.get("error"):
-            return name, False, str(got["error"])
-        said = "\n".join(t for t in ((got.get("output") or "").strip(), (got.get("stderr") or "").strip()) if t) or "nothing to show"
-        return name, True, said + ("" if got.get("exit_code") in (0, None) else f"\n(exit {got['exit_code']})")
-    got = await asyncio.gather(*(ask(n) for n in names))
-    alike: Dict[str, List[str]] = {}
-    for name, ok, said in got:
-        if ok:
-            alike.setdefault(said, []).append(name)
-    room = max(600, ALL_CHARS // max(1, len(alike)))
-    out = [f"Asked {len(names)} machines “{f'{verb} {arg}'.strip()}”."]
-    for said, who in alike.items():
-        cut = said if len(said) <= room else said[:room].rsplit("\n", 1)[0] + "\n(cut here: ask this one alone for all of it)"
-        out.append(f"{', '.join(who)}:\n{cut}")
-    missing = [f"{name} ({said[:200]})" for name, ok, said in got if not ok]
-    if missing:
-        out.append("No answer from: " + "; ".join(missing) + ". Say so: how these are is not known.")
-    if left:
-        out.append(f"Not asked this time: {', '.join(left)}.")
-    return {"output": "\n\n".join(out), "exit_code": 0 if alike else 1}
-
-
 async def _ask_next(host: Dict[str, Any], verb: str, result: Dict[str, Any], owner: Optional[str], admin: bool) -> str:
     """`B2915`. The one question that goes with an answer that is true and not the whole
     of it: how full a pool is says nothing of its health, and a guest is backed up by
@@ -458,14 +408,6 @@ async def run_host(content: Any, *, owner: Optional[str],
     if action == "hosts":
         listed = await asyncio.to_thread(H.list_hosts, owner, admin=admin, include_disabled=False)
         return {"output": hosts_text(listed), "exit_code": 0}
-    if action == "diagnose":
-        many = args.get("many")
-        if not many and str(args.get("host") or "").lower() in ALL:
-            many = [h["name"] for h in await asyncio.to_thread(H.list_hosts, owner, admin=admin, include_disabled=False)]
-            if args["host"].lower() in (n.lower() for n in many):
-                many = None         # a machine with that very name
-        if many:
-            return await _ask_many(many, args["verb"], args.get("arg", ""), owner, admin)
     try:
         host = await asyncio.to_thread(H.pick, args.get("host"), owner, admin=admin,
                                        look=action not in CHANGES)

@@ -101,7 +101,7 @@ const ARROW = () => _s('defs', {}, [_s('marker', { id: 'infra-arrow', viewBox: '
  *   putInside(id, parentId | '', [x, y]) · connected(a, b) · addAt({x, y}, prefix) ·
  *   edit(id) · remove(id) · connectedNowhere(id, {x, y}, pointer event), optional ·
  *   selectZone(zone) · zoneMoved(name, [x, y]) · zoneLine(a, b) ·
- *   putInZone(id, name, [x, y]) (`B2801`)
+ *   putInZone(id, name, [x, y]) (`B2787`)
  * `wheel`: a plain wheel zooms (a page of its own), not only with Ctrl.
  */
 export function mountMap(host, on, { wheel = false } = {}) {
@@ -220,7 +220,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
     if (held) (nodeEls.get(held) || lineEls.get(held) || zoneEls.get(held))?.focus({ preventScroll: true });
   }
 
-  /** `B2801`. A zone: its edge, its name and how it is kept, what is in it but
+  /** `B2787`. A zone: its edge, its name and how it is kept, what is in it but
    *  drawn elsewhere, and the dot a line to another is pulled from. */
   function _zone(z) {
     const kept = keptWords(z);
@@ -302,7 +302,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
   }
 
   let box_ = null;          // who hears of a box being drawn round things
-  /** The next drag draws a box round things (`B2802`); `then({x, y, things})`
+  /** The next drag draws a box round things (`B2788`); `then({x, y, things})`
    *  hears it, and null stops waiting for one. */
   function drawBox(then) {
     box_ = then;

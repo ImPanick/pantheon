@@ -17,8 +17,8 @@
     POST   /api/infrastructure/zones/remove     {zone} take one off
     PUT    /api/infrastructure/zones/line       {from, to, on} what may start connections to what
     PUT    /api/infrastructure/zones/thing      {id, zone} put a thing in one, "" for none
-    POST   /api/infrastructure/zones/so         {zone?} the network is what is drawn already (`B2802`)
-    POST   /api/infrastructure/zones/check      try the real network against the lines (`B2800`)
+    POST   /api/infrastructure/zones/so         {zone?} the network is what is drawn already (`B2788`)
+    POST   /api/infrastructure/zones/check      try the real network against the lines (`B2786`)
     POST   /api/infrastructure/changes/{id}/{undo|accept|dismiss}
     PUT    /api/infrastructure/{id}/console     {way, via?, port?, device?, …} how its console is reached
                                                 (`B2794`); DELETE forgets it. An admin's, as all below
@@ -97,7 +97,7 @@ def _whole(db, user: str, admin: bool) -> Dict[str, Any]:
         # `B2797`. Whose list a zone drawn here goes in, or "" for nobody's.
         "zones": Z.drawer(user, admin=admin),
         "walls": Z.WALLS,
-        # `B2802`. What is drawn and not so, and how each zone stands.
+        # `B2788`. What is drawn and not so, and how each zone stands.
         "drawing": {"differs": diff, "stands": Z.standing(db, user, diff, admin=admin), "digest": Z.digest(diff, user, admin=admin)},
         "learn": learns(user),
     }
@@ -518,24 +518,6 @@ def setup_infra_routes() -> APIRouter:
             finally:
                 db.close()
         return await asyncio.to_thread(_db_work)
-
-    @router.get("/plans/{plan_id}/record")
-    async def plan_record(plan_id: str, request: Request):
-        """`B2922`. One plan as a page to file with the change it was for."""
-        user = require_user(request)
-
-        def _work():
-            from src import infra_record as K
-            db = SessionLocal()
-            try:
-                return K.one(db, user, plan_id)
-            finally:
-                db.close()
-        from src.infra import InfraRefused
-        try:
-            return await asyncio.to_thread(_work)
-        except InfraRefused as r:
-            return _refused(r.sentence, r.status)
 
     @router.post("/plans/{plan_id}/back")
     async def put_plan_back(plan_id: str, request: Request):

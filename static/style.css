@@ -48476,6 +48476,45 @@ body.settings-sidebar-resize-active {
   color: color-mix(in oklab, var(--fg) 75%, var(--fg-muted));
 }
 .wsv-hint[hidden] { display: none; }
+/* `B2762`: in the screen's place while the VM is off, with the way back on. */
+.wsv-off {
+  flex: 1 1 auto;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  color: var(--fg);
+}
+.wsv-off[hidden] { display: none; }
+.wsv-off-mark .ctl-i { width: 28px; height: 28px; }
+.wsv-off-title { font-size: 14px; font-weight: 600; }
+.wsv-off .wsv-power-on { height: 30px; padding: 0 14px; font-size: 12px; }
+/* `B2760`: a job asked for in the VM says so in the chat, with the way to watch it. */
+.vm-work-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-left: 3px solid color-mix(in srgb, var(--fg) 55%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.vm-work-note[data-state="blocked"] {
+  border-left-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 9%, transparent);
+}
+.vm-work-note[data-state="ended"] { border-left-color: var(--border); background: none; }
+.vm-work-note .agent-thread-ws-door { font-size: 11px; line-height: 20px; padding: 0 9px; }
 /* `D-2026-10-31-01`: the live desktop. KasmVNC's client fills the stage and
    scales the screen inside itself, keeping its shape; the stage's border and
    the `--green` ring while the person holds it are the same as for pictures.
@@ -53132,7 +53171,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-zone-guess rect { stroke-dasharray: 6 5; }
 .infra-zone text { font-size: 11.5px; font-weight: 600; fill: color-mix(in oklab, var(--fg) 72%, var(--fg-muted)); stroke: none; }
 .infra-zone-untrusted rect { stroke: var(--warn); }
-/* `B2801`. Zones: how one is kept, its lines, and the same in its details. */
+/* `B2787`. Zones: how one is kept, its lines, and the same in its details. */
 .infra-zone-apart > rect { stroke: color-mix(in srgb, var(--fg) 62%, var(--bg)); stroke-width: 1.8; }
 .infra-zone-oob > rect { stroke: var(--color-error); stroke-width: 2; }
 .infra-zone.infra-chosen > rect { stroke: var(--fg); stroke-width: 2.4; }
@@ -53143,7 +53182,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-zone:hover > .infra-handle, .infra-zone:focus > .infra-handle, .infra-zone.infra-chosen > .infra-handle { opacity: 1; }
 .infra-zone-line .infra-line { stroke: color-mix(in srgb, var(--fg) 70%, var(--bg)); stroke-width: 2.2; }
 .infra-arrow { fill: color-mix(in srgb, var(--fg) 70%, var(--bg)); }
-/* `B2802`. What is drawn and not known to be so is never drawn as if it were. */
+/* `B2788`. What is drawn and not known to be so is never drawn as if it were. */
 .infra-zone-not_yet > rect { stroke: var(--warn); stroke-dasharray: 9 5; }
 .infra-zone-leaks > rect { stroke: var(--color-error); stroke-dasharray: 3 4; }
 .infra-zone-not_yet .infra-zone-kept { fill: color-mix(in oklab, var(--warn) 70%, var(--fg)); }
@@ -53219,8 +53258,6 @@ fieldset.infra-zone-starts { margin: 0; padding: 0; border: 0; min-width: 0; }
 .infra-plan { display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.5; }
 .infra-plan p { margin: 0; }
 .infra-plan-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.infra-plan-each { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px; font-size: 12px; }
-.infra-plan-each li { display: flex; gap: 8px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 7px; }
 .infra-plan-step { padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .infra-plan-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; }
 .infra-plan-n { flex: 0 0 auto; min-width: 18px; height: 18px; border-radius: 9px; font-size: 10.5px; font-weight: 700; line-height: 18px; text-align: center; background: var(--fg); color: var(--panel); }

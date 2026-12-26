@@ -1023,47 +1023,6 @@ def as_root(command: str) -> str:
     return "".join(out)
 
 
-#: `B2920`. What takes longer than a change may, and must not be stopped in the middle: an
-#: update cut off leaves a machine half installed.
-_LONG = re.compile(
-    r"\b(?:apt|apt-get|dnf|yum|zypper|pacman|apk|pkg|brew|snap|flatpak|winget|choco|freebsd-update|do-release-upgrade|pveupgrade)\b"
-    r"[^|;&]*\b(?:upgrade|dist-upgrade|full-upgrade|install|update|up|patch|refresh|add|-Syu\w*)\b|-Syu"
-    r"|\bsoftwareupdate\b[^|;&]*\s-\w*i|\b(?:vzdump|qmrestore|pct\s+restore|qm\s+(?:move[-_]disk|importdisk|clone)|pct\s+clone|zfs\s+(?:send|receive|recv)|rsync|restic|borg|"
-    r"proxmox-backup-client|pg_dump(?:all)?|pg_restore|mysqldump|docker\s+(?:compose\s+)?(?:pull|build)|podman\s+pull)\b", re.I)
-LONG_MINUTES = 120
-LONG_ASK_SECONDS = 5.0
-
-
-def takes_long(command: str) -> bool:
-    return bool(_LONG.search(command))
-
-
-async def _to_its_end(host: Dict[str, Any], command: str, *, root: bool, minutes: int) -> Optional[Dict[str, Any]]:
-    """`B2920`. Run it on the host as a job of its own and wait for how it ended: a
-    connection that breaks, or a Pantheon that restarts, does not stop it. None where the
-    host's change gate is from before it could, so nothing was started."""
-    key = secrets.token_hex(16)
-    got = await _sent(host, "@long " + json.dumps({"id": key, "do": command, "minutes": minutes}), root=root)
-    if got.get("long") != "running" and not _lost(got):
-        old = got.get("exit_code") == 127 or "not a guarded change" in str(got.get("error") or "")
-        return None if old else got
-    ends, pause, heard = time.monotonic() + minutes * 60 + 120, 1.0, got.get("long") == "running"
-    while time.monotonic() < ends:
-        await asyncio.sleep(pause)
-        pause = min(pause * 1.6, LONG_ASK_SECONDS)
-        got = await _sent(host, f"@ended {key}", root=root)
-        if got.get("long") == "ended":
-            return {k: v for k, v in got.items() if k != "long"}
-        if got.get("long") == "lost":
-            return {"error": str(got.get("output") or "It was cut off."), "exit_code": 1, "unknown": True}
-        if got.get("long") == "unknown":
-            return {"error": "The connection broke before it started, so nothing was run.", "exit_code": 1} if not heard else {
-                "error": "The host does not know that job any more, so how it ended is not known.", "exit_code": 1, "unknown": True}
-        heard = heard or got.get("long") == "running"
-    return {"error": f"It was still running after {minutes} minutes, or “{host.get('name')}” stopped answering. How it ended is not known.",
-            "exit_code": 124, "timed_out": True, "unknown": True}
-
-
 async def change(host: Dict[str, Any], command: str, *, root: bool = False, planned: str = "") -> Dict[str, Any]:
     """`B2672`. One change a person approved, run on `host` through its
     backend's change gate. `root` (`B2731`): a step of an approved plan, on a
@@ -1083,16 +1042,6 @@ async def change(host: Dict[str, Any], command: str, *, root: bool = False, plan
         refused = await asyncio.to_thread(zones.host_refusal, host, command)        # `B2798`
     if refused:
         return {"error": refused, "exit_code": 1, "refused": True}
-    if takes_long(command) and not command.startswith("@"):
-        got = await _to_its_end(host, command, root=root, minutes=LONG_MINUTES)
-        if got is not None:
-            return got
-    return await _sent(host, command, root=root)
-
-
-async def _sent(host: Dict[str, Any], command: str, *, root: bool) -> Dict[str, Any]:
-    """One line to the host's change gate, the way it is reached. Never raises."""
-    backend = host.get("backend")
     if backend in ("ssh", "tailscale"):
         from src import host_ssh as S
         return await S.run(host, "root" if root else "change", command, timeout=S.CHANGE_SECONDS)
@@ -1128,7 +1077,7 @@ def moved_to(host: Dict[str, Any], address: str) -> Dict[str, Any]:
 
 
 def set_address(host_id: str, address: str) -> None:
-    """The machine answers at another address now (`B2802`, a plan moved it)."""
+    """The machine answers at another address now (`B2788`, a plan moved it)."""
     from core.database import ManagedHost
     db = _session()
     try:
@@ -1146,7 +1095,7 @@ async def change_guarded(host: Dict[str, Any], command: str, undo: str, *, root:
     runs `command`, and puts it back by itself unless Pantheon reaches it again
     over a new connection and says to keep it (`netagent/change.py`). `change`'s
     answer, with `kept` when it stands, or `put_back` when the host undid it.
-    `then` (`B2802`): it moves the machine, so it is kept when Pantheon gets in at
+    `then` (`B2788`): it moves the machine, so it is kept when Pantheon gets in at
     that address, with the key it had."""
     problem = await guard_problem(host, root=root)
     if problem:

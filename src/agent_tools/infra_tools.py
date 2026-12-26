@@ -38,7 +38,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from src import infra as I
 
 TOOL_NAME = "infra"
-ACTIONS = ("list", "show", "zones", "check", "history", "discover", "read", "addresses", "rehearse", "change", "add", "update", "undo", "remove")
+ACTIONS = ("list", "show", "zones", "check", "read", "addresses", "rehearse", "change", "add", "update", "undo", "remove")
 LIST_MAX = 150
 WHERE = "Settings → My infrastructure"
 _FIELDS = ("address", "port", "scheme", "path", "inside", "kind", "notes", "connects")
@@ -98,10 +98,6 @@ def describe(args: Dict[str, Any]) -> str:
         return "read what the drawing asks of the network"
     if action == "check":
         return f"check {name}" if name else "check everything on the map"
-    if action == "history":
-        return f"what was changed lately on {name}" if name else "what was changed lately"
-    if action == "discover":
-        return "ask the switches and machines on the map what is plugged in where"
     if action == "undo":
         return "undo the last change to the map"
     if action == "addresses":
@@ -291,7 +287,7 @@ def list_text(whole: List[Dict[str, Any]]) -> str:
 
 
 def zones_text(owner: Optional[str], whole: List[Dict[str, Any]]) -> str:
-    """`B2802`. What the person drew, what of it is not so, who can change what it
+    """`B2788`. What the person drew, what of it is not so, who can change what it
     takes, and how a plan for it is made. The rules are said once, here, where the
     work starts."""
     from core.database import SessionLocal
@@ -484,13 +480,6 @@ async def run_infra(content: Any, *, owner: Optional[str], session_id: Optional[
                 return {"error": f"Nothing was changed. {e}", "exit_code": 1}
             return {"output": got["text"], "exit_code": 0 if got["ok"] else 1, "infra_plan": got["plan"]}
         whole = await asyncio.to_thread(read_map, owner, agent_id)
-        if action == "discover":
-            from src.agent_tools.hosts_tools import _admin
-            from src.infra_discover import discover
-            return {"output": await discover(owner, admin=await asyncio.to_thread(_admin, owner), agent=agent_id, session_id=session_id), "exit_code": 0}
-        if action == "history":
-            from src.infra_record import history
-            return {"output": await asyncio.to_thread(history, owner, args.get("name") or ""), "exit_code": 0}
         if action == "list":
             return {"output": list_text(whole), "exit_code": 0}
         if action == "zones":

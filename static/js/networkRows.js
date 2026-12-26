@@ -35,7 +35,7 @@ export function rowsToValue(rows, { withLogin = false } = {}) {
       enabled: r.enabled !== false,
     };
     if (r.notes) out.notes = String(r.notes);
-    // `B2801`. What the Network page drew stays with it, and a new name takes
+    // `B2787`. What the Network page drew stays with it, and a new name takes
     // its lines along (`was`, `src/zones.py` `tidy`).
     if (r.zone) Object.assign(out, r.zone, r.was && r.was !== out.name ? { was: r.was } : {});
     if (withLogin && r.login) out.login = String(r.login);

@@ -68,12 +68,13 @@ def test_email_url_scheme_checks_strip_embedded_controls(tmp_path):
     # import against — so the module could only be driven here for as long as
     # it imported nothing at all. It imports the canonical escaper now
     # (`util/escapeHtml.js`, a leaf added precisely so it could), so the copy is
-    # written to disk at the same depth as the real file with that one
-    # dependency beside it. Still the real source, still the real functions.
+    # written to disk at the same depth as the real file with its leaves
+    # beside it. Still the real source, still the real functions.
     box = tmp_path / "emailLibrary"
     box.mkdir()
     (tmp_path / "util").mkdir()
-    shutil.copy(_REPO / "static" / "js" / "util" / "escapeHtml.js", tmp_path / "util")
+    for leaf in ("escapeHtml.js", "outsideHtml.js"):
+        shutil.copy(_REPO / "static" / "js" / "util" / leaf, tmp_path / "util")
     copy = box / "utils.js"
     copy.write_text(
         _HELPER.read_text(encoding="utf-8")

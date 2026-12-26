@@ -254,6 +254,15 @@ def run_sync(owner: str, args: Dict[str, Any], session_id: Any = None) -> Tuple[
     db = SessionLocal()
     try:
         _ok, space_id = S.space_of_session(db, owner, str(session_id) if session_id else None)
+        _action = str(args.get("action") or "").strip().lower()
+        if _action in ("create_task", "tell"):
+            # `B2761`. Apollo writes a goal in its own words, and "use the VM"
+            # was the part that went missing.
+            from src import vm_request
+            if session_id and vm_request.asked_in_chat(str(session_id), owner, just_now=_action == "tell"):
+                _field = "text" if _action == "tell" else "brief"
+                args = {**args, _field: vm_request.with_line(
+                    args.get(_field) or (args.get("title") if _action == "create_task" else ""))}
         result, run = _do(db, owner, args, space_id)
         db.commit()
         return result, run

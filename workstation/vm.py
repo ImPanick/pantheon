@@ -364,6 +364,18 @@ SHARED_CPUS_SENTENCE = ("Your workstation is an account on the machine several p
                         "processors.")
 SHARED_NOT_OWN = "Your workstation is an account on the shared machine, not a machine of your own."
 
+# Power (`protocol.ROUTES["power"]`).
+POWERED_OFF = "Your VM is powered off. Power it on to use it."
+RESTARTED = ("Your VM restarted while that was running, and is up again. Whether that last step "
+             "finished isn't known: look before doing it again.")
+FRESH_AT_EVERY_START = ("This VM starts from its image every time it is powered on, so turning it off or "
+                        "restarting it erases what is in it. Only the person can do that, from the VM "
+                        "window's menu.")
+#: The routes that only look, or that do the same thing twice over: asked again
+#: once a machine that restarted under them is back.
+LOOKS_ONLY = frozenset({"ensure", "screenshot", "marks", "read", "list", "proc_list", "search",
+                        "desktop", "browser_screen", "control", "names", "power"})
+
 
 def _minutes(seconds: float) -> str:
     n = max(1, round(seconds / 60))
@@ -422,7 +434,8 @@ def qemu_argv(*, name: str, accel: str, cpus: int, memory_mib: int, disk: Path,
               dump: Optional[Path] = None, qemu: str = "qemu-system-x86_64",
               restrict: bool = False, share: Optional[Path] = None,
               hotplug_mib: int = 0, screen: bool = False, cdrom: Optional[Path] = None,
-              disk_if: str = "virtio", nic: str = "virtio-net-pci") -> List[str]:
+              disk_if: str = "virtio", nic: str = "virtio-net-pci",
+              reboots: bool = True) -> List[str]:
     """One machine's command line. No display device (the desktop is Xvfb
     inside), no default devices, the serial console to a file, one virtio
     disk, the read-only seed or app disk (`iso`), user-mode network with at most one
@@ -436,6 +449,10 @@ def qemu_argv(*, name: str, accel: str, cpus: int, memory_mib: int, disk: Path,
     `nic` name devices an image of anyone's choosing has drivers for."""
     if accel not in P.ACCELS:
         raise ValueError(f"accel is one of {P.ACCELS}")
+    # `reboots=False`, a person's own machine: `sudo reboot` inside it ends this
+    # QEMU, and the host starts it again as it starts any machine (`Fleet.ready`)
+    # — with its settings, its network rules and its clock, which a machine that
+    # restarted behind the host's back came up without.
     argv = [qemu, "-name", name, "-nodefaults", "-no-user-config",
             "-machine", "q35", "-accel", "kvm" if accel == "kvm" else "tcg,thread=multi,tb-size=256",
             "-cpu", "host" if accel == "kvm" else "max",
@@ -451,6 +468,8 @@ def qemu_argv(*, name: str, accel: str, cpus: int, memory_mib: int, disk: Path,
             # that once touched its memory holds all of it until it powers off.
             "-device", "virtio-balloon-pci,free-page-reporting=on",
             "-qmp", f"unix:{qmp},server=on,wait=off"]
+    if not reboots:
+        argv.append("-no-reboot")
     if hotplug_mib:
         # The phone's memory, plugged in only while Android runs (QEMU 5.1+,
         # Linux 5.8+): reserved by nothing until the guest is asked to take it.
@@ -683,6 +702,11 @@ def qmp_execute(sock_path: Path, command: str, arguments: Optional[Dict] = None,
 
 
 # ── one person's machine ──────────────────────────────────────────────────────
+
+class MachineSilent(WorkstationError):
+    """A machine that took a request and never answered it: it went down, or is
+    going down, under it. `Fleet._came_back` finds out which."""
+
 
 class Machine:
     """What the fleet needs of a person's machine. `QemuMachine` is the real
@@ -1084,6 +1108,7 @@ class Fleet(System):
         self._started_cpus: Dict[str, int] = {}    # and its processors
         self._phone_room: Dict[str, int] = {}      # the phone's memory plugged in now
         self._guest_net: Dict[str, Dict] = {}
+        self._guest_run: Dict[str, str] = {}       # each machine's daemon, as it last started
         self._retiring: List[threading.Thread] = []
         self.image_state = ("ready" if not need_image
                             else "waiting" if image_on_first_use else "preparing")
@@ -1889,7 +1914,7 @@ class Fleet(System):
                          memory_mib=self._started_memory.get(m.account, self.memory_mib),
                          disk=folder / "disk.qcow2",
                          iso=folder / "app.iso", console=folder / "console.log",
-                         qmp=folder / "qmp.sock", forward=("127.0.0.1", int(m.port or 0)),
+                         reboots=False, qmp=folder / "qmp.sock", forward=("127.0.0.1", int(m.port or 0)),
                          restrict=self._restricted.get(m.account, False),
                          share=self.projects_root_share() if shared
                          else self.project_share(m.account),
@@ -1977,6 +2002,8 @@ class Fleet(System):
         m = self.machine_for(account)
         self._touch(account)  # `B979`
         with self._locks[account]:
+            if self.held_off(account):
+                raise WorkstationError("powered_off", POWERED_OFF)
             if m.running() and (m.port is not None or m.own_image is not None):
                 if not self._out_of_date(account):
                     return m
@@ -2042,6 +2069,7 @@ class Fleet(System):
             try:
                 answer = self._call(m, "health", timeout=5.0)
                 if answer.get("agent") == P.AGENT_NAME and "sudo" in answer:
+                    self._guest_run[m.account] = str(answer.get("run") or "")
                     return
             except WorkstationError:
                 pass  # still booting: not answering yet is the normal answer here
@@ -2247,10 +2275,61 @@ class Fleet(System):
             raise WorkstationError("bad_request", SHARED_NOT_OWN)
         m = self.machine_for(account)
         with self._locks[account]:
+            self._hold_mark(account).unlink(missing_ok=True)
             if m.running():
                 logger.info("restarting %s's machine at their request", account)
                 m.stop(graceful=True)
         self.ready(account)
+
+    # -- power (`protocol.ROUTES["power"]`) ----------------------------------------
+
+    def _hold_mark(self, account: str) -> Path:
+        return self.state / "machines" / account / "powered-off"
+
+    def held_off(self, account: str) -> bool:
+        """Whether somebody turned this person's machine off, as against a
+        machine that stopped for being unused, which their next call boots.
+        Kept on disk, so a restarted host doesn't boot it either."""
+        return account != P.SHARED_MACHINE and self._hold_mark(account).exists()
+
+    def power_off(self, account: str) -> None:
+        """This person's machine shut down cleanly, its disk kept, and left off
+        until `power_on` or `restart`: a screen still open on a page asks for a
+        picture every few seconds, and each would have booted it again."""
+        if self.machine_name(account) != account:
+            raise WorkstationError("bad_request", SHARED_NOT_OWN)
+        m = self.machine_for(account)
+        with self._locks[account]:
+            mark = self._hold_mark(account)
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.touch()
+            if m.running():
+                logger.info("powering off %s's machine at their request", account)
+                m.stop(graceful=True)
+
+    def power_on(self, account: str) -> None:
+        name = self.machine_name(account)
+        with self._locks[name]:
+            self._hold_mark(name).unlink(missing_ok=True)
+
+    def _came_back(self, account: str, m: Machine) -> bool:
+        """After a request a machine never answered: wait for it to finish going
+        down, start it again, and say whether it restarted. False when its
+        daemon was there all along, or never came back in the time a clean
+        power-off takes."""
+        name = self.machine_name(account)
+        before = self._guest_run.get(name)
+        deadline = time.monotonic() + STOP_GRACE_S + 30.0
+        while m.running():
+            if time.monotonic() >= deadline:
+                return False
+            try:
+                answer = self._call(m, "health", timeout=5.0) or {}
+                return str(answer.get("run") or "") != before
+            except WorkstationError:
+                time.sleep(1.0)  # going down, or coming up
+        self.ready(account)
+        return True
 
     def reset(self, account: str) -> None:
         """A fresh machine from the newest image (module docstring)."""
@@ -2420,8 +2499,9 @@ class Fleet(System):
             resp = conn.getresponse()
             data = resp.read()
         except (OSError, http.client.HTTPException) as e:
-            raise WorkstationError("unavailable", f"Your workstation machine stopped answering "
-                                                  f"({type(e).__name__}).")
+            kind = WorkstationError if isinstance(e, TimeoutError) else MachineSilent
+            raise kind("unavailable", f"Your workstation machine stopped answering "
+                                      f"({type(e).__name__}).")
         finally:
             conn.close()
         if allow_304 and resp.status == 304:  # `B974`: the frame the caller holds
@@ -2438,7 +2518,18 @@ class Fleet(System):
             return self._call(m, name, account, body, query, timeout, allow_304=allow_304)
         with self._using(account):  # `B979`
             m = self.ready(account)
-            return self._call(m, name, account, body, query, timeout, allow_304=allow_304)
+            try:
+                return self._call(m, name, account, body, query, timeout, allow_304=allow_304)
+            except MachineSilent:
+                # It went down under the request: `sudo reboot` in its terminal,
+                # or a restart. Looked at again once it is back; a step that
+                # changes something is not done twice, and the caller is told.
+                if not self._came_back(account, m):
+                    raise
+                if name not in LOOKS_ONLY:
+                    raise WorkstationError("restarted", RESTARTED)
+                m = self.ready(account)
+                return self._call(m, name, account, body, query, timeout, allow_304=allow_304)
 
     def stream_exec(self, account: str, body: Dict, on_chunk: Callable[[str, str], None],
                     caller_gone: Optional[Callable[[], bool]], timeout: float) -> Dict:
@@ -2446,7 +2537,13 @@ class Fleet(System):
         hangs up, the connection to the machine is closed, and the daemon
         there kills the command (`B965`) — the hang-up travels through."""
         with self._using(account):  # `B979`: not idle while the command runs
-            return self._stream_exec(account, body, on_chunk, caller_gone, timeout)
+            m = self.ready(account)
+            try:
+                return self._stream_exec(account, body, on_chunk, caller_gone, timeout)
+            except MachineSilent:
+                if self._came_back(account, m):
+                    raise WorkstationError("restarted", RESTARTED)
+                raise
 
     def _stream_exec(self, account: str, body: Dict, on_chunk: Callable[[str, str], None],
                      caller_gone: Optional[Callable[[], bool]], timeout: float) -> Dict:
@@ -2486,8 +2583,8 @@ class Fleet(System):
                         raise ConnectionResetError("the caller went away")
                     continue
                 if raw is None:
-                    raise WorkstationError("unavailable", "Your workstation machine stopped "
-                                                          "answering while the command ran.")
+                    raise MachineSilent("unavailable", "Your workstation machine stopped "
+                                                       "answering while the command ran.")
                 try:
                     event = json.loads(raw)
                 except ValueError:
@@ -2501,8 +2598,8 @@ class Fleet(System):
         except (OSError, http.client.HTTPException) as e:
             if isinstance(e, ConnectionError):
                 raise
-            raise WorkstationError("unavailable", f"Your workstation machine stopped answering "
-                                                  f"({type(e).__name__}).")
+            raise MachineSilent("unavailable", f"Your workstation machine stopped answering "
+                                               f"({type(e).__name__}).")
         finally:
             # Closing is the hang-up the machine's daemon listens for.
             if sock is not None:
@@ -2676,6 +2773,53 @@ class VmStation(Workstation):
         self.system.restart(account)
         self.system.forward(account, "ensure", {}, timeout=120.0)
         return {"account": account, "restarted": "machine"}
+
+    def power(self, account: str, body: Dict) -> Dict:
+        """`ROUTES["power"]`. A machine of the person's own has a real switch.
+        On the shared machine it is their desktop alone, by that machine's
+        daemon; nobody else's work there is touched."""
+        action, by = self._power_ask(body)
+        if self._shared(account):
+            if action == "status" and not self.system.machine_of(account).running():
+                return {**self.power_status(account), "acted": None}
+            return self.system.forward(account, "power", body, timeout=120.0)
+        if action in ("off", "restart"):
+            if self._own(account) is not None and by == "agent":
+                raise WorkstationError("forbidden", FRESH_AT_EVERY_START)
+            if self.system.machine_of(account).running():
+                self._power_clear(account, by)
+            with self._lock:
+                self._frames.pop(account, None)
+        if action == "off":
+            self.system.power_off(account)
+        elif action == "restart":
+            self.restart(account)
+        elif action == "on":
+            self.system.power_on(account)
+            self.ensure(account)
+        return {**self.power_status(account), "acted": None if action == "status" else action}
+
+    def power_status(self, account: str) -> Dict:
+        """Whether the machine is up, read here and never by starting it; what
+        is going on inside is its own daemon's answer."""
+        m = self.system.machine_of(account)
+        shared = self._shared(account)
+        inside: Dict = {}
+        if m.running() and self._own(account) is None and m.port is not None:
+            try:
+                inside = self.system._call(m, "power", account, {"action": "status"}, timeout=15.0) or {}
+            except WorkstationError:
+                pass  # going down, or a daemon from before the route
+        out = {"account": account, "state": "on" if m.running() else "off",
+               "scope": "desktop" if shared else "machine",
+               "held": not shared and self.system.held_off(account),
+               "working": int(inside.get("working") or 0),
+               "windows": list(inside.get("windows") or ())[:P.MAX_POWER_WINDOWS],
+               "procs": int(inside.get("procs") or 0),
+               "holder": inside.get("holder") or self.holder(account)["holder"]}
+        if self._own(account) is not None:
+            out["fresh"] = True   # a start of it is a new one: nothing in it is kept
+        return out
 
     def starting_point(self, account: str, body: Dict) -> Dict:
         """`B1733`. Kept here, on the host, with the disks — never asked of

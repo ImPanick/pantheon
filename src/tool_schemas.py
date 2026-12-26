@@ -836,7 +836,7 @@ FUNCTION_TOOL_SCHEMAS = [
             "name": "infra",
             "description": (
                 "The person's own map of their infrastructure, by the names they use. list; show one; check that one is up (no name: "
-                "everything); history (what was changed lately, on one or on all); discover (what the switches and machines say is plugged in where, offered to the map); add or update from what the person says, outermost first; undo your last "
+                "everything); add or update from what the person says, outermost first; undo your last "
                 "change; remove (asks them). addresses: split a network, size networks, or find a free address, "
                 "worked out exactly: use it, never do it in your head. Give only what they said: anything else waits for their yes. "
                 "Never a login: they link one on the Network page. read: a GET to a thing's web API, "
@@ -849,7 +849,7 @@ FUNCTION_TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
-                               "enum": ["list", "show", "zones", "check", "history", "discover", "read", "addresses", "rehearse", "change", "add",
+                               "enum": ["list", "show", "zones", "check", "read", "addresses", "rehearse", "change", "add",
                                         "update",
                                         "undo", "remove"]},
                     "name": {"type": "string", "description": "What the person calls it."},
@@ -880,9 +880,6 @@ FUNCTION_TOOL_SCHEMAS = [
                                 "description": "change: the zones it puts in place."},
                     "by_hand": {"type": "array", "items": {"type": "string"},
                                 "description": "change: what is left for the person, where there is no way in."},
-                    "each": {"type": "array", "items": {"type": "string"},
-                             "description": "change: the same steps on each of these, one after the other, stopping at the first that fails "
-                                            "its check. The steps then have no “on”."},
                     "steps": {
                         "type": "array",
                         "items": {"type": "object", "properties": {
@@ -955,7 +952,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "check": {"type": "object", "description": "fix: the diagnose question that proves it worked.",
                               "properties": {"verb": {"type": "string"}, "arg": {"type": "string"}}},
                     "host": {"type": "string",
-                             "description": "A host's name, when there is more than one. diagnose: all asks every one at once."},
+                             "description": "A host's name, when there is more than one."},
                     "verb": {"type": "string", "description": "diagnose: the question, like disk."},
                     "arg": {"type": "string",
                             "description": "diagnose: a service, container, disk, address, address:port or time back, when the verb takes one."},
@@ -1304,7 +1301,11 @@ FUNCTION_TOOL_SCHEMAS = [
                 "left to right and y from 0 to {max_y} top to bottom. Use it for anything a person "
                 "does at a computer with a mouse and keyboard — web pages in its Firefox, "
                 "apps, forms, settings, dialogs. Running commands and reading or writing "
-                "files is quicker with bash, python and the file tools. If a person has "
+                "files is quicker with bash, python and the file tools, unless the person asked "
+                "for the work to be done in the VM, where they can watch it. `power_status`, "
+                "`power_on`, `power_off` and `restart` are the VM's own switch: an off VM turns "
+                "on by itself when you act on it, and `restart` answers with the screen once it "
+                "is back. They need no approval; the person is told. If a person has "
                 "taken over the screen the action is refused; ask them or wait. "
                 "The phone also has its controls, as on its window: `press` a key, "
                 "`rotate`, `fold` or `unfold` a foldable, `open_url`, and `use_device` "
@@ -1364,6 +1365,9 @@ FUNCTION_TOOL_SCHEMAS = [
                                               "which takes a while; the result says so."},
                     "url": {"type": "string",
                             "description": "open_url: the web address to open on the phone."},
+                    "anyway": {"type": "boolean",
+                               "description": "power_off, restart: go ahead although windows or jobs of "
+                                              "yours are open. Save what matters first."},
                 },
                 "required": ["action"]
             }

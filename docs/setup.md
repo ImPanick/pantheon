@@ -261,6 +261,27 @@ Settings → Workstation then says *KVM* instead of *emulated*, and *Automatic*
 moves to the VM. On Windows 10 and on macOS, Docker has no KVM to give, so the
 container is the fast workstation there.
 
+**Asking for the VM.** Say *use the VM* (or *do it on the desktop so I can
+watch*) and the agent does the job on the workstation's screen with the mouse
+and keyboard, instead of in a shell. The screen opens beside the chat, and
+*Take over* gives you the mouse. It holds until the job is done or you say
+otherwise (*use bash after all*); *always use the VM* holds for the chat. With
+Computer Use off the agent still goes there and asks before each step. If the
+VM can't be used, the agent says why and does nothing another way. A password
+is yours to type: the agent stops and asks you to take over.
+
+**Turning a VM on, off and round.** With a VM for each person, the agent turns
+yours on when a job needs it, and restarts it or turns it off when the job calls
+for that. It is your VM only, there is no approval card, and each switch leaves a
+notice in your inbox (the inbox's *Settings* can switch those off). It waits
+for a running command, does nothing while you hold the screen or another job of
+yours is in the VM, and names open windows before it closes them. It stops after
+six switches in an hour. The VM window's **⋯** menu has *Restart…* and *Turn
+off…*, and a VM that is off shows *Turn it on*. Where people share one VM or a
+container, an agent can restart your desktop and never the machine. After
+updating, rebuild the workstation too (`docker compose up -d --build`); an older
+one restarts and can't be turned off.
+
 **Keep the projects folder on a Linux drive (Windows and macOS).** The agents
 work in `data/projects`, which Docker shares from the host. On a Windows drive
 (`C:\...`) or a macOS folder it may not keep Linux owners: then every file an agent
@@ -2365,24 +2386,6 @@ route, an interface or SSH runs with a timer on the machine itself. If Pantheon
 can't sign in again within two minutes, the machine undoes it alone. A web API has
 no such timer. The card says when a step has none, so have another way in to that
 box before you press *Go*.
-
-**The same job on many machines.** *"Update all the web servers, one at a time."* One plan names up to 40 of them. The first
-is done and checked before the second is touched, and it stops at the first that fails, so a bad update reaches one machine
-and not forty. The card lists them all, with how far it got.
-
-**Jobs that take long.** An upgrade, a copy or a scrub can run for hours. The machine carries it on by itself, so closing
-the chat or restarting Pantheon doesn't cut it off, and Apollo waits for its end before the next step.
-
-**What changed?** *"What changed on the file server this week?"* lists every plan and fix with the day, who approved it and
-how it ended. *Save the record* on a plan keeps it as a page: what was planned, what each step did, what proved it, and
-how it goes back.
-
-**Is everything all right?** One question can go to every machine at once: *"is everything healthy?"*, *"which of them still
-run the old firmware?"*, *"can they all reach the new DNS server?"* A machine that didn't answer is named.
-
-**What is plugged in where.** *"Find out what is connected to what."* Switches, routers and machines already keep a list of
-their neighbors, and Apollo asks the ones on your map for it. What the map lacks waits there as a suggestion for you to add
-or dismiss. It also names addresses in use that nothing on the map has. Nothing is scanned.
 
 **What it does not do.** A login for a web API can do whatever that API lets it,
 so make one with no more rights than you want a plan to have. A setup script from
