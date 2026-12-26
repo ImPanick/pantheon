@@ -601,7 +601,13 @@ jobs:
       # it: a ratchet on a number nobody has calibrated is `P3-20`'s mistake.
       # The shipped corpus is a harness fixture and says so in its own header;
       # a real measurement needs an operator's own memories.
+      #
+      # `B2990`. The product's own path (`local`) was never scored here: Pantheon
+      # does not fetch a model until somebody says it may, so this log said "not
+      # scored" beside it. This step says so, for this step only.
       - name: retrieval eval (report only)
+        env:
+          PANTHEON_ALLOW_MODEL_DOWNLOAD: "1"
         run: python3 .pantheon/retrieval_eval.py --verbose
       # `B505`. The other retriever in the product: which tools the selector
       # offers a turn (`P17-14`). Same rule as the step above — a report printed

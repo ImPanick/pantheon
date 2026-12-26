@@ -168,6 +168,75 @@ def _preface(corpus: dict, k: int) -> dict:
     return out
 
 
+def _embedder():
+    """The embedding model Pantheon ships, by name. `B2990`.
+
+    `TextEmbedding()` with no name is fastembed's own default, `bge-small-en-v1.5`.
+    Pantheon ships `all-MiniLM-L6-v2` (`src/embeddings.py`, the Dockerfile's seed), so
+    every "semantic" number before this row described a model nobody installs.
+    """
+    try:
+        from fastembed import TextEmbedding
+    except ImportError as e:
+        raise SkipEngine(f"fastembed unavailable ({e})") from e
+    from src.embeddings import _DEFAULT_FASTEMBED_MODEL
+
+    try:
+        return TextEmbedding(_DEFAULT_FASTEMBED_MODEL)
+    except Exception as e:
+        raise SkipEngine(f"{_DEFAULT_FASTEMBED_MODEL} could not be loaded ({e})") from e
+
+
+def _unit(rows):
+    """Rows scaled to length one, so a dot product is a cosine."""
+    import numpy as np
+
+    out = np.array(list(rows))
+    return out / np.linalg.norm(out, axis=1, keepdims=True)
+
+
+class _Cosine:
+    """What Odysseus's `MemoryVectorStore.search` answers, without its service.
+
+    Upstream keeps the vectors in ChromaDB in cosine space and returns
+    `round(1 - distance, 4)`, best first, from the same model. That is this arithmetic,
+    so the service is left out and the ranking is the one it would give.
+    """
+
+    healthy = True
+
+    def __init__(self, memories: list):
+        self._model = _embedder()
+        self._ids = [m["id"] for m in memories]
+        self._rows = _unit(self._model.embed([m["text"] for m in memories]))
+
+    def search(self, query: str, k: int = 8) -> list:
+        scores = (_unit(self._model.embed([query])) @ self._rows.T)[0]
+        return [{"memory_id": self._ids[j], "score": round(float(scores[j]), 4)}
+                for j in (-scores).argsort()[:k]]
+
+
+def _their_scorer(corpus: dict, k: int, vector) -> dict:
+    sys.path.insert(0, str(_DEFAULT_CORPUS.parent))
+    try:
+        from odysseus_scorer import OdysseusScorer
+    finally:
+        sys.path.pop(0)
+    scorer = OdysseusScorer(vector)
+    return {p["query"]: [m["id"] for m in scorer._hybrid_retrieve(
+        p["query"], [dict(m) for m in corpus["memories"]], k)] for p in corpus["probes"]}
+
+
+def _odysseus(corpus: dict, k: int) -> dict:
+    """Odysseus as it installs: its scorer, with its vector store running."""
+    return _their_scorer(corpus, k, _Cosine(corpus["memories"]))
+
+
+def _odysseus_words(corpus: dict, k: int) -> dict:
+    """Odysseus with its ChromaDB service down: BM25 alone."""
+    return _their_scorer(corpus, k, None)
+
+
 def _semantic(corpus: dict, k: int) -> dict:
     """Embeddings only, in process, no ChromaDB service and no network.
 
@@ -179,21 +248,12 @@ def _semantic(corpus: dict, k: int) -> dict:
     Raises `SkipEngine` when fastembed is not importable, so the report says so
     rather than quietly scoring one engine and calling it two.
     """
-    try:
-        import numpy as np
-        from fastembed import TextEmbedding
-    except ImportError as e:
-        raise SkipEngine(f"fastembed unavailable ({e})") from e
-
-    model = TextEmbedding()
+    model = _embedder()
     ids = [m["id"] for m in corpus["memories"]]
-    mem = np.array(list(model.embed([m["text"] for m in corpus["memories"]])))
-    mem /= np.linalg.norm(mem, axis=1, keepdims=True)
     queries = [p["query"] for p in corpus["probes"]]
-    qs = np.array(list(model.embed(queries)))
-    qs /= np.linalg.norm(qs, axis=1, keepdims=True)
-    scores = qs @ mem.T
-    return {q: [ids[j] for j in np.argsort(-scores[i])[:k]]
+    scores = _unit(model.embed(queries)) @ _unit(
+        model.embed([m["text"] for m in corpus["memories"]])).T
+    return {q: [ids[j] for j in (-scores[i]).argsort()[:k]]
             for i, q in enumerate(queries)}
 
 
@@ -264,7 +324,8 @@ class SkipEngine(RuntimeError):
 # product does when the vector store is reachable, measured directly so the
 # lexical numbers can be read against something rather than admired alone.
 ENGINES = {"manager": _manager, "preface": _preface,
-           "local": _local, "semantic": _semantic}
+           "local": _local, "semantic": _semantic,
+           "odysseus": _odysseus, "odysseus-words": _odysseus_words}
 
 # The two that go through `src/memory_retrieval.py`. They must agree with each
 # other; `semantic` is a different thing being measured and must not be held to
@@ -317,24 +378,14 @@ def _tool_semantic(corpus: dict, k: int) -> dict:
     ship. It is also why `ask_user`, `update_plan` and `manage_memory` can
     never be a selector miss — `P17-14`'s classification turns on that.
     """
-    try:
-        import numpy as np
-        from fastembed import TextEmbedding
-    except ImportError as e:
-        raise SkipEngine(f"fastembed unavailable ({e})") from e
-
     from src.tool_index import ALWAYS_AVAILABLE, BUILTIN_TOOL_DESCRIPTIONS
 
     names = list(BUILTIN_TOOL_DESCRIPTIONS)
-    model = TextEmbedding()
-    docs = np.array(list(model.embed([f"Tool: {n}\n{BUILTIN_TOOL_DESCRIPTIONS[n]}"
-                                      for n in names])))
-    docs /= np.linalg.norm(docs, axis=1, keepdims=True)
+    model = _embedder()
     queries = [p["query"] for p in corpus["probes"]]
-    qs = np.array(list(model.embed(queries)))
-    qs /= np.linalg.norm(qs, axis=1, keepdims=True)
-    scores = qs @ docs.T
-    return {q: set(ALWAYS_AVAILABLE) | {names[j] for j in np.argsort(-scores[i])[:k]}
+    scores = _unit(model.embed(queries)) @ _unit(
+        model.embed([f"Tool: {n}\n{BUILTIN_TOOL_DESCRIPTIONS[n]}" for n in names])).T
+    return {q: set(ALWAYS_AVAILABLE) | {names[j] for j in (-scores[i]).argsort()[:k]}
             for i, q in enumerate(queries)}
 
 
@@ -493,7 +544,7 @@ def _report(name: str, result: dict, k: int, verbose: bool) -> None:
         refusal = (f"   refusal {result['refusal']:.2f}"
                    f"   noise {result['noise']:.2f}/query"
                    f" ({result['quiet']}/{result['absent_n']})")
-    print(f"  {name:<10} recall@{k} {result[f'recall@{k}']:.2f}"
+    print(f"  {name:<14} recall@{k} {result[f'recall@{k}']:.2f}"
           f"   MRR {result['mrr']:.3f}"
           f"   returned {result['returned']:.2f}/query"
           f"   precision {result['precision']:.2f}"
@@ -663,7 +714,7 @@ def main() -> int:
     for name in results:
         _report(name, results[name], args.k, args.verbose)
     for name, why in skipped.items():
-        print(f"  {name:<10} not scored — {why}")
+        print(f"  {name:<14} not scored — {why}")
     print()
     if corpus["provenance"] != "curated":
         print("This is not a measurement of how well Pantheon remembers. Run")
