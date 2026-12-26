@@ -58,3 +58,17 @@ with spaces (`ctrl+a BackSpace`).
 
 `ctrl+c` and `ctrl+v` are the shell's own keys in a terminal, not copy and
 paste. Text is selected with `drag` (or `double_click` / `triple_click`).
+
+## The power switch
+
+| Action | What it does |
+| --- | --- |
+| `power_status` | On or off, and which windows, terminals and commands are open in it |
+| `power_on` | Turns it on. A step in the VM does this by itself when it is off |
+| `power_off` | A clean shut down. It stays off until a job or the person needs it |
+| `restart` | A clean restart. Answers once the VM is back, with its screen: go on from there |
+
+The person is told each time. With work still open the first ask lists it and
+does nothing; save it, then ask again with `"anyway": true`. While the person
+holds the screen, or another job of theirs works in the VM, it is refused.
+Never type a password or a key: ask the person to press Take over and enter it.

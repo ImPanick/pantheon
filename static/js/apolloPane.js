@@ -1005,6 +1005,13 @@ async function _drawTask(gen) {
       } catch (err) { _say(err.message); }
     }));
   }
+  if (task.in_vm && busy) {   // `B2761`: the person asked for it there, to watch
+    const watch = _btn('', 'Watch in the VM', () => {
+      import('./workstationScreen.js').then((m) => m.openWorkstationScreen({ focus: true })).catch(() => {});
+    });
+    watch.setAttribute('aria-label', `Watch in the VM: ${task.title}`);
+    acts.appendChild(watch);
+  }
   const started = !!(task.session_id || task.hire_id);
   const floating = started && isTaskChatFloating(task.id);
   if (started) {

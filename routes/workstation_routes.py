@@ -24,6 +24,12 @@ Settings has three routes, and who may call each is the row:
                                  workstation started again, nothing erased
                                  (their machine on the VM backend, their
                                  desktop where accounts share a system).
+  GET  /api/workstation/power    the same people, their own: whether it is on,
+                                 and what is open in it. Starts nothing.
+  POST /api/workstation/power    `{"action": "on" | "off"}`: turn it on or off.
+                                 A person's press; an agent's is `computer`'s
+                                 `power_on` and `power_off`, behind the checks
+                                 in `src/workstation_power.py` (`B2762`).
 
 **Gated with `require_user` and `require_admin`, nothing hand-rolled.** A
 further way of asking "is this an admin" is what `.pantheon/check-auth-map.py`
@@ -224,13 +230,18 @@ _STATUS_FOR = {
     "not_found": 404,
     "bad_request": 400,
     "license": 409,
+    "powered_off": 409,   # `B2762`: turned off, by the person or an agent of theirs
+    "restarted": 409,
 }
+#: Which refusal it was, for the window: "turned off" has a button that answers
+#: it, and the sentence alone can't say so to a program.
+CODE_HEADER = "X-Workstation-Code"
 
 
 def _http_error(e: WorkstationError) -> HTTPException:
     # Anything else — Pantheon's token refused, the daemon's own failure — is the
     # workstation's answer passed through, which is a gateway's 502.
-    return HTTPException(_STATUS_FOR.get(e.code, 502), e.message)
+    return HTTPException(_STATUS_FOR.get(e.code, 502), e.message, headers={CODE_HEADER: str(e.code or "internal")})
 
 
 # ── `P20-05`: the screen ──────────────────────────────────────────────────────
@@ -384,6 +395,35 @@ def setup_workstation_routes() -> APIRouter:
         logger.info("workstation %s restarted for %s", answer.get("restarted"),
                     answer.get("account"))
         return {"ok": True, **answer}
+
+    # `B2762`. The power switch, in the person's own hands: the account is the
+    # caller's, so there is nobody else's to name.
+    @router.get("/power")
+    async def workstation_power(request: Request):
+        """Is my VM on, may it be turned off on its own, and what is open in it."""
+        from src import workstation_power as wpow
+        owner = require_user(request)
+        try:
+            return await wpow.look(owner, auth_manager=_auth_manager(request))
+        except WorkstationError as e:
+            raise _http_error(e)
+
+    @router.post("/power")
+    async def workstation_power_set(request: Request):
+        """`{"action": "on"}` or `{"action": "off"}`, for my own VM."""
+        from src import workstation_power as wpow
+        from src.auth_helpers import request_is_a_person
+        owner = require_user(request)
+        if not request_is_a_person(request):
+            raise HTTPException(403, "Only you can use this switch.")
+        action = (await _body(request)).get("action")
+        # flag-spelling: two named actions, not a yes and a no
+        if action not in ("on", "off"):
+            raise HTTPException(400, "Your VM is turned on or off.")
+        try:
+            return await wpow.switch(owner, action, by="person", auth_manager=_auth_manager(request))
+        except WorkstationError as e:
+            raise _http_error(e)
 
     # `B1733` / `D-2026-11-01-02`. The caller's own starting point — what
     # Reset puts back. Saving and forgetting are the person's (`POST

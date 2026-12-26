@@ -325,6 +325,12 @@ CPUS_NOT_HERE = ("This workstation runs on its host's own processors: only the V
 PLACEMENT_NOT_HERE = ("This workstation is one system for everyone on it: only the VM "
                       "workstation can give a person a machine of their own or a place on a "
                       "shared one.")
+NO_POWER_SWITCH = ("This workstation shares one computer with other people, so it has no power switch "
+                   "of its own. Its desktop can be restarted, which leaves everyone else's alone.")
+POWER_HELD_BY_PERSON = ("A person has taken over this workstation's screen, so it isn't turned off or "
+                        "restarted under them. Wait for them to hand it back, or ask them.")
+POWER_STILL_WORKING = ("A command is still running in this workstation, so it wasn't turned off or "
+                       "restarted. Wait for it to finish, or stop it first.")
 OWN_IMAGES_NOT_HERE = ("This workstation runs one system it was built with: only the VM "
                        "workstation can boot an image an admin gives it.")
 
@@ -823,6 +829,7 @@ class Workstation:
         self.system = system
         self.token = token
         self._holders: Dict[str, Dict] = {}
+        self._working: Dict[str, int] = {}   # commands in flight, for `power`
         self._lock = threading.Lock()
         # `B974`: per account, the last frame taken — its mark, when, its
         # format and its digest.
@@ -1019,6 +1026,80 @@ class Workstation:
         with self._lock:
             self._frames.pop(account, None)  # `B974`: the next picture is a new one
         return {"account": account, "restarted": "desktop"}
+
+    # -- power (`ROUTES["power"]`) -------------------------------------------------
+
+    def power(self, account: str, body: Dict) -> Dict:
+        """The account's power switch. Accounts here share one system, so there
+        is no machine of theirs to turn off: `restart` is their desktop, `on`
+        makes sure it is up, and `off` is refused with why."""
+        action, by = self._power_ask(body)
+        if action == "off":
+            raise WorkstationError("bad_request", NO_POWER_SWITCH)
+        if action == "restart":
+            self._power_clear(account, by)
+            self.restart(account)
+        elif action == "on":
+            self.ensure(account)
+        return {**self.power_status(account), "acted": None if action == "status" else action}
+
+    @staticmethod
+    def _power_ask(body: Dict) -> Tuple[str, str]:
+        action, by = body.get("action"), body.get("by", "agent")
+        if action not in P.POWER_ACTIONS:
+            raise WorkstationError("bad_request", "The power switch is asked for "
+                                   + ", ".join(P.POWER_ACTIONS) + ".")
+        if by not in P.HOLDERS:
+            raise WorkstationError("bad_request", "“by” is “agent” or “person”.")
+        return action, by
+
+    def power_status(self, account: str) -> Dict:
+        """What is going on in it, looked at and never started: the commands
+        running for a caller now, the windows open on its desktop, and its
+        live terminals and editors' servers."""
+        windows: List[str] = []
+        try:
+            windows = self.system.screen(account).windows()
+        except (WorkstationError, AttributeError):
+            pass  # a screen that is not up has no window open
+        with self._lock:
+            working = self._working.get(account, 0)
+        procs = [p for p in self.procs.list(account)["procs"] if p.get("running")]
+        return {"account": account, "state": "on", "scope": "desktop", "held": False,
+                "working": working, "windows": windows[:P.MAX_POWER_WINDOWS],
+                "procs": sum(1 for p in procs if p.get("kind") == "pty"),
+                "holder": self.holder(account)["holder"]}
+
+    def _power_clear(self, account: str, by: str) -> None:
+        """Raises `busy` when an agent may not cut the power now: a person has
+        the screen, or a command is still running in it after a wait."""
+        if by == "person":
+            return
+        deadline = time.monotonic() + P.POWER_WAIT_S
+        while True:
+            now = self.power_status(account)
+            if now["holder"] == "person":
+                raise WorkstationError("busy", POWER_HELD_BY_PERSON)
+            if not now["working"]:
+                return
+            if time.monotonic() >= deadline:
+                raise WorkstationError("busy", POWER_STILL_WORKING)
+            time.sleep(0.5)
+
+    @contextlib.contextmanager
+    def _in_flight(self, account: str):
+        """A command running in this account's workstation, counted."""
+        with self._lock:
+            self._working[account] = self._working.get(account, 0) + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                left = self._working.get(account, 1) - 1
+                if left > 0:
+                    self._working[account] = left
+                else:
+                    self._working.pop(account, None)
 
     def starting_point(self, account: str, body: Dict) -> Dict:
         """`B1733`. `ROUTES["starting_point"]`: ask, save or forget the
@@ -1460,7 +1541,14 @@ class Workstation:
              on_chunk: Optional[Callable[[str, str], None]] = None,
              prepared: Optional[Tuple] = None,
              caller_gone: Optional[Callable[[], bool]] = None) -> Dict:
-        argv, env, cwd, timeout, stdin, script = prepared or self._exec_prepare(account, body)
+        prepared = prepared or self._exec_prepare(account, body)
+        with self._in_flight(account):   # `ROUTES["power"]` waits for it
+            return self._exec(account, prepared, on_chunk, caller_gone)
+
+    def _exec(self, account: str, prepared: Tuple,
+              on_chunk: Optional[Callable[[str, str], None]],
+              caller_gone: Optional[Callable[[], bool]]) -> Dict:
+        argv, env, cwd, timeout, stdin, script = prepared
         started = time.monotonic()
         out, err = _Tail(P.MAX_OUTPUT_BYTES), _Tail(P.MAX_OUTPUT_BYTES)
         timed_out = False
@@ -2242,6 +2330,7 @@ class Handler(BaseHTTPRequestHandler):
             handler = {"ensure": lambda: self.station.ensure(account),
                        "reset": lambda: self.station.reset(account),
                        "restart": lambda: self.station.restart(account),
+                       "power": lambda: self.station.power(account, body),
                        "control": lambda: self.station.control(account, body),
                        "exec": lambda: self.station.exec(account, body),
                        "read": lambda: self.station.read(account, body),

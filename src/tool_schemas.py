@@ -1289,7 +1289,11 @@ FUNCTION_TOOL_SCHEMAS = [
                 "left to right and y from 0 to {max_y} top to bottom. Use it for anything a person "
                 "does at a computer with a mouse and keyboard — web pages in its Firefox, "
                 "apps, forms, settings, dialogs. Running commands and reading or writing "
-                "files is quicker with bash, python and the file tools. If a person has "
+                "files is quicker with bash, python and the file tools, unless the person asked "
+                "for the work to be done in the VM, where they can watch it. `power_status`, "
+                "`power_on`, `power_off` and `restart` are the VM's own switch: an off VM turns "
+                "on by itself when you act on it, and `restart` answers with the screen once it "
+                "is back. They need no approval; the person is told. If a person has "
                 "taken over the screen the action is refused; ask them or wait. "
                 "The phone also has its controls, as on its window: `press` a key, "
                 "`rotate`, `fold` or `unfold` a foldable, `open_url`, and `use_device` "
@@ -1349,6 +1353,9 @@ FUNCTION_TOOL_SCHEMAS = [
                                               "which takes a while; the result says so."},
                     "url": {"type": "string",
                             "description": "open_url: the web address to open on the phone."},
+                    "anyway": {"type": "boolean",
+                               "description": "power_off, restart: go ahead although windows or jobs of "
+                                              "yours are open. Save what matters first."},
                 },
                 "required": ["action"]
             }

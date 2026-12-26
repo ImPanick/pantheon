@@ -36,7 +36,7 @@ from typing import Any, Dict, Iterable, List, Optional
 logger = logging.getLogger(__name__)
 
 KINDS = ("mention", "share", "assigned", "comment", "review", "goal", "library", "pair", "autopilot",
-         "infra")
+         "infra", "vm")
 KIND_WORDS = {"mention": "Mentions", "share": "Shares", "assigned": "Cards handed to you",
               "comment": "Comments on cards you watch and on your documents",   # the last two `B2556`; `B2557`
               "review": "Code reviews asked of you, and answers to yours",      # `B2566`
@@ -44,7 +44,8 @@ KIND_WORDS = {"mention": "Mentions", "share": "Shares", "assigned": "Cards hande
               "library": "Offers to your groups' libraries, and what was decided on yours",   # `B2568`
               "pair": "Invitations to watch someone's workstation screen",   # `B2570`
               "autopilot": "What Autopilot did on your hosts, when it stopped, and its daily digest",   # `B2681`
-              "infra": "What Apollo put on your infrastructure map from a chat"}   # `B2722`
+              "infra": "What Apollo put on your infrastructure map from a chat",   # `B2722`
+              "vm": "Your VM turned on, off or restarted by an agent"}   # `B2762`
 INBOX_MAX = 100
 #: Read rows older than this go; unread ones stay until they are read.
 KEEP_READ_DAYS = 90
