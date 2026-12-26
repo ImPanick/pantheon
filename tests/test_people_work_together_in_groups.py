@@ -209,16 +209,34 @@ def test_the_switch_the_panel_and_the_routes_are_wired():
 def test_erase_and_export_reach_groups():
     auth_routes = (ROOT / "routes" / "auth_routes.py").read_text(encoding="utf-8")
     start = auth_routes.index("def _erase_deleted(")
-    assert "forget_account(account_id)" in auth_routes[start:start + 900]
+    assert "forget_account(account_id)" in auth_routes[start:auth_routes.index("\n    def ", start)]
     account_data = (ROOT / "src" / "account_data.py").read_text(encoding="utf-8")
     assert 'account["groups"] = export_for(row.get("id"))' in account_data
 
 
-def test_the_general_prune_leaves_the_access_audit_alone():
-    events = (ROOT / "src" / "events.py").read_text(encoding="utf-8")
-    start = events.index("expired.append(and_(Event.kind != AUTH_EVENT_KIND")
-    assert "Event.kind != ACCESS_AUDIT_KIND" in events[start:start + 300]
-    assert "removed_total += prune_access_audit()" in events
+def test_the_general_prune_leaves_the_access_audit_alone(tmp_path, monkeypatch):
+    """Two days old, with every other window at one day: the access audit's own
+    six years are the ones that count."""
+    from datetime import timedelta
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    import core.database as cdb
+    from src import events
+    engine = create_engine(f"sqlite:///{tmp_path / 'prune.db'}")
+    cdb.Base.metadata.create_all(engine)
+    make = sessionmaker(bind=engine)
+    monkeypatch.setattr(cdb, "SessionLocal", make)
+    assert events.record_access_audit("grant", actor="alice", subject="bob")
+    with make() as db:
+        db.add(cdb.Event(kind="llm_round", owner="alice"))
+        db.commit()
+        db.query(cdb.Event).update({"ts": cdb.utcnow_naive() - timedelta(days=2)})
+        db.commit()
+    events.prune_events(1, auth_days=1, budget_seconds=0)
+    with make() as db:
+        assert [e.kind for e in db.query(cdb.Event).all()] == ["access_audit"]
 
 
 # ── the panel ───────────────────────────────────────────────────────────────

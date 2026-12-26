@@ -2,15 +2,15 @@
 """API Token management routes — /api/tokens/*."""
 
 import asyncio
-import secrets
-import uuid
 
-import bcrypt
 from fastapi import APIRouter, HTTPException, Request, Form
 
-from core.api_tokens import TOKEN_PREFIX_LEN, mint_raw_token
+from core.api_tokens import (
+    TOKEN_DAY_CHOICES, TOKEN_DAYS, TOKEN_PREFIX_LEN, expiry_for, is_expired, longest_token_days, mint_token,
+)
 from core.database import get_db_session, ApiToken
 from core.middleware import require_admin
+from src import audit_context
 from src.auth_helpers import get_current_user
 
 MAX_NAME_LEN = 100
@@ -103,6 +103,20 @@ def _normalize_scopes(scopes: str | list[str] | None = None, profile: str | None
     return normalized or [DEFAULT_SCOPES]
 
 
+def _ends(expires_at) -> dict:
+    """`B2741`. A token's end date, as every answer here gives it (naive UTC,
+    as `last_used_at` is; the page appends the Z)."""
+    return {"expires_at": expires_at.isoformat() if expires_at else None,
+            "expired": is_expired(expires_at)}
+
+
+def _expiry(days) -> object:
+    try:
+        return expiry_for(days)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 def setup_api_token_routes() -> APIRouter:
     router = APIRouter(prefix="/api", tags=["api_tokens"])
 
@@ -121,6 +135,7 @@ def setup_api_token_routes() -> APIRouter:
                     "is_active": t.is_active,
                     "last_used_at": t.last_used_at.isoformat() if t.last_used_at else None,
                     "created_at": t.created_at.isoformat() if t.created_at else None,
+                    **_ends(getattr(t, "expires_at", None)),
                 }
                 for t in tokens
             ]
@@ -140,6 +155,9 @@ def setup_api_token_routes() -> APIRouter:
         return {
             "profiles": TOKEN_PROFILES,
             "allowed_scopes": sorted(ALLOWED_SCOPES),
+            # `B2741`: how long a token may last, for the form's own menu.
+            "days": {"choices": list(TOKEN_DAY_CHOICES), "default": TOKEN_DAYS,
+                     "longest": longest_token_days()},
         }
 
     @router.post("/tokens")
@@ -148,6 +166,7 @@ def setup_api_token_routes() -> APIRouter:
         name: str = Form(""),
         scopes: str = Form(None),
         profile: str = Form(None),
+        expires_in_days: int = Form(None),
     ):
         require_admin(request)
         name = name.strip()[:MAX_NAME_LEN]
@@ -157,21 +176,15 @@ def setup_api_token_routes() -> APIRouter:
         scope_list = _normalize_scopes(scopes, profile)
         scopes_value = ",".join(scope_list)
 
-        raw_token = mint_raw_token()
-        token_hash = bcrypt.hashpw(raw_token.encode(), bcrypt.gensalt()).decode()
-        token_id = str(uuid.uuid4())[:8]
-
+        # Called as a function by tests, an unsent field is FastAPI's marker.
+        days = expires_in_days if isinstance(expires_in_days, int) else None
+        if days is not None:
+            _expiry(days)   # a number that isn't one is refused in words
         with get_db_session() as db:
-            db.add(ApiToken(
-                id=token_id,
-                owner=owner,
-                name=name,
-                token_hash=token_hash,
-                token_prefix=raw_token[:TOKEN_PREFIX_LEN],
-                scopes=scopes_value,
-                is_active=True,
-            ))
+            row, raw_token = mint_token(db, owner=owner, name=name, scopes=scopes_value, days=days)
+            token_id, ends = row.id, _ends(row.expires_at)
         _invalidate_cache(request)
+        audit_context.about(token_id=token_id, scopes=scopes_value)   # `B2745`
 
         return {
             "id": token_id,
@@ -180,6 +193,7 @@ def setup_api_token_routes() -> APIRouter:
             "token": raw_token,
             "token_prefix": raw_token[:TOKEN_PREFIX_LEN],
             "scopes": scope_list,
+            **ends,
         }
 
     @router.patch("/tokens/{token_id}")
@@ -208,6 +222,9 @@ def setup_api_token_routes() -> APIRouter:
                 # every previously granted scope.
                 if "scopes" in payload:
                     token.scopes = ",".join(_normalize_scopes(payload.get("scopes")))
+                # `B2741`: counted from now, so a lapsed one works again.
+                if payload.get("expires_in_days") is not None:
+                    token.expires_at = _expiry(payload["expires_in_days"])
                 db.add(token)
                 current_scopes = [
                     s.strip()
@@ -220,6 +237,7 @@ def setup_api_token_routes() -> APIRouter:
                     "owner": getattr(token, "owner", None),
                     "token_prefix": getattr(token, "token_prefix", ""),
                     "scopes": current_scopes,
+                    **_ends(getattr(token, "expires_at", None)),
                 }
             return response
         # `B1223`: the token's row is read and written off the event loop.

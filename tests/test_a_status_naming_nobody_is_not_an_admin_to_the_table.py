@@ -49,6 +49,8 @@ def _run(tmp_path: Path, status: dict) -> dict:
         "const el = () => null;\n"
         # `B2515`: the block hands the status to the profile card too; not this test's.
         "const noteProfileStatus = () => {};\n"
+        # `B2740`: and starts the idle clock (its own test drives the module).
+        "const startIdleSignOut = () => {};\n"
         "const asked = [];\n"
         f"const getAuthStatus = async () => {{ asked.push('/api/auth/status'); return ({json.dumps(status)}); }};\n"
         + _status_block() + "\n"

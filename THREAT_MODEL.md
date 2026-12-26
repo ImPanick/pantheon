@@ -39,8 +39,12 @@ Admins get full access to every **declared** privilege regardless of stored valu
 
 ## Authentication
 
-- **Sessions:** bcrypt passwords, 7-day session tokens stored atomically in `data/sessions.json` via `core/atomic_io.py`.
-- **2FA:** TOTP with 8 single-use backup codes. Verified after password check, before session issuance.
+- **Sessions:** bcrypt passwords, session tokens that last seven days at most. `data/sessions.json` holds only the SHA-256 of each token (`B2452`), written atomically via `core/atomic_io.py`, so a copy of the file signs nobody in. A file from before that is converted when it is read, and nobody is signed out.
+- **Idle sign-out** (`B2740`): a session nobody has touched for the admin's limit ends (a day until one is set, 0 for never; Settings → Users → Registration). Only the page's report of a real press, click, tap, scroll or pointer move counts (`static/js/idleSignOut.js`, `POST /api/auth/activity`); a poll or an open stream does not. The server enforces it, so a page that never reports only ends sooner. A script running in the person's own page could report for them, which gains it nothing the cookie does not already give.
+- **2FA:** TOTP with 8 single-use backup codes. Verified after password check, before session issuance. The secret, a pending one and the backup codes are sealed with the data key (`B2452`), opened only to be checked, and fail closed: with the key gone, `/api/ready` says so and those people cannot sign in until it is back or `scripts/reset_password.py --disable-2fa` is run. A code works once, checked and marked in one step across every copy of Pantheon on the data directory. Copies set aside by a migration before this (`data/retired`) still hold the old plain values: purge them under Admin → Left behind.
+- **What sealing with the data key covers:** a copy of the JSON or the database without `data/.app_key`. Someone who has the whole data directory has the key too; that is what the sealed backup (`B2451`) and disk encryption are for.
+- **Backups** (`scripts/pantheon-backup`, `B2451`): sealed by default under a passphrase, AES-256-GCM in chunks bound to their order, their file and its end, so a changed, cut or spliced backup is refused before anything is restored. An attacker with the file can guess passphrases offline at the cost of one scrypt (128 MB) a guess, so its strength is the passphrase's. `--plain`, and every backup made before this, is not sealed.
+- **API tokens end** (`B2741`): a new one lasts 90 days unless its maker says otherwise, a paired phone's a year; checked against the clock on every request. Tokens from before have no end date until someone gives them one, and the self check names what ends within two weeks.
 - **Reserved usernames:** request sentinels and the Default/Local storage owner cannot be registered or renamed into. `core/auth.py:84` exposes them as `RESERVED_USERNAMES`, but the list itself lives in `src/owner_identity.py:RESERVED_AUTH_USERNAMES` — add a reserved name there, not in `core/auth.py`, or only one of the two will know about it.
   - `internal-tool` is security-critical: `core/middleware.py:require_admin` treats any request where `request.state.current_user == "internal-tool"` as the in-process tool loopback and, when it names no person, as Pantheon itself — admin. A real account with that name would silently pass every `require_admin` check.
 - **Orphan sessions:** `validate_token` re-checks that the user record still exists on every call. A deleted user's cookie is dropped on next request rather than continuing to authenticate.
@@ -118,8 +122,8 @@ resolver the container was given.
 and round with no card, and the person gets a notice each time. *The adversary* is a page or a mail the agent reads
 that tells it to cut the power. What bounds it: the account is the one the run is for, and nothing in the call names
 another; a machine several people share is never switched, only that person's desktop; it is refused while the person
-holds the screen, while a command runs, and while another chat, goal or background job of theirs works in the VM; open
-windows are named before they are closed; six switches an hour; a shutdown is a clean one and the disk is kept; and a
+holds the screen, while a command runs, and while another chat, goal, scheduled or background job of theirs works in the VM; open
+windows are named before they are closed; six switches an hour, turning on what was turned off among them; a shutdown is a clean one and the disk is kept; and a
 VM whose image starts fresh at every boot is not switched by an agent at all, since that would erase it. *Not covered*:
 an unsaved document in a window the agent decided was done with. A person who wants a card for it sets *Ask* in their
 tool rules, or a rung that asks every time, and both still apply. The feature switched off by an admin is not "off" in
@@ -128,7 +132,9 @@ this sense: an agent says so and never switches it on.
 **A job on the watched screen (`B2760`).** Asked for in the VM, a job is typed on a display its person, an admin and
 an invited pair can see. So the login tools that hand a command a vault secret (`shell_with_login`) are off for that job,
 no tool types a vault value on the screen, and the agent is told to stop at a password and have the person take over.
-Commands that delete or overwrite ask when they are typed on the screen as they do in a shell.
+Commands that delete or overwrite ask when they are typed on the screen as they do in a shell, and one typed in parts
+over a turn is read whole. *Not covered*: a command put together another way (pasted, picked from the shell's history,
+or written to a file and run), or in parts across two turns.
 
 **The backend switch and the host's Docker (`B1478`).** Where the operator added `docker/host-docker.yml` — the
 The Forge's opt-in, broad control of the host's Docker daemon — an admin's *Backend* choice also starts that backend's
@@ -296,6 +302,41 @@ hash-chained access audit, which Settings → Host access shows per host (*Histo
 (the owner of the machine is trusted with it). Teleport is not a backend yet. SSH signatures are
 Ed25519 until OpenSSH ships a post-quantum signature; the CA has a rollover slot for that day.
 
+## The Audit Trail (`B2745`–`B2747`, `D-2026-12-25-03`, `-04`)
+
+Four trails in one table (`src/events.py`): sign-ins and accounts, admin changes, groups and shares,
+labeled chats. [docs/audit-trail.md](docs/audit-trail.md) says what is in each.
+
+- **Admin changes are recorded where the gate is, not route by route.** `require_admin` and
+  `require_operator` mark the request, and `src/audit_middleware.py` writes the row when the handler is
+  done: who, the method and the declared route, the ids in its path, the answer, and whether it came
+  from a browser, a token or the assistant. A refused request is a row too. Never a body. Every save of
+  settings or features names the keys that changed (`src/settings_audit.py`), with values only for
+  switches, numbers and short closed lists.
+- **Each trail is a hash chain with one writer** (`src/audit_chain.py`): a lock per trail inside a copy,
+  and an advisory lock on Postgres between copies. An edit or a removal in the middle shows where.
+- **Erasure keeps the chain.** A deleted person's sign-in rows lose their name, address and detail and
+  keep their hashes; a later chained row names each. One blanked without that is a break.
+
+**The adversary** is whoever can change the record of what they did. Someone who can act as an admin can
+change settings, add and remove accounts and shorten the sign-in trail's retention, and each of those is
+a row they cannot remove through Pantheon. Someone who can write the database directly can edit rows,
+cut rows off either end of a trail, or recompute a whole chain, and the chain alone does not prove it.
+Forwarding (`src/audit_forward.py`) is the answer to that one: rows leave within seconds for a system
+the admin chose, with their hashes, and `scripts/verify_audit_copy.py` compares the copy with the
+database. A machine that is fully taken over can still stop sending, or send lies from then on; what had
+left stays true.
+
+**Where it goes** is set by an admin signed in themselves. The assistant and API tokens are refused, so a
+page the assistant read cannot turn the forwarding off or point it elsewhere. A stored credential is not
+sent to a changed address. Addresses pass the same outbound check as every other an admin gives (cloud
+metadata and link-local refused) and are pinned after it; the certificate is always verified, against the
+usual authorities and one the admin adds. Plain TCP, UDP and `http://` are possible, and the form says what each gives up.
+
+**Not covered.** Reading unlabeled chats, documents and memories is not recorded. Client certificates for
+a log server are not supported. An admin-only scheduled action is recorded when it is set up and in its own
+run history, not as an admin change each time it runs.
+
 **Questions that look elsewhere, and questions asked as root (`B2901`, `B2902`, `D-2026-12-26-01`).** `ping`, `connects`,
 `certificate`, `trace` and `lookup` have a machine look at one other address. The adversary is a model told to feel its way
 round a network it may not reach. Pantheon judges the address first, as it judges its own connections: never into a network
@@ -398,6 +439,16 @@ These are open, acknowledged, and contributor help is welcome. Each one was re-c
    SHA-256 guard completion. A document's embedded source-upload marker grants
    no access to its referenced file. A rooted Android device or the user's own
    VM root may alter that user's storage; neither may select another user's VM.
+
+5. **What a release's checks prove, and what they do not** (`B2751`–`B2754`, 2026-12-25). Every change that is
+   not only documentation starts the images it builds: Docker Compose from nothing, over a restart and new
+   containers, and over an upgrade from the published 0.2.0; the Helm chart in a real cluster with one copy and
+   with two; and the host-access tests inside the shipped image, where a skipped test is a failed one. A
+   published image is signed and carries its SBOM and provenance (`B2753`, `SECURITY.md`). No check starts a
+   VM or phone guest, a GPU, the arm64 images, a Swarm stack, or a reverse proxy like the one in front of your
+   install. Those rest on their own tests and on somebody having run them. A signature says which workflow
+   built an image, not that the code in it is good: the people who can push a tag, and GitHub itself, are
+   trusted. The signatures are ECDSA, not post-quantum.
 
 ### Closed gaps
 

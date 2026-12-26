@@ -558,6 +558,7 @@ class VectorRAG:
     def index_personal_documents(
         self, directory: str, file_extensions: Optional[set] = None, owner: Optional[str] = None,
         excluded: Optional[Set[str]] = None, names: Optional[Dict[str, str]] = None,
+        owners: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """Embed every indexable file under ``directory``. ``excluded`` is the
         absolute paths a person removed from the index (`exclude_file`):
@@ -566,11 +567,14 @@ class VectorRAG:
         was given, by absolute path (`PersonalDocsManager.file_names`): such a
         file's chunks carry that name as ``filename`` and its stored basename
         as ``stored_filename``, as the upload route wrote them (`P21-03`); every
-        other file is named by its basename, as before."""
+        other file is named by its basename, as before. ``owners`` is whose
+        a file is, by absolute path (`PersonalDocsManager.file_owners`), where
+        that is not ``owner``."""
         if file_extensions is None:
             file_extensions = DEFAULT_FILE_EXTENSIONS
         excluded = excluded or set()
         names = names or {}
+        owners = owners or {}
 
         indexed = 0
         failed = 0
@@ -599,8 +603,9 @@ class VectorRAG:
                     if given:
                         meta['filename'] = given
                         meta['stored_filename'] = os.path.basename(fpath)
-                    if owner:
-                        meta['owner'] = owner
+                    whose = owners.get(os.path.abspath(fpath)) or owner
+                    if whose:
+                        meta['owner'] = whose
 
                     for i, chunk in enumerate(self._split_into_chunks(content)):
                         if self.add_document(chunk, {**meta, 'chunk_id': i}):
@@ -626,6 +631,26 @@ class VectorRAG:
             logger.error(f"index_personal_documents {directory}: {e}")
             return {'success': False, 'indexed_count': indexed, 'failed_count': failed,
                     'skipped': skipped, 'skipped_count': len(skipped), 'message': str(e)}
+
+    def owners_under(self, directory: str) -> Dict[str, str]:
+        """Whose each file under ``directory`` is, by the path its chunks were
+        read from. A file with no chunk, or whose chunks name nobody, is not
+        in the answer, and an index that is down answers nothing."""
+        if not self.healthy:
+            return {}
+        directory = os.path.abspath(directory)
+        out: Dict[str, str] = {}
+        for lane_name, collection in self._active_collections():
+            try:
+                rows = collection.get(include=["metadatas"]).get("metadatas") or []
+            except Exception as e:
+                logger.warning("owners_under failed in %s lane: %s", lane_name, e)
+                continue
+            for m in rows:
+                source, owner = (m.get("source"), m.get("owner")) if isinstance(m, dict) else (None, None)
+                if isinstance(source, str) and source.startswith(directory + os.sep) and owner:
+                    out[source] = str(owner)
+        return out
 
     def remove_directory(self, directory: str) -> Dict[str, Any]:
         """Remove all chunks under ``directory`` (recursively), and nothing else.

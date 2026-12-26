@@ -230,6 +230,7 @@ def _self_restraint_keys():
 _DIRECT_VALUES = {
     "approval_timeout_seconds": 900,
     "workflow_approval_timeout_seconds": 3600,
+    "api_token_max_days": 180,
     "workstation_backend": "container",
     "auth_login_rate_limit": 20,
     "auth_login_rate_window_seconds": 120,

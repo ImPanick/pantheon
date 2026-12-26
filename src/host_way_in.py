@@ -61,8 +61,9 @@ def _named(name: str) -> str:
 
 
 def _refused(address: str) -> Optional[str]:
+    from src import oob
     from src.agent_tools.network_tools import _refusal
-    return _refusal(address)
+    return _refusal(address) or oob.look_refusal({"address": address})
 
 
 def _mine(owner: str, entry: Dict[str, Any], admin: bool) -> Optional[Dict[str, Any]]:

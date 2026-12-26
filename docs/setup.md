@@ -4,7 +4,13 @@ This page keeps the detailed install, deployment, troubleshooting, and configura
 
 ## Quick Start
 
-> **Branch note:** install a **release**, not a branch. Each release is a version tag (`v0.3.0`) with ready-built images, listed on the [Releases page](https://github.com/ImPanick/pantheon/releases). `main` is what the next release is cut from and `dev` is where work lands first; clone either only to work on the code. *(`B2360`, 2026-12-03. Before it, `main` was the only branch and every install built whatever `main` held that day.)*
+<!-- which-checkout -->
+> **Which checkout.** These lines clone `dev`, because the version it carries is not released yet and
+> the last release, `v0.2.0`, is far behind it. `up` looks for ready-built images, finds none for this
+> version (`not found`, `denied`), and builds them from the checkout instead: about 15 minutes on four
+> cores and 10 GB of disk the first time. Once the release is out, these lines name its tag and the
+> same `up` downloads its images.
+<!-- /which-checkout -->
 
 Defaults work out of the box: clone, run, then configure models/search/email
 inside **Settings**. Only edit `.env` for deployment-level overrides like
@@ -23,19 +29,19 @@ pull request guidelines.
 
 ### Docker (recommended)
 
-Use the newest version on the [Releases page](https://github.com/ImPanick/pantheon/releases) in place of `v0.3.0` (each release's page shows these lines with its version filled in):
-
 ```bash
-git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git
+git clone --branch dev https://github.com/ImPanick/pantheon.git
 cd pantheon
 cp .env.example .env       # optional, but recommended for explicit defaults
-docker compose pull --ignore-pull-failures   # the release's images, built for amd64 and arm64
 docker compose up -d
 ```
 
-`docker compose pull` fetches the images that release published, so nothing is compiled on your machine. The few it cannot fetch are built the first time `up` needs them, as before: the NVIDIA Chatterbox voice, the VM images on an arm64 host (they are amd64 only), and a workstation with `WORKSTATION_PHONE=on`. `pull` names those in a warning; `--ignore-pull-failures` keeps that from stopping the next line, and `up` still stops if the app image itself cannot be fetched.
+The same four lines work in PowerShell.
 
-Working on the code instead? Clone without `--branch` (or check out `dev`) and run `docker compose up -d --build`, which builds the checkout you have under the same names.
+**What `up` does.** For each image it does not have, it asks the registry for the one this checkout's version published, and downloads it. Where there is none it says so (`not found`, or `denied` for an image no release has published yet) and builds that image from the checkout; that is the fallback working, not a failure. A checkout whose version is not released yet builds everything. A release builds only what it does not publish: the NVIDIA Chatterbox voice, the VM images on an arm64 host (they are amd64 only), and a workstation with `WORKSTATION_PHONE=on`.
+
+An image you already have is left alone, so `docker compose up -d` never replaces what you built. To run your own changes, or a newer commit you pulled, say so: `docker compose up -d --build`. To take the published image over one you built, `docker compose pull` first. *(`B2750`, 2026-12-25: until then `up` pulled the app's published image every time, over a build too.)*
+
 To include optional extras in the image (PDF viewer, Office extraction; includes AGPL PyMuPDF), build with `docker compose build --build-arg INSTALL_OPTIONAL=true` before `up`.
 
 The image carries the default local embedding model (about 90 MB), fetched while it is built and copied into `./data/fastembed_cache` on first start, so memory and document search work by meaning without anything being downloaded at run time. `--build-arg BAKE_MODELS=false` builds without it.
@@ -59,16 +65,39 @@ only when you intentionally want LAN/reverse-proxy access.
 
 ### Deploying an update
 
-**A release install** moves to the next release by checking out its tag and pulling its images (`v0.4.0` here is the version you are moving to):
+**A release install** moves to the next release by checking out its tag (`vX.Y.Z` here is the version you are moving to):
 
 ```bash
 git fetch --tags
-git checkout v0.4.0
+git checkout vX.Y.Z
 docker compose pull --ignore-pull-failures
 docker compose up -d
 ```
 
-Your `.env` and `data/` are untouched; the release notes say if anything in them needs changing. To go back, check out the tag you came from and run the same two `docker compose` lines, after reading *Rolling back* below about the database. To try a pre-release first, set `PANTHEON_VERSION=0.4.0-rc.1` in `.env` and pull; delete the line to return to the release you have checked out.
+`pull` fetches the images that release published, even over one you built yourself under the same version, and names the few it does not publish in a warning; `up` builds those. Your `.env` and `data/` are untouched; the release notes say if anything in them needs changing. To go back, check out the tag you came from and run the same two `docker compose` lines, after reading *Rolling back* below about the database. To try a pre-release first, set `PANTHEON_VERSION=X.Y.Z-rc.1` in `.env` and run the same two lines; delete the line to return to the release you have checked out.
+
+[Check an image's signature](#check-that-an-image-is-ours) before you run it, if your policy asks for that.
+
+#### Check that an image is ours
+
+From 0.3.0, every image a release publishes is signed by the GitHub workflow that built it. There is no signing key to lose or steal: the signature says which repository, which workflow and which tag it came from. One line checks it, on any machine with Docker, PowerShell included (change `0.3.0` in both places for another release):
+
+```bash
+docker run --rm ghcr.io/sigstore/cosign/cosign:v3.1.5 verify ghcr.io/impanick/pantheon:0.3.0 --certificate-identity https://github.com/ImPanick/pantheon/.github/workflows/docker-publish.yml@refs/tags/v0.3.0 --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+It ends with *The following checks were performed* and the image's digest, or with an error and a non-zero exit if the image is not the one that release built. The workstation images are checked the same way: `ghcr.io/impanick/pantheon-workstation:0.3.0-phone-off`, and the rest of the list on the release's page. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 installed, leave out `docker run --rm ghcr.io/sigstore/cosign/cosign:v3.1.5` and write `cosign`.
+
+What is inside an image, and how it was built, travel with it:
+
+```bash
+docker buildx imagetools inspect ghcr.io/impanick/pantheon:0.3.0 --format "{{json .SBOM}}"
+docker buildx imagetools inspect ghcr.io/impanick/pantheon:0.3.0 --format "{{json .Provenance}}"
+```
+
+The first is the full list of packages (an SPDX SBOM), also attached to the release as a `.spdx.json` file for each image and architecture. The second names the commit, the workflow run and every build step. 0.2.0 was published before any of this and has neither records nor a signature, and nothing you build yourself is signed.
+
+These signatures use elliptic curves (ECDSA P-256), not a post-quantum algorithm: no container registry signing standard has one yet. What that leaves open is somebody with a quantum computer forging a new signature one day. There is nothing here to record now and read later, because a signature hides nothing.
 
 **A source checkout** (`main`, `dev`, or your own branch) builds what it has:
 
@@ -135,7 +164,7 @@ host.
 
 ### Native Linux / macOS
 ```bash
-git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
+git clone --branch dev https://github.com/ImPanick/pantheon.git
 cd pantheon
 python3 -m venv venv
 source venv/bin/activate
@@ -153,7 +182,7 @@ Docker on macOS cannot use the Metal GPU. For GPU-accelerated Forge on an
 M-series Mac, run Pantheon natively:
 
 ```bash
-git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
+git clone --branch dev https://github.com/ImPanick/pantheon.git
 cd pantheon
 ./start-macos.sh
 ```
@@ -1176,7 +1205,7 @@ the local embedding model once (about 90 MB, as the Docker image carries it) so
 memory and document search work by meaning, starts the server; safe to re-run):
 
 ```powershell
-git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
+git clone --branch dev https://github.com/ImPanick/pantheon.git
 cd pantheon
 powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1
 ```
@@ -1184,7 +1213,7 @@ powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1
 Or do it by hand:
 
 ```powershell
-git clone --branch v0.3.0 https://github.com/ImPanick/pantheon.git   # the newest release
+git clone --branch dev https://github.com/ImPanick/pantheon.git
 cd pantheon
 py -3.11 -m venv venv
 venv\Scripts\Activate.ps1
@@ -1217,8 +1246,8 @@ Local GPU *serving* of vLLM/SGLang needs Linux/WSL2; for a local model on Window
 [Ollama](https://ollama.com/download) is the easiest path — point Pantheon at
 `http://localhost:11434/v1` in Settings.
 
-Open `http://localhost:7000`, log in with the generated admin password,
-and configure everything else inside **Settings**.
+Open `http://localhost:7000` and sign in with the admin account you made: setup asks for it in the
+terminal, or the first visit to the page does. Configure everything else inside **Settings**.
 
 ## Troubleshooting & Advanced Setup
 
@@ -1369,7 +1398,7 @@ Pantheon serves plain HTTP on its app port. Docker Compose binds Pantheon and th
 4. Keep raw service and model ports internal-only.
 
 Cloudflare Access, Tailscale, Caddy, nginx, and Traefik can all fit this pattern; none are required by Pantheon. If your access layer reaches Pantheon on the same host, proxy to `http://127.0.0.1:7000`; a request the proxy forwards from loopback signs in like any other. Any proxy that forwards `X-Forwarded-Proto: https` gets `Secure` session cookies without configuration, so `SECURE_COOKIES` only needs setting when you want to override that — force it on for a proxy that forwards no scheme at all, or off while you still serve plain HTTP.
-`ALLOWED_ORIGINS` lists exact permitted origins for cross-origin browser/API clients; ordinary same-origin reverse-proxy access usually does not need a special CORS entry.
+`ALLOWED_ORIGINS` lists exact permitted origins for cross-origin browser/API clients; ordinary same-origin reverse-proxy access usually does not need a special CORS entry. A change sent with your sign-in from a page of any other origin, another port of the same host included, is refused; list that origin here if the page is yours.
 
 #### Serving under a path prefix
 
@@ -1591,6 +1620,7 @@ Key settings:
 | `APP_PORT` | `7000` | Docker Compose host port for the web UI. |
 | `APP_DATA_DIR` | `./data` | Docker Compose host directory for application data volumes. |
 | `APP_LOGS_DIR` | `./logs` | Docker Compose host directory for application logs. |
+| `APP_BACKUP_DIR` | `./backups` | Docker Compose host directory for [backups](backup-restore.md). |
 | `AUTH_ENABLED` | — | Ignored since 0.2.0: sign-in is always on. Named once in the log if set. |
 | `LOCALHOST_BYPASS` | — | Ignored since 0.2.0: a request from this machine signs in like any other. Named once in the log if set. |
 | `ALLOWED_ORIGINS` | `http://localhost,http://127.0.0.1` | Comma-separated exact permitted origins for cross-origin browser/API clients. |

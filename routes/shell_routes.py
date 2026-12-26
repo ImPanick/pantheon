@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import uuid
 import tempfile
+import threading
 from collections import namedtuple
 from pathlib import Path
 from typing import Dict, Any
@@ -49,6 +50,7 @@ from core.platform_compat import (
     detached_popen_kwargs,
     find_bash,
     git_bash_path,
+    kill_process_tree,
 )
 
 
@@ -641,6 +643,22 @@ async def _exec_shell(command: str, timeout: int = EXEC_TIMEOUT) -> Dict[str, An
         return {"stdout": "", "stderr": str(e), "exit_code": -1}
 
 
+def _end_command(proc) -> None:
+    """End a streamed command, and what it started, if it is still running.
+
+    Called from each generator's `finally`, which is the one place that runs
+    however the stream ends: Starlette closes the generator the moment the
+    page hangs up, and a command that keeps printing never reaches a check of
+    its own. The command leads a process group for this."""
+    if proc is None or proc.returncode is not None:
+        return
+    kill_process_tree(proc.pid)
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass
+
+
 async def _generate_pty(cmd: str, timeout: int, request: Request):
     """Run command in a pseudo-TTY so tqdm/progress bars work natively."""
     if not PTY_SUPPORTED:
@@ -677,6 +695,18 @@ async def _generate_pty(cmd: str, timeout: int, request: Request):
         process_done.set()
 
     wait_task = asyncio.create_task(_wait_proc())
+    # The terminal is read in a worker thread, which the stream's end does not
+    # stop. It is closed only once that read is over: a number closed under it
+    # is the next file or socket Pantheon opens, and the read would take from that.
+    reading = threading.Lock()
+
+    def _read_pty():
+        with reading:
+            return _pty_read(master_fd)
+
+    def _close_pty():
+        with reading:
+            os.close(master_fd)
 
     try:
         while not process_done.is_set():
@@ -696,7 +726,7 @@ async def _generate_pty(cmd: str, timeout: int, request: Request):
             # Read available data from PTY
             try:
                 chunk = await asyncio.wait_for(
-                    loop.run_in_executor(None, _pty_read, master_fd),
+                    loop.run_in_executor(None, _read_pty),
                     timeout=2.0,
                 )
             except asyncio.TimeoutError:
@@ -760,11 +790,9 @@ async def _generate_pty(cmd: str, timeout: int, request: Request):
         yield f"data: {json.dumps({'stream': 'stderr', 'data': str(e)})}\n\n"
         yield f"data: {json.dumps({'exit_code': -1})}\n\n"
     finally:
+        _end_command(proc)
         wait_task.cancel()
-        try:
-            os.close(master_fd)
-        except OSError:
-            pass
+        loop.run_in_executor(None, _close_pty)
 
 
 def _pty_read(fd: int) -> bytes | None:
@@ -1102,6 +1130,7 @@ def setup_shell_routes() -> APIRouter:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     cwd=str(Path.home()),
+                    **({} if IS_WINDOWS else {"start_new_session": True}),
                 )
 
                 q: asyncio.Queue = asyncio.Queue()
@@ -1180,6 +1209,7 @@ def setup_shell_routes() -> APIRouter:
                 yield f"data: {json.dumps({'stream': 'stderr', 'data': str(e)})}\n\n"
                 yield f"data: {json.dumps({'exit_code': -1})}\n\n"
             finally:
+                _end_command(proc)
                 for t in reader_tasks:
                     t.cancel()
 

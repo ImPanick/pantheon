@@ -868,3 +868,22 @@ def test_a_queued_steer_that_missed_the_run_says_it_stays_in_the_queue(sandbox):
     """)
     assert any("stays in the queue and goes next" in t for t in out["toasts"]), out["toasts"]
     assert not any("send it again" in t for t in out["toasts"]), out["toasts"]
+
+
+def test_a_steer_accepted_while_another_lands_is_still_on_its_way(sandbox):
+    """Two were accepted and the step picked up the first: that one is
+    announced, by its words, and the second is announced when it lands."""
+    out = _run(sandbox, """
+        globalThis.__sid = 'sess-a';
+        mockFetch(async () => res(200, { accepted: true }));
+        const mod = await import('./chatStream.js');
+        const applied = [];
+        globalThis.addEventListener('pantheon:steer-applied', (e) => applied.push([e.detail.count, e.detail.steers]));
+        setBusy(true); await tick();
+        await mod.submitSteer('first', { queued: true });
+        await mod.submitSteer('second', { queued: true });
+        mod.handleSteerApplied({ round: 2, steers: ['first'] });
+        mod.handleSteerApplied({ round: 3, steers: ['second'] });
+        console.log(JSON.stringify({ applied }));
+    """)
+    assert out["applied"] == [[1, ["first"]], [1, ["second"]]], out

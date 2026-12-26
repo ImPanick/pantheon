@@ -223,6 +223,43 @@ def test_the_sidebar_the_rail_and_the_tools_table_carry_boards_behind_apollos_sw
 
 
 @needs_node
+def test_a_card_that_closes_never_takes_the_address_back():
+    """A card's drawer says it closed a moment after it does. When the address
+    already names another board by then, the old board's was written over it and
+    the page stayed where it was (`tests/test_a_board_plans_in_a_browser.py`
+    timed out on it in CI, 2026-12-25)."""
+    script = """
+    import { createBoardsPage } from './static/js/boardsPage.js';
+    const names = new Set();
+    const host = { hidden: false, setAttribute() {} };
+    const doc = { getElementById: () => host,
+      documentElement: { classList: { contains: (c) => names.has(c), add: (c) => names.add(c), remove: (c) => names.delete(c) } } };
+    const win = { location: { hash: '#/boards/SHOP' }, history: { state: null, replaceState(_s, _t, to) { win.location.hash = to; } } };
+    let follow, open; const loaded = [];
+    const page = createBoardsPage({ doc, win, loadView: async () => ({ createBoardView: (_h, o) => {
+      follow = o.onRoute; open = o.board; loaded.push(open); follow({ board: open });
+      return { boardId: () => open, cardId: () => '', openCard: async () => {}, destroy() {},
+        load: async (b) => { open = b; loaded.push(b); follow({ board: b }); } };
+    } }) });
+    const out = {};
+    await page.route();
+    follow({ board: 'SHOP', card: 'SHOP-3' }); out.card = win.location.hash;      // a card opened here
+    follow({ board: 'SHOP' }); out.closed = win.location.hash;                    // and closed here
+    follow({ board: 'SHOP', card: 'SHOP-3' });
+    win.location.hash = '#/boards/MOVE';                                          // somebody goes elsewhere
+    follow({ board: 'SHOP' }); out.kept = win.location.hash;                      // before the card says it closed
+    await page.route(); out.there = win.location.hash; out.loaded = loaded;
+    follow({ board: 'MOVE', card: 'MOVE-1' }); out.next = win.location.hash;      // and the page follows again
+    console.log(JSON.stringify(out));
+    """
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == {
+        "card": "#/boards/SHOP/SHOP-3", "closed": "#/boards/SHOP", "kept": "#/boards/MOVE",
+        "there": "#/boards/MOVE", "loaded": ["SHOP", "MOVE"], "next": "#/boards/MOVE/MOVE-1"}
+
+
+@needs_node
 @pytest.mark.parametrize("name", ["boardsModel.js", "boardsView.js", "boardsPage.js", "boardsSidebar.js", "apolloDeck.js"])
 def test_each_module_parses(name):
     out = subprocess.run(["node", "--input-type=module", "--check"], input=(JS / name).read_text(),

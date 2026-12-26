@@ -70,8 +70,12 @@ def _cut(*names: str, bindings=()) -> str:
 
 @pytest.fixture(scope="module")
 def sandbox(tmp_path_factory):
-    return _make_sandbox(tmp_path_factory.mktemp("intglist"), ROOT / "static" / "js" / "icons.js",
-                         _SHIM, {"ui.js": ui_default_stub()})
+    js = ROOT / "static" / "js"
+    # `B2741`: a token's detail says when it ends, in the real module's words.
+    return _make_sandbox(tmp_path_factory.mktemp("intglist"), js / "icons.js", _SHIM, {
+        "ui.js": ui_default_stub(),
+        **{name: (js / name).read_text(encoding="utf-8")
+           for name in ("settings/tokenExpiry.js", "workbench/refusal.js")}})
 
 
 class _Tree(HTMLParser):
@@ -140,7 +144,8 @@ const viewerMayAdminister = async () => true;
 
 
 def _cards(sandbox) -> list:
-    out = _run(sandbox, "import uiModule from './ui.js';\n" + _FETCH
+    out = _run(sandbox, "import uiModule from './ui.js';\n"
+               "import { endsText } from './settings/tokenExpiry.js';\n" + _FETCH
                + _cut("esc", "fetchAll", "renderCard", bindings=("INTG_TYPES", "LOGIN_USE_WORDS")) + "\n", """
         const items = await fetchAll();
         console.log(JSON.stringify({ cards: items.map((item) => ({ item, html: renderCard(item) })) }));

@@ -239,14 +239,14 @@ A real Android phone per person, not a desktop browser at phone width.
 - **Nothing phones home.** Outbound calls are paced and listed, a fresh install reaches no external
   service on its own, and the workstation's screenshot pipeline fails if a page tries to reach
   another host.
-- **Admin tools:** backups and restore (`scripts/pantheon-backup`), a diagnostic bundle, admin wipe,
+- **Admin tools:** backups sealed with a passphrase, and restore (`scripts/pantheon-backup`), a diagnostic bundle, admin wipe,
   instance-wide settings.
 
 ---
 
 ## Integrating with it
 
-- **API tokens** with scoped profiles: `chat`, `metrics` (`metrics:read`), and narrow read/write
+- **API tokens** with an end date (90 days unless you say otherwise) and scoped profiles: `chat`, `metrics` (`metrics:read`), and narrow read/write
   profiles for to-dos, documents and email drafts.
 - **Webhooks** in and out, and workflows triggered by them.
 - **CLI:** `scripts/pantheon <name>` dispatches to `pantheon-mail`, `pantheon-tasks`,

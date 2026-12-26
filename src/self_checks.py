@@ -269,12 +269,106 @@ def events_store_size() -> Dict[str, Any]:
     )
 
 
+def api_tokens_ending() -> Dict[str, Any]:
+    """`B2741`. A token that lapses stops whatever uses it, and that thing is
+    usually a script or a phone nobody is looking at. Named two weeks before,
+    and after, while it still answers "expired" to something that asks with it."""
+    title = "API tokens"
+    try:
+        from datetime import timedelta
+        from core.database import ApiToken, SessionLocal
+        from src.utc_clock import utcnow_naive
+        now = utcnow_naive()
+        db = SessionLocal()
+        try:
+            rows = (db.query(ApiToken.name, ApiToken.expires_at, ApiToken.last_used_at)
+                    .filter(ApiToken.is_active.is_(True), ApiToken.expires_at.isnot(None),
+                            ApiToken.expires_at < now + timedelta(days=TOKEN_WARN_DAYS))
+                    .order_by(ApiToken.expires_at).all())
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001 - reported, not swallowed
+        return _check("api_tokens_ending", title, UNKNOWN, f"Could not read the API tokens: {e}")
+    if not rows:
+        return _check("api_tokens_ending", title, OK,
+                      f"No API token ends in the next {TOKEN_WARN_DAYS} days.")
+    said = [f"\u201c{name}\u201d {'ended' if ends <= now else 'ends'} {ends.date().isoformat()}"
+            for name, ends, _used in rows[:5]]
+    more = f", and {len(rows) - 5} more" if len(rows) > 5 else ""
+    lapsed = sum(1 for _n, ends, _u in rows if ends <= now)
+    return _check("api_tokens_ending", title, STUCK if lapsed else ATTENTION,
+                  f"{'; '.join(said)}{more}.", count=len(rows), lapsed=lapsed,
+                  action="Extend or remove them in Settings, under Integrations. What uses a "
+                         "token that has ended gets a 401 that says so.")
+
+
+#: How long before a token's last day the check starts naming it.
+TOKEN_WARN_DAYS = 14
+
+# ---------------------------------------------------------------------------
+# B2747 — the audit trail's outside copy
+# ---------------------------------------------------------------------------
+
+#: How long a destination may refuse before this says so: a restart of the far
+#: end is not news, an hour without its copy is.
+FORWARDING_LATE_SECONDS = 15 * 60
+FORWARDING_STUCK_SECONDS = 24 * 60 * 60
+
+
+def audit_forwarding() -> Dict[str, Any]:
+    """Whether every system the audit trail is sent to is taking it.
+
+    While one is not, its copy is falling behind, which is exactly when an
+    outside copy matters, and nothing else on this machine looks wrong. Rows
+    are not lost: they wait here, and retention waits with them.
+    """
+    from datetime import datetime, timezone
+
+    title = "Audit trail forwarding"
+    try:
+        from src.audit_forward import list_destinations
+
+        on = [d for d in list_destinations() if d["enabled"]]
+    except Exception as e:
+        return _check("audit_forwarding", title, UNKNOWN,
+                      f"Could not read the audit destinations: {e}")
+    if not on:
+        return _check("audit_forwarding", title, OK,
+                      "The audit trail is not sent anywhere. Settings, Audit trail adds a system.")
+
+    now = datetime.now(timezone.utc)
+    late = []
+    for d in on:
+        if d["failing_since"]:
+            since = datetime.fromisoformat(d["failing_since"].replace("Z", "+00:00"))
+            age = (now - since).total_seconds()
+            if age >= FORWARDING_LATE_SECONDS:
+                late.append((age, d))
+    if not late:
+        waiting = sum(d["waiting"] or 0 for d in on)
+        return _check("audit_forwarding", title, OK,
+                      f"Sent to {', '.join(d['name'] for d in on)}; {waiting} waiting.", count=waiting)
+    age, worst = max(late, key=lambda item: item[0])
+    how_long = f"{age / 3600:.0f} hours" if age >= 7200 else f"{age / 60:.0f} minutes"
+    return _check(
+        "audit_forwarding", title,
+        STUCK if age >= FORWARDING_STUCK_SECONDS else ATTENTION,
+        f"{worst['name']} has not taken the audit trail for {how_long}; {worst['waiting'] or 0} "
+        f"rows are waiting. It says: {worst['last_error']}",
+        count=worst["waiting"] or 0,
+        action="Send a test event from Settings, Audit trail to see its answer. Nothing is lost: "
+               "the rows are kept here until it takes them.",
+    )
+
+
 CHECKS = (
+    api_tokens_ending,
     agent_email_backlog,
     outbound_cooldowns,
     embedding_availability,
     abandoned_followups,
     events_store_size,
+    audit_forwarding,
 )
 
 _RANK = {STUCK: 0, ATTENTION: 1, UNKNOWN: 2, OK: 3}

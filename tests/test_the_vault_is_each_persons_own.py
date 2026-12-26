@@ -237,6 +237,23 @@ def test_locking_over_http_and_unlocking_asks_for_the_password(client):
                       json={"locked": False, "password": "alice-pw"}).json()["locked"] is False
 
 
+def test_a_locked_vault_opens_only_with_the_password(client):
+    a = {"x-user": "alice"}
+    client.post("/api/vault/mine/items", headers=a,
+                json={"label": "NAS", "addresses": ["nas.lan"], "secret": PASSWORD})
+    client.put("/api/vault/mine/lock", headers=a, json={"idle_minutes": 5})
+    client.put("/api/vault/mine/lock", headers=a, json={"locked": True})
+    for minutes in (0, 15):
+        r = client.put("/api/vault/mine/lock", headers=a, json={"idle_minutes": minutes})
+        assert r.status_code == 423 and "Unlock it" in r.json()["detail"]
+        still = client.get("/api/vault/mine", headers=a).json()
+        assert still["locked"] is True and still["idle_minutes"] == 5
+    both = client.put("/api/vault/mine/lock", headers=a, json={"locked": False, "password": "alice-pw", "idle_minutes": 15})
+    assert both.json()["locked"] is False and both.json()["idle_minutes"] == 15
+    # Setting a lock on an open vault does not lock the person out.
+    assert client.put("/api/vault/mine/lock", headers=a, json={"idle_minutes": 5}).json()["locked"] is False
+
+
 # ── signing in, with a real Firefox ─────────────────────────────────────────
 
 FORM = b"""<html><head><title>Sign in</title></head><body><h1>Grafana</h1>

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from core.database import SessionLocal, ScheduledTask, TaskRun, CrewMember
 from core.constants import internal_api_base
+from src.audit_context import note_gate
 from src.auth_helpers import get_current_user, request_is_a_person
 from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.constants import DATA_DIR, EMAIL_URGENCY_CACHE_DIR
@@ -30,6 +31,7 @@ from src.event_bus import (
 from src.task_action_policy import (
     admin_only_action_of,
     admin_refusal_message,
+    is_admin_only_delivery,
     is_admin_only_task_action,
     owner_has_admin_task_privileges,
     record_admin_refusal,
@@ -721,7 +723,8 @@ def setup_task_routes(task_scheduler) -> APIRouter:
         return owner_has_admin_task_privileges(user)
 
     def _require_admin_for_task_action(user: str | None, task_type: str | None, action: str | None,
-                                       *, db=None, task=None) -> None:
+                                       *, output_target: str | None = None,
+                                       db=None, task=None) -> None:
         # The CRUD gate deliberately records nothing: nothing ran and nothing
         # was scheduled, so there is no run to file. Only the message is shared
         # — it was the third hand-typed copy of the same sentence.
@@ -731,11 +734,17 @@ def setup_task_routes(task_scheduler) -> APIRouter:
             # is the engine's one answer for a task's own action or any action
             # step in its document, so this door and the run refuse alike.
             found = admin_only_action_of(db, task)
-            if found and not _is_admin(user):
-                raise HTTPException(403, admin_refusal_message(found))
+            if found:
+                note_gate("admin", _is_admin(user))   # `B2745`
+                if not _is_admin(user):
+                    raise HTTPException(403, admin_refusal_message(found))
             return
-        if is_admin_only_task_action(task_type, action) and not _is_admin(user):
-            raise HTTPException(403, admin_refusal_message(action))
+        if is_admin_only_task_action(task_type, action):
+            note_gate("admin", _is_admin(user))   # `B2745`
+            if not _is_admin(user):
+                raise HTTPException(403, admin_refusal_message(action))
+        if is_admin_only_delivery(output_target) and not _is_admin(user):
+            raise HTTPException(403, admin_refusal_message(output_target))
 
     def _validate_then_task_id(db, then_task_id: Optional[str], user: Optional[str], current_task_id: Optional[str] = None) -> Optional[str]:
         target_id = (then_task_id or "").strip()
@@ -901,7 +910,8 @@ def setup_task_routes(task_scheduler) -> APIRouter:
         # Block shell-executing action types for non-admins. action_run_local
         # uses subprocess.run(shell=True) and ssh_command / run_script run
         # arbitrary commands.
-        _require_admin_for_task_action(user, req.task_type, req.action)
+        _require_admin_for_task_action(user, req.task_type, req.action,
+                                       output_target=req.output_target)
         if req.trigger_type == "schedule" and not req.schedule:
             raise HTTPException(400, "Schedule is required for schedule-triggered tasks")
         if req.trigger_type == "schedule" and req.schedule == "cron" and not req.cron_expression:
@@ -1339,7 +1349,9 @@ def setup_task_routes(task_scheduler) -> APIRouter:
 
             next_task_type = req.task_type if req.task_type is not None else task.task_type
             next_action = req.action if req.action is not None else task.action
-            _require_admin_for_task_action(user, next_task_type, next_action, db=db, task=task)
+            next_target = req.output_target if req.output_target is not None else task.output_target
+            _require_admin_for_task_action(user, next_task_type, next_action,
+                                           output_target=next_target, db=db, task=task)
 
             if req.name is not None:
                 task.name = req.name
@@ -1512,7 +1524,8 @@ def setup_task_routes(task_scheduler) -> APIRouter:
             if user and task.owner != user:
                 raise HTTPException(403, "Access denied")
             _refuse_an_agents_task(db, task)
-            _require_admin_for_task_action(user, task.task_type, task.action, db=db, task=task)
+            _require_admin_for_task_action(user, task.task_type, task.action,
+                                           output_target=task.output_target, db=db, task=task)
             if (task.task_type or "") == "workflow":
                 # `P22-06`. Resuming a workflow's start is switching it on, by
                 # the one rule: its document is checked first, and the chain it
@@ -1636,7 +1649,8 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                 # Unconditional, and a dry run is no exception: answering "you may
                 # not run this" only on the real path would turn the dry path into
                 # a way to read an admin-only task's configuration.
-                _require_admin_for_task_action(user, task.task_type, task.action, db=db, task=task)
+                _require_admin_for_task_action(user, task.task_type, task.action,
+                                               output_target=task.output_target, db=db, task=task)
                 is_workflow = (task.task_type or "") == "workflow"
                 if chain:
                     # `P22-04`. The rule the engine asks before it continues from
@@ -1834,7 +1848,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
         finally:
             db.close()
 
-    def _output_targets() -> list:
+    def _output_targets(*, include_mcp: bool) -> list:
         """The delivery targets a task can send its result to.
 
         Lifted out of the route body by `P8-22` so the palette's three answers
@@ -1858,7 +1872,9 @@ def setup_task_routes(task_scheduler) -> APIRouter:
         )
         try:
             from src.tool_utils import get_mcp_manager
-            mcp = get_mcp_manager()
+            # Only an admin's result goes out through the operator's servers
+            # (`task_action_policy.is_admin_only_delivery`).
+            mcp = get_mcp_manager() if include_mcp else None
             if mcp:
                 for tool in mcp.get_all_tools():
                     name_lower = tool.get("name", "").lower()
@@ -1881,8 +1897,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
     @router.get("/meta/output-targets")
     async def list_output_targets(request: Request):
         """List available output targets — only delivery/send tools, not all MCP tools."""
-        _owner(request)
-        return {"targets": _output_targets()}
+        return {"targets": _output_targets(include_mcp=_is_admin(_owner(request)))}
 
     @router.get("/meta/actions")
     async def list_actions(request: Request):

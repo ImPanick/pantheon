@@ -59,7 +59,9 @@ def token_routes_mod(monkeypatch):
 
     db_stub = _DBStub("core.database")
     db_stub.get_db_session = _noop_db_session
-    db_stub.ApiToken = MagicMock()
+    # Called, it is the row it was given: `core.api_tokens.mint_token` (`B2741`)
+    # makes the row and the route reads its id and end date back off it.
+    db_stub.ApiToken = MagicMock(side_effect=lambda **kw: SimpleNamespace(**kw))
     monkeypatch.setitem(sys.modules, "core.database", db_stub)
 
     # Force a fresh import so the route module binds to the stubbed core.database
@@ -151,11 +153,9 @@ def test_create_token_attributes_owner_hashes_secret_and_returns_raw_once(monkey
 
     monkeypatch.setattr(_uuid_mod, "uuid4", _FakeUUID)
 
-    fake_bcrypt = SimpleNamespace(
-        hashpw=lambda pw, salt: fake_hash,
-        gensalt=lambda: b"fakesalt",
-    )
-    monkeypatch.setattr(mod, "bcrypt", fake_bcrypt)
+    import bcrypt
+    monkeypatch.setattr(bcrypt, "hashpw", lambda pw, salt: fake_hash)
+    monkeypatch.setattr(bcrypt, "gensalt", lambda: b"fakesalt")
 
     captured = {}
 
@@ -166,7 +166,8 @@ def test_create_token_attributes_owner_hashes_secret_and_returns_raw_once(monkey
             self.__dict__.update(kw)
 
     fake_session = MagicMock()
-    monkeypatch.setattr(mod, "ApiToken", _FakeApiToken)
+    # Where the one mint (`core.api_tokens.mint_token`) takes the model from.
+    monkeypatch.setattr(sys.modules["core.database"], "ApiToken", _FakeApiToken)
     monkeypatch.setattr(mod, "get_db_session", lambda: _db_ctx(fake_session))
     monkeypatch.setattr(mod, "get_current_user", lambda req: req.state.current_user)
 
@@ -276,7 +277,8 @@ def test_list_tokens_returns_safe_display_fields_only(monkeypatch, token_routes_
 
     assert len(result) == 2
 
-    safe_fields = {"id", "name", "owner", "token_prefix", "scopes", "is_active", "last_used_at", "created_at"}
+    safe_fields = {"id", "name", "owner", "token_prefix", "scopes", "is_active", "last_used_at", "created_at",
+                   "expires_at", "expired"}   # `B2741`
     for item in result:
         assert set(item.keys()) == safe_fields
         assert "token" not in item

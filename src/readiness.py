@@ -31,7 +31,7 @@ def _key_written(path: str) -> Optional[str]:
         return None
 
 
-def check_secrets(fresh: bool = False) -> Dict[str, object]:
+def check_secrets(fresh: bool = False, auth_manager=None) -> Dict[str, object]:
     """Can this process read the secrets it has saved?
 
     Every `EncryptedText` column (provider API keys, mail passwords, OAuth
@@ -80,6 +80,12 @@ def check_secrets(fresh: bool = False) -> Dict[str, object]:
                         except sealing.Unsealable:
                             name = f"{table.name}.{col.name}"
                             bad[name] = bad.get(name, 0) + 1
+        # `B2452`: and each account's two-factor secret, which fails closed: a
+        # person whose secret can't be opened can't sign in.
+        if auth_manager is not None and hasattr(auth_manager, "second_factors_unreadable"):
+            locked_out = auth_manager.second_factors_unreadable()
+            if locked_out:
+                bad["auth.json (two-factor)"] = len(locked_out)
         result["checked"] = checked
         if bad:
             written = _key_written(key_path)
@@ -150,7 +156,7 @@ def check_readiness(auth_manager=None) -> Dict[str, object]:
     # Saved secrets readable with the key on disk.
     if checks["database"].get("ok"):
         try:
-            checks["secrets"] = check_secrets()
+            checks["secrets"] = check_secrets(auth_manager=auth_manager)
         except Exception as e:
             checks["secrets"] = {"ok": False, "error": f"{e.__class__.__name__}: {e}"}
 

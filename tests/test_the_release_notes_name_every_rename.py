@@ -531,11 +531,26 @@ def _versions():
     return [VERSION_FILE.match(p.name).group(1) for p in _notes_files()]
 
 
+RENAMES = "## Breaking renames — coming from Odysseus"
+
+
+def _rename_versions():
+    """The releases that renamed something, whose notes hold the tables: 0.2.0,
+    and any later one that opens the section again. `B2750`: a release that
+    renames nothing links them instead of copying them (`Law 7`), which
+    `test_later_notes_send_an_odysseus_install_to_the_renames` holds."""
+    return [v for v in _versions() if RENAMES in _notes(v).split("\n")]
+
+
+def _is_draft(version: str) -> bool:
+    return "**Draft.**" in "\n".join(_notes(version).split("\n")[:6])
+
+
 def _live_versions():
     """Notes for the version the tree reports and not yet tagged: the only
     notes that still describe *this* tree."""
     v = _app_version()
-    return [v] if v in _versions() and not _released(v) else []
+    return [v] if v in _rename_versions() and not _released(v) else []
 
 
 ENV = "### Environment variables"
@@ -568,7 +583,10 @@ def test_the_version_the_tree_reports_has_release_notes():
 @pytest.mark.parametrize("version", _versions())
 def test_each_notes_file_is_a_changelog_version_and_is_linked_from_it(version):
     changelog = CHANGELOG.read_text(encoding="utf-8")
-    assert re.search(rf"^## \[{re.escape(version)}\]", changelog, re.M), (
+    # A draft has no dated heading yet: its work is under `[Unreleased]`.
+    heading = section(changelog, "## [Unreleased]") if _is_draft(version) else ""
+    assert (f"This becomes `{version}`" in heading
+            or re.search(rf"^## \[{re.escape(version)}\]", changelog, re.M)), (
         f"docs/release-notes/{version}.md names a version CHANGELOG.md has no "
         f"`## [{version}]` heading for"
     )
@@ -579,6 +597,23 @@ def test_each_notes_file_is_a_changelog_version_and_is_linked_from_it(version):
     )
     title = _notes(version).split("\n", 1)[0]
     assert title.startswith("# ") and version in title, title
+
+
+@pytest.mark.parametrize("version", _versions())
+def test_later_notes_send_an_odysseus_install_to_the_renames(version):
+    """`B2750`. The tables are the release's that renamed; every other release's
+    notes link that section, so an install coming straight from Odysseus finds
+    them wherever it starts. The link is resolved to a heading that is there."""
+    assert "0.2.0" in _rename_versions()
+    if version in _rename_versions() or not _is_after("0.2.0", version):
+        return
+    links = re.findall(r"\]\((\d+\.\d+\.\d+)\.md#([\w-]+)\)", _notes(version))
+    assert any(v in _rename_versions() and anchor == _github_slug(RENAMES)
+               for v, anchor in links), links
+
+
+def _is_after(a: str, b: str) -> bool:
+    return tuple(map(int, b.split("."))) > tuple(map(int, a.split(".")))
 
 
 # ═══ the credit leads ═══════════════════════════════════════════════════════
@@ -647,7 +682,7 @@ def test_the_forks_first_commit_is_the_one_the_credit_names(version):
 
 # ═══ environment variables ═════════════════════════════════════════════════
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_every_env_row_is_the_mechanical_rename_and_still_exists(version):
     for old, new, where in (r[:3] for r in _pairs(version, ENV)):
         assert renamed(old) == new and old.startswith("ODYSSEUS_"), (old, new)
@@ -670,7 +705,7 @@ def test_every_env_name_the_tree_reads_is_in_the_notes(version):
     assert not stale, f"listed as new and no longer read: {stale}"
 
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_the_env_table_is_exactly_what_the_fork_point_had(version):
     _need_upstream()
     body = section(_notes(version), ENV)
@@ -681,7 +716,7 @@ def test_the_env_table_is_exactly_what_the_fork_point_had(version):
 
 # ═══ command-line tools ════════════════════════════════════════════════════
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_every_cli_row_is_the_mechanical_rename(version):
     for old, new in (r[:2] for r in _pairs(version, CLI)):
         assert renamed(old) == new, (old, new)
@@ -696,7 +731,7 @@ def test_every_command_the_dispatcher_runs_is_in_the_notes(version):
     assert not missing, f"`pantheon` runs these and the notes do not name them: {missing}"
 
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_the_cli_table_is_exactly_what_the_fork_point_had(version):
     _need_upstream()
     assert {r[0] for r in _pairs(version, CLI)} == up_cli_names()
@@ -704,7 +739,7 @@ def test_the_cli_table_is_exactly_what_the_fork_point_had(version):
 
 # ═══ files and paths ═══════════════════════════════════════════════════════
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_every_path_row_is_the_mechanical_rename_and_exists(version):
     tracked = set(_tracked())
     for old, new in (r[:2] for r in _pairs(version, PATHS)):
@@ -725,7 +760,7 @@ def test_every_named_path_is_in_the_notes(version):
     assert not missing, f"tracked, carrying the name, and not in the notes: {missing}"
 
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_the_path_table_is_exactly_what_the_fork_point_had(version):
     _need_upstream()
     assert {r[0] for r in _pairs(version, PATHS)} == up_named_paths()
@@ -741,7 +776,7 @@ def _singles(version: str) -> dict:
     return rows
 
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 @pytest.mark.parametrize("what", SINGLES)
 def test_each_single_name_is_the_one_the_tree_uses(version, what):
     rows = _singles(version)
@@ -752,7 +787,7 @@ def test_each_single_name_is_the_one_the_tree_uses(version, what):
     assert renamed(old) == new, (what, old, new)
 
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 @pytest.mark.parametrize("what", SINGLES)
 def test_each_single_name_is_the_one_the_fork_point_used(version, what):
     _need_upstream()
@@ -771,7 +806,7 @@ def test_every_compose_service_and_volume_is_in_the_notes(version):
     assert not sorted(volumes - spans), sorted(volumes - spans)
 
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_the_named_volumes_odysseus_had_are_unchanged(version):
     _need_upstream()
     _s, up_volumes, _a = up_compose()
@@ -797,7 +832,7 @@ def test_the_collection_lanes_are_named(version):
         assert f"_{lane}`" in body, lane
 
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_the_task_rename_map_is_the_fork_points_own(version):
     """`legacy_names` is not a Pantheon rename: it was already at the fork
     point, so an Odysseus install has nothing to do. The notes say so and give
@@ -828,7 +863,7 @@ def test_the_task_rename_map_is_the_fork_points_own(version):
 
 # ═══ headers and user agents ═══════════════════════════════════════════════
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_every_header_row_is_the_mechanical_rename(version):
     for r in _pairs(version, HEADERS):
         assert renamed(r[0]) == r[1], r[:2]
@@ -841,7 +876,7 @@ def test_every_header_the_tree_sends_or_reads_is_in_the_notes(version):
     assert tree_headers() == listed, sorted(tree_headers() ^ listed)
 
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_the_header_table_is_exactly_what_the_fork_point_had(version):
     _need_upstream()
     assert {r[0] for r in _pairs(version, HEADERS)} == up_headers()
@@ -854,7 +889,7 @@ def test_every_user_agent_is_in_the_notes(version):
     assert tree_user_agents() == listed, sorted(tree_user_agents() ^ listed)
 
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_the_user_agent_table_is_exactly_what_the_fork_point_had(version):
     _need_upstream()
     assert {r[0] for r in _pairs(version, AGENTS)} == up_user_agents()
@@ -862,7 +897,7 @@ def test_the_user_agent_table_is_exactly_what_the_fork_point_had(version):
 
 # ═══ browser storage ═══════════════════════════════════════════════════════
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_every_browser_row_is_renamed_where_used_and_gone_where_not(version):
     """A row's Pantheon cell is the renamed literal when the browser code still
     carries it and `—` when it does not. Both directions are checkable here."""
@@ -876,7 +911,7 @@ def test_every_browser_row_is_renamed_where_used_and_gone_where_not(version):
                 assert browser_has(new), f"{new} is not in the browser code"
 
 
-@pytest.mark.parametrize("version", _versions())
+@pytest.mark.parametrize("version", _rename_versions())
 def test_the_browser_table_is_exactly_what_the_fork_point_had(version):
     _need_upstream()
     assert {r[0] for r in _pairs(version, BROWSER)} == up_browser_literals()
@@ -934,9 +969,9 @@ def test_forbidden_md_links_the_renames_and_counts_none_of_them():
         headings = [ln for ln in notes.split("\n") if ln.startswith("## ")]
         assert anchor in {_github_slug(h) for h in headings}, (rel, anchor)
         assert "Breaking renames" in next(h for h in headings if _github_slug(h) == anchor)
-    # The version the tree reports is the notes it links, so a reader lands on
-    # the release they are running.
-    assert any(rel.endswith(f"/{_app_version()}.md") for rel, _ in links), links
+    # And they are the newest release's that renamed anything.
+    newest = max(_rename_versions(), key=lambda v: tuple(map(int, v.split("."))))
+    assert any(rel.endswith(f"/{newest}.md") for rel, _ in links), links
     # No count outside the link: every digit in the section is in its target.
     prose = re.sub(r"\]\([^)]*\)", "]", body)
     prose = re.sub(r"`[^`]*`", "", prose)

@@ -29,6 +29,10 @@ data/
 !services/hwfit/data/
 !services/hwfit/data/hf_models.json
 logs/
+# `B2451`: backups hold every secret, and so does what a restore set aside.
+/backups/
+/data.before-restore-*/
+/data.restoring-*/
 *.log
 *.db
 *.sqlite

@@ -8,6 +8,7 @@ command-allowlist guard. Each impl keeps its `do_*(content, owner)` shape;
 ADMIN_TOOL_HANDLERS wraps them into registry `execute(content, ctx)` adapters
 via one factory.
 """
+import asyncio
 import json
 import os
 import re
@@ -526,13 +527,13 @@ async def do_manage_webhooks(content: str, owner: Optional[str] = None) -> Dict:
             if not url:
                 return {"error": "url is required", "exit_code": 1}
             try:
-                url = validate_webhook_url(url)
+                url = await asyncio.to_thread(validate_webhook_url, url)
                 events = validate_events(events)
             except ValueError as e:
                 return {"error": str(e), "exit_code": 1}
             wid = str(_uuid.uuid4())[:8]
             hook = Webhook(id=wid, name=name or url, url=url,
-                           events=events, is_active=True,
+                           events=events, is_active=True, public_only=True,
                            created_at=utcnow_naive(), updated_at=utcnow_naive())
             db.add(hook)
             db.commit()
@@ -584,14 +585,13 @@ async def do_manage_tokens(content: str, owner: Optional[str] = None) -> Dict:
         if action == "list":
             tokens = db.query(ApiToken).all()
             items = [{"id": t.id, "name": t.name, "token_prefix": t.token_prefix + "...",
-                       "is_active": t.is_active} for t in tokens]
+                       "is_active": t.is_active,
+                       "expires": t.expires_at.date().isoformat() if t.expires_at else "never"}
+                     for t in tokens]
             return {"response": f"{len(items)} API tokens", "tokens": items, "exit_code": 0}
 
         elif action == "create":
-            import uuid as _uuid, bcrypt
-            from core.api_tokens import (
-                TOKEN_PREFIX_LEN, invalidate_token_cache, mint_raw_token,
-            )
+            from core.api_tokens import invalidate_token_cache, mint_token
             name = args.get("name", "API Token")
             # B43. A token with no owner is not a weak token, it is a dead one:
             # `_refresh_token_cache` in app.py resolves every row's owner against
@@ -605,31 +605,28 @@ async def do_manage_tokens(content: str, owner: Optional[str] = None) -> Dict:
                              "the token would never authenticate.",
                     "exit_code": 1,
                 }
-            # `mint_raw_token()` and not a bare `token_urlsafe`: the middleware
-            # only looks at Authorization headers whose credential carries a
-            # known prefix, so a token minted without one could not authenticate
-            # even with an owner. This path shipped without the prefix.
-            raw_token = mint_raw_token()
-            token_hash = bcrypt.hashpw(raw_token.encode(), bcrypt.gensalt()).decode()
-            tid = str(_uuid.uuid4())[:8]
+            # `mint_token()` and not a row built here: the middleware only looks
+            # at Authorization headers whose credential carries a known prefix,
+            # so a token minted without one could not authenticate even with an
+            # owner. This path shipped without the prefix.
+            #
             # `chat` explicitly rather than by column default. It is the same
             # scope this path already produced — `ApiToken.scopes` defaults to
             # "chat" on insert — and writing it down is what makes it a decision
             # instead of an accident. Anything broader is the admin UI's job:
             # it has the scope allowlist and the profiles, and a tool the model
             # drives should not be the place that widens a credential.
-            t = ApiToken(id=tid, owner=owner, name=name, token_hash=token_hash,
-                         token_prefix=raw_token[:TOKEN_PREFIX_LEN], scopes="chat",
-                         is_active=True,
-                         created_at=utcnow_naive(), updated_at=utcnow_naive())
-            db.add(t)
+            # The days it lasts are the default too (`B2741`), for the same reason.
+            t, raw_token = mint_token(db, owner=owner, name=name, scopes="chat")
+            ends = t.expires_at.date().isoformat() if t.expires_at else None
             db.commit()
             # Bearer auth serves from an in-memory map that only rebuilds when
             # flagged dirty. Without this the new token does not work until
             # some unrelated token operation or a restart clears the cache.
             invalidate_token_cache()
-            return {"response": f"Created token '{name}' for {owner} (scope: chat)",
-                    "token": raw_token, "owner": owner, "scopes": ["chat"],
+            return {"response": f"Created token '{name}' for {owner} (scope: chat"
+                                f"{f', works until {ends}' if ends else ''})",
+                    "token": raw_token, "owner": owner, "scopes": ["chat"], "expires": ends,
                     "exit_code": 0}
 
         elif action == "delete":
@@ -741,6 +738,8 @@ _SELF_RESTRAINT_KEYS = frozenset({
     "auth_signup_rate_window_seconds",
     "auth_setup_rate_limit",
     "auth_setup_rate_window_seconds",
+    # `B2741`. How long a way in may stay open.
+    "api_token_max_days",
     # `P20-02`. The workstation is the wall between the agent's shell
     # and the process that holds every key (`D-2026-09-30-03`), so each
     # of its switches is a wall the agent would be moving from inside.
@@ -837,6 +836,8 @@ _SELF_RESTRAINT_WHY = {
         "decides whether a person has to approve an email before I send it",
     "agent_verifier_subagent":
         "is the check on whether I actually did what I said I did",
+    "api_token_max_days":
+        "is the longest an admin lets an API token last",
     "auth_login_rate_limit":
         "is the throttle that stops someone guessing passwords at your login",
     "auth_login_rate_window_seconds":
@@ -931,6 +932,7 @@ _SELF_RESTRAINT_WHERE = {
     "workstation_own_image_people": ("Workstation", "Who runs one", "ws-own-image-people"),
     "workstation_own_image_max_gib": ("Workstation", "Largest image", "ws-own-image-max"),
     "approval_timeout_seconds": None,
+    "api_token_max_days": None,
     "workflow_approval_timeout_seconds": None,
     # `B2514`. The Limits card in Settings → System has a control for each of
     # the six throttles now (`P12-07`, re-opened). The words are

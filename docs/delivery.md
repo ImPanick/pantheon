@@ -43,11 +43,14 @@ there.
 
 Two things about the last step are easy to get wrong:
 
-* **`pull_policy: always` only fires when a container is CREATED.** `up -d` on
-  an already-running container does not re-pull, so the explicit
-  `docker compose pull` is the step that actually moves the image. Running only
-  `up -d` is how a server sits on a two-week-old build while every link above
-  it is green.
+* **`up -d` fetches an image it does not have, and nothing else.** A release has a
+  version of its own, so `up` alone would usually fetch it, but not where that
+  version was built on this machine before it was released, and never on a moving
+  name (`PANTHEON_VERSION=main`): an image by that name is already there, and
+  `up` leaves the old one running. The explicit `docker compose pull` is the step
+  that always moves the image. *(Until 2026-12-25 the app said `pull_policy: always`, which
+  fires when a container is CREATED: it still did not refresh a running one, and
+  it did replace an image somebody had just built; `B2750`.)*
 * The build has to be green *before* the pull. `docker-publish.yml` is what
   pushes the images; pulling before it finishes gets you the previous image,
   or, for a release, a pull that warns and a local build.

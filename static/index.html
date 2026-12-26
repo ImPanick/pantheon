@@ -3843,8 +3843,23 @@
               </div>
               <label class="admin-switch"><input type="checkbox" id="adm-require2faToggle" aria-labelledby="adm-require2faLabel" aria-describedby="adm-require2faSub"><span class="admin-slider"></span></label>
             </div>
+            <!-- `B2740`: same card, same password box as the switch above. -->
+            <div class="admin-toggle-row" style="margin-top:10px;">
+              <div>
+                <div class="admin-toggle-label" id="adm-sessionIdleLabel">Sign people out when they step away</div>
+                <div class="admin-toggle-sub" id="adm-sessionIdleSub">A browser nobody has clicked, typed or scrolled in for this long goes back to the sign-in page, after a one-minute warning. Work already running, such as an agent's task, carries on. API tokens are not affected. Everyone signs in again after seven days either way.</div>
+              </div>
+              <select id="adm-sessionIdle" aria-labelledby="adm-sessionIdleLabel" aria-describedby="adm-sessionIdleSub">
+                <option value="15">After 15 minutes</option>
+                <option value="30">After 30 minutes</option>
+                <option value="60">After 1 hour</option>
+                <option value="480">After 8 hours</option>
+                <option value="1440">After 1 day</option>
+                <option value="0">Never</option>
+              </select>
+            </div>
             <div class="admin-add-form" style="margin-top:6px;">
-              <input id="adm-require2faPassword" type="password" placeholder="Your password, to change this" autocomplete="current-password" aria-label="Your password, to change whether two-factor is required">
+              <input id="adm-require2faPassword" type="password" placeholder="Your password, for the second factor or stepping away" autocomplete="current-password" aria-label="Your password, to change whether two-factor is required or when people are signed out">
             </div>
             <div id="adm-require2faMsg" class="admin-toggle-sub" style="margin:6px 0 0 2px;" role="status"></div>
           </div>
@@ -5327,6 +5342,97 @@
           </div>
         </div>
 
+        <!-- ═══ AUDIT TRAIL TAB (`B2745`, `B2747`) ═══
+             What was done on this Pantheon and by whom, whether each trail's
+             chain holds, and the systems it is sent to. Drawn by
+             `static/js/auditTrail.js` from `/api/admin/audit`. -->
+        <div data-settings-panel="audit" class="hidden">
+          <div class="admin-card">
+            <h2><svg style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h7"/><path d="M14 2v6h6"/><path d="M8 13h4M8 17h3"/><path d="m15 18 2 2 5-5"/></svg> Audit trail</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
+              Who signed in, what admins changed and who was refused, what was shared, and every use of a labeled chat. Never what anyone wrote, and never a password or a key. Each row holds the hash of the one before it, so a row changed or taken out shows here.
+            </div>
+            <div id="audit-health" class="settings-col" role="status" aria-live="polite"></div>
+            <div class="usage-controls" style="margin-top:10px;">
+              <label for="audit-kind">Show</label>
+              <select id="audit-kind">
+                <option value="" selected>Everything</option>
+                <option value="auth">Sign-ins and accounts</option>
+                <option value="admin_audit">Admin changes</option>
+                <option value="access_audit">Groups and shares</option>
+                <option value="label_audit">Labeled chats</option>
+              </select>
+              <label for="audit-outcome">Outcome</label>
+              <select id="audit-outcome">
+                <option value="all" selected>Any</option>
+                <option value="failures">Refused or failed</option>
+              </select>
+              <label for="audit-party">Account</label>
+              <input id="audit-party" type="text" placeholder="who acted, or who it was done to" autocomplete="off" spellcheck="false">
+              <label for="audit-limit">Last</label>
+              <select id="audit-limit">
+                <option value="50">50</option>
+                <option value="100" selected>100</option>
+                <option value="500">500</option>
+              </select>
+              <button type="button" id="audit-refresh" class="memory-toolbar-btn">Refresh</button>
+              <a id="audit-csv" class="memory-toolbar-btn" href="/api/admin/audit/trail.csv" download>Download CSV</a>
+            </div>
+            <div id="audit-body" class="usage-body" role="status" aria-live="polite"></div>
+          </div>
+          <div class="admin-card" style="margin-top:12px;">
+            <h2>Kept somewhere else too</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
+              Someone who could rewrite this machine's whole database could rewrite the trail with it. A copy on a system they cannot reach is what settles it. Rows are sent as they are recorded, in order; while a system is down they wait here and none are skipped. Nothing is sent until you add one.
+            </div>
+            <div id="audit-destinations" class="git-hosts-list"></div>
+          </div>
+          <div class="admin-card" style="margin-top:12px;">
+            <h2 id="audit-form-title">Send it to a SIEM or log server</h2>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>Name</span>
+                <input id="audit-dest-name" type="text" maxlength="60" autocomplete="off" placeholder="Wazuh"></label>
+              <label class="git-settings-field"><span>Kind</span>
+                <select id="audit-dest-kind"><option value="syslog">Syslog (Wazuh, Graylog, QRadar, ArcSight, rsyslog, Sentinel's forwarder)</option><option value="splunk">Splunk HTTP Event Collector</option><option value="elastic">Elasticsearch or OpenSearch</option><option value="otlp">OpenTelemetry logs (a collector, Grafana Loki, the Datadog agent)</option><option value="webhook">HTTPS POST of JSON lines (anything else)</option></select></label>
+              <label class="git-settings-field"><span>Address</span>
+                <input id="audit-dest-address" type="text" autocomplete="off" spellcheck="false" placeholder="siem.example.lan:6514"></label>
+            </div>
+            <div class="git-settings-row">
+              <label class="git-settings-field" id="audit-dest-transport-field"><span>Over</span>
+                <select id="audit-dest-transport"><option value="tls">TLS (encrypted)</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+              <label class="git-settings-field" id="audit-dest-format-field"><span>Written as</span>
+                <select id="audit-dest-format"><option value="json">JSON</option><option value="cef">CEF (ArcSight, QRadar, Sentinel)</option></select></label>
+              <label class="git-settings-field" id="audit-dest-framing-field"><span>Messages told apart by</span>
+                <select id="audit-dest-framing"><option value="length">Their length (the standard)</option><option value="lines">A new line (Wazuh, QRadar)</option></select></label>
+              <label class="git-settings-field" id="audit-dest-index-field" hidden><span>Index</span>
+                <input id="audit-dest-index" type="text" maxlength="200" autocomplete="off" spellcheck="false"></label>
+              <label class="git-settings-field"><span>This Pantheon's name there</span>
+                <input id="audit-dest-source" type="text" maxlength="63" autocomplete="off" spellcheck="false" placeholder="Its public address, or pantheon"></label>
+              <label class="git-settings-field" id="audit-dest-start-field"><span>Start with</span>
+                <select id="audit-dest-start"><option value="all">Everything still kept</option><option value="now">What happens from now on</option></select></label>
+            </div>
+            <div class="git-settings-row" id="audit-dest-signin" hidden>
+              <label class="git-settings-field" id="audit-dest-auth-field"><span>Sign-in</span>
+                <select id="audit-dest-auth"></select></label>
+              <label class="git-settings-field" id="audit-dest-username-field" hidden><span>User name</span>
+                <input id="audit-dest-username" type="text" autocomplete="off" spellcheck="false"></label>
+              <label class="git-settings-field" id="audit-dest-secret-field" hidden><span id="audit-dest-secret-label">Token</span>
+                <input id="audit-dest-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+            </div>
+            <div class="git-settings-row" id="audit-dest-ca-row">
+              <label class="git-settings-field"><span>Your own certificate authority, if its certificate is signed by one (PEM; blank for a public one)</span>
+                <textarea id="audit-dest-ca" class="memory-add-input" rows="3" spellcheck="false" autocomplete="off" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+            </div>
+            <div id="audit-dest-note" class="admin-toggle-sub" hidden></div>
+            <div class="git-settings-row">
+              <button type="button" id="audit-dest-test" class="memory-toolbar-btn">Send a test event</button>
+              <button type="button" id="audit-dest-save" class="memory-toolbar-btn">Start sending</button>
+              <button type="button" id="audit-dest-cancel" class="memory-toolbar-btn" hidden>Cancel</button>
+            </div>
+            <div id="audit-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+        </div>
+
         <!-- ═══ WORKSTATION TAB (`P20-02`) ═══
              The Ubuntu machine the agents work in (`D-2026-09-30-03`). Two
              cards and two audiences: the first is for anyone signed in — is it
@@ -5641,7 +5747,7 @@
           <div class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>Webhooks</h2>
             <div class="admin-toggle-sub" style="margin-bottom:8px">
-              POSTs a small JSON body to your URL when one of these happens. It may be on your LAN or tailnet — n8n, Home Assistant — or anywhere public; loopback and cloud-metadata addresses are refused. A secret signs each delivery.
+              POSTs a small JSON body to your URL when one of these happens. It may be on your LAN or tailnet — n8n, Home Assistant — or anywhere public; loopback and cloud-metadata addresses are refused. A secret signs each delivery. One an admin adds hears every chat here; one added by someone an admin lets run Pantheon hears only their own.
             </div>
             <div id="adm-whList"><div class="lib-loading-row" role="status">Loading…</div></div>
             <div class="admin-rag-section-label">Add a webhook</div>

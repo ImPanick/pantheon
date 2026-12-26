@@ -122,10 +122,12 @@ def test_every_ranged_setting_is_stored_the_same_through_both_doors(monkeypatch,
                 # hired agents may run at once: an agent's own brake.
                 # `B2512` adds the largest image an admin may give the
                 # workstation: admin only (the owner, 2026-12-10).
+                # `B2741` adds the longest an API token may last.
                 assert key in ("approval_timeout_seconds",
                                "workflow_approval_timeout_seconds",
                                "agents_max_concurrent",
-                               "workstation_own_image_max_gib"), (key, result)
+                               "workstation_own_image_max_gib",
+                               "api_token_max_days"), (key, result)
                 continue
             post({key: value})
             agent_stored = settings.load_settings()[key]

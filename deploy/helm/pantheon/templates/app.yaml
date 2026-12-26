@@ -82,6 +82,7 @@ spec:
       annotations:
         checksum/env: {{ toJson .Values.app.env | sha256sum | trunc 16 }}
     spec:
+      enableServiceLinks: false  # `B2752`, _helpers.tpl
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

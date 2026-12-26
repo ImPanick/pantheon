@@ -7,6 +7,7 @@ import asyncio
 import collections
 import hashlib
 import time
+from src.background_tasks import spawn_tracked
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
 # On Windows, asyncio.create_subprocess_exec/shell require the ProactorEventLoop.
@@ -56,6 +57,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Dict
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse, FileResponse
@@ -72,13 +74,17 @@ from core.constants import (
 from core.database import SessionLocal, ApiToken
 from core.api_tokens import (
     bearer_credential as _bearer_credential,
+    is_expired as _token_expired,
     register_cache_invalidator as _register_token_cache_invalidator,
 )
 from core.middleware import (
+    ANOTHER_ORIGIN,
     SecurityHeadersMiddleware,
+    SignInBodyLimit,
     get_application_route_path,
     is_cors_preflight,
     path_is_route_or_child,
+    sent_from_another_origin,
     with_asgi_root_path,
 )
 from core.auth import AuthManager, normalize_known_username
@@ -163,9 +169,17 @@ app = FastAPI(
     redoc_url=None,
 )
 
+# ========= THE SIGN-IN DOORS' BODIES =========
+# Innermost, so its refusal is raised in the route that was reading. The doors
+# are `AUTH_EXEMPT_EXACT`, below: a method on a path, so an admin's save to a
+# path whose read is public is an ordinary route.
+app.add_middleware(SignInBodyLimit, is_door=lambda method, path: method in AUTH_EXEMPT_EXACT.get(path, ()))
+
 # ========= CORS =========
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
-allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost,http://127.0.0.1").split(",")
+allowed_origins = [o.strip() for o in
+                   os.getenv("ALLOWED_ORIGINS", "http://localhost,http://127.0.0.1").split(",")]
+_allowed_origins = frozenset(allowed_origins)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -230,10 +244,6 @@ class StaticAccessAtDebug(logging.Filter):
 
 if not any(isinstance(f, StaticAccessAtDebug) for f in logging.getLogger("uvicorn.access").filters):
     logging.getLogger("uvicorn.access").addFilter(StaticAccessAtDebug())
-
-# ========= SECURITY HEADERS MIDDLEWARE =========
-app.add_middleware(SecurityHeadersMiddleware)
-
 
 # ========= REQUEST TIMEOUT (FALLBACK FOR HUNG HANDLERS) =========
 # If a single request takes longer than REQUEST_HARD_TIMEOUT, abort it and
@@ -324,7 +334,7 @@ class _InteractiveActivityMiddleware(_BaseHTTPMiddleware):
                 await task_scheduler.stop_background_tasks_for_foreground(reason=f"foreground request {request.method} {path}")
             except Exception:
                 logging.getLogger("app.foreground_gate").debug("foreground task stop failed", exc_info=True)
-        asyncio.create_task(_stop_background())
+        spawn_tracked(_stop_background())
         async with track_interactive_request(path, request.method):
             return await call_next(request)
 
@@ -469,7 +479,7 @@ def _is_auth_exempt(path: str, method: str) -> bool:
         return True
     return any(p.match(path) for p in AUTH_EXEMPT_PATTERNS)
 
-# In-memory token cache: prefix → list[(token_id, token_hash, owner, scopes)]. The DB
+# In-memory token cache: prefix → list[(token_id, token_hash, owner, scopes, expires_at)]. The DB
 # query was running on every API-bearer request and scanning bcrypt
 # checks linearly. With this cache, we hit the DB only when the cache
 # version bumps (token created/revoked) — see _token_cache_invalidate
@@ -486,13 +496,42 @@ _token_cache_version = 1
 _token_cache_built_version = 0
 
 
-def _token_cache_invalidate():
+# `B2756`. With more than one copy of Pantheon the map is one per copy, and a
+# token made or revoked on one was not made or revoked on the others: found by
+# booting two copies, where a revoked token went on answering on the copy that
+# had not heard. The copy that changes one says so on the line between them
+# (`src/bus.py`), and because that line can be off or down, a map on a shared
+# database is also read again after this many seconds.
+_TOKEN_CACHE_SHARED_MAX_AGE_S = 15.0
+_TOKENS_TOPIC = "tokens"
+_token_cache_built_at = 0.0
+
+
+def _token_cache_changed_elsewhere(_body=None, _origin: str = "") -> None:
     global _token_cache_version
     _token_cache_version += 1
 
 
+def _token_cache_invalidate():
+    _token_cache_changed_elsewhere()
+    from src import bus
+    bus.publish(_TOKENS_TOPIC, {"changed": True})
+
+
 def _token_cache_stale() -> bool:
-    return _token_cache_built_version != _token_cache_version
+    if _token_cache_built_version != _token_cache_version:
+        return True
+    from src import leader
+    return (not leader.alone()
+            and time.monotonic() - _token_cache_built_at > _TOKEN_CACHE_SHARED_MAX_AGE_S)
+
+
+def _listen_for_token_changes() -> None:
+    from src import bus
+    bus.on(_TOKENS_TOPIC, _token_cache_changed_elsewhere)
+
+
+_listen_for_token_changes()
 app.state.invalidate_token_cache = _token_cache_invalidate
 # Same setter, reachable without a `Request`. Routes keep using
 # `app.state.invalidate_token_cache` exactly as before; the agent's tool
@@ -541,9 +580,9 @@ def _bcrypt_match_bearer_token(raw_token: str, candidates):
 
 def _refresh_token_cache():
     """Rebuild the prefix→[(id,hash)] map from the DB."""
-    global _token_cache_built_version
+    global _token_cache_built_version, _token_cache_built_at
     from collections import defaultdict
-    building = _token_cache_version
+    building, started = _token_cache_version, time.monotonic()
     new_map = defaultdict(list)
     db = SessionLocal()
     try:
@@ -558,7 +597,8 @@ def _refresh_token_cache():
                 )
                 continue
             scopes = [s.strip() for s in (getattr(r, "scopes", "") or "chat").split(",") if s.strip()]
-            new_map[r.token_prefix].append((r.id, r.token_hash, owner_key, scopes))
+            new_map[r.token_prefix].append((r.id, r.token_hash, owner_key, scopes,
+                                            getattr(r, "expires_at", None)))
     finally:
         db.close()
     # Swap without an empty moment: the refresh runs in a thread while the
@@ -567,6 +607,7 @@ def _refresh_token_cache():
     for stale_prefix in [k for k in _token_cache if k not in new_map]:
         _token_cache.pop(stale_prefix, None)
     _token_cache_built_version = building
+    _token_cache_built_at = started
 
 # Headers that prove a request was forwarded by a proxy/tunnel (cloudflared,
 # nginx, Caddy, Tailscale Funnel, …). cloudflared connects to the app FROM
@@ -598,7 +639,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         path = get_application_route_path(request.scope)
         # A genuine CORS preflight (OPTIONS + Access-Control-Request-Method)
         # carries no credentials by design and must reach CORSMiddleware to be
-        # answered. AuthMiddleware is the outermost middleware, so gating the
+        # answered. AuthMiddleware runs before CORSMiddleware, so gating the
         # preflight on auth 401s it before CORS can respond -- which blocks
         # every cross-origin browser/WebView client before the real request
         # is sent. Let real preflights through (only OPTIONS w/ the ACRM
@@ -672,8 +713,15 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     # for that long, once per bearer-authenticated call.
                     hit = await _asyncio.to_thread(_bcrypt_match_bearer_token, raw_token, candidates)
                 if hit is not None:
-                    matched_id, _thash, matched_owner, matched_scopes = hit
+                    matched_id, _thash, matched_owner, matched_scopes, *_ends = hit
                     matched_scopes = matched_scopes or []
+                    # `B2741`. Asked of the clock on every request, since the
+                    # map it came from may be older than its end date. Said
+                    # plainly: whoever holds the token already knows it is one.
+                    if _ends and _token_expired(_ends[0]):
+                        return JSONResponse(status_code=401, content={
+                            "error": "This API token has expired. An admin can extend it or "
+                                     "make a new one in Settings, Integrations."})
                 if matched_id:
                     # Update last_used_at off the hot path. Doing it
                     # inline used to keep the request open across an
@@ -692,7 +740,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                             await _asyncio.to_thread(_do)
                         except Exception as _e:
                             logger.debug("Failed to update token last_used_at", exc_info=_e)
-                    _asyncio.create_task(_touch_last_used(matched_id))
+                    spawn_tracked(_touch_last_used(matched_id))
                     # Keep bearer-token callers out of normal cookie/user
                     request.state.current_user = "api"
                     request.state.api_token = True
@@ -715,6 +763,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 status_code=302,
             )
 
+        # The cookie says who; it does not say which page. A change sent from
+        # another origin with it goes no further.
+        if sent_from_another_origin(request.method, request.headers, _allowed_origins):
+            return JSONResponse(status_code=403, content={"detail": ANOTHER_ORIGIN})
+
         # Attach current username to request state for downstream routes
         request.state.current_user = auth_manager.get_username_for_token(token)
         request.state.api_token = False
@@ -732,12 +785,22 @@ class AuthMiddleware(BaseHTTPMiddleware):
             logger.warning("Could not set the routing cookie", exc_info=_e)
         return response
 
+# `B2745`: inside the sign-in check, so it knows who is asking. A change behind
+# an admin gate leaves a row in the admin audit (`src/audit_middleware.py`).
+from src.audit_middleware import AdminAuditMiddleware
+app.add_middleware(AdminAuditMiddleware)
 app.add_middleware(AuthMiddleware)
-# `B2463`: outermost. With more than one copy, a request about tasks is
+# `B2463`: outside the sign-in check. With more than one copy, a request about tasks is
 # passed to the copy that runs them (`src/leader_forward.py`), which checks
 # who is asking itself. A no-op on SQLite.
 from src.leader_forward import ForwardToTheLeader
 app.add_middleware(ForwardToTheLeader)
+
+# ========= SECURITY HEADERS MIDDLEWARE =========
+# Outside everything above, so the answers those give themselves (nobody is
+# signed in, a change from another origin, no copy is running tasks) carry the
+# same headers as a page's.
+app.add_middleware(SecurityHeadersMiddleware)
 logger.info("Auth middleware enabled")
 
 # ========= STATIC FILES =========
@@ -1160,6 +1223,9 @@ app.include_router(setup_group_routes(auth_manager))
 # `B2554`: Admin > Access review, every share on this Pantheon.
 from routes.access_routes import setup_access_routes
 app.include_router(setup_access_routes(auth_manager))
+# `B2745`, `B2747`: the audit trail an admin reads, checks and sends to a SIEM.
+from routes.audit_routes import setup_audit_routes
+app.include_router(setup_audit_routes())
 # `B2555`. Each person's inbox: mentions and shares, pushed and mailed as
 # they choose, held through their quiet hours.
 from routes.notification_routes import setup_notification_routes
@@ -1899,9 +1965,21 @@ async def runtime_info() -> Dict[str, object]:
 
 # ========= LIFECYCLE =========
 
+#: How many pieces of blocking work (a file read, a query, a page fetched for
+#: a chat) run side by side in worker threads. Python's own number follows the
+#: processors, eight on a small machine, and most of these only wait: a few slow
+#: addresses would hold up everybody's files and queries. What is heavy, like a
+#: picture opened to all its pixels, keeps a smaller limit of its own.
+WORKER_THREADS = 64
+
+
 @asynccontextmanager
 async def _lifespan(app):
     """Modern lifespan context manager replacing deprecated @app.on_event."""
+    # The loop keeps this for `asyncio.to_thread`, and waits for its threads
+    # and lets them go when the loop itself closes, after the shutdown below.
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(WORKER_THREADS, thread_name_prefix="pantheon-work"))
     # ── STARTUP ──
     await _startup_event()
     yield
@@ -1953,10 +2031,14 @@ async def _startup_event():
     except Exception as e:
         logger.debug(f"Incognito purge skipped: {e}")
     # `B2500`. A step the last stop cut off is closed, and its chat told, before
-    # any turn can open a new one.
+    # any turn can open a new one. With more than one copy, by the one holding
+    # the duties lease and for the copies that have stopped: a step open now
+    # may be running on another.
     try:
-        from src.step_ledger import sweep_interrupted as _sweep_interrupted
-        await asyncio.to_thread(_sweep_interrupted)
+        from src import leader as _leader_of_steps
+        from src import step_ledger as _step_ledger
+        if _leader_of_steps.alone():
+            await asyncio.to_thread(_step_ledger.sweep_interrupted)
     except Exception as e:
         logger.warning(f"Cut-off step sweep skipped: {e}")
     # `B2503`. A browser a crash left running is stopped before any is opened.
@@ -1978,6 +2060,9 @@ async def _startup_event():
 
     def _as_leader(duty):
         _startup_tasks.append(asyncio.create_task(_leader.run_as_leader(duty)))
+    if not _leader.alone():
+        from src.step_ledger import sweep_loop as _cut_off_step_sweep_loop
+        _as_leader(_cut_off_step_sweep_loop)
     # `B2569`. The line between copies: which chat holds which file, who has a
     # Code file open, and an agent's tool asking the copy keeping the live
     # documents to hold them (`src/bus.py`). Nothing to say on SQLite.
@@ -2269,6 +2354,12 @@ async def _startup_event():
     from src.telemetry_alerts import watch_loop as _telemetry_alert_watch_loop
     _as_leader(lambda: _telemetry_alert_watch_loop(auth_manager))
 
+    # `B2747`. The audit trails, sent on to every destination an admin gave;
+    # nothing where none is. One copy runs it (the duties lease), so rows go
+    # in order and once.
+    from src.audit_forward import forward_loop as _audit_forward_loop
+    _as_leader(_audit_forward_loop)
+
     # `B2667`. The listener a host's outbound runner dials, when
     # PANTHEON_RUNNER_PORT names a port; every copy listens, and the queue is
     # the database's, so a question asked of any copy reaches the runner.
@@ -2447,7 +2538,13 @@ async def _shutdown_event():
             await upload_cleanup_task
         except asyncio.CancelledError:
             pass
-    # `B2459`: give the duties lease up, so the next copy takes it at once
+    # Stop task scheduler (no-op if it never started under the gate)
+    try:
+        await task_scheduler.stop()
+    except Exception as e:
+        logger.warning(f"Error stopping the task scheduler: {e}")
+    # `B2459`: give the duties lease up, so the next copy takes it at once.
+    # After the runs here have ended: the copy that takes it goes on with them.
     try:
         from src import leader as _leader
         await _leader.stop()
@@ -2467,11 +2564,6 @@ async def _shutdown_event():
         _bus.stop()
     except Exception as e:
         logger.warning(f"Error closing the line to the other copies: {e}")
-    # Stop task scheduler (no-op if it never started under the gate)
-    try:
-        await task_scheduler.stop()
-    except Exception:
-        pass
     # Close webhook manager
     try:
         await webhook_manager.close()

@@ -71,19 +71,32 @@ per label under **Settings → Sensitivity labels**.
 - Rows are kept for the longest audit retention of their labels (six years by
   default, matching the documentation-retention period of 164.316(b)(2)).
 - Admins can filter the audit and download it as CSV from the panel.
+- Beyond labeled chats, sign-ins, every change an admin makes (settings
+  named key by key), and groups and shares are recorded too, admin changes
+  and shares for six years. Sign-ins follow the usage window, 90 days unless
+  you set it: set *Sign-ins and access changes* in Settings, System to 2190
+  or 0 for six years or for ever.
+- All of it can be sent to a SIEM as it happens ([audit-trail.md](audit-trail.md)).
+- Reads of chats, documents and memories without a label are not recorded.
 
 ## 164.312(c) Integrity
 
 - AES-GCM authenticates every sealed message with the chat id, message id and
   label set bound in, so a changed, swapped or moved message fails to open
   rather than reading wrong.
-- The label audit is hash-chained: each row carries the hash of the one
-  before it, and the panel's chain check says where an edit or deletion broke
-  the chain.
+- The label audit and the three other audit trails are hash-chained: each row
+  carries the hash of the one before it, and the chain check says where an
+  edit or deletion broke the chain. A copy sent to a SIEM is what shows a
+  chain that somebody with the whole database made again.
 
 ## 164.312(d) Person or entity authentication
 
 - Pantheon's own accounts and API tokens authenticate every request.
+- Two-factor secrets and backup codes are sealed with the data key, a session
+  is kept only as the digest of its token, and a two-factor code signs in once.
+- An API token has an end date, 90 days unless its maker says otherwise, and
+  an admin can cap how long a new one may last (Settings > System). Tokens made
+  before end dates existed keep none until someone gives them one.
 - Taking a label off needs an interactive browser session and a typed
   confirmation; API tokens are refused.
 - Multi-factor sign-in and single sign-on are the operator's choice. Pantheon
@@ -91,6 +104,16 @@ per label under **Settings → Sensitivity labels**.
   can require a second factor for everyone, and Admin > Users > Single sign-on
   connects an OIDC or SAML identity provider. Sign-on does not skip an
   account's second factor unless the admin says the provider checks one.
+
+## 164.312(a)(2)(iii) Automatic logoff
+
+- A browser nobody has clicked, typed or scrolled in goes back to the sign-in
+  page, for every chat and not only labeled ones. The limit is a day until an
+  admin sets it, in Admin > Users > Registration, from 15 minutes up. For PHI
+  on shared screens, set 15 minutes.
+- The server ends the session, so closing the page or stopping its scripts
+  does not keep it. Work already running, such as an agent's task, carries on.
+- A session lasts seven days at most, however busy it is.
 
 ## 164.312(e) Transmission security
 
@@ -103,8 +126,11 @@ The worry is someone recording traffic or copying the data folder today and
 decrypting it once a quantum computer can. Key exchange and short symmetric
 keys are what that breaks, so those are what moved:
 
+- **Backups** are sealed with AES-256-GCM under a key scrypt derives from a
+  passphrase. Tarballs made before that are not, so make a new one and destroy
+  them.
 - **Saved secrets** (provider keys, mail and git passwords, tokens, vault
-  items, webhook secrets) are sealed with AES-256-GCM. Values saved before are
+  items, webhook secrets, two-factor secrets) are sealed with AES-256-GCM. Values saved before are
   AES-128 (Fernet) and still open; **Admin → Keys → Rotate keys** seals them
   again, and the Keys card counts any left.
 - **Labeled chats** were already AES-256-GCM with 256-bit keys, all wrapped by
@@ -147,7 +173,6 @@ ML-KEM.
 
 ## Not covered by these controls
 
-- Automatic log-off of idle sessions for labeled chats.
 - Business associate agreements, TLS, host hardening, backups, policies and
   training, which are the operator's.
 - **Confidential** and **Trade Secret** are company confidentiality labels,

@@ -1,0 +1,26 @@
+# `B2752`. The chart on a cluster with no /dev/kvm and one node: what CI boots
+# in kind, and a starting point for a laptop's kind or k3s.
+#
+#     helm install pantheon deploy/helm/pantheon -n pantheon --create-namespace \
+#       -f deploy/helm/pantheon/ci/no-kvm-values.yaml
+#
+# The app, Chroma, SearXNG, ntfy and the container workstation run as they do
+# anywhere. The two VM families are off: a desktop VM can run without KVM but
+# about ten times slower, and a phone cannot run at all. With them off, people
+# get their desktop from the container workstation.
+kvm:
+  mode: none
+workstationVm:
+  enabled: false
+androidVm:
+  enabled: false
+persistence:
+  data:
+    size: 5Gi
+  projects:
+    size: 1Gi
+chromadb:
+  size: 1Gi
+workstation:
+  homesSize: 1Gi
+  androidSdkSize: 1Gi

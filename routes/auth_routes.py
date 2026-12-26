@@ -15,11 +15,12 @@ import re
 from pathlib import Path
 
 from core.atomic_io import atomic_write_json, atomic_write_text
+from core.shared_store import holding
 from core.auth import (
     AuthManager, DEFAULT_PRIVILEGES, PASSWORD_TOO_LONG, RESERVED_USERNAMES, SetAdminResult,
     TOKEN_TTL, PROFILE_FIELDS, clean_profile, password_too_long, username_error,
 )
-from core.middleware import require_admin, require_operator
+from core.middleware import require_admin, require_operator, sent_from_another_origin
 from src.events import record_auth_event
 # Imported under its own name, never aliased. An aliased auth call is
 # invisible to `.pantheon/check-auth-map.py`'s call-graph closure — which
@@ -27,7 +28,7 @@ from src.events import record_auth_event
 # `webhook_routes.py` and made `P11-02b`'s count wrong in both directions.
 from src.auth_helpers import (get_current_user, only_a_person_can, request_is_a_person,
                                require_user)
-from src.account_data import erase_owner, export_owner, held_or_owned
+from src.account_data import erase_owner, export_owner, held_or_owned, name_has_data
 from src import sso
 from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.roles import RoleError, describe as describe_role
@@ -114,6 +115,11 @@ def _sso_refusal(message: str, status: int = 400) -> HTMLResponse:
 
 class RequireTwoFactorRequest(BaseModel):
     enabled: bool
+    password: str
+
+
+class SessionIdleRequest(BaseModel):
+    minutes: int
     password: str
 
 
@@ -369,6 +375,9 @@ def move_owner_rows(old_username: str, new_username: str) -> None:
                 )
             )
 
+        # `B2745`: a chained audit row keeps the name its hash was made with.
+        from src.audit_chain import keep_name_through_rename
+        keep_name_through_rename(db, old_username)
         for mapper in Base.registry.mappers:
             model = mapper.class_
             if not hasattr(model, "owner"):
@@ -448,9 +457,11 @@ def move_owner_files(app_state, old_username: str, new_username: str) -> None:
     # field. memory_manager.load(owner=user) filters on it, so stale
     # entries disappear from the memory panel.
     try:
-        if os.path.isfile(MEMORY_FILE):
-            with open(MEMORY_FILE, encoding="utf-8") as fh:
-                entries = json.loads(fh.read())
+        with holding(MEMORY_FILE):
+            entries = None
+            if os.path.isfile(MEMORY_FILE):
+                with open(MEMORY_FILE, encoding="utf-8") as fh:
+                    entries = json.loads(fh.read())
             if isinstance(entries, list):
                 changed = False
                 for entry in entries:
@@ -511,19 +522,20 @@ def move_owner_files(app_state, old_username: str, new_username: str) -> None:
             usage_path = skills_root / "_usage.json"
             if usage_path.is_file():
                 try:
-                    usage = json.loads(usage_path.read_text(encoding="utf-8"))
-                    if isinstance(usage, dict):
-                        new_usage = {}
-                        changed = False
-                        for k, v in usage.items():
-                            owner_part, sep, skill_part = k.partition("::")
-                            if sep and owner_part.lower() == old_username:
-                                new_usage[new_username + "::" + skill_part] = v
-                                changed = True
-                            else:
-                                new_usage[k] = v
-                        if changed:
-                            atomic_write_json(str(usage_path), new_usage)
+                    with holding(usage_path):
+                        usage = json.loads(usage_path.read_text(encoding="utf-8"))
+                        if isinstance(usage, dict):
+                            new_usage = {}
+                            changed = False
+                            for k, v in usage.items():
+                                owner_part, sep, skill_part = k.partition("::")
+                                if sep and owner_part.lower() == old_username:
+                                    new_usage[new_username + "::" + skill_part] = v
+                                    changed = True
+                                else:
+                                    new_usage[k] = v
+                            if changed:
+                                atomic_write_json(str(usage_path), new_usage)
                 except Exception as err:
                     logger.warning("Failed to update skills usage keys %s -> %s: %s", old_username, new_username, err)
     except Exception as e:
@@ -550,6 +562,11 @@ def move_owner_files(app_state, old_username: str, new_username: str) -> None:
     invalidator = getattr(app_state, "invalidate_token_cache", None)
     if callable(invalidator):
         invalidator()
+
+    # Service connections, notification devices, mail, skill groups, agents,
+    # goal leads and projects.
+    from src.named_stores import rename as rename_named
+    rename_named(old_username, new_username)
 
 
 def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
@@ -705,6 +722,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             )
         backup_codes: list = []
         # Verify password first
+        checked = (auth_manager.users.get(username) or {}).get("password_hash")
         if not await asyncio.to_thread(auth_manager.verify_password, username, body.password):
             # The reason is `invalid_credentials` whether the account exists or
             # not, deliberately: the 401 above does not distinguish them and an
@@ -718,10 +736,19 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             if not body.totp_code:
                 # Password OK but need TOTP — tell client to show code input
                 return {"ok": False, "requires_totp": True, "username": username}
-            if not auth_manager.totp_verify(username, body.totp_code):
+            # `B2452`: a code signs in once. Off the loop, since it is saved.
+            answer = await asyncio.to_thread(auth_manager.totp_check, username, body.totp_code)
+            if answer != "ok":
                 await _audit("login", actor=username, outcome="error",
-                             detail={"reason": "invalid_totp"})
-                raise HTTPException(401, "Invalid 2FA code")
+                             detail={"reason": {"used": "reused_totp", "unreadable": "totp_unreadable"}
+                                     .get(answer, "invalid_totp")})
+                if answer == "unreadable":
+                    raise HTTPException(503, "Pantheon can't open this account's two-factor secret: its "
+                                             "data key (data/.app_key) was replaced or can't be read. "
+                                             "Restore that file, or have whoever runs the server reset "
+                                             "your two-factor sign-in.")
+                raise HTTPException(401, "That code was already used. Wait for the next one your "
+                                         "authenticator shows." if answer == "used" else "Invalid 2FA code")
         elif auth_manager.require_2fa:
             # `B2455`. A second factor is required and this account has none:
             # no session until one is set up. The password has just been
@@ -742,10 +769,10 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                              detail={"reason": "invalid_totp_setup"})
                 raise HTTPException(401, "That code didn't match. Enter the six digits "
                                          "your authenticator shows now.")
-            backup_codes = list(auth_manager.users.get(username, {}).get("totp_backup_codes", []))
+            backup_codes = auth_manager.totp_backup_codes(username)
             await _audit("totp_enable", actor=username, detail={"via": "required_at_sign_in"})
         # All checks passed — create session (password already verified above)
-        token = await asyncio.to_thread(auth_manager.create_session_trusted, username)
+        token = await asyncio.to_thread(auth_manager.create_session_trusted, username, checked)
         if not token:
             await _audit("login", actor=username, outcome="error",
                          detail={"reason": "session_refused"})
@@ -987,8 +1014,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(401, "Not authenticated")
         if not auth_manager.totp_confirm_enable(user, body.code):
             raise HTTPException(400, "Invalid code — try again")
-        backup = auth_manager.users.get(user, {}).get("totp_backup_codes", [])
-        return {"ok": True, "backup_codes": backup}
+        return {"ok": True, "backup_codes": auth_manager.totp_backup_codes(user)}
 
     class TotpDisableRequest(BaseModel):
         password: str
@@ -1242,7 +1268,8 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(409, "Username already taken")
         # `B2450`: renaming into a name a deleted person's data sits under
         # would hand it all to this account.
-        held = held_or_owned(new_username, auth_manager, request.app.state)
+        account_id = auth_manager.account_id(old_username)
+        held = held_or_owned(new_username, auth_manager, request.app.state, for_account=account_id)
         if held:
             raise HTTPException(409, held)
 
@@ -1280,6 +1307,19 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(500, "Failed to rename user data")
 
         move_owner_files(request.app.state, old_username, new_username)
+        # `B2745`. Both names, so the trail joins what each of them did.
+        record_auth_event("user_rename", actor=user, subject=old_username,
+                          detail={"to": new_username})
+        # The old name is not handed out while anything of this person's is
+        # still under it. A workstation's home and projects stay with the name
+        # they were made for, so where there is one the old name is held.
+        auth_manager.release_name(new_username)
+        left = name_has_data(old_username, app_state=request.app.state)
+        from src.workstation_client import enabled as workstation_enabled
+        if workstation_enabled():
+            left.append(f"the workstation home {new_username} had under this name")
+        if left:
+            auth_manager.hold_name(old_username, account_id=account_id, left=left)
         return {"ok": True, "username": new_username, "renamed_self": old_username == user}
 
     @router.put("/users/{username}/admin")
@@ -1340,6 +1380,17 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         """`B2450`. Erase what a just-deleted account owned, hold its name
         while anything is left, and write down that it happened."""
         report = erase_owner(app_state, [username], workstation_owner=username)
+        # What a rename left under a name they had before was held for them;
+        # it goes with them, and the name is free again.
+        for name in [n for n, row in auth_manager.held_names.items()
+                     if account_id and n != username and row.get("id") == account_id]:
+            before = erase_owner(app_state, [name], workstation_owner=name)
+            for store, n in before["erased"].items():
+                report["erased"][store] = report["erased"].get(store, 0) + n
+            if before["left"]:
+                auth_manager.hold_name(name, account_id=account_id, left=before["left"])
+            else:
+                auth_manager.release_name(name)
         # `B2553`: their group memberships end, and a group they alone ran
         # is handed to its longest-standing member; the rows stay, so each
         # group page shows "Former member".
@@ -1490,9 +1541,13 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
     @router.get("/held-names")
     async def list_held_names(request: Request):
         """Names a deleted account's data still sits under, and every deleted
-        account with whether its data is gone. Admin only."""
+        account with whether its data is gone. Admin only. `account` is the
+        name of the person a held name's data belongs to, when their account is
+        still here: they were renamed, and what stayed behind is theirs."""
         require_admin(request)
-        return {"held": auth_manager.held_names, "deleted": auth_manager.deleted_accounts}
+        return {"held": {name: {**row, "account": auth_manager.username_for_id(row.get("id"))}
+                         for name, row in auth_manager.held_names.items()},
+                "deleted": auth_manager.deleted_accounts}
 
     @router.post("/held-names/{username}/erase")
     async def erase_held_name(username: str, request: Request):
@@ -1505,6 +1560,10 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         if name in auth_manager.users:
             raise HTTPException(409, "An account has that name. Delete the account instead.")
         held = auth_manager.held_names.get(name) or {}
+        living = auth_manager.username_for_id(held.get("id"))
+        if living:
+            raise HTTPException(409, f"What is kept under {name} belongs to {living}, who had that name "
+                                     f"before. It is erased when {living}'s account is removed.")
         report = await asyncio.to_thread(erase_owner, request.app.state, [name],
                                          workstation_owner=name)
         if not report["left"]:
@@ -1617,6 +1676,9 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(429, "Too many requests — try again later")
         link_uid = None
         if link:
+            # A change made by following a link, so asked as a change is.
+            if sent_from_another_origin("POST", request.headers, ()):
+                raise HTTPException(403, "Link your account from Settings, Account.")
             user = _get_current_user(request)
             if not user:
                 raise HTTPException(401, "Sign in first to link your account")
@@ -1651,7 +1713,8 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 sso.link(auth_manager, user, subject)
                 await _audit("sso_link", actor=user, detail={"kind": kind})
                 return RedirectResponse(f"{cfg['public_url']}/?sso=linked", status_code=303)
-            username, made = sso.resolve(auth_manager, cfg, subject, claims, kind)
+            username, made = await asyncio.to_thread(sso.resolve, auth_manager, cfg, subject, claims, kind,
+                                                      request.app.state)
         except sso.SSOError as e:
             await _audit("login", outcome="error", detail={"via": kind, "reason": str(e)[:120]})
             return _sso_refusal(str(e))
@@ -1782,6 +1845,38 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         await _audit("require_2fa", actor=actor,
                      detail={"enabled": body.enabled, "sessions_ended": ended})
         return {"ok": True, "enabled": auth_manager.require_2fa, "sessions_ended": ended}
+
+    @router.put("/session-idle")
+    async def set_session_idle(body: SessionIdleRequest, request: Request):
+        """`B2740`. How long a browser may sit untouched before it is signed
+        out: 0 for no limit, else 5 minutes to the seven days a session lasts
+        at most. Admin only, a person, password asked again. Read it from
+        `/api/auth/policy`."""
+        require_admin(request)
+        actor = get_current_user(request)
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("change when idle people are signed out"))
+        if not await asyncio.to_thread(auth_manager.verify_password, actor, body.password or ""):
+            await _audit("session_idle", actor=actor, outcome="error", detail={"reason": "bad_password"})
+            raise HTTPException(403, "That password isn't right")
+        was = auth_manager.session_idle_minutes
+        try:
+            auth_manager.session_idle_minutes = body.minutes
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        await _audit("session_idle", actor=actor, detail={"from": was, "to": body.minutes})
+        return {"ok": True, "minutes": auth_manager.session_idle_minutes}
+
+    @router.post("/activity")
+    async def person_is_here(request: Request):
+        """`B2740`. The page says its person pressed, clicked or tapped, so
+        their session isn't idle. Nothing else counts: a tab left open keeps
+        polling, and a poll is not a person. Answers how long is left."""
+        left = await asyncio.to_thread(auth_manager.touch_session,
+                                       request.cookies.get(SESSION_COOKIE))
+        if left is None:
+            raise HTTPException(401, "Not authenticated")
+        return {"ok": True, "idle_seconds": left}
 
     @router.post("/sessions/revoke-all")
     async def sign_everyone_out(request: Request):
@@ -2013,7 +2108,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         # "workstation_url": "http://ws/v1/x"}` answered 400 and
         # `get_setting("workstation_enabled")` then said True. A refusal
         # refuses the whole request.
-        current = dict(_load_settings())
+        current = _load_settings()
         # Per-key validation for numeric settings: coerce to int and clamp to a
         # sane range so a bad value can't disable the agent or let it run away.
         #

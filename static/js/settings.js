@@ -28,6 +28,7 @@ import { createMcpPresetPicker } from './settings/mcpPresets.js';
 import { mountBuildsSent, mountMcpBuild, mountMcpBuildDoor, mountToolTry, sentNotice } from './settings/mcpBuild.js';
 import { bindSettingsSearch } from './settings/search.js';
 import { mountInstanceLimits } from './settings/limits.js';   // `B2514`
+import { NO_CHOICES, endsRow, endsText, lastsOptions, wireEnds } from './settings/tokenExpiry.js';   // `B2741`
 import { bindSettingsSidebar } from './settings/sidebar.js';
 import { turnOffHere as turnPushOffHere } from './settings/push.js';
 import {
@@ -242,6 +243,14 @@ function onSettingsPanelActivated(tab) {
     import('./accessReview.js')
       .then((mod) => mod.open())
       .catch((e) => console.error('Access review failed to load', e));
+  }
+
+  // `B2745`, `B2747`. Same shape: the audit trail and where it is sent, read
+  // on activation.
+  if (tab === 'audit') {
+    import('./auditTrail.js')
+      .then((mod) => mod.open())
+      .catch((e) => console.error('Audit trail failed to load', e));
   }
 
   // `P20-02`. Same shape again: it asks the workstation whether it answers,
@@ -5435,13 +5444,14 @@ async function initUnifiedIntegrations() {
         // Legacy / un-prefixed scoped tokens fall back to Codex for backwards compat.
         agentType = 'codex';
       }
-      const detail = `${tok.token_prefix || 'token'}... - ${scopes.join(', ') || 'chat'}`;
+      const ends = endsText(tok);   // `B2741`
+      const detail = `${ends ? `${ends.charAt(0).toUpperCase()}${ends.slice(1)} · ` : ''}${tok.token_prefix || 'token'}... - ${scopes.join(', ') || 'chat'}`;
       if (!agentType) {
         // `SET-U-9` (P23-03): every other token, listed so it can be revoked.
-        items.push({ type: 'token', id: tok.id, name: tok.name || 'API token', detail, enabled: true, data: tok });
+        items.push({ type: 'token', id: tok.id, name: tok.name || 'API token', detail, enabled: !tok.expired, data: tok });
         continue;
       }
-      items.push({ type: agentType, id: tok.id, name: tok.name || (agentType === 'claude' ? 'Claude Agent' : 'Codex Agent'), detail, enabled: true, data: tok });
+      items.push({ type: agentType, id: tok.id, name: tok.name || (agentType === 'claude' ? 'Claude Agent' : 'Codex Agent'), detail, enabled: !tok.expired, data: tok });
     }
     // `P27-01`. Logins the agent signs in with, by name, and the git hosts it
     // pushes to as the person — each with how and when it was last used.
@@ -5590,7 +5600,8 @@ async function initUnifiedIntegrations() {
     else if (type === 'vault') showVaultForm();
     // `SET-U-9`: a token row is listed to be seen and revoked; `B1193`: a new
     // one is made here, with a name, what it may do, and the secret shown once.
-    else if (type === 'token') { if (editId === 'new') showTokenForm(); else formEl.style.display = 'none'; }
+    // `B2741`: opening one that exists shows when it ends, and gives it longer.
+    else if (type === 'token') { if (editId === 'new') showTokenForm(); else showTokenEnds(editId); }
     else if (type === 'phone') showPhonePairForm();
     // `P27-01`. A login and a git host are edited in their own panels.
     else if (type === 'login') { formEl.style.display = 'none'; open('vault'); }
@@ -5606,11 +5617,13 @@ async function initUnifiedIntegrations() {
   // the secret, shown once, because the server keeps only its hash.
   async function showTokenForm() {
     let scopes = ['chat'];
+    let days = NO_CHOICES;
     try {
       const r = await fetch('/api/tokens/profiles', { credentials: 'same-origin' });
       if (r.ok) {
         const d = await r.json();
         if (Array.isArray(d.allowed_scopes) && d.allowed_scopes.length) scopes = d.allowed_scopes;
+        if (d.days) days = d.days;
       }
     } catch (_) { /* the one scope every token has answers */ }
     const btn = 'display:inline-flex;align-items:center;gap:5px;background:transparent;color:var(--accent, var(--red));border-color:color-mix(in srgb, var(--accent, var(--red)) 45%, var(--border));';
@@ -5625,6 +5638,7 @@ async function initUnifiedIntegrations() {
               ${scopes.map((s) => `<label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;"><input type="checkbox" class="uf-token-scope" value="${esc(s)}"${s === 'chat' ? ' checked' : ''}>${esc(s)}</label>`).join('')}
             </div>
           </div>
+          ${days.choices.length ? `<div class="settings-row"><label class="settings-label" for="uf-token-days">Lasts</label><select id="uf-token-days" class="settings-select">${lastsOptions(days)}</select></div>` : ''}
           <div id="uf-token-reveal" class="settings-row" style="display:none;flex-direction:column;align-items:stretch;gap:4px;">
             <div style="font-size:11px;">Copy it now. It is not shown again: Pantheon keeps only a hash of it.</div>
             <code id="uf-token-value" style="user-select:all;word-break:break-all;font-size:12px;"></code>
@@ -5649,6 +5663,8 @@ async function initUnifiedIntegrations() {
       const fd = new FormData();
       fd.append('name', name);
       fd.append('scopes', chosen.join(','));
+      const lasts = el('uf-token-days');
+      if (lasts) fd.append('expires_in_days', lasts.value);
       try {
         const r = await fetch('/api/tokens', { method: 'POST', credentials: 'same-origin', body: fd });
         if (!r.ok) {
@@ -5661,14 +5677,48 @@ async function initUnifiedIntegrations() {
         el('uf-token-reveal').style.display = 'flex';
         create.style.display = 'none';
         el('uf-token-name').disabled = true;
+        if (lasts) lasts.disabled = true;
         formEl.querySelectorAll('.uf-token-scope').forEach((c) => { c.disabled = true; });
-        say(`Created "${d.name || name}". It may: ${(d.scopes || chosen).join(', ')}.`);
+        say(`Created "${d.name || name}". It may: ${(d.scopes || chosen).join(', ')}.${d.expires_at ? ` It ${endsText(d)}.` : ''}`);
         await renderList();
       } catch (e) {
         say('Not created: Pantheon did not answer.', true);
         create.disabled = false;
       }
     });
+  }
+
+  // `B2741`. One token that exists: what it may do, when it ends, and longer.
+  async function showTokenEnds(id) {
+    const [tokens, days] = await Promise.all([
+      fetch('/api/tokens', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      tokenDays(),
+    ]);
+    const tok = tokens.find((t) => String(t.id) === String(id));
+    if (!tok) { formEl.style.display = 'none'; return; }
+    formEl.innerHTML = `
+      <div class="admin-card" style="margin-top:8px">
+        <h2 style="font-size:13px;display:flex;align-items:center;gap:6px;"><span style="display:inline-flex;color:var(--accent, var(--red));">${INTG_TYPES.token.icon}</span>${esc(tok.name || 'API token')}</h2>
+        <div class="settings-col">
+          <div class="settings-row"><span class="settings-label">It may</span><span style="font-size:12px;">${esc((tok.scopes || []).join(', ') || 'chat')}</span></div>
+          ${endsRow(tok, days)}
+          <div class="settings-row" style="margin-top:10px;align-items:center;justify-content:flex-end;gap:6px;">
+            <span id="uf-token-msg" role="status" style="font-size:11px;flex:1;margin-right:8px"></span>
+            <button type="button" class="admin-btn-add" id="uf-token-cancel" style="display:inline-flex;align-items:center;gap:5px;background:transparent;color:var(--accent, var(--red));border-color:color-mix(in srgb, var(--accent, var(--red)) 45%, var(--border));">Close</button>
+          </div>
+        </div>
+      </div>`;
+    const msg = el('uf-token-msg');
+    el('uf-token-cancel').addEventListener('click', () => { formEl.style.display = 'none'; formEl.innerHTML = ''; });
+    wireEnds(formEl, tok, (text, bad) => { msg.textContent = text; msg.style.color = bad ? 'var(--red)' : ''; }, renderList);
+  }
+
+  async function tokenDays() {
+    try {
+      const r = await fetch('/api/tokens/profiles', { credentials: 'same-origin' });
+      if (r.ok) return (await r.json()).days || NO_CHOICES;
+    } catch (_) { /* no menu, then: the date still shows */ }
+    return NO_CHOICES;
   }
 
   // ── Pair a phone ──
@@ -7932,6 +7982,7 @@ async function initUnifiedIntegrations() {
       (tok.name || '').toLowerCase().startsWith(cfg.namePrefix)
     );
     const current = agentTokens.find(t => String(t.id) === String(editId));
+    const days = current ? await tokenDays() : NO_CHOICES;   // `B2741`
     const _scopeIcons = {
       todos: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
       documents: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
@@ -7977,6 +8028,7 @@ async function initUnifiedIntegrations() {
           <input type="text" id="uf-codex-existing-rename" data-token-id="${esc(current.id)}" value="${esc(current.name || cfg.defaultName)}" style="font-size:12px;font-weight:600;padding:3px 6px;flex:1;background:transparent;border:1px solid transparent;border-radius:4px;" title="Click to rename">
           <span style="font-size:10px;opacity:0.55;">${esc(current.token_prefix || 'token')}...${current.last_used_at ? ` · Last used ${new Date(current.last_used_at).toLocaleDateString()}` : ' · Never used'}</span>
         </div>
+        ${endsRow(current, days)}
         <div style="font-size:11px;font-weight:600;opacity:0.62;margin-bottom:4px;">Permissions</div>
         ${scopeToggles(current)}
         <div id="uf-codex-existing-msg" style="font-size:11px;min-height:14px;margin-top:4px;"></div>
@@ -8051,6 +8103,11 @@ async function initUnifiedIntegrations() {
       formEl.dataset.createdTokenId = String(current.id);
       const revokeBtn = el('uf-codex-revoke');
       if (revokeBtn) revokeBtn.style.display = 'inline-flex';
+      wireEnds(formEl, current, (text, bad) => {
+        const line = el('uf-codex-existing-msg');
+        line.textContent = text;
+        line.style.color = bad ? 'var(--red)' : '';
+      }, renderList);
       // Inline rename + per-scope PATCH on change.
       const renameInput = el('uf-codex-existing-rename');
       if (renameInput) {

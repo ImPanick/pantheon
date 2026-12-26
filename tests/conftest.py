@@ -884,3 +884,33 @@ def _declared_dependency_gaps() -> list:
             gaps.append(f"{name}: {have} installed, {spec} declared")
     _DECLARED_COUNT[0] = declared
     return gaps
+
+
+# ── `B2754` · a job that must not pass by skipping ──────────────────────────
+#
+# Host access is tested against a real sshd, as root, over TLS with ML-KEM and
+# ML-DSA. A CI runner has none of the three, so on every run until 2026-12-25
+# those tests skipped, and the job that skipped them was green. They run now
+# inside the image that ships (`.github/scripts/host-tools-tests.sh`), and there this
+# variable makes a skip a failure, whatever the skip's reason and however it
+# was written: the same bargain as `PANTHEON_REQUIRE_BROWSER`, for a whole run.
+
+import pytest as _pytest  # noqa: E402  (this file imports what each part needs where it needs it)
+
+_NO_SKIPS = os.environ.get("PANTHEON_REQUIRE_EVERY_TEST") == "1"
+
+
+@_pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = (yield).get_result()
+    if _NO_SKIPS and report.skipped and not hasattr(report, "wasxfail"):
+        report.outcome = "failed"
+        report.longrepr = f"PANTHEON_REQUIRE_EVERY_TEST is set and this skipped: {report.longrepr}"
+
+
+@_pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    report = (yield).get_result()
+    if _NO_SKIPS and report.skipped:
+        report.outcome = "failed"
+        report.longrepr = f"PANTHEON_REQUIRE_EVERY_TEST is set and this skipped: {report.longrepr}"

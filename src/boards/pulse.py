@@ -314,6 +314,15 @@ def stalls(db, board, *, now: Optional[datetime] = None) -> Dict[str, List[str]]
     return out
 
 
+def _proposed_models(db, board) -> Dict[str, Any]:
+    """The models this board's proposed cards would start on, each with its
+    endpoint."""
+    from core.database import Card
+    rows = (db.query(Card).filter(Card.board_id == board.id, Card.archived == False,  # noqa: E712
+                                  Card.goal_id.is_(None), Card.proposal.isnot(None)).all())
+    return {model: url for model, url in map(G.proposed_model, rows) if model}
+
+
 # ── one pass over every board ────────────────────────────────────────────────
 
 def pass_board(db, board, *, auth_manager: Any = None, pick=None,
@@ -321,6 +330,13 @@ def pass_board(db, board, *, auth_manager: Any = None, pick=None,
     """Triage, start and check one board. Called with the board's own session."""
     out: Dict[str, Any] = {"triaged": [], "runs": [], "started": [], "held": "",
                            "stuck": [], "moving": [], "checked": [], "handed": []}
+    from src.boards import qa as Q
+    # The model servers are asked first, before this pass changes anything: a
+    # change holds the board until the pass is done.
+    if board.autopilot == "auto":
+        for model, url in {None: None, **_proposed_models(db, board)}.items():
+            G.ask_ahead(db, board.owner, model, url)
+    seen = Q.look_ahead(db, board)
     if board.autopilot in ("suggest", "auto"):
         for card in untriaged(db, board)[:TRIAGE_PER_PULSE]:
             out["triaged"].append(triage(db, board, card, pick=pick))
@@ -331,8 +347,7 @@ def pass_board(db, board, *, auth_manager: Any = None, pick=None,
         got = start_ready(db, board, auth_manager=auth_manager)
         out.update(runs=got["runs"], started=got["started"], held=got["held"])
     out.update(stalls(db, board, now=now))
-    from src.boards import qa as Q
-    out.update(Q.pass_board(db, board))
+    out.update(Q.pass_board(db, board, seen))
     return out
 
 

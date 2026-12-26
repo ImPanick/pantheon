@@ -1493,7 +1493,7 @@ function _openDetail(img) {
     : 'Unknown';
   const userTags = img.user_tags || img.tags || '';
   const aiTags = img.ai_tags || '';
-  const dims = img.width && img.height ? `${img.width} x ${img.height}` : (img.size || 'Unknown');
+  const dims = img.width && img.height ? `${img.width} x ${img.height}` : _esc(img.size || 'Unknown');
   const fileSize = img.file_size ? _humanSize(img.file_size) : '';
   // "Edited" row: only show when updated_at is meaningfully later than
   // created_at (>10s). Every photo bumps updated_at on insert via the

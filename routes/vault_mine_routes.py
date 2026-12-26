@@ -278,12 +278,12 @@ def setup_vault_mine_routes() -> APIRouter:
             return _refused("That is not your Pantheon password. The vault stays locked.", 403)
 
         def go(V, db):
+            if body.get("locked") is False:
+                V.unlock(db, user)
             if "idle_minutes" in body:
                 V.set_idle(db, user, body.get("idle_minutes"))
             if body.get("locked") is True:
                 V.lock_now(user)
-            elif body.get("locked") is False:
-                V.unlock(db, user)
             return V.listing(db, user)
         return _run(go)
 
