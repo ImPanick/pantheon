@@ -236,7 +236,8 @@ def _of(state: List[str]) -> str:
 
 def differs(before: List[str], after: List[str]) -> str:
     """Two states in words: a few of the lines, secrets taken out."""
-    more = [f"+ {ln.strip()}" for ln in after if ln not in before] + [f"- {ln.strip()}" for ln in before if ln not in after]
+    was, now = set(before), set(after)
+    more = [f"+ {ln.strip()}" for ln in after if ln not in was] + [f"- {ln.strip()}" for ln in before if ln not in now]
     if not more:
         return "the same lines in another order"
     return CW.hide_secrets("; ".join(more[:6]))[:400] + (f"; and {len(more) - 6} more" if len(more) > 6 else "")

@@ -411,7 +411,9 @@ _FACTS: Dict[str, Tuple[str, ...]] = {
 def facts(family: str, answers: Dict[str, str]) -> Dict[str, str]:
     """Serial, model and version, from what the identity looks answered. Only
     what is there: a fact this could not read is left out, never guessed."""
-    text = "\n".join(answers.values())
+    # Blank lines out and one space for many: a pattern that waits for a word after
+    # them would try each of them again from the next.
+    text = "\n".join(re.sub(r"\s+", " ", ln) for a in answers.values() for ln in a.split("\n") if ln.strip())
     out: Dict[str, str] = {}
     for name, patterns in _FACTS.items():
         for p in patterns:
