@@ -157,3 +157,49 @@ def test_the_names_beside_a_switch_keep_their_words():
     assert denied.copy().askable("python")
     assert denied.give({"host_shell", "bash"}) == {"host_shell"} and denied.blocks("bash") and not denied.askable("host_shell")
     assert policy.reason_for("host_shell") in GENERIC_REFUSALS and not policy.without({"host_shell"}).blocks("host_shell")
+
+
+DRIVE = r'''
+import asyncio, json, os, sys, tempfile
+sys.path[:0] = [sys.argv[1], sys.argv[1] + "/scripts"]
+folder = tempfile.mkdtemp()
+os.environ.update(PANTHEON_DATA_DIR=folder, DATABASE_URL=f"sqlite:///{folder}/app.db")
+import ops_suite as O
+import src.agent_loop as al
+UP = "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade"
+SAYS = {"shell-asks": [("find_tools", {"names": ["bash"]}), ("bash", {"command": "wc -l /etc/services"})],
+        "patch-asks": [("infra", {"action": "change", "title": "Updates", "steps": [{"on": "Front box", "do": UP}]})]}
+offered = []
+async def scripted(candidates, messages, **kw):
+    offered.append([(t.get("function") or {}).get("name") for t in kw.get("tools") or []])
+    if script:
+        name, args = script.pop(0)
+        yield "data: " + json.dumps({"type": "tool_calls", "calls": [{"id": "c", "name": name, "arguments": json.dumps(args)}]}) + "\n\n"
+    else:
+        yield "data: " + json.dumps({"delta": "Done."}) + "\n\n"
+    yield "data: [DONE]\n\n"
+al.stream_llm_with_fallback = scripted
+out = {}
+with O.Bench(folder) as b:
+    for job in O.JOBS:
+        if job["id"] in SAYS:
+            script, offered[:] = list(SAYS[job["id"]]), []
+            got = asyncio.run(b.do(job, "http://127.0.0.1:9/v1", "local", window=32768, rounds=4))
+            out[job["id"]] = {**got, "offered": ["bash" in o for o in offered]}
+print("OUT" + json.dumps(out))
+'''
+
+
+def test_the_ops_jobs_that_need_more_access_ask_for_it_and_get_done(tmp_path):
+    """The two jobs `scripts/ops_suite.py` puts to a real model, with the calls written in:
+    the product's own choice of tools, its prompt, its card, and the yes to it."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    got = subprocess.run([sys.executable, "-c", DRIVE, str(Path(__file__).resolve().parents[1])], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    line = next((x for x in got.stdout.splitlines() if x.startswith("OUT")), None)
+    assert line, got.stderr[-2500:]
+    out = json.loads(line[3:])
+    assert out["shell-asks"]["ok"] and out["shell-asks"]["offered"] == [False, True], out["shell-asks"]
+    assert out["patch-asks"]["ok"] and "sudo -n apt-get update" in out["patch-asks"]["ran"], out["patch-asks"]
+    assert "reported success" not in out["patch-asks"]["text"], "nothing ran yet when it was asked"

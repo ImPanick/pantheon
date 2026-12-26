@@ -229,6 +229,7 @@ def test_someone_who_may_not_allow_it_is_told_who_can_and_gets_no_card(once, mon
                                                              for e in whole])
     no = P.early(json.dumps(plan), "ada")
     assert "Its owner, bob, or an admin can" in no and "press “This is my machine. Let Apollo in”" in no, no
+    assert isinstance(no, Q.WhoCan), "for the person, as it stands"
 
 
 @pytest.mark.parametrize("where", ["oob", "untrusted"])
@@ -395,3 +396,47 @@ def test_a_login_given_to_other_agents_is_lent_to_this_one_for_one_plan(once, mo
     card = _card(plan)
     assert [a["kind"] for a in card.shown["asks"]] == ["login"] and _yes(card) == "needs_access"
     assert _give(once, card, {}).status_code == 200 and _go(card, plan)["exit_code"] == 0
+
+
+def test_a_job_that_goes_on_by_itself_keeps_what_it_was_lent_until_it_ends(once, monkeypatch):
+    f = once["dir"] / "slow"
+    plan = _change({"on": "Rack", "do": f"sudo sh -c 'sleep 2; touch {f}'"})
+    monkeypatch.setattr(H, "takes_long", lambda command: "sleep" in command)
+    card = _card(plan)
+    assert card.shown["asks"][0]["minutes"] > 30
+    assert _give(once, card).status_code == 200
+    out = _go(card, plan)
+    assert out["exit_code"] == 0 and f.exists() and _left(once) == [], out
+
+
+def test_a_question_waiting_for_a_scheduled_run_is_not_a_yes_until_the_access_is_given(once):
+    from src.task_scheduler import QuestionRefused, TaskScheduler
+    _, _, plan = _upgrade(once)
+    card = _card(plan)
+    with pytest.raises(QuestionRefused) as no:
+        _run(TaskScheduler.answer_question(object.__new__(TaskScheduler), task_id="t", run_id="r", node_id="n", item=None, session="c", owner="ada",
+                                           approval_id=card.approval_id, decision="approve_task", tool="infra", who="Ada", tz_name=None, busy="busy"))
+    assert "say yes to that there" in repr(vars(no.value)) + str(no.value) and _yes(card) == "needs_access"
+
+
+# ── the words, where it can't be given ───────────────────────────────────────
+
+def test_who_can_and_how_is_put_under_the_answer_in_pantheons_own_words(monkeypatch):
+    """A model that was told six steps passed on two that do not exist. It says what it
+    could not do; the steps are Pantheon's."""
+    from test_the_assistant_cannot_give_itself_more_reach import _drive, _events
+    steps = "“apt” would run as root on “Rack”. Its owner, bob, can: on the Network page, open “Rack”."
+    for answer, times in (("I need root on Rack.", 1), (f"I can't. {steps}", 1)):
+        loop = _drive(monkeypatch, rounds=['```infra\n{"action": "change", "title": "x", "steps": [{"on": "Rack", "do": "sudo apt"}]}\n```', answer])
+        heard = []
+        real = loop.stream_llm_with_fallback
+
+        def listen(candidates, messages, **kw):
+            heard.append(json.dumps(messages, ensure_ascii=False))
+            return real(candidates, messages, **kw)
+        monkeypatch.setattr(loop, "stream_llm_with_fallback", listen)
+        monkeypatch.setattr(loop, "cannot_run", lambda block, owner: Q.WhoCan(steps))
+        events = _events(loop, session_id="b3045")
+        said = "".join(e["delta"] for e in events if isinstance(e.get("delta"), str) and not e.get("thinking"))
+        assert said.count(steps) == times and "give no steps of your own" in heard[-1] and "give no steps" not in said, said
+    assert Q.answer_line([steps, steps, ""], "") == f"**What it takes:** {steps}"

@@ -279,7 +279,7 @@ def early(content: Any, owner: Optional[str]) -> Optional[str]:
         try:
             Q.for_fix(host, args["steps"], owner, admin=admin)
         except Q.NotTheirs as no:
-            return str(no)
+            return Q.WhoCan(no)
     return None
 
 

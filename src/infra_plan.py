@@ -114,6 +114,7 @@ _ONLY_LOOKS = re.compile(r"^\s*(sudo\s+(-n\s+)?)?(cat|ls|grep|head|tail|ss|ping|
 
 class PlanRefused(ValueError):
     """A sentence: what is wrong with the plan, for the model or the person."""
+    who_can = False     # `B3045`: whether it says who can lift it, and is for the person as it stands
 
 
 def touches_network(command: str) -> bool:
@@ -799,7 +800,9 @@ def _asks(plan: Dict[str, Any], steps, checks, owner: Optional[str], agent: Opti
     try:
         return Q.for_plan(steps, checks, _saves(plan), owner, agent)
     except Q.NotTheirs as e:
-        raise PlanRefused(str(e)) from None
+        no = PlanRefused(str(e))
+        no.who_can = True
+        raise no from None
 
 
 def _no_way(steps: List[int]) -> str:
@@ -2299,7 +2302,11 @@ def early(content: Any, owner: Optional[str]) -> Optional[str]:
             look_first(fit(args["plan"], _db(lambda db: _map(db, owner, None)))[1], owner)
         except PlanRefused:
             pass        # the card says why
-    return (card_summary(content, owner) or {}).get("problem") if args["action"] in ("change", "rehearse") else None
+    if args["action"] not in ("change", "rehearse"):
+        return None
+    shown_now = card_summary(content, owner) or {}
+    from src.access_asks import WhoCan
+    return WhoCan(shown_now["problem"]) if shown_now.get("who_can") else shown_now.get("problem")
 
 
 async def read_one(owner: Optional[str], name: str, raw: Any, *, session_id: Optional[str] = None,

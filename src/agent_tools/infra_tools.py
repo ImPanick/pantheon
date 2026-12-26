@@ -137,7 +137,8 @@ def card_summary(content: Any, owner: Optional[str], agent: Optional[str] = None
     try:
         return P.shown(args["plan"], owner, rehearsing=args["action"] == "rehearse", agent=agent)
     except P.PlanRefused as e:
-        return {"kind": "infra_plan", "title": args["plan"]["title"], "problem": str(e), "logins": [], "adds": [],
+        return {"kind": "infra_plan", "title": args["plan"]["title"], "problem": str(e), **({"who_can": True} if e.who_can else {}),
+                "logins": [], "adds": [],
                 "steps": [{"on": s["on"], "command": P.say(s), "undo": P.say(s["undo"]) if s.get("undo") else "",
                            "tag": P.tag(s), "why": s.get("why", ""), "where": "", "note": "", "id": ""}
                           for s in args["plan"]["steps"]],

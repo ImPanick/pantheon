@@ -68,6 +68,7 @@ from src.tool_security import (
     feature_disabled_tools,
     setting_disabled_tools,
 )
+from src.access_asks import SHOWN_BELOW, WhoCan, answer_line as access_answer_line
 from src.tool_policy import (
     CONFIRM_TOOLS_DIRECTIVE,
     GENERIC_REFUSALS,
@@ -2427,6 +2428,11 @@ _PARTIAL_SUITE_NOTICE_FINDABLE = (
 )
 
 
+#: `B3045`. The reasons `_find_tools_refusal` has true words for.
+_SAYS_WHY = frozenset({WITHHELD_BY_FEATURE, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_POLICY, WITHHELD_BY_SWITCH,
+                       WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_WORKSTATION})
+
+
 def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
                         owner: Optional[str] = None) -> str:
     """Why `find_tools` could not load `name` this turn, in words a model can
@@ -2434,7 +2440,7 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
     (`TurnToolAccess.reasons_for`), never guessed."""
     from src.tool_policy import (
         WITHHELD_BY_FEATURE, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_POLICY,
-        WITHHELD_BY_PRIVILEGE, WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_VM_ASK, WITHHELD_BY_WORKSTATION,
+        WITHHELD_BY_PRIVILEGE, WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_SWITCH, WITHHELD_BY_VM_ASK, WITHHELD_BY_WORKSTATION,
     )
     if outside_step:
         return "not in this agent's own tools."
@@ -2464,10 +2470,12 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
             return "no telemetry source is linked; an admin links one in Settings → Telemetry."
         if name == "host":
             return "no host is set up; an admin or a host's owner adds one in Settings → Host access."
-        return "switched off in Settings by an admin."
+        return "switched off for everyone here. An admin can switch it on in Settings → Tools."
     if WITHHELD_BY_STEP_TOOLS in why:
         return "not in this agent's own tools."
-    if WITHHELD_BY_POLICY in why:
+    if WITHHELD_BY_POLICY in why:       # `B3045`: no switch in the composer brings it back
+        return "not available in this chat, and nothing to switch on here changes that. Say what you can't do without it."
+    if WITHHELD_BY_SWITCH in why:
         if name in ("computer", "bash", "host_shell", "shell_with_login", "python", "debug"):
             return ("switched off for this chat: the Shell switch in the composer "
                     "also governs the workstation desktop. Ask the person to turn "
@@ -6190,28 +6198,23 @@ def _suite_tally(tool_suite, names, disabled_tools) -> Optional[Dict[str, Any]]:
 
 def _switched_off_here(disabled) -> str:
     """One line naming the desktop, shell and web tools this chat's own
-    switches took away, so a model asked to use the workstation says "turn
-    Shell on" instead of searching for a tool it cannot have (the owner's
-    Gemma run, 2026-11-07). `""` when none is, or nothing says why."""
+    switches took away, so a model asked to use the workstation asks for it
+    instead of searching for a tool it cannot have (the owner's Gemma run,
+    2026-11-07), and says so where nobody can give it. `""` when none is, or nothing says why."""
     from src.tool_policy import WITHHELD_BY_POLICY
+    names = ("computer", "bash", "web_search")
     try:
-        off = [n for n in ("computer", "bash", "web_search")
-               if WITHHELD_BY_POLICY in set(disabled.reasons_for(n)) or disabled.askable(n)]
-        give = [n for n in off if disabled.askable(n)]
+        give = [n for n in names if disabled.askable(n)]        # `B3044`
+        gone = [n for n in names if WITHHELD_BY_POLICY in set(disabled.reasons_for(n))]
     except Exception:
         return ""
-    if not off:
-        return ""
-    how = []
-    if "computer" in off or "bash" in off:
-        how.append("Shell (also governs the workstation desktop)")
-    if "web_search" in off:
-        how.append("Web search")
-    if give == off:       # `B3044`
-        return ("- Switched off for this chat: " + ", ".join(off) + ". If the job needs one, load it with `find_tools` and "
-                "call it: the person is asked on a card, and on their yes you go on.")
-    return ("- Switched off for this chat: " + ", ".join(off)
-            + " — ask the person to turn on " + " and ".join(how) + ".")
+    lines = []
+    if give:
+        lines.append("- Switched off for this chat: " + ", ".join(give) + ". If the job needs one, load it with `find_tools` and "
+                     "call it: the person is asked on a card, and on their yes you go on.")
+    if gone:
+        lines.append("- Not available in this chat: " + ", ".join(gone) + ". No switch here brings them back, so say what you can't do.")
+    return "\n".join(lines)
 
 
 def _suite_notice_for(tool_suite, tool_names, disabled) -> str:
@@ -10534,6 +10537,7 @@ async def stream_agent_loop(
     _HANDBACK_TAIL = 400
 
     _awaiting_user = False  # set by ask_user → end the turn and wait for a choice
+    _needs_someone: List[str] = []      # what only someone else can lift, in words (`B3045`)
 
     _doc_stream_create_completed = False
     _pan_doc_tool_completed = False
@@ -13041,14 +13045,15 @@ async def stream_agent_loop(
                     reason = _policy_reason
                 elif _privilege_reason:
                     reason = _privilege_reason
-                elif _policy_reason:
-                    reason = _policy_reason
                 elif WITHHELD_BY_VM_ASK in disabled_tools.reasons_for(block.tool_type):
                     reason = _vmr.refusal(block.tool_type)   # `B2760`
                 elif _plan_not_in_vm and not blocked_by_disabled_tools:
                     reason = _vmr.plan_refusal()
+                elif disabled_tools.reasons_for(block.tool_type) & _SAYS_WHY:
+                    # `B3045`: why, and who can change it, as `find_tools` says it.
+                    reason = f"`{block.tool_type}` is " + _find_tools_refusal(block.tool_type, disabled_tools, owner=owner)
                 else:
-                    reason = (
+                    reason = _policy_reason or (
                         f"Tool '{block.tool_type}' is disabled by the current "
                         "request policy."
                     )
@@ -13129,6 +13134,9 @@ async def stream_agent_loop(
                 # answered now, to the model, which can put it right: no card.
                 desc = f"{block.tool_type}: BLOCKED"
                 result = {"error": _cannot, "exit_code": 1, "blocked": True, "policy": "cannot_run"}
+                if isinstance(_cannot, WhoCan):       # `B3045`
+                    result["error"] = _cannot + SHOWN_BELOW
+                    _needs_someone.append(_cannot)
                 yield (
                     "data: "
                     + json.dumps({
@@ -13453,7 +13461,7 @@ async def stream_agent_loop(
                     _loaded = [n for n in _found if n in _may and n not in _already]
                     _refused = [n for n in _found if n not in _may and n not in _already]
                     # `B3044`: one only a switch keeps off is loaded too, and asks when it is used.
-                    _asks = [n for n in _refused if n in _within_allowed(set(_refused) & _pool) and disabled_tools.offer(n)]
+                    _asks = [n for n in _refused if n in _within_allowed({n}) and disabled_tools.offer(n)]
                     if _asks:
                         _refused = [n for n in _refused if n not in _asks]
                         if tool_policy is not None:
@@ -14252,6 +14260,13 @@ async def stream_agent_loop(
     ):
         _final_delta = full_response.strip()
         yield f"data: {json.dumps({'delta': _final_delta})}\n\n"
+
+    # `B3045`. Who can lift what this answer ran into, and where, in Pantheon's own words.
+    _who_can_line = access_answer_line(_needs_someone, full_response) if not _awaiting_user else ""
+    if _who_can_line:
+        _who_can_delta = ("\n\n" if full_response.strip() else "") + _who_can_line
+        full_response = full_response.rstrip() + _who_can_delta
+        yield f"data: {json.dumps({'delta': _who_can_delta})}\n\n"
 
     # `B2501`. Pantheon's own line under the answer, whatever the model said:
     # a file that did not read back as written, one it could not read back,

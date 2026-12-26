@@ -48,8 +48,9 @@ logger = logging.getLogger(__name__)
 
 #: How long root is lent: what a plan's commands may take, and no more than this.
 MINUTES_MOST = 720
-#: A yes to more access whose card was never answered after it is taken back by then.
-UNUSED_SECONDS = 180.0
+#: A yes to more access that no run has used by then is taken back. A scheduled run that
+#: waited for it may stand in line first.
+UNUSED_SECONDS = 900.0
 #: How long what a machine's gate can do is taken as known.
 GATE_KNOWN_SECONDS = 900.0
 #: What nobody signs in to over SSH.
@@ -58,6 +59,22 @@ _NOT_A_MACHINE = frozenset(("internet", "site", "cloud", "service", "database", 
 
 class NotTheirs(ValueError):
     """The sentence for access this person can't give: what is missing, and who can."""
+
+
+class WhoCan(str):
+    """`B3045`. A refusal that ends with who can lift it and where: for the person, in these
+    words. The run puts it under the answer itself (`answer_line`), because a model asked
+    to pass on six steps makes up two of them."""
+
+
+#: What the model hears after one.
+SHOWN_BELOW = " Pantheon shows the person this under your answer. Say in one sentence what you could not do, and give no steps of your own."
+
+
+def answer_line(needs: Iterable[str], said: str) -> str:
+    """Pantheon's own line under an answer: what it takes, once for each."""
+    left = [n for n in dict.fromkeys(str(n).strip() for n in needs) if n and n not in said]
+    return "\n\n".join(f"**What it takes:** {n}" for n in left[:3])
 
 
 class AskFirst(InfraRefused):
@@ -594,5 +611,5 @@ async def _unless_used(key: str) -> None:
         await over(got)
 
 
-__all__ = ["ANSWER_IT_THERE", "Access", "AccessRefused", "NotTheirs", "asks_in", "for_fix", "for_plan", "give", "look_first", "missing",
+__all__ = ["ANSWER_IT_THERE", "Access", "AccessRefused", "NotTheirs", "SHOWN_BELOW", "WhoCan", "answer_line", "asks_in", "for_fix", "for_plan", "give", "look_first", "missing",
            "openable", "over", "take"]
