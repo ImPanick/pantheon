@@ -2604,7 +2604,7 @@ class InfraRehearsal(TimestampMixin, Base):
     digest = Column(String, nullable=False, index=True)    # of the lines, the undo, the checks and what they ran on
     title = Column(String, nullable=False)
     passed = Column(Boolean, nullable=False, default=False)
-    said = Column(Text, nullable=False, default="[]")      # JSON: what each part answered
+    said = Column(Text, nullable=False, default="[]")      # JSON: {said: what each part answered, did: what each step changed}
 
 
 class GitIdentity(TimestampMixin, Base):

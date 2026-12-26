@@ -834,6 +834,7 @@ class _Run:
         self.sessions: Dict[str, Dict[str, Any]] = {}  # entry id -> the session opened there (`B2904`)
         self.opened = 0
         self.consoles: Dict[str, Any] = {}    # entry id -> its console (`B2796`)
+        self.did: List[Dict[str, Any]] = []   # what each step changed on the spare
         self.at: Dict[str, str] = {}          # host -> the address a step gave it (`B2788`)
         self.plan_id = ""
 
@@ -918,7 +919,7 @@ class _Run:
             async def first(before: str) -> None:
                 self.saved[key] = before
                 await asyncio.to_thread(_keep, self.plan_id, saved=_plain(self))
-            got = await T.apply(c, act["type"], first=first, **who)
+            got = await T.apply(c, act["type"], first=first, did=self.did[act["n"] - 1], **who)
         await asyncio.to_thread(_audit, "console_change", self.owner, act["entry"],
                                 {"lines": act["type"], "undo": bool(act.get("back")), "outcome": got["said"][:300],
                                  "approved_by": self.owner or ""}, self.agent)
@@ -1212,6 +1213,7 @@ async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, se
     if not problem and on_consoles(plan):
         shown_now = await asyncio.to_thread(card, plan, whole, owner=owner)       # rehearsed, and still what it was
         problem = await _somebody_there(owner, session_id)
+        run.did = await asyncio.to_thread(_tested, owner, steps, checks, whole)
         checks = checks + await _before(run, shown_now["console"]["touches"], whole, checks)
     else:
         shown_now = None
@@ -1252,6 +1254,16 @@ async def _called_off(run: _Run, steps, results, plan_id: str) -> None:
         await asyncio.to_thread(_keep, plan_id, results=results, saved=_plain(run), **more)
     stuck, left = await _undo(run, steps, results, note)
     await note(state="failed" if stuck else "put_back", said=f"Stopped partway. {left}")
+
+
+def _tested(owner: Optional[str], steps, checks, whole) -> List[Dict[str, Any]]:
+    """What the rehearsal this plan stands on changed, step by step."""
+    from src import console_trials as T
+    from src.consoles import ConsoleRefused
+    try:
+        return T.evidence(owner, T.digest(steps, checks, whole))["did"]
+    except ConsoleRefused as e:
+        raise PlanRefused(e.sentence) from None
 
 
 async def _somebody_there(owner: Optional[str], session_id: Optional[str]) -> Optional[str]:

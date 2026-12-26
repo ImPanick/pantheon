@@ -32,7 +32,9 @@ out-of-band network itself stands on is never changed by Apollo at all.
 
 What a spare does not show: anything that depends on what is plugged into the
 real one, or on configuration the two do not share. How many lines differ is on
-the card.
+the card. In the lines the change itself brings or takes away they may not differ
+(`_not_the_same_there`), when it is rehearsed and again before it is typed: there
+the undo would take away what was there, or put back what never was.
 """
 from __future__ import annotations
 
@@ -201,11 +203,11 @@ def digest(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]], whole: Lis
     return hashlib.sha256(json.dumps([parts, looks], sort_keys=True).encode()).hexdigest()
 
 
-def _keep(owner: str, key: str, title: str, passed: bool, said: List[str]) -> None:
+def _keep(owner: str, key: str, title: str, passed: bool, said: List[str], did: List[Dict[str, List[str]]]) -> None:
     from core.database import InfraRehearsal
     with C._db() as db:
         db.add(InfraRehearsal(id=uuid.uuid4().hex, account=I.account(owner), digest=key, title=title[:160], passed=passed,
-                              said=json.dumps(said)))
+                              said=json.dumps({"said": said, "did": did})))
         db.commit()
 
 
@@ -219,19 +221,56 @@ def evidence(owner: Optional[str], key: str) -> Dict[str, Any]:
         if row is None:
             raise C.ConsoleRefused("Exactly this was not rehearsed yet. Call `infra` with action “rehearse” and the same title, "
                                    "steps and check first; it runs on the spare and proves the undo.")
-        said = json.loads(row.said)
+        kept = json.loads(row.said)
+        said = kept["said"] if isinstance(kept, dict) else kept
         if not row.passed:
             raise C.ConsoleRefused(f"The last rehearsal of this did not go well: {said[-1] if said else ''} Change the plan and "
                                    "rehearse it again.")
         if row.created_at < utcnow_naive() - FRESH:
             raise C.ConsoleRefused(f"It was rehearsed more than {FRESH.days} days ago. Rehearse it again.")
-        return {"at": row.created_at.isoformat() + "Z", "said": said}
+        if not isinstance(kept, dict):
+            raise C.ConsoleRefused("What it changed on the spare was not kept with that rehearsal. Rehearse it again.")
+        return {"at": row.created_at.isoformat() + "Z", "said": said, "did": kept["did"]}
 
 
 # ── typing it, and taking it back ────────────────────────────────────────────
 
 def _of(state: List[str]) -> str:
     return hashlib.sha256("\n".join(state).encode()).hexdigest()
+
+
+def _placed(state: List[str]) -> Dict[str, str]:
+    """`{digest: line}` of a configuration, each line known with the ones it stands
+    under: `shutdown` of one port is not that of another."""
+    out: Dict[str, str] = {}
+    above: List[Tuple[int, str]] = []
+    for ln in state:
+        depth, text = len(ln) - len(ln.lstrip()), " ".join(ln.split())
+        while above and above[-1][0] >= depth:
+            above.pop()
+        above.append((depth, text))
+        out[_of([t for _, t in above])[:24]] = text
+    return out
+
+
+def _did(before: List[str], after: List[str]) -> Dict[str, List[str]]:
+    """What a step changed on the spare: the lines that came and the ones that went."""
+    was, now = _placed(before), _placed(after)
+    return {"new": sorted(now.keys() - was.keys()), "gone": sorted(was.keys() - now.keys())}
+
+
+def _not_the_same_there(did: Dict[str, List[str]], there: Dict[str, str], name: str) -> Optional[str]:
+    """Why the undo a rehearsal proved does not hold on another device: it takes
+    away what came on the spare, and puts back what went, so the one must not be
+    there yet and the other must."""
+    have = next((there[d] for d in did["new"] if d in there), None)
+    if have is not None:
+        return (f"“{CW.hide_secrets(have)}” is on “{name}” already and was not on the spare, so the undo would take away what "
+                "was there before. Plan it from what that device has.")
+    if any(d not in there for d in did["gone"]):
+        return (f"The change replaces lines the spare had and “{name}” does not have, so the undo that was rehearsed does not hold "
+                "there: it would put back what never was. Plan it from what that device has, on a spare set the same there.")
+    return None
 
 
 def differs(before: List[str], after: List[str]) -> str:
@@ -269,15 +308,21 @@ async def _type(s: C.Session, lines: List[str], *, going_back: bool = False) -> 
 
 
 async def apply(c: C.Console, lines: List[str], *, owner: str, who: str, agent: Optional[str] = None,
-                session_id: Optional[str] = None, first: Callable[[str], Awaitable[None]]) -> Dict[str, Any]:
-    """Type a step: `{ok, said, ran}`. Never raises for what a console does;
-    `ran` is whether anything may have changed. `first` is given a digest of how
+                session_id: Optional[str] = None, first: Callable[[str], Awaitable[None]],
+                did: Optional[Dict[str, List[str]]] = None) -> Dict[str, Any]:
+    """Type a step: `{ok, said, ran, did}`. Never raises for what a console does;
+    `ran` is whether anything may have changed. `did` is what the step did on the
+    spare, and nothing is typed where the undo of that would not hold; without it
+    this is the spare, and the answer's `did` says. `first` is given a digest of how
     the device was, to keep, before anything is typed: whatever breaks off after
     that can still be held against it."""
     kept: Dict[str, Any] = {}
 
     async def work(s: C.Session) -> List[str]:
         before = await s.state()
+        no = _not_the_same_there(did, _placed(before), c.name) if did else None
+        if no:
+            raise C.ConsoleRefused(f"{no} Nothing was typed.")
         await first(_of(before))
         kept["session"] = s
         s.typed = False
@@ -292,7 +337,7 @@ async def apply(c: C.Console, lines: List[str], *, owner: str, who: str, agent: 
         return {"ok": False, "said": f"“{c.name}” was already so, so nothing changed there and there is nothing to take back.",
                 "ran": False}
     return {"ok": True, "said": f"{len(lines)} line{'s' if len(lines) != 1 else ''} entered. Now different: {differs(before, after)}.",
-            "ran": True}
+            "ran": True, "did": _did(before, after)}
 
 
 async def take_back(c: C.Console, lines: List[str], before: str, *, owner: str, who: str, agent: Optional[str] = None,
@@ -341,6 +386,8 @@ async def rehearse(title: str, steps: List[Dict[str, Any]], checks: List[Dict[st
     done: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = []
     failed = ""
     apart = []
+    did: List[Dict[str, List[str]]] = []
+    there: Dict[str, Dict[str, str]] = {}       # each real one, as the steps so far would leave it
     for s, spare in pairs:
         # How far the spare is from the real one, before anything is typed.
         try:
@@ -349,6 +396,7 @@ async def rehearse(title: str, steps: List[Dict[str, Any]], checks: List[Dict[st
         except C.ConsoleRefused as e:
             failed = e.sentence
             break
+        there[s["entry"]["id"]] = _placed(real)
         n = len(set(real) ^ set(stand_in))
         apart.append(f"The configuration of “{spare['name']}” differs from “{s['entry']['name']}” in {n} line{'s' if n != 1 else ''}, "
                      "so what depends on those was not tested.")
@@ -372,6 +420,12 @@ async def rehearse(title: str, steps: List[Dict[str, Any]], checks: List[Dict[st
             if not got["ok"]:
                 failed = got["said"]
                 break
+            real, now = there[s["entry"]["id"]], got["did"]
+            failed = _not_the_same_there(now, real, s["entry"]["name"]) or ""
+            if failed:
+                break
+            did.append(now)
+            there[s["entry"]["id"]] = {**{k: v for k, v in real.items() if k not in now["gone"]}, **dict.fromkeys(now["new"], "")}
         for c in checks if not failed else ():
             if c.get("say"):
                 got = await saw(loaded[spares[c["entry"]["id"]]["id"]], c["say"], c["expect"], **who)
@@ -386,7 +440,7 @@ async def rehearse(title: str, steps: List[Dict[str, Any]], checks: List[Dict[st
     said += apart
     said.append(f"It did not pass: {failed}" if failed else "It passed: every line was taken, the checks said what the plan expects, "
                                                            "and the undo put the spare back line by line.")
-    await asyncio.to_thread(_keep, owner, key, title, not failed, said)
+    await asyncio.to_thread(_keep, owner, key, title, not failed, said, did)
     for s, spare in pairs:
         await asyncio.to_thread(C._audit, "console_rehearse", owner, spare, {"for": s["entry"]["name"], "lines": s["type"],
                                                                               "passed": not failed}, agent)
