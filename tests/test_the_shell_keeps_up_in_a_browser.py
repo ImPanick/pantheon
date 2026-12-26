@@ -169,7 +169,7 @@ def served(tmp_path_factory):
                 pytest.fail("the app did not answer /login within 120 s")
             time.sleep(0.5)
         yield type("Served", (), {"url": url, "big": big, "model": model_url + "/v1",
-                                  "log": data / "app.log"})
+                                  "log": data / "app.log", "pid": proc.pid})
     finally:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -354,6 +354,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const m6 = await metrics();
   const t6 = Date.now();
   let streamTop = [];
+  // The logo's wave moves while the reply streams and rests once it is done.
+  await page.evaluate(() => { window.__waveMoved = false;
+    window.__waveObs = new MutationObserver(() => { if (document.documentElement.classList.contains('ck-working')) window.__waveMoved = true; });
+    window.__waveObs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] }); });
   streamTop = await profileTop(async () => {
     await page.keyboard.press('Enter');
     await finished;
@@ -364,6 +368,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   out.streaming = { ms: streamMs, ...delta(m6, m7),
                     busy_pct: Math.round(100 * (m7.TaskDuration - m6.TaskDuration) / ((Date.now() - t6) / 1000)),
                     long: await longTasks(), top: streamTop,
+                    wave: await page.evaluate(() => { window.__waveObs.disconnect();
+                      return { moved_while_streaming: window.__waveMoved,
+                               rests_after: !document.documentElement.classList.contains('ck-working') }; }),
                     rendered_chars: await page.evaluate(() => {
                       const b = [...document.querySelectorAll('#chat-history .msg')].pop();
                       return b ? b.textContent.length : 0; }) };
@@ -451,4 +458,329 @@ def test_the_shell_reports_what_it_costs(served, tmp_path):
         ms = float(row.split("ms", 1)[0])
         if ms > SELECTOR_CAP_MS:
             over.append(f"one selector took {row} while a reply streamed (cap {SELECTOR_CAP_MS} ms)")
+    wave = (report.get("streaming") or {}).get("wave") or {}
+    if not wave.get("moved_while_streaming"):
+        over.append(f"the logo's wave did not move while the reply streamed: {wave}")
+    if not wave.get("rests_after"):
+        over.append(f"the logo's wave kept moving after the reply finished: {wave}")
     assert not over, "the shell slid back:\n" + "\n".join(over)
+
+
+# ── Menus and hover (the owner, 2026-12-25) ─────────────────────────────────
+#
+# *"Navigating menus is slow. Mouseover selection lags behind the cursor, it
+# feels far from snappy."* The pointer is moved down each menu and list the
+# way a person reads one (a move a frame, to the middle of each item), and
+# each surface is opened and closed. What is measured, per surface:
+#
+#   * hover: every pointer event whose time from input to the next painted
+#     frame passed a frame (Event Timing, `durationThreshold` 16), the worst
+#     of those, and the frames the page missed while the pointer moved;
+#   * where the time went: Chromium's own trace of the sweep split into
+#     style, layout, paint, raster and compositing;
+#   * open and close: click to the first frame drawn with it shown, and back.
+#
+# Each surface is swept twice: as shipped, and with every blur, filter,
+# transition and animation turned off by an injected sheet, so the cost of
+# the effects alone is the difference. CI's Chromium draws on the CPU
+# (SwiftShader, no GPU): blur and compositing cost more there than on a free
+# GPU, about what they cost on a GPU that a local model is keeping busy.
+_HOVER_SCRIPT = r"""
+const { chromium } = require('playwright');
+const [BASE, USER, PASSWORD] = process.argv.slice(2);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const SURFACES = [
+  { name: 'rail', items: '#icon-rail [id^="rail-"]:not(#rail-resize-handle)' },
+  { name: 'sidebar', reveal: ['.hamburger-btn', '#rail-chats', '#sidebar-toggle'], items: '#sidebar .session-item' },
+  { name: 'composer_menu', open: '#overflow-plus-btn', items: '#overflow-menu .overflow-menu-item', close: 'Escape' },
+  { name: 'model_picker', open: '#model-picker-btn', items: '#model-picker-menu button, #model-picker-list > *', close: 'Escape' },
+  { name: 'settings', open: '#rail-settings', within: '#settings-modal', items: '.settings-sidebar button, .settings-sidebar [role="tab"], .settings-sidebar a', close: 'Escape' },
+  { name: 'agents', open: '#rail-agents', within: 'top', close: 'Escape' },
+  { name: 'boards', open: '#rail-boards', within: 'top', close: 'Escape' },
+  { name: 'code', open: '#rail-code', within: 'top', close: 'Escape' },
+  { name: 'apollo', open: '#rail-assistant', within: 'top', close: 'Escape' },
+];
+const ALL = '*, *::before, *::after';
+const MODES = {
+  shipped: '',
+  no_backdrop: `${ALL} { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }`,
+  no_filter: `${ALL} { filter: none !important; }`,
+  no_transition: `${ALL} { transition: none !important; }`,
+  no_animation: `${ALL} { animation: none !important; }`,
+  // the logo's wave alone at rest: the one animation left that never stops
+  wave_still: '.ck-wave i { animation: none !important; }',
+  effects_off: `${ALL} { backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+    filter: none !important; transition: none !important; animation: none !important; }`,
+};
+// The one-effect-at-a-time modes sweep the surfaces that measured heaviest.
+const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo']);
+(async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String((e && e.message) || e).slice(0, 300)));
+  await page.request.post(BASE + '/api/auth/setup', { data: { username: USER, password: PASSWORD } });
+  await page.request.post(BASE + '/api/auth/login', { data: { username: USER, password: PASSWORD, remember: true } });
+  await page.goto(BASE + '/', { waitUntil: 'load' });
+  await page.waitForSelector('#message', { state: 'visible', timeout: 60000 });
+  await sleep(3000);
+  const gpu = await page.evaluate(() => {
+    try {
+      const gl = document.createElement('canvas').getContext('webgl');
+      const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+      return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : (gl ? 'webgl' : 'none');
+    } catch (_) { return 'unknown'; }
+  });
+  const metrics = async () => {
+    const { metrics: m } = await cdp.send('Performance.getMetrics');
+    const o = {}; for (const { name, value } of m) o[name] = value; return o;
+  };
+  // The hover targets: the surface's own list, or, for a page or window,
+  // what a person points at in whatever opened on top.
+  const targets = async (s) => page.evaluate(({ items, within }) => {
+    const shown = (el) => { const r = el.getBoundingClientRect();
+      return r.width > 4 && r.height > 4 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth
+        && getComputedStyle(el).visibility !== 'hidden'; };
+    let root = document;
+    if (within === 'top') {
+      const wins = [...document.querySelectorAll('.modal:not(.hidden):not(.modal-minimized) .modal-content, #code-page, [id*="boards"], #apollo-pane-modal .modal-content')]
+        .filter(shown);
+      root = wins.pop() || document.querySelector('main') || document;
+    } else if (within) root = document.querySelector(within) || document;
+    const sel = items || 'button, a, [role="menuitem"], [role="tab"], [role="button"], .list-item, li';
+    const seen = new Set();
+    const out = [];
+    for (const el of root.querySelectorAll(sel)) {
+      if (!shown(el)) continue;
+      const r = el.getBoundingClientRect();
+      const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+      const k = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
+      if (seen.has(k)) continue;
+      seen.add(k); out.push([x, y]);
+      if (out.length >= 25) break;
+    }
+    return out;
+  }, s);
+  const sweep = async (pts) => {
+    await page.evaluate(() => {
+      window.__hv = []; window.__fr = []; let last = performance.now();
+      window.__hvpo = new PerformanceObserver((l) => { for (const e of l.getEntries()) {
+        if (/^(pointer|mouse)(over|out|enter|leave|move)$/.test(e.name)) window.__hv.push(e.duration); } });
+      window.__hvpo.observe({ type: 'event', durationThreshold: 16, buffered: false });
+      window.__frOn = true;
+      const tick = (t) => { window.__fr.push(t - last); last = t; if (window.__frOn) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    });
+    await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'gpu', 'cc', 'viz'] });
+    const m0 = await metrics();
+    for (let pass = 0; pass < 2; pass++) {
+      for (const [x, y] of (pass ? [...pts].reverse() : pts)) { await page.mouse.move(x, y, { steps: 3 }); await sleep(16); }
+    }
+    await sleep(300);
+    const m1 = await metrics();
+    const buf = await browser.stopTracing();
+    const got = await page.evaluate(() => { window.__frOn = false; window.__hvpo.disconnect();
+      return { hv: window.__hv, fr: window.__fr.slice(2) }; });
+    const ev = (JSON.parse(buf.toString()).traceEvents) || [];
+    const sum = {};
+    const KIND = { UpdateLayoutTree: 'style', RecalculateStyles: 'style', Layout: 'layout', Paint: 'paint', PrePaint: 'paint',
+      RasterTask: 'raster', 'GPUTask': 'gpu', 'Graphics.Pipeline.DrawAndSwap': 'gpu', CompositeLayers: 'composite',
+      'LayerTreeHostImpl::PrepareToDraw': 'composite', 'Display::DrawAndSwap': 'composite', UpdateLayerTree: 'layerize', Layerize: 'layerize' };
+    for (const e of ev) { const k = KIND[e.name]; if (k && e.dur) sum[k] = (sum[k] || 0) + e.dur; }
+    for (const k of Object.keys(sum)) sum[k] = Math.round(sum[k] / 1000);
+    const hv = got.hv.sort((a, b) => a - b);
+    const fr = got.fr;
+    return { points: pts.length * 2, slow_hover: hv.length, worst_hover_ms: Math.round(hv.length ? hv[hv.length - 1] : 0),
+             p90_slow_ms: Math.round(hv.length ? hv[Math.floor(hv.length * 0.9)] : 0),
+             frames: fr.length, missed_frames: fr.filter((d) => d > 25).length, worst_frame_ms: Math.round(Math.max(0, ...fr)),
+             style_ms: Math.round((m1.RecalcStyleDuration - m0.RecalcStyleDuration) * 1000),
+             style_n: m1.RecalcStyleCount - m0.RecalcStyleCount,
+             layout_ms: Math.round((m1.LayoutDuration - m0.LayoutDuration) * 1000),
+             task_ms: Math.round((m1.TaskDuration - m0.TaskDuration) * 1000), trace_ms: sum };
+  };
+  const openClose = async (s) => {
+    if (!s.open) return {};
+    const shownAfter = async (fn) => { const t = Date.now(); await fn();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      return Date.now() - t; };
+    const open_ms = await shownAfter(async () => { await page.click(s.open, { timeout: 5000 }); await sleep(0); });
+    await sleep(900);
+    return { open_ms };
+  };
+  const close = async (s) => {
+    if (!s.close) return 0;
+    const t = Date.now();
+    await page.keyboard.press(s.close);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const ms = Date.now() - t;
+    await sleep(400);
+    // Pages (Code, Boards) stay open on Escape: back to the chat for the next.
+    if (s.within === 'top') { await page.evaluate(() => { if (location.hash.startsWith('#/')) location.hash = ''; }); await sleep(600); }
+    return ms;
+  };
+  // What keeps animating with nobody touching the page: each running
+  // animation, by name and the element it moves. An endless one makes the
+  // compositor draw every frame for as long as it runs.
+  const running = async () => page.evaluate(() => {
+    const desc = (el) => {
+      if (!el || !el.tagName) return String(el);
+      const id = el.id ? '#' + el.id : '';
+      const cls = typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
+      const r = el.getBoundingClientRect();
+      const seen = r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+      return `${el.tagName.toLowerCase()}${id}${cls}${seen ? '' : ' (not shown)'}`;
+    };
+    const rows = {};
+    for (const a of document.getAnimations()) {
+      if (a.playState !== 'running') continue;
+      const t = a.effect && a.effect.getTiming ? a.effect.getTiming() : {};
+      const k = `${a.animationName || a.transitionProperty || a.constructor.name} on ${desc(a.effect && a.effect.target)}`
+        + (t.iterations === Infinity ? ' (endless)' : '');
+      rows[k] = (rows[k] || 0) + 1;
+    }
+    return Object.entries(rows).sort((x, y) => y[1] - x[1]).slice(0, 40).map(([k, n]) => n > 1 ? `${n}x ${k}` : k);
+  });
+  // Does the highlight land with the pointer? Move onto a row, read its
+  // colour on the next frame and again once any fade is over: the same colour
+  // means the lit row is never behind the cursor.
+  const land = async (s, pts) => {
+    if (!s.items || pts.length < 3) return null;
+    const [x, y] = pts[Math.min(3, pts.length - 1)];
+    await page.mouse.move(x - 40, y - 60, { steps: 1 }); await sleep(400);
+    await page.mouse.move(x, y, { steps: 1 });
+    const read = () => page.evaluate(({ x, y, items }) => new Promise((r) => requestAnimationFrame(() => {
+      const hit = document.elementFromPoint(x, y);
+      const el = hit && (hit.closest(items) || hit);
+      const cs = getComputedStyle(el);
+      const tag = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '');
+      r({ on: tag, colour: cs.backgroundColor + ' / ' + cs.color });
+    })), { x, y, items: s.items });
+    const first = await read();
+    await sleep(600);
+    const settled = await read();
+    return { on: first.on, first_frame: first.colour, settled: settled.colour, landed: first.colour === settled.colour };
+  };
+  const idleDraw = async () => {
+    await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'viz'] });
+    await sleep(3000);
+    const ev = (JSON.parse((await browser.stopTracing()).toString()).traceEvents) || [];
+    let draw = 0, frames = 0;
+    for (const e of ev) {
+      if (['Paint', 'RasterTask', 'Display::DrawAndSwap', 'CompositeLayers'].includes(e.name) && e.dur) draw += e.dur;
+      if (e.name === 'Display::DrawAndSwap') frames++;
+    }
+    return { draw_ms_in_3s: Math.round(draw / 1000), frames_drawn_in_3s: frames };
+  };
+  const out = { gpu, errors, idle_home: { running: await running(), ...(await idleDraw()) } };
+  let sheet = null;
+  for (const mode of Object.keys(MODES)) {
+    out[mode] = {};
+    if (sheet) { await sheet.evaluate((el) => el.remove()); sheet = null; }
+    if (MODES[mode]) sheet = await page.addStyleTag({ content: MODES[mode] });
+    await sleep(300);
+    for (const s of SURFACES) {
+      if (mode !== 'shipped' && mode !== 'effects_off' && !HEAVY.has(s.name)) continue;
+      try {
+        const oc = await openClose(s);
+        let pts = await targets(s);
+        // The chat list may be put away: open it the way a person would.
+        for (const r of (pts.length ? [] : (s.reveal || []))) {
+          const did = await page.evaluate((sel) => { const el = document.querySelector(sel);
+            if (!el || !el.getClientRects().length) return false; el.click(); return true; }, r);
+          if (!did) continue;
+          await sleep(700);
+          pts = await targets(s);
+          if (pts.length) { oc.revealed_by = r; break; }
+        }
+        if (!pts.length) { out[mode][s.name] = { skipped: 'nothing to point at', ...oc }; await close(s); continue; }
+        const r = await sweep(pts);
+        if (mode === 'shipped') { r.running = await running(); r.lands = await land(s, pts); if (s.open) r.idle_open = await idleDraw(); }
+        const close_ms = await close(s);
+        out[mode][s.name] = { ...oc, close_ms, ...r };
+      } catch (e) {
+        out[mode][s.name] = { error: String(e).slice(0, 200) };
+        try { await page.keyboard.press('Escape'); } catch (_) {}
+      }
+    }
+  }
+  process.stdout.write('HOVER_PERF ' + JSON.stringify(out) + '\n');
+  await browser.close();
+})().catch((e) => { process.stdout.write('HOVER_PERF_ERROR ' + String(e && e.stack || e) + '\n'); process.exit(1); });
+"""
+
+
+# Hover and menu limits (CI renders in software, which is roughly what a GPU
+# busy with a local model leaves for the browser).
+LANDS_WITH_THE_POINTER = ("rail", "composer_menu", "settings")
+# The tour halo's glow runs on the compositor while a tour points at
+# something; nothing else may run forever with nobody touching the page (the
+# logo's wave rests unless Pantheon is working: the owner, 2026-12-25).
+ENDLESS_ALLOWED = ("ck-halo-glow on ",)
+SETTINGS_IDLE_DRAW_CAP_MS = 1200
+# The home page at rest drew a frame every 16 ms (180 in 3 s) while anything
+# animated forever; at rest it draws only what changes.
+HOME_IDLE_FRAMES_CAP = 30
+# Each surface left open and untouched (Settings aside: the first-run tour's
+# glow is over it). Apollo's orb breathes at twelve frames a second, 36 in 3 s.
+OPEN_IDLE_FRAMES_CAP = 60
+OPEN_IDLE_SURFACES = ("composer_menu", "model_picker", "agents", "boards", "code", "apollo")
+
+
+def _cpu_and_memory(pid: int, seconds: float) -> dict:
+    """The app's own CPU over *seconds* and its resident memory, from /proc
+    (Linux only, where CI runs): the host's share, apart from the browser's."""
+    def ticks():
+        with open(f"/proc/{pid}/stat") as f:
+            parts = f.read().rsplit(")", 1)[1].split()
+        return int(parts[11]) + int(parts[12])   # utime + stime
+    try:
+        hz = os.sysconf("SC_CLK_TCK")
+        t0, a = time.monotonic(), ticks()
+        time.sleep(seconds)
+        t1, b = time.monotonic(), ticks()
+        with open(f"/proc/{pid}/status") as f:
+            rss = next((int(ln.split()[1]) for ln in f if ln.startswith("VmRSS:")), 0)
+        return {"cpu_pct": round(100.0 * (b - a) / hz / (t1 - t0), 1), "rss_mb": round(rss / 1024)}
+    except (OSError, ValueError, StopIteration):
+        return {}
+
+
+def test_menus_and_hover_report_what_they_cost(served, tmp_path):
+    host_idle = _cpu_and_memory(served.pid, 15)
+    script = tmp_path / "hover_perf.js"
+    script.write_text(_HOVER_SCRIPT, encoding="utf-8")
+    env = dict(os.environ, NODE_PATH=str(ROOT / "node_modules"))
+    done = subprocess.run([NODE, str(script), served.url, USER, PASSWORD],
+                          cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=900)
+    line = next((ln for ln in done.stdout.splitlines() if ln.startswith("HOVER_PERF ")), None)
+    print(done.stdout[-20000:])
+    print(done.stderr[-4000:])
+    assert line, f"the hover probe did not finish:\n{done.stdout[-4000:]}\n{done.stderr[-4000:]}"
+    report = json.loads(line[len("HOVER_PERF "):])
+    report["host_idle_no_page"] = host_idle
+    print("HOVER_PERF_PRETTY\n" + json.dumps(report, indent=1))
+
+    shipped = report.get("shipped", {})
+    # The lit row is the one under the pointer: its colour on the next frame
+    # is the colour it settles on (it used to ease in over 160-260 ms).
+    for name in LANDS_WITH_THE_POINTER:
+        got = (shipped.get(name) or {}).get("lands")
+        assert got and got["landed"], f"{name}: the highlight was still changing a frame after the pointer arrived: {got}"
+    # Nothing animates forever at rest but what is allowed to: an endless
+    # animation makes the compositor draw every frame for as long as it runs.
+    for where, rows in [("home", report["idle_home"]["running"])] + [
+            (n, r.get("running") or []) for n, r in shipped.items() if isinstance(r, dict)]:
+        endless = [row for row in rows if "(endless)" in row and not any(ok in row for ok in ENDLESS_ALLOWED)]
+        assert not endless, f"{where}: endless animations at rest: {endless}"
+    # Settings open, nobody touching it (the tour's halo over it): it drew
+    # 2,261 ms in 3 s when the halo moved box-shadow over the blurred window.
+    frames = report["idle_home"].get("frames_drawn_in_3s", 0)
+    assert frames <= HOME_IDLE_FRAMES_CAP, f"the home page drew {frames} frames in 3 s with nobody touching it"
+    for name in OPEN_IDLE_SURFACES:
+        got = ((shipped.get(name) or {}).get("idle_open") or {}).get("frames_drawn_in_3s", 0)
+        assert got <= OPEN_IDLE_FRAMES_CAP, f"{name} open and untouched drew {got} frames in 3 s"
+    idle = (shipped.get("settings") or {}).get("idle_open") or {}
+    assert idle.get("draw_ms_in_3s", 0) <= SETTINGS_IDLE_DRAW_CAP_MS, f"Settings at rest drew {idle}"
