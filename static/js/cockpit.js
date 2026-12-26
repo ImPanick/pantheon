@@ -614,6 +614,21 @@ function buildRing() {
   }
 }
 
+/* ───────────────────────── the wave beats while Pantheon works ─────────────────────────
+   The logo's wave (the drawer's, and the ready screen's) moves while a reply
+   streams or Apollo is working, and rests otherwise: an animation that never
+   stops keeps the compositor drawing every frame, and on a GPU busy with a
+   local model those frames are what made hover lag (the owner, 2026-12-25:
+   "Only while working"). `html.ck-working` is the switch the CSS reads. */
+
+function watchWorking() {
+  const busy = { chat: false, apollo: false };
+  const sync = () => document.documentElement.classList.toggle('ck-working', busy.chat || busy.apollo);
+  window.addEventListener('pantheon:chat-busy-change', (ev) => { busy.chat = !!(ev.detail && ev.detail.active); sync(); });
+  document.addEventListener('pantheon:apollo-state', (ev) => { busy.apollo = !!(ev.detail && ev.detail.tone === 'working'); sync(); });
+  sync();
+}
+
 /* ───────────────────────── boot ───────────────────────── */
 
 export function initCockpit() {
@@ -629,6 +644,7 @@ export function initCockpit() {
   buildLoadout();
   buildComposer();
   buildRing();
+  watchWorking();
   const rail = byId('icon-rail');
   if (rail) new MutationObserver(syncRailCurrent).observe(rail, { attributes: true, subtree: true, attributeFilter: ['class'] });
   // The drawer's keys follow the person's own binds once they have loaded.
