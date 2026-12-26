@@ -921,14 +921,18 @@ async def _elsewhere(host: Dict[str, Any], verb: str, arg: str) -> Tuple[Optiona
                                                                                           or "nothing answered").split())[:200]), arg
             to = f"[{places[1]}]" if ":" in places[1] else places[1]
             ask = places[1] if asked.arg == "target" else (f"{at}@" if asked.name == "certificate" else "") + f"{to}:{arg.rsplit(':', 1)[1]}"
+    return await asyncio.to_thread(_no_look_there, host, places), ask
+
+
+def _no_look_there(host: Dict[str, Any], places: List[str]) -> Optional[str]:
     from src import networks as N
     for place in places:
         if not N.host_allowed(place):
-            return f"{place} is not in the networks this run may reach, so “{host.get('name')}” was not asked to look there.", arg
+            return f"{place} is not in the networks this run may reach, so “{host.get('name')}” was not asked to look there."
         no = N.untrusted_refusal(place)
         if no:
-            return no, arg
-    return None, ask
+            return no
+    return None
 
 
 def _addresses(said: Any) -> List[str]:

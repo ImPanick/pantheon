@@ -43,7 +43,7 @@ def network(raw: Any) -> Net:
 
 def _count(value: Any) -> Optional[int]:
     m = re.search(r"\d+", str(value)) if not isinstance(value, bool) else None
-    return int(m.group(0)) if m else None
+    return (int(m.group(0)) if len(m.group(0)) <= 12 else 10 ** 12) if m else None      # more than any network holds
 
 
 def wanted(raw: Any) -> List[Tuple[str, int]]:
@@ -159,11 +159,11 @@ async def taken(net: Net, whole: List[Dict[str, Any]], *, owner: Optional[str], 
     for e in whole:
         if _holds(net, e.get("address")):
             known.setdefault(ipaddress.ip_address(e["address"].strip("[]")), f"“{e['name']}”")
-    for n in N.declared_networks(owner=owner):
+    for n in await asyncio.to_thread(N.declared_networks, owner=owner):
         for h in n.hosts:
             if _holds(net, h):
                 known.setdefault(ipaddress.ip_address(h), f"a host of the network “{n.name}”")
-    if N.untrusted_refusal(str(net.network_address)):
+    if await asyncio.to_thread(N.untrusted_refusal, str(net.network_address)):
         return known, [], []
     here = list(dict.fromkeys(e["host"] for e in whole if e.get("host") and _holds(net, e.get("at"))))[:ASKED_MAX]
 
@@ -214,7 +214,7 @@ async def about(raw: Any, whole: List[Dict[str, Any]], *, owner: Optional[str], 
     net = network(raw)
     from src import networks as N
     clash = []
-    for n in N.declared_networks(owner=owner):
+    for n in await asyncio.to_thread(N.declared_networks, owner=owner):
         for c in n.cidrs:
             if c.version == net.version and c.overlaps(net):
                 clash.append(f"“{n.name}” ({c}, {n.trust})")
