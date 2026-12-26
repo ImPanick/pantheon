@@ -126,7 +126,7 @@ def command_line(content: Any) -> str:
     return str(content or "").strip()[:200] if problem else describe(args)
 
 
-def card_summary(content: Any, owner: Optional[str]) -> Optional[Dict[str, Any]]:
+def card_summary(content: Any, owner: Optional[str], agent: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """What the approval card shows for a change: the plan read against the
     person's map (`infra_plan.card`), or None for anything else. A plan that no
     longer fits the map says why, and running it would say the same."""
@@ -135,7 +135,7 @@ def card_summary(content: Any, owner: Optional[str]) -> Optional[Dict[str, Any]]
     if problem or args["action"] not in ("change", "rehearse"):
         return None
     try:
-        return P.shown(args["plan"], owner, rehearsing=args["action"] == "rehearse")
+        return P.shown(args["plan"], owner, rehearsing=args["action"] == "rehearse", agent=agent)
     except P.PlanRefused as e:
         return {"kind": "infra_plan", "title": args["plan"]["title"], "problem": str(e), "logins": [], "adds": [],
                 "steps": [{"on": s["on"], "command": P.say(s), "undo": P.say(s["undo"]) if s.get("undo") else "",
@@ -465,6 +465,7 @@ async def run_infra(content: Any, *, owner: Optional[str], session_id: Optional[
             return {"output": check_text(got, await asyncio.to_thread(read_map, owner, agent_id)), "exit_code": 0}
         if action in ("read", "change", "rehearse"):
             from src import infra_plan as P
+            from src.access_asks import take
             if await asyncio.to_thread(_labeled, session_id):
                 return {"error": "This chat is labeled, and what a request or a command carries is not. Nothing was "
                                  "sent.", "exit_code": 1}
@@ -478,6 +479,7 @@ async def run_infra(content: Any, *, owner: Optional[str], session_id: Optional[
                                            agent=agent_id)
                     return {"output": got["text"], "exit_code": 0 if got["ok"] else 1}
                 got = await P.carry_out(args["plan"], owner=owner, seen=(shown or {}).get("targets"), session_id=session_id,
+                                        access=take((shown or {}).get("access_key"), owner),
                                         paths=P.edges(shown), drawing=((shown or {}).get("drawing") or {}).get("digest") or "",
                                         agent=agent_id, station_workspace=station_workspace)
             except P.PlanRefused as e:

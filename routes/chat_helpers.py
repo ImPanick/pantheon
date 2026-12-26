@@ -14,6 +14,7 @@ from typing import Any, Optional
 from core.models import ChatMessage
 from core.database import SessionLocal
 from core.database import Session as DBSession, ModelEndpoint
+from src.access_asks import ANSWER_IT_THERE
 from src.llm_core import normalize_model_id
 from src.endpoint_resolver import normalize_base
 from src.context_compactor import maybe_compact, trim_for_context, trim_left_out
@@ -1017,6 +1018,8 @@ _APPROVAL_CONSUME_MESSAGES = {
         "answered here."
     ),
     "bad_decision": "That is not a choice this approval offers.",
+    # `B3040`. The card stays: it is answered once the access on it is given.
+    "needs_access": ANSWER_IT_THERE,
     # `P12-10`. `deny` is a decision the card offers, and it used to report
     # itself as `bad_decision` because `scope_for_decision` answers `None` for
     # both. The route never shows this one — a denial returns its own stream —

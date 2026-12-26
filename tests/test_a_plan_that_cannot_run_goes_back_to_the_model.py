@@ -85,7 +85,8 @@ def test_a_fix_that_would_be_denied_goes_back_with_the_word_it_lacks(monkeypatch
     """`B2917`. `journalctl --vacuum-time=7d` and `systemctl start nginx` were right, and ended in “Permission denied”."""
     from src import hosts as H
     from src.agent_tools import hosts_tools as HT
-    host = {"id": "h", "name": "box", "backend": "ssh"}
+    host = {"id": "h", "name": "box", "backend": "ssh",
+            "options": {"elevate": ["/usr/bin/journalctl --vacuum-time=7d", "/usr/bin/systemctl start nginx"]}}
     for name, value in (("may_use", lambda *a: True), ("pick", lambda *a, **k: host), ("may_change", lambda *a, **k: True)):
         monkeypatch.setattr(H, name, value)
     monkeypatch.setattr(HT, "_admin", lambda owner: False)

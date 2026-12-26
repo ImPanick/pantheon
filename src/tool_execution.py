@@ -1675,7 +1675,8 @@ async def execute_tool_block(
                 if approval_claimed
                 else None
             ),
-            approved_card=exact_approval.pending.shown if approval_claimed else None,
+            # `B3040`: and by which card, for the access the person gave with it.
+            approved_card={**(exact_approval.pending.shown or {}), "access_key": exact_approval.pending.approval_id} if approval_claimed else None,
             station_workspace=station_workspace,
             workstation_only=workstation_only,
         )
@@ -2028,7 +2029,7 @@ async def _execute_tool_block_impl(
                                "it runs once the plan is approved.", "exit_code": 1}
         else:
             result = await run_host(content, owner=owner,
-                                    agent_id=getattr(tool_policy, "agent_id", None))
+                                    agent_id=getattr(tool_policy, "agent_id", None), shown=approved_card)
     elif tool == "infra":
         # `B2722`. By name, with the owner, the chat and the workspace: whose
         # map, whose words, and where a check runs.

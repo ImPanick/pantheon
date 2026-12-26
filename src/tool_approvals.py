@@ -349,20 +349,27 @@ _GATE_EFFECTS_TAIL = re.compile(
 )
 
 
-def card_summary(tool_name: str, content: str, owner: str | None = None) -> dict | None:
+def card_summary(tool_name: str, content: str, owner: str | None = None, agent: str | None = None) -> dict | None:
     """`B2672`. A tool's own reading of a call for its card, or None. `owner`
-    is whose map an `infra` plan is read against (`B2727`)."""
+    is whose map an `infra` plan is read against (`B2727`), `agent` who asks: what
+    that one lacks and the person may give is on the card too (`B3040`)."""
     if tool_name not in ("host", "infra"):
         return None
     try:
         if tool_name == "infra":
             from src.agent_tools.infra_tools import card_summary as infra_summary
-            return infra_summary(content, owner)
+            return infra_summary(content, owner, agent)
         from src.agent_tools.hosts_tools import card_summary as host_summary
-        return host_summary(content)
+        return host_summary(content, owner)
     except Exception:  # noqa: BLE001 — the card still shows the sealed call
         logger.warning("a card's summary could not be read", exc_info=True)
         return None
+
+
+def needs_access(pending: "PendingToolApproval") -> bool:
+    """`B3040`. Whether a card still waits for the access it asks for."""
+    from src.access_asks import missing
+    return missing(pending.approval_id, pending.shown)
 
 
 def card_words(reason: str) -> str:
@@ -877,6 +884,7 @@ class ToolApprovalStore:
         continuation_turn: Any = None,
         ttl_seconds: Any = None,
         held_by_run: bool = False,
+        agent_id: Any = None,
     ) -> PendingToolApproval:
         """`gate_decision` and `taint_trail` are display-only (`P7-07`,
         `P7-08`). Both default to nothing so the producers that have no run
@@ -951,7 +959,8 @@ class ToolApprovalStore:
             runs_in=runs_in if isinstance(runs_in, str) else "",
             continuation_turn=continuation_turn,
             held_by_run=held_by_run is True,
-            shown=card_summary("infra", payload["content"], payload["owner"]) if payload["tool_name"] == "infra" else None,
+            shown=card_summary(payload["tool_name"], payload["content"], payload["owner"], str(agent_id) if agent_id else None)
+            if payload["tool_name"] in ("infra", "host") else None,
         )
         with self._lock:
             expired = self._purge_expired_locked(now)
@@ -1059,6 +1068,12 @@ class ToolApprovalStore:
                     # another owner's pending action.
                     if outcome is not None:
                         outcome["reason"] = "not_yours"
+                    return None
+                if scope_for_decision(str(decision or "").strip().lower()) is not None and needs_access(pending):
+                    # `B3040`. Its card asks for more access and nobody gave it: not a yes
+                    # yet, so the card stays as it is.
+                    if outcome is not None:
+                        outcome["reason"] = "needs_access"
                     return None
                 self._pending.pop(approval_key, None)
             normalized_decision = str(decision or "").strip().lower()

@@ -31,6 +31,12 @@ machine half installed. `@long {json}` runs one command to its end in a process 
 own, whatever becomes of the connection that asked, and `@ended <id>` says how it is
 going or how it ended. The hold, the guard and the account are the same.
 
+**Lent once** (`B3040`). An account of its own, `pantheon-once`, exists here only while a
+person lets one plan act as root. This file runs for it with `--once`, and then only the
+commands written down in `/etc/pantheon/once`, which root alone writes, letter for letter and
+until the time that stands there. The person's yes is for those, so the machine itself holds
+Pantheon to them.
+
 It is the forced command of a change certificate (`SSH_ORIGINAL_COMMAND`), the
 command Tailscale SSH is sent (its argument), and what the runner calls for a
 change job. Stdlib only; prints one JSON object.
@@ -71,6 +77,59 @@ LONG_MINUTES = (1, 240)
 GUARD_DIR = ".pantheon-guard"
 GUARD_KEPT_SECONDS = 7 * 86400
 _GUARD_ID = re.compile(r"^[0-9a-f]{32}\Z")
+
+
+#: `B3040`. What a person lent, a file for each plan, and what takes one back.
+ONCE_DIR = Path("/etc/pantheon/once")
+ONCE_END = ("sudo", "-n", "/usr/local/sbin/pantheon-once-end")
+NOT_LENT = "This is not one of the commands a person let run as root here for this plan, or its time is over. Nothing was run."
+#: What may stand where a command was approved with a `{name}` in it: one plain id
+#: (`src/infra_request.PLAIN`).
+_FILLED = r"[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,199}"
+
+
+def lent(command: str, folder: Optional[Path] = None) -> bool:
+    """Whether a person let `command` run as root here, for a plan that is still on."""
+    try:
+        files = sorted((folder or ONCE_DIR).glob("*.json"))
+    except OSError:
+        return False
+    for path in files:
+        try:
+            ask = json.loads(path.read_text())
+            if time.time() >= float(ask["until"]):
+                continue
+            if any(re.fullmatch(_FILLED.join(re.escape(str(p)) for p in parts), command) for parts in ask["commands"]):
+                return True
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return False
+
+
+def run_once(line: str, *, folder: Optional[Path] = None) -> Dict[str, object]:
+    """`run` for the account that may be root: each command in `line` is held to what was
+    lent before anything starts, its way back too. What a timer or a long job does later was
+    held to it here."""
+    line = str(line or "").strip()
+    verb, _, rest = line.partition(" ")
+    if verb == "@over":
+        if not _GUARD_ID.match(rest.strip()):
+            return _refused("That is not a plan's name.")
+        code, out, err = finish([*ONCE_END, rest.strip()], 30, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+        return {"allowed": True, "exit_code": code, "output": _truncate(out), "stderr": _truncate(err)}
+    if verb in ("@guarded", "@long"):
+        try:
+            ask = json.loads(rest)
+            asked = [str(ask["do"]).strip()] + ([str(ask["undo"]).strip()] if verb == "@guarded" else [])
+        except (ValueError, KeyError, TypeError):
+            return _refused(NOT_LENT)
+    elif verb in ("@keep", "@state", "@ended"):
+        asked = []
+    else:
+        asked = [line]
+    if not all(lent(c, folder) for c in asked):
+        return _refused(NOT_LENT)
+    return run(line, detach=line.startswith("@"))
 
 
 def held(paths: Optional[Sequence[Path]] = None) -> bool:
@@ -417,6 +476,10 @@ def _leave_running(work: Callable[[], None], detach: bool) -> None:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args == ["--once"]:
+        result = run_once(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+        print(json.dumps(result))
+        return 0 if result.get("allowed") and result.get("exit_code") == 0 else 1
     command = " ".join(args) if args else os.environ.get("SSH_ORIGINAL_COMMAND", "")
     # A timer has to outlive this process, which ends with its answer.
     result = run(command, detach=True) if command.startswith("@") else run(command)

@@ -13236,6 +13236,8 @@ async def stream_agent_loop(
                         ttl_seconds=approval_ttl_seconds,
                         # `B1103`. A workflow step's question is its run's.
                         held_by_run=approval_held_by_run,
+                        # `B3043`: whose access the card asks for.
+                        agent_id=getattr(tool_policy, "agent_id", None),
                     )
                     desc = f"{block.tool_type}: APPROVAL REQUIRED"
                     result = {

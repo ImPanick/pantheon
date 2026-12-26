@@ -457,10 +457,11 @@ _ROOT = re.compile(r"\bsudo\b")
 _GUEST = re.compile(r"\s*(?:sudo\s+(?:-n\s+)?)?(?:/usr/s?bin/)?(?:qm|pct|virsh|vzdump|qmrestore|pvesh|pvesm|pveum|xe|lxc|incus)\s")
 
 
-def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool = False) -> Fit:
+def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool = False, opening: Optional[str] = None) -> Fit:
     """`(new things, each step with what it runs on, each check)` or
     `PlanRefused`, saying what is there instead. Reads only the map: the card and
-    the run both ask it."""
+    the run both ask it. `opening` (`B3042`) is the person a card is for: a command on a
+    machine Apollo has no way into fits when they may give one, and the card asks for it."""
     new = new_entries(plan, whole)
     everything = whole + new
     by_id = {e["id"]: e for e in everything}
@@ -491,6 +492,9 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool =
             if around and _GUEST.match(act["do"]) and around["name"] != entry["name"]:
                 raise PlanRefused(f"{what} runs `{act['do'][:60]}` on “{entry['name']}”, which is the guest. That is a command of the machine it "
                                   f"runs in: write “on”: “{around['name']}” there.")
+            if ways["commands"] is None and opening and not ways["login"]:
+                from src.access_asks import openable
+                ways["commands"] = openable(entry, by_id, opening)
             if ways["commands"] is None:
                 raise PlanRefused(_no_commands(entry, what, act["do"] if ways["login"] else ""))
             out["machine"] = ways["commands"]
@@ -674,14 +678,17 @@ def targets(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> List[L
             for a in _acts(steps, checks)]
 
 
-def _moved(seen: Any, acts: List[Dict[str, Any]]) -> Optional[str]:
-    """The sentence for what is not what the card showed, or None."""
+def _moved(seen: Any, acts: List[Dict[str, Any]], access: Any = None) -> Optional[str]:
+    """The sentence for what is not what the card showed, or None. `access`: what the
+    person gave on that very card, so root there and a way in made for it are not news."""
     if not isinstance(seen, list) or len(seen) != len(acts):
         return "This plan was not shown on a card, so it does not run."
     for (new, digest, root), a in zip(seen, acts):
-        if a.get("root") and not root:
+        if a.get("root") and not root and not (access and access.root(a["machine"]["host"])):
             return (f"“{a['machine']['name']}” lets a plan run any command as root now, and did not when you saw this "
                     "plan. Ask for the plan again and look at it.")
+        if access and (a.get("machine") or {}).get("id") in access.opened:
+            a = {**a, "machine": {**a["machine"], "host": None}}
         if _target(a, new) != digest:
             return (f"“{a['entry']['name']}” is not what it was when you saw this plan: its address, its login or the "
                     "machine under it is another now. Ask for the plan again and look at it.")
@@ -729,10 +736,13 @@ def _where(act: Dict[str, Any]) -> str:
 
 
 def card(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, owner: Optional[str] = None,
-         rehearsing: bool = False) -> Dict[str, Any]:
+         rehearsing: bool = False, asking: Optional[str] = "") -> Dict[str, Any]:
     """What the approval card and the drawing show: everything the yes is for.
-    `rehearsing`: the same plan on the spares (`B2796`)."""
-    new, steps, checks = fit(plan, whole)
+    `rehearsing`: the same plan on the spares (`B2796`). `asking` (`B3040`): the agent the
+    card is for, or None for Apollo; the card then holds what the plan lacks and `owner` may
+    give (`src/access_asks.py`)."""
+    new, steps, checks = fit(plan, whole, opening=owner if asking != "" and not rehearsing else None)
+    asks = _asks(plan, steps, checks, owner, asking) if asking != "" and not rehearsing else []
     paths = _to_the_drawing(steps, checks, owner)
     drawing = _drawing_card(plan, steps, whole, owner) if "drawing" in plan else {}
     typed = [s for s in steps if s.get("over") == "cli"]
@@ -776,11 +786,20 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, owner: Optional[s
         "root": (f"On {' and '.join(f'“{n}”' for n in root)} you let a plan run any command as root, so what you see here is "
                  "the only check." if root else ""),
         "back": "If a step or a check fails, the steps before it are put back." + _no_way(no_way_back),
-        "approve_label": "Go",
+        "approve_label": "Allow and go" if asks else "Go",
+        **({"asks": asks} if asks else {}),
         **drawing,
         **consoles,
         **({"back": _each_back(steps, bool(typed), len(plan["each"]))} if plan.get("each") else {}),
     }
+
+
+def _asks(plan: Dict[str, Any], steps, checks, owner: Optional[str], agent: Optional[str]) -> List[Dict[str, Any]]:
+    from src import access_asks as Q
+    try:
+        return Q.for_plan(steps, checks, _saves(plan), owner, agent)
+    except Q.NotTheirs as e:
+        raise PlanRefused(str(e)) from None
 
 
 def _no_way(steps: List[int]) -> str:
@@ -900,9 +919,29 @@ def _map(db, owner: Optional[str], agent: Optional[str]) -> List[Dict[str, Any]]
     return I.entries(db, owner, admin=_admin(owner), agent=agent, for_agent=True, login_ids=True)
 
 
-def shown(plan: Dict[str, Any], owner: Optional[str], *, rehearsing: bool = False) -> Dict[str, Any]:
-    """The card for `plan`, against `owner`'s map as it is now."""
-    return card(plan, _db(lambda db: _map(db, owner, None)), owner=owner, rehearsing=rehearsing)
+def _their_map(db, owner: Optional[str]) -> List[Dict[str, Any]]:
+    """The map with every login of the person's on it, those they gave to other agents too:
+    for a card that asks them for one (`B3043`), and never for a model."""
+    from src import vault as V
+    held = V.lent.set(frozenset(r.id for r in V._rows(db, V.account(owner))))
+    try:
+        return _map(db, owner, None)
+    finally:
+        V.lent.reset(held)
+
+
+def shown(plan: Dict[str, Any], owner: Optional[str], *, rehearsing: bool = False, agent: Optional[str] = None) -> Dict[str, Any]:
+    """The card for `plan`, against `owner`'s map as it is now, for the agent that asks. What
+    that one can't do for want of a login the person holds is asked for on it."""
+    try:
+        return card(plan, _db(lambda db: _map(db, owner, agent)), owner=owner, rehearsing=rehearsing, asking=agent)
+    except PlanRefused as no:
+        if rehearsing:
+            raise
+        try:
+            return card(plan, _db(lambda db: _their_map(db, owner)), owner=owner, asking=agent)
+        except PlanRefused:
+            raise no from None      # in the words of what this agent may know
 
 
 def _keep(plan_id: str, **fields: Any) -> None:
@@ -1039,9 +1078,10 @@ def _root_problem(host: Dict[str, Any], act: Dict[str, Any]) -> Optional[str]:
     may = [_same(line) for line in S.elevate_of(host)]
     for _, line in _SUDO.findall(command):
         if _same(line) not in may:
-            return (f"“{line.strip()[:200]}” would run as root on “{name}”, which its owner has not allowed. Under “Set up "
-                    "again” in its details on the Network page they add that exact line, by its full path, or let the plans "
-                    "they approve run any command as root there.")
+            from src.access_asks import _who_can
+            return (f"“{line.strip()[:200]}” would run as root on “{name}”, which its owner has not allowed. {_who_can(host)} can: on the "
+                    f"Network page, open “{name}”, press “Set up again”, open “What it may run as root”, tick “Any command, in a plan I "
+                    "approve”, and press “This is my machine. Let Apollo in”.")
     return None
 
 
@@ -1076,6 +1116,10 @@ class _Run:
         self.held: Dict[int, Any] = {}        # step -> its change, while the device's own timer runs (`B2923`)
         self.did: List[Dict[str, Any]] = []   # what each step changed on the spare
         self.at: Dict[str, str] = {}          # host -> the address a step gave it (`B2788`)
+        self.access: Any = None               # what the person gave on the card (`B3040`)
+
+    def may_be_root(self, host: Dict[str, Any], root: bool) -> Dict[str, Any]:
+        return self.access.on(host) if self.access and root else host
 
     def known(self, act: Dict[str, Any]) -> Dict[str, str]:
         return known_to(act.get("lot"), self.saved, self.names)
@@ -1092,7 +1136,7 @@ class _Run:
         from src.agent_tools.network_tools import _refusal
         from src.infra_check import From
         self.admin = await asyncio.to_thread(_admin, self.owner)
-        acts = [*steps, *(s["undo"] for s in steps if s.get("undo")), *checks]
+        acts = _acts(steps, checks)
         for entry in {a["entry"]["id"]: a["entry"] for a in acts if a.get("request")}.values():
             refused = _refusal(entry["at"])
             if refused:
@@ -1125,7 +1169,7 @@ class _Run:
             # The account a plan is root from, and a timer, are there once the
             # host's setup was run again: asked now, not halfway.
             for root in {bool(a.get("root")) for a in here if a.get("timer") or a.get("root")}:
-                problem = await H.guard_problem(host, root=root)
+                problem = await H.guard_problem(self.may_be_root(host, root), root=root)
                 if problem:
                     return problem
         return None
@@ -1289,6 +1333,7 @@ class _Run:
         except H.HostError as e:
             return {"ok": False, "said": str(e)}
         root = bool(act.get("root"))
+        host = self.may_be_root(host, root)
         if act["machine"]["host"] in self.at:
             host = H.moved_to(host, self.at[act["machine"]["host"]])
         planned = "back" if act.get("back") else "step"
@@ -1302,7 +1347,7 @@ class _Run:
         if job and not result.get("unknown"):
             self.saved.pop(job)
         await asyncio.to_thread(_audit, host, self.owner, self.agent, act.get("n", 0), command, result,
-                                plan=self.plan_id, **({"tier": "root"} if root else {}))
+                                plan=self.plan_id, **({"tier": "once" if host.get("lent") else "root"} if root else {}))
         code = result.get("exit_code")
         ok = not result.get("error") and code == 0
         out = D.said("\n".join(t for t in ((result.get("output") or "").rstrip(), (result.get("stderr") or "").rstrip()) if t))
@@ -1501,18 +1546,42 @@ def _short(text: str, most: int = SAID_MAX) -> str:
 
 async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, session_id: Optional[str] = None,
                     agent: Optional[str] = None, station_workspace: Optional[str] = None, drawing: str = "",
-                    paths: Any = None) -> Dict[str, Any]:
+                    paths: Any = None, access: Any = None) -> Dict[str, Any]:
     """Run an approved plan. `{ok, text, plan}`; `text` is what the model reads.
     `seen` is the card's `targets`: what the yes was for, `drawing` the drawing it
-    was for and `paths` what each step does to the zones (`edges`)."""
+    was for, `paths` what each step does to the zones (`edges`) and `access` what the
+    person gave with it, taken back when this ends (`src/access_asks.py`)."""
+    from src import access_asks as Q
+    from src import vault as V
+    run = _Run(owner, session_id, agent, station_workspace)
+    run.access = access
+    held = V.lent.set(access.logins if access else frozenset())
+    try:
+        return await _carry_out(run, plan, seen, drawing, paths)
+    finally:
+        V.lent.reset(held)
+        if access:
+            on = any(k.startswith(("job:", "back:")) for k in run.saved)
+            await asyncio.shield(spawn_tracked(Q.over(access, goes_on=on)))
+
+
+def _as_lent(acts: List[Dict[str, Any]], access: Any) -> None:
+    """What a person let act as root for this plan does so: the steps that say it."""
+    for a in acts:
+        if access and a.get("machine") and access.root(a["machine"]["host"]) and _ROOT.search(a["do"]):
+            a["root"] = True
+
+
+async def _carry_out(run: _Run, plan: Dict[str, Any], seen: Any, drawing: str, paths: Any) -> Dict[str, Any]:
+    owner, session_id, agent, access = run.owner, run.session_id, run.agent, run.access
     whole = await asyncio.to_thread(_db, lambda db: _map(db, owner, agent))
     _, steps, checks = fit(plan, whole)
-    run = _Run(owner, session_id, agent, station_workspace)
+    _as_lent(_acts(steps, checks), access)
     run.names = _saves(plan)
-    problem, zones = _moved(seen, _acts(steps, checks)), None
+    problem, zones = _moved(seen, _acts(steps, checks), access), None
     if problem and agent:
         _, theirs, looks = fit(plan, await asyncio.to_thread(_db, lambda db: _map(db, owner, None)))
-        if _moved(seen, _acts(theirs, looks)) is None:
+        if _moved(seen, _acts(theirs, looks), access) is None:
             problem = ("The person let other agents use a login this plan signs in with, and not this one. They change that "
                        "on the login, in Settings → Vault.")
     # The drawing may have changed since the card, and what a step opens with it.
@@ -1949,7 +2018,18 @@ async def _jobs_ended(run: _Run, steps, results: List[Dict[str, Any]]) -> bool:
 async def put_back(owner: Optional[str], plan_id: str, *, cut_off: bool = False) -> str:
     """The person's *Put it back* on a plan that ran: its undos, last first, and
     what it put on the map taken off; the sentence that says how it went. `cut_off`: by
-    itself after a restart (`recover`), and then only what was not finished."""
+    itself after a restart (`recover`), and then only what was not finished. What it was
+    lent went back when it ended, so a way back that needs root asks for it again
+    (`access_asks.AskFirst`), and the next press uses the yes to that."""
+    from src import access_asks as Q
+    access = Q.take(f"back:{plan_id}", owner)
+    try:
+        return await _put_back(owner, plan_id, cut_off, access)
+    finally:
+        await asyncio.shield(spawn_tracked(Q.over(access)))
+
+
+async def _put_back(owner: Optional[str], plan_id: str, cut_off: bool, access: Any) -> str:
     from core.database import InfraPlan
 
     def _row(db):
@@ -1980,7 +2060,7 @@ async def put_back(owner: Optional[str], plan_id: str, *, cut_off: bool = False)
     except PlanRefused as e:
         raise I.InfraRefused(f"It can't be put back from here any more. {e}", 409) from None
     run = _Run(owner, session_id, None, None)
-    run.saved, run.names = saved, _saves(plan)
+    run.saved, run.names, run.access = saved, _saves(plan), access
     for m in went:
         run.moved(m, m["to"])
     for r in results:
@@ -2003,11 +2083,16 @@ async def put_back(owner: Optional[str], plan_id: str, *, cut_off: bool = False)
     for (_, _, root), a in flags:
         if not root:        # it ran from the account that has the list, and goes back from there
             a["root"] = False
+    if access:
+        _as_lent([s["undo"] for s in need], access)
+    elif not cut_off:
+        from src import access_asks as Q
+        await asyncio.to_thread(Q.to_put_back, plan_id, [s["undo"] for s in need], owner)
     seen = [t for t, a in flags if any(a is s["undo"] for s in need)]
-    problem = _moved(seen, [s["undo"] for s in steps if any(s is n for n in need)])
+    problem = _moved(seen, [s["undo"] for s in steps if any(s is n for n in need)], access)
     if problem:
         raise I.InfraRefused(f"Nothing was changed. {problem}", 409)
-    problem = await run.ready([{**s, "timer": False} for s in need], [])
+    problem = await run.ready([{**s["undo"], "timer": False} for s in need], [])
     if problem:
         raise I.InfraRefused(f"Nothing was changed. {problem}", 409)
 
@@ -2207,6 +2292,13 @@ def early(content: Any, owner: Optional[str]) -> Optional[str]:
     args, problem = parse_args(content)
     if problem:
         return problem + (example(content, owner) if "needs “steps”" in problem else "")
+    if args["action"] == "change":
+        # `B3041`. Whether a machine can hold a timer or a long job is asked now, not after the yes.
+        from src.access_asks import look_first
+        try:
+            look_first(fit(args["plan"], _db(lambda db: _map(db, owner, None)))[1], owner)
+        except PlanRefused:
+            pass        # the card says why
     return (card_summary(content, owner) or {}).get("problem") if args["action"] in ("change", "rehearse") else None
 
 

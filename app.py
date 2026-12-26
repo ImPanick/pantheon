@@ -1531,6 +1531,8 @@ app.include_router(setup_host_routes())
 # infrastructure).
 from routes.infra_routes import setup_infra_routes
 app.include_router(setup_infra_routes())
+from routes.access_ask_routes import setup_access_ask_routes   # `B3040`
+app.include_router(setup_access_ask_routes())
 # `B2597`: the doors telemetry is pushed through, to the bundled Prometheus.
 from routes.telemetry_ingest_routes import setup_telemetry_ingest_routes
 app.include_router(setup_telemetry_ingest_routes())
