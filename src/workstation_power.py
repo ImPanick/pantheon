@@ -82,7 +82,7 @@ def _others_working(account: str, session_id: Optional[str]) -> List[str]:
     with _lock:
         recent = [s for s, at in (_used.get(account) or {}).items()
                   if now - at <= RECENT_S and s != str(session_id or "")]
-    return [s for s in recent if agent_runs.is_active(s) or agent_runs.is_steerable(s)]
+    return [s for s in recent if agent_runs.is_running(s)]
 
 
 def _jobs(account: str) -> List[Dict[str, Any]]:

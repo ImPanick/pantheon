@@ -243,6 +243,20 @@ def test_another_job_of_theirs_in_the_vm_is_not_cut_off(host, fresh, monkeypatch
     assert computer("restart", session="s1")["exit_code"] == 0
 
 
+def test_a_scheduled_job_in_the_vm_is_not_cut_off(host, fresh):
+    """It has no chat stream of its own, so the run itself says it is at work."""
+    from src.apollo.watch import watching
+    computer("screenshot", session="task-9")
+
+    async def restart_beside_it():
+        async with watching(None, "task-9"):
+            return await ComputerTool().execute(json.dumps({"action": "restart", "anyway": True}),
+                                                {"owner": "ada", "session_id": "s1"})
+    out = run(restart_beside_it())
+    assert out["exit_code"] == 1 and "Another job" in out["error"] and host.machine_for(ADA).starts == 1
+    assert computer("restart", session="s1", anyway=True)["exit_code"] == 0, "it ended"
+
+
 def test_a_background_job_of_another_chat_is_not_cut_off_and_its_own_is_said(host, monkeypatch):
     computer("screenshot")
     monkeypatch.setattr(wp, "_jobs", lambda account: [{"id": "j1", "session_id": "other", "command": "make"}])

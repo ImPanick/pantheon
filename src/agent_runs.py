@@ -21,7 +21,7 @@ import logging
 import uuid
 import weakref
 from contextlib import contextmanager
-from typing import AsyncGenerator, Dict, Iterator, Optional
+from typing import AsyncGenerator, ContextManager, Dict, Iterator, Optional
 
 from src.route_locality import DisclosureRequired, RouteRefused
 
@@ -155,25 +155,42 @@ def is_steerable(session_id: str) -> bool:
 # beside the lead, which never heard the words. Counted, so two holds on one
 # session (a lead run again before its last one let go) don't free each other.
 _STEERED_ELSEWHERE: Dict[str, int] = {}
+#: The same for every other run with no detached run here: a scheduled job, a
+#: hired agent's, the turn that takes up a finished background job.
+_RUNNING_ELSEWHERE: Dict[str, int] = {}
 
 
 @contextmanager
-def steerable_while(session_id: Optional[str]) -> Iterator[None]:
-    """While the block runs, a steer for `session_id` is taken: the caller's
-    stream reaches `stream_agent_loop` on that session, which drains it."""
+def _counted(held: Dict[str, int], session_id: Optional[str]) -> Iterator[None]:
     sid = str(session_id or "")
     if not sid:
         yield
         return
-    _STEERED_ELSEWHERE[sid] = _STEERED_ELSEWHERE.get(sid, 0) + 1
+    held[sid] = held.get(sid, 0) + 1
     try:
         yield
     finally:
-        left = _STEERED_ELSEWHERE.get(sid, 1) - 1
+        left = held.get(sid, 1) - 1
         if left > 0:
-            _STEERED_ELSEWHERE[sid] = left
+            held[sid] = left
         else:
-            _STEERED_ELSEWHERE.pop(sid, None)
+            held.pop(sid, None)
+
+
+def steerable_while(session_id: Optional[str]) -> ContextManager[None]:
+    """While the block runs, a steer for `session_id` is taken: the caller's
+    stream reaches `stream_agent_loop` on that session, which drains it."""
+    return _counted(_STEERED_ELSEWHERE, session_id)
+
+
+def running_while(session_id: Optional[str]) -> ContextManager[None]:
+    """While the block runs, `session_id` has a run at work (`is_running`)."""
+    return _counted(_RUNNING_ELSEWHERE, session_id)
+
+
+def is_running(session_id: str) -> bool:
+    """Whether any run is at work on this session, wherever it was started."""
+    return is_active(session_id) or is_steerable(session_id) or bool(_RUNNING_ELSEWHERE.get(session_id))
 
 
 def get_status(session_id: str) -> Optional[str]:
