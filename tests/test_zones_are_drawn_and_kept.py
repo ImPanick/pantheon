@@ -368,7 +368,7 @@ def test_the_try_is_one_connection_and_a_persons(drawn):
     got = _run(H.diagnose({"name": "x", "backend": "ssh"}, "open", "10.0.0.1:80"))
     assert "asked by a person" in got["error"]
     from src.agent_tools.hosts_tools import verbs_text
-    assert "open" not in verbs_text("x", diag.verbs()).replace("opened", "")
+    assert not [ln for ln in verbs_text("x", diag.verbs()).splitlines() if ln.lstrip("- ").startswith("open")]
 
 
 def test_checking_the_drawing_says_what_got_through(drawn, monkeypatch):

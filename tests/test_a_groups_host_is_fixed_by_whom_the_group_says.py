@@ -332,10 +332,14 @@ def test_only_a_person_lets_plans_be_root_on_a_host(client, world, monkeypatch):
     assert client.patch(path, json={"instances": "r430.lan"}, headers=tool).json()["host"]["options"]["any_root"] is True
     assert client.patch(path, json={"any_root": False}).status_code == 200
     assert [a["action"] for a in world["audit"] if a["action"].startswith("host_root")] == ["host_root_on", "host_root_off"]
+    # `B2902`. And letting its questions read what only root can is a person's too.
+    assert client.patch(path, json={"root_reads": True}, headers=tool).status_code == 403
+    assert client.patch(path, json={"root_reads": True}).json()["host"]["options"]["root_reads"] is True
+    assert client.patch(path, json={"instances": "r430.lan"}, headers=tool).json()["host"]["options"]["root_reads"] is True
     # Given to someone else, it is theirs to turn on, not something that comes along.
     client.patch(path, json={"any_root": True})
     client.who["name"] = "root"
-    assert "any_root" not in client.patch(path, json={"group_id": "", "owner": "out"}).json()["host"]["options"]
+    assert not {"any_root", "root_reads"} & set(client.patch(path, json={"group_id": "", "owner": "out"}).json()["host"]["options"])
     assert world["audit"][-1]["action"] == "host_root_off"
 
 

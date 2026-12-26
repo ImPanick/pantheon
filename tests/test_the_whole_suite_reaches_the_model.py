@@ -177,7 +177,8 @@ def test_the_whole_builtin_set_costs_what_the_measurement_says():
     the arguments `board` was missing took it to 121,681 over 102 tools. `B2762`
     moved it to 135,000: `infra`'s plans had it at 129,974, and `computer`'s
     power switch takes it to 130,483 over 105. `B2787`'s zones and
-    consoles take it to 131,290."""
+    consoles take it to 131,290, and what a machine can be asked and the
+    address sums of `B2902` and `B2903` to 132,148."""
     chars = len(json.dumps(FUNCTION_TOOL_SCHEMAS))
     tokens = tool_schema_tokens(FUNCTION_TOOL_SCHEMAS)
     assert len(FUNCTION_TOOL_SCHEMAS) >= 74

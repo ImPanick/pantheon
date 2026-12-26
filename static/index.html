@@ -5093,6 +5093,11 @@
               <label class="git-settings-field"><span>Fixes may run as root (one per line)</span>
                 <textarea id="hosts-elevate" rows="3" spellcheck="false" autocomplete="off" placeholder="/usr/bin/systemctl restart nginx&#10;/usr/bin/journalctl --vacuum-time=7d"></textarea></label>
             </div>
+            <!-- `B2902`. Per host: the questions only root can answer. -->
+            <div id="hosts-root-reads-row">
+              <label class="hosts-check"><input type="checkbox" id="hosts-root-reads" aria-describedby="hosts-root-reads-why"> <span>Questions may read what only root can</span></label>
+              <div class="admin-toggle-sub" id="hosts-root-reads-why">Firewall rules, disk health, memory slots, backup runs. Only the fixed questions, which never change anything. Run the setup script again after changing this.</div>
+            </div>
             <!-- `B2731`. Per host: an approved plan may run anything as root. -->
             <div id="hosts-any-root-row">
               <label class="hosts-check"><input type="checkbox" id="hosts-any-root" aria-describedby="hosts-any-root-why"> <span>Plans I approve may run any command as root</span></label>

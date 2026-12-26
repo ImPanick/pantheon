@@ -231,7 +231,12 @@ def test_a_plan_on_the_infrastructure_is_no_way_round_the_screen(turn, spelling)
     assert vmr.plan_refusal() in sent[1]["text"]
 
 
-def test_the_map_is_still_read_in_the_vm_and_a_plan_runs_when_nobody_asked(turn):
+def test_the_map_is_still_read_in_the_vm_and_a_plan_runs_when_nobody_asked(turn, monkeypatch):
+    # What can't run is told to the model and not asked (`B2907`), so there is a gateway here to run it on.
+    from src import infra_plan
+    monkeypatch.setattr(infra_plan, "_map", lambda db, owner, agent: [
+        {"id": "g", "name": "gateway", "inside": None, "links": [], "address": "10.9.0.1", "at": "10.9.0.1", "port": None, "scheme": "", "path": "",
+         "url": "", "login": None, "kind": "firewall", "host": "gateway", "host_changes": True, "host_root": True}])
     _, sent = turn("Use the VM to open port 8081 on the gateway", replies=(_infra(action="list"), "Done."))
     assert vmr.plan_refusal() not in sent[1]["text"]
     frames, sent = turn("Open port 8081 on the gateway", replies=(_infra(**PLAN), "Done."))

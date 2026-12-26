@@ -102,7 +102,7 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "computer": "Use the workstation's desktop (an Ubuntu machine with a browser) by looking at its screen and working its mouse and keyboard: take a screenshot, click, double/right/middle click, move, drag, scroll, type text, press keys, wait. Every action returns a screenshot of the result. Use for anything a person does at a computer — clicking through a web page or an app on the workstation, filling a form, changing a setting, checking what something looks like. It also works the person's phone, a real Android device such as a Pixel or a Galaxy (screen: phone): tap, swipe, type, test an app or how a website looks on a phone. Turns the person's VM (virtual machine) on or off and restarts or reboots it. Running commands and editing files is quicker with bash, python and the file tools.",
     "network": "What network the person's workstation is on, and whether it can reach a host: list its interfaces and the person's declared networks (and their trust), or check one host on one port (connected, refused, or no answer; whether it went through the gateway). For connectivity questions about the person's own networks.",
     "host": "Ask one of the person's own machines (a host set up in Settings → Host access) a diagnose question: disk and inode use, memory, processes, failed services, one service's status or journal, errors logged since a time back, kernel warnings, listening ports, interfaces, routes, the clock, Docker containers and one container's logs, ZFS pools, a disk's SMART health, a Proxmox cluster. The host answers from a fixed table; nothing on it changes. Or propose a fix: the exact commands and a check, or one of the host's playbooks (named fixes with fixed commands), which the person approves before they run.",
-    "infra": "The person's own map of their infrastructure: machines, what runs inside them and the services on them by address and port, by the names they use, whatever the setup: home lab, office, cloud. List it, show one thing and the way in, check that something is up (its port, its page and its health page), and add or change an entry from what the person tells you about their machines. Ask a thing's web API something, and carry out a change across machines as one plan the person approves: set up and deploy a service, open a firewall port, change a rule, restart, move, with a check after and a way back. Say what zones the person drew on their network (a DMZ, a lab, a guest network), and put them in place: which devices move, what the firewall, VLANs and switch ports need. Look on the console of a switch, router or server. For \"is the media server up\", \"check everything\", \"the database moved to another address\".",
+    "infra": "The person's own map of their infrastructure: machines, what runs inside them and the services on them by address and port, by the names they use, whatever the setup: home lab, office, cloud. List it, show one thing and the way in, check that something is up (its port, its page and its health page), and add or change an entry from what the person tells you about their machines. Work out addresses: split a network into subnets, size subnets for a number of machines, find a free IP address. Ask a thing's web API something, and carry out a change across machines as one plan the person approves: set up and deploy a service, open a firewall port, change a rule, restart, move, with a check after and a way back. Say what zones the person drew on their network (a DMZ, a lab, a guest network), and put them in place: which devices move, what the firewall, VLANs and switch ports need. Look on the console of a switch, router or server. For \"is the media server up\", \"check everything\", \"the database moved to another address\".",
     "telemetry": "How the person's servers and network are doing, from the Prometheus, Grafana, InfluxDB, Graphite, Zabbix, Datadog, Elasticsearch or New Relic an admin linked: every host's health (CPU, memory, disks, load, NIC errors, temperature), devices beyond hosts (switches and routers over SNMP, UPSes, server BMCs over IPMI or Redfish, Proxmox, website and ping probes, containers, Kubernetes, databases, GPUs, SMART disks), what is unusual now, PromQL now or over a window, firing alerts, and scrape targets that are down. Read-only.",
     "connections": "List what this agent may sign in to — the logins in the person's vault granted to it, by name, with their addresses and whether each asks first, and the git hosts they keep a token for — or test that a login's address answers. Never shows a password.",
     "shell_with_login": "Run one shell command with logins from the person's vault in its environment ($LOGIN_USER, $LOGIN_PASSWORD, $LOGIN_OTP, $LOGIN_URL, or $LOGIN_<NAME>_… for several) — the agent names the logins and never sees them; output is scrubbed. For APIs and CLIs that need a sign-in: curl, a service's CLI, a database client.",
@@ -308,8 +308,7 @@ WORKFLOW_EVENT_RE = re.compile(
     r"\bwhen(?:ever)?\b[^.?!;\n]{0,80}?\b(?:arrives?|comes? in|lands?|fires?|webhooks?"
     r"|(?:is|are) (?:created|added|updated|uploaded|saved|received|posted|opened)"
     r"|gets? (?:created|added|uploaded))\b",
-    re.I,
-)
+    re.I)
 
 
 def asks_for_a_workflow(text: str) -> bool:
@@ -317,6 +316,30 @@ def asks_for_a_workflow(text: str) -> bool:
     its event. The one test both selectors ask."""
     body = str(text or "")
     return bool(WORKFLOW_WORDS_RE.search(body) or WORKFLOW_EVENT_RE.search(body))
+
+
+# `B2905`. A turn about machines and networks, by its own words: the classifier and
+# the keyword selector both ask here. An address or a range; a word that is only ever
+# a network's or a server room's; or a machine spoken of as one's own ("our servers",
+# "which switch"). `server` alone is not one: a model server is Forge's.
+GEAR_WORDS_RE = re.compile(
+    r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\w)|(?<![\w:])(?:[0-9a-f]{1,4}:){2,}[0-9a-f:]*/\d{1,3}\b"
+    r"|\b(?:sub-?nets?|vlans?|cidr|dhcp|bgp|ospf|vrrp|lacp|firewalls?|port[- ]forward\w*|switch ?ports?|access points?|uplinks?|routing table"
+    r"|(?:default|static) routes?|mac addresses|ip address(?:es)?|name ?servers?|dns (?:records?|zones?|servers?|names?)|reverse prox(?:y|ies)"
+    r"|hypervisors?|proxmox|vcenter|vsphere|esxi|hyper-v|xcp-ng|truenas|synology|opnsense|pfsense|fortigate|vyos|mikrotik|routeros|unifi|omada"
+    r"|idrac|ilo|ipmi|bmc|redfish|zfs|zpools?|raid|ceph|failed disks?|hot spares?|patch panel|pdus?|server room|data ?cent(?:er|re)s?|racks?)\b", re.I)
+OWN_GEAR_RE = re.compile(
+    r"\b(?:my|our|the|which|what|all|both|every|each|any|these|those) (?:\w+ )?(?:servers?|hosts?|machines?|containers?|vms?|virtual machines?|nodes?|"
+    r"switch(?:es)?|routers?|gateways?|ups(?:es)?|backups?|certificates?|certs?)\b",
+    re.I)
+#: What makes `server`, `running` and `start` Forge's words beside a network's.
+MODEL_WORDS_RE = re.compile(r"\b(?:cookbook|forge|vllm|sglang|mlx|llama\S*|ollama|lm studio|models?|qwen\S*|gemma\S*|mistral\S*|minimax\S*|gpu box|presets?|"
+                            r"hugging ?face|gguf|quant\w*)\b", re.I)
+
+
+def asks_about_gear(text: str) -> bool:
+    """`B2905`. True when the request is about machines or networks."""
+    return bool(GEAR_WORDS_RE.search(str(text or "")) or OWN_GEAR_RE.search(str(text or "")))
 
 
 
@@ -1036,6 +1059,9 @@ class ToolIndex:
             # `B1878`: and the one that reads, tests and explains the
             # workflows that exist — offered on such a turn only.
             base.add("manage_workflows")
+        # `B2905`: machines and networks, by their own words.
+        if asks_about_gear(ql):
+            base.update({"infra", "host"})
         # `B503`: a session verb and a session noun with words between them.
         if ToolIndex._SESSION_NOUN_RE.search(ql):
             base.update(ToolIndex._SESSION_TOOLS)

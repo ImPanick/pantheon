@@ -837,7 +837,8 @@ FUNCTION_TOOL_SCHEMAS = [
             "description": (
                 "The person's own map of their infrastructure, by the names they use. list; show one; check that one is up (no name: "
                 "everything); add or update from what the person says, outermost first; undo your last "
-                "change; remove (asks them). Give only what they said: anything else waits for their yes. "
+                "change; remove (asks them). addresses: split a network, size networks, or find a free address, "
+                "worked out exactly: use it, never do it in your head. Give only what they said: anything else waits for their yes. "
                 "Never a login: they link one on the Network page. read: a GET to a thing's web API, "
                 "signed in with its login. change: one plan across machines, which the person sees and "
                 "approves before it runs. zones: what the person drew and what of it is not in place, with how to "
@@ -848,7 +849,8 @@ FUNCTION_TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
-                               "enum": ["list", "show", "zones", "check", "read", "rehearse", "change", "add", "update",
+                               "enum": ["list", "show", "zones", "check", "read", "addresses", "rehearse", "change", "add",
+                                        "update",
                                         "undo", "remove"]},
                     "name": {"type": "string", "description": "What the person calls it."},
                     "address": {"type": "string",
@@ -864,6 +866,11 @@ FUNCTION_TOOL_SCHEMAS = [
                     "notes": {"type": "string"},
                     "new_name": {"type": "string", "description": "To rename it."},
                     "request": {"type": "string", "description": "read: like GET /api/status."},
+                    "find": {"type": "string", "description": "read: keep only the rows of a long answer that hold this word."},
+                    "network": {"type": "string", "description": "addresses: like 10.0.0.0/24. Alone: who uses it and what is free."},
+                    "parts": {"type": "integer", "description": "addresses: how many equal networks to split it into."},
+                    "sizes": {"type": "array", "items": {"type": "string"},
+                              "description": "addresses: machines each network must hold, like [\"office 100\", \"50\"]."},
                     "title": {"type": "string", "description": "change: what it gets the person."},
                     "say": {"type": "string",
                             "description": "read: one line that only looks, on the thing's console."},
@@ -915,10 +922,12 @@ FUNCTION_TOOL_SCHEMAS = [
             "description": (
                 "Ask one of the person's own machines how it is, and propose a fix. hosts lists "
                 "the hosts you may reach; verbs lists the questions a host answers; diagnose asks "
-                "one: a verb (disk, memory, processes, failed, service, journal, errors, kernel, "
-                "listening, containers, container_logs, zfs, smart, proxmox and more) and at most "
-                "one argument (a service, a container, a disk, or a time back like 6h); it only "
-                "reads. fix proposes a change: found (one line, with the evidence), steps (the "
+                "one: a verb and at most one arg; it only reads. Verbs: disk, biggest, memory, load, "
+                "failed, service, journal, errors, log_search, updates, certificates, backups, time, "
+                "timers, config, sign_ins, containers, container_logs, guests, cluster, proxmox, pods, "
+                "pools, raid, smart, mounts, interfaces, links, nic, routes, neighbours, lldp, firewall, "
+                "leases, connects (arg 10.0.0.5:443: can this machine reach it), ping, trace, lookup, "
+                "certificate, sensors, hardware, ups and more. fix proposes a change: found (one line, with the evidence), steps (the "
                 "exact commands, in order) and check (a diagnose verb that proves it worked); the "
                 "person approves it before anything runs, every time. playbooks lists a host's "
                 "named fixes; play proposes one: playbook, params (each from its listed choices) "
@@ -943,7 +952,7 @@ FUNCTION_TOOL_SCHEMAS = [
                              "description": "A host's name, when there is more than one."},
                     "verb": {"type": "string", "description": "diagnose: the question, like disk."},
                     "arg": {"type": "string",
-                            "description": "diagnose: a service, container, disk or time back, when the verb takes one."},
+                            "description": "diagnose: a service, container, disk, address, address:port or time back, when the verb takes one."},
                 },
                 "required": ["action"]
             }

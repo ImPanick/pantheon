@@ -862,6 +862,7 @@ def _skill_dump(sk) -> Dict:
         "platforms": sk.platforms,
         "requires_toolsets": sk.requires_toolsets,
         "fallback_for_toolsets": sk.fallback_for_toolsets,
+        "fits": sk.fits,
         "status": sk.status,
         "confidence": sk.confidence,
         "source": sk.source,

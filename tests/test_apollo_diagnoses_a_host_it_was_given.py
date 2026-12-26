@@ -50,8 +50,9 @@ def _run(coro):
 
 def test_every_verb_is_a_fixed_program_with_no_shell_on_linux():
     for name, verb in D.VERBS.items():
-        arg = {"unit": "nginx.service", "container": "web", "disk": "sda", "since": "6h",
-               "door": "10.0.0.5:443", None: ""}[verb.arg]
+        arg = {"unit": "nginx.service", "container": "web", "disk": "sda", "since": "6h", "word": "timeout",
+               "interface": "eth0", "target": "10.0.0.5", "address:port": "10.0.0.5:443", "folder": "var",
+               "config": "nginx", "door": "10.0.0.5:443", None: ""}[verb.arg]
         argv = D.check(name, arg, system="Linux")
         assert isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv), name
         assert argv[0] not in ("sh", "bash", "/bin/sh", "env", "sudo"), (name, argv)

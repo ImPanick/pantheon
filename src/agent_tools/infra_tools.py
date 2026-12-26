@@ -15,7 +15,10 @@ this based on conversation (like memory)"*.
   * **undo** — take back the last change made in this chat.
   * **remove** — always asks the person first (`tool_capabilities`).
   * **read** — ask a thing's own web API something, signed in with the login
-    linked to it (`src/infra_request.py`): a GET, so it only looks.
+    linked to it (`src/infra_request.py`): a GET, or a POST its maker documents as
+    only asking (`infra_gear.only_looks`). `find` keeps the rows that hold a word.
+  * **addresses** — address sums, and which address in a network is free
+    (`src/addressing.py`, `B2903`). Touches nothing.
   * **change** — a plan on the things themselves, across machines: shown whole
     on one card, carried out on a yes, checked, and put back when it fails
     (`src/infra_plan.py`, `B2727`).
@@ -35,7 +38,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from src import infra as I
 
 TOOL_NAME = "infra"
-ACTIONS = ("list", "show", "zones", "check", "read", "rehearse", "change", "add", "update", "undo", "remove")
+ACTIONS = ("list", "show", "zones", "check", "read", "addresses", "rehearse", "change", "add", "update", "undo", "remove")
 LIST_MAX = 150
 WHERE = "Settings → My infrastructure"
 _FIELDS = ("address", "port", "scheme", "path", "inside", "kind", "notes", "connects")
@@ -68,8 +71,14 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
             out["plan"] = P.parse(raw)
         except P.PlanRefused as e:
             return {}, str(e)
+    if action == "addresses":
+        net = str(raw.get("network") or raw.get("address") or raw.get("cidr") or name or "").strip()
+        if not net:
+            return {}, "`addresses` needs “network”, like 10.0.0.0/24."
+        out.pop("name", None)
+        out.update({"network": net}, **{k: raw[k] for k in ("parts", "sizes") if raw.get(k) not in (None, "", [], {})})
     if action == "read":
-        out["request"] = {k: raw[k] for k in ("request", "path", "method", "headers", "say") if raw.get(k)}
+        out["request"] = {k: raw[k] for k in ("request", "path", "method", "headers", "body", "form", "find", "say") if raw.get(k)}
     if action in ("add", "update"):
         out["data"] = {k: raw[k] for k in _FIELDS if raw.get(k) not in (None, "", [])}
         if raw.get("new_name"):
@@ -91,6 +100,8 @@ def describe(args: Dict[str, Any]) -> str:
         return f"check {name}" if name else "check everything on the map"
     if action == "undo":
         return "undo the last change to the map"
+    if action == "addresses":
+        return f"addresses in {args['network'][:60]}"
     if action in ("change", "rehearse"):
         n = len(args["plan"]["steps"])
         return ("rehearse: " if action == "rehearse" else "") + f"{args['plan']['title']} ({n} step{'s' if n != 1 else ''})"
@@ -295,7 +306,7 @@ def zones_text(owner: Optional[str], whole: List[Dict[str, Any]]) -> str:
         "tried, and only what was tried is proven.")])
 
 
-def show_text(e: Dict[str, Any], whole: List[Dict[str, Any]]) -> str:
+def show_text(e: Dict[str, Any], whole: List[Dict[str, Any]], sheets: Tuple[str, ...] = ()) -> str:
     lines = [about(e, whole)]
     if e["network"]:
         lines.append(f"Network: “{e['network']['name']}” ({e['network']['trust']})")
@@ -303,6 +314,9 @@ def show_text(e: Dict[str, Any], whole: List[Dict[str, Any]]) -> str:
         lines.append(f"Its page: {e['url']}{e['path']}")
     if e["seen"]:
         lines.append(f"Checked {e['seen'].get('at', '')}. Check again before saying it is up.")
+    if sheets:
+        lines.append("How its maker's API or commands work is in " + " and ".join(f"“{s}”" for s in sheets) + ": open it with `use_skill` before you ask it "
+                     "or change it.")
     lines.append("The way in: " + (_way_in(e, whole) or "none is set up. The person opens one on the Network page: "
                                           "“Let Apollo in” for a machine, a saved login dragged onto anything with a "
                                           "web page. Never ask for a password in the chat."))
@@ -448,12 +462,23 @@ async def run_infra(content: Any, *, owner: Optional[str], session_id: Optional[
             return {"output": list_text(whole), "exit_code": 0}
         if action == "zones":
             return {"output": await asyncio.to_thread(zones_text, owner, whole), "exit_code": 0}
+        if action == "addresses":
+            from src import addressing as A
+            from src.agent_tools.hosts_tools import _admin
+            try:
+                return {"output": await A.about(args["network"], whole, owner=owner, admin=await asyncio.to_thread(_admin, owner),
+                                                parts=args.get("parts"), sizes=args.get("sizes")), "exit_code": 0}
+            except A.AddressRefused as e:
+                return {"error": str(e), "exit_code": 1}
         entry = I.pick(whole, args["name"])
         if entry is None:
             names = ", ".join(f"“{e['name']}”" for e in whole[:30])
             return {"error": f"Nothing on the map is called “{args['name'][:I.NAME_MAX]}”."
                              + (f" It has {names}." if names else " Nothing is on it yet."), "exit_code": 1}
-        return {"output": show_text(entry, whole), "exit_code": 0}
+        from src import infra_gear as G
+        inside = [k for k in whole if k["name"] in entry["inside_names"][:1]]
+        sheets = tuple(s["name"] for s in await asyncio.to_thread(G.of, [entry, *inside], owner))
+        return {"output": show_text(entry, whole, sheets), "exit_code": 0}
     except I.InfraRefused as e:
         return {"error": e.sentence, "exit_code": 1}
 

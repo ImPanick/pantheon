@@ -72,7 +72,6 @@ def _tool(args, *, owner="ada", agent=None, shown=True):
 # ── what a model may write ───────────────────────────────────────────────────
 
 @pytest.mark.parametrize("bad,words", [
-    ({"steps": [{"on": "a", "do": "b"}]}, "needs “title”"),
     ({"title": "x"}, "needs “steps”"),
     ({"title": "x", "steps": [{"do": "b"}]}, "needs “on”"),
     ({"title": "x", "steps": [{"on": "a", "do": "b\nc"}]}, "one line"),
@@ -86,12 +85,19 @@ def _tool(args, *, owner="ada", agent=None, shown=True):
     ({"title": "x", "steps": [{"on": "a", "do": "iptables -A INPUT -j DROP"}]}, "needs “undo”"),
     ({"title": "x", "steps": [{"on": "a", "request": "POST /api/firewall/rules", "body": {}}]}, "needs “undo”"),
     ({"title": "x", "steps": [{"on": "a", "do": "b"}] * 13}, "at most 12 steps"),
-    ({"title": "x", "steps": [{"on": "a", "do": "b"}], "check": [{"on": "a", "request": "POST /x"}]}, "is a GET"),
+    ({"title": "x", "steps": [{"on": "a", "do": "b"}], "check": [{"on": "a", "request": "PUT /x"}]}, "is a GET"),
     ({"title": "x", "steps": [{"on": "a", "do": "b"}], "add": [{"name": "n", "address": "not an address"}]}, "“n”"),
 ])
 def test_a_plan_that_is_not_one_says_what_would_be(bad, words):
     args, problem = T.parse_args({"action": "change", **bad})
     assert problem and words in problem, problem
+
+
+def test_a_plan_with_no_title_is_called_by_what_it_does():
+    """Small models leave it out: with Qwen 3.5 it cost a person a yes to a card that
+    then answered “needs title”."""
+    assert P.parse({"steps": [{"on": "Rack", "do": "b", "why": "Room for the logs"}]})["title"] == "Room for the logs"
+    assert P.parse({"steps": [{"on": "Rack", "do": "b"}, {"on": "Edge", "do": "c"}, {"on": "Rack", "do": "d"}]})["title"] == "Change Rack, Edge"
 
 
 def test_the_same_step_is_read_however_it_is_written():
@@ -1187,16 +1193,47 @@ def test_the_setup_gives_the_root_account_only_where_it_was_asked_for(lab, tmp_p
 def test_only_a_person_turns_it_on_and_both_presses_are_kept(lab, shut, monkeypatch):
     web, path, h = shut["web"], shut["path"], shut["h"]
     key = web.post(path + "/look", json={"port": lab["port"]}, headers=h).json()
-    assert key["any_root"] is False
+    assert key["any_root"] is False and key["root_reads"] is True      # `B2902`: offered ticked the first time, in sight
     own = {"port": lab["port"], "key": key["keys"][0]["key"], "username": lab["me"], "secret": (lab["dir"] / "own").read_text()}
     got = web.post(path, json={**own, "any_root": True}, headers=h)
     assert got.status_code == 200, got.text
     assert next(e for e in got.json()["entries"] if e["name"] == "Rack")["host_root"] is True
-    assert web.post(path + "/look", json={"port": lab["port"]}, headers=h).json()["any_root"] is True
+    now = web.post(path + "/look", json={"port": lab["port"]}, headers=h).json()
+    assert now["any_root"] is True and now["root_reads"] is False      # what was not sent is not on
     assert web.post(path, json=own, headers=h).status_code == 200
     assert web.post(path, json={**own, "any_root": True}, headers=h).status_code == 200
     # Taken back with a login that does not work: the setup failed, the taking back did not.
     assert web.post(path, json={**own, "secret": "wrong"}, headers=h).status_code == 400
     assert web.post(path + "/look", json={"port": lab["port"]}, headers=h).json()["any_root"] is False
+    assert web.post(path, json={**own, "root_reads": True}, headers=h).status_code == 200
+    assert web.post(path + "/look", json={"port": lab["port"]}, headers=h).json()["root_reads"] is True
     acts = [a for a, _ in lab["audit"] if a.startswith("host_root")]
     assert acts == ["host_root_on", "host_root_off"] * 2 and set(acts) < set(H.HISTORY_ACTIONS)
+
+
+# ── nobody is asked to allow what can't run ──────────────────────────────────
+
+@pytest.mark.parametrize("tool,call,words", [
+    ("infra", {"action": "change", "steps": [{"on": "Rack", "do": "a", "request": "POST /b"}]}, "a command or a request, not both"),
+    ("infra", {"action": "change", "steps": [{"on": "Rak", "do": "true"}]}, "not the name of a thing on the map"),
+    ("infra", {"action": "change", "steps": [{"on": "Rack", "do": "true"}], "check": [{"on": "Edge", "request": "POST /api/firewall/rules"}]}, "can change something"),
+    ("host", {"action": "fix", "host": "rack-box", "found": "x"}, "steps"),
+    ("host", {"action": "fix", "host": "nowhere", "found": "x", "steps": ["true"]}, "nowhere"),
+])
+def test_what_could_not_run_is_said_to_the_model_and_no_card_is_shown(lab, tool, call, words):
+    """`B2907`. **Measured with Qwen 3.5, 4B and 9B, on `dev`:** three of twelve changes
+    put a card in front of the person, and their yes was answered with "Step 1 is a
+    command or a request, not both"."""
+    import src.tool_execution as TE
+    from src.agent_tools import ToolBlock
+    _, result = _run(TE.execute_tool_block(ToolBlock(tool, json.dumps(call)), owner="ada", session_id="chat-1", security_context=ToolRunSecurityContext()))
+    assert words in str(result.get("error")), result
+    assert "approval" not in json.dumps(result)
+
+
+def test_a_change_that_can_run_is_asked_as_ever(lab):
+    import src.tool_execution as TE
+    from src.agent_tools import ToolBlock
+    call = {"action": "change", "title": "x", "steps": [{"on": "Rack", "do": "true"}]}
+    _, result = _run(TE.execute_tool_block(ToolBlock("infra", json.dumps(call)), owner="ada", session_id="chat-1", security_context=ToolRunSecurityContext()))
+    assert "waits for a yes" in result["error"], result

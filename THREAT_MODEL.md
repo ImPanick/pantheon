@@ -203,8 +203,12 @@ Tailscale SSH no certificate forces the gate, so there it is every machine the t
 host it holds for every member the group lets change it. A login for a web API has whatever rights that API gives it, and Pantheon can't narrow them: link one
 that can do no more than you would let a plan do. A web API has no timer, so a request that cuts Pantheon off stays
 until someone undoes it at the machine, and the card says so. Which commands touch the network is judged by name
-(`NETWORK_WORDS`); one that hides it gets no timer. `infra read` sends GET or HEAD without a card, and a service that
-changes something on a GET would be changed by it. A step that fails is not undone itself, because its undo could take
+(`NETWORK_WORDS`); one that hides it gets no timer. `infra read` asks without a card, and what it may send is held in
+`src/infra_gear.py` (`only_looks`, `B2904`): for the makers read there, the shapes their documents give as a look (a GET on
+Palo Alto, Synology, Junos or Technitium can commit, delete or reboot, and a POST on Arista, NX-OS, Kea or Zabbix can only
+ask), and for anything else a GET whose path and query hold no word that does something. A service nobody here has read that
+changes something on an innocent GET would still be changed by it. The gate goes by the sheets that ship, never by one a
+person or a model wrote. A server's management controller is looked at and never changed. A step that fails is not undone itself, because its undo could take
 away what stood there before, and the outcome says which one it was, or that what it did is not known. What already runs
 under the person's own workstation account could watch the process that sends a login, as it could any of theirs.
 
@@ -291,6 +295,17 @@ hash-chained access audit, which Settings → Host access shows per host (*Histo
 **Not covered.** A host's root user can read or replace the gate, the guard and the sudoers drop-in
 (the owner of the machine is trusted with it). Teleport is not a backend yet. SSH signatures are
 Ed25519 until OpenSSH ships a post-quantum signature; the CA has a rollover slot for that day.
+
+**Questions that look elsewhere, and questions asked as root (`B2901`, `B2902`, `D-2026-12-26-01`).** `ping`, `connects`,
+`certificate`, `trace` and `lookup` have a machine look at one other address. The adversary is a model told to feel its way
+round a network it may not reach. Pantheon judges the address first, as it judges its own connections: never into a network
+marked untrusted, never outside what the run may reach. A name is resolved on that machine, judged as the address it stands
+for, and asked by that address, so it can't come to mean another in between. Each is one connection to one port, opened and
+closed; there is no range and no list, so a sweep is as many calls as it has ports, each in the record. *Asked as root* is
+off for a host until a person turns it on, never a tool or a token. The sudoers file then names one program with one word,
+and that program, owned by root and run isolated (`-I`), answers only the questions marked for it, by the same table, the
+same fixed arguments and no shell. What is left: someone who can sign as Pantheon's certificate authority reads on that
+host what those questions read (firewall rules, disk serials, backup logs), and changes nothing by it.
 
 ## Prompt-Injection Hardening
 

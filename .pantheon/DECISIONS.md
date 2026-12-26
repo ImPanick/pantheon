@@ -4919,3 +4919,66 @@ seconds first, so a slip of the hand starts nothing.
 A program beside Pantheon with its own way into the firewall (an MCP server somebody added), a script whose text
 doesn't show what it does, a name that only DNS turns into the firewall's address, and, in an approved plan, a shell
 that hides its command on a host with any command as root. `THREAT_MODEL.md` lists them.
+
+---
+
+## D-2026-12-26-01 — A question may be read as root, where a person ticks it, and by nothing else
+
+*Row `B2902`. The owner, 2026-12-25: "Give Apollo ALL of the tools and skills necessary for full DcOps/NetOps".*
+
+**Decided:** a host answers a fixed table of questions, and those marked in that table for it may run as root on
+a host whose person ticked *Questions may read what only root can*. The box is offered ticked when Apollo is let
+into a new machine, in sight, above the button that does it. On every host there already is, it is off.
+
+### Why
+
+Firewall rules, disk health, memory slots and backup logs answer only root, and they are most of what an operator
+looks at first. Without this, "is the disk failing?" came back as "permission denied", and the ways round it were
+worse: running the agent as root, or a card for a command that only looks.
+
+### What holds it
+
+The sudoers file names one program with one word and no wildcard. The program belongs to root, starts isolated from
+the folder and the environment it is called in, reads the question the way it always did, and answers only a marked
+one; there is no command in it to send and no path. The mark that lets it ask at all is a file the setup script makes
+and takes away with the box.
+
+### What was weighed
+
+- **Listing the commands in sudoers.** `smartctl *` as root writes to a disk; every program would need its own safe
+  form, kept in two places.
+- **Reading as root everywhere.** It grants something on machines whose people were asked about something else.
+- **The account a plan runs as root from.** It is for changes, behind a card. A look has no card, so it gets no door
+  a change could use.
+
+---
+
+## D-2026-12-26-02 — What a maker's gear takes, and what only looks there, is held in code, not told to a model
+
+*Row `B2904`. The owner, 2026-12-25: "include as much as we can"; 2026-12-24: "Dont use my examples as absolutes".*
+
+**Decided:** a sheet says how to work one maker's gear, and is text a model reads. How a login is used there and
+which requests only look are `src/infra_gear.py`, by the sheet's name, from the maker's own documents. What is not
+in it is signed in to as before, and looked at by a GET that holds no word that does something. The gate reads the
+sheets that ship and never one a person or a model wrote.
+
+### Why
+
+`read` runs without a card because it can't change anything, and that was not so: on a Palo Alto a GET commits, on a
+Synology it restarts the box, on Junos and Technitium it deletes. The other way round, an Arista, a Nexus, a Kea and a
+Zabbix answer no question without a POST, so a model that did as told got nowhere. Neither can be left to a sentence
+in a prompt. A session's token is made, carried and ended here for the same reason: a model that signs in itself sees
+what it signs in with.
+
+### What was weighed
+
+- **A plugin or a vendor's SDK for each.** Forty dependencies and their updates, some of them not free, to send
+  requests this product can already send.
+- **Sheets in every prompt.** 41 of them are 110,000 characters. Each comes with the thing it fits, when it is named:
+  two at most, under 3,000 characters each.
+- **Refusing every POST in `read`.** Safe, and it leaves the most common switches in data centers unreadable.
+
+### What stays
+
+The sheets were read in the documents and tried against stand-ins that answer as those say. A real box can differ by
+version. A sheet names the version it was read in so that a wrong answer can be traced.

@@ -136,7 +136,8 @@ from src.interactive_gate import bind_tool_call_started_by  # `B1061`
 # time (`test_tool_policy.test_guide_only_skips_tool_retrieval` stands that
 # module in with one that refuses to be asked). `tool_index` imports nothing
 # of this module's, so there is no cycle.
-from src.tool_index import asks_for_a_workflow
+from src.tool_execution import cannot_run
+from src.tool_index import GEAR_WORDS_RE, MODEL_WORDS_RE, asks_about_gear, asks_for_a_workflow
 from src.agent_tools import (
     parse_tool_blocks,
     strip_tool_blocks,
@@ -1119,6 +1120,8 @@ _DOMAIN_TOOL_MAP = {
     # reads, tests and explains the workflows that exist — on such a turn
     # only (`tool_index.ON_REQUEST_ONLY`).
     "workflows": {"manage_tasks", "manage_workflows"},
+    # `B2905`. The person's machines and networks: the map, and asking a host itself.
+    "gear": {"infra", "host"},
 }
 
 _WORKSPACE_TERMINUS_TOOLS = (
@@ -1981,6 +1984,9 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "add and update (name, address, port, inside: what it runs in, kind, connects, scheme, path, "
         "notes — only what the person said about their machines, outermost first), undo (your last "
         "change in this chat), remove (name; asks them). Never a login or a password.\n"
+        "addresses works out networks exactly, so never do it in your head: "
+        '{"action": "addresses", "network": "10.0.0.0/22", "parts": 4} splits it, "sizes": [100, 50] fits networks to '
+        "that many machines, and the network alone says who uses it and which addresses are free.\n"
         "A thing with a console: read with “say”, one line that only looks. rehearse types a plan's “type” lines on a spare like it, "
         "and only then can change type them on the thing.\n"
         "read asks a thing's own web API, signed in with its login: "
@@ -3369,7 +3375,9 @@ def _looks_like_workspace_coding_request(text: str) -> bool:
     return bool(_WORKSPACE_CODE_ACTION_RE.search(text) and _WORKSPACE_CODE_TARGET_RE.search(text))
 
 
-def _looks_like_local_computer_request(text: str) -> bool:
+def _looks_like_local_computer_request(text: str, *, named: bool = True) -> bool:
+    """Whether the words point at this computer, or, with `named`, at one by a name
+    after "on" or "from"."""
     text = str(text or "")
     if not text.strip():
         return False
@@ -3379,7 +3387,7 @@ def _looks_like_local_computer_request(text: str) -> bool:
             # One of the first two alternatives: an explicit "this computer" /
             # "local machine". Those say what they mean.
             return True
-        if word in _NOT_A_MACHINE_AFTER_ON:
+        if not named or word in _NOT_A_MACHINE_AFTER_ON:
             continue
         if _DATE_AFTER_WORD_RE.match(text[m.end():]):
             # "on Thursday 20th", "from Friday 3" — a date, whatever the word.
@@ -3668,6 +3676,16 @@ def _assistant_requested_followup(messages: List[Dict]) -> bool:
     return False
 
 
+def _about_gear(domains: Set[str], text: str, *, on_the_map: bool = False) -> Set[str]:
+    """`B2905`. The domains of a turn about the person's machines. Beside a name on
+    their map, or a network's own words, "server", "running" and "start" are Forge's
+    only where a model is spoken of too: such a turn was offered thirteen tools for
+    serving models, most of what a small model's window has room for. "Is the server
+    running" by itself may be either, and keeps both."""
+    plainly = on_the_map or GEAR_WORDS_RE.search(text)
+    return {"gear", *(d for d in domains if d != "cookbook" or not plainly or MODEL_WORDS_RE.search(text))}
+
+
 def _classify_agent_request(messages: List[Dict], last_user: str,
                             approved_plan: Optional[str] = None) -> Dict[str, object]:
     """Classify only whether this turn deserves domain tool retrieval.
@@ -3808,6 +3826,9 @@ def _classify_agent_request(messages: List[Dict], last_user: str,
     # describes one by its event. (Imported at the top of this module.)
     if asks_for_a_workflow(q):
         domains.add("workflows")
+    # `B2905`. The same test the keyword selector asks (`Law 7`).
+    if asks_about_gear(q):
+        domains = _about_gear(domains, q)
 
     # `B1414`. The second pass: the person's words said nothing about any
     # domain, so the plan they told us to execute is what this turn is about.
@@ -9090,7 +9111,10 @@ async def stream_agent_loop(
             logger.warning("the infrastructure map was not read for this turn: %s", _infra_err)
             _infra_said = []
         if _infra_said:
-            _turn_pinned_tools.add("infra")
+            # `B2905`. The map, and the machine itself; what this person may not
+            # use, or has none of, was withheld above.
+            _turn_pinned_tools.update({"infra", "host"})
+            _intent["domains"] = _about_gear(_intent.get("domains") or set(), _last_user, on_the_map=True)
         for _infra_msg in _infra_said:
             messages = _insert_before_latest_user(messages, _infra_msg)
     # `B2760`. The person asked for the VM: the work happens on its screen, where
@@ -9486,7 +9510,11 @@ async def stream_agent_loop(
                     workspace
                     and _looks_like_workspace_coding_request(_retrieval_query or _last_user)
                 )
-                or _looks_like_local_computer_request(_retrieval_query or _last_user)
+                # `B2905`. "Which rules on Quarry gateway…" names a thing on the
+                # person's map: the coding tools can't reach it, and took the place
+                # of the ones that can.
+                or _looks_like_local_computer_request(
+                    _retrieval_query or _last_user, named="gear" not in (_intent.get("domains") or set()))
             )
             and not _active_document_relevant
             and not active_email
@@ -13046,6 +13074,30 @@ async def stream_agent_loop(
                         "command": cmd_display,
                         "reason": reason,
                         "policy": "not_available",
+                        **_command_fields(cmd_display, full_command),
+                        **block_effects,
+                    })
+                    + "\n\n"
+                )
+            elif (
+                not security_decision.allowed
+                and block.tool_type in ("infra", "host")
+                and (_cannot := await asyncio.to_thread(cannot_run, block, owner))
+            ):
+                # `B2907`. A plan that would be refused after the person's yes is
+                # answered now, to the model, which can put it right: no card.
+                desc = f"{block.tool_type}: BLOCKED"
+                result = {"error": _cannot, "exit_code": 1, "blocked": True, "policy": "cannot_run"}
+                yield (
+                    "data: "
+                    + json.dumps({
+                        "type": "tool_blocked",
+                        "tool": block.tool_type,
+                        "round": round_num,
+                        **_step_fields(_step_offset),
+                        "command": cmd_display,
+                        "reason": _cannot,
+                        "policy": "cannot_run",
                         **_command_fields(cmd_display, full_command),
                         **block_effects,
                     })

@@ -2362,6 +2362,25 @@ Nothing runs until you press *Go*, in any mode. If a step or a check fails, the
 steps before it are undone. When it worked, what was made is on your map, and
 *Put it back* undoes it later.
 
+**Apollo knows your gear.** Write what a thing is in its notes ("OPNsense 26", "Cisco
+Catalyst, IOS XE") and Apollo works it by its maker's own documents: how it signs in,
+where to look, how a change is saved, and how it is taken back. There are 41 sheets,
+from firewalls (OPNsense, pfSense, FortiGate, Palo Alto, VyOS, MikroTik) and switches
+with a web API (Arista, Cisco IOS XE and NX-OS, Aruba CX, Juniper, UniFi, Omada) to
+hypervisors, storage, backup, DNS and DHCP, monitoring and server controllers. Each says
+which version of the documents it was read in and the day. Gear with no sheet works too:
+Apollo looks before it plans, as with anything. A login is used the way the maker wants:
+a key in its own header, or a session that is opened, used and closed.
+
+**A look can't change anything.** On some gear even a plain web request can delete or
+restart something. Apollo's looking is held to what each maker documents as a look, and
+to harmless words on gear without a sheet. Anything else has to be in a plan. A server's
+own controller (iDRAC, iLO and others) is only ever looked at from here.
+
+**Addresses.** Ask *"split 10.0.0.0/22 into four"*, *"I need room for 100, 50 and 10
+machines"* or *"which address is free?"*. The sums are worked out, not guessed, and a free
+address is one that nothing on your map, and no machine Apollo may ask there, has seen.
+
 **So a bad rule can't lock Apollo out.** A command that touches a firewall, a
 route, an interface or SSH runs with a timer on the machine itself. If Pantheon
 can't sign in again within two minutes, the machine undoes it alone. A web API has
@@ -2421,20 +2440,39 @@ Networks page allows older SSH, or that and Telnet, one device at a time, and sa
 ### Host access — Apollo asks your machines how they are
 
 Telemetry says *what* is wrong; a host says *why*. Settings → **Host access**
-lists the machines Apollo may ask, and the agent's `host` tool asks them:
-disk and inode use, memory, the busiest processes, failed services, one
-service's status or last log lines, errors logged since a time back, kernel
-warnings, listening ports, interfaces and routes, the clock, Docker
-containers and one container's logs, ZFS pools, a disk's SMART health, and a
-Proxmox cluster's resources.
+lists the machines Apollo may ask, and the agent's `host` tool asks them. There
+are 78 questions, on Linux, macOS, FreeBSD and Windows where each has an answer:
+
+- **The machine:** memory, load, processes, failed services, one service's status
+  or log, errors since a time back, kernel warnings, restarts, timers.
+- **Storage:** disks, what fills them, pools, RAID, SMART health, snapshots, mounts,
+  exports, Ceph.
+- **Network:** interfaces, links, errors, routes, neighbors, the switch port it is on
+  (LLDP), firewall rules, DHCP leases, VPN peers, BGP and OSPF, and from that machine:
+  a lookup, a ping, a trace, whether a port opens, what certificate is served.
+- **Upkeep:** updates waiting and whether a restart is due, certificates and when they
+  run out, backups and how old they are, whether a config file is valid, sign-ins.
+- **Guests:** Docker, Podman, libvirt, Proxmox, Hyper-V and Kubernetes.
+- **Hardware:** temperatures, fans, memory errors, GPUs, the UPS.
+
+Use the machine's name on your map or its name here, either works for a question. A
+machine set up before a question existed says so: run its setup script again.
 
 **It only reads, and the host is what holds it to that.** The questions are a
 table compiled into the agent on the machine (`netagent/diag.py`): Apollo
 names a question and at most one plain word (a service, a container, a disk,
 a time back like `6h`), and the host runs a fixed program with fixed flags and
-no shell. There is no command to send and no address to aim, so a diagnose
-question runs without an approval card. Changing a host is a later phase,
-behind an approval for each action.
+no shell. There is no command to send, so a question runs without an approval
+card. A few have the machine look somewhere else (`ping`, `connects`,
+`certificate`, `trace`): one address, one try, and never into a network you marked
+untrusted. Changing a host is under *Fixes* below, behind an approval for each.
+
+**What only root can read.** Firewall rules, disk health, memory slots and some
+backup logs answer only root. *Questions may read what only root can* lets the same
+fixed questions be asked as root, and nothing else: the machine's own sudoers file
+names that one program, and the program refuses a question that is not marked for it.
+It is ticked when you let Apollo into a new machine, where you can untick it, and off
+on machines set up before. Run the setup script again after changing it.
 
 **SSH certificates (the default).** Nothing to install but what the host's
 setup script installs, and no secret stored for the host. An admin first sets
