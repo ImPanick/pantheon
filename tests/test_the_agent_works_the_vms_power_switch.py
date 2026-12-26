@@ -37,7 +37,7 @@ def run(coro):
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
-    for kept in (wp._switches, wp._used, wp._seen_up):
+    for kept in (wp._switches, wp._used, wp._seen_up, wp._waking):
         kept.clear()
     told = []
     monkeypatch.setattr(wp, "_tell", lambda owner, action, scope, sid: told.append((owner, action, scope)))
@@ -272,6 +272,43 @@ def test_a_job_that_keeps_failing_cannot_keep_it_bouncing(host, monkeypatch):
     assert computer("restart")["exit_code"] == computer("restart")["exit_code"] == 0
     out = computer("restart")
     assert out["exit_code"] == 1 and "in the last hour" in out["error"] and host.machine_for(ADA).starts == 3
+
+
+def test_turning_on_what_was_turned_off_is_one_of_its_switches(host, fresh, monkeypatch):
+    """The person turns their VM off, and a job of theirs turns it on again."""
+    computer("screenshot")
+    monkeypatch.setattr(wp, "AGENT_SWITCHES", 2)
+    for _ in range(2):
+        run(wp.switch("ada", "off", by="person"))
+        assert computer("screenshot")["exit_code"] == 0
+    run(wp.switch("ada", "off", by="person"))
+    told = len(fresh)
+    out = computer("screenshot")
+    assert out["exit_code"] == 1 and "in the last hour" in out["error"], out
+    assert not host.machine_for(ADA).running() and len(fresh) == told
+    assert run(wp.switch("ada", "on", by="person"))["state"] == "on", "theirs to turn on all the same"
+
+
+def test_a_vm_that_stopped_for_being_unused_is_no_switch(host, fresh, monkeypatch):
+    monkeypatch.setattr(wp, "AGENT_SWITCHES", 1)
+    for _ in range(3):
+        assert computer("screenshot")["exit_code"] == 0
+        host.machine_for(ADA).stop()
+        wp._seen_up.clear()
+    assert computer("screenshot")["exit_code"] == 0
+
+
+def test_two_steps_that_find_it_off_are_one_switch(host, fresh, monkeypatch):
+    from src.workstation_access import workstation_for
+    computer("screenshot")
+    run(wp.switch("ada", "off", by="person"))
+    fresh.clear()
+    client, account = workstation_for("ada")
+
+    async def both():
+        return await asyncio.gather(*(wp.wake(client, account, "ada", session_id=s) for s in ("s1", "s2")))
+    assert all("turned on" in said for said in run(both()))
+    assert fresh == [("ada", "on", "machine")] and len(wp._switches[account]) == 1
 
 
 def test_switched_off_by_an_admin_is_said_and_not_turned_on(monkeypatch):

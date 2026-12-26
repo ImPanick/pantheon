@@ -39,7 +39,7 @@ import collections
 import logging
 import threading
 import time
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
 from src.jitter import sleep_jittered
 from src.workstation_client import WorkstationError
@@ -58,6 +58,7 @@ _lock = threading.Lock()
 _switches: Dict[str, Deque[float]] = {}
 _used: Dict[str, Dict[str, float]] = {}      # account -> {session: when it last worked there}
 _seen_up: Dict[Tuple[str, str], float] = {}  # (daemon, account) -> when
+_waking: Set[Tuple[str, str]] = set()        # being turned on now, for an agent's step
 
 
 # ── who is working in it ─────────────────────────────────────────────────────
@@ -75,8 +76,8 @@ def note_use(account: Optional[str], session_id: Optional[str]) -> None:
 
 
 def _others_working(account: str, session_id: Optional[str]) -> List[str]:
-    """The other chats and goals that worked in this VM just now and are still
-    running."""
+    """The other chats, goals and scheduled jobs that worked in this VM just now
+    and are still running."""
     from src import agent_runs
     now = time.monotonic()
     with _lock:
@@ -227,6 +228,9 @@ async def wake(client, account: str, owner: Optional[str], *, session_id: Option
     """Before an agent's step in it: the VM on. Empty when it already was; else
     the sentence that says it was turned on, and the person told.
 
+    Turning on what somebody turned off is a switch like any other, and counts
+    as one (`AGENT_SWITCHES`).
+
     `if_held`, for the shell and file tools: only a VM somebody turned off is
     turned on and said. One that stopped for being unused starts under their
     next call as it always has, which is no news to anyone."""
@@ -239,9 +243,20 @@ async def wake(client, account: str, owner: Optional[str], *, session_id: Option
     if now["state"] == "off" and if_held and not now["held"]:
         return ""
     if now["state"] == "off":
-        await _ask(client, account, "on", "agent")
+        # Two steps that find it off are one switch: the second waits for the
+        # same start, and the person is told once.
+        first = key not in _waking
+        if first and now["held"]:
+            _count(account)
+        _waking.add(key)
+        try:
+            await _ask(client, account, "on", "agent")
+        finally:
+            if first:
+                _waking.discard(key)
         said = "The VM was off, so it was turned on; the person has been told."
-        await asyncio.to_thread(_tell, owner, "on", now["scope"], session_id)
+        if first:
+            await asyncio.to_thread(_tell, owner, "on", now["scope"], session_id)
     with _lock:
         _seen_up[key] = time.monotonic()
     return said

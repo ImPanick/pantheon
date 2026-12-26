@@ -118,8 +118,8 @@ resolver the container was given.
 and round with no card, and the person gets a notice each time. *The adversary* is a page or a mail the agent reads
 that tells it to cut the power. What bounds it: the account is the one the run is for, and nothing in the call names
 another; a machine several people share is never switched, only that person's desktop; it is refused while the person
-holds the screen, while a command runs, and while another chat, goal or background job of theirs works in the VM; open
-windows are named before they are closed; six switches an hour; a shutdown is a clean one and the disk is kept; and a
+holds the screen, while a command runs, and while another chat, goal, scheduled or background job of theirs works in the VM; open
+windows are named before they are closed; six switches an hour, turning on what was turned off among them; a shutdown is a clean one and the disk is kept; and a
 VM whose image starts fresh at every boot is not switched by an agent at all, since that would erase it. *Not covered*:
 an unsaved document in a window the agent decided was done with. A person who wants a card for it sets *Ask* in their
 tool rules, or a rung that asks every time, and both still apply. The feature switched off by an admin is not "off" in
