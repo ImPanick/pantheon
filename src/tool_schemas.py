@@ -2310,7 +2310,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "body": {"type": "string", "description": "Email body text"},
                     "cc": {"type": "string", "description": "CC recipients, comma-separated"},
                     "bcc": {"type": "string", "description": "BCC recipients, comma-separated"},
-                    "send_at": {"type": "string", "description": "When to send it, to send later: ISO 8601 with the user's UTC offset, e.g. 2030-01-31T09:00:00-05:00. Leave out to send now"},
+                    "send_at": {"type": "string", "description": "Send later, at this time: ISO 8601 with UTC offset"},
                     "account": {"type": "string", "description": "Optional account name/email/id from list_email_accounts, e.g. Gmail or user@example.com"},
                 },
                 "required": ["to", "subject", "body"]
@@ -2398,7 +2398,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "body": {"type": "string", "description": "Reply body text"},
                     "reply_all": {"type": "boolean", "description": "Reply to all recipients rather than only the sender (default: false)", "default": False},
                     "folder": {"type": "string", "description": "IMAP folder (default: INBOX)", "default": "INBOX"},
-                    "send_at": {"type": "string", "description": "When to send it, to send later: ISO 8601 with the user's UTC offset, e.g. 2030-01-31T09:00:00-05:00. Leave out to send now"},
+                    "send_at": {"type": "string", "description": "Send later, at this time: ISO 8601 with UTC offset"},
                     "account": {"type": "string", "description": "Optional account name/email/id from list_email_accounts, especially when the UID came from a non-default mailbox"},
                 },
                 "required": ["uid", "body"]
