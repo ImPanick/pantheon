@@ -197,8 +197,10 @@ def describe_action(args: Dict[str, Any]) -> str:
     if action == SCREENSHOT:
         return "screenshot"
     if action in POWER:
-        return {"power_status": "check whether the VM is on", "power_on": "turn the VM on",
+        said = {"power_status": "check whether the VM is on", "power_on": "turn the VM on",
                 "power_off": "turn the VM off", "restart": "restart the VM"}[action]
+        closes = args.get("anyway") is True and action in ("power_off", "restart")
+        return said + (", closing whatever is open in it" if closes else "")
     if args.get("mark") is not None:
         named = f" “{args['mark_name']}”" if args.get("mark_name") else ""
         at = f" at {_point(args)}" if args.get("x") is not None else ""

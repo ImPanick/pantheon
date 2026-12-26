@@ -490,6 +490,8 @@ def test_a_command_the_person_allowed_is_sent_without_asking_again(host):
 
 def test_the_card_says_what_it_does():
     assert command_line(json.dumps({"action": "reboot"})) == "restart the VM"
+    assert command_line(json.dumps({"action": "restart", "anyway": True})) == (
+        "restart the VM, closing whatever is open in it")
     assert command_line(json.dumps({"action": "power_on", "screen": "phone"})) == "turn the VM on"
 
 
