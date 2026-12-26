@@ -2,10 +2,11 @@
 # routes/personal_routes.py
 """Routes for personal documents management."""
 import asyncio
+import hashlib
 import os
 import logging
 import shutil
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Tuple
 from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, File, Depends
 from fastapi.concurrency import run_in_threadpool
 from src.request_models import DirectoryRequest
@@ -68,9 +69,22 @@ def _merge_skips(*reports) -> List[Dict[str, str]]:
             out.append({"path": path, "reason": entry.get("reason")})
     return out
 
+def _safe_folder_name(owner: str | None) -> str:
+    """The folder-safe form of a name. Not one person's: `ann lee` and
+    `ann_lee` have the same one, and so does every name with no ASCII in it."""
+    return secure_filename((owner or "local").strip())[:80] or "local"
+
+
 def _personal_upload_dir_for_owner(owner: str | None, *, create: bool = True) -> str:
-    """Return the per-owner upload directory used for direct RAG uploads."""
-    owner_segment = secure_filename((owner or "local").strip())[:80] or "local"
+    """Return the per-owner upload directory used for direct RAG uploads.
+
+    One person's and nobody else's: a name that is its own safe form is the
+    folder's name, and any other gets its safe form and a hash of the name,
+    joined by a character no safe form can hold."""
+    name = (owner or "local").strip() or "local"
+    owner_segment = _safe_folder_name(name)
+    if owner_segment != name:
+        owner_segment += "~" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]
     upload_dir = os.path.abspath(os.path.join(UPLOADS_DIR, owner_segment))
     base_abs = os.path.abspath(UPLOADS_DIR)
     if os.path.commonpath([upload_dir, base_abs]) != base_abs:
@@ -146,6 +160,115 @@ def _remove_empty_tree(path: str) -> None:
         pass
 
 
+def _account_names() -> List[str]:
+    try:
+        from src.auth_manager_access import shared_auth_manager
+        return [str(u.get("username") or "") for u in shared_auth_manager().list_users()]
+    except Exception as e:  # noqa: BLE001 — no accounts to read: single-user, or before setup
+        logger.debug("no account list to compare upload folders with: %s", e)
+        return []
+
+
+def upload_folder_sharers(directory: str, *, but: Iterable[str] = ()) -> List[str]:
+    """The accounts, other than *but*, whose uploads may be in *directory*
+    because its name is the safe form of theirs. The account it is the own
+    folder of comes first."""
+    directory = os.path.abspath(directory)
+    if os.path.dirname(directory) != os.path.abspath(UPLOADS_DIR):
+        return []
+    folder = os.path.basename(directory)
+    but = set(but)
+    return sorted((n for n in _account_names() if n and n not in but and _safe_folder_name(n) == folder),
+                  key=lambda n: (n != folder, n))
+
+
+class _UploadFolder(NamedTuple):
+    path: str
+    files: List[str]     # this person's
+    untold: List[str]    # may be theirs or another account's: nothing says which
+    whole: bool          # nobody else's file is, or could be, in it
+    sharers: List[str]   # the other accounts that have, or may have, files in it
+
+
+def personal_upload_folders(owner: str, *, personal_docs_manager: Any = None, rag_manager: Any = None,
+                            also: Iterable[str] = ()) -> List[_UploadFolder]:
+    """Where *owner*'s uploads are, and which files there are theirs: their own
+    folder, and the one named by the safe form of their name, which is where
+    uploads were kept before each person had their own. In a folder another
+    account's name leads to as well, a file is theirs when the record of
+    uploads or its chunks in the index say so. *also* is a name this same
+    person has too (a rename under way)."""
+    me = {owner, *also}
+    own = _personal_upload_dir_for_owner(owner, create=False)
+    before = os.path.join(os.path.abspath(UPLOADS_DIR), _safe_folder_name(owner))
+    others = set(_account_names()) - me
+    out = []
+    for folder in dict.fromkeys((own, before)):
+        sharers = upload_folder_sharers(folder, but=me)
+        told: Dict[str, str] = {}
+        if sharers and callable(getattr(rag_manager, "owners_under", None)):
+            told.update(rag_manager.owners_under(folder))
+        if callable(getattr(personal_docs_manager, "owners_under", None)):
+            told.update(personal_docs_manager.owners_under(folder))
+        files, untold, theirs = [], [], set()
+        for root, _dirs, names in os.walk(folder):
+            for name in names:
+                path = os.path.join(root, name)
+                whose = told.get(path)
+                if whose in me:
+                    files.append(path)
+                elif whose in others:
+                    theirs.add(whose)
+                elif not sharers:
+                    files.append(path)      # unrecorded, or of an account that is gone
+                elif not whose:
+                    untold.append(path)
+        sharers += sorted(theirs - set(sharers))
+        out.append(_UploadFolder(folder, files, untold, not sharers, sharers))
+    return out
+
+
+def erase_personal_uploads(owner: str, *, personal_docs_manager: Any = None, rag_manager: Any = None) -> int:
+    """Remove *owner*'s uploads, their chunks and their folder. A folder other
+    accounts have files in keeps everything that is not known to be
+    *owner*'s. Answers how many files went."""
+    pdm, rag, removed = personal_docs_manager, rag_manager, 0
+    for folder in personal_upload_folders(owner, personal_docs_manager=pdm, rag_manager=rag):
+        if not os.path.isdir(folder.path):
+            continue
+        if folder.whole:
+            if callable(getattr(rag, "remove_directory", None)):
+                rag.remove_directory(folder.path)
+            if folder.path in getattr(pdm, "indexed_directories", []):
+                pdm.remove_directory(folder.path)
+            shutil.rmtree(folder.path)
+            removed += len(folder.files)
+            continue
+        for path in folder.files:
+            if callable(getattr(rag, "delete_by_source", None)):
+                rag.delete_by_source(path)
+            os.remove(path)
+            removed += 1
+        _leave_shared_folder(folder, (owner,), pdm)
+    if removed and callable(getattr(pdm, "own_files", None)):
+        pdm.own_files({})       # drops the records of the files that are gone
+        pdm.name_files({})
+        if pdm.index_built:
+            pdm.refresh_index()
+    return removed
+
+
+def _leave_shared_folder(folder: _UploadFolder, names: Iterable[str], pdm: Any) -> None:
+    """After one person's files left a folder others have files in: it goes
+    when it is empty, and is another sharer's when it was listed as theirs."""
+    _remove_empty_tree(folder.path)
+    if not os.path.isdir(folder.path):
+        if folder.path in getattr(pdm, "indexed_directories", []):
+            pdm.remove_directory(folder.path)
+    elif getattr(pdm, "directory_owners", {}).get(folder.path) in set(names):
+        pdm.give_directory(folder.path, folder.sharers[0])
+
+
 def rename_personal_upload_owner(
     old_owner: str,
     new_owner: str,
@@ -153,34 +276,51 @@ def rename_personal_upload_owner(
     personal_docs_manager: Any = None,
     rag_manager: Any = None,
 ) -> Dict[str, Any]:
-    """Move direct personal uploads and rewrite RAG owner metadata on user rename."""
-    old_dir = _personal_upload_dir_for_owner(old_owner, create=False)
+    """Move direct personal uploads and rewrite RAG owner metadata on user rename.
+    In a folder another account has files in, only this person's are moved."""
+    pdm = personal_docs_manager
+    folders = personal_upload_folders(old_owner, personal_docs_manager=pdm, rag_manager=rag_manager,
+                                      also=(new_owner,))
+    old_dir = folders[0].path
     new_dir = _personal_upload_dir_for_owner(new_owner, create=False)
     path_map: Dict[str, str] = {}
     moved_files = 0
 
-    if os.path.isdir(old_dir) and old_dir != new_dir:
-        os.makedirs(new_dir, exist_ok=True)
-        for root, _dirs, files in os.walk(old_dir):
-            rel_root = os.path.relpath(root, old_dir)
-            target_root = new_dir if rel_root == "." else os.path.join(new_dir, rel_root)
-            os.makedirs(target_root, exist_ok=True)
-            for filename in files:
-                source = os.path.abspath(os.path.join(root, filename))
-                target = _unique_existing_target(os.path.abspath(os.path.join(target_root, filename)))
-                shutil.move(source, target)
-                path_map[source] = target
-                moved_files += 1
-        _remove_empty_tree(old_dir)
+    for folder in folders:
+        if folder.untold:
+            logger.warning("%d file(s) in %s stay there: two accounts' uploads share the folder and nothing "
+                           "says whose they are", len(folder.untold), folder.path)
+        if folder.path == new_dir:
+            continue
+        for source in folder.files:
+            target = os.path.join(new_dir, os.path.relpath(source, folder.path))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            target = _unique_existing_target(target)
+            shutil.move(source, target)
+            path_map[source] = target
+            moved_files += 1
+        if folder.whole:
+            _remove_empty_tree(folder.path)
 
-    if personal_docs_manager is not None:
-        rename_directory = getattr(personal_docs_manager, "rename_directory", None)
-        if callable(rename_directory):
-            rename_directory(old_dir, new_dir, path_map=path_map)
+    if pdm is not None:
+        rename_directory = getattr(pdm, "rename_directory", None)
+        for folder in folders:
+            if folder.whole and callable(rename_directory):
+                rename_directory(folder.path, new_dir, path_map=path_map)
+            elif folder.path in getattr(pdm, "indexed_directories", []):
+                # The folder stays listed for the others; this person's own
+                # is listed beside it, and what is recorded by path follows.
+                if any(source in path_map for source in folder.files):
+                    pdm.add_directory(new_dir, index=False, owner=new_owner)
+                    pdm.rename_directory(new_dir, new_dir, path_map=path_map)
+                if folder.path != new_dir:
+                    _leave_shared_folder(folder, (old_owner,), pdm)
         # `B1639`: the folders recorded as theirs, refilled under the new name.
-        rename_folders_owner = getattr(personal_docs_manager, "rename_owner", None)
+        rename_folders_owner = getattr(pdm, "rename_owner", None)
         if callable(rename_folders_owner):
             rename_folders_owner(old_owner, new_owner)
+        if path_map and callable(getattr(pdm, "own_files", None)):
+            pdm.own_files(dict.fromkeys(path_map.values(), new_owner))
 
     rag_result = None
     if rag_manager is not None:
@@ -190,7 +330,7 @@ def rename_personal_upload_owner(
                 old_owner,
                 new_owner,
                 path_map=path_map,
-                path_prefixes=[(old_dir, new_dir)],
+                path_prefixes=[(f.path, new_dir) for f in folders if f.path != new_dir],
             )
 
     return {
@@ -464,6 +604,7 @@ def setup_personal_routes(personal_docs_manager, rag_manager, rag_available):
         total_failed = 0
         uploaded_files = []
         named: Dict[str, str] = {}   # `B1641`: stored path -> the name it was uploaded under
+        stored: List[str] = []
 
         # Chunking, embedding and the tracking update are blocking work over the
         # same vector/tracking state add_directory mutates (#5634). Take the
@@ -538,6 +679,7 @@ def setup_personal_routes(personal_docs_manager, rag_manager, rag_available):
                                 failed += 1
                         return indexed, failed, safe_name
 
+                    stored.append(file_path)
                     indexed, failed, uploaded_name = await run_in_threadpool(_index_upload)
                     total_indexed += indexed
                     total_failed += failed
@@ -554,6 +696,9 @@ def setup_personal_routes(personal_docs_manager, rag_manager, rag_available):
             # form, and gives its chunks this one again. `B1644`: recorded
             # before the folder is tracked, because tracking a new folder
             # builds the listing, which names each upload from this record.
+            own_files = getattr(personal_docs_manager, "own_files", None)
+            if stored and user and callable(own_files):
+                await run_in_threadpool(own_files, dict.fromkeys(stored, user))
             name_files = getattr(personal_docs_manager, "name_files", None)
             if named and callable(name_files):
                 await run_in_threadpool(name_files, named)
@@ -589,29 +734,28 @@ def setup_personal_routes(personal_docs_manager, rag_manager, rag_available):
                 # Remove chunks from RAG vector store (best-effort)
                 removed = 0
                 rag = _rag()
+                # The caller's own uploads, read before the chunks that may
+                # say whose a file is are gone. The folder is resolved and the
+                # file is not, so a link out of it is never followed.
+                target = os.path.realpath(filepath)
+                theirs = any(
+                    target == os.path.join(os.path.realpath(os.path.dirname(f)), os.path.basename(f))
+                    for folder in personal_upload_folders(
+                        owner, personal_docs_manager=personal_docs_manager, rag_manager=rag)
+                    for f in folder.files)
                 if rag:
                     try:
                         removed = rag.delete_by_source(filepath)
                     except Exception as e:
                         logger.warning(f"RAG removal failed for {filepath}: {e}")
 
-                # Delete file from disk if it's in the caller's own uploads dir.
-                # Scope to the per-owner subdir, not the shared uploads root, so one
-                # admin can't delete another user's personal files by path.
+                # Delete file from disk if it's the caller's own upload, not
+                # merely under the shared uploads root, so one admin can't
+                # delete another user's personal files by path.
                 deleted_from_disk = False
-                try:
-                    abs_target = os.path.realpath(filepath)
-                    base_abs = os.path.realpath(_personal_upload_dir_for_owner(owner, create=False))
-                    in_uploads = (
-                        abs_target == base_abs
-                        or os.path.commonpath([abs_target, base_abs]) == base_abs
-                    )
-                except ValueError:
-                    # commonpath raises on mixed drives / non-comparable paths
-                    in_uploads = False
-                if in_uploads and abs_target != base_abs:
+                if theirs:
                     try:
-                        os.remove(abs_target)
+                        os.remove(target)
                         deleted_from_disk = True
                     except FileNotFoundError:
                         pass  # already gone — race with another request or cleanup

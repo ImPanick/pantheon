@@ -6,6 +6,7 @@ Registry of built-in automation actions that can be executed by the task
 scheduler without needing an LLM call.
 """
 
+import asyncio
 import logging
 import os
 import json
@@ -940,8 +941,8 @@ async def action_consolidate_memory(owner: str, **kwargs) -> Tuple[str, bool]:
             # what this run read; one added, edited or deleted meanwhile stays
             # as it is. The strict read: an unreadable store is not written.
             tidied = {m.get("id"): m for m in all_memories}
-            current = []
-            for row in manager.load_all_for_update():
+            stored, current = manager.load_all_for_update(), []
+            for row in stored:
                 rid = row.get("id")
                 if read_as.get(rid) != (row.get("text"), row.get("category")):
                     current.append(row)
@@ -951,7 +952,8 @@ async def action_consolidate_memory(owner: str, **kwargs) -> Tuple[str, bool]:
                     continue
                 row["text"], row["category"] = mine.get("text"), mine.get("category")
                 current.append(row)
-            manager.save(current)
+            stored[:] = current
+            manager.save(stored)
             if ai_used:
                 reasons = ai_reasons[:3]
                 reason_text = f": {'; '.join(reasons)}" if reasons else ""
@@ -1363,9 +1365,9 @@ async def action_email_auto_translate(owner: str, **kwargs) -> Tuple[str, bool]:
                 break
             imap = None
             try:
-                imap = _imap_connect(acct.id, owner=owner)
-                imap.select("INBOX", readonly=True)
-                status, data = imap.uid("SEARCH", None, f'(SINCE {since})')
+                imap = await asyncio.to_thread(_imap_connect, acct.id, owner=owner)
+                await asyncio.to_thread(imap.select, "INBOX", readonly=True)
+                status, data = await asyncio.to_thread(imap.uid, "SEARCH", None, f'(SINCE {since})')
                 if status != "OK" or not data or not data[0]:
                     continue
                 uids = list(reversed(data[0].split()))[:50]
@@ -1373,7 +1375,7 @@ async def action_email_auto_translate(owner: str, **kwargs) -> Tuple[str, bool]:
                     if processed >= max_process:
                         break
                     uid = uid_b.decode("utf-8", errors="ignore") if isinstance(uid_b, bytes) else str(uid_b)
-                    status, msg_data = imap.uid("FETCH", uid, "(RFC822)")
+                    status, msg_data = await asyncio.to_thread(imap.uid, "FETCH", uid, "(RFC822)")
                     if status != "OK" or not msg_data:
                         continue
                     raw = None
@@ -1431,7 +1433,7 @@ async def action_email_auto_translate(owner: str, **kwargs) -> Tuple[str, bool]:
             finally:
                 if imap:
                     try:
-                        imap.logout()
+                        await asyncio.to_thread(imap.logout)
                     except Exception:
                         pass
 
@@ -2109,33 +2111,39 @@ async def action_daily_brief(owner: str, **kwargs) -> Tuple[str, bool]:
         recent_subjects: list[tuple[str, str]] = []
         try:
             import email as _email
-            conn = _imap_connect(None)
-            try:
-                conn.select("INBOX", readonly=True)
-                status, data = conn.uid("SEARCH", None, "UNSEEN")
-                uids = (data[0].split() if status == "OK" and data and data[0] else [])
-                unread_count = len(uids)
-                # Grab headers for the most recent 5 unread (UIDs increase with arrival)
-                for uid in uids[-5:][::-1]:
-                    try:
-                        _, msg_data = conn.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])")
-                        if not msg_data or not msg_data[0]:
-                            continue
-                        hdr = msg_data[0][1] if isinstance(msg_data[0], tuple) else msg_data[0]
-                        parsed = _email.message_from_bytes(hdr)
-                        subject = _decode_header(parsed.get("Subject") or "") or "(no subject)"
-                        from_raw = _decode_header(parsed.get("From") or "") or "?"
-                        # Extract just the display name if "Name <addr>" form
-                        if "<" in from_raw:
-                            name = from_raw.split("<", 1)[0].strip().strip('"') or from_raw
-                        else:
-                            name = from_raw
-                        recent_subjects.append((name, subject))
-                    except Exception as fe:
-                        logger.debug(f"daily_brief: header fetch for uid {uid} failed: {fe}")
-            finally:
-                try: conn.logout()
-                except Exception: pass
+
+            def _read_inbox() -> tuple[int, list[tuple[str, str]]]:
+                # The person's own mailbox, so the lookup is told whose.
+                found: list[tuple[str, str]] = []
+                conn = _imap_connect(None, owner=owner or "")
+                try:
+                    conn.select("INBOX", readonly=True)
+                    status, data = conn.uid("SEARCH", None, "UNSEEN")
+                    uids = (data[0].split() if status == "OK" and data and data[0] else [])
+                    # Grab headers for the most recent 5 unread (UIDs increase with arrival)
+                    for uid in uids[-5:][::-1]:
+                        try:
+                            _, msg_data = conn.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])")
+                            if not msg_data or not msg_data[0]:
+                                continue
+                            hdr = msg_data[0][1] if isinstance(msg_data[0], tuple) else msg_data[0]
+                            parsed = _email.message_from_bytes(hdr)
+                            subject = _decode_header(parsed.get("Subject") or "") or "(no subject)"
+                            from_raw = _decode_header(parsed.get("From") or "") or "?"
+                            # Extract just the display name if "Name <addr>" form
+                            if "<" in from_raw:
+                                name = from_raw.split("<", 1)[0].strip().strip('"') or from_raw
+                            else:
+                                name = from_raw
+                            found.append((name, subject))
+                        except Exception as fe:
+                            logger.debug(f"daily_brief: header fetch for uid {uid} failed: {fe}")
+                    return len(uids), found
+                finally:
+                    try: conn.logout()
+                    except Exception: pass
+
+            unread_count, recent_subjects = await asyncio.to_thread(_read_inbox)
         except Exception as ee:
             logger.debug(f"daily_brief: email fetch failed: {ee}")
 
@@ -3551,6 +3559,7 @@ async def action_cookbook_serve(
     from pathlib import Path
     from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN
     from core.atomic_io import atomic_write_json
+    from core.shared_store import holding
 
     headers = {INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN}
     try:
@@ -3709,56 +3718,57 @@ async def action_cookbook_serve(
     # state, so the Forge tab never shows it. We do the write here.
     if sid:
         try:
-            # Re-read fresh (the route may have updated state already).
-            try:
-                fresh = json.loads(state_path.read_text(encoding="utf-8"))
-            except Exception:
-                fresh = {}
-            if not isinstance(fresh, dict):
-                fresh = {}
-            tasks = fresh.get("tasks") if isinstance(fresh.get("tasks"), list) else []
-            existing = next(
-                (t for t in tasks if isinstance(t, dict) and t.get("sessionId") == sid),
-                None,
-            )
-            if existing is None:
-                display_name = repo_id.split("/")[-1] if "/" in repo_id else repo_id
-                ssh_port = str(srv.get("port") or cfg.get("ssh_port") or "")
-                platform = str(srv.get("platform") or cfg.get("platform") or "linux")
-                placeholder = (
-                    f"Launched by scheduled task {task_name!r} — waiting for tmux output…\n"
-                    f"  session: {sid}\n"
-                    f"  target:  {host or 'local'}\n"
-                    f"  cmd:     {cmd[:200]}{'…' if len(cmd) > 200 else ''}"
+            with holding(state_path):
+                # Re-read fresh (the route may have updated state already).
+                try:
+                    fresh = json.loads(state_path.read_text(encoding="utf-8"))
+                except Exception:
+                    fresh = {}
+                if not isinstance(fresh, dict):
+                    fresh = {}
+                tasks = fresh.get("tasks") if isinstance(fresh.get("tasks"), list) else []
+                existing = next(
+                    (t for t in tasks if isinstance(t, dict) and t.get("sessionId") == sid),
+                    None,
                 )
-                existing = {
-                    "id": sid,
-                    "sessionId": sid,
-                    "name": display_name,
-                    "modelId": repo_id,
-                    "type": "serve",
-                    "status": "running",
-                    "output": placeholder,
-                    "ts": int(_time.time() * 1000),
-                    "payload": {"repo_id": repo_id, "remote_host": host or "", "_cmd": cmd},
-                    "remoteHost": host or "",
-                    "sshPort": ssh_port or "",
-                    "platform": platform or "linux",
-                    "_serveReady": False,
-                    "_endpointAdded": bool(endpoint_id),
-                }
-                tasks.append(existing)
-            # Stamp ownership + end-at on the task entry.
-            existing["_scheduledByTask"] = task_name or ""
-            existing["_scheduledByOwner"] = owner or ""
-            if endpoint_id:
-                existing["_endpointId"] = endpoint_id
-                existing["endpointId"] = endpoint_id
-                existing["_endpointAdded"] = True
-            if end_after_min > 0:
-                existing["_scheduledStopAtMs"] = int(_time.time() * 1000) + end_after_min * 60 * 1000
-            fresh["tasks"] = tasks
-            atomic_write_json(state_path, fresh)
+                if existing is None:
+                    display_name = repo_id.split("/")[-1] if "/" in repo_id else repo_id
+                    ssh_port = str(srv.get("port") or cfg.get("ssh_port") or "")
+                    platform = str(srv.get("platform") or cfg.get("platform") or "linux")
+                    placeholder = (
+                        f"Launched by scheduled task {task_name!r} — waiting for tmux output…\n"
+                        f"  session: {sid}\n"
+                        f"  target:  {host or 'local'}\n"
+                        f"  cmd:     {cmd[:200]}{'…' if len(cmd) > 200 else ''}"
+                    )
+                    existing = {
+                        "id": sid,
+                        "sessionId": sid,
+                        "name": display_name,
+                        "modelId": repo_id,
+                        "type": "serve",
+                        "status": "running",
+                        "output": placeholder,
+                        "ts": int(_time.time() * 1000),
+                        "payload": {"repo_id": repo_id, "remote_host": host or "", "_cmd": cmd},
+                        "remoteHost": host or "",
+                        "sshPort": ssh_port or "",
+                        "platform": platform or "linux",
+                        "_serveReady": False,
+                        "_endpointAdded": bool(endpoint_id),
+                    }
+                    tasks.append(existing)
+                # Stamp ownership + end-at on the task entry.
+                existing["_scheduledByTask"] = task_name or ""
+                existing["_scheduledByOwner"] = owner or ""
+                if endpoint_id:
+                    existing["_endpointId"] = endpoint_id
+                    existing["endpointId"] = endpoint_id
+                    existing["_endpointAdded"] = True
+                if end_after_min > 0:
+                    existing["_scheduledStopAtMs"] = int(_time.time() * 1000) + end_after_min * 60 * 1000
+                fresh["tasks"] = tasks
+                atomic_write_json(state_path, fresh)
         except Exception as e:
             logger.warning(f"cookbook_serve: state register/stamp failed: {e}")
     # Don't try to render absolute clock time in the message — the

@@ -193,11 +193,13 @@ def live(slot: Dict[str, Any], *, clock: Callable[[], float] = time.monotonic) -
 async def watching(watch: Optional[RunWatch], session_id: Optional[str] = None):
     """Run the guard beside the block, and stop it after. While it runs, the
     lead's session takes the person's words (its task chat, Apollo's `tell`),
-    which the loop drains at its next step (`agent_runs.steerable_while`)."""
-    if watch is None:
-        yield
-        return
+    which the loop drains at its next step (`agent_runs.steerable_while`).
+    A run without a guard is still a run at work (`agent_runs.is_running`)."""
     from src import agent_runs
+    if watch is None:
+        with agent_runs.running_while(session_id):
+            yield
+        return
     guard = asyncio.get_running_loop().create_task(watch.guard(asyncio.current_task()))
     try:
         with agent_runs.steerable_while(session_id):

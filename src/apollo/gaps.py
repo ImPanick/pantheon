@@ -37,6 +37,7 @@ import sys
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.background_tasks import spawn_tracked
 from src.apollo.errors import ApolloRefused
 from src.utc_clock import utcnow_naive  # `B2173`: the one clock
 
@@ -446,10 +447,10 @@ async def build(pid: str, *, data_dir: Optional[str] = None, endpoint: Optional[
 def start_build(pid: str, **kw) -> None:
     """Build in the background on the running loop."""
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         return
-    loop.create_task(build(pid, **kw))
+    spawn_tracked(build(pid, **kw))
 
 
 def retry(db, owner: str, pid: str):

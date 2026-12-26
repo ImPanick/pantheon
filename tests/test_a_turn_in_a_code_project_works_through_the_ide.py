@@ -131,7 +131,7 @@ class _Place:
         self.out = {"HEAD": branch, "refs/remotes/origin/HEAD": default}
 
     async def run(self, command, cwd, env, timeout):
-        ref = command.split()[-1].strip("'")
+        ref = command.split()[-1].rstrip(")").strip("'")
         return {"exit_code": 0, "stdout": self.out[ref] + "\n"}
 
 

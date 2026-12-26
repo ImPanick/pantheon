@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import asyncio
+import functools
 import os
 import re
 import logging
@@ -1824,6 +1825,13 @@ class Webhook(TimestampMixin, Base):
     last_triggered_at = Column(DateTime, nullable=True)
     last_status_code = Column(Integer, nullable=True)
     last_error = Column(String, nullable=True)
+    # Whose events it hears. NULL is every chat here: a webhook an admin added,
+    # and every one from before this column. An account's id is that person's
+    # own chats: one added by somebody who runs the instance and is no admin.
+    only_for_id = Column(String(36), nullable=True)
+    # Added by the agent, whose address was checked as a public one: delivery
+    # holds it to that, where a person's own may be on the LAN (`B692`).
+    public_only = Column(Boolean, nullable=True)
 
 
 # `B1467`. `UserTool` / `UserToolData` ("user-created sandboxed mini-apps")
@@ -2596,7 +2604,7 @@ class InfraRehearsal(TimestampMixin, Base):
     digest = Column(String, nullable=False, index=True)    # of the lines, the undo, the checks and what they ran on
     title = Column(String, nullable=False)
     passed = Column(Boolean, nullable=False, default=False)
-    said = Column(Text, nullable=False, default="[]")      # JSON: what each part answered
+    said = Column(Text, nullable=False, default="[]")      # JSON: {said: what each part answered, did: what each step changed}
 
 
 class GitIdentity(TimestampMixin, Base):
@@ -5038,8 +5046,8 @@ def _migrate_assign_legacy_owner():
                     m["owner"] = admin_user
                     changed = True
             if changed:
-                with open(mem_path, "w", encoding="utf-8") as f:
-                    _json.dump(memories, f, ensure_ascii=False, indent=2)
+                from core.atomic_io import atomic_write_text
+                atomic_write_text(mem_path, _json.dumps(memories, ensure_ascii=False, indent=2))
                 logger.info(f"Assigned {sum(1 for _ in memories)} legacy memories in memory.json to '{admin_user}'")
     except Exception as e:
         logger.warning(f"memory.json legacy migration failed: {e}")
@@ -5885,6 +5893,39 @@ def _column_default_sql(column, bind):
     return None
 
 
+#: The Postgres advisory lock `init_db` holds: any number no one else uses.
+_INIT_LOCK = 0x50414E5448454F4E       # "PANTHEON"
+
+
+def _one_copy_at_a_time(work):
+    """Copies of Pantheon that start together on one Postgres database make and
+    upgrade it one after another. Side by side, each saw a table missing and
+    made it, and all but the first stopped with an error. The lock is the
+    database's own and goes with the connection, so a copy that dies in the
+    middle leaves none. Nothing on SQLite, which is one copy's file."""
+    @functools.wraps(work)
+    def run(*args, **kwargs):
+        if engine.dialect.name != "postgresql":
+            return work(*args, **kwargs)
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            held = False
+            try:
+                conn.exec_driver_sql("SET lock_timeout = '300s'")
+                conn.exec_driver_sql(f"SELECT pg_advisory_lock({_INIT_LOCK})")
+                held = True
+            except Exception as exc:  # noqa: BLE001 — go on as one copy alone would
+                logger.warning("Could not wait for another copy to set the database up: %s", exc)
+            finally:
+                conn.exec_driver_sql("RESET lock_timeout")
+            try:
+                return work(*args, **kwargs)
+            finally:
+                if held:
+                    conn.exec_driver_sql(f"SELECT pg_advisory_unlock({_INIT_LOCK})")
+    return run
+
+
+@_one_copy_at_a_time
 def init_db():
     """
     Initialize the database by creating all tables.
@@ -5905,6 +5946,7 @@ def init_db():
     _migrate_add_template_scope_columns()        # `B2559`
     _migrate_add_chat_author_column()            # `B2562`
     _migrate_add_goal_handoff_column()           # `B2567`
+    _migrate_add_webhook_scope_columns()
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -6286,6 +6328,23 @@ def _migrate_add_chat_author_column(bind=None):
                 conn.execute(text("ALTER TABLE chat_messages ADD COLUMN author_id VARCHAR(36)"))
     except Exception as e:
         logging.getLogger(__name__).warning("chat author column migration failed: %s", e)
+
+
+def _migrate_add_webhook_scope_columns(bind=None):
+    """Whose events a webhook hears and where it may be delivered
+    (`webhooks.only_for_id`, `webhooks.public_only`). NULL in both is what every
+    webhook did before: every chat, and an address on the LAN allowed."""
+    bind = bind or engine
+    try:
+        if "webhooks" not in set(inspect(bind).get_table_names()):
+            return
+        with bind.begin() as conn:
+            have = {c["name"] for c in inspect(conn).get_columns("webhooks")}
+            for name, kind in (("only_for_id", "VARCHAR(36)"), ("public_only", "BOOLEAN")):
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE webhooks ADD COLUMN {name} {kind}"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("webhook scope column migration failed: %s", e)
 
 
 def _migrate_add_goal_handoff_column(bind=None):

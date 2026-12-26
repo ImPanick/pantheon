@@ -7,6 +7,7 @@ import asyncio
 import collections
 import hashlib
 import time
+from src.background_tasks import spawn_tracked
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
 # On Windows, asyncio.create_subprocess_exec/shell require the ProactorEventLoop.
@@ -56,6 +57,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Dict
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse, FileResponse
@@ -75,10 +77,13 @@ from core.api_tokens import (
     register_cache_invalidator as _register_token_cache_invalidator,
 )
 from core.middleware import (
+    ANOTHER_ORIGIN,
     SecurityHeadersMiddleware,
+    SignInBodyLimit,
     get_application_route_path,
     is_cors_preflight,
     path_is_route_or_child,
+    sent_from_another_origin,
     with_asgi_root_path,
 )
 from core.auth import AuthManager, normalize_known_username
@@ -163,9 +168,17 @@ app = FastAPI(
     redoc_url=None,
 )
 
+# ========= THE SIGN-IN DOORS' BODIES =========
+# Innermost, so its refusal is raised in the route that was reading. The doors
+# are `AUTH_EXEMPT_EXACT`, below: a method on a path, so an admin's save to a
+# path whose read is public is an ordinary route.
+app.add_middleware(SignInBodyLimit, is_door=lambda method, path: method in AUTH_EXEMPT_EXACT.get(path, ()))
+
 # ========= CORS =========
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
-allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost,http://127.0.0.1").split(",")
+allowed_origins = [o.strip() for o in
+                   os.getenv("ALLOWED_ORIGINS", "http://localhost,http://127.0.0.1").split(",")]
+_allowed_origins = frozenset(allowed_origins)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -230,10 +243,6 @@ class StaticAccessAtDebug(logging.Filter):
 
 if not any(isinstance(f, StaticAccessAtDebug) for f in logging.getLogger("uvicorn.access").filters):
     logging.getLogger("uvicorn.access").addFilter(StaticAccessAtDebug())
-
-# ========= SECURITY HEADERS MIDDLEWARE =========
-app.add_middleware(SecurityHeadersMiddleware)
-
 
 # ========= REQUEST TIMEOUT (FALLBACK FOR HUNG HANDLERS) =========
 # If a single request takes longer than REQUEST_HARD_TIMEOUT, abort it and
@@ -324,7 +333,7 @@ class _InteractiveActivityMiddleware(_BaseHTTPMiddleware):
                 await task_scheduler.stop_background_tasks_for_foreground(reason=f"foreground request {request.method} {path}")
             except Exception:
                 logging.getLogger("app.foreground_gate").debug("foreground task stop failed", exc_info=True)
-        asyncio.create_task(_stop_background())
+        spawn_tracked(_stop_background())
         async with track_interactive_request(path, request.method):
             return await call_next(request)
 
@@ -598,7 +607,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         path = get_application_route_path(request.scope)
         # A genuine CORS preflight (OPTIONS + Access-Control-Request-Method)
         # carries no credentials by design and must reach CORSMiddleware to be
-        # answered. AuthMiddleware is the outermost middleware, so gating the
+        # answered. AuthMiddleware runs before CORSMiddleware, so gating the
         # preflight on auth 401s it before CORS can respond -- which blocks
         # every cross-origin browser/WebView client before the real request
         # is sent. Let real preflights through (only OPTIONS w/ the ACRM
@@ -692,7 +701,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                             await _asyncio.to_thread(_do)
                         except Exception as _e:
                             logger.debug("Failed to update token last_used_at", exc_info=_e)
-                    _asyncio.create_task(_touch_last_used(matched_id))
+                    spawn_tracked(_touch_last_used(matched_id))
                     # Keep bearer-token callers out of normal cookie/user
                     request.state.current_user = "api"
                     request.state.api_token = True
@@ -715,6 +724,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 status_code=302,
             )
 
+        # The cookie says who; it does not say which page. A change sent from
+        # another origin with it goes no further.
+        if sent_from_another_origin(request.method, request.headers, _allowed_origins):
+            return JSONResponse(status_code=403, content={"detail": ANOTHER_ORIGIN})
+
         # Attach current username to request state for downstream routes
         request.state.current_user = auth_manager.get_username_for_token(token)
         request.state.api_token = False
@@ -733,11 +747,17 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return response
 
 app.add_middleware(AuthMiddleware)
-# `B2463`: outermost. With more than one copy, a request about tasks is
+# `B2463`: outside the sign-in check. With more than one copy, a request about tasks is
 # passed to the copy that runs them (`src/leader_forward.py`), which checks
 # who is asking itself. A no-op on SQLite.
 from src.leader_forward import ForwardToTheLeader
 app.add_middleware(ForwardToTheLeader)
+
+# ========= SECURITY HEADERS MIDDLEWARE =========
+# Outside everything above, so the answers those give themselves (nobody is
+# signed in, a change from another origin, no copy is running tasks) carry the
+# same headers as a page's.
+app.add_middleware(SecurityHeadersMiddleware)
 logger.info("Auth middleware enabled")
 
 # ========= STATIC FILES =========
@@ -1899,9 +1919,21 @@ async def runtime_info() -> Dict[str, object]:
 
 # ========= LIFECYCLE =========
 
+#: How many pieces of blocking work (a file read, a query, a page fetched for
+#: a chat) run side by side in worker threads. Python's own number follows the
+#: processors, eight on a small machine, and most of these only wait: a few slow
+#: addresses would hold up everybody's files and queries. What is heavy, like a
+#: picture opened to all its pixels, keeps a smaller limit of its own.
+WORKER_THREADS = 64
+
+
 @asynccontextmanager
 async def _lifespan(app):
     """Modern lifespan context manager replacing deprecated @app.on_event."""
+    # The loop keeps this for `asyncio.to_thread`, and waits for its threads
+    # and lets them go when the loop itself closes, after the shutdown below.
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(WORKER_THREADS, thread_name_prefix="pantheon-work"))
     # ── STARTUP ──
     await _startup_event()
     yield
@@ -1953,10 +1985,14 @@ async def _startup_event():
     except Exception as e:
         logger.debug(f"Incognito purge skipped: {e}")
     # `B2500`. A step the last stop cut off is closed, and its chat told, before
-    # any turn can open a new one.
+    # any turn can open a new one. With more than one copy, by the one holding
+    # the duties lease and for the copies that have stopped: a step open now
+    # may be running on another.
     try:
-        from src.step_ledger import sweep_interrupted as _sweep_interrupted
-        await asyncio.to_thread(_sweep_interrupted)
+        from src import leader as _leader_of_steps
+        from src import step_ledger as _step_ledger
+        if _leader_of_steps.alone():
+            await asyncio.to_thread(_step_ledger.sweep_interrupted)
     except Exception as e:
         logger.warning(f"Cut-off step sweep skipped: {e}")
     # `B2503`. A browser a crash left running is stopped before any is opened.
@@ -1978,6 +2014,9 @@ async def _startup_event():
 
     def _as_leader(duty):
         _startup_tasks.append(asyncio.create_task(_leader.run_as_leader(duty)))
+    if not _leader.alone():
+        from src.step_ledger import sweep_loop as _cut_off_step_sweep_loop
+        _as_leader(_cut_off_step_sweep_loop)
     # `B2569`. The line between copies: which chat holds which file, who has a
     # Code file open, and an agent's tool asking the copy keeping the live
     # documents to hold them (`src/bus.py`). Nothing to say on SQLite.
@@ -2447,7 +2486,13 @@ async def _shutdown_event():
             await upload_cleanup_task
         except asyncio.CancelledError:
             pass
-    # `B2459`: give the duties lease up, so the next copy takes it at once
+    # Stop task scheduler (no-op if it never started under the gate)
+    try:
+        await task_scheduler.stop()
+    except Exception as e:
+        logger.warning(f"Error stopping the task scheduler: {e}")
+    # `B2459`: give the duties lease up, so the next copy takes it at once.
+    # After the runs here have ended: the copy that takes it goes on with them.
     try:
         from src import leader as _leader
         await _leader.stop()
@@ -2467,11 +2512,6 @@ async def _shutdown_event():
         _bus.stop()
     except Exception as e:
         logger.warning(f"Error closing the line to the other copies: {e}")
-    # Stop task scheduler (no-op if it never started under the gate)
-    try:
-        await task_scheduler.stop()
-    except Exception:
-        pass
     # Close webhook manager
     try:
         await webhook_manager.close()

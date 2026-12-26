@@ -183,6 +183,10 @@ _ALWAYS = _rx(r"\b(?:always|from\s+now\s+on|every\s+time|going\s+forward|by\s+de
 _ALSO_CLI = _rx(rf"\b(?:and|but|or|plus|with|you\s+can|also|as\s+well\s+as)\s+(?:also\s+|still\s+)?(?:use\s+)?{_CLI}\s+"
                 r"(?:for|to|when|if|where|as\s+well|too|is\s+(?:fine|ok(?:ay)?))\b")
 
+#: What every ask, end and complaint above has in it. A clause without it is not
+#: held against them, so an ordinary message costs one look and not forty.
+_NEAR = _rx(rf"{_THING}|\b(?:gui|mouse|desktop|screen|graphical)\b")
+
 #: The VM by any other name, for the note a model judges by. The strong patterns
 #: above are English; a person who writes another language is still heard.
 _NAMED = _rx(
@@ -194,7 +198,7 @@ _NAMED = _rx(
 
 _FENCE = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)", re.DOTALL)
 _INLINE = re.compile(r"`[^`\n]*`")
-_QUOTED_LINE = re.compile(r"(?m)^\s*>.*$")
+_QUOTED_LINE = re.compile(r"(?m)^[^\S\n]*>.*$")
 _QUOTED_SPAN = re.compile(r"\"[^\"\n]{0,400}\"|“[^”\n]{0,400}”")
 _LONG = 6000
 #: A full stop ends a sentence only with space after it: "web.example.com" is one word.
@@ -239,6 +243,10 @@ def read(text: object) -> Ask:
         return Ask.NONE
     said = Ask.NONE
     for clause in _clauses(own):
+        if not _NEAR.search(clause):
+            if said is not Ask.VM and _BACK_TO_CLI.match(clause):
+                said = Ask.RELEASE
+            continue
         if any(p.search(clause) for p in _COMPLAINT):
             said = Ask.VM
             continue

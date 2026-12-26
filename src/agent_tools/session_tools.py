@@ -221,7 +221,9 @@ async def send_to_session(content: str, session_id: Optional[str] = None, owner:
     # either — list_sessions (`list_page`, owner-exact) and manage_session already
     # exclude those, so treating it as reachable here let an authenticated agent
     # read/write a session the other tools hide. Require an exact owner match.
-    if owner and getattr(sess, "owner", None) != owner:
+    # A call that names nobody (a run with no owner) reaches only a chat that
+    # is nobody's.
+    if (getattr(sess, "owner", None) or None) != (owner or None):
         return {"error": f"Session '{target_sid}' not found"}
     if _is_labeled(sess):
         return {"error": LABELED_CHAT}

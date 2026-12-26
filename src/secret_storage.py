@@ -28,7 +28,7 @@ from pathlib import Path
 
 from src import sealing
 
-from core.platform_compat import safe_chmod
+from core.shared_store import first_key
 from src.constants import APP_KEY_FILE
 
 logger = logging.getLogger(__name__)
@@ -89,12 +89,9 @@ def _load_or_create_key() -> bytes:
         return _read_key(nxt)
     if _KEY_PATH.exists():
         return _read_key(_KEY_PATH)
-    _KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    key = sealing.new_key()
-    _KEY_PATH.write_bytes(key)
-    # POSIX: lock the key to 0o600. Windows: no-op (the user-profile data dir is
-    # already ACL-restricted); safe_chmod swallows both cases.
-    safe_chmod(_KEY_PATH, 0o600)
+    key, made = first_key(_KEY_PATH, sealing.new_key)
+    if not made:
+        return _read_key(_KEY_PATH)
     logger.info(f"Generated new app key at {_KEY_PATH}")
     return key
 

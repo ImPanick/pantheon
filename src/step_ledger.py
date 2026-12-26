@@ -26,6 +26,12 @@ approval gate reads: a tool that writes, runs code, acts outside Pantheon,
 changes settings or destroys counts, and so does any tool that module does not
 know, because an unknown tool fails high there too. Reads write no rows.
 
+With more than one copy of Pantheon on one database, a step another copy opened
+is a step that copy may be running: an intent names its copy, and only the
+steps of a copy that has stopped (`leader.copy_is_gone`) are read as cut off.
+The copy holding the duties lease looks for them all the while (`sweep_loop`),
+because a copy can stop with no other starting.
+
 Retention is the events table's (`events_retention_days`), and the sweep looks
 back no further than `SWEEP_DAYS`: a step older than that has been news for a
 week already.
@@ -53,6 +59,12 @@ SWEEP_LIMIT = 500
 #: This process. An intent carries it, so a sweep never closes a step that a
 #: tool in this same process has open right now.
 BOOT_ID = uuid.uuid4().hex
+
+#: With more than one copy: how often the leader looks for steps a stopped copy
+#: left, and how old a step must be that names no copy (one an older Pantheon
+#: opened, perhaps still running beside this one during an update).
+SWEEP_EVERY = 60.0
+NAMELESS_AFTER = timedelta(hours=1)
 
 #: The metadata key the server's message carries, so a reader can tell it from
 #: a model's reply.
@@ -92,7 +104,7 @@ def begin(tool_name: Any, *, session_id: Optional[str], owner: Optional[str]) ->
         from src.events import record_event
         ok = record_event(INTENT_KIND, name=str(tool_name or "?"), session_id=session_id,
                           owner=owner, outcome="open",
-                          detail={"intent": intent, "boot": BOOT_ID})
+                          detail={"intent": intent, "boot": BOOT_ID, **_this_copy()})
     except Exception:
         ok = False
     return intent if ok else None
@@ -113,6 +125,22 @@ def settle(intent: Optional[str], tool_name: Any, *, session_id: Optional[str],
         pass
 
 
+def _this_copy() -> Dict[str, str]:
+    from src import leader
+    return {} if leader.alone() else {"copy": leader.REPLICA_ID}
+
+
+def _still_running_elsewhere(row, detail: Dict[str, Any], now) -> bool:
+    """Whether the copy that opened this step may be running it right now."""
+    from src import leader
+    if leader.alone():
+        return False
+    copy = detail.get("copy")
+    if not copy:
+        return row.ts is not None and row.ts > now - NAMELESS_AFTER
+    return copy != leader.REPLICA_ID and not leader.copy_is_gone(copy)
+
+
 def _detail(row) -> Dict[str, Any]:
     try:
         value = json.loads(row.detail) if row.detail else {}
@@ -125,7 +153,8 @@ def open_steps(db, *, days: int = SWEEP_DAYS, now=None) -> List[Dict[str, Any]]:
     """Every step a previous process opened in the last `days` and nobody closed."""
     from core.database import Event
     from src.utc_clock import utcnow_naive
-    since = (now or utcnow_naive()) - timedelta(days=days)
+    now = now or utcnow_naive()
+    since = now - timedelta(days=days)
     rows = (db.query(Event)
             .filter(Event.kind.in_((INTENT_KIND, SETTLED_KIND, INTERRUPTED_KIND)), Event.ts >= since)
             .order_by(Event.ts.asc(), Event.id.asc()).all())
@@ -143,7 +172,7 @@ def open_steps(db, *, days: int = SWEEP_DAYS, now=None) -> List[Dict[str, Any]]:
             closed.add(intent)
     out = []
     for intent, row in opened.items():
-        if intent in closed:
+        if intent in closed or _still_running_elsewhere(row, _detail(row), now):
             continue
         out.append({"intent": intent, "tool": row.name or "?", "session_id": row.session_id,
                     "owner": row.owner, "run_id": row.run_id, "started": row.ts})
@@ -235,7 +264,16 @@ def sweep_interrupted(session_manager=None, *, now=None) -> Dict[str, Any]:
     return done
 
 
+async def sweep_loop() -> None:
+    """With more than one copy: the leader's look for steps a stopped copy left."""
+    import asyncio
+    from src.jitter import sleep_jittered
+    while True:
+        await asyncio.to_thread(sweep_interrupted)
+        await sleep_jittered(SWEEP_EVERY)
+
+
 __all__ = [
     "INTENT_KIND", "SETTLED_KIND", "INTERRUPTED_KIND", "NOTE_KEY", "SWEEP_DAYS", "BOOT_ID",
-    "changes_something", "begin", "settle", "open_steps", "note_text", "sweep_interrupted",
+    "changes_something", "begin", "settle", "open_steps", "note_text", "sweep_interrupted", "sweep_loop",
 ]

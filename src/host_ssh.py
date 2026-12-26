@@ -110,6 +110,7 @@ CONNECT_SECONDS = 10
 RUN_SECONDS = 60
 CHANGE_SECONDS = 330
 MAX_OUTPUT_CHARS = 20_000
+MAX_ANSWER_BYTES = 2_000_000    # past this a machine is not answering, and is not listened to
 
 CA_SETTING = "host_ssh_ca_key"              # sealed: the CA's private key
 CA_NEXT_SETTING = "host_ssh_ca_next_key"    # sealed: a second key, during a rollover
@@ -668,7 +669,8 @@ def _argv(host: Dict[str, Any], tier: str, tmp: Path, line: str, kex: List[str])
         # No key: the tailnet's policy is the credential. The forced command a
         # certificate would carry is sent instead.
         who = ["-o", "PubkeyAuthentication=no", "-o", "IdentityFile=none", *_proxy_option()]
-        line = (f"{DIAG_COMMAND} {line}".strip() if tier == "diag"
+        # A login shell reads this one, so each word is quoted for it.
+        line = (" ".join([DIAG_COMMAND, *(shlex.quote(w) for w in line.split())]) if tier == "diag"
                 else f"{CHANGE_COMMAND} {shlex.quote(line)}")
     else:
         who = ["-o", "PubkeyAuthentication=yes", "-o", f"IdentityFile={tmp / 'id'}",
@@ -711,6 +713,38 @@ def _say_failure(code: int, stderr: str, host: Dict[str, Any], tier: str = "diag
     return f"SSH to “{host['name']}” ended with {code}: {said.splitlines()[-1] if said else 'no reason given'}"
 
 
+async def _heard(proc: "asyncio.subprocess.Process") -> Tuple[bytes, bytes]:
+    """All a program wrote, up to `MAX_ANSWER_BYTES` a stream, once it ended."""
+    async def whole(stream: asyncio.StreamReader) -> bytes:
+        got = bytearray()
+        while some := await stream.read(65536):
+            got += some
+            if len(got) > MAX_ANSWER_BYTES:
+                raise SSHError("The answer was longer than any answer is, so it was not read to its end.")
+        return bytes(got)
+    out, err = asyncio.ensure_future(whole(proc.stdout)), asyncio.ensure_future(whole(proc.stderr))
+    try:
+        said = await asyncio.gather(out, err)
+        await proc.wait()
+        return said[0], said[1]
+    finally:
+        out.cancel()
+        err.cancel()
+
+
+async def _end(proc: "asyncio.subprocess.Process") -> None:
+    """Stop a program and let go of it. What it still had in its pipes is read past:
+    it does not count as ended while they are full."""
+    async def past(stream: asyncio.StreamReader) -> None:
+        while await stream.read(65536):
+            pass
+    proc.kill()
+    try:
+        await asyncio.wait_for(asyncio.gather(past(proc.stdout), past(proc.stderr), proc.wait()), timeout=5)
+    except asyncio.TimeoutError:
+        logger.warning("an ssh that was stopped has not let go of its pipes")
+
+
 async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RUN_SECONDS) -> Dict[str, Any]:
     """Run `line` on `host` at `tier`, with a certificate made for this one
     call. Never raises: an `error` says why in words."""
@@ -736,10 +770,12 @@ async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RU
             *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.DEVNULL, env=_clean_env())
         try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            out, err = await asyncio.wait_for(_heard(proc), timeout=timeout)
+        except SSHError:
+            await _end(proc)
+            raise
         except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
+            await _end(proc)
             return {"error": f"“{host['name']}” did not finish within {int(timeout)} seconds.",
                     "exit_code": 124, "timed_out": True}
     except SSHError as no:
@@ -785,6 +821,7 @@ def _account_and_table(user: str, diag: str, root: bool = False) -> str:
         rights = f"""install -d -m 0755 {os.path.dirname(ROOT_MARK)}
 cat > /etc/sudoers.d/pantheon-questions.tmp <<'PANTHEON_SUDO_END'
 # Pantheon host access (B2902): the questions only root can answer, asked by the table itself.
+Defaults!{DIAG_COMMAND} env_reset, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 {user} ALL=(root) NOPASSWD: {DIAG_COMMAND} --root *
 PANTHEON_SUDO_END
 chmod 0440 /etc/sudoers.d/pantheon-questions.tmp

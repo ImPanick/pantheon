@@ -34,6 +34,7 @@ not something Pantheon can check.
 """
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import logging
@@ -114,6 +115,12 @@ _BLOCKS = {ipaddress.ip_network(n) for n in ("0.0.0.0/0", "10.0.0.0/8", "172.16.
                                              "100.64.0.0/10", "::/0", "fc00::/7", "fe80::/10")}
 
 
+def _number(digits: str) -> int:
+    """What a run of digits says, or more than any address holds."""
+    digits = digits.lstrip("0") or "0"
+    return int(digits) if len(digits) <= 10 else 2 ** 32
+
+
 def _named_nets(text: str) -> List[Any]:
     """Every address and range `text` writes, in any spelling a program would
     read as one."""
@@ -135,14 +142,14 @@ def _named_nets(text: str) -> List[Any]:
 
     for m in _V4ISH.finditer(text):
         aton(m[1], m[2])                        # leading zeros read as octal, as libc does
-        plain = ".".join(str(int(p)) for p in m[1].split(".") if p.isdigit())
+        plain = ".".join(str(_number(p)) for p in m[1].split(".") if p.isdigit())
         if plain.count(".") == 3:
             add(plain, m[2])                    # …and as decimal, as most else does
     for pattern in (_SHORT, _WHOLE):
         for m in pattern.finditer(text):
             token = m[1]
-            if token.isdigit() and int(token) < 2 ** 32:
-                add(str(ipaddress.ip_address(int(token))), None)
+            if token.isdigit() and _number(token) < 2 ** 32:
+                add(str(ipaddress.ip_address(_number(token))), None)
             else:
                 aton(token)
     for m in _V6ISH.finditer(text):
@@ -214,6 +221,31 @@ def _could_connect(tool: str) -> bool:
                                       ToolEffect.NETWORK_EGRESS})
 
 
+def host_in(host: Dict[str, Any]) -> Optional[str]:
+    """The out-of-band network a host is in, whatever its way in makes of the
+    address, and where a name leads now. Blocking: it may ask DNS."""
+    if not marked():
+        return None
+    from src.infra import _host_address
+    at = _host_address(host)
+    if not at:
+        return None             # it dials in, and is nowhere Pantheon connects to
+    found = [at]
+    try:
+        ipaddress.ip_address(at)
+    except ValueError:
+        with contextlib.suppress(OSError, UnicodeError):        # no such name is no such place
+            found += [str(a[4][0]) for a in socket.getaddrinfo(at, None)]
+    return N.oob_network_of(*found)
+
+
+def look_refusal(host: Dict[str, Any]) -> Optional[str]:
+    """Why nothing of Pantheon's connects to `host` at all, or None. Blocking."""
+    where = host_in(host)
+    return (f"“{host.get('name') or host.get('address')}” is in “{where}”, an out-of-band network. Nothing connects there but its "
+            "console, which a person sets up on the Network page.") if where else None
+
+
 def host_refusal(host: Dict[str, Any], command: str, *, planned: str = "") -> Optional[str]:
     """Why a change may not run on `host`: it is in an out-of-band network
     itself, or the command names an address in one. A plan the person said yes to
@@ -221,7 +253,7 @@ def host_refusal(host: Dict[str, Any], command: str, *, planned: str = "") -> Op
     (`zones.only_closes`). Blocking."""
     if not marked():
         return None
-    where = N.oob_network_of(str(host.get("address") or ""))
+    where = host_in(host)
     if where:
         return (f"“{host.get('name')}” is in “{where}”, an out-of-band network. Nothing there is changed over host "
                 "access; use its console on the Network page.")
@@ -362,4 +394,4 @@ def walls(daemon: Optional[Dict[str, Any]], *, station: bool) -> List[Dict[str, 
 
 
 __all__ = ["ENABLED_SETTING", "HOLD_SETTING", "OLD_GEAR", "OLD_GEAR_SETTING", "call_refusal", "commands_refusal", "enabled", "firewall_words",
-           "host_refusal", "marked", "named_in", "named_nets", "old_gear", "person_only", "refusal", "stopped", "walls"]
+           "host_in", "host_refusal", "look_refusal", "marked", "named_in", "named_nets", "old_gear", "person_only", "refusal", "stopped", "walls"]

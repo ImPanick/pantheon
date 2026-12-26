@@ -270,6 +270,27 @@ def test_every_recipient_is_shown_including_bcc(sandbox):
         "a bcc is present and the row does not mark it"
 
 
+def test_the_time_it_was_written_for_is_on_the_card(sandbox):
+    """Approving one written for a later time schedules it, so the card says
+    when it goes and the button says what it does. One whose time has passed
+    goes at once, and the card says that instead."""
+    d = [_draft(id="later", send_at="2999-01-02T03:04:00"), _draft(id="late", send_at="2020-01-02T03:04:00"),
+         _draft(id="now", send_at=None)]
+    out = _run(sandbox, f"""
+        mockFetch(() => res(200, {{ pending: {json.dumps(d)}, count: 3 }}));
+        await drafts.refresh();
+        await tick();
+        const at = (iso) => new Date(iso).toLocaleString([], {{ weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }});
+        console.log(JSON.stringify({{ rows: rows(), later: at('2999-01-02T03:04:00Z'), late: at('2020-01-02T03:04:00Z') }}));
+    """)
+    later, late, now = out["rows"]
+    assert f"Goes {out['later']}, once approved" in later["text"]
+    assert "Approve & schedule" in [b["label"] for b in later["buttons"]]
+    assert f"Was for {out['late']}, so it goes when approved" in late["text"]
+    assert "Approve & send" in [b["label"] for b in late["buttons"]]
+    assert "approved" not in now["text"] and "Approve & send" in [b["label"] for b in now["buttons"]]
+
+
 def test_the_body_is_on_the_card_before_approval_is_possible(sandbox):
     """Approving sends real mail, composed by a model, possibly a year ago. A
     card showing only a subject would be asking for a signature on an unread

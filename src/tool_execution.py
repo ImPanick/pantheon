@@ -184,9 +184,12 @@ def _is_install_record(resolved: str) -> bool:
     # `ssh/` holds the install's keys; `mcp_oauth/` holds the Gmail OAuth
     # client secret and refresh token (`MCP_OAUTH_DIR`); `labels/` and
     # `label-backups/` hold the label compartments and their backups
-    # (`B2427`). None is the agent's to read, list or search.
+    # (`B2427`); `retired/` holds the account and session files a migration
+    # replaced (`B2453`). None is the agent's to read, list or search.
+    from src.retired_stores import RETIRED_DIRNAME
     for private in (os.path.join(data, "ssh"), os.path.join(data, "mcp_oauth"),
-                    os.path.join(data, "labels"), os.path.join(data, "label-backups")):
+                    os.path.join(data, "labels"), os.path.join(data, "label-backups"),
+                    os.path.join(data, RETIRED_DIRNAME)):
         try:
             if target == private or os.path.commonpath([target, private]) == private:
                 return True
@@ -1530,9 +1533,14 @@ async def execute_tool_block(
 
     # `B2790`. Nothing but a console goes to an out-of-band network: asked of
     # every call, an approved one and a hire's included.
+    # As the person it is for, whose own zones hold for it too (`B2797`).
     from src import oob
-    closed_off = await asyncio.to_thread(oob.call_refusal, getattr(block, "tool_type", None),
-                                         getattr(block, "content", None))
+    asks_as = _tool_person.set(normalize_owner(owner))
+    try:
+        closed_off = await asyncio.to_thread(oob.call_refusal, getattr(block, "tool_type", None),
+                                             getattr(block, "content", None))
+    finally:
+        _tool_person.reset(asks_as)
     if closed_off:
         return _refused(block, {"error": closed_off, "exit_code": 1, "blocked": True,
                                 "policy": "out_of_band"}, session_id=session_id, owner=owner)

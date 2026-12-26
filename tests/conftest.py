@@ -346,6 +346,18 @@ def _reset_run_context():
 
 
 @_pytest.fixture(autouse=True)
+def _work_of_an_ended_loop_is_no_other_tests():
+    """`src/background_tasks.py` holds a task until it is done. A test whose loop
+    ended first leaves it there for good, and the next one that counts or waits
+    for what is running finds a task of a loop that is gone."""
+    yield
+    held = sys.modules.get("src.background_tasks")
+    if held is not None:
+        for task in [t for t in held.BACKGROUND_TASKS if t.get_loop().is_closed()]:
+            held.BACKGROUND_TASKS.discard(task)
+
+
+@_pytest.fixture(autouse=True)
 def _close_reused_clients():
     """`B1608`. `paced_http` keeps one client per setting for a lookup made
     every round; a client made while a test had `httpx.Client` patched (a

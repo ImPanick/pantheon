@@ -114,8 +114,8 @@ def add_tokens(db, task, tokens_in: Any, tokens_out: Any) -> int:
     except (TypeError, ValueError):
         i = o = 0
     got = ensure(db, task)
-    got.tokens_in = int(got.tokens_in or 0) + i
-    got.tokens_out = int(got.tokens_out or 0) + o
+    from src.apollo.budget import add_to
+    add_to(got, tokens_in=i, tokens_out=o)
     got.updated_at = _now()
     db.flush()
     return i + o
