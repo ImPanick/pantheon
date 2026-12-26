@@ -211,11 +211,11 @@ _CASES = [
      {"temperature": 1.0, "max_tokens": 4096}),
     # Opus 4.7 and later are sent no temperature at all.
     ("anthropic-opus-4-7", ANTHROPIC, "claude-opus-4-7", 0.7, 0, frozenset(),
-     {"max_tokens": 4096}),
+     {"max_tokens": 32_000}),   # `B2941`: every Claude from 4.6 on, when nobody set one
     # A reasoning model is sent none either, its length under
     # `max_completion_tokens`.
     ("openai-o3-mini", "https://api.openai.com/v1/chat/completions", "o3-mini", 0.7, 512,
-     frozenset(), {"max_tokens": 512}),
+     frozenset(), {"max_tokens": 16_000}),   # `B2941`: it reasons inside that length
 ]
 
 

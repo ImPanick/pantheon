@@ -129,7 +129,7 @@ def openai_reasons_first(model) -> bool:
     return bool(isinstance(model, str) and _OPENAI_REASONS_RE.search(model.lower()))
 
 
-_KIMI_RE = re.compile(r"^kimi-k(\d{1,2})(?:\.(\d{1,2}))?(?:$|[-_:.])")
+_KIMI_RE = re.compile(r"^kimi-k(\d{1,2})(?:\.(\d))?(?:$|[-_:.])(?!\d)")
 
 
 def kimi_fixes_sampling(model) -> bool:

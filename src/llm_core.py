@@ -3857,8 +3857,6 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
     async def _again_without_what_was_refused():
         """`B2941`. The same request once more, now that this address has named a
         field the model does not take; `apply_learned` above leaves it out."""
-        await _capture_run_config_async(temperature, max_tokens, session_id, tools=tools, url=url,
-                                        model=model, explicit_params=explicit_params, resent=True)
         async for _chunk in _stream_llm_inner(
             url, model, messages, temperature=temperature, max_tokens=max_tokens,
             headers=headers, timeout=timeout, prompt_type=prompt_type, tools=tools,
@@ -4148,6 +4146,8 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                 if r.status_code != 200:
                     raw = (await r.aread()).decode(errors="replace")
                     if _learn_refused_field(target_url, model, r.status_code, raw, payload):
+                        await _capture_run_config_async(temperature, max_tokens, session_id, tools=tools, url=url,
+                                                        model=model, explicit_params=explicit_params, resent=True)
                         async for _chunk in _again_without_what_was_refused():
                             yield _chunk
                         return
@@ -4347,6 +4347,8 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
             if r.status_code != 200:
                 raw = (await r.aread()).decode(errors="replace")
                 if _learn_refused_field(target_url, model, r.status_code, raw, payload):
+                    await _capture_run_config_async(temperature, max_tokens, session_id, tools=tools, url=url,
+                                                    model=model, explicit_params=explicit_params, resent=True)
                     async for _chunk in _again_without_what_was_refused():
                         yield _chunk
                     return
