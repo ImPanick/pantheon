@@ -581,7 +581,8 @@ class _Place:
         return path
 
     async def run(self, command: str, cwd: str, env: Dict[str, str], timeout: float,
-                  stdin: Optional[str] = None) -> Dict[str, Any]:
+                  stdin: Optional[str] = None, *, reaches: bool = False) -> Dict[str, Any]:
+        """`reaches`: this is Pantheon's own git on its way to a remote."""
         base_env = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/false", "SSH_ASKPASS": "/bin/false",
                     "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C.UTF-8"}
         if self.in_workstation:
@@ -597,13 +598,17 @@ class _Place:
         # model's, and may `cd "$PANTHEON_PROJECTS"/…` as a runbook does.
         # `B2470`: and never the server's own environment, which holds its
         # secrets. Git also needs its own settings (`GIT_SSL_CAINFO`, `GIT_SSH`),
-        # less the ones that can carry a header with a password in it.
-        from src.agent_env import agent_subprocess_env, reads_like_a_credential
+        # less the ones that can carry a header with a password in it, and to
+        # reach a remote the proxy that is the only way out of some networks.
+        from src.agent_env import agent_subprocess_env, proxy_settings, reads_like_a_credential
         git_needs = {name: value for name, value in os.environ.items()
-                     if name in ("HOME", "SSH_AUTH_SOCK")
+                     if name in ("HOME", "SSH_AUTH_SOCK", "GNUPGHOME", "GIT_AUTHOR_NAME",
+                                 "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE")
                      or (name.startswith("GIT_") and not reads_like_a_credential(name)
                          and not name.startswith(("GIT_CONFIG_VALUE", "GIT_CONFIG_COUNT",
                                                   "GIT_CONFIG_PARAMETERS")))}
+        if reaches:
+            git_needs.update(proxy_settings())
         proc = await _create_bash_subprocess(
             command, cwd=cwd,
             env=agent_subprocess_env({**git_needs, **projects_env(self.owner), **base_env, **env}),
@@ -697,7 +702,7 @@ async def run_git(content: Any, *, owner: Optional[str], station_workspace: Opti
     timeout = REACH_TIMEOUT_S if args["action"] in REACHING_ACTIONS else TIMEOUT_S
     out_parts: List[str] = []
     for n, command in enumerate(commands):
-        r = await place.run(command, cwd, env, timeout)
+        r = await place.run(command, cwd, env, timeout, reaches=args["action"] in REACHING_ACTIONS)
         stdout, stderr = _scrub(r.get("stdout"), secret), _scrub(r.get("stderr"), secret)
         if r.get("timed_out"):
             return {"error": f"git {args['action']} did not finish within {int(timeout)} seconds.",
