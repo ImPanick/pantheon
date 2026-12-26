@@ -323,3 +323,43 @@ def test_a_goal_is_the_messages_only_when_its_own_turn_started_it(world):
     db.commit()
     assert P._list(P._get(db, "ada", pid).goals) == [mine]
     db.close()
+
+
+# ── an outside agent, and what the page writes itself ───────────────────────
+
+@pytest.mark.parametrize("verdict,gone,prompted", [
+    (P.FOR_APOLLO, True, []),
+    (P.BOTH, False, ["fix it, and have someone do the docs\n\n(the docs are Apollo's)"]),
+    (None, False, ["fix it, and have someone do the docs"]),
+])
+def test_an_outside_agent_gets_only_what_is_its_own(monkeypatch, verdict, gone, prompted):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import routes.code_routes as code_routes
+    from src import code_acp
+    got, asked = [], []
+
+    async def prompt(words):
+        got.append(words)
+    session = SimpleNamespace(id="abc123", status="idle", agent=SimpleNamespace(name="OpenCode"),
+                              prompt=prompt, describe=lambda: {"id": "abc123"})
+
+    async def station(request):
+        return None, "ada"
+
+    async def typed(request, owner, words, *, how, **_):
+        asked.append((owner, words, how))
+        return None if verdict is None else SimpleNamespace(
+            verdict=verdict, gone=gone, note={"id": "n1", "state": "with_apollo"},
+            line="the docs are Apollo's" if verdict == P.BOTH else "", said_line=lambda: "Passed on.")
+    monkeypatch.setattr(code_routes, "require_user", lambda request: "ada")
+    monkeypatch.setattr(code_routes, "_station", station)
+    monkeypatch.setattr(code_acp, "session", lambda account, sid: session)
+    monkeypatch.setattr(P, "typed", typed)
+    app = FastAPI()
+    app.include_router(code_routes.setup_code_routes())
+    out = TestClient(app).post("/api/code/acp/prompt", json={
+        "session": "abc123", "text": "fix it, and have someone do the docs"}).json()
+    assert got == prompted
+    assert asked == [("ada", "fix it, and have someone do the docs", {"door": "outside", "session": "abc123"})]
+    assert (out.get("handed") or {}).get("gone", False) is gone and ("handed" in out) is (verdict is not None)

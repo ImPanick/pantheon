@@ -220,6 +220,12 @@ def test_a_nobody_chat_passes_nothing_on(app):
     assert note(evs) is None and app.model.looks() == []
 
 
+def test_a_message_the_page_wrote_is_the_agents(app):
+    app.model.reads = {"kitchen": ("APOLLO", "NO")}
+    evs = app.say(app.chat(), "Apollo, start a goal for the kitchen", by_page="true", **WATCH)
+    assert note(evs) is None and app.model.looks() == []
+
+
 def test_an_api_token_passes_nothing_on(app):
     app.model.reads = {"kitchen": ("APOLLO", "NO")}
     r = app.http.post("/api/tokens", data={"name": "t", "scopes": "chat"}, json=None)
