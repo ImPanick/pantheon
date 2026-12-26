@@ -86,3 +86,30 @@ def test_an_answer_of_any_making_is_read_in_a_moment(piece):
     R.answered(body, ["zzz"])
     R.shown(json.dumps([body]), ["zzz"])
     assert time.perf_counter() - began < 3
+
+
+def test_what_an_approved_change_prints_comes_without_them_too(monkeypatch):
+    from src import infra_plan
+    from src.agent_tools import hosts_tools
+
+    async def change(host, command, **kw):
+        return {"exit_code": 0, "output": "made user app with DB_PASSWORD=HUSHone\nready", "stderr": ""}
+    monkeypatch.setattr(H, "change", change)
+    monkeypatch.setattr(H, "pick", lambda name, owner, admin=False: {"id": "a", "name": "rack-1", "backend": "runner"})
+    monkeypatch.setattr(hosts_tools, "_audit", lambda *a, **k: None)
+    fixed = asyncio.run(hosts_tools._run_fix({"id": "a", "name": "rack-1", "backend": "runner"}, {"steps": ["make-user"], "found": "x", "why": "x"},
+                                             owner="ada", admin=True, agent_id=None))
+    assert "HUSH" not in fixed["output"] and "ready" in fixed["output"]
+    run = infra_plan._Run.__new__(infra_plan._Run)
+    run.owner, run.admin, run.agent, run.at, run.names, run.saved, run.secret = "ada", True, None, {}, set(), {}, set()
+    monkeypatch.setattr(run, "_off_the_drawing", lambda act, filled: None)
+    step = asyncio.run(run._command({"do": "make-user", "machine": {"host": "rack-1"}}, ""))
+    assert step["ok"] and "HUSH" not in step["said"] and "ready" in step["said"]
+
+
+def test_a_console_line_that_only_speaks_of_one_is_read_in_a_moment():
+    from src.console_words import hide_secrets
+    began = time.perf_counter()
+    hide_secrets("password" + " " * 60_000)
+    assert time.perf_counter() - began < 2
+    assert "HUSH" not in hide_secrets("enable password 7 HUSH1\npassword: HUSH2\nsecret   =   HUSH3")

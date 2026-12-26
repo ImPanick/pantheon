@@ -349,7 +349,7 @@ def complaint(text: str) -> Optional[str]:
 _SPEAKS = re.compile(
     r"(?P<keep>(?:(?:password|passwd|passphrase|psksecret|preshared|secret|apikey|api[_-]key|community|psk|cak|pwd)\w{0,40}|key-string|"
     r"pre-shared-key|shared-key|private-key|authentication-key|authentication(?=\s+(?:md5|sha\d*|text|key|\S+\s*$)))"
-    r"(?:-name| name|-local|-remote)?[\"']?\s*(?:[:=]|\s)\s*)(?P<value>\S.*)", re.I)
+    r"(?:-name| name|-local|-remote)?[\"']?(?:\s*+[:=]\s*+|\s++))(?P<value>\S.*)", re.I)
 _HOW = re.compile(r"(?:level|encrypted|enc|cipher|irreversible-cipher|simple|plain|hash|sha\d*|md5|text|ascii(?:-text)?|hex(?:adecimal)?|"
                   r"local|remote|read|write|ro|rw|key-string|\d{1,2}|0x\w{1,2}|type|auth|priv|des|3des|aes(?:-?\d+)?|v3)\b[ \t]*", re.I)
 #: Values that are none, after a word that reads like one.

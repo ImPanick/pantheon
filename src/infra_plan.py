@@ -71,6 +71,7 @@ from datetime import datetime, timedelta
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 from netagent import guard
+from src import device_secrets as D
 from src import infra as I
 from src import infra_request as R
 from src.background_tasks import spawn_tracked
@@ -1024,7 +1025,7 @@ class _Run:
                                 **({"tier": "root"} if root else {}))
         code = result.get("exit_code")
         ok = not result.get("error") and code == 0
-        out = "\n".join(t for t in ((result.get("output") or "").rstrip(), (result.get("stderr") or "").rstrip()) if t)
+        out = D.said("\n".join(t for t in ((result.get("output") or "").rstrip(), (result.get("stderr") or "").rstrip()) if t))
         said = (str(result.get("error")) if result.get("error") else f"exit {code}") if not ok else ""
         return {"ok": ok, "said": _short("\n".join(t for t in (said, out) if t) or "done"),
                 "put_back": bool(result.get("put_back")), "unknown": bool(result.get("unknown") or result.get("timed_out"))}
