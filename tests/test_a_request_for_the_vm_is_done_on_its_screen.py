@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import pytest
 
@@ -169,7 +170,9 @@ def turn(monkeypatch):
         assert sent, frames
         return frames, sent
     go.here = here
-    return go
+    yield go
+    from src.tool_approvals import tool_approval_store as store
+    store.sweep_expired(now=time.time() + 10 ** 9)      # a card nobody answered is no other test's
 
 
 def _rows_of(frames, word):

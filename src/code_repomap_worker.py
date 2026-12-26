@@ -96,7 +96,8 @@ def list_files(root):
     left out) or by walking the folder when it is not a repository."""
     files = []
     try:
-        out = subprocess.run(["git", "-c", "core.quotepath=off", "ls-files", "-co", "--exclude-standard", "-z"],
+        out = subprocess.run(["git", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false",
+                              "ls-files", "-co", "--exclude-standard", "-z"],
                              cwd=root, capture_output=True, timeout=20)
         if out.returncode == 0:
             files = [p for p in out.stdout.decode("utf-8", "replace").split("\0") if p]

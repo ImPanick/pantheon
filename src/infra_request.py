@@ -38,9 +38,12 @@ import html
 import ipaddress
 import json
 import re
+import shlex
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, quote_plus, urlsplit
+
+from src import device_secrets as D
 
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 READS = ("GET", "HEAD")
@@ -57,13 +60,10 @@ PLAIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,199}\Z")
 #: `{name}`, and not `${name}` or `{{name}}`, which belong to what is being sent.
 _SLOT = re.compile(r"(?<![$\{])\{([a-z][a-z0-9_]{0,30})\}(?!\})")
 LOGIN_SLOTS = ("user", "secret", "otp")
-_SECRET_NAME = re.compile(r"(pass(word|phrase|wd)?|secret|token|ticket|csrf|api[_-]?key|private[_-]?key|"
-                          r"session(id)?|cookie|credential|authorization|jwt|bearer|psk|otp)", re.I)
-_ENV_SECRET = re.compile(r"\b([A-Z0-9_]*(?:PASS|SECRET|TOKEN|API_?KEY|CREDENTIAL|PRIVATE_?KEY)[A-Z0-9_]*[=:]\s*)[^\s\"',;]+")
 _HEADER = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,60}\Z")
-#: Not a caller's: what frames the request, and what makes one method another.
+#: Not a caller's: what frames the request, and what makes one method or path another.
 _NOT_HEADERS = {"host", "content-length", "transfer-encoding", "connection", "proxy-authorization", "te", "upgrade",
-                "x-http-method-override", "x-http-method", "x-method-override"}
+                "x-http-method-override", "x-http-method", "x-method-override", "x-original-url", "x-rewrite-url"}
 #: Where a service looks for a login. Any other header (a browser's name, the
 #: page before) is one that gets written to logs.
 _AUTH_HEADER = re.compile(r"auth|token|key|secret|passw|credential|session|cookie", re.I)
@@ -75,10 +75,86 @@ class RequestRefused(ValueError):
 
 # ── what is asked for ────────────────────────────────────────────────────────
 
+#: Letters by their class that no one can see: blank ones (Hangul's fillers, an
+#: empty Braille cell) and ones that only join what stands beside them.
+_BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u2800\u3164\uffa0")
+
+
 def unseen(text: str) -> bool:
     """Whether `text` holds a letter a person can't see on a card, or one that
     turns the ones around it: what they said yes to would not be what they read."""
-    return any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") and c not in "\n\t" for c in text)
+    return any((unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") or c in _BLANK) and c not in "\n\t" for c in text)
+
+
+#: What stands where a login should, in the words of whoever has none to write.
+_STAND_IN = re.compile(r"[{<\[][^{}<>\[\]]{1,40}[}>\]]|\byour[_ -]?\w*(?:key|token|secret|password)\b", re.I)
+
+
+def meant(raw: Any, known: Any = ()) -> Tuple[Any, bool]:
+    """`B2919`. A request as a small model writes it, read for what it means:
+    `(the request, whether a login was left for Pantheon to put in)`.
+
+    A document's example signs in with `X-API-Key: {api_key}`, and a model copies that,
+    or asks the person for the key, though the linked login goes in by itself. A header
+    that is for a login and holds only a stand-in for one is left out. And what is sent
+    is often written after the path, as documents print it."""
+    if isinstance(raw, str):
+        raw = {"request": raw}
+    if not isinstance(raw, dict):
+        return raw, False
+    line = str(raw.get("request") or "").strip()
+    head = re.match(r"([A-Za-z]+ +/\S*)\s+([\[{].*)\Z", line, re.S)
+    if head and all(raw.get(k) in (None, "") for k in ("body", "data", "json")):
+        try:
+            raw = {**raw, "request": head[1], "body": json.loads(head[2])}
+        except ValueError:
+            pass        # not what is sent: the refusal of the path says so
+    left = False
+    if isinstance(raw.get("headers"), dict):
+        fills = {f"{{{n}}}" for n in (*LOGIN_SLOTS, *known)}
+        kept = {k: v for k, v in raw["headers"].items()
+                if not (_AUTH_HEADER.search(str(k)) and _STAND_IN.search(str(v)) and not any(f in str(v) for f in fills))}
+        left = len(kept) < len(raw["headers"])
+        raw = {**raw, "headers": kept}
+    return raw, left
+
+
+def from_curl(command: str, entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The request a `curl` line to `entry`'s own web address makes, or None."""
+    try:
+        words_ = shlex.split(command)
+    except ValueError:
+        return None
+    if not words_ or words_[0] != "curl":
+        return None
+    out: Dict[str, Any] = {"headers": {}}
+    method, at, it = "", "", iter(words_[1:])
+    for w in it:
+        if w in ("-X", "--request"):
+            method = next(it, "")
+        elif w in ("-H", "--header"):
+            name, _, value = next(it, "").partition(":")
+            out["headers"][name.strip()] = value.strip()
+        elif w in ("-d", "--data", "--data-raw", "--data-binary", "--json"):
+            out["body"] = next(it, "")
+        elif w in ("-u", "--user", "-o", "--output", "-m", "--max-time", "-w", "--write-out"):
+            next(it, "")
+        elif w.startswith("-X") and len(w) > 2:
+            method = w[2:]
+        elif not w.startswith("-"):
+            at = at or w
+    url = urlsplit(at if "://" in at else "//" + at)
+    if not entry.get("url") or url.hostname not in (entry.get("at"), entry.get("address"), urlsplit(entry["url"]).hostname):
+        return None
+    out["request"] = f"{(method or ('POST' if 'body' in out else 'GET')).upper()} {url.path or '/'}{'?' + url.query if url.query else ''}"
+    if isinstance(out.get("body"), str):
+        try:
+            out["body"] = json.loads(out["body"])
+        except ValueError:
+            pass        # a form, or text: sent as it stands
+    out, _ = meant(out)
+    out["headers"] = {k: v for k, v in out["headers"].items() if k.lower() not in ("content-type", "accept")}
+    return {k: v for k, v in out.items() if v}
 
 
 def parse(raw: Any) -> Dict[str, Any]:
@@ -259,6 +335,17 @@ def secrets_of(login: Optional[Dict[str, Any]], headers: Dict[str, str], extra: 
     return [v for v in dict.fromkeys(out) if len(v) >= 3]
 
 
+def _communities(value: Any) -> Any:
+    """What stands under an SNMP community's name, without the name each goes by."""
+    if isinstance(value, str):
+        return "••••" if D.keeps("community", value) else value
+    if isinstance(value, list):
+        return [_communities({"name": v})["name"] if isinstance(v, str) else _communities(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _communities(v) if k in ("name", "string", "data", "community") else v for k, v in value.items()}
+    return value
+
+
 def redact(value: Any, secrets: Any = (), under: bool = False) -> Any:
     """An answer without `secrets`, and without what a service gives out under a
     secret's name, however deep: there, a number in an object stays (an id)."""
@@ -267,31 +354,44 @@ def redact(value: Any, secrets: Any = (), under: bool = False) -> Any:
         out = {}
         # `{"name": "DB_PASSWORD", "value": "…"}`: the secret's name stands beside it.
         told = next((str(value[k]) for k in ("name", "key", "Name", "Key") if isinstance(value.get(k), str)), "")
-        if told and _SECRET_NAME.search(told):
+        if told and D.NAME.search(told):
             value = {k: "••••" if k in ("value", "Value") and v not in (None, "") else v for k, v in value.items()}
         for k, v in value.items():
-            named = bool(_SECRET_NAME.search(str(k)))
+            named = bool(D.NAME.search(str(k))) and " " not in str(k)
             hide = named and isinstance(v, (str, int)) and str(v)
-            out[scrub(str(k), secrets)] = "••••" if hide else redact(v, secrets, under or named)
+            if D.COMMUNITY.search(str(k)):
+                v = _communities(v)
+            # A line of a configuration may be the name itself, with its lines under it.
+            name = D.shown(scrub(str(k), secrets))
+            out[name if name not in out else f"{name} ({len(out)})"] = "••••" if hide else redact(v, secrets, under or named)
         return out
     if isinstance(value, list):
         return ["••••" if under and isinstance(v, (str, int)) else redact(v, secrets, under) for v in value]
     if isinstance(value, str):
         if under:
             return "••••" if value else ""
-        # `DB_PASSWORD=…`, as a container's own settings hold it.
-        return _ENV_SECRET.sub(r"\1••••", scrub(html.unescape(scrub(value, secrets)), secrets))
+        # `DB_PASSWORD=…`, as a container's own settings hold it, or a configuration's lines.
+        return D.shown(scrub(html.unescape(scrub(value, secrets)), secrets))
     return value
 
 
-def shown(body: str, secrets: List[str], *, limit: int = SHOWN_MAX) -> str:
+#: What is a page's code, to its end or the page's, and any other tag.
+_TAGS = re.compile(r"<(script|style)\b.*?(?:</\1>|\Z)|<[^<>]+>", re.S | re.I)
+
+
+def shown(body: str, secrets: List[str], *, path: str = "", limit: int = SHOWN_MAX) -> str:
+    """An answer as a model or a card may have it. `path` is what was asked: what is
+    listed under a name there says that name nowhere in the answer."""
     from src.vault import scrub
     try:
-        text = json.dumps(redact(json.loads(body), secrets), ensure_ascii=False, separators=(",", ":"))
+        got = json.loads(body)
+        if D.COMMUNITY.search(urlsplit(path).path.rstrip("/").rsplit("/", 1)[-1]):
+            got = _communities(got)
+        text = json.dumps(redact(got, secrets), ensure_ascii=False, separators=(",", ":"))
     except (ValueError, RecursionError):
-        text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", body)
+        text = D.shown(scrub(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", body), secrets))
         if text.lstrip()[:1] == "<":        # a page, not an answer: its words
-            text = " ".join(re.sub(r"<(script|style)\b.*?</\1>|<[^>]+>", " ", scrub(text, secrets), flags=re.S | re.I).split())
+            text = " ".join(_TAGS.sub(" ", text).split())
         text = html.unescape(text)
     text = scrub(text, secrets)
     return text if len(text) <= limit else text[:limit] + f"… ({len(text) - limit} more characters)"
@@ -312,7 +412,7 @@ def dig(body: str, path: str) -> str:
 
 def is_secret(name: str, path: str, value: str) -> bool:
     """Whether a value saved from an answer is one to keep out of sight."""
-    return bool(_SECRET_NAME.search(name) or _SECRET_NAME.search(path)) or len(value) > 64
+    return D.keeps(name, value) or D.keeps(path, value) or len(value) > 64
 
 
 # ── sending it ───────────────────────────────────────────────────────────────
@@ -416,7 +516,7 @@ def holding(value: Any, word: str) -> Any:
     return None
 
 
-def answered(body: str, secrets: List[str], *, find: str = "", limit: int = SHOWN_MAX) -> str:
+def answered(body: str, secrets: List[str], *, find: str = "", path: str = "", limit: int = SHOWN_MAX) -> str:
     """What a look brings back: without empty fields, and only the rows that hold
     `find` where one was asked for."""
     try:
@@ -426,13 +526,13 @@ def answered(body: str, secrets: List[str], *, find: str = "", limit: int = SHOW
             lines = [line for line in body.splitlines() if find.casefold() in line.casefold()]
             if lines and body.lstrip()[:1] != "<":
                 return shown("\n".join(lines), secrets, limit=limit)
-        return shown(body, secrets, limit=limit)
+        return shown(body, secrets, path=path, limit=limit)
     if find:
         rows = holding(got, find.casefold())
         if rows is None:
-            return f"Nothing in the answer holds “{find}”. The whole answer: " + shown(json.dumps(got), secrets, limit=limit // 2)
+            return f"Nothing in the answer holds “{find}”. The whole answer: " + shown(json.dumps(got), secrets, path=path, limit=limit // 2)
         got = rows
-    return shown(json.dumps(got), secrets, limit=limit)
+    return shown(json.dumps(got), secrets, path=path, limit=limit)
 
 
 async def send(place: Any, entry: Dict[str, Any], req: Dict[str, Any], *, login: Optional[Dict[str, Any]] = None,
@@ -500,7 +600,7 @@ async def send(place: Any, entry: Dict[str, Any], req: Dict[str, Any], *, login:
             location = value
     secrets += [v for v in jar.values() if len(v) >= 3]
     status = int(got.get("status") or 0)
-    return {"status": status, "ok": 200 <= status < 300, "body": text, "text": shown(text, secrets),
+    return {"status": status, "ok": 200 <= status < 300, "body": text, "text": shown(text, secrets, path=path),
             "location": shown(location, secrets, limit=200), "cookies": jar, "hidden": secrets, "unknown": False,
             "heads": {str(k).lower(): str(v) for k, v in got.get("headers") or []}}
 

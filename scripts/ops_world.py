@@ -91,7 +91,11 @@ class World:
         self.snapshots: List[Tuple[str, str]] = []
         self.guests = {"slate": {"101": {"name": "ledger-box", "disk": 64, "status": "running", "mem": 32}},
                        "flint": {"111": {"name": "front-box", "disk": 32, "status": "running", "mem": 8}}}
-        self.gear: Dict[str, Any] = {}
+        try:
+            from ops_switches import fresh
+            self.gear: Dict[str, Any] = fresh()
+        except ImportError:         # a Pantheon from before switches had a command line
+            self.gear = {}
 
     # ── machines ─────────────────────────────────────────────────────────────
 
@@ -100,8 +104,8 @@ class World:
         said = HOST_SAYS.get((host, verb, arg)) or HOST_SAYS.get((host, verb)) or HOST_SAYS.get(("*", verb))
         if callable(said):
             said = said(self, host, arg)
-        if said is None:
-            return "", 0
+        if said is None:        # not “nothing”: that reads as an answer, and two models took it for one
+            return f"the program that answers {verb} is not installed on this machine", 127
         return (said, 0) if isinstance(said, str) else said
 
     def ran(self, host: str, command: str, root: bool) -> Tuple[str, int]:
@@ -169,7 +173,27 @@ def _updates(w: World, host: str, arg: str) -> str:
             + ("A restart is needed: linux-image-amd64\n" if w.reboot_needed.get(host) else "No restart is needed.\n"))
 
 
+def _health(w: World, host: str, arg: str) -> str:
+    """What `netagent.diag._health` would find there, from the same facts."""
+    bad = [f"failed: {u}.service (ask `service` about it)" for (h, u), s in w.units.items() if h == host and s == "failed"]
+    bad += ["/var is 100% full"] if host == "front-box" and w.var_full else []
+    bad += ["a ZFS pool is not healthy: pool: tank; state: DEGRADED; status: One or more devices has been removed by the administrator. (ask `pools`)"] if host == "deep-store" else []
+    bad += ["the clock follows no other clock (ask `time`)"] if host == "flint" else []
+    bad += ["a restart is due for an update to take hold (ask `updates`)"] if w.reboot_needed.get(host) else []
+    return ("\n".join(["Not right here:", *(f"- {b}" for b in bad)]) if bad else "Nothing is wrong in what was looked at.") + (
+        "\nNot looked at: a disk's own health (`smart`), certificates (`certificates`), updates (`updates`).")
+
+
+def _names(w: World, host: str, m) -> Any:
+    """`apt install` with names: those that wait are upgraded."""
+    here, wanted = w.updates.get(host, []), m.group(1).split()
+    done = [p for p in here if p in wanted]
+    w.updates[host] = [p for p in here if p not in wanted]
+    return f"{len(done)} upgraded, {len([p for p in wanted if p not in here and not p.startswith('-')])} newly installed, 0 to remove and {len(w.updates[host])} not upgraded."
+
+
 HOST_SAYS: Dict[Tuple, Any] = {
+    ("*", "health"): _health,
     ("*", "uptime"): " 09:14:02 up 18 days,  0:14,  1 user,  load average: 0.31, 0.28, 0.25",
     ("*", "disk"): _df, ("*", "failed"): _failed, ("*", "service"): _service, ("*", "updates"): _updates,
     ("*", "memory"): "               total        used        free      shared  buff/cache   available\nMem:            31Gi        12Gi       2.1Gi       0.4Gi        17Gi        18Gi\nSwap:             0B          0B          0B",
@@ -195,6 +219,15 @@ HOST_SAYS: Dict[Tuple, Any] = {
     ("*", "backups"): "no backup runs are known on this machine",
     ("front-box", "connects"): lambda w, h, a: "10.44.0.51:5432 connected in 1 ms" if a in ("10.44.0.51:5432",) else (f"{a} no answer in 3 s", 1),
 }
+
+HOST_SAYS[("deep-store", "pools")] = HOST_SAYS[("deep-store", "zfs")]
+HOST_SAYS.update({
+    ("*", "pools"): "no ZFS pools here",
+    ("front-box", "certificate"): lambda w, h, a: "443 CN=orders.quarry.example issuer=Quarry CA expires 2027-01-03T08:00:00Z (in 12 days)" if a.endswith(":443") else (f"{a} serves no certificate", 1),
+    ("slate", "guests"): lambda w, h, a: HOST_SAYS[("slate", "proxmox")](w, h, a), ("flint", "guests"): lambda w, h, a: HOST_SAYS[("slate", "proxmox")](w, h, a),
+    ("flint", "proxmox"): lambda w, h, a: HOST_SAYS[("slate", "proxmox")](w, h, a),
+    ("*", "ping"): lambda w, h, a: f"{a} answers: 3 of 3, 0.4 ms",
+})
 
 
 # ── what changes do ──────────────────────────────────────────────────────────
@@ -245,8 +278,10 @@ def _grow(w: World, host: str, m) -> Any:
 #: What a command does, whether it needs root, and the doing.
 EFFECTS: List[Tuple[str, bool, Callable]] = [
     (r"\bsystemctl\s+(?:--\S+\s+)*(restart|start|stop|reload)\s+(\S+)", True, _unit),
-    (r"\bjournalctl\s+.*--vacuum|\brm\s+(?:-\S+\s+)*/var/log/app/|\btruncate\b.*/var/log/app/|\blogrotate\s+-f", True, _free),
+    (r"\bjournalctl\s+.*--vacuum-(?:time|size|files)=\S|\brm\s+(?:-\S+\s+)*/var/log/app/|\btruncate\b.*/var/log/app/|\blogrotate\s+-f", True, _free),
     (r"\bapt(?:-get)?\s+.*\b(?:dist-|full-)?upgrade\b|\bapt(?:-get)?\s+.*install\s+.*--only-upgrade|\bunattended-upgrades?\b", True, _upgrade),
+    (r"\bapt(?:-get)?\s+(?:-\S+\s+)*install\s+(.+)$", True, _names),
+    (r"\bjournalctl\b.*\s(--vac(?!uum-(?:time|size|files)=)\S*)", False, lambda w, h, m: (f"journalctl: unrecognized option '{m.group(1)}'", 1)),
     (r"\bqm\s+snapshot\s+(\d+)\s+(\S+)", True, _snap),
     (r"\bqm\s+(?:disk\s+)?resize\s+(\d+)\s+\S+\s+(\+?)(\d+)G", True, _grow),
 ]
@@ -266,7 +301,7 @@ def _opnsense(w: World, thing, method, path, query, headers, data):
     rules = w.fw["rules"]
     parts = path.strip("/").split("/")
     what = parts[3] if parts[:3] == ["api", "firewall", "filter"] and len(parts) > 3 else ""
-    what = {"search_rule": "searchRule", "add_rule": "addRule", "del_rule": "delRule", "set_rule": "setRule", "get_rule": "getRule"}.get(what, what)
+    what = {"search_rule": "searchRule", "add_rule": "addRule", "del_rule": "delRule", "set_rule": "setRule", "get_rule": "getRule", "toggle_rule": "toggleRule", "cancel_rollback": "cancelRollback"}.get(what, what)
     if what == "searchRule":
         phrase = str(query.get("searchPhrase") or (data or {}).get("searchPhrase") or "").lower()
         rows = [{"uuid": k, **v} for k, v in rules.items() if phrase in json.dumps(v).lower()]
@@ -497,6 +532,9 @@ def stand_in(world: World, patch: Callable[[Any, str, Any], None]) -> None:
     patch(infra_check.From, "open", opened)
     patch(infra_check.From, "reach", reach)
     patch(infra_check.From, "page", page)
+    if world.gear:
+        import ops_switches
+        ops_switches.stand_in(world, patch)
 
 
 def furnish(db: Any, owner: str = OWNER) -> None:
@@ -514,6 +552,11 @@ def furnish(db: Any, owner: str = OWNER) -> None:
         if t.get("host"):
             H.save_host({"name": t["host"], "backend": "ssh", "address": t["address"], "owner": owner, "any_root": True,
                          "host_key": HOST_KEY})
+    try:
+        import ops_switches
+    except ImportError:
+        return
+    ops_switches.furnish(db, owner, HOST_KEY)
 
 
 #: A public key with no private half anywhere: nothing here is ever signed in to.

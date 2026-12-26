@@ -1854,7 +1854,7 @@ Notes, checklists, AND user reminders. Use this for "create/add/write a note", t
 ```send_email
 {"to": "recipient@example.com", "subject": "Re: Your question", "body": "Hi, ...", "account": "gmail"}
 ```
-Send a new email via SMTP. Use `resolve_contact` first if you only have a name. If multiple email accounts exist, call `list_email_accounts` first and pass the chosen `account`. `cc` and `bcc` take comma-separated addresses when the user asks to copy somebody.
+Send a new email via SMTP. Use `resolve_contact` first if you only have a name. If multiple email accounts exist, call `list_email_accounts` first and pass the chosen `account`. `cc` and `bcc` take comma-separated addresses when the user asks to copy somebody. To send later, pass `send_at` as ISO 8601 with the user's UTC offset.
 
 CRITICAL — signatures: DO NOT invent a sign-off name. End the body with just `Thanks,` or similar — never type a person's name unless the user explicitly told you what to sign as. When `agent_email_confirm` is on (default), the tool returns `{pending: true, pending_id: ...}` and stages the email for the user to approve in the chat UI instead of SMTPing immediately.""",
     "list_emails": """\
@@ -1987,8 +1987,8 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "addresses works out networks exactly, so never do it in your head: "
         '{"action": "addresses", "network": "10.0.0.0/22", "parts": 4} splits it, "sizes": [100, 50] fits networks to '
         "that many machines, and the network alone says who uses it and which addresses are free.\n"
-        "A thing with a console: read with “say”, one line that only looks. rehearse types a plan's “type” lines on a spare like it, "
-        "and only then can change type them on the thing.\n"
+        "A switch or router with a command line: read with “say”, one line that only looks, like show vlan, or “changed_since”, like 7d or last, for what is different in its configuration. Its change step is “type”, "
+        "the lines alone, with “undo”, the lines that put it back, and a check {“on”, “say”, “expect”}. On a console, rehearse the plan on a spare first.\n"
         "read asks a thing's own web API, signed in with its login: "
         '{"action": "read", "name": "FIREWALL NAME", "request": "GET /api/status"}.\n'
         "change makes a change on the things themselves: the whole plan in one call, which the person sees and "
@@ -2019,7 +2019,7 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "argument: a service, a container, a disk or a time back like 6h), which only reads; and "
         "fix, which proposes a change the person approves before it runs: "
         '{"action": "fix", "host": "r430", "found": "/var at 94%", "steps": '
-        '["journalctl --vacuum-time=7d"], "check": {"verb": "disk"}}. '
+        '["sudo -n journalctl --vacuum-time=7d"], "check": {"verb": "disk"}}. '
         "playbooks lists a host's named fixes, and play proposes one (prefer it when one fits): "
         '{"action": "play", "host": "r430", "playbook": "restart_service", '
         '"params": {"service": "nginx"}, "found": "nginx failed at 03:12"}.'
@@ -9167,8 +9167,14 @@ async def stream_agent_loop(
             # screen keeps doing what it does (`P22-16`).
             _allowed_tools is not None and tool_policy.outside_allowed("computer")
             and tool_policy.allowed_owner != AGENT_KIT):
-        _vm_said = (_vmr.standing(_persons_messages(messages)) if vm_hold is None
-                    else _vmr.Standing(_vmr.Hold(vm_hold), fresh=True))
+        if vm_hold is None:
+            # In a thread, and the newest messages only, as the route reads them
+            # (`infra_words.person_words`): a long chat is a lot to read.
+            from src.infra_words import MESSAGES_READ
+            _vm_said = await asyncio.to_thread(
+                _vmr.standing, _persons_messages(messages)[-MESSAGES_READ:])
+        else:
+            _vm_said = _vmr.Standing(_vmr.Hold(vm_hold), fresh=True)
         if _vm_said.firm:
             _hold_to_the_vm(_vm_said)
         elif _vm_said.hold is _vmr.Hold.SOFT and disabled_tools.allows("computer"):
@@ -9584,7 +9590,7 @@ async def stream_agent_loop(
     # `manage_skills` in `disabled_tools` at the route, `can_manage_memory` still
     # withholds it, and `_skills_suppressed` is a superset of the old gate's
     # greeting case.
-    if not guide_only and _relevant_tools is not None and not _skills_suppressed:
+    if not guide_only and not _skills_suppressed:
         # `B2130`. Skills on demand (the owner, 2026-11-15): the turn carries
         # `use_skill`, a read-only way to list, search and open the person's
         # skills, and nothing else of theirs. `manage_skills` (the editor,
@@ -9592,11 +9598,15 @@ async def stream_agent_loop(
         # and a skill's `requires_toolsets` load when the model opens it.
         # Supersedes `B1426`'s "rides with the owner's own skills" and the
         # matched-skill tool pass.
+        # Asked in a thread, and on a turn without a selection too: the first
+        # look reads and parses the whole library, which the prompt built
+        # below then finds already read.
         try:
             from services.memory.skills import SkillsManager
             from src.constants import DATA_DIR
-            if _skills_pref_enabled(owner) and _skills_to_open(
-                    SkillsManager(DATA_DIR), owner, disabled_tools):
+            if (_skills_pref_enabled(owner)
+                    and await asyncio.to_thread(_skills_to_open, SkillsManager(DATA_DIR), owner, disabled_tools)
+                    and _relevant_tools is not None):
                 _relevant_tools.add("use_skill")
         except Exception as _e:
             logger.debug(f"[tool-rag] skill-aware tool include skipped: {_e}")

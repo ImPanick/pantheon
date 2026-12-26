@@ -251,7 +251,7 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 break
         if not full_id:
             return _text_result(f"Error: Memory '{memory_id}' not found")
-        memories = [m for m in memories if m.get("id") != full_id]
+        memories[:] = [m for m in memories if m.get("id") != full_id]
         _memory_manager.save(memories)
         if _memory_vector and _memory_vector.healthy and full_id:
             try:

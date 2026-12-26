@@ -498,6 +498,9 @@ def pick(name: Optional[str], user: Optional[str], *, admin: bool, look: bool = 
     as its card did."""
     hosts = list_hosts(user, admin=admin, include_disabled=False)
     if not hosts:
+        entry = _on_map(name, user, admin=admin) if name and user else None
+        if entry and (entry.get("cli") or entry.get("url") and entry.get("login")):
+            raise HostError(_other_way(entry))
         raise HostError("No host is set up for you. An admin, or a host's owner, adds one in "
                         "Settings → Host access.")
     wanted = str(name or "").strip().lower()
@@ -508,17 +511,21 @@ def pick(name: Optional[str], user: Optional[str], *, admin: bool, look: bool = 
     for h in hosts:
         if h["name"].lower() == wanted:
             return load(h["id"])
-    on_map = _by_map_name(name, user, hosts, admin=admin)
+    entry = _on_map(name, user, admin=admin)
+    on_map = next((h for h in hosts if entry and h["name"] == entry.get("host")), None)
     if on_map is not None and look:
         return load(on_map["id"])
+    if entry and not entry.get("host"):
+        raise HostError(_other_way(entry))
     raise HostError(f"No host you may reach is called “{name}”. "
                     + (f"On the map that is the machine whose host name is “{on_map['name']}”: use that name." if on_map is not None
                        else "Yours are " + ", ".join(f"“{h['name']}”" for h in hosts) + "."))
 
 
-def _by_map_name(name: Any, user: Optional[str], hosts: List[Dict[str, Any]], *, admin: bool) -> Optional[Dict[str, Any]]:
-    """`B2902`. The host a name on the person's map stands for: the machine it is,
-    or the one it runs in. A person has one name for a machine, whichever tool asks."""
+def _on_map(name: Any, user: Optional[str], *, admin: bool) -> Optional[Dict[str, Any]]:
+    """`B2902`. The thing a name on the person's map stands for, whose `host` is the
+    machine it is or the one it runs in. A person has one name for a machine, whichever
+    tool asks."""
     from src import infra as I
     if not user:
         return None
@@ -526,13 +533,21 @@ def _by_map_name(name: Any, user: Optional[str], hosts: List[Dict[str, Any]], *,
         from core.database import SessionLocal
         db = SessionLocal()
         try:
-            entry = I.pick(I.entries(db, user, admin=admin), name)
+            return I.pick(I.entries(db, user, admin=admin), name)
         finally:
             db.close()
     except Exception:  # noqa: BLE001 — no map to read is no name found on it
         logger.debug("the map was not read for a host's name", exc_info=True)
         return None
-    return next((h for h in hosts if entry and h["name"] == entry.get("host")), None)
+
+
+def _other_way(entry: Dict[str, Any]) -> str:
+    """`B2915`. A switch asked for as a machine: what it is asked with instead."""
+    from src.infra_plan import way_in
+    asked = {"type": "“say”: a line that looks", "request": "“request”: like GET /api/status"}.get(way_in(entry))
+    return f"“{entry['name']}” is not a machine these questions reach. " + (
+        f"Ask it with `infra` read, its name and {asked}." if asked else
+        "Nothing is set up to sign in to it yet: the person does that on it, on the Network page.")
 
 
 def fix_host(summary: Optional[Dict[str, Any]], owner: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -751,9 +766,10 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
         raise HostError(str(no))
     # `B2675`. A group's per-member rights stay with the host while it stays
     # that group's, whatever else the edit changes.
-    if (owner.lower(), group_id) != ((ex.get("owner") or "").lower(), ex.get("group_id") or "") and "any_root" not in data:
-        # `B2731`. Whoever it belongs to now has not said that plans may be root on it.
-        options = {k: v for k, v in options.items() if k not in ("any_root", "root_reads")}
+    if (owner.lower(), group_id) != ((ex.get("owner") or "").lower(), ex.get("group_id") or ""):
+        # `B2731`. Whoever it belongs to now has not said that plans may be root on
+        # it, nor that its questions may be.
+        options = {k: v for k, v in options.items() if k not in ("any_root", "root_reads") or k in data}
     rights = (ex.get("options") or {}).get("rights")
     if rights and group_id and group_id == (ex.get("group_id") or ""):
         options = dict(options, rights=rights)
@@ -876,13 +892,21 @@ def delete_host(host_id: str) -> bool:
 async def diagnose(host: Dict[str, Any], verb: str, arg: str = "", *, person: bool = False) -> Dict[str, Any]:
     """Ask `host` one diagnose question through its backend. Never raises.
     `person`: their own press asked, which the verbs that connect onward need."""
-    from netagent.diag import PERSONS
-    if str(verb).strip().lower() in PERSONS and not person:
+    from netagent.diag import PERSONS, Refusal, question
+    try:
+        # Held to the table here too: what follows judges the question by its name,
+        # and only a name and an argument the table takes are ever sent.
+        verb, arg = question(verb, arg) if verb or arg else ("", "")      # no question: which ones it answers
+    except Refusal as no:
+        return {"error": str(no), "refused": True, "exit_code": 1}
+    if verb in PERSONS and not person:
         return {"error": f"“{verb}” is asked by a person, with “Check it” on the Network page.", "exit_code": 1}
-    refused = None if host.get("local") else backend_refusal(host.get("backend"), host.get("group_id"))
+    from src import oob
+    refused = None if host.get("local") else (backend_refusal(host.get("backend"), host.get("group_id"))
+                                              or await asyncio.to_thread(oob.look_refusal, host))        # `B2790`
     if refused:
         return {"error": refused, "exit_code": 1}
-    refused, arg = await _elsewhere(host, verb, arg)
+    refused, arg = await _elsewhere(host, verb, arg) if verb else (None, "")
     if refused:
         return {"error": refused, "exit_code": 1}
     return _said_plainly(host, verb, await _asked(host, verb, arg))
@@ -897,34 +921,73 @@ async def _elsewhere(host: Dict[str, Any], verb: str, arg: str) -> Tuple[Optiona
     address that was judged, so the name can't come to mean another in between.
     `(a sentence or None, what to ask)`."""
     from netagent import diag as D
-    asked = D.VERBS.get(D.named(verb))
-    if asked is None or asked.arg not in ("target", "address:port") or not arg:
+    asked = D.VERBS[verb]
+    if asked.arg not in ("target", "address:port"):
         return None, arg
-    try:
-        at = D._place_of(arg)[0] if asked.arg == "address:port" else arg
-        D.check(verb, arg, "Linux")
-    except D.Refusal as no:
-        return str(no), arg
+    at = D._place_of(arg)[0] if asked.arg == "address:port" else arg
     places, ask = [at], arg
     try:
         ipaddress.ip_address(at)
     except ValueError:
         if asked.name != "lookup":
             found = await _asked(host, "lookup", at)
-            places += list(dict.fromkeys(re.findall(r"^\s*([0-9A-Fa-f.:]*[.:][0-9A-Fa-f.:]+)\s", str(found.get("output") or ""), re.M)))[:16]
+            places += _addresses(found.get("output"))[:16]
             if len(places) == 1:
                 return (f"“{host.get('name')}” finds no address for {at}: " + " ".join(str(found.get("error") or found.get("output") or found.get("stderr")
                                                                                           or "nothing answered").split())[:200]), arg
             to = f"[{places[1]}]" if ":" in places[1] else places[1]
             ask = places[1] if asked.arg == "target" else (f"{at}@" if asked.name == "certificate" else "") + f"{to}:{arg.rsplit(':', 1)[1]}"
+    return await asyncio.to_thread(_no_look_there, host, places), ask
+
+
+def _no_look_there(host: Dict[str, Any], places: List[str]) -> Optional[str]:
     from src import networks as N
     for place in places:
         if not N.host_allowed(place):
-            return f"{place} is not in the networks this run may reach, so “{host.get('name')}” was not asked to look there.", arg
+            return f"{place} is not in the networks this run may reach, so “{host.get('name')}” was not asked to look there."
         no = N.untrusted_refusal(place)
         if no:
-            return no, arg
-    return None, ask
+            return no
+    return None
+
+
+def _addresses(said: Any) -> List[str]:
+    """The addresses that begin the lines of a lookup's answer, each once."""
+    out: Dict[str, None] = {}
+    for line in str(said or "").splitlines():
+        word = line.split(None, 1)[:1]
+        try:
+            if word and "%" not in word[0] and len(line.split(None, 1)) > 1:
+                ipaddress.ip_address(word[0])
+                out[word[0]] = None
+        except ValueError:
+            continue
+    return list(out)
+
+
+#: As much of an answer as is read on: the table there cuts its own at 12,000.
+ANSWER_CHARS = 13_000
+VERBS_MOST = 200
+
+
+def _shaped(got: Any) -> Dict[str, Any]:
+    """What a machine answered, held to what an answer is: a machine somebody else
+    got into sends what it likes, of any size and shape. A log or a service's own
+    command line may hold a password, which goes no further than here."""
+    from src.device_secrets import said
+    if not isinstance(got, dict):
+        return {"error": "it answered with something that is not an answer", "exit_code": 1}
+    out: Dict[str, Any] = {k: got[k] for k in ("allowed", "refused", "timed_out", "needs_root") if isinstance(got.get(k), bool)}
+    for k in ("verb", "output", "stderr", "error"):
+        if got.get(k) is not None:
+            text = got[k] if isinstance(got[k], str) else json.dumps(got[k])[:ANSWER_CHARS]
+            out[k] = said(text if len(text) <= ANSWER_CHARS else text[:ANSWER_CHARS] + "\n… [cut here]")
+    if "exit_code" in got:
+        out["exit_code"] = got["exit_code"] if isinstance(got["exit_code"], int) else 1
+    if isinstance(got.get("verbs"), list):
+        out["verbs"] = [{k: v[:300] if isinstance(v, str) else bool(v) if v is not None else None for k, v in row.items() if k in ("verb", "says", "arg", "arg_words", "required", "area")}
+                        for row in got["verbs"][:VERBS_MOST] if isinstance(row, dict)]
+    return out
 
 
 def _said_plainly(host: Dict[str, Any], verb: str, result: Dict[str, Any]) -> Dict[str, Any]:
@@ -942,7 +1005,11 @@ def _said_plainly(host: Dict[str, Any], verb: str, result: Dict[str, Any]) -> Di
 
 
 async def _asked(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, Any]:
-    """The question, put to the host the way it is reached."""
+    """The question, put to the host the way it is reached, and its answer."""
+    return _shaped(await _put(host, verb, arg))
+
+
+async def _put(host: Dict[str, Any], verb: str, arg: str) -> Dict[str, Any]:
     if host.get("backend") == "netagent":
         from src import netagent_client as N
         return await N.diag(host, verb, arg)
@@ -965,6 +1032,60 @@ def warnings(host: Dict[str, Any]) -> List[str]:
                    "Pantheon, is all that keeps a diagnose call from changing this host. Give the change "
                    "tier its own account.")
     return out
+
+
+#: `B2917`. What only root can do on any Unix machine, by the program and what it is asked.
+_NEEDS_ROOT = re.compile(
+    r"(?:systemctl\s+(?:start|stop|restart|reload|try-restart|reload-or-restart|enable|disable|mask|unmask|daemon-reload|reset-failed)\b"
+    r"|service\s+\S+\s+(?:start|stop|restart|reload)\b"
+    r"|(?:apt|apt-get|dnf|yum|zypper|apk|pkg|freebsd-update)\s+(?:update|upgrade|dist-upgrade|full-upgrade|install|remove|purge|autoremove|"
+    r"reinstall|clean|autoclean|add|del|patch|refresh)\b|pacman\s+-[SRU]"
+    r"|timedatectl\s+set-|hostnamectl\s+(?:set-|hostname\s+\S)|localectl\s+set-"
+    r"|qm\s|pct\s|pvesh\s+(?:create|set|delete)\b|pvesm\s|pvecm\s|vzdump\s|qmrestore\s|ha-manager\s"
+    r"|zpool\s+(?!status|list|get|history|iostat)\w|zfs\s+(?!list|get|diff)\w|mdadm\s|(?:lv|vg|pv)(?:create|extend|resize|remove|reduce|change|move)\s"
+    r"|resize2fs\s|xfs_growfs\s|(?:u?mount)\s+\S|swapo(?:n|ff)\s|fstrim\s|mkfs\S*\s"
+    r"|ufw\s+(?!status)\w|nft\s+(?!list)\w|ip6?tables(?:-restore)?\s+(?!-L|-S|--list)\S"
+    r"|netplan\s+apply|ifreload\s|ifup\s|ifdown\s|ip\s+(?:addr|address|link|route|rule|neigh)\s+(?:add|del|set|change|replace|flush)\b"
+    r"|sysctl\s+(?:-w|-p|--system)|modprobe\s|(?:user|group)(?:add|del|mod)\s|certbot\s+(?:renew|certonly|delete)|update-ca-certificates\b)")
+#: Those whose verb may stand after options, and those where an option is the verb.
+_OPTIONS_FIRST = frozenset(("systemctl", "apt", "apt-get", "dnf", "yum", "zypper", "apk", "pkg", "freebsd-update", "ip"))
+_ROOT_OPTIONS = {"journalctl": ("--vacuum-", "--rotate", "--flush"),
+                 "firewall-cmd": ("--add", "--remove", "--reload", "--set", "--permanent", "--runtime-to-permanent")}
+
+
+def _needs_root(command: str) -> bool:
+    program, *words = command.split() or [""]
+    if program in _ROOT_OPTIONS:
+        return any(w.startswith(_ROOT_OPTIONS[program]) for w in words)
+    while words and program in _OPTIONS_FIRST and words[0].startswith("-"):
+        words.pop(0)
+    return bool(_NEEDS_ROOT.match(" ".join([program, *words]) + " "))
+
+
+def as_root(command: str) -> str:
+    """`command` with `sudo -n` before each part that only root can do, where nothing in
+    it says how it becomes root. What stood in the way of half the right plans two local
+    models wrote was that one word, and a person had said yes to them by then."""
+    if re.search(r"\b(?:sudo|doas|su|pkexec)\b", command):
+        return command
+    parts, part, quote = [], "", ""
+    for i, ch in enumerate(command):
+        quote = "" if ch == quote else ch if not quote and ch in "'\"`" else quote
+        if not quote and ch in ";&|" and part[-1:] not in (">", "\\"):
+            parts += [part, ch]
+            part = ""
+        else:
+            part += ch
+    parts.append(part)
+    if quote:       # it does not end as a shell would read it: left as it is
+        return command
+    out = []
+    for p in parts:
+        lead = re.match(r"\s*", p).group(0)
+        named = re.match(r"(?:[A-Z_][A-Z0-9_]*=\S*\s+)*", p[len(lead):]).group(0)
+        needs = _needs_root(re.sub(r"^/(?:usr/)?(?:local/)?s?bin/", "", p[len(lead) + len(named):]))
+        out.append(f"{lead}sudo -n {p[len(lead):]}" if needs else p)
+    return "".join(out)
 
 
 async def change(host: Dict[str, Any], command: str, *, root: bool = False, planned: str = "") -> Dict[str, Any]:

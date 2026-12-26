@@ -33,6 +33,7 @@ import { prefersReducedMotion } from './motion.js';
 import { nextToolWindowZ, toolWindowZ } from './toolWindowZOrder.js';
 import { WORKFLOW_GLYPH, iconSvg } from './icons.js';
 import backStack from './backStack.js';
+import { esc } from './util/escapeHtml.js';
 
 const _state = new Map(); // id -> { restoreFn, closeFn, railBtnId, isMinimized, restoreMinHeight }
 
@@ -721,7 +722,8 @@ function _renderDock() {
     restoreBtn.className = 'minimized-dock-restore';
     restoreBtn.style.cssText = 'background:none;border:0;padding:0;margin:0;color:inherit;font:inherit;'
       + 'display:inline-flex;align-items:center;gap:6px;cursor:inherit;';
-    restoreBtn.innerHTML = `${iconHtml}<span class="minimized-dock-label">${meta.label}</span>`;
+    // A label can be a task's title, which a person or a model wrote.
+    restoreBtn.innerHTML = `${iconHtml}<span class="minimized-dock-label">${esc(meta.label)}</span>`;
     chip.appendChild(restoreBtn);
     if (!workOnly) {
       const x = document.createElement('button');

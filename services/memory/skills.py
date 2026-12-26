@@ -27,6 +27,7 @@ import re
 import time
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from core.shared_store import holding, holds
 from .skill_format import Skill, normalize_status, slugify
 from .skill_lint import skill_similarity
 
@@ -634,6 +635,11 @@ def describe_skill_gate(verdict: Optional[Dict]) -> str:
 # ---------------------------------------------------------------------------
 
 
+#: Every skill's counts and audit results are one file, for everyone: each
+#: write reads it, changes its own entry and saves before the next.
+_counts = holds(lambda self, *args, **kwargs: self.usage_file)
+
+
 class SkillsManager:
     """Read/write SKILL.md files under <data_dir>/skills/."""
 
@@ -725,23 +731,26 @@ class SkillsManager:
         word; every later audit result rewrites it, so it describes the last
         audit and no earlier one."""
         import time as _t
-        usage = self._load_usage()
-        key = self._usage_key(name, owner)
-        e = usage.setdefault(key, {"uses": 0, "last_used": None})
-        e["audit_verdict"] = verdict
-        e["audit_needs_approval"] = bool(needs_approval)
-        e["audit_by_teacher"] = bool(by_teacher)
-        if worker_model:
-            e["audit_worker_model"] = worker_model
-        if teacher_model:
-            e["audit_teacher_model"] = teacher_model
-        e["audited_at"] = _t.time()
-        self._save_usage(usage)
-        # `P13-08`: whether what it learned was right, dated.
+        with holding(self.usage_file):
+            usage = self._load_usage()
+            key = self._usage_key(name, owner)
+            e = usage.setdefault(key, {"uses": 0, "last_used": None})
+            e["audit_verdict"] = verdict
+            e["audit_needs_approval"] = bool(needs_approval)
+            e["audit_by_teacher"] = bool(by_teacher)
+            if worker_model:
+                e["audit_worker_model"] = worker_model
+            if teacher_model:
+                e["audit_teacher_model"] = teacher_model
+            e["audited_at"] = _t.time()
+            self._save_usage(usage)
+        # `P13-08`: whether what it learned was right, dated. Written once the
+        # counts are let go: a database that is busy holds nobody else's up.
         _skill_event(name, "tested", owner=owner, verdict=verdict,
                      by_teacher=bool(by_teacher) or None,
                      needs_approval=bool(needs_approval) or None)
 
+    @_counts
     def set_necessity(self, name: str, necessary: bool,
                       redundant_with=None, reason: str = "",
                       owner: Optional[str] = None) -> None:
@@ -1764,7 +1773,7 @@ class SkillsManager:
         # 1.65× higher than the lint's tokens on the same pair, so the two
         # numbers were never comparable and `B731` compared them anyway.
         # Measured over all 40,755 pairs of the bundled library on 2026-09-19:
-        # the corpus maximum is 0.700 on either scale, so nothing reaches 0.82
+        # the corpus maximum is 0.700 on either scale, 0.791 on 2026-12-26, so nothing reaches 0.82
         # and this unification changed no decision this branch has ever made.
         #
         # **And the exemption is no longer silent.** `SkillAddRequest.source`
@@ -1993,11 +2002,12 @@ class SkillsManager:
                 os.makedirs(os.path.dirname(new_dir), exist_ok=True)
                 os.rename(old_dir, new_dir)
                 # Also rename usage key
-                usage = self._load_usage()
-                old_usage_key = self._usage_key(skill_id, sk.owner)
-                if old_usage_key in usage:
-                    usage[self._usage_key(sk.name, sk.owner)] = usage.pop(old_usage_key)
-                    self._save_usage(usage)
+                with holding(self.usage_file):
+                    usage = self._load_usage()
+                    old_usage_key = self._usage_key(skill_id, sk.owner)
+                    if old_usage_key in usage:
+                        usage[self._usage_key(sk.name, sk.owner)] = usage.pop(old_usage_key)
+                        self._save_usage(usage)
             self._write_skill(sk, why=why)
             if sk.name != skill_id:
                 # `P8-50`. Groups and packages hold names, so a rename is
@@ -2028,11 +2038,12 @@ class SkillsManager:
             except Exception as e:
                 logger.warning(f"Failed to remove skill dir {skill_dir}: {e}")
                 return False
-            usage = self._load_usage()
-            usage_key = self._usage_key(skill_id, sk.owner)
-            if usage_key in usage:
-                del usage[usage_key]
-                self._save_usage(usage)
+            with holding(self.usage_file):
+                usage = self._load_usage()
+                usage_key = self._usage_key(skill_id, sk.owner)
+                if usage_key in usage:
+                    del usage[usage_key]
+                    self._save_usage(usage)
             try:
                 self.collections.forget_skill(owner, skill_id)
             except Exception:
@@ -2057,14 +2068,16 @@ class SkillsManager:
         the **only** number, and no longer the one that earns a retrieval boost.
         See `record_open`.
         """
-        usage = self._load_usage()
-        key = self._usage_key(skill_id, owner)
-        entry = usage.setdefault(key, {"uses": 0, "last_used": None})
-        entry["uses"] = int(entry.get("uses", 0)) + 1
-        entry["last_used"] = int(time.time())
-        self._save_usage(usage)
-        _skill_event(skill_id, "used", owner=owner)   # `P13-08`
+        with holding(self.usage_file):
+            usage = self._load_usage()
+            key = self._usage_key(skill_id, owner)
+            entry = usage.setdefault(key, {"uses": 0, "last_used": None})
+            entry["uses"] = int(entry.get("uses", 0)) + 1
+            entry["last_used"] = int(time.time())
+            self._save_usage(usage)
+        _skill_event(skill_id, "used", owner=owner)   # `P13-08`; with the counts let go
 
+    @_counts
     def record_open(self, skill_id: str, owner: Optional[str] = None) -> None:
         """One open. `opens` counts what the model **fetched**. `P8-21`.
 

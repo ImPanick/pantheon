@@ -873,7 +873,9 @@ FUNCTION_TOOL_SCHEMAS = [
                               "description": "addresses: machines each network must hold, like [\"office 100\", \"50\"]."},
                     "title": {"type": "string", "description": "change: what it gets the person."},
                     "say": {"type": "string",
-                            "description": "read: one line that only looks, on the thing's console."},
+                            "description": "read: one line that only looks, on its command line or console, like show vlan."},
+                    "changed_since": {"type": "string",
+                                      "description": "read: what is different in a switch's configuration, since last, 7d or 2026-12-20."},
                     "drawing": {"type": "array", "items": {"type": "string"},
                                 "description": "change: the zones it puts in place."},
                     "by_hand": {"type": "array", "items": {"type": "string"},
@@ -896,7 +898,7 @@ FUNCTION_TOOL_SCHEMAS = [
                             "undo": {"description": "The command or request that puts it back. A firewall, route, "
                                                     "interface or SSH needs one."},
                             "type": {"type": "array", "items": {"type": "string"},
-                                     "description": "Lines typed on its console, rehearsed on a spare first (rehearse)."},
+                                     "description": "Or lines for a switch's or router's command line, with undo the lines that put them back."},
                             "moves": {"type": "object", "properties": {"on": {"type": "string"}, "address": {"type": "string"}},
                                       "description": "What has another address after this step."},
                             "why": {"type": "string"},
@@ -907,8 +909,9 @@ FUNCTION_TOOL_SCHEMAS = [
                                 "name": {"type": "string"}, "inside": {"type": "string"},
                                 "address": {"type": "string"}, "port": {"type": "integer"},
                                 "kind": {"type": "string"}}, "required": ["name"]}},
-                    "check": {"type": "array", "items": {"type": "string"},
-                              "description": "change: names that must be up after, or it is put back."},
+                    "check": {"type": "array", "items": {},
+                              "description": "change: names that must be up after, or it is put back. After type: "
+                                             "{\"on\": name, \"say\": a look, \"expect\": words in its answer}."},
                 },
                 "required": ["action"]
             }
@@ -922,7 +925,7 @@ FUNCTION_TOOL_SCHEMAS = [
             "description": (
                 "Ask one of the person's own machines how it is, and propose a fix. hosts lists "
                 "the hosts you may reach; verbs lists the questions a host answers; diagnose asks "
-                "one: a verb and at most one arg; it only reads. Verbs: disk, biggest, memory, load, "
+                "one: a verb and at most one arg; it only reads. Verbs: health (is it all right: all of it at once, ask this first), disk, biggest, memory, load, "
                 "failed, service, journal, errors, log_search, updates, certificates, backups, time, "
                 "timers, config, sign_ins, containers, container_logs, guests, cluster, proxmox, pods, "
                 "pools, raid, smart, mounts, interfaces, links, nic, routes, neighbours, lldp, firewall, "
@@ -2338,6 +2341,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "body": {"type": "string", "description": "Email body text"},
                     "cc": {"type": "string", "description": "CC recipients, comma-separated"},
                     "bcc": {"type": "string", "description": "BCC recipients, comma-separated"},
+                    "send_at": {"type": "string", "description": "Send later, at this time: ISO 8601 with UTC offset"},
                     "account": {"type": "string", "description": "Optional account name/email/id from list_email_accounts, e.g. Gmail or user@example.com"},
                 },
                 "required": ["to", "subject", "body"]
@@ -2417,7 +2421,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "reply_to_email",
-            "description": "SEND a reply email immediately by UID. Do not use this when the user asks to write/draft/open/start a reply; use ui_control action=open_email_reply with body instead so the user can review. Only use when the user explicitly says to send now. Use the exact UID from the latest read_email/list_emails result; never invent UID 1. Threads automatically with In-Reply-To/References headers, prefixes Re: on the subject, and replies to the original sender — set reply_all=true to also CC the original To/Cc recipients.",
+            "description": "SEND a reply email immediately by UID. Do not use this when the user asks to write/draft/open/start a reply; use ui_control action=open_email_reply with body instead so the user can review. Only use when the user explicitly says to send, now or at a time they name (send_at). Use the exact UID from the latest read_email/list_emails result; never invent UID 1. Threads automatically with In-Reply-To/References headers, prefixes Re: on the subject, and replies to the original sender — set reply_all=true to also CC the original To/Cc recipients.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2425,6 +2429,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "body": {"type": "string", "description": "Reply body text"},
                     "reply_all": {"type": "boolean", "description": "Reply to all recipients rather than only the sender (default: false)", "default": False},
                     "folder": {"type": "string", "description": "IMAP folder (default: INBOX)", "default": "INBOX"},
+                    "send_at": {"type": "string", "description": "Send later, at this time: ISO 8601 with UTC offset"},
                     "account": {"type": "string", "description": "Optional account name/email/id from list_email_accounts, especially when the UID came from a non-default mailbox"},
                 },
                 "required": ["uid", "body"]

@@ -2046,18 +2046,27 @@ def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
     return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
 
 
-def _types_a_command_that_destroys(content: Any) -> bool:
+def _types_a_command_that_destroys(content: Any, files: Any = None) -> bool:
     """`B2762`. Whether what `computer` types is a shell command that deletes or
     overwrites. A job done on the VM's screen runs its commands in a terminal
     window, and "only a command that deletes or overwrites still asks" has to
     hold there as it does in `bash`. Only a reading that names the command that
     does it counts: prose, a file's text and a web address typed into a page
-    read as commands nobody can follow, and are not one."""
+    read as commands nobody can follow, and are not one. What the run typed
+    before it and has not sent (`RunFiles.typed`) is read with it, so a command
+    typed in parts, or key by key, is read whole; Enter on a line that was
+    asked about when it was typed is not asked again."""
+    from src.run_files import typed_lines
     args = _call_object(content)
-    text = args.get("text") if args else None
-    if not isinstance(text, str) or not text.strip() or args.get("screen") == "phone":
+    if not args or args.get("screen") == "phone":
         return False
-    for line in [text, *text.splitlines()]:
+    action = _action_from_content("computer", content)
+    text = args.get("text" if action == "type" else "keys")
+    if not isinstance(text, str) or not text.strip():
+        return False
+    before = getattr(files, "typed", "")
+    lines = [line for line in typed_lines(before, action, text) if not before.startswith(line)]
+    for line in [text, *lines] if action == "type" else lines:
         try:
             why = _command_reading("bash", line)[0]
         except Exception:  # noqa: BLE001 — not a command that could be read
@@ -2182,7 +2191,7 @@ def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) 
     if tool_name == "computer":
         if action in POWER_ACTIONS:
             return _POWER_CAPABILITIES
-        if action == "type" and _types_a_command_that_destroys(content):
+        if action in ("type", "key") and _types_a_command_that_destroys(content, files):
             return ToolCapabilities(frozenset(base.effects | {ToolEffect.DESTRUCTIVE}),
                                     base.result_integrity, known=base.known)
     if tool_name in _ACTION_CAPABILITIES:

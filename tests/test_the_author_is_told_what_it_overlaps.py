@@ -32,6 +32,11 @@ r"""`P8-15` — what a new skill overlaps, said to the person typing it.
    — which is identity, because it is the suffix `add_skill` itself appends —
    is stated as a problem.
 
+   Measured again 2026-12-26 over 72,010 pairs (380 skills): **45** reach 0.38,
+   none reaches 0.82, and the maximum is 0.791, `cisco-nx-os-command-line |
+   cisco-ios-command-line`. None is a duplicate, each is one procedure for two cases:
+   21 are the sheets for the command lines of two makers of switches.
+
 The tests below drive the real path: the manager's own writer, the lint the
 `/lint` route calls, and `add_skill` through the tool handler the Workshop's
 form and the agent both reach.
@@ -290,7 +295,8 @@ def test_nothing_in_the_shipped_library_reaches_the_refusal_threshold():
 
     `add_skill` moved from `_tokenize`/`_jaccard` to `skill_similarity` — a
     different token set at the same numeral. That is only a no-op because the
-    bundled library's maximum pairwise similarity is **0.700**, well under the
+    bundled library's maximum pairwise similarity was **0.700** then and is
+    **0.791** since the sheets for switch command lines (2026-12-26), under the
     0.82 refusal, so no pair crossed it before and none crosses it now. If a
     future library ships a pair that does, this fails and the next person gets
     to decide deliberately rather than discover it in a bug report.
@@ -305,7 +311,7 @@ def test_nothing_in_the_shipped_library_reaches_the_refusal_threshold():
     worst = max(skill_similarity(a, b)
                 for a, b in itertools.combinations(library, 2))
     assert worst < DUPLICATE_REFUSAL, f"corpus maximum is now {worst:.3f}"
-    assert worst == pytest.approx(0.700, abs=0.02), (
+    assert worst == pytest.approx(0.791, abs=0.02), (
         f"the bundled corpus maximum moved to {worst:.3f} — re-measure the "
-        "24-pair precision figure on the P8-15 row before trusting it"
+        "45-pair precision figure on the P8-15 row before trusting it"
     )

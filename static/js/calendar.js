@@ -16,7 +16,7 @@ import {
   WEEKDAYS, WEEKDAYS_SUN, MONTHS, MON_SHORT,
   CAL_PALETTE, CAL_COLORS, _CAL_CUSTOM_GRADIENT, _TYPE_PALETTE,
   _trashIcon, _moreIcon, _bellIcon,
-  _isCalBgImage, _calBgImageUrl, _calBgCss, _cssUrlEscape,
+  _isCalBgImage, _calBgImageUrl, _calBgCss, _cssColor, _cssUrlEscape,
   _calReadableTextColor,
   _ds, _addDays, _shiftDT, _tzOffset, _localDateOf, _firstOccurrenceKey,
 } from './calendar/utils.js';
@@ -221,7 +221,7 @@ async function _fetchCalendars({ sync = true } = {}) {
     // read as *No calendars yet*.
     else if (!res.ok) _calendarsError = data.detail || `The server answered ${res.status}.`;
     _calendars.forEach((c, i) => {
-      if (!c.color || c.color.startsWith('<')) c.color = CAL_PALETTE[i % CAL_PALETTE.length];
+      if (!_isCalBgImage(c.color) && !_cssColor(c.color)) c.color = CAL_PALETTE[i % CAL_PALETTE.length];
     });
   } catch (e) { _calendars = []; _calendarsError = e.message || 'Connection failed'; }
 
@@ -451,11 +451,11 @@ function _calColor(ev) {
   // makes sense (event-item rows).
   if (_isCalBgImage(ev.color)) {
     const c = _calendars.find(c => c.href === ev.calendar_href);
-    return c?.color || 'var(--accent)';
+    return _cssColor(c?.color) || 'var(--accent)';
   }
-  if (ev.color && !ev.color.startsWith('<')) return ev.color;
+  if (_cssColor(ev.color)) return _cssColor(ev.color);
   const c = _calendars.find(c => c.href === ev.calendar_href);
-  return c?.color || 'var(--accent)';
+  return _cssColor(c?.color) || 'var(--accent)';
 }
 
 // A bar's fill. A board's is a tint, so a sprint two weeks long lies behind
@@ -1022,7 +1022,7 @@ function _filtersData() {
     calFilters = sources.map(c => {
       const off = _hiddenCals.has(c.href);
       return `<label class="cal-filter-item${off ? ' cal-filter-off' : ''}" data-href="${_e(c.href)}">
-        <span class="cal-filter-dot" style="background:${c.color}"></span>${_e(c.name)}</label>`;
+        <span class="cal-filter-dot" style="background:${_calBgCss(c.color)}"></span>${_e(c.name)}</label>`;
     }).join('');
   }
   const presentTypes = new Set(_events.map(e => e.event_type).filter(Boolean));
@@ -1150,7 +1150,7 @@ async function _renderMonth() {
           const _impMark = ev.importance === 'critical' ? '<span style="color:var(--red);margin-right:2px" title="critical">!!</span>'
                          : ev.importance === 'high' ? '<span style="color:var(--orange,#e5a33a);margin-right:2px" title="high">!</span>' : '';
           const _typeBadge = ev.event_type ? `<span class="cal-event-type-badge" data-type="${_e(ev.event_type)}" title="${_e(ev.event_type)}"></span>` : '';
-          h += `<div class="cal-event-row" draggable="${!ev.board}" data-uid="${_e(ev.uid)}" title="${_e(ev.summary)}${ev.event_type ? ' · ' + ev.event_type : ''}${ev.importance && ev.importance !== 'normal' ? ' · ' + ev.importance : ''}">
+          h += `<div class="cal-event-row" draggable="${!ev.board}" data-uid="${_e(ev.uid)}" title="${_e(ev.summary)}${ev.event_type ? ' · ' + _e(ev.event_type) : ''}${ev.importance && ev.importance !== 'normal' ? ' · ' + _e(ev.importance) : ''}">
             <span class="cal-event-row-dot" style="background:${_calColor(ev)}"></span>
             ${_typeBadge}
             ${t ? `<span class="cal-event-row-time">${t}</span>` : ''}
@@ -2691,7 +2691,7 @@ async function _showCalSettings() {
           <div id="cal-settings-list" style="display:flex;flex-direction:column;gap:4px;">
             ${cals.map(c => `
               <div class="cal-settings-row" data-id="${_e(c.href)}" style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:color-mix(in srgb, var(--fg) 4%, transparent);">
-                <input type="color" value="${c.color || '#5b8abf'}" class="cal-s-color" style="width:24px;height:24px;border:none;background:none;cursor:pointer;padding:0;border-radius:50%;overflow:hidden;" />
+                <input type="color" value="${_cssColor(c.color) || '#5b8abf'}" class="cal-s-color" style="width:24px;height:24px;border:none;background:none;cursor:pointer;padding:0;border-radius:50%;overflow:hidden;" />
                 <input type="text" value="${_e(c.name)}" class="cal-s-name" style="flex:1;background:none;border:1px solid var(--border);border-radius:4px;padding:3px 6px;color:var(--fg);font-size:12px;" />
                 <button class="cal-s-del" title="Delete calendar" style="background:none;border:none;color:var(--accent, var(--red));opacity:0.75;cursor:pointer;padding:2px;display:flex;position:relative;top:4px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg></button>
               </div>

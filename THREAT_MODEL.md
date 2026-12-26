@@ -118,8 +118,8 @@ resolver the container was given.
 and round with no card, and the person gets a notice each time. *The adversary* is a page or a mail the agent reads
 that tells it to cut the power. What bounds it: the account is the one the run is for, and nothing in the call names
 another; a machine several people share is never switched, only that person's desktop; it is refused while the person
-holds the screen, while a command runs, and while another chat, goal or background job of theirs works in the VM; open
-windows are named before they are closed; six switches an hour; a shutdown is a clean one and the disk is kept; and a
+holds the screen, while a command runs, and while another chat, goal, scheduled or background job of theirs works in the VM; open
+windows are named before they are closed; six switches an hour, turning on what was turned off among them; a shutdown is a clean one and the disk is kept; and a
 VM whose image starts fresh at every boot is not switched by an agent at all, since that would erase it. *Not covered*:
 an unsaved document in a window the agent decided was done with. A person who wants a card for it sets *Ask* in their
 tool rules, or a rung that asks every time, and both still apply. The feature switched off by an admin is not "off" in
@@ -128,7 +128,9 @@ this sense: an agent says so and never switches it on.
 **A job on the watched screen (`B2760`).** Asked for in the VM, a job is typed on a display its person, an admin and
 an invited pair can see. So the login tools that hand a command a vault secret (`shell_with_login`) are off for that job,
 no tool types a vault value on the screen, and the agent is told to stop at a password and have the person take over.
-Commands that delete or overwrite ask when they are typed on the screen as they do in a shell.
+Commands that delete or overwrite ask when they are typed on the screen as they do in a shell, and one typed in parts
+over a turn is read whole. *Not covered*: a command put together another way (pasted, picked from the shell's history,
+or written to a file and run), or in parts across two turns.
 
 **The backend switch and the host's Docker (`B1478`).** Where the operator added `docker/host-docker.yml` — the
 The Forge's opt-in, broad control of the host's Docker daemon — an admin's *Backend* choice also starts that backend's
@@ -233,6 +235,20 @@ shown. A spare shows what the lines do, not what they do to what is plugged into
 admin and then a person allowed it, the login and the session are readable on that network and nobody is proven to be
 the device; over an older SSH key exchange a recording may be read one day. A person at the console can do anything the
 login can, and is warned and logged, never stopped.
+
+**A switch's own command line (`B2910`–`B2914`, `D-2026-12-26-03`).** On an ordinary network, never the out-of-band one or
+one marked untrusted. The adversary is again whoever wrote something the model read, and also what a port's description or a
+log line says once it is shown. An admin at a screen sets it up; a token or a tool can't. The model gives lines and never the
+session: how it is gone into, kept, saved and left is Pantheon's own, per maker (`src/cli_dialects.py`). A look is on the same
+allow-list as a console's. In a change, a line that erases, restarts, updates, runs a file, or touches accounts, keys, sign-in
+or the way in is refused before there is a card, and again before it is typed. Where a maker has a timer that puts a change
+back, it is running before the first line; where there is none, the card says so. What is left: a change inside the allowed lines can
+still be a bad one, and for up to three minutes the network is as it says; on a device without a timer, until someone reaches
+it. Kept copies of its
+configuration (`B2916`) hold password hashes and keys: they are sealed at rest under the install's key, go whole only to an
+admin at a screen, with that in the audit, and reach a model only as lines that differ, secrets taken out by pattern. A maker's
+way of writing a secret that no pattern here knows would be shown. The login has whatever rights the device gives it. With an older key exchange, allowed on one device by a person, a
+recording may be read one day.
 
 **Zones a person draws (`B2797`–`B2799`, `B2786`–`B2789`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
 into and out of it. Every step and way back of a plan is read against them, and with one drawn, a change to a filter, a

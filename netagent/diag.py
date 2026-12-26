@@ -541,6 +541,11 @@ def _backups(ask: Ask, arg: str) -> Tuple[str, int]:
     return "\n".join(lines), 0
 
 
+#: Where LXD answers, once it is there. Ubuntu ships an `lxc` that installs LXD when
+#: root runs it, so the program alone is no sign of it, and is not started to see.
+LXD_AT = ("/var/snap/lxd/common/lxd/unix.socket", "/var/lib/lxd/unix.socket")
+
+
 def _guests(ask: Ask, arg: str) -> Tuple[str, int]:
     """Virtual machines and system containers, whatever runs them."""
     out = []
@@ -548,6 +553,8 @@ def _guests(ask: Ask, arg: str) -> Tuple[str, int]:
                         ("libvirt", ["virsh", "list", "--all"]), ("Incus", ["incus", "list", "--format", "compact"]),
                         ("LXD", ["lxc", "list", "--format", "compact"]), ("Xen", ["xe", "vm-list", "params=name-label,power-state,memory-static-max"]),
                         ("bhyve", ["vm", "list"]), ("jails", ["jls"])):
+        if argv[0] == "lxc" and not any(os.path.exists(at) for at in LXD_AT):
+            continue
         said, code = ask(argv)
         if code != 127:
             out.append(f"{title}:\n{said.rstrip() or '(none)'}")
@@ -639,6 +646,65 @@ def _biggest(ask: Ask, arg: str) -> Tuple[str, int]:
     return text, 0
 
 
+def _health(ask: Ask, arg: str) -> Tuple[str, int]:
+    """`B2918`. *Is this machine all right?* asked once: every part of it looked at, and
+    only what is not right told whole. What it did not look at, it says."""
+    bad: List[str] = []
+    fine: List[str] = []
+
+    def part(name: str, wrong: Sequence[str]) -> None:
+        bad.extend(wrong) if wrong else fine.append(name)
+    said, code = ask(["systemctl", "--failed", "--no-legend", "--no-pager", "--plain"])
+    if not code:
+        part("services", [f"failed: {ln.split()[0]} (ask `service` about it)" for ln in said.splitlines() if re.match(r"\S+\.\w+\s", ln)][:20])
+    for flag, what in (("-P", "full"), ("-iP", "out of inodes")):
+        said, code = ask(["df", flag, "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs", "-x", "overlay", "-x", "efivarfs", "-x", "iso9660"])
+        rows = [ln.split(None, 5) for ln in said.splitlines()[1:]]
+        full = [f"{r[5]} is {r[4]} {what}" for r in rows if len(r) == 6 and r[4].rstrip("%").isdigit() and int(r[4][:-1]) >= 90]
+        if rows:
+            part("room on disk" if what == "full" else "inodes", full)
+    said, code = ask(["zpool", "status", "-x"])
+    if "all pools" in said or "state:" in said:
+        ok = "all pools are healthy" in said
+        part("ZFS pools", [] if ok else ["a ZFS pool is not healthy: " + "; ".join(
+            ln.strip() for ln in said.splitlines() if re.match(r"\s*(?:pool|state|status):", ln))[:400] + " (ask `pools`)"])
+    arrays = _read("/proc/mdstat") or ""
+    if re.search(r"^md\S* :", arrays, re.M):
+        part("software RAID", [f"{m.group(1)} runs with a disk missing: [{m.group(2)}] (ask `raid`)"
+                               for m in re.finditer(r"^(md\S*) :.*\n(?:.*\n)??.*\[([U_]*_[U_]*)\]", arrays, re.M)])
+    mounts = [ln.split() for ln in (_read("/proc/mounts") or "").splitlines()]
+    part("mounts", [f"{m[1]} went read-only" for m in mounts if len(m) > 3 and m[2] in ("ext4", "xfs", "btrfs", "ext3") and "ro" in m[3].split(",")
+                    and "errors=remount-ro" in m[3]])
+    has = {k: int(v) for k, v in re.findall(r"^(\w+):\s+(\d+)", _read("/proc/meminfo") or "", re.M)}
+    if has.get("MemTotal"):
+        left = 100 * has.get("MemAvailable", 0) // has["MemTotal"]
+        part("memory", [f"only {left}% of the memory is free to use"] if left < 5 else [])
+    said, code = ask(["journalctl", "-k", "--no-pager", "-o", "short-iso", "--since", "24 hours ago", "-n", "5", "--grep=Out of memory|I/O error|Machine check"])
+    if code in (0, 1):
+        part("the kernel's log", [f"the kernel said: {ln[:200]}" for ln in said.splitlines() if ln.strip() and not ln.startswith("--")])
+    counts = re.findall(r": \d+ errors put right, (\d+) not", _memory_errors(ask, "")[0])
+    if counts:
+        part("memory errors", ["memory errors that could not be put right (ask `memory_errors`)"] if any(int(c) for c in counts) else [])
+    busy, cores = (_read("/proc/loadavg") or "").split(), os.cpu_count() or 1
+    if len(busy) > 2:
+        part("load", [f"the load is {busy[1]} on {cores} processors"] if float(busy[1]) > 2 * cores else [])
+    said, code = ask(["timedatectl", "show", "-p", "NTPSynchronized", "--value"])
+    if not code and said.strip():
+        part("the clock", [] if said.strip() == "yes" else ["the clock follows no other clock (ask `time`)"])
+    said, code = _backups(ask, "")
+    if not code and not said.startswith("no backup runs"):
+        part("backups that ran here", [f"a backup failed: {ln[:200]}" for ln in said.splitlines() if "FAILED" in ln][:3])
+    if _read("/var/run/reboot-required") is not None:
+        bad.append("a restart is due for an update to take hold (ask `updates`)")
+    out = ["Not right here:", *(f"- {b}" for b in bad)] if bad else ["Nothing is wrong in what was looked at."]
+    if fine:
+        out.append("Looked at and fine: " + ", ".join(fine) + ".")
+    if said.startswith("no backup runs"):
+        out.append("No backup is known to run on this machine itself.")
+    out.append("Not looked at: a disk's own health (`smart`), certificates (`certificates`), updates (`updates`).")
+    return "\n".join(out), 0
+
+
 def _dmi(ask: Ask, arg: str) -> Tuple[str, int]:
     said, code = ask(["dmidecode", "-q", "-t", "system", "-t", "bios", "-t", "baseboard", "-t", "processor", "-t", "memory"])
     if not code:
@@ -650,6 +716,7 @@ def _dmi(ask: Ask, arg: str) -> Tuple[str, int]:
 
 _REST: Tuple[Verb, ...] = (
     # the machine
+    Verb("health", "whether this machine is all right: all of it looked at, and only what is wrong told", None, False, _function(), root=True, here=_health),
     Verb("load", "what the processor, memory and disks do over three seconds", None, False, _on(["vmstat", "-w", "1", "3"], darwin=["vm_stat"], bsd=["vmstat", "-c", "3", "-w", "1"])),
     Verb("pressure", "how long work waited for processor, memory and disk", None, False, _function(), here=_files(
         ("processor", "/proc/pressure/cpu"), ("memory", "/proc/pressure/memory"), ("disk", "/proc/pressure/io"), none="this kernel does not measure pressure")),
@@ -772,7 +839,7 @@ ALSO = {"cpu": "load", "ram": "memory", "storage": "disk", "space": "disk", "fil
         "dmidecode": "hardware", "bios": "hardware", "ecc": "memory_errors", "logs": "journal", "log": "journal", "status": "service", "dmesg": "kernel", "logins": "sign_ins",
         "last": "sign_ins", "cron": "timers", "schedule": "timers", "schedules": "timers", "wireguard": "vpn", "tailscale": "vpn", "du": "biggest", "iostat": "io", "lsblk": "disks", "df": "disk",
         "free": "memory", "top": "processes", "ps": "processes", "ss": "listening", "netstat": "connections", "ethtool": "nic", "nvidia": "gpu", "nvidia-smi": "gpu", "dhcp": "leases",
-        "configtest": "config", "validate": "config", "interface": "interfaces", "route": "routes", "health": "failed", "services": "failed"}
+        "configtest": "config", "validate": "config", "interface": "interfaces", "route": "routes", "healthy": "health", "ok": "health", "overview": "health", "summary": "health", "services": "failed"}
 
 
 class Refusal(Exception):
@@ -785,9 +852,10 @@ def named(verb: str) -> str:
     return name if name in VERBS else ALSO.get(name, name)
 
 
-def programs(verb: str, arg: str = "", system: str = SYSTEM) -> List[List[str]]:
-    """Every argv that would answer `verb` with `arg` on `system`, best first,
-    or `Refusal`. Pure."""
+def question(verb: str, arg: str = "") -> Tuple[str, str]:
+    """One question by its own name, and its argument, each held to this table,
+    or `Refusal`. Whatever machine it is for: Pantheon asks here before anything
+    is sent, and the machine asks again. Pure."""
     name = named(verb)
     v = VERBS.get(name)
     if v is None:
@@ -804,7 +872,14 @@ def programs(verb: str, arg: str = "", system: str = SYSTEM) -> List[List[str]]:
             raise Refusal(f"“{arg}” is not {words}.")
         if arg and v.arg == "address:port":
             _place_of(arg)
-    argv = v.build(system, arg)
+    return name, arg
+
+
+def programs(verb: str, arg: str = "", system: str = SYSTEM) -> List[List[str]]:
+    """Every argv that would answer `verb` with `arg` on `system`, best first,
+    or `Refusal`. Pure."""
+    name, arg = question(verb, arg)
+    argv = VERBS[name].build(system, arg)
     if not argv:
         raise Refusal(f"“{name}” is not something {system or 'this system'} answers here.")
     return argv if isinstance(argv[0], list) else [argv]

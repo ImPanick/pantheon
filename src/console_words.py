@@ -62,20 +62,21 @@ def plain(line: object) -> str:
 # ── looks ────────────────────────────────────────────────────────────────────
 
 #: After a `|`, what only narrows what is shown. Never what writes it somewhere.
-_FILTERS = ("include", "exclude", "begin", "section", "grep", "match", "except", "find", "count", "last", "no-more")
+_FILTERS = ("display", "include", "exclude", "begin", "section", "grep", "match", "except", "find", "count", "last", "no-more")
 _FILTER_ARGS = re.compile(r"^[\w .:/,^*\[\]()\"'+@#%=-]*$")
 #: What could carry a second command or a place to write to, on any of them.
 _JOINS = re.compile(r"[;&<>`$\\{}!]")
 
+#: `(?!-)`: a name stands there, and one that starts with a dash is an option.
 _UNIX_LOOKS = tuple(re.compile(p) for p in (
     r"hostname(?: -[fsI])?", r"uptime", r"uname(?: -[a-z]+)?", r"date", r"who", r"w", r"id", r"free(?: -[a-z]+)?",
     r"df(?: -[a-zT]+)*(?: /[\w./-]*)?", r"lsblk(?: -[a-z]+)?", r"lscpu", r"lspci", r"cat /etc/os-release",
     r"cat /proc/(?:meminfo|cpuinfo|mdstat|uptime|version)", r"cat /etc/machine-id",
     r"cat /sys/class/dmi/id/(?:product_name|sys_vendor|bios_version)",
-    r"ip(?: -(?:br|4|6|s|d|c=never))* (?:a|addr|address|l|link|r|route|n|neigh|neighbour|rule)(?: show(?: (?:dev )?[\w.@-]+)?)?",
-    r"ss(?: -[a-z]+)*", r"systemctl (?:--failed|status|is-active|is-enabled)(?: --no-pager)?(?: [\w@.:-]+)?(?: --no-pager)?",
-    r"journalctl(?: (?:-b|-k|-e|--no-pager|-p (?:\w+|\d)|-n \d{1,4}|-u [\w@.:-]+))*", r"ls(?: -[a-zA-Z]+)*(?: /[\w./-]*)?",
-    r"zpool (?:status|list)(?: [\w.-]+)?", r"bridge (?:link|vlan)(?: show)?", r"ping -c [1-9] [\w.:-]+"))
+    r"ip(?: -(?:br|4|6|s|d|c=never))* (?:a|addr|address|l|link|r|route|n|neigh|neighbour|rule)(?: show(?: (?:dev )?(?!-)[\w.@-]+)?)?",
+    r"ss(?: -[a-z]+)*", r"systemctl (?:--failed|status|is-active|is-enabled)(?: --no-pager)?(?: (?!-)[\w@.:-]+)?(?: --no-pager)?",
+    r"journalctl(?: (?:-b|-k|-e|--no-pager|-p (?:\w+|\d)|-n \d{1,4}|-u (?!-)[\w@.:-]+))*", r"ls(?: -[a-zA-Z]+)*(?: /[\w./-]*)?",
+    r"zpool (?:status|list)(?: (?!-)[\w.-]+)?", r"bridge (?:link|vlan)(?: show)?", r"ping -c [1-9] (?!-)[\w.:-]+"))
 
 _BMC_LOOKS = re.compile(
     r"(?:racadm )?(?:getsysinfo|getversion|getsensorinfo|getled|getsvctag|getractime|getsel|hwinventory|swinventory"
@@ -111,7 +112,9 @@ def look(family: str, line: str) -> bool:
     words = first.split()
     if words[0].lower() not in _LOOKS_WITH[family] or len(words) < 2 or not re.fullmatch(r"[\w ./:,-]+", first):
         return False
-    # Two words after `show` that some of them act on, or run a line under it.
+    # Words after `show` that some of them act on, write a file with, or run a line under.
+    if _means(words[1], "diagnostic-information", 4) and len(words) > 2:
+        return False
     if _means(words[1], "tech-support") and len(words) > 2 or any(_means(w, "redirect") for w in words[2:]):
         return False
     for part in pipes:
@@ -194,7 +197,7 @@ def never(line: str) -> Optional[str]:
     if _JOINS.search(text):
         return f"“{text}” joins or redirects something. A console line is one command."
     words = text.lower().split()
-    while words and words[0] in ("no", "do", "default", "set") and len(words) > 1:
+    while words and (words[0] in ("no", "do", "set") or _means(words[0], "default")) and len(words) > 1:
         # `no`, `do` and `default` stand in front of what the line is about.
         said = _words_never(words)
         if said:
@@ -212,8 +215,9 @@ _MGMT = re.compile(r"(?:(?:ma|mg)[a-z]*(?=[\d/ -]|$)|(?:me|em|fxp|vme|oob)-?\d)"
 
 
 def _words_never(words: List[str]) -> Optional[str]:
-    for w in re.split(r"[ ,]+", " ".join(words)) if words[0].startswith("int") else words[:3]:
-        m = _MGMT.match(w)
+    port = words[0].startswith("int")
+    for w in re.split(r"[ ,]+", " ".join(words)) if port else words[:3]:
+        m = _MGMT.match(w) or (re.match(r"m\d", w) if port else None)
         if m and (m[0][-1].isdigit() or any(whole.startswith(m[0]) for whole in ("management", "mgmtethernet"))):
             return "it is the port the out-of-band network is on"
     if _means(words[0], "clear", 2) and not any(" ".join(words[1:]).startswith(c) for c in _CLEARS):
@@ -329,8 +333,8 @@ def where(text: str, family: str = "show") -> Dict[str, str]:
     return {"at": "unknown", "last": last.strip()[-200:]}
 
 
-_ERRORS = re.compile(r"^\s*(?:%\s*(?!\s*(?:info|note|warning))\S.*|.*\binvalid (?:input|command|syntax)\b.*|"
-                     r"syntax error.*|unknown command.*|.*: (?:command )?not found|"
+_ERRORS = re.compile(r"^\s*(?:%\s*(?!\s*(?:info|note|warning)|[A-Z][A-Z0-9_]*-\d-)\S.*|.*\binvalid (?:input|command|syntax)\b.*|"
+                     r"syntax error.*|unknown command.*|error:.*|missing argument.*|.*: (?:command )?not found|"
                      r"(?:sudo|sh|bash|ip|systemctl)[:\s].*(?:failed|error|denied|cannot|no such).*|\^\s*)$", re.I)
 
 
@@ -347,7 +351,7 @@ def complaint(text: str) -> Optional[str]:
 _SPEAKS = re.compile(
     r"(?P<keep>(?:(?:password|passwd|passphrase|psksecret|preshared|secret|apikey|api[_-]key|community|psk|cak|pwd)\w{0,40}|key-string|"
     r"pre-shared-key|shared-key|private-key|authentication-key|authentication(?=\s+(?:md5|sha\d*|text|key|\S+\s*$)))"
-    r"(?:-name| name|-local|-remote)?[\"']?\s*(?:[:=]|\s)\s*)(?P<value>\S.*)", re.I)
+    r"(?:-name| name|-local|-remote)?[\"']?(?:\s*+[:=]\s*+|\s++))(?P<value>\S.*)", re.I)
 _HOW = re.compile(r"(?:level|encrypted|enc|cipher|irreversible-cipher|simple|plain|hash|sha\d*|md5|text|ascii(?:-text)?|hex(?:adecimal)?|"
                   r"local|remote|read|write|ro|rw|key-string|\d{1,2}|0x\w{1,2}|type|auth|priv|des|3des|aes(?:-?\d+)?|v3)\b[ \t]*", re.I)
 #: Values that are none, after a word that reads like one.
@@ -361,6 +365,15 @@ _HIDE = re.compile(
     r"sha\d*|shared-key|token|hash|auth|priv)\b(?:[ \t]*[:=][ \t]*|[ \t]+)(?:(?:encrypted|enc|cipher|irreversible-cipher|simple|hash|sha\d+|md5|\d{1,2}|0x\w{1,2}|type|auth|"
     r"priv|ro|rw|aes(?:-?\d+)?|des)[ \t]+)*)(?P<value>\"[^\"\n]+\"|\S+)", re.I)
 _CRYPT = re.compile(r"\$(?:\d{1,2}|sha\d*|y|2[aby])\$[^\s\"']+|\b[0-9A-F]{24,}\b", re.I)
+#: Words that say only how a secret is written, with the secret after them, and the rest
+#: a switch keeps one behind (H3C, HPE, Aruba CX, MACsec, key chains).
+_WRITTEN = re.compile(r"(?P<keep>\b(?:cipher(?:text)?|plaintext|authentication-mode[ \t]+simple|key[ \t]+\w+[ \t]+simple|key-octet-string|auth-pass|priv-pass|pmk)[ \t]+"
+                      r"(?:(?:\d|cipher(?:text)?|plaintext|simple)[ \t]+)*)(?!(?:aes|3?des|chacha|suite)[\w-]*)(?P<value>\"[^\"\n]+\"|\S+)"
+                      r"|(?P<user>\bsnmpv3[ \t]+user[ \t]+\S+[ \t]+)(?:auth|priv)\b.*", re.I)
+#: A key's own lines, where the first and last of them are not beside them.
+_BLOB = re.compile(r"(?<![\w+/=-])(?=[\w+/]*[A-Z])(?=[\w+/]*[a-z])(?=[\w+/]*\d)[A-Za-z0-9+/]{48,}={0,2}(?![\w+/=-])")
+#: FortiOS calls a community a name.
+_NAMED = re.compile(r"(?P<head>config system snmp community\b)(?P<rest>.*?)(?=\n(?:end|config )|\Z)", re.S | re.I)
 _PEM = re.compile(r"-----BEGIN [^-\n]+-----.*?(?:-----END [^-\n]+-----|\Z)", re.S)
 HIDDEN = "[hidden]"
 
@@ -376,11 +389,12 @@ def hide_secrets(text: str) -> str:
     """What a device showed, without the values a configuration keeps secret. By
     the words beside them: a value named nothing at all is not caught, and the
     reader is told a console may hold some."""
-    text = _PEM.sub(HIDDEN, text)
+    text = _NAMED.sub(lambda m: m["head"] + re.sub(r"(?m)^(\s*set name ).*", r"\1" + HIDDEN, m["rest"]), _PEM.sub(HIDDEN, text))
+    text = _WRITTEN.sub(lambda m: (m["keep"] or m["user"]) + HIDDEN, text)
     text = _BESIDE.sub(lambda m: m["keep"] + HIDDEN, text)
     text = "\n".join(_SPEAKS.sub(_unsaid, ln, count=1) for ln in text.split("\n"))
     text = _HIDE.sub(lambda m: m["keep"] + HIDDEN, text)
-    return _CRYPT.sub(HIDDEN, text)
+    return _BLOB.sub(HIDDEN, _CRYPT.sub(HIDDEN, text))
 
 
 # ── which device it is ───────────────────────────────────────────────────────
@@ -401,7 +415,7 @@ _FACTS: Dict[str, Tuple[str, ...]] = {
               r"^cisco (\S+) .*processor", r"(?:hardware|system description)\s*[:=]\s*(\S.*)"),
     "version": (r"software image version\s*:\s*(\S+)", r"(?:software|os|system software|operating system)[^\n]{0,60}?version\s*[:=]?\s*([\w.()-]+)",
                 r"^version\s*:\s*\S+ (v\d[\w.()-]*)",
-                r"^\s*version\s*[:=]?\s*([\w.()-]+)", r"\bversion\s+([\w.()-]+)", r"firmware version\s*=\s*(\S+)",
+                r"^\s*junos:\s*(\S+)", r"^\s*version\s*[:=]?\s*([\w.()-]+)", r"\bversion\s+([\w.()-]+)", r"firmware version\s*=\s*(\S+)",
                 r"^linux \S+ (\S+)"),
 }
 
@@ -409,7 +423,9 @@ _FACTS: Dict[str, Tuple[str, ...]] = {
 def facts(family: str, answers: Dict[str, str]) -> Dict[str, str]:
     """Serial, model and version, from what the identity looks answered. Only
     what is there: a fact this could not read is left out, never guessed."""
-    text = "\n".join(answers.values())
+    # Blank lines out and one space for many: a pattern that waits for a word after
+    # them would try each of them again from the next.
+    text = "\n".join(re.sub(r"\s+", " ", ln) for a in answers.values() for ln in a.split("\n") if ln.strip())
     out: Dict[str, str] = {}
     for name, patterns in _FACTS.items():
         for p in patterns:

@@ -78,7 +78,7 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
         out.pop("name", None)
         out.update({"network": net}, **{k: raw[k] for k in ("parts", "sizes") if raw.get(k) not in (None, "", [], {})})
     if action == "read":
-        out["request"] = {k: raw[k] for k in ("request", "path", "method", "headers", "body", "form", "find", "say") if raw.get(k)}
+        out["request"] = {k: raw[k] for k in ("request", "path", "method", "headers", "body", "form", "find", "say", "over", "changed_since") if raw.get(k)}
     if action in ("add", "update"):
         out["data"] = {k: raw[k] for k in _FIELDS if raw.get(k) not in (None, "", [])}
         if raw.get("new_name"):
@@ -105,8 +105,10 @@ def describe(args: Dict[str, Any]) -> str:
     if action in ("change", "rehearse"):
         n = len(args["plan"]["steps"])
         return ("rehearse: " if action == "rehearse" else "") + f"{args['plan']['title']} ({n} step{'s' if n != 1 else ''})"
+    if action == "read" and args["request"].get("changed_since"):
+        return f"what changed on {name} since {str(args['request']['changed_since'])[:40]}"
     if action == "read" and args["request"].get("say"):
-        return f"look on the console of {name}: {str(args['request']['say'])[:120]}"
+        return f"look on {name}: {str(args['request']['say'])[:120]}"
     if action == "read":
         return f"ask {name}: {str(args['request'].get('request') or args['request'].get('path') or '')[:120]}"
     if action in ("add", "update"):
@@ -158,6 +160,8 @@ def _way_in(e: Dict[str, Any], whole: List[Dict[str, Any]]) -> str:
     if d["login"]:
         ways.append(f"`read` and `change` requests to it are signed in with the vault login “{d['login']['label']}” "
                     "(so are `shell_with_login` and the agent browser)")
+    elif e["login"] and e.get("cli"):
+        ways.append(f"its command line is signed in to with the vault login “{e['login']['label']}”")
     elif e["login"]:
         ways.append(f"the vault login “{e['login']['label']}” goes with it but does not name this address; the "
                     f"person allows it in {WHERE}")
@@ -186,6 +190,21 @@ def _console_words(e: Dict[str, Any]) -> str:
     return said + (" A change is `infra rehearse` first (the exact lines on a spare like it, with the undo), then `infra change` "
                    "with the same plan. Erasing, firmware, restarting, accounts and saving the configuration are always the "
                    "person's.")
+
+
+def _line_words(e: Dict[str, Any]) -> str:
+    """`B2911`. What Apollo may do on a switch's own command line, and with what call."""
+    from src import command_lines as L
+    c = e["cli"]
+    problem = L.usable(e["name"], c)
+    if problem:
+        return problem
+    said = (f"Its command line{' (' + c['maker'] + ')' if c['maker'] else ''} answers `infra read` with “say”, one line that only looks or a list "
+            f"of them. {L.LOOKS[c['family']]}")
+    if L.usable(e["name"], c, change=True):
+        return said + " Changing anything there is the person's: write them the lines, what to check and the undo."
+    return said + (" A change is a step of an `infra change` with “type”: only the lines themselves, with “undo” the lines that put it back, and a "
+                   "check with “say” and “expect”. Going in, keeping it and saving it are done for you.")
 
 
 #: Over this many things, the whole list is a line each and `show` says the rest.
@@ -221,6 +240,8 @@ def about(e: Dict[str, Any], whole: List[Dict[str, Any]], *, inside: bool = True
                                                  for k in e["links"]) + ".")
     if e["network"] and e["network"]["trust"] == "out-of-band":
         said.append(OOB_WORDS.format(name=e["network"]["name"]))
+    if e.get("cli"):
+        said.append(_line_words(e))
     if e.get("console"):
         said.append(_console_words(e))
     if _zone_words(e):
@@ -231,7 +252,8 @@ def about(e: Dict[str, Any], whole: List[Dict[str, Any]], *, inside: bool = True
         said.append("It is in an untrusted network, which nothing here ever connects to.")
     said.append(f"Last check: {e['seen']['state']}." if e["seen"] else "Not checked yet.")
     said.append(f"Commands for it run on “{d['commands']['name']}”." if d["commands"] else "No machine to run commands for it is set up.")
-    said.append(f"Login: “{d['login']['label']}”." if d["login"] else "Login: none.")
+    said.append(f"Login: “{d['login']['label']}”." if d["login"] else f"Login, for its command line: “{e['login']['label']}”."
+                if e["login"] and e.get("cli") else "Login: none.")
     if e["notes"]:
         said.append(f"The person's note: {e['notes']}")
     return " ".join(said)

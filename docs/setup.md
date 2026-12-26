@@ -1369,7 +1369,7 @@ Pantheon serves plain HTTP on its app port. Docker Compose binds Pantheon and th
 4. Keep raw service and model ports internal-only.
 
 Cloudflare Access, Tailscale, Caddy, nginx, and Traefik can all fit this pattern; none are required by Pantheon. If your access layer reaches Pantheon on the same host, proxy to `http://127.0.0.1:7000`; a request the proxy forwards from loopback signs in like any other. Any proxy that forwards `X-Forwarded-Proto: https` gets `Secure` session cookies without configuration, so `SECURE_COOKIES` only needs setting when you want to override that — force it on for a proxy that forwards no scheme at all, or off while you still serve plain HTTP.
-`ALLOWED_ORIGINS` lists exact permitted origins for cross-origin browser/API clients; ordinary same-origin reverse-proxy access usually does not need a special CORS entry.
+`ALLOWED_ORIGINS` lists exact permitted origins for cross-origin browser/API clients; ordinary same-origin reverse-proxy access usually does not need a special CORS entry. A change sent with your sign-in from a page of any other origin, another port of the same host included, is refused; list that origin here if the page is yours.
 
 #### Serving under a path prefix
 
@@ -2437,12 +2437,40 @@ Networks page allows older SSH, or that and Telnet, one device at a time, and sa
 
 ---
 
+### Switches and routers with only a command line
+
+A switch, router or firewall with no web API is worked over its own SSH, on your ordinary networks.
+
+1. On **Network**, choose it, link its login, and press *Set it up* beside Command line. Compare the key and press
+   *Save and try it*. Pantheon signs in, reads what it is, and signs out.
+2. Ask Apollo about it: *"what is on port 14?"*, *"which VLANs are there?"*, *"why is this uplink dropping?"*. Looking is
+   held to lines that only show something.
+3. Ask for a change. You get a plan with the exact lines, how each is undone, and what proves it worked. Nothing is typed
+   until you press *Go*.
+
+**A change that cuts Pantheon off puts itself back** on Arista EOS, Cisco IOS and IOS XE (with `archive` set up), Aruba CX,
+Juniper Junos and H3C or HPE Comware: the device undoes it after three minutes unless Pantheon gets in again and keeps it.
+Cisco NX-OS and anything with a Cisco-like command line have no such timer, and the card says so: there a change that
+fails its checks is typed back, and nothing is saved until the checks pass, so a restart brings the old one back.
+
+**Copies of its configuration** are kept: one each night, and one before and after every change Apollo makes. Ask *"what
+changed on the core switch since last week?"*, or press *Copies of its configuration* to save one as a file, for the switch
+that replaces it. They are sealed on Pantheon's disk, only an admin can open one, and Apollo is shown what differs with
+passwords and keys taken out. A copy that is no different from the last takes no room. Untick it in the same settings.
+
+Apollo never erases, restarts, updates firmware, or touches accounts, keys or how the device is signed in to. It stops if
+someone else is changing the device or has left changes unsaved. A switch that has no post-quantum SSH is refused as
+shipped: *Old gear* on the Networks page, and a tick on that one switch, allow an older key exchange.
+
+---
+
 ### Host access — Apollo asks your machines how they are
 
 Telemetry says *what* is wrong; a host says *why*. Settings → **Host access**
 lists the machines Apollo may ask, and the agent's `host` tool asks them. There
-are 78 questions, on Linux, macOS, FreeBSD and Windows where each has an answer:
+are 79 questions, on Linux, macOS, FreeBSD and Windows where each has an answer:
 
+- **Is it all right?** `health` looks at all of it at once and tells only what is wrong.
 - **The machine:** memory, load, processes, failed services, one service's status
   or log, errors since a time back, kernel warnings, restarts, timers.
 - **Storage:** disks, what fills them, pools, RAID, SMART health, snapshots, mounts,

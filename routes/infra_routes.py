@@ -26,6 +26,11 @@
     POST   /api/infrastructure/{id}/console/try      sign in, ask it who it is, sign out
     POST   /api/infrastructure/{id}/console/open     and read, type {line | key, hidden?, sure?},
                                                      sign-in, close: a person at it (`B2795`)
+    PUT    /api/infrastructure/{id}/line        {port?, host_key, apollo, classical?} its own command line over SSH
+                                                (`B2912`); DELETE forgets it
+    POST   /api/infrastructure/{id}/line/copies {now?, id?} the kept copies of its configuration, or one whole
+    POST   /api/infrastructure/{id}/line/keys   {port?} the SSH keys there, to compare; and try: sign in, see
+                                                what it is, sign out
     POST   /api/infrastructure/{id}/way-in/look {port?} its SSH keys, to compare, and what it may
                                                 run as root now (`B2729`)
     POST   /api/infrastructure/{id}/way-in      {key, port, item | username + secret, elevate?}
@@ -442,6 +447,63 @@ def setup_infra_routes() -> APIRouter:
         if act not in acts:
             return _refused("A console is opened, read, typed on, signed in to, tried and closed.", 404)
         return await _console(request, acts[act])
+
+    # ── a switch's own command line (`B2912`): an admin at a screen sets it up ──
+
+    @router.put("/{entry_id}/line")
+    async def set_line_up(entry_id: str, request: Request):
+        from src import command_lines as L
+
+        async def _work(user, body):
+            said = await asyncio.to_thread(L.save, user, entry_id, body)
+            return await _do(request, lambda db, who: said)
+        return await _console(request, _work)
+
+    @router.delete("/{entry_id}/line")
+    async def forget_line(entry_id: str, request: Request):
+        from src import command_lines as L
+
+        async def _work(user, body):
+            said = await asyncio.to_thread(L.forget, user, entry_id)
+            return await _do(request, lambda db, who: said)
+        return await _console(request, _work)
+
+    @router.post("/{entry_id}/line/keys")
+    async def line_keys(entry_id: str, request: Request):
+        from src import command_lines as L
+
+        async def _work(user, body):
+            return {"keys": await L.keys(user, entry_id, body.get("port") or 22)}
+        return await _console(request, _work)
+
+    @router.post("/{entry_id}/line/try")
+    async def try_line(entry_id: str, request: Request):
+        from src import command_lines as L
+
+        async def _work(user, body):
+            got = await L.try_it(user, entry_id)
+            return await _do(request, lambda db, who: got)
+        return await _console(request, _work)
+
+    # Its kept copies (`B2916`). What is in one is an admin's at a screen, like the console.
+
+    @router.post("/{entry_id}/line/copies")
+    async def line_copies(entry_id: str, request: Request):
+        """What there is; with `now`, one taken first; with `id`, that one whole."""
+        from src import command_lines as L
+        from src import config_copies as K
+        from src import consoles as C
+
+        async def _work(user, body):
+            c = await asyncio.to_thread(L.load, user, entry_id)
+            if body.get("id"):
+                text, at = await asyncio.to_thread(K.text, user, entry_id, str(body["id"]))
+                await asyncio.to_thread(C._audit, "line_copy_read", user, c.entry, {"taken": at.isoformat() + "Z"})
+                return {"text": text, "name": f"{c.name} {at:%Y-%m-%d %H%M}.txt"}
+            if body.get("now") is True:
+                await K.take(c, "asked", owner=user, who="The person's copy")
+            return {"copies": await asyncio.to_thread(K.listing, user, entry_id)}
+        return await _console(request, _work)
 
     @router.get("/plans")
     async def my_plans(request: Request):

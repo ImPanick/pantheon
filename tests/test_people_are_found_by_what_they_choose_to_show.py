@@ -140,7 +140,7 @@ def test_a_new_sso_account_takes_the_display_name_it_is_given(accounts):
 
 def test_the_sign_in_route_fills_the_profile():
     src = (ROOT / "routes" / "auth_routes.py").read_text(encoding="utf-8")
-    start = src.index("username, made = sso.resolve(")
+    start = src.index("username, made = await asyncio.to_thread(sso.resolve,")
     assert "sso.fill_profile, auth_manager, username, claims, kind" in src[start:start + 1200]
 
 

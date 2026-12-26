@@ -181,8 +181,8 @@ def _git(q: Query, prefix: List[str], cwd: Path, env: Dict[str, str]) -> Dict:
     # The file patterns are applied here, after git, with the walk's own rule
     # (`_glob_ok`), so the three engines read a pattern the same way.
     if q.action == "files":
-        code, out = _run([*prefix, "git", "-c", "core.quotepath=off", "ls-files", "-z", "--cached",
-                          "--others", "--exclude-standard"], cwd, env)
+        code, out = _run([*prefix, "git", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false",
+                          "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd, env)
         if code != 0:
             raise SearchError("unavailable", "git could not list the folder.")
         files = sorted({f.decode("utf-8", "replace") for f in out.split(b"\0") if f})
@@ -193,7 +193,7 @@ def _git(q: Query, prefix: List[str], cwd: Path, env: Dict[str, str]) -> Dict:
     # extended (`-E`) has no `\d`, so `const \w+ = \d` would find nothing.
     # A git built without PCRE refuses `-P`; then `-E` is the nearest it has.
     def argv(kind: str) -> List[str]:
-        return [*prefix, "git", "-c", "core.quotepath=off", "grep", "-n", "--column", "-I",
+        return [*prefix, "git", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "grep", "-n", "--column", "-I",
                 "-z", "--untracked", "--no-color",
                 "-i" if q.insensitive else "--no-ignore-case", kind, "-e", q.query]
     code, out = _run(argv("-P" if q.regex else "-F"), cwd, env)

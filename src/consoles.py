@@ -32,18 +32,20 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import logging
 import re
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from src import console_wire as W
 from src import console_words as CW
 from src import infra as I
 from src import networks as N
 from src import oob
+from src.background_tasks import spawn_tracked
 
 logger = logging.getLogger(__name__)
 
@@ -267,14 +269,17 @@ def forget(owner: str, entry_id: str) -> str:
     return f"The console of “{c.name}” is gone from here."
 
 
-def _keep_facts(owner: str, entry_id: str, found: Dict[str, str]) -> None:
+def _keep_facts(owner: str, entry_id: str, found: Dict[str, str], way: Dict[str, Any]) -> bool:
+    """What answered over `way`, kept while that is still the way there: whether
+    it was. Someone may have set the console up anew while it was being asked."""
     from core.database import InfraConsole
     from src.utc_clock import utcnow_naive
     with _db() as db:
-        row = db.query(InfraConsole).filter(InfraConsole.account == I.account(owner), InfraConsole.entry_id == entry_id).first()
-        if row is not None:
-            row.facts, row.tested_at = json.dumps(found), utcnow_naive()
-            db.commit()
+        kept = (db.query(InfraConsole).filter(InfraConsole.account == I.account(owner), InfraConsole.entry_id == entry_id,
+                                              InfraConsole.way == json.dumps(way))
+                .update({"facts": json.dumps(found), "tested_at": utcnow_naive()}, synchronize_session=False))
+        db.commit()
+        return bool(kept)
 
 
 def _audit(action: str, owner: Optional[str], entry: Dict[str, Any], detail: Dict[str, Any], agent: Optional[str] = None) -> None:
@@ -287,6 +292,36 @@ def _audit(action: str, owner: Optional[str], entry: Dict[str, Any], detail: Dic
 
 #: One session to a port at a time, in this Pantheon: `{port_key: who has it}`.
 _open: Dict[str, str] = {}
+#: Ports a plan has from its first session to its last, `{port_key: (it, who)}`:
+#: nobody else gets on between two of them, where the way back would not get in.
+_kept: Dict[str, Tuple[object, str]] = {}
+#: The plan this runs for, in the shape `_kept` holds.
+_work: "contextvars.ContextVar[Optional[object]]" = contextvars.ContextVar("pantheon_console_work", default=None)
+
+
+def _on(key: str) -> Optional[str]:
+    """Who else is on a port, or has it for a plan."""
+    it, who = _kept.get(key, (None, ""))
+    return _open.get(key) or (who if it is not None and it is not _work.get() else None)
+
+
+@contextlib.contextmanager
+def kept_for(consoles: Iterable[Console], who: str) -> Iterator[Optional[str]]:
+    """These consoles for one plan while it runs: None, or, with none of them kept,
+    the sentence that says who is on one."""
+    keys, it = {c.port_key for c in consoles}, object()
+    taken = next((on for key in keys for on in [_on(key)] if on), None)
+    if taken:
+        yield f"{taken} is on that console now. One at a time."
+        return
+    _kept.update(dict.fromkeys(keys, (it, who)))
+    was = _work.set(it)
+    try:
+        yield
+    finally:
+        _work.reset(was)
+        for key in keys:
+            _kept.pop(key, None)
 
 
 async def _login(owner: Optional[str], entry: Dict[str, Any], *, agent: Optional[str], session_id: Optional[str]
@@ -324,22 +359,33 @@ class Session:
         self.typed = False              # whether a line was entered on the device
         self.screen = ""                # for a person watching
         self.used = self.read_at = time.monotonic()
+        self.silent = SILENT_SECONDS    # how long an answer may pause
+        self.brisk = False              # a network and not a cable: what is awaited is done when it is there
         self.lock = asyncio.Lock()
 
     # -- opening and closing
 
-    async def open(self, owner: Optional[str], *, agent: Optional[str] = None, session_id: Optional[str] = None) -> None:
-        c = self.c
-        refused = await asyncio.to_thread(may, owner)
+    def _gate(self, owner: Optional[str]) -> None:
+        """`ConsoleRefused` where this may not be opened now. Blocking."""
+        refused = may(owner)
         if refused:
             raise ConsoleRefused(refused, 409)
-        await asyncio.to_thread(old_way, c.way)
-        if c.way["way"] != "serial":
-            if c.via is None:
-                raise ConsoleRefused(f"What the console of “{c.name}” goes through is not on the map any more.")
-            await asyncio.to_thread(closed_way, c.via)
-        if c.port_key in _open:
-            raise ConsoleRefused(f"{_open[c.port_key]} is on that console now. One at a time.", 409)
+        old_way(self.c.way)
+        if self.c.way["way"] != "serial":
+            if self.c.via is None:
+                raise ConsoleRefused(f"What the console of “{self.c.name}” goes through is not on the map any more.")
+            closed_way(self.c.via)
+
+    def _stopped(self) -> bool:
+        """Whether a person stopped everything this is part of. Blocking."""
+        return oob.stopped()
+
+    async def open(self, owner: Optional[str], *, agent: Optional[str] = None, session_id: Optional[str] = None) -> None:
+        c = self.c
+        await asyncio.to_thread(self._gate, owner)
+        taken = _on(c.port_key)
+        if taken:
+            raise ConsoleRefused(f"{taken} is on that console now. One at a time.", 409)
         _open[c.port_key], self.held = self.who, True
         try:
             if c.way["way"] == "serial":
@@ -363,7 +409,7 @@ class Session:
     async def close(self) -> None:
         """Sign out of what was signed in to here, and let go. Never raises."""
         try:
-            if self.ours and self.wire is not None and not self.wire.gone and not oob.stopped():
+            if self.ours and self.wire is not None and not self.wire.gone and not self._stopped():
                 if self.at["at"] == "prompt" and self.at.get("mode"):
                     await self._leave("end")
                 if self.enabled and not self.signed_in:
@@ -386,7 +432,7 @@ class Session:
     # -- reading and typing
 
     async def _type(self, data: bytes) -> None:
-        if await asyncio.to_thread(oob.stopped):
+        if await asyncio.to_thread(self._stopped):
             raise ConsoleRefused(oob.STOPPED, 409, typed=self.typed)
         self.used = time.monotonic()
         try:
@@ -394,7 +440,7 @@ class Session:
         except W.WireRefused as e:
             raise ConsoleRefused(str(e), 502, typed=self.typed) from None
 
-    async def _listen(self, *, quiet: float = 0.8, most: float = 15.0, till_prompt: bool = False) -> str:
+    async def _listen(self, *, quiet: float = 0.8, most: float = 15.0, till_prompt: bool = False, echo: str = "") -> str:
         """What it shows until it is quiet. With `till_prompt`, a pause in the
         middle of a long answer is not the end of it: it goes on until it waits
         for something, or says nothing for `SILENT_SECONDS`."""
@@ -410,16 +456,18 @@ class Session:
             if got:
                 raw += got
                 last = time.monotonic()
+                if self.brisk and echo and _echoed(CW.clean(raw), echo):
+                    break
                 continue
             now = CW.where(CW.clean(raw), self.c.family)["at"]
             if not till_prompt:
                 if now in ("login", "password", "prompt") or time.monotonic() - last >= quiet:
                     break
                 continue
-            if now == "more" and not await asyncio.to_thread(oob.stopped):
+            if now == "more" and not await asyncio.to_thread(self._stopped):
                 await self.wire.write(b" ")
                 last = time.monotonic()
-            elif now not in ("nothing", "unknown") or time.monotonic() - last > SILENT_SECONDS:
+            elif now not in ("nothing", "unknown") or time.monotonic() - last > self.silent:
                 break
         self._show(raw)
         return CW.clean(raw)
@@ -443,7 +491,7 @@ class Session:
         with nothing entered."""
         c = self.c
         await self._wait(quiet=1.2, most=8)
-        if c.way.get("first"):
+        if c.way.get("first") and self.at["at"] != "loader":
             await self._type(c.way["first"].encode() + b"\r")
             await self._wait(quiet=1.5, most=10)
         if self.at["at"] in ("nothing", "unknown"):
@@ -543,7 +591,7 @@ class Session:
             raise ConsoleRefused(f"“{self.c.name}” is not at a prompt, so nothing was typed.", typed=self.typed)
         before = dict(self.at)
         await self._type(text.encode())
-        echo = await self._listen(quiet=0.4, most=6)
+        echo = await self._listen(quiet=0.4, most=6, echo=text)
         if not _echoed(echo, text):
             echo += await self._listen(quiet=1.5, most=4)
         if not _echoed(echo, text):
@@ -553,7 +601,7 @@ class Session:
                                  typed=self.typed)
         self.typed = True
         await self._type(b"\r")
-        said = await self._wait(quiet=0.6, most=LINE_SECONDS, till_prompt=True)
+        said = await self._wait(quiet=0.2 if self.brisk else 0.6, most=LINE_SECONDS, till_prompt=True)
         body = _body(said)
         if self.at["at"] == "question":
             asks = self.at.get("asks", "")
@@ -567,10 +615,13 @@ class Session:
                                  f"known. The last it said: “{self.scrubbed(body[-200:].strip())}”.", typed=True)
         return body
 
+    #: The look whose answer is the whole configuration.
+    whole = CW.STATE
+
     async def state(self) -> List[str]:
         """The whole configuration, as two looks at it can be compared. It holds
         what `scrubbed` takes out, so it stays in this process."""
-        return CW.state_lines(await self._line(CW.STATE))
+        return CW.state_lines(await self._line(self.whole))
 
     async def look(self, text: str) -> str:
         if not CW.look(self.c.family, text):
@@ -724,7 +775,8 @@ async def try_it(owner: str, entry_id: str) -> Dict[str, Any]:
     finally:
         await asyncio.to_thread(_audit, "console_tried", owner, c.entry, {"outcome": outcome})
     new = another(c.facts, found) if c.facts else None
-    await asyncio.to_thread(_keep_facts, owner, entry_id, found)
+    if not await asyncio.to_thread(_keep_facts, owner, entry_id, found, c.way):
+        raise ConsoleRefused(f"The console of “{c.name}” was set up anew while it was tried, so what answered was not kept. Try it again.", 409)
     said = ", ".join(f"{k} {found[k]}" for k in ("model", "version", "serial") if found.get(k))
     return {"facts": found, "done": f"“{c.name}” answered" + (f": {said}." if said else ".")
             + (f" It is another one than before: {new}." if new else "")
@@ -737,13 +789,13 @@ _live: Dict[Tuple[str, str], Session] = {}
 KEYS = {"enter": b"\r", "ctrl-c": b"\x03", "ctrl-d": b"\x04", "ctrl-z": b"\x1a", "space": b" ", "escape": b"\x1b", "q": b"q"}
 
 
-async def _sweep(key: Tuple[str, str], s: Session) -> None:
-    """Closes a console nobody used for a while, or that everything was
-    stopped under."""
+async def _sweep(key: Tuple[str, str], s: Session, owner: str) -> None:
+    """Closes a console nobody used for a while, or that its person may not be on
+    any more: everything was stopped, consoles are off, they are no admin now."""
     while _live.get(key) is s:
         await asyncio.sleep(2)
         now = time.monotonic()
-        if s.wire.gone or now - s.used > IDLE_SECONDS or now - s.read_at > LEFT_SECONDS or await asyncio.to_thread(oob.stopped):
+        if s.wire.gone or now - s.used > IDLE_SECONDS or now - s.read_at > LEFT_SECONDS or await asyncio.to_thread(may, owner):
             _live.pop(key, None)
             await s.close()
 
@@ -766,22 +818,24 @@ def _seen(s: Session) -> Dict[str, Any]:
 async def person_open(owner: str, entry_id: str) -> Dict[str, Any]:
     c = await asyncio.to_thread(load, owner, entry_id)
     key = (I.account(owner), entry_id)
-    if key not in _live:
+    s = _live.get(key)
+    if s is None:
         s = Session(c, owner)
         await s.open(owner)
         _live[key] = s
-        s.sweeper = asyncio.create_task(_sweep(key, s))
+        spawn_tracked(_sweep(key, s, owner))
         await asyncio.to_thread(_audit, "console_opened", owner, c.entry, {})
         try:
-            await s._wait(quiet=0.8, most=4)
-            if c.way.get("first"):
-                await s._type(c.way["first"].encode() + b"\r")
-                await s._wait(quiet=1.0, most=6)
+            async with s.lock:
+                await s._wait(quiet=0.8, most=4)
+                if c.way.get("first") and s.at["at"] != "loader":
+                    await s._type(c.way["first"].encode() + b"\r")
+                    await s._wait(quiet=1.0, most=6)
         except ConsoleRefused:
             _live.pop(key, None)
             await s.close()
             raise
-    return _seen(_live[key])
+    return _seen(s)
 
 
 async def person_read(owner: str, entry_id: str) -> Dict[str, Any]:
@@ -865,6 +919,6 @@ def on_now() -> List[Dict[str, str]]:
     return [{"console": s.c.name, "who": s.who} for s in _live.values()]
 
 
-__all__ = ["APOLLO", "Console", "ConsoleRefused", "Session", "another", "ask", "closed_way", "forget", "keys", "listing",
+__all__ = ["APOLLO", "Console", "ConsoleRefused", "Session", "another", "ask", "closed_way", "forget", "kept_for", "keys", "listing",
            "load", "may", "on_now", "page", "person_close", "person_is_there", "person_open", "person_read", "person_sign_in",
            "person_type", "save", "session", "try_it", "warns"]

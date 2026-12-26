@@ -41,6 +41,7 @@ import secrets
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -290,10 +291,16 @@ def _queue(host_id: str, verb: str, arg: str, tier: str = "diag") -> str:
 
 
 def _claim(host_id: str) -> Optional[Dict[str, str]]:
-    """The oldest queued question for `host_id`, marked sent, or None."""
+    """The oldest queued question for `host_id`, marked sent, or None. One older
+    than its asker waits is left: whoever asked it is gone (a Pantheon that
+    stopped), and a change is not made for nobody."""
+    from sqlalchemy import and_, or_
     from core.database import HostJob
+    since = {tier: _naive_now() - _dt.timedelta(seconds=s) for tier, s in (("diag", ASK_SECONDS), ("change", CHANGE_SECONDS))}
     with _db() as db:
-        row = (db.query(HostJob).filter(HostJob.host_id == host_id, HostJob.status == "queued")
+        row = (db.query(HostJob).filter(HostJob.host_id == host_id, HostJob.status == "queued",
+                                        or_(HostJob.created_at >= since["diag"],
+                                            and_(HostJob.tier == "change", HostJob.created_at >= since["change"])))
                .order_by(HostJob.created_at).first())
         if row is None:
             return None
@@ -347,13 +354,20 @@ async def run(host: Dict[str, Any], verb: str, arg: str = "", *,
     if not state["connected"]:
         return {"error": f"“{host['name']}”'s runner is not connected. Start it there with "
                          "`python3 -m netagent.runner`.", "exit_code": 1}
-    job_id = await asyncio.to_thread(_queue, host["id"], str(verb or ""), str(arg or ""), tier)
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        answer = await asyncio.to_thread(_result, job_id)
-        if answer is not None:
-            return _shape(answer)
-        await asyncio.sleep(0.25)
+    queued = asyncio.ensure_future(asyncio.to_thread(_queue, host["id"], str(verb or ""), str(arg or ""), tier))
+    try:
+        job_id = await asyncio.shield(queued)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            answer = await asyncio.to_thread(_result, job_id)
+            if answer is not None:
+                return _shape(answer)
+            await asyncio.sleep(0.25)
+    except asyncio.CancelledError:
+        # Whoever asked stopped waiting: what the runner has not taken yet is
+        # withdrawn, so it does not run when a runner comes back.
+        await asyncio.shield(asyncio.to_thread(_finish, await queued, {"error": "withdrawn", "exit_code": 1}))
+        raise
     await asyncio.to_thread(_finish, job_id, {"error": "no answer", "exit_code": 124})
     return {"error": f"“{host['name']}”'s runner did not answer within {int(timeout)} seconds.",
             "exit_code": 124, "timed_out": True}
@@ -392,14 +406,45 @@ async def _send(writer: asyncio.StreamWriter, value: Dict[str, Any]) -> None:
     await writer.drain()
 
 
-async def _converse(host: Dict[str, Any], peer: Dict[str, str],
+#: The connections open here for each host, oldest first. A runner dials again
+#: before the end of its last connection is noticed; the newest one is the one
+#: that is asked.
+_open: Dict[str, List[object]] = {}
+_saying = threading.Lock()
+
+
+def _say_open(host_id: str, about: Optional[Dict[str, Any]] = None) -> None:
+    """Write down whether the host's runner is connected, as it is when this is
+    written: one at a time, so a connection that ended a moment ago can't have
+    the last word over the one that replaced it."""
+    with _saying:
+        _mark(host_id, bool(_open.get(host_id)), about)
+
+
+async def _ask_runner(job: Dict[str, str], reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> Any:
+    """The runner's answer to `job`; a connection that ends first is said to
+    whoever waits, at once: what a change did there is not known."""
+    try:
+        await _send(writer, {"job": job})
+        while True:
+            answer = await _line(reader, CHANGE_SECONDS if job.get("tier") == "change" else ASK_SECONDS)
+            if answer.get("job") == job["id"]:
+                return answer.get("result")
+    except (asyncio.TimeoutError, ConnectionError, OSError, ValueError):
+        await asyncio.to_thread(_finish, job["id"], {
+            "error": "the runner's connection ended before it answered", "exit_code": 1,
+            **({"unknown": True} if job.get("tier") == "change" else {})})
+        raise
+
+
+async def _converse(host: Dict[str, Any], peer: Dict[str, str], me: object,
                     reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     hello = await _line(reader, 30)
     about = {k: str(hello.get(k) or "")[:200] for k in ("system", "version", "library")}
     about["held"] = bool(hello.get("held"))
     about["changes"] = bool(hello.get("changes"))
     about["address"] = peer.get("address", "")
-    await asyncio.to_thread(_mark, host["id"], True, about)
+    await asyncio.to_thread(_say_open, host["id"], about)
     await _send(writer, {"welcome": host["name"]})
     logger.info("runner for host %r connected from %s", host["name"], about["address"])
     checked = pinged = time.monotonic()
@@ -410,27 +455,24 @@ async def _converse(host: Dict[str, Any], peer: Dict[str, str],
                 logger.info("runner for host %r: its certificate is no longer honoured", host["name"])
                 return
             checked = now
-        job = await asyncio.to_thread(_claim, host["id"])
+        if reader.at_eof():
+            raise ConnectionError("closed")
+        job = await asyncio.to_thread(_claim, host["id"]) if _open[host["id"]][-1] is me else None
         if job:
-            await _send(writer, {"job": job})
-            while True:
-                answer = await _line(reader, CHANGE_SECONDS if job.get("tier") == "change" else ASK_SECONDS)
-                if answer.get("job") == job["id"]:
-                    break
-            await asyncio.to_thread(_finish, job["id"], answer.get("result"))
-            await asyncio.to_thread(_mark, host["id"], True)
+            await asyncio.to_thread(_finish, job["id"], await _ask_runner(job, reader, writer))
+            await asyncio.to_thread(_say_open, host["id"])
             continue
         if now - pinged >= PING_SECONDS:
             await _send(writer, {"ping": 1})
             await _line(reader, 15)
-            await asyncio.to_thread(_mark, host["id"], True)
+            await asyncio.to_thread(_say_open, host["id"])
             pinged = now
         await asyncio.sleep(0.5)
 
 
 def _relay_handler(secret: str):
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        host = None
+        host, me = None, object()
         try:
             header = await _line(reader, 10)
             if not secrets.compare_digest(str(header.get("secret") or ""), secret):
@@ -442,15 +484,19 @@ def _relay_handler(secret: str):
                             peer["cn"], peer["serial"][:16])
                 await _send(writer, {"refused": "This certificate is not honoured. Enroll the host again."})
                 return
-            await _converse(host, peer, reader, writer)
+            _open.setdefault(host["id"], []).append(me)
+            await _converse(host, peer, me, reader, writer)
         except (asyncio.TimeoutError, ConnectionError, OSError, ValueError) as e:
             # The runner went away or spoke out of turn: the connection ends,
             # its link is marked closed below, and it dials again.
             logger.info("runner connection ended: %s", type(e).__name__)
         finally:
             if host is not None:
+                left = _open[host["id"]] = [c for c in _open.get(host["id"], ()) if c is not me]
                 try:
-                    await asyncio.to_thread(_mark, host["id"], False)
+                    if not left:
+                        _open.pop(host["id"])
+                        await asyncio.to_thread(_say_open, host["id"])
                 except Exception:  # noqa: BLE001 — a closing connection
                     logger.debug("runner link not marked closed", exc_info=True)
             try:

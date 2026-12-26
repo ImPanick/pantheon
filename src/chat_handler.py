@@ -21,6 +21,7 @@ from src.document_processor import (
     recording_format,
 )
 from src.file_names import upload_display_name  # `P21-03`
+from src.memory import MemoryStoreUnreadable
 from src.upload_handler import upload_kind  # `B404`
 from src.youtube_handler import (
     is_youtube_url,
@@ -285,7 +286,8 @@ class ChatHandler:
                             except Exception:
                                 vl_desc = None
                         if not vl_desc:
-                            vl_result = analyze_image_with_vl_result(file_info["path"], owner=owner)
+                            vl_result = await asyncio.to_thread(   # a model call, up to two minutes a candidate
+                                analyze_image_with_vl_result, file_info["path"], owner=owner)
                             vl_desc = vl_result.get("text", "")
                             vl_model = vl_result.get("model", "")
                             # `B2097`: a Nobody turn's description is used and
@@ -495,9 +497,16 @@ class ChatHandler:
             message
         )
         if is_memory_cmd and memory_text:
-            mem = self.memory_manager.load()
-            if not self.memory_manager.find_duplicates(memory_text, mem):
-                new_entry = self.memory_manager.add_entry(memory_text)
+            # The strict read: one that failed is not an empty Brain to save over.
+            try:
+                mem = self.memory_manager.load_all_for_update()
+            except MemoryStoreUnreadable as e:
+                logger.error("Refusing to add a memory, store unreadable: %s", e)
+                return "The memory store can't be read right now, so nothing was saved."
+            owner = getattr(session, "owner", None) or None
+            if not self.memory_manager.find_duplicates(
+                    memory_text, [e for e in mem if (e.get("owner") or None) == owner]):
+                new_entry = self.memory_manager.add_entry(memory_text, owner=owner)
                 mem.append(new_entry)
                 self.memory_manager.save(mem)
 

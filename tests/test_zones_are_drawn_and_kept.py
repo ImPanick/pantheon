@@ -525,7 +525,7 @@ def test_a_plan_for_the_drawing_moves_checks_and_goes_back(drawn, monkeypatch):
     Z.line("ada", HOME, SHOW, False, admin=True)
     got = go(card)
     assert got["exit_code"] == 0, got
-    assert ran == [("10.1.0.1", MOVE["steps"][0]["do"], ""), ("10.1.0.5", MOVE["steps"][1]["do"], "10.2.0.77")]
+    assert ran == [("10.1.0.1", "sudo -n " + MOVE["steps"][0]["do"], ""), ("10.1.0.5", "sudo -n " + MOVE["steps"][1]["do"], "10.2.0.77")]
     assert seen == ["10.2.0.77"] and at["desk"] == "10.2.0.77"
     db.expire_all()
     now = next(e for e in I.entries(db, "ada", admin=True) if e["name"] == "Desk")
@@ -534,7 +534,7 @@ def test_a_plan_for_the_drawing_moves_checks_and_goes_back(drawn, monkeypatch):
     assert _stand(db)[SHOW] == "not_yet" and Z.standing(db, "ada", _diff(db), admin=True)[SHOW]["by_hand"]      # until they did it
     ran.clear()
     _run(P.put_back("ada", got["infra_plan"]))
-    assert ran == [("10.2.0.77", MOVE["steps"][1]["undo"], "10.1.0.5"), ("10.1.0.1", "true")] and at["desk"] == "10.1.0.5"
+    assert ran == [("10.2.0.77", "sudo -n " + MOVE["steps"][1]["undo"], "10.1.0.5"), ("10.1.0.1", "true")] and at["desk"] == "10.1.0.5"
     db.expire_all()
     assert next(e for e in I.entries(db, "ada", admin=True) if e["name"] == "Desk")["at"] == "10.1.0.5"
 

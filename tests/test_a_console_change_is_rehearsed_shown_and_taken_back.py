@@ -284,11 +284,21 @@ STEP = {"on": "Switch", "type": UP, "undo": BACK}
     ({"steps": [{**STEP, "type": ["description a; reload"]}]}, "joins or redirects"),
     ({"steps": [{**STEP, "type": ["show version"]}]}, "only looks"),
     ({"steps": [{**STEP, "type": ["description x"] * 41}]}, "at most 40"),
-    ({"steps": [{**STEP, "type": [{"a": "reload"}]}]}, "joins")])
-def test_a_plan_that_must_not_be_typed_is_no_plan(bad, words):
+    ({"steps": [{**STEP, "type": [{"a": "reload"}]}]}, "a list of lines")])
+def test_a_plan_that_must_not_be_typed_is_no_plan(world, bad, words):  # noqa: F811
+    db = world()
+    for name in ("Switch", "Rack", "x"):
+        I.add(db, "ada", {"name": name})
+    whole = [{**e, "console": {"family": "show", "apollo": "change", "facts": {"serial": "1", "model": "m", "version": "2"}}} if e["name"] == "Switch" else
+             {**e, "host": e["name"], "host_changes": True} for e in I.entries(db, "ada", admin=True)]
+    db.close()
     for action in ("change", "rehearse"):
         args, problem = IT.parse_args({"action": action, **plan(**bad)})
-        assert problem and words in problem, problem
+        if not problem:         # what a line may say is a matter of the console it is for
+            with pytest.raises(P.PlanRefused) as e:
+                P.fit(args["plan"], whole)
+            problem = str(e.value)
+        assert words in problem, problem
 
 
 def test_it_asks_every_time_and_counts_as_destructive():

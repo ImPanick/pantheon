@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 136 · Depends 14 · total 150
+derived: direct 137 · Depends 14 · total 151
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 129 |
+| `superuser` | 130 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **129 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **130 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -174,6 +174,7 @@ derived: direct 136 · Depends 14 · total 150
 | `routes/auth_routes.py` | `write_profile_policy` | `PUT /api/auth/profile-policy` | changes those rules for every account at once. `B2552` |
 | `routes/auth_routes.py` | `read_avatar` | `GET /api/auth/avatar/{username}` | lets an admin see a picture its person hid from them; anyone else signed in sees it as far as its person chose. The gate decides which, it does not refuse (`B1130`'s shape). `B2552` |
 | `routes/people_routes.py` | `list_people` | `GET /api/people` | lets an admin search the directory when it is off and see every field; anyone else gets what each person chose to show. The gate decides which, it does not refuse. `B2552` |
+| `routes/webhook/webhook_routes.py` | `_hears_only` | `—` | whether a webhook hears every person's chats or only its maker's. Adding one is the operator's (§ G); reading everybody's chats is not, so an admin's hears them all and anyone else's hears their own. It decides which, it does not refuse. |
 | `routes/group_routes.py` | `_as_admin` | `—` | not a route: the helper every `/api/groups` route asks whether the caller may act on a group as an admin — see every group, open one they are not in, run its people. A refusal only means "not as an admin"; a member is still answered as their place in the group allows. `B2553` |
 | `routes/host_routes.py` | `_as_admin` | `—` | not a route: the helper every `/api/hosts` route asks whether the caller acts as an admin — see and change every host, give one to a person or a group, reach the machine Pantheon's own network agent runs on. A refusal only means "not as an admin": a person holding `can_use_hosts` still sets up and changes their own. `B2660` |
 | `routes/infra_routes.py` | `_as_admin` | `—` | not a route: what the `/api/infrastructure` routes ask to say which hosts a person's own map may point at (`hosts.list_hosts` shows an admin every one). The map itself is the caller's alone, an admin's included. `B2721` |
@@ -644,11 +645,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **129 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **130 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  129 superuser sites moved. The only way to let someone keep the instance up was to make
+  130 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

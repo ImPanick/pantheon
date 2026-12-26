@@ -75,6 +75,10 @@ from .skill_format import slugify
 #         above the corpus maximum — so unifying the scale changed no decision
 #         `add_skill` has ever made, and a refusal at this number still means
 #         what it meant.
+#
+# Measured again 2026-12-26 with the sheets for switch command lines in it (380
+# skills, 72,010 pairs): 45 reach 0.38, none of them a duplicate, and the
+# maximum is 0.791, the sheets for two of Cisco's command lines.
 DUPLICATE_SIMILARITY = 0.38
 
 #: The bar `add_skill` refuses an LLM-authored skill at. Not a second answer to

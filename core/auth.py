@@ -528,9 +528,11 @@ class AuthManager:
             if self._shared:
                 self._save_sessions_merged()
                 return
+            # Written before the lock is let go: two saves crossing put the older
+            # one on disk last, and a signed-out session was back after a restart.
             with self._sessions_lock:
                 snapshot = dict(self._sessions)
-            _atomic_write_json(self._sessions_path, snapshot)
+                _atomic_write_json(self._sessions_path, snapshot)
         except Exception as e:
             logger.error(f"Failed to save sessions: {e}")
 
@@ -1564,10 +1566,14 @@ class AuthManager:
         username = username.strip().lower()
         if username not in self.users:
             return False
-        if not _verify_password(current_password, self.users[username]["password_hash"]):
+        checked = self.users[username]["password_hash"]
+        if not _verify_password(current_password, checked):
             return False
         with self._config_lock:
-            self._config["users"][username]["password_hash"] = _hash_password(new_password)
+            row = self.users.get(username)
+            if not row or row["password_hash"] != checked:
+                return False     # changed, renamed or deleted while it was checked
+            row["password_hash"] = _hash_password(new_password)
             self._save()
         return True
 
@@ -1698,18 +1704,27 @@ class AuthManager:
     def create_session(self, username: str, password: str) -> Optional[str]:
         """Verify credentials and return a session token, or None."""
         username = username.strip().lower()
+        checked = (self.users.get(username) or {}).get("password_hash")
         if not self.verify_password(username, password):
             return None
-        return self.create_session_trusted(username)
+        return self.create_session_trusted(username, checked)
 
-    def create_session_trusted(self, username: str) -> Optional[str]:
+    def create_session_trusted(self, username: str, password_hash: Optional[str] = None) -> Optional[str]:
         """Issue a session token for an already-verified user.
-        Call only after verify_password (and TOTP if enabled) have passed."""
+        Call only after verify_password (and TOTP if enabled) have passed.
+
+        *password_hash* is the stored hash the password was checked against,
+        read before the check. A password change ends every session there is;
+        one still being made with the old password isn't there yet, so it is
+        refused here instead."""
         username = username.strip().lower()
         token = secrets.token_hex(32)
         with self._config_lock:
             if username not in self.users:
                 logger.warning("Refused to issue session for missing user '%s'", username)
+                return None
+            if password_hash and self.users[username].get("password_hash") != password_hash:
+                logger.warning("Refused a session for '%s': the password changed during the sign-in", username)
                 return None
             with self._sessions_lock:
                 self._sessions[token] = {

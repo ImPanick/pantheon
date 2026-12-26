@@ -404,7 +404,8 @@ def test_the_webhook_hears_nothing_of_a_nobody_turn():
     from routes.chat_helpers import run_post_response_tasks
 
     fired = []
-    hooks = SimpleNamespace(fire_and_forget=lambda event, payload: fired.append((event, payload)))
+    hooks = SimpleNamespace(
+        fire_and_forget=lambda event, payload, *, owner=None: fired.append((event, payload)))
     sess = SimpleNamespace(endpoint_url="x", model="m", headers={}, history=[], name="Nobody")
 
     asyncio.run(run_post_response_tasks(
