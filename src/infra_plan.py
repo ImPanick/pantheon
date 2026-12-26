@@ -970,10 +970,15 @@ class _Run:
     async def _command(self, act: Dict[str, Any], timer_undo: str) -> Dict[str, Any]:
         from src import hosts as H
         from src.agent_tools.hosts_tools import _audit
+        written = {**act, "do": timer_undo}
         try:
             command, timer_undo = self._with_saved(act["do"]), self._with_saved(timer_undo)
         except R.RequestRefused as e:
             return {"ok": False, "said": str(e)}
+        no = await asyncio.to_thread(self._off_the_drawing, act, command) or (
+            await asyncio.to_thread(self._off_the_drawing, written, timer_undo) if timer_undo else None)
+        if no:
+            return {"ok": False, "said": no}
         try:
             host = await asyncio.to_thread(H.pick, act["machine"]["host"], self.owner, admin=self.admin)
         except H.HostError as e:
@@ -1008,6 +1013,26 @@ class _Run:
                                            "command.")
                 command = command.replace(f"{{{name}}}", value)
         return command
+
+    def _off_the_drawing(self, act: Dict[str, Any], filled: str) -> Optional[str]:
+        """`B2798`. The card held this step to the zones as it was written; with what
+        came back in place of a `{name}` it may reach further. Why it does not run,
+        or None."""
+        from src import networks as N
+        from src import zones as Z
+        written = say(act)
+        if filled == written:
+            return None
+        nets, act = N.declared_networks(owner=self.owner), {**act, "undo": None}
+        try:
+            Z.judge([(act, written)], nets)
+        except Z.ZoneRefused:
+            return None         # a way back that opens again what its own step closed, as the card said
+        try:
+            Z.judge([(act, filled)], nets)
+        except Z.ZoneRefused as e:
+            return e.sentence.replace("Step 1", "With what came back filled in, this step", 1)
+        return None
 
     async def _signed(self, entry: Dict[str, Any], req: Dict[str, Any], login: Optional[Dict[str, Any]],
                       pin: str) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
@@ -1094,6 +1119,9 @@ class _Run:
         jar = self.jars.setdefault(entry["id"], {})
         got: Dict[str, Any] = {}
         try:
+            no = await asyncio.to_thread(self._off_the_drawing, act, R.words(R._fill(req, self.saved)))
+            if no:
+                raise R.RequestRefused(no)
             login, pin = await self._login(entry["id"]) if act.get("login") else (None, "")
             req, login = await self._signed(entry, req, login, pin)
             got = await R.send(self.place, entry, req, login=login, pin=pin, saved=self.saved, hidden=self.secret,
