@@ -1218,7 +1218,7 @@ async def _called_off(run: _Run, steps, results, plan_id: str) -> None:
     (`B2796`), since half of it is a state nobody rehearsed."""
     for row in results:
         if row.get("step") and row.get("state") == "running":
-            row.update(state="failed", ran=True, said="It was stopped here.")
+            row.update(state="failed", ran=True, said="It was stopped here.", undo=say(steps[row["step"] - 1]["undo"]))
 
     async def note(**more):
         await asyncio.to_thread(_keep, plan_id, results=results, saved=_plain(run), **more)
@@ -1581,10 +1581,13 @@ def _tell(owner: Optional[str], plan_id: str, said: str) -> None:
 
 
 def owner_of(row: Any) -> Optional[str]:
-    """Whose plan it is, as their sign-in name: the chat it was made in says so."""
+    """Whose plan it is, as their sign-in name: the chat it was made in says so,
+    and where that is gone, whose account it is filed under."""
     from core.database import Session
+    from src.auth_manager_access import shared_auth_manager
     found = _db(lambda db: db.query(Session.owner).filter(Session.id == row.session_id).first())
-    return found[0] if found and I.account(found[0]) == row.account else None
+    names = [found[0]] if found else []
+    return next((n for n in [*names, *(shared_auth_manager().users or {})] if I.account(n) == row.account), None)
 
 
 async def recover_loop() -> None:
