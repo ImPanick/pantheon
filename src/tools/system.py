@@ -1684,6 +1684,14 @@ _APP_API_BLOCKLIST_METHOD_PATH = (
     # and the `/api/chat/stop` stand-down, which stays open with the reads.
     ("POST",   "/api/chat_stream"),
     ("POST",   "/api/chat/steer"),
+    # Mail the assistant writes waits for the person while `agent_email_confirm`
+    # is on, which it is by default. These send as the person at the keyboard,
+    # or answer for them; the `send_email` tool keeps to the setting.
+    ("POST",   "/api/email/send"),
+    ("POST",   "/api/email/schedule"),
+    ("POST",   "/api/email/pending"),
+    # An agent drafted here is published by an admin who has read it.
+    ("POST",   "/api/apollo/agents/review"),
     ("POST",   "/api/cookbook/state"),   # whole-file overwrite — agent must use serve_preset/serve_model instead
     ("DELETE", "/api/cookbook/state"),
     # `B1258`. The Hugging Face token's own door: a credential the person sets
@@ -1866,6 +1874,12 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
         if _match_path.startswith("/api/chat/steer"):
             # `B1954`: a steer is delivered to the run as the person's words.
             return {"error": "Steering a run from here would put my words into it as yours, as a course correction from you, so the run would take orders from me as if you had sent them. Only you can steer a run, from the chat window. To pass a message to another chat I use `send_to_session`.", "exit_code": 1}
+        if _match_path.startswith("/api/email/pending"):
+            return {"error": "A message I wrote is waiting for you to read it, so sending or discarding it is yours, from the Email window. I can't answer for you.", "exit_code": 1}
+        if _match_path.startswith(("/api/email/send", "/api/email/schedule")):
+            return {"error": "This route sends mail as you, without the check you set on mail I write. Use the `send_email` tool, or `reply_to_email` for a reply: it sends, or holds the message for you to approve, as Settings → Email says.", "exit_code": 1}
+        if _match_path.startswith("/api/apollo/agents/review"):
+            return {"error": "A drafted agent is approved, edited or refused by an admin who has read what it may do. Only a person can, in Apollo.", "exit_code": 1}
         if _match_path.startswith("/api/boards"):
             return {"error": "The board's own routes act as you, so they'd let me move a card to Done or change a board's settings, which are yours. I work a board with the `board` tool, which keeps me to the cards I hold.", "exit_code": 1}
         if _match_path.startswith("/api/groups"):

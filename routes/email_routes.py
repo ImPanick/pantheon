@@ -5025,7 +5025,14 @@ def setup_email_routes():
             logger.error(f"discard_all_agent_drafts failed: {e}")
             return {"success": False, "error": "Mail operation failed"}
 
-    @router.post("/pending/{sid}/approve")
+    def _a_person(request: Request) -> None:
+        """The draft waits for the person because the assistant wrote it: its
+        own loopback, which arrives as that person, does not answer for them."""
+        from src.auth_helpers import only_a_person_can, request_is_a_person
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("send a message that is waiting for approval"))
+
+    @router.post("/pending/{sid}/approve", dependencies=[Depends(_a_person)])
     async def approve_agent_draft(sid: str, owner: str = Depends(require_owner)):
         """Approve a draft staged by the agent: flip status → pending and
         backdate send_at so the scheduled-send poller picks it up

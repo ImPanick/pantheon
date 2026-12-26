@@ -907,9 +907,17 @@ def setup_apollo_routes() -> APIRouter:
         from src.apollo import gaps as G
         return await _call(lambda db: {"waiting": G.waiting(db), "published": G.published()})
 
+    def _an_admin_in_person(request: Request) -> None:
+        """What an agent may do is decided by a person: `require_admin` also
+        answers yes to the assistant's own loopback, which drafted it."""
+        require_admin(request)
+        from src.auth_helpers import only_a_person_can, request_is_a_person
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("decide which agents are published"))
+
     @router.post("/agents/review/{pid}/approve")
     async def approve_agent(request: Request, pid: str):
-        require_admin(request)
+        _an_admin_in_person(request)
         admin = _owner(request)
         from src.apollo import gaps as G
         return await _call(lambda db: G.approve(db, admin, pid))
@@ -918,7 +926,7 @@ def setup_apollo_routes() -> APIRouter:
     async def edit_agent(request: Request, pid: str, body: AgentText):
         """An admin's edit is checked now, then proven again before it can be
         approved."""
-        require_admin(request)
+        _an_admin_in_person(request)
         admin = _owner(request)
         from src.apollo import gaps as G
         out = await _call(lambda db: G.edit(db, admin, pid, body.text))
@@ -947,7 +955,7 @@ def setup_apollo_routes() -> APIRouter:
 
     @router.post("/agents/platform/{agent_id}/rollback")
     async def rollback_platform_agent(request: Request, agent_id: str, body: RollbackIn):
-        require_admin(request)
+        _an_admin_in_person(request)
         from src.apollo import gaps as G
         return await _plain(lambda: G.rollback(agent_id, body.version))
 
