@@ -226,7 +226,7 @@ function varsHash(vars, exclude) {
 const out = {
   ok: true, callSiteConfig: null, api: {}, config: null, schemes: {},
   // `B883`. One entry per theme NAME probed directly against the library.
-  themes: {}, overriddenKeys: [], parse: {},
+  themes: {}, overriddenKeys: [], parse: {}, presses: {},
 };
 out.api = {
   initialize: typeof mermaid.initialize,
@@ -386,6 +386,12 @@ out.api = {
         ok: true, diagramType: (r && r.diagramType) || null,
         resolved: { theme: cfg.theme, look: cfg.look, layout: cfg.layout },
       };
+      // What a press on each of a flowchart's boxes does, as Mermaid read it.
+      const db = (await mermaid.mermaidAPI.getDiagramFromText(text)).db;
+      if (typeof db.getVertices === 'function') {
+        out.presses[name] = Object.fromEntries([...db.getVertices()].map(([id, v]) => (
+          [id, { calls: !!v.haveCallback, link: v.link || null }])));
+      }
     } catch (e) {
       out.parse[name] = {
         ok: false,

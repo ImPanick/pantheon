@@ -1819,8 +1819,14 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
     async def get_settings(request: Request):
         """Returns app settings. Admins get the full set; non-admins get
         a scrubbed copy with secret keys blanked. The frontend uses this
-        for keybinds + TTS prefs, so it stays callable without admin."""
+        for keybinds + TTS prefs, so it stays callable without admin.
+
+        A caller with no session is answered, and told nothing: the sign-in page
+        asks only once it has signed in, and what is configured here is not a
+        stranger's to read."""
         user = _get_current_user(request)
+        if not user:
+            return {}
         # `P20-02`. `for_browser`, not the generic view: `workstation_token` is
         # written from a browser and never read back into one, an admin's
         # included (`WITHHELD_SETTING_KEYS`). Left out rather than masked, so a
