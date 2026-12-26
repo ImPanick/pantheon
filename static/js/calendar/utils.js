@@ -69,11 +69,39 @@ export function _calBgImageUrl(c) {
 // A calendar's or an event's colour as a CSS colour, or '' when it is anything
 // else. The value is whatever was stored (the API and the assistant write it
 // too) and goes into `style="…"`, where another declaration, or the end of the
-// attribute, would be markup.
-const _CSS_COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]+|var\(--[\w-]+\)|(?:rgb|hsl)a?\([\d\s.,%/]+\))$/i;
+// attribute, would be markup. So each form is read whole: a function's numbers,
+// a mix's colours and a variable's fallback, and nothing else has parentheses.
+const _PLAIN_COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]+|(?:(?:rgb|hsl)a?|hwb|(?:ok)?(?:lab|lch))\((?:[\d\s.,%/+-]|deg|g?rad|turn|none)+\))$/i;
+const _MIX_SPACE = /^in\s+[a-z\d-]+(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?$/i;
+
+/** What a function was given, split at the commas that are its own. */
+function _cssArgs(inner) {
+  const args = [''];
+  let depth = 0;
+  for (const ch of inner) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth -= 1;
+    if (ch === ',' && depth === 0) args.push('');
+    else args[args.length - 1] += ch;
+  }
+  return args.map((a) => a.trim());
+}
+
+function _isCssColor(v) {
+  if (_PLAIN_COLOR.test(v)) return true;
+  const fn = /^(var|color-mix)\((.*)\)$/i.exec(v);
+  if (!fn) return false;
+  const [first, ...rest] = _cssArgs(fn[2]);
+  if (fn[1].toLowerCase() === 'var') {
+    return /^--[\w-]+$/.test(first) && (!rest.length || (rest.length === 1 && _isCssColor(rest[0])));
+  }
+  return _MIX_SPACE.test(first) && rest.length === 2
+    && rest.every((c) => _isCssColor(c.replace(/^[\d.]+%\s+|\s+[\d.]+%$/, '')));
+}
+
 export function _cssColor(c) {
   const v = typeof c === 'string' ? c.trim() : '';
-  return _CSS_COLOR.test(v) ? v : '';
+  return v.length <= 200 && _isCssColor(v) ? v : '';
 }
 
 // Escape a value for safe embedding inside a single-quoted CSS `url('...')`.

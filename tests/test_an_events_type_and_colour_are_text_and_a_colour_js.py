@@ -67,6 +67,15 @@ def test_the_month_view_shows_a_type_and_an_importance_as_text():
 @pytest.mark.parametrize("stored,drawn", [
     ("#5b8abf", "#5b8abf"), ("tomato", "tomato"), ("rgb(1, 2, 3)", "rgb(1, 2, 3)"),
     ("var(--accent)", "var(--accent)"),
+    *[(c, c) for c in (
+        "hsl(200deg 50% 50%)", "hsla(0.5turn, 50%, 50%, .5)", "oklch(0.7 0.1 200)", "oklab(40% -0.1 0.1 / 50%)",
+        "lch(50% 30 none)", "lab(50% 40 59.5)", "var(--accent, #fff)", "var(--a, var(--b, rgb(1 2 3)))",
+        "color-mix(in srgb, red 50%, var(--accent, #07c))", "color-mix(in oklch longer hue, #fff, 20% black)")],
+    *[(c, "#123456") for c in (
+        "var(--a, url(/a.png))", "var(--a, red;position:fixed)", "var(--a, red) url(/a.png)", "var(--a, red), blue)",
+        "color-mix(in srgb, url(/a.png), red)", "color-mix(in srgb, red, blue, url(/a.png))", "expression(alert(1))",
+        "oklch(0.7 0.1 200); position:fixed", "oklch(var(--x))", "var(--a, {})", "image-set(red)", "rgb(1 2 3) red",
+        "var(--a," + "var(--a," * 40 + "red" + ")" * 41)],
     ('red" title="x', "#123456"), ("red;position:fixed", "#123456"), ("url(/a.png)", "#123456"),
     (None, "#123456"),
 ])

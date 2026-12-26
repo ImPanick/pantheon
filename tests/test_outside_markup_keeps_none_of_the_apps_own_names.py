@@ -146,6 +146,21 @@ def test_a_fragment_keeps_what_the_renderer_and_the_mail_composer_write_into_it(
     assert code["attrs"] == {"class": "language-python"}
 
 
+def test_a_mail_draft_keeps_how_it_is_laid_out():
+    """The composer draws a mail being answered with the same cleaner, and a
+    draft that loses its columns, gaps and shadows is sent without them."""
+    laid_out = ("display:flex;gap:8px;column-gap:1em;justify-content:space-between;align-items:center;"
+                "table-layout:fixed;float:left;box-shadow:0 2px 6px rgba(0, 0, 0, .2), inset 0 0 0 1px #0a64c8")
+    kept, thrown, loads, text = _fragment(
+        ("div", {"style": laid_out}),
+        ("div", {"style": "box-shadow:0 0 0 9999px #000;float:left"}),
+        ("div", {"style": "box-shadow:0 0 4px url(/a.png);float:left"}),
+        ("div", {"style": "text-shadow:0 0 0 100vw red;float:left"}))
+    assert kept["attrs"]["style"] == laid_out
+    for gone in (thrown, loads, text):
+        assert gone["attrs"]["style"] == "float:left"
+
+
 def test_an_attribute_the_rule_does_not_know_goes():
     """The rule is a list of what stays, so a name a browser adds later is out."""
     kept = _node(f"""
