@@ -41,6 +41,7 @@ import threading
 import time
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
+from src.background_tasks import spawn_tracked
 from src.jitter import sleep_jittered
 from src.workstation_client import WorkstationError
 from workstation import protocol as P
@@ -192,6 +193,26 @@ async def _ask(client, account: str, action: str, by: str) -> Dict[str, Any]:
     raise WorkstationError("unavailable", OLD_DAEMON)
 
 
+async def _act(client, account: str, owner: Optional[str], action: str, *, by: str,
+               session_id: Optional[str], tell: bool) -> Dict[str, Any]:
+    """The switch itself, and the person told. Both go through though the run
+    that asked is stopped meanwhile: the daemon doesn't stop half way either."""
+    async def through():
+        try:
+            after = view(await _ask(client, account, action, by))
+        except WorkstationError as e:
+            return e
+        with _lock:
+            _seen_up.pop((client.base, account), None)
+        if tell:
+            await asyncio.to_thread(_tell, owner, action, after["scope"], session_id)
+        return after
+    got = await asyncio.shield(spawn_tracked(through()))
+    if isinstance(got, WorkstationError):
+        raise got
+    return got
+
+
 async def switch(owner: Optional[str], action: str, *, by: str = "agent", session_id: Optional[str] = None,
                  anyway: bool = False, auth_manager: Any = None) -> Dict[str, Any]:
     """Turn this person's own VM on or off, or restart it. Answers `view` with
@@ -214,11 +235,7 @@ async def switch(owner: Optional[str], action: str, *, by: str = "agent", sessio
                     return {**before, "done": False, "acted": None, "sentence": _first_save(open_now)}
         _count(account)
     logger.info("VM of %s: %s, by %s", account, action, by)
-    after = view(await _ask(client, account, action, by))
-    with _lock:
-        _seen_up.pop((client.base, account), None)
-    if by == "agent":
-        await asyncio.to_thread(_tell, owner, action, after["scope"], session_id)
+    after = await _act(client, account, owner, action, by=by, session_id=session_id, tell=by == "agent")
     return {**after, "done": True, "acted": action,
             "sentence": DONE_WORDS.get((action, after["scope"]), DONE_WORDS[("on", "machine")])}
 
@@ -250,13 +267,11 @@ async def wake(client, account: str, owner: Optional[str], *, session_id: Option
             _count(account)
         _waking.add(key)
         try:
-            await _ask(client, account, "on", "agent")
+            await _act(client, account, owner, "on", by="agent", session_id=session_id, tell=first)
         finally:
             if first:
                 _waking.discard(key)
         said = "The VM was off, so it was turned on; the person has been told."
-        if first:
-            await asyncio.to_thread(_tell, owner, "on", now["scope"], session_id)
     with _lock:
         _seen_up[key] = time.monotonic()
     return said

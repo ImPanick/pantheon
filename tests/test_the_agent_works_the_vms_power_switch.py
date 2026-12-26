@@ -311,6 +311,29 @@ def test_two_steps_that_find_it_off_are_one_switch(host, fresh, monkeypatch):
     assert fresh == [("ada", "on", "machine")] and len(wp._switches[account]) == 1
 
 
+def test_a_run_stopped_while_it_restarts_the_vm_still_tells_the_person(host, fresh, monkeypatch):
+    from src.background_tasks import BACKGROUND_TASKS
+    computer("screenshot")
+    fresh.clear()
+
+    async def stopped_half_way():
+        begun, real = asyncio.Event(), wp._ask
+
+        async def ask(client, account, action, by):
+            if action == "restart":
+                begun.set()
+            return await real(client, account, action, by)
+        monkeypatch.setattr(wp, "_ask", ask)
+        job = asyncio.create_task(wp.switch("ada", "restart", session_id="s1", anyway=True))
+        await begun.wait()
+        job.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await job
+        await asyncio.gather(*BACKGROUND_TASKS)
+    run(stopped_half_way())
+    assert host.machine_for(ADA).starts == 2 and fresh == [("ada", "restart", "machine")]
+
+
 def test_switched_off_by_an_admin_is_said_and_not_turned_on(monkeypatch):
     from src import workstation_access as wa
 
