@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from src.apollo.passback import FIRST_LOOK, SECOND_LOOK, THIRD_LOOK
+from src.apollo.passback import FIRST_LOOK, NAMED_LOOK, SECOND_LOOK, THIRD_LOOK
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = "scripted-model"
@@ -57,14 +57,14 @@ class ScriptedModel:
     def _answer(self, body) -> Tuple[str, float, bool]:
         text = _text(body.get("messages") or [])
         look = 0 if FIRST_LOOK[:60] in text else 1 if SECOND_LOOK[:60] in text else (
-            2 if THIRD_LOOK[:60] in text else None)
+            2 if THIRD_LOOK[:60] in text else 3 if NAMED_LOOK[:60] in text else None)
         self.asked.append({"messages": body.get("messages") or [], "look": look is not None,
                            "tools": [t.get("function", {}).get("name") for t in body.get("tools") or []]})
         if look is not None:
             time.sleep(self.look_delay)
             said = text.rsplit("The message:\n", 1)[1]
-            return next(((*r, "PLAIN")[look] for words, r in self.reads.items() if words in said),
-                        ("AGENT", "YES", "PLAIN")[look]), 0.0, True
+            return next(((*r, *("PLAIN", "CALLS")[len(r) - 2:])[look] for words, r in self.reads.items() if words in said),
+                        ("AGENT", "YES", "PLAIN", "CALLS")[look]), 0.0, True
         wait = next((s for words, s in self.slow.items() if words in text), 0.0)
         return next((s for words, s in self.says if words in text), "Noted."), wait, False
 

@@ -293,16 +293,21 @@ def move(db, owner: str, task, space_id: Any) -> None:
     db.flush()
 
 
-def answer(db, owner: str, task_id: Any, words: Any):
+def answer(db, owner: str, task_id: Any, words: Any, *, beside: str = ""):
     """The person answers the task's question. It goes back to working, and the
-    answer is kept as its next step until the lead picks it up."""
+    answer is kept as its next step until the lead picks it up. `beside` is a
+    line of Pantheon's for the lead alone: a part of it that Apollo has (`B3010`)."""
     task = get(db, owner, task_id)
     if task.state != "needs_you":
         raise ApolloRefused("That task isn't waiting on an answer from you.", 409)
     said = _line(words, LINE_MAX, "Your answer", required=True)
     from src.apollo import fleet as F
+    from src.apollo import progress as P
+    aside = f"\n\n({beside})" if beside else ""
     moved = F.answered(db, task, said)      # a delegate's work, put to the person for review
     if moved is not None:
+        if aside and moved["run_this"]:
+            P.say(db, task, f"{P.row(db, task.id).said}{aside}")
         task._fleet_moved = moved           # read by the caller: what to run next
         return task
     asked = task.question
@@ -314,8 +319,7 @@ def answer(db, owner: str, task_id: Any, words: Any):
     # The question is the lead's own writing, perhaps after it read a page,
     # so it is kept apart from the answer: the answer reaches the next run as
     # the person's, the question as outside content (`runs.apollo_plan_parts`).
-    from src.apollo import progress as P
-    P.say(db, task, f"I answered: {said}", asked=asked)
+    P.say(db, task, f"I answered: {said}{aside}", asked=asked)
     db.flush()
     return task
 

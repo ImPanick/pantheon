@@ -548,7 +548,7 @@ def setup_board_routes() -> APIRouter:
         if door is not None and door.gone:
             out = await _call(lambda db: S.card_view(db, actor, card_id))
             return {**out, "started": False, "handed": passback.handed(door)} if isinstance(out, dict) else out
-        out = await _answer_card(request, actor, card_id, body.answer)
+        out = await _answer_card(request, actor, card_id, body.answer, beside=door.line if door else "")
         if door is not None and door.note and isinstance(out, dict):
             out["handed"] = passback.handed(door)
         return out
@@ -561,11 +561,11 @@ def setup_board_routes() -> APIRouter:
     from src.apollo.passback import DOORS as _passback_doors
     _passback_doors["card"] = _card_door
 
-    async def _answer_card(request: Request, actor, card_id: str, words: str):
+    async def _answer_card(request: Request, actor, card_id: str, words: str, beside: str = ""):
         holder: Dict[str, Any] = {}
 
         def write(db):
-            got = G.answer(db, actor, card_id, words,
+            got = G.answer(db, actor, card_id, words, beside=beside,
                            auth_manager=getattr(request.app.state, "auth_manager", None))
             holder["runs"] = got["runs"]
             return got["card"].id

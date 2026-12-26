@@ -450,6 +450,7 @@ const CUT_STOPS = new Set(['rounds_exhausted', 'budget_exceeded']);
  *  run the server is still doing rather than start another. */
 export function shouldContinue({ end = {}, step = null, stopped = false, asked = false, idle = 0, runs = 0, max = UNTIL_DONE_MAX_RUNS, planned = false } = {}) {
   if (stopped) return { go: false, why: 'you stopped it' };
+  if (end.handed) return { go: false, why: 'that message went to Apollo' };   // `B3011`
   // `B2446`: in Plan mode a finished plan ends the chain; the person decides.
   if (planned && end.ok && end.done && !CUT_STOPS.has(end.stop)) return { go: false, planned: true, why: 'the plan is ready for you' };
   if (asked) return { go: false, why: 'the agent is waiting on your answer' };

@@ -2364,6 +2364,12 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       try { queuePanel.refresh(); } catch (_) {}
       let sent = false;
       try { sent = await chatStream.submitSteer(it.message, { queued: true }); } catch (_) { sent = false; }
+      if (sent === 'handed') {
+        // `B3011`: Apollo has it, so nothing is left to send.
+        _removeQueuedRequest(it.id);
+        try { queuePanel.refresh(); } catch (_) {}
+        return true;
+      }
       if (sent !== 'steered') {
         it.steering = false;
         try { queuePanel.refresh(); } catch (_) {}
@@ -2395,19 +2401,6 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       for (const it of landed) _removeQueuedRequest(it.id);
       try { queuePanel.refresh(); } catch (_) {}
     });
-    // `B3011`. A word to a working agent that was for Apollo: the person's
-    // words, who has them now and the way back, as a reload draws them. One
-    // that may have been is the steer it was, with the offer under it.
-    document.addEventListener('pantheon:handed', (ev) => {
-      const { words, handed, session } = (ev && ev.detail) || {};
-      if (!handed || (sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId() !== session)) return;
-      if (handed.gone) {
-        chatRenderer.addMessage('user', words);
-        chatRenderer.addMessage('assistant', handed.line);
-      }
-      renderAgentNote(document.getElementById('chat-history'), handed);
-      uiModule.scrollHistory();
-    });
     window.addEventListener('pantheon:chat-busy-change', (ev) => {
       if (ev && ev.detail && ev.detail.active) return;
       let any = false;
@@ -2418,6 +2411,22 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     });
   } catch (_) {}
 
+
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    // `B3011`. A word to a working agent that was for Apollo: the person's
+    // words, who has them now and the way back, as a reload draws them. One
+    // that may have been is the steer it was, with the offer under it.
+    document.addEventListener('pantheon:handed', (ev) => {
+      const { words, handed, session } = (ev && ev.detail) || {};
+      if (!handed || (sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId() !== session)) return;
+      if (handed.line) {
+        chatRenderer.addMessage('user', words);
+        chatRenderer.addMessage('assistant', handed.line);
+      }
+      renderAgentNote(document.getElementById('chat-history'), handed);
+      uiModule.scrollHistory();
+    });
+  }
 
   /**
    * `P23-04` (CHAT-M-1). The explicit Stop: what the send button does while a

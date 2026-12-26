@@ -15,7 +15,10 @@ what runs. Each case says whom the message is for:
   unsure   nobody could tell from the words
 
 `split` keeps the measure honest: the prompts and the gate were written against
-`dev` alone; `test` was written before either and is only ever measured.
+`dev` alone. `test` was written before either and is only ever measured. Its
+first measurement showed messages that only mention Apollo passed on, which
+`dev` had shown once too; `fresh` was written then, before the look at Apollo's
+name was, and is the measure of the wording as it stands.
 Results of the models tried are in `docs/apollo-passback.md`.
 """
 from __future__ import annotations
@@ -82,7 +85,7 @@ def main() -> int:
     p.add_argument("--url", required=True, help="the server's base address, ending in /v1")
     p.add_argument("--model", required=True)
     p.add_argument("--key", default="")
-    p.add_argument("--split", default="test", choices=("test", "dev", "all"))
+    p.add_argument("--split", default="test", choices=("test", "fresh", "dev", "all"))
     a = p.parse_args()
     from src.endpoint_resolver import build_chat_url
     ask = P.ask_with(build_chat_url(a.url), a.model, {"Authorization": f"Bearer {a.key}"} if a.key else {})

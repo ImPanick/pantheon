@@ -48522,7 +48522,7 @@ body.settings-sidebar-resize-active {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 10px;
-  margin: 6px 0;
+  margin: 6px 0 16px;
   padding: 6px 10px;
   border-left: 3px solid var(--accent, var(--fg));
   border-radius: 4px;
@@ -48535,7 +48535,7 @@ body.settings-sidebar-resize-active {
 .apollo-passback-note[data-state="taken_back"] { border-left-color: var(--border); background: none; }
 .apollo-passback-note[data-state="not_sent"] { border-left-color: var(--warn); }
 .apollo-passback-note .agent-thread-ws-door { font-size: 11px; line-height: 20px; padding: 0 9px; }
-.apollo-passback-note .apollo-passback-why { flex-basis: 100%; color: var(--fg-muted); }
+.apollo-passback-note .apollo-passback-why { flex-basis: 100%; }
 /* `D-2026-10-31-01`: the live desktop. KasmVNC's client fills the stage and
    scales the screen inside itself, keeping its shape; the stage's border and
    the `--green` ring while the person holds it are the same as for pictures.

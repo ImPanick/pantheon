@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2129 | 78 | 0 | **1883** |
-| **Total** | | **2624** | **95** | **3** | **2358** |
+| Backlog | Bugs and hardening found in flight | 2132 | 78 | 0 | **1886** |
+| **Total** | | **2627** | **95** | **3** | **2361** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### A message typed to an agent that was for Apollo reaches Apollo (2026-12-26)
+
+**2627 tracked, 2361 done.** `B3010`–`B3012`. The owner sent a word for Apollo to one of its agents and asked that the agent pass it back. Every place a person types to an agent now asks first whom the words are for: what is clearly Apollo's goes to Apollo as the person's own turn, what is for both is split, what nobody could tell stays with the agent and is offered. Both chats say where it went and take it back. Nothing an agent read can send a message away, and no limit is lifted by it. How often small local models tell it right is in `docs/apollo-passback.md`.
 
 ### Apollo as an operator: switches with only a command line (2026-12-26)
 
@@ -25403,3 +25407,6 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2917** **A plan's step that needs root failed for want of one word.** Models leave `sudo` out. Where the person gave the machine that right, the step says it before the card is drawn, so what is approved is what runs.
 - [x] **B2918** **"Is it all right?" took a small model eight questions, and it stopped at two.** `health` (`netagent/diag.py`): services, filesystems, pools, arrays, disks, memory errors, load, clock, backups and a restart that is due, and only what is wrong is told. A machine answers 79 questions.
 - [x] **B2919** **A model copied the maker's example, key and all, and then asked the person for the key.** Measured: the same firewall rule was refused five times over a login that goes in by itself. A stand-in where a login goes is left out (`infra_request.meant`), what is sent may stand after the path, a `curl` line is answered with the step that does the same, and a question that names no service, container or port is told which there are. `tests/test_a_request_is_read_for_what_it_means.py`.
+- [x] **B3010** **A message typed to an agent that was for Apollo got an agent's answer.** The owner, 2026-12-26: *"if the user talks to an agent but is clearly meaning to talk to apollo, the agent should pass that chat back to apollo"*. `src/apollo/passback.py`: every place a person types to an agent asks first whom the words are for, from the person's own words alone, with the agent's own model; what is clear goes to Apollo as the person's own turn in its chat, with every limit of that chat; what isn't stays and is offered. Measured in `docs/apollo-passback.md`. `tests/test_a_message_for_apollo_reaches_apollo.py`, `tests/test_a_message_passed_on_keeps_every_limit.py`.
+- [x] **B3011** **Nobody could have seen where a message went, or got it back.** A note in both chats (`static/js/agentStops.js`, `GET /api/apollo/passbacks`) says where it is now, opens Apollo, and takes it back from either side: Apollo stops, and so does a goal it started from it. `tests/test_a_message_passed_on_is_said_where_it_was_typed_js.py`.
+- [x] **B3012** **An agent summoned in a chat was still summoned on Apollo's page, out of sight.** The next word typed there went to the agent. It steps aside with its chat and is back when the chat is (`static/js/summon.js` `putAway`, `bringBack`). `tests/test_a_message_passed_on_is_said_where_it_was_typed_js.py`.

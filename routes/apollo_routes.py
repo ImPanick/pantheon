@@ -521,15 +521,15 @@ def setup_apollo_routes() -> APIRouter:
         if door is not None and door.gone:
             out = await _call(lambda db: _shown(db, owner, tasks.get(db, owner, task_id)))
             return {**out, "started": False, "handed": passback.handed(door)} if isinstance(out, dict) else out
-        out = await _answer(request, owner, task_id, body.answer)
+        out = await _answer(request, owner, task_id, body.answer, beside=door.line if door else "")
         if door is not None and door.note and isinstance(out, dict):
             out["handed"] = passback.handed(door)
         return out
 
-    async def _answer(request: Request, owner: str, task_id: str, words: str):
+    async def _answer(request: Request, owner: str, task_id: str, words: str, beside: str = ""):
         # The answer goes on the task, then its lead runs again with it.
         return await _start(request, owner, task_id,
-                            before=lambda db: tasks.answer(db, owner, task_id, words))
+                            before=lambda db: tasks.answer(db, owner, task_id, words, beside=beside))
 
     async def _answer_door(request: Request, *, words: str, how: Dict[str, Any]) -> None:
         out = await _answer(request, _owner(request), str(how.get("task_id") or ""), words)

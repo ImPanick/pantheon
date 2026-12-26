@@ -2274,7 +2274,7 @@ def setup_code_routes() -> APIRouter:
                                    "project open in the Code window"), seconds=passback.LOOK_SECONDS)
         if door is not None and door.gone:
             return {"session": s.describe(), "handed": passback.handed(door)}
-        await _acp_call(s.prompt, text)
+        await _acp_call(s.prompt, passback.for_agent(door, text))
         return {"session": s.describe(), **({"handed": passback.handed(door)} if door and door.note else {})}
 
     async def _outside_door(request: Request, *, words: str, how: Dict[str, Any]) -> None:

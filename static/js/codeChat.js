@@ -270,6 +270,7 @@ export function createCodeChat(opts) {
   let _untilAlways = _ls(UNTIL_LS, false) === true;
   let _chain = { on: false, runs: 0, idle: 0, base: '' };
   let _continuing = false;  // the message going out is the chain's own
+  let _pageWrote = false;   // and not a word of it is the person's (`B3010`)
   let _stopAsked = false;   // the person pressed Stop during this chain
   // `B2540`: a Stop asked for during this run, before or after its stream
   // started; a Steer that stopped the run to send a waiting message now; and a
@@ -660,6 +661,8 @@ export function createCodeChat(opts) {
     const fd = new FormData();
     fd.append('session', _sid);
     fd.append('mode', 'agent');
+    if (_pageWrote) fd.append('by_page', 'true');
+    _pageWrote = false;
     fd.append('surface', 'code');   // `B3010`: whom these words are said to
     fd.append('workspace', _project);
     if (_plan) fd.append('plan_mode', 'true');
@@ -776,6 +779,7 @@ export function createCodeChat(opts) {
       approval = approvalOf(ev) || approval;
       if (ev.error && typeof ev.error === 'string' && !ev.type) failed = ev.error;
       if (ev.type === 'tool_start') end.tools += 1;
+      if (ev.type === 'apollo_passback' && ev.side === 'agent' && ev.round !== 0) end.handed = true;
       if (ev.type === 'apollo_passback') live.appendChild(passbackNode(document, ev));   // `B3011`
       if (ev.type === 'compacted') note(`${compactionNoticeText(ev)}; carrying on`);
       if (ev.type === 'rounds_exhausted') { end.stop = ev.type; note('Stopped at the step limit with work left', 'running'); }
@@ -948,7 +952,7 @@ export function createCodeChat(opts) {
    *  for Apollo: said where they were typed, with the way to change it. */
   function _drawHanded(words, handed) {
     const into = outside.active() ? outside.node : log;
-    if (handed.gone) into.appendChild(_el('p', 'cde-chat-note cde-chat-steered', `${words}\n${handed.line}`));
+    if (handed.line) into.appendChild(_el('p', 'cde-chat-note cde-chat-steered', `${words}\n${handed.line}`));
     into.appendChild(passbackNode(document, handed));
     into.scrollTop = into.scrollHeight;
   }
@@ -1091,6 +1095,9 @@ export function createCodeChat(opts) {
       }
       if (_chain.on && !_chain.base) _chain.base = _lastMark;
       if (!_byReview && !own) { _reviewBase = _chain.base || _lastMark; _askText = intent.text; _rounds = 0; }
+      // `B3010`. The page's own wording (a chain, a review, a project command)
+      // is this agent's; only what the person typed may be for Apollo.
+      _pageWrote = own || _byReview || (sent && sent !== intent.text);
       _byReview = false;
       const message = await _expand(sent || intent.text);
       // `B2540`: Stop was pressed while the message was being got ready.

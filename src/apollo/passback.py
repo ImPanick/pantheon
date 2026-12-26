@@ -23,8 +23,9 @@ How it is told, and what never decides it:
   * `may_be_for_apollo` is a cheap reading that costs no model. It is wide on
     purpose: it only says whether to ask. Most messages end here.
   * The agent's own model then answers in one word, twice, asked two ways. Two
-    answers that agree are clear, unless the message names neither Apollo nor
-    anything Apollo runs and a third look calls it a loose remark. Anything else is *unsure*, and an
+    answers that agree are clear, unless a third look finds that the message
+    only mentions Apollo, or (naming neither Apollo nor anything Apollo runs)
+    is a loose remark. Anything else is *unsure*, and an
     unsure message stays where the person put it. No answer in time is unsure.
 
 Passing a message on gives nobody anything new. It is a turn in the person's
@@ -182,8 +183,9 @@ def own_words(message: Any) -> str:
     and a block of code are not theirs, and never decide where it goes."""
     text = str(message or "").replace("\r\n", "\n").replace("\r", "\n")
     text = _REPLIED_TO.sub("", text).split(_REFERENCED, 1)[0]
-    text = re.sub(r"```.*?(?:```|\Z)", " ", text, flags=re.S)
-    return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(">")).strip()
+    text = re.sub(r"(```|~~~).*?(?:\1|\Z)", " ", text, flags=re.S)
+    return "\n".join(line for line in text.split("\n")
+                     if not (line.lstrip().startswith(">") or line.startswith(("    ", "\t")))).strip()
 
 
 def _names(name: Any = None) -> List[str]:
@@ -244,6 +246,14 @@ LOOSE - it is a wish or a passing remark ("someone should...", "at some point"),
 
 Answer with one word: PLAIN or LOOSE."""
 
+#: The third look at a message that has Apollo's name in it.
+NAMED_LOOK = """A person typed a message to one AI agent. Apollo is another assistant, who leads all the agents. The name Apollo is in the message. What is it doing there?
+
+CALLS - the person wants Apollo to hear, do or answer something: they speak to Apollo, or ask to tell or ask Apollo something, or say the message is for Apollo.
+MENTIONS - Apollo is only talked about: what Apollo said or did earlier, something else that is called Apollo, or a file, a log, a mail or a text with that name in it.
+
+Answer with one word: CALLS or MENTIONS."""
+
 
 def _about(talk: Talk, work: str) -> str:
     return (f"The agent: {talk.name}." + (f" Its job: {_short(talk.job, 300)}." if talk.job else "")
@@ -281,6 +291,10 @@ def third_messages(talk: Talk, words: Any) -> List[Dict[str, str]]:
     return _checked(THIRD_LOOK, talk, words, "One word:")
 
 
+def named_messages(talk: Talk, words: Any) -> List[Dict[str, str]]:
+    return _checked(NAMED_LOOK, talk, words, "One word:")
+
+
 def _word(answer: Any, allowed) -> Optional[str]:
     """The one word a look answered with; None when it said none, or more than
     one (a model that argues with itself has not decided)."""
@@ -316,7 +330,10 @@ async def judge(ask: Ask, talk: Talk, words: Any, *, name: Any = None,
             return AGENT
         verdict = settle(first, _word(await ask(second_messages(talk, words)), ("yes", "no", "part")))
         said = own_words(words)
-        if verdict == FOR_APOLLO and not (names_apollo(said, name) or _APOLLOS_OWN.search(said)):
+        if verdict == FOR_APOLLO and names_apollo(said, name) and not speaks_to_apollo(words, name):
+            if _word(await ask(named_messages(talk, words)), ("calls", "mentions")) != "calls":
+                return UNSURE
+        elif verdict == FOR_APOLLO and not (names_apollo(said, name) or _APOLLOS_OWN.search(said)):
             # Both say it is Apollo's, and it names neither Apollo nor anything
             # Apollo runs: a loose remark ("someone should look at the
             # printer") reads that way too.
@@ -465,7 +482,18 @@ def view(row) -> Dict[str, Any]:
 def views(db, owner: str, ids: List[Any]) -> List[Dict[str, Any]]:
     from core.database import ApolloPassback as P
     wanted = [str(x) for x in ids][:100]
-    return [view(r) for r in db.query(P).filter(P.owner == owner, P.id.in_(wanted)).all()]
+    rows = db.query(P).filter(P.owner == owner, P.id.in_(wanted)).all()
+    for r in rows:
+        if r.state == "waiting" and r.updated_at < _too_old():
+            r.state, r.why = "not_sent", RESTARTED      # the copy it waited in is gone
+    return [view(r) for r in rows]
+
+
+def _too_old():
+    """Before this, nothing can still be waiting for Apollo."""
+    from datetime import timedelta
+    from src.utc_clock import utcnow_naive
+    return utcnow_naive() - timedelta(seconds=WAIT_SECONDS + 120)
 
 
 def record(db, owner: str, talk: Talk, *, state: str, part: str = "whole", from_session: Any = None,
@@ -527,10 +555,12 @@ def aim(db, owner: str, row) -> str:
 
 # ── what Apollo is told about it ────────────────────────────────────────────
 
-def _their_words(history: Any, *, before: Any = None) -> List[str]:
+def _their_words(history: Any, owner: str, *, before: Any = None) -> List[str]:
     """The person's own last messages in the chat, oldest first. Theirs alone:
     what the agent said or read there may hold words from anywhere."""
+    from src import infra as I
     from src.apollo.runs import APOLLO_TASK_PROMPT
+    from src.infra_words import _typed
     out: List[str] = []
     seen = before is None
     for m in reversed(list(history or [])):
@@ -538,10 +568,13 @@ def _their_words(history: Any, *, before: Any = None) -> List[str]:
         if not seen:
             seen = str(meta.get("_db_id") or "") == str(before)
             continue
-        content = getattr(m, "content", "")
-        if getattr(m, "role", "") != "user" or meta.get("hidden") or content == APOLLO_TASK_PROMPT:
+        if getattr(m, "role", "") != "user" or meta.get("hidden"):
             continue
-        if isinstance(content, str) and content.strip():
+        author = meta.get("author_id")
+        if author and I.account(str(author)) != I.account(owner):
+            continue        # a guest in this chat
+        content = own_words(_typed(meta, m.content))
+        if content and content != APOLLO_TASK_PROMPT:
             out.append(_short(content, 400))
         if len(out) >= EXCERPT_MESSAGES:
             break
@@ -591,7 +624,7 @@ def _tell_the_story(db, sm, row, answered: bool) -> str:
         # message itself goes, as if it had been typed there.
         if there is not None and not (locality(getattr(there, "endpoint_url", "")) == "local"
                                       and locality(getattr(here, "endpoint_url", "")) != "local"):
-            said = _their_words(there.history, before=row.from_message_id)
+            said = _their_words(there.history, row.owner, before=row.from_message_id)
     except Exception:  # noqa: BLE001 — the story is help; the message goes without it
         logger.info("Passing a message on without what was said before it", exc_info=True)
     return story_of(row, goal=goal, said=said, answered=answered)
@@ -625,6 +658,8 @@ def _manager():
 
 
 def _message(session_id: Any, message_id: Any) -> Optional[str]:
+    """What the person typed in one message, without what a file sent with it
+    says (the file goes by its id). None when the message is gone."""
     if not (session_id and message_id):
         return None
     try:
@@ -633,7 +668,8 @@ def _message(session_id: Any, message_id: Any) -> Optional[str]:
         return None
     for m in reversed(list(history or [])):
         if str((getattr(m, "metadata", None) or {}).get("_db_id") or "") == str(message_id):
-            return m.content if isinstance(m.content, str) else None
+            from src.infra_words import _typed
+            return _typed(m.metadata, m.content)
     return None
 
 
@@ -690,11 +726,20 @@ async def pass_offered(request: Any, owner: str, pid: str) -> Dict[str, Any]:
         row = _get(db, owner, pid)
         if row is None:
             raise ApolloRefused("That message isn't here any more.", 404)
-        return row.state, row.from_session, _dict(row.how).get("run")
-    state, sid, run = await asyncio.to_thread(_in_db, of)
-    if state == "offered" and sid and run:
+        how = _dict(row.how)
+        return row.from_session, how.get("run"), row.state == "offered" or bool(how.get("kept"))
+    sid, run, kept = await asyncio.to_thread(_in_db, of)
+    if kept and sid and run:
         agent_runs.stop(sid, run)
-    return await pass_on(request, owner, pid, answered=state == "offered")
+    return await pass_on(request, owner, pid, answered=kept)
+
+
+async def _agent_has_it(owner: str, pid: str) -> None:
+    """Apollo refused it at once, so the agent takes it after all."""
+    def write(db):
+        row = _get(db, owner, pid)
+        row.how = json.dumps({**_dict(row.how), "kept": True})
+    await asyncio.to_thread(_in_db, write)
 
 
 async def _wait_then_send(request: Any, owner: str, pid: str, to: str, answered: bool) -> None:
@@ -752,26 +797,33 @@ async def _send(request: Any, owner: str, pid: str, answered: bool) -> Dict[str,
         else:
             row.run_id, row.to_message_id, row.words = run_id, handed.message_id, None
             db.commit()
-            if row.state == "taken_back":       # while it was being started
-                from src import agent_runs
-                agent_runs.stop(row.to_session, run_id)
         return view(row)
-    return await asyncio.to_thread(_in_db, settle_it)
+    try:
+        now = await asyncio.to_thread(_in_db, settle_it)
+    except Exception:  # noqa: BLE001 — Apollo has it whatever the record says
+        logger.warning("What became of a message passed on was not written down", exc_info=True)
+        return {**seen, **({"state": "not_sent", "why": why} if why is not None else {})}
+    if now["state"] == "taken_back" and run_id:         # while it was being started
+        from src import agent_runs
+        agent_runs.stop(now["session"], run_id)
+    return now
 
 
 # ── taking it back ──────────────────────────────────────────────────────────
 
-def _taken_line(agent: str, stopped: List[str]) -> str:
-    line = f"You took that one back: it was for {agent}. I've dropped it"
+def _taken_line(agent: Optional[str], stopped: List[str]) -> str:
+    line = (f"You took that one back: it was for {agent}. I've dropped it" if agent
+            else "You stopped that one as it was passed on. I've dropped it")
     if not stopped:
         return line + "."
     names = " and ".join(f"“{t}”" for t in stopped[:3]) + (" and others" if len(stopped) > 3 else "")
     return f"{line} and stopped what I had started for it: {names}."
 
 
-async def take_back(request: Any, owner: str, pid: str) -> Dict[str, Any]:
+async def take_back(request: Any, owner: str, pid: str, *, give_back: bool = True) -> Dict[str, Any]:
     """The person says it was for the agent after all. Apollo stops, the goals
-    it started for it stop, and the agent gets the words as they were typed.
+    it started for it stop, and the agent gets the words as they were typed
+    (`give_back` False: nobody does, the person stopped it).
     What Apollo had already finished stays, in its own chat."""
     from src import agent_runs
 
@@ -793,9 +845,9 @@ async def take_back(request: Any, owner: str, pid: str) -> Dict[str, Any]:
         if took["run"]:
             agent_runs.stop(seen["session"], took["run"])
         stopped = await _stop_goals(owner, pid)
-        await _say_in(seen["session"], _taken_line(took["agent"], stopped))
+        await _say_in(seen["session"], _taken_line(took["agent"] if give_back else None, stopped))
         seen["stopped"] = stopped
-    if seen["part"] == "part":
+    if seen["part"] == "part" or not give_back:
         seen["back"] = "kept"       # the agent has had it all along
         return seen
     if not took["words"] and not took["how"].get("attachments"):
@@ -868,9 +920,13 @@ def recover() -> int:
     """After a restart: what was waiting for Apollo has nobody waiting with it.
     It is marked so, with *Pass it on* to try again, and Apollo says it."""
     from core.database import ApolloPassback as P
+    from src import leader
 
     def lost(db):
-        rows = db.query(P).filter(P.state == "waiting").all()
+        rows = db.query(P).filter(P.state == "waiting")
+        if not leader.alone():
+            rows = rows.filter(P.updated_at < _too_old())   # another copy may be holding the rest
+        rows = rows.all()
         out = [(r.to_session, r.agent_name) for r in rows]
         for r in rows:
             r.state, r.why = "not_sent", RESTARTED
@@ -918,6 +974,11 @@ class Door:
             return LEAVE_THE_REST.format(name=APOLLO_NAME)
         return None
 
+    def said_line(self) -> str:
+        """What the agent's chat says about a message that was Apollo's."""
+        note = self.note or {}
+        return passed_line(note) if self.gone else NOT_PASSED.format(name=APOLLO_NAME, why=note.get("why") or FAILED)
+
     async def decide(self, ask: Ask, request: Any) -> None:
         """Read it, and pass it on if it is clearly Apollo's."""
         self.verdict = await judge(ask, self.talk, self.words, seconds=self.seconds)
@@ -930,7 +991,7 @@ class Door:
             if self.verdict == AGENT:
                 return
             offered = self.verdict == UNSURE
-            if offered and self.session and self.how.get("door") == "turn":
+            if self.session and self.how.get("door") == "turn":
                 from src import agent_runs
                 self.how["run"] = agent_runs.get_run_id(self.session)
             pid = await asyncio.to_thread(_in_db, lambda db: record(
@@ -940,7 +1001,9 @@ class Door:
             if offered:
                 seen = {"id": pid, "state": "offered", "part": "whole", "why": ""}
             else:
-                seen = await pass_on(request, self.owner, pid)
+                seen = await self._pass(request, pid)
+                if seen.get("state") == "not_sent":
+                    await _agent_has_it(self.owner, pid)
             self.note = {"type": NOTE_TYPE, "side": "agent", "agent": self.talk.name, "round": 0,
                          **{k: seen.get(k) for k in ("id", "state", "part", "why", "session") if seen.get(k)}}
             if self.gone:
@@ -950,6 +1013,21 @@ class Door:
         except Exception:  # noqa: BLE001
             logger.warning("A message to an agent was not looked at for Apollo", exc_info=True)
             self.verdict, self.note = AGENT, None
+
+
+    async def _pass(self, request: Any, pid: str) -> Dict[str, Any]:
+        """Pass it on, whole or not at all: Stop pressed in the middle (or a
+        newer message) lets the step end and then takes it back."""
+        from src.background_tasks import spawn_tracked
+        going = spawn_tracked(pass_on(request, self.owner, pid))
+        try:
+            return await asyncio.shield(going)
+        except asyncio.CancelledError:
+            async def undo():
+                await asyncio.wait({going})
+                await take_back(request, self.owner, pid, give_back=False)
+            spawn_tracked(undo())
+            raise
 
 
 def passed_line(note: Dict[str, Any]) -> str:
@@ -993,19 +1071,22 @@ def _took_back(db, owner: str, session: Any, words: Any) -> bool:
 
 async def typed(request: Any, owner: Optional[str], words: Any, *, session: Any = None, task_id: Any = None,
                 talk: Optional[Talk] = None, how: Optional[Dict[str, Any]] = None, agent_id: str = "",
-                name: str = "", job: str = "", seconds: float = STEER_LOOK_SECONDS) -> Optional[Door]:
+                name: str = "", job: str = "", seconds: float = STEER_LOOK_SECONDS,
+                split: bool = True) -> Optional[Door]:
     """Words typed to an agent anywhere but in a turn of its chat: a word to a
     run that is working, an answer to a goal's question, a message to an agent
     from outside Pantheon. Settled when this returns; None when they plainly
-    stay. Passed on whole, they and the agent's line are kept in its chat."""
+    stay. Passed on whole, they and the agent's line are kept in its chat.
+    `split` False: these words can't be given to the agent with a line beside
+    them, so a message for both stays whole, with the offer."""
     from fastapi import HTTPException
-    from src.auth_helpers import is_delegated_credential
+    from src.auth_helpers import request_is_a_person
     from src.tool_privileges import refuse_unless
     if not owner or stays(request) or "look" not in DOORS or not may_be_for_apollo(words):
         return None
     try:
-        if is_delegated_credential(request):
-            return None
+        if not request_is_a_person(request):
+            return None         # a token, or an agent through its own loopback
         refuse_unless(request, "can_use_assistant")
     except HTTPException:
         return None
@@ -1030,6 +1111,8 @@ async def typed(request: Any, owner: Optional[str], words: Any, *, session: Any 
         door.verdict = await judge(ask, door.talk, door.words, seconds=door.seconds)
         if door.verdict == AGENT:
             return None
+        if door.verdict == BOTH and not split:
+            door.verdict = UNSURE
         from core.models import ChatMessage
         if door.verdict == FOR_APOLLO and door.session:
             said = ChatMessage("user", door.words, metadata={})
@@ -1037,10 +1120,8 @@ async def typed(request: Any, owner: Optional[str], words: Any, *, session: Any 
             door.message_id = str((said.metadata or {}).get("_db_id") or "") or None
         await door.settle(request)
         if door.verdict == FOR_APOLLO and door.session:
-            line = passed_line(door.note) if door.gone else NOT_PASSED.format(
-                name=APOLLO_NAME, why=(door.note or {}).get("why") or FAILED)
             await asyncio.to_thread(_manager().add_message, door.session, ChatMessage(
-                "assistant", line, metadata={"agent_notes": [door.note]} if door.note else {}))
+                "assistant", door.said_line(), metadata={"agent_notes": [door.note]} if door.note else {}))
         return door
     except asyncio.CancelledError:
         raise
@@ -1080,4 +1161,11 @@ def handed(door: Optional[Door]) -> Optional[Dict[str, Any]]:
     page draws, and the agent's line when Apollo has them."""
     if door is None or not door.note:
         return None
-    return {**door.note, "gone": door.gone, **({"line": passed_line(door.note)} if door.gone else {})}
+    whole = door.verdict == FOR_APOLLO
+    return {**door.note, "gone": door.gone, **({"line": door.said_line()} if whole else {})}
+
+
+def for_agent(door: Optional[Door], words: str) -> str:
+    """The words as the agent gets them: with a line beside them when a part
+    is Apollo's."""
+    return f"{words}\n\n({door.line})" if door is not None and door.line else words

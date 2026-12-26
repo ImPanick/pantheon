@@ -172,7 +172,33 @@ def test_a_word_to_a_working_agent_goes_to_apollo_and_not_into_its_run(app):
     app.until(lambda: app.state(pid)["state"] == "with_apollo", 40)
     kept = app.lines(chat)
     assert ("user", "Apollo, start the paint job") in kept
-    assert not [t for t in app.model.turns("a solar tale") if "Apollo, start the paint job" in t]
+    # Apollo is told of the tale, as what the person said before.
+    assert not [t for t in app.model.turns("Apollo, start the paint job") if "summoned Topic Watcher" in t]
+    assert [t for t in app.model.turns("a solar tale") if "summoned Topic Watcher" in t]
+
+
+def test_a_word_typed_while_it_is_asked_whom_the_first_was_for_is_not_lost(app):
+    app.model.reads = {"paint job": ("APOLLO", "NO")}
+    app.model.look_delay = 1.2
+    chat = app.chat()
+    working, evs = app.saying(chat, "Apollo, start the paint job", **WATCH)
+    app.until(lambda: app.model.looks())
+    r = app.http.post(f"/api/chat/steer/{chat}", json={"text": "in blue"})
+    assert r.status_code == 409 and r.json()["reason"] == "no_active_run", "the page keeps it and sends it next"
+    working.join(20)
+    assert note(evs)["state"] == "with_apollo"
+
+
+def test_an_answer_for_both_answers_the_lead_and_says_what_to_leave(app):
+    app.model.reads = {"the roof": ("BOTH", "PART")}
+    tid = _goal(app, "Plan the attic", state="needs_you", question="Which week?")
+    r = app.http.post(f"/api/apollo/tasks/{tid}/answer",
+                      json={"answer": "The first one, and have another agent do the roof"}).json()
+    assert r["handed"]["part"] == "part" and r["handed"]["gone"] is False and r["state"] == "working"
+    # The lead hears it beside the answer, which stays the person's alone.
+    [ran, *_] = app.until(lambda: app.model.turns("Do the goal Apollo handed you"))
+    assert "I answered: The first one, and have another agent do the roof" in ran
+    assert "Leave the rest alone" in ran
 
 
 def test_only_the_person_moves_their_words(app):

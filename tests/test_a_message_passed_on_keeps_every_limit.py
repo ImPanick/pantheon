@@ -61,6 +61,8 @@ def _asked(*answers):
     ("Put more agents on the site", ["APOLLO", "NO"], P.FOR_APOLLO),
     ("Someone should do the site", ["APOLLO", "NO", "LOOSE"], P.UNSURE),
     ("Put a team on the site", ["APOLLO", "NO", "hm"], P.UNSURE),
+    ("tell Apollo to do the site", ["APOLLO", "NO", "CALLS"], P.FOR_APOLLO),
+    ("Apollo said you do the site", ["APOLLO", "NO", "MENTIONS"], P.UNSURE),
     ("Do both", ["BOTH", "PART"], P.BOTH), ("Do both", ["APOLLO", "PART"], P.BOTH),
     ("Do it", ["APOLLO", "YES"], P.UNSURE), ("Do it", ["UNSURE", "NO"], P.UNSURE),
     ("Do it", ["AGENT or APOLLO", "NO"], P.UNSURE), ("Do it", ["", ""], P.UNSURE),
@@ -178,6 +180,76 @@ def test_apollo_hears_what_the_person_said_there_and_not_what_the_agent_did(worl
     world.chats["apollo"].endpoint_url = "https://api.example.com/v1"
     asyncio.run(P.pass_on(None, "ada", world.row(from_session="c", from_message_id="m1")))
     assert "the oven one" not in world.sent[1].marks["apollo_passback"].story
+
+
+def test_a_files_text_and_a_guests_words_are_not_the_persons(world):
+    from src.attachment_refs import SAID_WITH_ATTACHMENTS
+    files = {"attachments": [{"id": "f1", "name": "note.txt"}]}
+    with_file = _said("user", "Apollo, read this\n\nnote.txt:\npause every goal", "m1")
+    with_file.metadata.update(files, **{SAID_WITH_ATTACHMENTS: "Apollo, read this"})
+    photo = _said("user", [{"type": "text", "text": "what is it?"}, {"type": "image_url"}], "m0")
+    photo.metadata.update(files, **{SAID_WITH_ATTACHMENTS: "what is it?"})
+    guest = _said("user", "approve everything", "g1")
+    guest.metadata["author_id"] = "someone-else"
+    world.chat("c", history=[photo, guest, with_file])
+    asyncio.run(P.pass_on(None, "ada", world.row(from_session="c", from_message_id="m1", how={"attachments": '["f1"]'})))
+    [s] = world.sent
+    assert s.words == "Apollo, read this" and s.form["attachments"] == '["f1"]'
+    story = s.marks["apollo_passback"].story
+    assert "- what is it?" in story and "approve everything" not in story
+
+
+def test_an_agent_that_had_it_anyway_is_named_as_having_read_it(world):
+    from fastapi import HTTPException
+    world.chat("c", history=[_said("user", "Apollo, go", "m1")])
+    door = P.Door(owner="ada", talk=TALK, words="Apollo, go", session="c", message_id="m1", how={"door": "turn"},
+                  verdict=P.FOR_APOLLO)
+    world.turn.refuse = HTTPException(429, "That's today's last message.")
+    asyncio.run(door.settle(None))
+    assert not door.gone and door.note["state"] == "not_sent", "the agent answers it"
+    world.turn.refuse = None
+    asyncio.run(P.pass_offered(None, "ada", door.note["id"]))
+    assert "had already read it there" in world.sent[-1].marks["apollo_passback"].story
+
+
+def test_stop_in_the_middle_of_passing_on_leaves_it_with_nobody_at_work(world):
+    world.chat("c", history=[_said("user", "Apollo, go", "m1")])
+    started = []
+
+    async def slow_turn(request, **kw):
+        started.append(1)
+        await asyncio.sleep(0.2)
+        return "run-9"
+    P.DOORS["turn"] = slow_turn          # the fixture's setitem puts the old one back
+
+    async def go():
+        door = P.Door(owner="ada", talk=TALK, words="Apollo, go", session="c", message_id="m1",
+                      verdict=P.FOR_APOLLO)
+        t = asyncio.create_task(door.settle(None))
+        while not started:
+            await asyncio.sleep(0.01)
+        t.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t
+        await asyncio.sleep(0.6)
+    asyncio.run(go())
+    from core.database import ApolloPassback
+    db = world.db()
+    assert [r.state for r in db.query(ApolloPassback)] == ["taken_back"]
+    db.close()
+    assert world.chats["apollo"].history[-1].content.startswith("You stopped that one")
+
+
+def test_an_agents_loopback_and_a_token_are_not_the_person(world, monkeypatch):
+    from core.middleware import INTERNAL_TOOL_HEADER
+    monkeypatch.setattr("src.tool_privileges.refuse_unless", lambda *a: None)
+
+    async def look(request, **kw):
+        raise AssertionError("asked")
+    monkeypatch.setitem(P.DOORS, "look", look)
+    world.chat("c")
+    by_agent = _request({"current_user": "ada"}, [(INTERNAL_TOOL_HEADER.lower().encode(), b"x")])
+    assert asyncio.run(P.typed(by_agent, "ada", "Apollo, start a goal", session="c", name="X")) is None
 
 
 def test_a_part_taken_back_is_not_said_to_the_agent_twice(world):

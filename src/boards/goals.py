@@ -277,7 +277,7 @@ def asking_goal(db, actor: S.Actor, card_id: Any) -> Optional[str]:
     return goal.id if goal is not None and goal.state == "needs_you" and goal.owner == actor.person else None
 
 
-def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = None) -> Dict[str, Any]:
+def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = None, beside: str = "") -> Dict[str, Any]:
     """The person answers the card's question, which is its goal's. The goal
     goes back to work and its lead runs again with the answer."""
     from core.database import ApolloTask
@@ -300,7 +300,7 @@ def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = 
                                "can answer it.", 403)
         text = S._text(words, S.COMMENT_MAX, "An answer")
         words = f"{actor.person} answered on the board: {text}" if text else words
-    t = T.answer(db, owner, goal.id, words)
+    t = T.answer(db, owner, goal.id, words, beside=beside)
     P.started_by_person(db, t)
     to_start: List[str] = []
     why = ""

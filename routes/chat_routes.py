@@ -2434,6 +2434,7 @@ def setup_chat_routes(
                 retired_tool_approval_taint = tool_approval_store.retire_for_session(
                     owner=owner,
                     session_id=session,
+                    **({"keep": True} if _passback.arriving(request) is not None else {}),   # `B3010`
                 )
                 external_untrusted_context_seen = (
                     external_untrusted_context_seen or retired_tool_approval_taint
@@ -3109,7 +3110,7 @@ def setup_chat_routes(
         if _arrived is not None:
             # `B3010`. Said to an agent, passed on to here: Apollo hears whom
             # they said it to and what they had said there.
-            _arrived.message_id = (getattr(ctx.user_message, "metadata", None) or {}).get("_db_id")
+            _arrived.message_id = (getattr(getattr(ctx, "user_message", None), "metadata", None) or {}).get("_db_id")
             from src.prompt_security import own_context_message as _own_words
             _apollo_frame = [*_apollo_frame, _own_words("Where their newest message came from", _arrived.story)]
         # The owner's Code run, 2026-12-12: a chat whose agent holds plan
@@ -3151,7 +3152,7 @@ def setup_chat_routes(
         # Persist session mode after policy/privilege gates so blocked research
         # turns remain ordinary chat/agent streams and saved messages.
         _effective_mode = 'research' if effective_do_research else (chat_mode or 'chat')
-        if _effective_mode in ('agent', 'research', 'chat'):
+        if _effective_mode in ('agent', 'research', 'chat') and _arrived is None:   # `B3010`: the chat's own mode stands
             # `B1223`: a write, so off the event loop — on it, a held lock
             # stalled every request while this waited.
             await asyncio.to_thread(set_session_mode, session, _effective_mode)
@@ -3161,7 +3162,8 @@ def setup_chat_routes(
         # stream (`_safe_stream`), before the agent reads it.
         _door = None
         if (isinstance(message, str) and _user and turn_policy.keeps_history
-                and not (tool_approval_continuation or compare_mode or _guest_turn or _delegated_credential
+                and request_is_a_person(request) and not request_flag(form_data.get("by_page"))
+                and not (tool_approval_continuation or compare_mode or _guest_turn
                          or _arrived is not None or _passback.stays(request) or invoked_skill
                          or effective_do_research or image_generation_session)
                 and _passback.may_be_for_apollo(message)):
@@ -3169,7 +3171,7 @@ def setup_chat_routes(
                 _door_off_the_loop, request, _user, message, session=session,
                 agent_id=_summoned.agent_id if _summoned else "", name=_summoned.name if _summoned else "",
                 surface=str(form_data.get("surface") or ""),
-                message_id=(getattr(ctx.user_message, "metadata", None) or {}).get("_db_id"),
+                message_id=(getattr(getattr(ctx, "user_message", None), "metadata", None) or {}).get("_db_id"),
                 how={"door": "turn", **{k: form_data.get(k) for k in _passback.SWITCHES if form_data.get(k)},
                      **({"attachments": json.dumps(att_ids)} if att_ids else {})})
         # `B14`. Decided here, once, and read twice: `agent_runs.start` gates the
@@ -4255,8 +4257,9 @@ def setup_chat_routes(
                         # Apollo's chat keeps its own tools in reach on every
                         # turn (`src/apollo/frame.TOOLS`): a goal names none.
                         pinned_tools=((set(_apollo.TOOLS) if _apollo_frame and not _summoned else set())
-                                      | ({"read_chat"} if _arrived is not None else set())
-                                      | ({"board"} if _held_cards else set())) or None,
+                                      | ({"board"} if _held_cards else set())
+                                      # `B3010`: the chat it was typed in, a call away.
+                                      | ({"read_chat"} if _arrived is not None else set())) or None,
                         uploaded_files=ctx.uploaded_files,
                         defer_context_shaping=_foreground_policy.enabled,
                         external_untrusted_context_seen=external_untrusted_context_seen,
@@ -4653,6 +4656,9 @@ def setup_chat_routes(
                             async for chunk in _passed_on():
                                 yield chunk
                             return
+                        _run_now = agent_runs.get_active_run(session)
+                        if _run_now is not None and _run_now.task is asyncio.current_task():
+                            _run_now.steerable = bool(_turn_is_steerable)
                     async for chunk in stream_with_save():
                         if _reaction_filter is None:
                             yield chunk
@@ -4708,7 +4714,9 @@ def setup_chat_routes(
         _detached_run = agent_runs.start(
             session,
             _safe_stream(),
-            steerable=_turn_is_steerable,
+            # `B3010`. Not while it is asked whom the message is for: a word
+            # taken then would be read by nobody.
+            steerable=_turn_is_steerable and _door is None,
         )
         return StreamingResponse(
             agent_runs.subscribe(session, _detached_run),
@@ -4889,11 +4897,12 @@ def setup_chat_routes(
             crossed = await _passback.typed(
                 request, effective_user(request), text, session=session_id, agent_id=_run.get("agent_id") or "",
                 name=_to[0], job=_to[1],
-                how={**{k: v for k, v in (_run.get("how") or {}).items() if k != "attachments"}, "door": "steer"})
+                how={**{k: v for k, v in (_run.get("how") or {}).items() if k != "attachments"}, "door": "steer"},
+                split=False)
         if crossed is not None and crossed.gone:
             return JSONResponse({"accepted": True, "handed": _passback.handed(crossed),
                                  "pending": len(pending_steers(session_id))})
-        if not agent_runs.is_steerable(session_id):      # it ended while that was asked
+        if crossed is not None and not agent_runs.is_steerable(session_id):      # it ended while that was asked
             return JSONResponse({"accepted": False, "reason": "no_active_run",
                                  "pending": len(pending_steers(session_id))},
                                 status_code=_STEER_REFUSAL_STATUS["no_active_run"])

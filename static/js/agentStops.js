@@ -232,7 +232,9 @@ export function passbackAfter(anchor, handed) {
 }
 
 function _passbackPress(id, act) {
-  return fetch(`/api/apollo/passbacks/${encodeURIComponent(id)}/${act}`, { method: 'POST', credentials: 'same-origin' })
+  const at = encodeURIComponent(id);
+  return fetch(act === 'pass' ? `/api/apollo/passbacks/${at}/pass` : `/api/apollo/passbacks/${at}/back`,
+    { method: 'POST', credentials: 'same-origin' })
     .then((res) => res.json().catch(() => ({})).then((data) => {
       if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'That did not go through. Try again.');
       return data;
