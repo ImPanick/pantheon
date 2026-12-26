@@ -1149,8 +1149,10 @@ class AgentTurn:
                         else:
                             await doc.merge_disk(base, disk, client_id="workstation", who=WORKSTATION,
                                                  name=WORKSTATION, kind="workstation")
-                    # What the people typed while the tool ran goes to disk too.
-                    await _flush_locked(doc)
+                    # What the people typed while the tool ran goes to disk too, unless
+                    # the last of them has closed the file and settled that already.
+                    if not doc.gone:
+                        await _flush_locked(doc)
             except Exception as e:  # noqa: BLE001 — the disk check merges it later
                 logger.info("live document %s: not merged after a tool: %s",
                             doc.path, type(e).__name__)

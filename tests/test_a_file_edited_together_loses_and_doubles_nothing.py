@@ -79,6 +79,20 @@ def test_a_save_while_a_tool_runs_is_counted_once(wrote, ends):
     asyncio.run(go())
 
 
+def test_dont_save_while_a_tool_runs_is_still_dont_save():
+    async def go():
+        disk = _Disk({PATH: "one\n"})
+        await _join(disk, "ann", "ea", autosave=False)
+        turn = LV.AgentTurn("acct", "chat", "Code chat")
+        await turn.__aenter__()
+        await _push("ann", "ea", 0, 0, "zero\n", 4)
+        await LV.leave("acct", PATH, user="ann", client_id="ea", save=False)
+        disk.files[PATH] = b"one\ntwo\n"
+        await turn.finish([PATH])
+        assert disk.files[PATH] == b"one\ntwo\n"
+    asyncio.run(go())
+
+
 def test_two_windows_opening_at_once_get_the_same_kept_text():
     async def go():
         disk = _Disk({PATH: "one\n"})
