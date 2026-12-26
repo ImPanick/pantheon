@@ -479,6 +479,77 @@ finish(async () => {
 """
 
 
+_LINE = _HEAD + r"""
+finish(async () => {
+  const page = await start();
+  const sw = { id: 'n1', name: 'Quarry core', address: '10.61.0.2', at: '10.61.0.2', port: null, kind: 'switch', shown_kind: 'switch', inside: null, inside_names: [],
+    links: [], x: 240, y: 80, login: null, network: { name: 'House', trust: 'yours' }, notes: '', url: null, seen: null };
+  const desk = { ...sw, id: 'n2', name: 'Desk', address: '10.61.0.9', at: '10.61.0.9', kind: 'computer', shown_kind: 'computer', x: 520 };
+  const whole = () => ({ entries: [sw, desk], plans: [], suggestions: [], changes: [], logins: [], vault_locked: false, networks: [], learn: true,
+    consoles: { why: '', ports: [], bauds: [9600], old_gear: '', marked: false } });
+  const asked = [];
+  await page.route('**/api/infrastructure', (r) => r.fulfill({ json: whole() }));
+  await page.route('**/api/infrastructure/plans', (r) => r.fulfill({ json: { plans: [] } }));
+  await page.route('**/api/infrastructure/n1/line**', (r) => {
+    const act = new URL(r.request().url()).pathname.split('/line')[1];
+    asked.push([r.request().method(), act, r.request().postDataJSON()]);
+    if (act === '/keys') return r.fulfill({ json: { keys: [{ key: 'ssh-ed25519 AAAA', fingerprint: '256 SHA256:abc no comment (ED25519)' }] } });
+    if (act === '/copies') return r.fulfill({ json: r.request().postDataJSON().id ? { text: 'hostname core', name: 'Quarry core 2026-12-26 0200.txt' }
+      : { copies: [{ id: 'k2', at: new Date().toISOString(), why: 'the nightly one', lines: 90 }, { id: 'k1', at: new Date(Date.now() - 864e5).toISOString(), why: 'the nightly one', lines: 90 }] } });
+    sw.cli = { port: 22, host_key: 'ssh-ed25519 AAAA', apollo: 'change', classical: false, facts: { model: 'C9300', version: '17.12' }, maker: 'Cisco', timer: 3, changes: true,
+      tested_at: act === '/try' ? new Date().toISOString() : null };
+    return r.fulfill({ json: { ...whole(), done: 'Quarry core answered.' } });
+  });
+  await ready(page, '#/network');
+  const open = async (name) => {
+    const at = await page.locator('.infra-name', { hasText: name }).first().boundingBox();
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  };
+  await page.waitForSelector('.infra-node');
+  await page.waitForTimeout(500);
+  await open('Desk');
+  await page.waitForTimeout(300);
+  out.desk = await page.locator('text=For one with no web API').count();   // a computer has no command line row
+  await open('Quarry core');
+  const row = page.locator('.infra-console', { hasText: 'For one with no web API' });
+  await row.waitFor();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/line-row.png` });
+  await row.locator('button:has-text("Set it up")').click();
+  const form = page.locator('form.infra-way-in');
+  out.asks = await form.locator('label:visible').count();
+  out.older = await form.locator('label:has-text("older key exchange")').isVisible();
+  await form.locator('button:has-text("Next")').click();
+  await form.locator('text=SHA256:abc').waitFor();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/line-key.png` });
+  await form.locator('button:has-text("Save and try it")').click();
+  await page.locator('.infra-console', { hasText: 'Cisco, C9300, 17.12' }).waitFor();
+  out.says = await page.locator('.infra-console .infra-grow').first().textContent();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/line-tried.png` });
+  await page.locator('.infra-console button:has-text("Copies of its configuration")').click();
+  await page.locator('.infra-copies li').first().waitFor();
+  out.copies = await page.locator('.infra-copies li').count();
+  const down = page.waitForEvent('download');
+  await page.locator('.infra-copies button:has-text("Save as a file")').first().click();
+  out.file = (await down).suggestedFilename();
+  out.onPage = (await page.content()).includes('hostname core');
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/line-copies.png` });
+  out.sent = asked.slice(0, 3).map(([how, act]) => how + act);
+  out.kept = asked[1][2];
+});
+"""
+
+
+def test_a_switch_is_given_its_command_line_in_three_presses(world, tmp_path):  # noqa: F811
+    """`B2912`. A port, what Apollo may do and the nightly copy have an answer already, and there is a key to
+    compare; nothing else is asked."""
+    out = _drive(world, tmp_path, _LINE)
+    assert out["desk"] == 0 and out["asks"] == 3 and out["older"] is False
+    assert out["sent"] == ["POST/keys", "PUT", "POST/try"]
+    assert out["kept"] == {"port": 22, "apollo": "change", "host_key": "ssh-ed25519 AAAA", "classical": False, "copies": True}
+    assert out["copies"] == 2 and out["file"].startswith("Quarry core") and out["onPage"] is False
+    assert "A change puts itself back after 3 minutes" in out["says"]
+
+
 def _drive(world, tmp_path, body):  # noqa: F811
     if SHOTS:
         Path(SHOTS).mkdir(parents=True, exist_ok=True)

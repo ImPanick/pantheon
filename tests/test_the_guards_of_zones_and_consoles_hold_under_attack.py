@@ -207,9 +207,28 @@ def test_no_secret_is_shown_however_the_line_puts_it(line):
     assert "Zq9x" not in CW.hide_secrets(line), CW.hide_secrets(line)
 
 
+@pytest.mark.parametrize("line", [        # `B2911`: the command lines worked over SSH
+    "snmpv3 user ops auth sha auth-pass ciphertext Zq9x priv aes priv-pass ciphertext Zq9x", 'snmpv3 user "ops" auth sha "Zq9x" priv aes "Zq9x"',
+    "radius-server host 10.0.0.2 key ciphertext Zq9x", "user ops group administrators password ciphertext Zq9x", "key authentication cipher Zq9x",
+    "key accounting simple Zq9x", "ospf authentication-mode simple Zq9x", "ospf authentication-mode md5 1 cipher Zq9x", "peer 10.1.1.1 password cipher Zq9x",
+    "key-octet-string Zq9x cryptographic-algorithm AES_256_CMAC", "cryptographic-algorithm aes-256-cmac key-octet-string 7 Zq9x",
+    "cts manual sap pmk Zq9x", 'set system radius-server 10.0.0.1 secret "Zq9x"', "set snmp community Zq9x authorization read-only",
+    'set security ike policy p pre-shared-key ascii-text "Zq9x"', 'set access profile p client c chap-secret "Zq9x"',
+    'config system snmp community\n    edit 1\n        set name "Zq9x"\n    next\nend',
+    " MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Zq9x"])
+def test_nor_on_a_switch_worked_over_ssh(line):
+    assert "Zq9x" not in CW.hide_secrets(line), CW.hide_secrets(line)
+
+
+@pytest.mark.parametrize("line", ["display diagnostic-information flash:/all.gz", "display diag key-info flash:/all.gz"])
+def test_a_look_that_writes_a_file_is_none(line):
+    assert not CW.look("display", line) and CW.look("display", "display device")
+
+
 def test_what_is_no_secret_stays_readable():
     text = ("interface Ethernet1\n description uplink\nservice password-encryption\nPassword: \n"
-            "aaa authentication login default group tacacs+\nip address 10.0.0.1 255.255.255.0")
+            "aaa authentication login default group tacacs+\nip address 10.0.0.1 255.255.255.0\n"
+            "ip ssh server cipher aes256-ctr\n Cipher suite: TLS_AES_256\n description Uplink-To-Building-7-Second-Floor-Rack-12-Patch-Panel-3-Port-44")
     assert CW.hide_secrets(text) == text
 
 
@@ -269,9 +288,10 @@ def test_a_stop_while_typing_never_says_put_back_when_it_was_not(ready, monkeypa
     assert last["state"] == "failed" and "was put back" not in last["said"] and "not what it was" in json.dumps(last), last
 
 
-def test_a_look_at_a_console_no_step_types_on_is_no_check():
+def test_a_look_at_a_console_no_step_types_on_is_no_check(ready):  # noqa: F811
+    stray = P.parse(plan(check=[{"on": "Switch", "say": "show vlan", "expect": "x"}, {"on": "Spare", "say": "show vlan", "expect": "x"}]))
     with pytest.raises(P.PlanRefused, match="no spare to rehearse"):
-        P.parse(plan(check=[{"on": "Switch", "say": "show vlan", "expect": "x"}, {"on": "Storage", "say": "show vlan", "expect": "x"}]))
+        P.shown(stray, "ada")
 
 
 def test_a_rehearsal_that_breaks_off_puts_the_spare_back(ready, monkeypatch):  # noqa: F811

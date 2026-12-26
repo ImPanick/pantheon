@@ -43,7 +43,7 @@ _UNCHECKED = "(could not be checked)"
 #: Tables whose person column is `account` rather than `owner`. `ledger_entries`
 #: has an `account` too, but that one is a bank account, not a person.
 ACCOUNT_TABLES = ("person_networks", "infra_entries", "infra_changes", "infra_plans", "infra_consoles",
-                  "infra_rehearsals", "infra_zones", "git_identities", "git_credentials",
+                  "infra_command_lines", "infra_config_copies", "infra_rehearsals", "infra_zones", "git_identities", "git_credentials",
                   "design_systems", "vault_keys", "vault_items")
 
 #: Rows that are about the person but kept when they are erased: the

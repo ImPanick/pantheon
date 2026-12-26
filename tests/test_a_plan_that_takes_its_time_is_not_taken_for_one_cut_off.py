@@ -8,8 +8,18 @@ from datetime import timedelta
 
 from src import hosts as H
 from src import infra_plan as P
+from src.background_tasks import BACKGROUND_TASKS
 from test_a_person_maps_their_infrastructure import _run, world  # noqa: F401
 from test_zones_are_drawn_and_kept import drawn  # noqa: F401
+
+
+def test_nothing_goes_on_saying_so_once_the_plan_is_done():
+    async def one():
+        before = set(BACKGROUND_TASKS)
+        async with P._said_to_run("a-plan"):
+            assert len(BACKGROUND_TASKS - before) == 1
+        assert not BACKGROUND_TASKS - before and "a-plan" not in P._running
+    _run(one())
 
 
 def test_a_long_step_is_still_running_to_another_copy(drawn, monkeypatch):  # noqa: F811

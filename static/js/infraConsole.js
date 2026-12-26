@@ -91,6 +91,128 @@ export function consoleFact(e, data, api) {
   return box;
 }
 
+// ── the command line of a switch, router or firewall, on an ordinary network (`B2912`)
+
+const GEAR = ['switch', 'router', 'firewall', 'wifi'];
+const LINE_APOLLO = [['change', 'Look, and change it when you press Go'], ['look', 'Look, when I ask'], ['nothing', 'Nothing']];
+const LINE_MAY = { look: 'Apollo may look there.', change: 'Apollo may look, and change it once you press Go.', nothing: 'Apollo stays off it.' };
+
+/** Whether a thing is one that may be spoken to by a command line alone. */
+export const hasLine = (e, data) => !!e.cli || !!(data.consoles && e.at && GEAR.includes(e.shown_kind) && !(e.network && ['out-of-band', 'untrusted'].includes(e.network.trust)));
+
+export function lineFact(e, data, api) {
+  const box = _el('div', 'infra-console');
+  const c = e.cli;
+  const url = `/api/infrastructure/${encodeURIComponent(e.id)}/line`;
+  const say = _el('p', 'infra-hint');
+  say.setAttribute('role', 'status');
+  const form = () => box.replaceChildren(_lineForm(e, data, api, url));
+  if (!c) {
+    box.append(_el('span', '', 'For one with no web API: Apollo signs in over SSH.'), _btn('Set it up', form));
+    return box;
+  }
+  const known = [c.maker, c.facts.model, c.facts.version].filter(Boolean).join(', ');
+  const back = c.apollo !== 'change' || !c.tested_at ? '' : !c.changes ? ' Pantheon does not know how to change it safely, so it only looks.'
+    : c.timer ? ` A change puts itself back after ${c.timer} minutes if Pantheon can’t get in again.` : ` ${c.no_timer || 'It has no timer that puts a change back, so one that cuts Pantheon off stays until it restarts.'}`;
+  box.append(_el('span', 'infra-grow', c.tested_at ? `Answered ${api.when(c.tested_at)}${known ? `: ${known}` : ''}. ${LINE_MAY[c.apollo]}${back}` : 'Not tried yet.'));
+  if (!data.consoles) return box;
+  const acts = _el('div', 'infra-acts');
+  const attempt = _btn('Try it', async () => {
+    attempt.disabled = true;
+    say.textContent = 'Signing in, asking what it is, and signing out…';
+    const r = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/line/try`);
+    attempt.disabled = false;
+    if (r.ok) api.took(r);
+    else say.textContent = r.sentence;
+  }, c.tested_at ? '' : 'active');
+  const copies = _el('ul', 'infra-copies');
+  const shown = async (body) => {
+    say.textContent = body.now ? 'Signing in and reading its configuration…' : '';
+    const r = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/line/copies`, body);
+    say.textContent = r.ok ? '' : r.sentence;
+    if (!r.ok) return;
+    copies.replaceChildren(...r.data.copies.slice(0, COPIES_SHOWN).map((k) => {
+      const row = _el('li', '');
+      row.append(_el('span', 'infra-grow', `${api.when(k.at)}, ${k.why}`), _btn('Save as a file', async () => {
+        const got = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/line/copies`, { id: k.id });
+        if (got.ok) _download(got.data);
+        else say.textContent = got.sentence;
+      }));
+      return row;
+    }), _btn('Take one now', () => shown({ now: true })));
+  };
+  acts.append(attempt, _btn('Settings', form));
+  if (c.tested_at) acts.append(_btn('Copies of its configuration', () => (copies.firstChild ? copies.replaceChildren() : shown({}))));
+  box.append(acts, say, copies);
+  return box;
+}
+
+const COPIES_SHOWN = 12;
+
+/** Straight to a file: it holds password hashes, so it is not put on the page. */
+function _download({ name, text }) {
+  const a = _el('a', '');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/** Its port and what Apollo may do. What kind it is, its own prompt says. */
+function _lineForm(e, data, { took, cancel }, url) {
+  const box = _el('form', 'infra-way-in');
+  box.autocomplete = 'off';
+  const c = e.cli || {};
+  const old = data.consoles.old_gear;
+  const port = _input('number', c.port || '', { min: 1, max: 65535, placeholder: '22' });
+  port.classList.add('infra-port');
+  const apollo = _select(LINE_APOLLO, c.apollo || 'change');
+  const classical = _tick('It has no post-quantum SSH. Use an older key exchange for this one', c.classical);
+  classical.label.hidden = !old;
+  const copies = _tick('Keep a copy of its configuration each night, sealed here', !e.cli || c.copies);
+  const line = _el('div', 'infra-form-line');
+  line.append(_field('SSH port', port), _field('Apollo may', apollo));
+  const next = _el('div', 'infra-way-in-next');
+  const say = _el('p', 'infra-hint');
+  say.setAttribute('role', 'status');
+  const go = _btn('', () => {}, 'active');
+  go.type = 'submit';
+  let key = '';
+  const kept = () => c.host_key && (c.port || 22) === (Number(port.value) || 22);
+  const shape = () => { go.textContent = key || kept() ? 'Save and try it' : 'Next'; };
+  port.addEventListener('input', () => { key = ''; next.replaceChildren(); shape(); });
+  box.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    go.disabled = true;
+    if (!key && !kept()) {
+      say.textContent = 'Asking it for its SSH key…';
+      const r = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/line/keys`, { port: Number(port.value) || 22 });
+      go.disabled = false;
+      if (!r.ok) { say.textContent = r.sentence; return; }
+      say.textContent = '';
+      const got = r.data.keys.find((k) => k.key.startsWith('ssh-ed25519')) || r.data.keys[0];
+      key = got.key;
+      const shown = _el('p', 'infra-way-in-key', 'It showed this key: ');
+      shown.append(_el('code', '', got.fingerprint), '. Its own command line shows the same, if this is yours. Saving trusts it.');
+      next.replaceChildren(shown);
+      shape();
+      return;
+    }
+    const saved = await Store.ask('PUT', url, { port: Number(port.value) || 22, apollo: apollo.value, host_key: key, classical: classical.box.checked && !!old, copies: copies.box.checked });
+    if (!saved.ok) { go.disabled = false; say.textContent = saved.sentence; return; }
+    say.textContent = 'Kept. Signing in, asking what it is, and signing out…';
+    const r = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/line/try`);
+    took(r.ok ? r : saved);
+    if (!r.ok) took(r);
+  });
+  const acts = _el('div', 'infra-acts');
+  acts.append(go, _btn('Cancel', cancel));
+  if (e.cli) acts.append(_btn('Forget it', async () => { took(await Store.ask('DELETE', url)); }, 'infra-remove'));
+  box.append(line, copies.label, classical.label, ...(e.login ? [] : [_el('p', 'infra-hint', 'Link its login first, a line above: Pantheon signs in with it, and Apollo never sees it.')]), next, say, acts);
+  shape();
+  return box;
+}
+
 /** How it is reached: one question at a time that has an answer already. */
 function _form(e, data, { took, cancel }) {
   const box = _el('form', 'infra-way-in');
@@ -271,4 +393,4 @@ async function _open(e, api) {
   if (!over) { input.focus(); again(); }
 }
 
-export default { consoleFact };
+export default { consoleFact, hasLine, lineFact };

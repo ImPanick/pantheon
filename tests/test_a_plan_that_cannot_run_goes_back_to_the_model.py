@@ -58,3 +58,40 @@ def test_the_model_hears_what_is_wrong_and_the_person_is_asked_once(tmp_path):
     assert out["kinds"][0][1] == "cannot_run" and "not the name of a thing on the map" in out["kinds"][0][2]
     assert "Quarry gateway" in out["second"], "it is told the names there are"
     assert "journalctl" in json.dumps(out["asked"])
+
+
+def test_a_plan_with_no_steps_is_answered_with_one_on_that_very_thing(monkeypatch):
+    """`B2915`. Told only what was missing, Qwen 3.5 at 4B sent the same thing twice and gave up."""
+    sys.path[:0] = [str(ROOT)] if str(ROOT) not in sys.path else []
+    from src import infra_plan as P
+    monkeypatch.setattr(P, "_map", lambda db, owner, agent: [
+        {"id": "1", "name": "Slate", "host": "slate"}, {"id": "2", "name": "Weir", "cli": {"port": 22}},
+        {"id": "3", "name": "Sluice", "url": "https://10.1.1.1", "login": {"label": "x"}}, {"id": "4", "name": "Kiln"}])
+    monkeypatch.setattr(P, "_db", lambda work: work(None))
+
+    def shape(**raw):
+        said = P.early({"action": "change", **raw}, "ada")
+        assert "needs “steps”" in said
+        return json.loads(said.split("On this one that is: ")[1]) if "On this one" in said else None
+    assert shape(add=[{"name": "resize-101", "inside": "Slate"}])["steps"][0]["do"] == "the command"
+    assert shape(name="Weir")["steps"][0]["type"] == ["the line"] and shape(name="sluice")["steps"][0]["on"] == "Sluice"
+    assert shape(name="Kiln") is None and shape(name="nobody") is None and shape() is None
+    # What it is shown is a plan the parser takes.
+    for name in ("Slate", "Weir", "Sluice"):
+        P.parse(shape(name=name))
+
+
+def test_a_fix_that_would_be_denied_goes_back_with_the_word_it_lacks(monkeypatch):
+    """`B2917`. `journalctl --vacuum-time=7d` and `systemctl start nginx` were right, and ended in “Permission denied”."""
+    from src import hosts as H
+    from src.agent_tools import hosts_tools as HT
+    host = {"id": "h", "name": "box", "backend": "ssh"}
+    for name, value in (("may_use", lambda *a: True), ("pick", lambda *a, **k: host), ("may_change", lambda *a, **k: True)):
+        monkeypatch.setattr(H, name, value)
+    monkeypatch.setattr(HT, "_admin", lambda owner: False)
+    fix = {"action": "fix", "host": "box", "found": "full", "steps": ["journalctl --vacuum-time=7d", "systemctl start nginx"], "check": {"verb": "disk"}}
+    said = HT.early(fix, "ada")
+    assert json.loads(said.split("Write “steps” as: ")[1]) == ["sudo -n journalctl --vacuum-time=7d", "sudo -n systemctl start nginx"]
+    assert HT.early({**fix, "steps": json.loads(said.split("as: ")[1])}, "ada") is None
+    host["backend"] = "netagent"        # an agent there runs as whom its owner started it
+    assert HT.early(fix, "ada") is None

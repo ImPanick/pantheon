@@ -1987,8 +1987,8 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "addresses works out networks exactly, so never do it in your head: "
         '{"action": "addresses", "network": "10.0.0.0/22", "parts": 4} splits it, "sizes": [100, 50] fits networks to '
         "that many machines, and the network alone says who uses it and which addresses are free.\n"
-        "A thing with a console: read with “say”, one line that only looks. rehearse types a plan's “type” lines on a spare like it, "
-        "and only then can change type them on the thing.\n"
+        "A switch or router with a command line: read with “say”, one line that only looks, like show vlan, or “changed_since”, like 7d or last, for what is different in its configuration. Its change step is “type”, "
+        "the lines alone, with “undo”, the lines that put it back, and a check {“on”, “say”, “expect”}. On a console, rehearse the plan on a spare first.\n"
         "read asks a thing's own web API, signed in with its login: "
         '{"action": "read", "name": "FIREWALL NAME", "request": "GET /api/status"}.\n'
         "change makes a change on the things themselves: the whole plan in one call, which the person sees and "
@@ -2019,7 +2019,7 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "argument: a service, a container, a disk or a time back like 6h), which only reads; and "
         "fix, which proposes a change the person approves before it runs: "
         '{"action": "fix", "host": "r430", "found": "/var at 94%", "steps": '
-        '["journalctl --vacuum-time=7d"], "check": {"verb": "disk"}}. '
+        '["sudo -n journalctl --vacuum-time=7d"], "check": {"verb": "disk"}}. '
         "playbooks lists a host's named fixes, and play proposes one (prefer it when one fits): "
         '{"action": "play", "host": "r430", "playbook": "restart_service", '
         '"params": {"service": "nginx"}, "found": "nginx failed at 03:12"}.'

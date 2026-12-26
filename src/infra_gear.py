@@ -53,7 +53,9 @@ def says(entry: Dict[str, Any]) -> List[str]:
     """Where to read what a thing is, best first: the person's own words, then the
     title its page showed when it was checked."""
     seen = re.search(r"titled “([^”]{1,120})”", str((entry.get("seen") or {}).get("said") or ""))
-    return [_words(entry.get("kind")), _words(entry.get("notes")), _words(entry.get("name")), _words(seen.group(1) if seen else "")]
+    cli = entry.get("cli") or {}
+    line = _words(f"command line {cli.get('maker') or ''}") if cli.get("tested_at") and cli["apollo"] != "nothing" else _words("")     # `B2911`
+    return [line, _words(entry.get("kind")), _words(entry.get("notes")), _words(entry.get("name")), _words(seen.group(1) if seen else "")]
 
 
 def _sheets(owner: Optional[str]) -> List[Dict[str, Any]]:
@@ -82,6 +84,7 @@ def gear(entry: Dict[str, Any]) -> List[str]:
 
 
 def _gear_placed(entry: Dict[str, Any]) -> List[Tuple[int, str]]:
+    entry = {**entry, "cli": None}      # its web API's, whatever its command line is
     return [(n, s["name"]) for n, s in _placed(entry, [{"name": n, "fits": f} for n, f in _shipped()])]
 
 
@@ -99,7 +102,9 @@ def _placed(entry: Dict[str, Any], sheets: List[Dict[str, Any]]) -> List[Tuple[i
 
 def sheets_for(entry: Dict[str, Any], owner: Optional[str], sheets: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """The sheets that fit this thing, the one its words name first at the front."""
-    return [s for _, s in _placed(entry, _sheets(owner) if sheets is None else sheets)]
+    out = [s for _, s in _placed(entry, _sheets(owner) if sheets is None else sheets)]
+    # One with a command line and no web address is spoken to in one way.
+    return out[:1] if says(entry)[0].strip() and not entry.get("url") else out
 
 
 def of(entries: List[Dict[str, Any]], owner: Optional[str], most: int = SHEETS_MOST) -> List[Dict[str, Any]]:
@@ -503,6 +508,24 @@ def never_changed(entry: Dict[str, Any], req: Optional[Dict[str, Any]]) -> Optio
     return next((LOOKED_AT_ONLY[name].format(name=entry["name"]) for name in gear(entry) if name in LOOKED_AT_ONLY), None)
 
 
+#: Where a change is only written down until a second request makes it live, by the name
+#: of the sheet: the path of a change, and the path that does. In the maker's documents.
+_LIVE_BY = {"opnsense": ((re.compile(r"/api/firewall/(?:filter|source_nat|d_nat|one_to_one|npt)/(?:add|set|del|toggle|move)_?\w*(?:/|$)", re.I), "/api/firewall/filter/apply"),
+                         (re.compile(r"/api/firewall/alias/(?:add|set|del|toggle|import)_?\w*(?:/|$)", re.I), "/api/firewall/alias/reconfigure"),
+                         (re.compile(r"/api/unbound/settings/(?:add|set|del|toggle)_?\w*(?:/|$)", re.I), "/api/unbound/service/reconfigure"))}
+
+
+def live_by(entry: Dict[str, Any], req: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The path that makes this change live on its gear, or None where it is at once."""
+    if not req or req["method"] == "GET":
+        return None
+    return next((path for name in gear(entry) for changes, path in _LIVE_BY.get(name, ()) if changes.match(req["path"])), None)
+
+
+def makes_live(entry: Dict[str, Any], req: Optional[Dict[str, Any]]) -> bool:
+    return bool(req) and any(req["path"].split("?")[0].rstrip("/") == path for name in gear(entry) for _, path in _LIVE_BY.get(name, ()))
+
+
 # ── whether it worked ────────────────────────────────────────────────────────
 
 def failed_inside(body: str) -> Optional[str]:
@@ -525,4 +548,4 @@ def failed_inside(body: str) -> Optional[str]:
     return None
 
 
-__all__ = ["ALWAYS", "LOOKS", "SENDING", "SIGN_INS", "SignIn", "dressed", "failed_inside", "gear", "never_changed", "of", "only_looks", "sheets_for", "sign_in", "words_of"]
+__all__ = ["ALWAYS", "LOOKS", "SENDING", "SIGN_INS", "SignIn", "dressed", "failed_inside", "gear", "live_by", "makes_live", "never_changed", "of", "only_looks", "sheets_for", "sign_in", "words_of"]

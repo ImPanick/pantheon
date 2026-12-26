@@ -938,6 +938,7 @@ def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[st
         host = host_at(hosts, at)
         e["host"] = host["name"] if host else None
         e["host_changes"] = bool(host) and may_change[host["name"]]
+        e["host_sudo"] = bool(host) and host.get("backend") in ("ssh", "tailscale")     # an account made for this, and not root
         e["host_root"] = bool(host) and (host.get("options") or {}).get("any_root") is True
         e["login"], e["login_missing"] = _login_for(e, r, items, usable, net, net_logins), False
         if r.login and r.login not in {i.id for i in items}:
@@ -951,6 +952,9 @@ def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[st
     from src import consoles
     for entry_id, console in consoles.listing(db, owner, out).items():       # `B2794`
         next(e for e in out if e["id"] == entry_id)["console"] = console
+    from src import command_lines
+    for entry_id, cli in command_lines.listing(db, owner, out).items():       # `B2911`
+        next(e for e in out if e["id"] == entry_id)["cli"] = cli
     return out
 
 
