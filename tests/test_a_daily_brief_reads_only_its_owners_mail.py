@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A daily brief lists mail from its owner's own mailbox and nobody else's.
 
-The brief is a scheduled action any member may add. It asked for a mailbox
-without saying whose, and that lookup answers with the install's default
-account, so a member with no mail of their own got another person's unread
-count, senders and subjects.
+The mailbox is asked for by its owner's name, and a person with no mail of their
+own has a brief with no mail in it.
 """
 from __future__ import annotations
 

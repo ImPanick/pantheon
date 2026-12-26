@@ -2,13 +2,9 @@
 """What a person keeps follows the person, not the name.
 
 Deleting an account erases what was filed under its name (`B2450`), and renaming
-one moves it, so a later account with the old name starts empty. Some stores
-beside the database were on neither list: service connections with their keys,
-the browsers a person's notifications go to, mail waiting to be sent and what was
-read from their mail, skill groups, their own agents, Apollo's goal leads, their
-projects folder; and a rename left the tables filed under `account` (the vault,
-the machine map, git sign-ins) behind. Each is erased, moved and held with the
-rest now (`src/named_stores.py`).
+one moves it, so a later account with the old name starts empty. That holds for
+the stores beside the database too (`src/named_stores.py`) and for the tables
+filed under `account`.
 
 Driven through the real app: one person fills the stores, an admin deletes or
 renames them, and the next account with that name looks.

@@ -335,10 +335,9 @@ export function runHTML(code, panel) {
     return;
   }
   try { win.opener = null; } catch (_) {}
-  // The window is this app's own origin, and the page in it was written by a
-  // model or another person: a script or a form in it would act as the person
-  // signed in here. So it is drawn in a frame of no origin, with what the
-  // document editor's preview of the same page may do.
+  // The page was written by a model or another person, so it is drawn in a
+  // frame of no origin, with what the document editor's preview of the same
+  // page may do.
   const doc = win.document;
   doc.title = 'Preview';
   doc.body.style.margin = '0';

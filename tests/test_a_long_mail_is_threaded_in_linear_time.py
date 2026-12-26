@@ -1,12 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Threading a mail takes time in step with its length, whatever is in it.
 
-The reader opens a mail and `parse_thread` finds its quoted replies. Several of
-its patterns started again at each space, tab or `<` of a long run, and Python
-holds the interpreter for the whole of one match, so an ordinary-looking mail
-with a few thousand spaces on one line stopped every request on the server for
-as long as the match took. The time is measured against a run a tenth as long,
-so a slow machine is slow at both.
+The reader opens a mail and `parse_thread` finds its quoted replies, each pattern
+reading its text once. The time is measured against a mail a tenth as long, so a
+slow machine is slow at both.
 """
 from __future__ import annotations
 

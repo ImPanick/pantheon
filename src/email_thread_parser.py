@@ -121,10 +121,8 @@ _GMAIL_ATTRIB = re.compile(
 
 # ── Bounds ──
 #
-# The text here is whatever a stranger mailed, and a pattern that starts again
-# at every space or `<` takes time that grows with the square or the cube of a
-# long enough run of them. An attribution is one short line and a header block
-# a few, so the attribution patterns above read only lines that could be one,
+# The text here is whatever a stranger mailed, and each pattern reads it once.
+# An attribution is one short line and a header block a few, so the attribution patterns above read only lines that could be one,
 # their runs of spaces closed up (`_attribution_text`), and the rest is linear.
 
 #: The longest line that can be an attribution ("On <date>, <name> wrote:").

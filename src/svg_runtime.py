@@ -91,10 +91,8 @@ _ACTIVE_ELEMENTS = ("script", "foreignObject", "iframe", "object", "embed")
 _RASTER_ELEMENTS = ("image",)
 
 # An `on…` name before an `=`, at the start of a run of name characters or after
-# a dash in one. Every pattern in this module reads its file once: written as
-# `\bon[…]+\s*=` this read the rest of the run again from each `-on` in it, so
-# the time went with the square of the file, and `re` holds the interpreter for
-# the whole of a match.
+# a dash in one. Every pattern in this module reads its file once: `re` holds the
+# interpreter for the whole of a match.
 _EVENT_HANDLER_PATTERN = (
     br"(?<![a-z0-9_-])(?:(?!on[a-z0-9_-])[a-z0-9_]*+-)*+on[a-z0-9_-]++\s*+=")
 

@@ -2113,9 +2113,7 @@ async def action_daily_brief(owner: str, **kwargs) -> Tuple[str, bool]:
             import email as _email
 
             def _read_inbox() -> tuple[int, list[tuple[str, str]]]:
-                # The person's own mailbox: with no owner named, the lookup
-                # answers with whichever account is the default on the install,
-                # and the brief listed that person's senders and subjects.
+                # The person's own mailbox, so the lookup is told whose.
                 found: list[tuple[str, str]] = []
                 conn = _imap_connect(None, owner=owner or "")
                 try:
