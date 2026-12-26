@@ -101,3 +101,22 @@ def test_a_guest_asked_about_itself_as_a_guest_is_sent_to_what_runs_it(one, monk
     monkeypatch.setattr(H, "diagnose", diagnose)
     monkeypatch.setattr(HT, "_what_it_runs_in", lambda *a: "Kiln")
     assert "changed on “Kiln”" in ask(verb="proxmox")["output"] and "Kiln" not in ask(verb="disk")["output"]
+
+
+@pytest.mark.parametrize("kind, raw", [
+    ("", {"request": "GET /api/x", "headers": {"X-HTTP-Method-Override": "DELETE"}}), ("", {"request": "GET /reboot"}), ("", {"request": "GET /cm?cmnd=Power%20off"}),
+    ("", {"request": 'GET /api/x {"a": 1}'}), ("", {"request": 'POST /api/x {"a": 1}'}),
+    ("arista", {"request": 'POST /command-api {"method": "runCmds", "params": {"cmds": ["show version", "reload now"]}}'}),
+    ("arista", {"request": 'POST /command-api {"method": "runCmds", "params": {"cmds": ["show version ; reload"]}}'}),
+    ("palo alto", {"request": "GET /api/?type=config&action=delete&xpath=/x"}), ("palo alto", {"request": "GET /api/?type=op&type=config&action=set"}),
+    ("synology", {"request": "GET /webapi/entry.cgi?api=SYNO.Core.System&method=reboot"}), ("mikrotik", {"request": "POST /rest/system/reboot {}"}),
+    ("zabbix", {"request": 'POST /api_jsonrpc.php [{"method": "host.get"}, {"method": "host.delete"}]'}), ("kea", {"request": 'POST / {"command": "config-set"}'}),
+    ("opnsense", {"request": "POST /api/firewall/filter/del_rule/x"})])
+def test_what_is_read_for_its_meaning_is_still_no_look_when_it_acts(kind, raw):
+    """The request is judged as it is sent, once it was read for what it means."""
+    from src import infra_gear as G
+    try:
+        req = R.parse(R.meant(raw)[0])
+    except R.RequestRefused:
+        return
+    assert not G.only_looks({"name": "X", "kind": kind, "notes": kind, "url": "https://x"}, req)
