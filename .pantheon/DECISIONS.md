@@ -5097,3 +5097,5 @@ The lines that cut a person off from a switch are ordinary ones, and the order o
 ### What stays
 
 NX-OS and anything that only talks like a Cisco have no timer. The card says so, and the change is typed back if a check fails. None of it has met a real switch.
+
+**Changed the same day (`B2923`):** the change was kept as soon as Pantheon could sign in again, before the plan's checks, so one that let it in and broke what it was for stayed if Pantheon then stopped. The timer now runs five minutes instead of three and is ended last, once every check has passed. That holds for a plan's last steps, on three devices at most: a device has one timer, and what other kinds of step take can't be told.

@@ -1118,7 +1118,9 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                    "request": "read", "fetch": "read", "ask": "read",
                                    "subnet": "addresses", "subnets": "addresses", "split": "addresses",
                                    "free_address": "addresses", "address": "addresses",
-                                   "trial": "rehearse", "dry_run": "rehearse"}),
+                                   "trial": "rehearse", "dry_run": "rehearse",
+                                   "neighbors": "discover", "neighbours": "discover", "scan": "discover", "topology": "discover",
+                                   "changes": "history", "changed": "history", "recent": "history", "log": "history"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
         "ledger_table": MappingProxyType(
             {"create": "add", "new": "add", "post": "add", "record": "add",
@@ -1360,6 +1362,12 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
         "list": _capabilities(ToolEffect.READ_PRIVATE),
         "zones": _capabilities(ToolEffect.READ_PRIVATE),        # `B2788`
         "show": _capabilities(ToolEffect.READ_PRIVATE),
+        # `B2930`. Switches and machines on the map, asked for lists they keep; what
+        # is found waits as a suggestion, so it writes nothing the map shows.
+        "discover": _capabilities(ToolEffect.READ_PRIVATE, ToolEffect.BROKERED_NETWORK_READ,
+                                  result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        # `B2922`. Titles, commands and what they answered, as written down here.
+        "history": _capabilities(ToolEffect.READ_PRIVATE, result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "check": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         # `B2903`. It asks machines who they have spoken to, and only the

@@ -57,7 +57,7 @@ OPPOSITES: Dict[str, FrozenSet[str]] = {
                    "compose:config compose:pull compose:images compose:top compose:pause compose:unpause compose:down "
                    "compose:create compose:build service:ls service:ps service:logs service:inspect node:ls stack:ls"),
     "qm": _set("start stop shutdown reboot reset suspend resume snapshot listsnapshot list status config showcmd pending "
-               "clone create guest wait migrate"),
+               "clone create guest wait migrate resize"),
     "pct": _set("start stop shutdown reboot suspend resume snapshot listsnapshot list status config pending clone create "
                 "exec cpusets df fsck mount unmount migrate"),
     "pvesm": _set("status list add path scan alloc apiinfo extractconfig"),
@@ -77,8 +77,8 @@ OPPOSITES: Dict[str, FrozenSet[str]] = {
     "helm": _set("list ls status history get show search repo:list repo:update template version lint"),
     "ip": _set("a addr address l link r ro route rule n neigh neighbor netns -br"),
     "ufw": _set("status allow deny reject limit enable disable reload app route logging delete insert version"),
-    "apt": _set("update install list show search policy download depends rdepends"),
-    "apt-get": _set("update install download check"),
+    "apt": _set("update upgrade install list show search policy download depends rdepends"),
+    "apt-get": _set("update upgrade install download check"),
     "apt-cache": frozenset({"*"}),
     "apt-mark": frozenset({"*"}),
     "dnf": _set("install list info search repolist check-update makecache provides history"),
@@ -120,7 +120,15 @@ OPPOSITES: Dict[str, FrozenSet[str]] = {
     "redis-cli": _set("ping info get keys scan ttl llen dbsize client:list config:get memory slowlog"),
     "mdadm": _set("--detail -D --examine -E --query -Q"),
     "nvme": _set("list smart-log id-ctrl id-ns error-log list-subsys"),
-    "ceph": _set("status -s health df version versions osd:tree osd:df osd:status osd:stat mon:stat pg:stat osd:set osd:unset"),
+    "ceph": _set("status -s health df version versions osd:tree osd:df osd:status osd:stat mon:stat pg:stat osd:set osd:unset osd:out osd:in"),
+    "rbd": _set("ls list info status du showmapped map unmap"),
+    "btrfs": _set("subvolume:list subvolume:show subvolume:snapshot filesystem:show filesystem:df filesystem:usage "
+                  "scrub:start scrub:status scrub:cancel device:stats"),
+    "cryptsetup": _set("status luksdump isluks open luksopen close luksclose"),
+    "restic": _set("snapshots ls stats check find diff backup version"),
+    "borg": _set("list info check create diff"),
+    "terraform": _set("plan show validate output version providers graph"),
+    "tofu": _set("plan show validate output version providers graph"),
     "openssl": _set("x509 verify s_client version ciphers crl req"),
     "restart-service": frozenset({"*"}), "start-service": frozenset({"*"}), "stop-service": frozenset({"*"}),
     "suspend-service": frozenset({"*"}), "resume-service": frozenset({"*"}), "clear-dnsclientcache": frozenset({"*"}),
@@ -211,6 +219,8 @@ BY_OPTION: Dict[str, Callable[[List[str]], bool]] = {
     "route": lambda a: not ({"flush"} & set(a)),
     "tcpdump": lambda a: not _has(a, "-w"),
     "psql": lambda a: _has(a, "-l", "--list"),
+    # A disk only grows, and to a size of its own it may be cut.
+    "qm": lambda a: "resize" not in a or any(x.startswith("+") for x in a),
     "vzdump": lambda a: not _has(a, "--remove", "--prune-backups", "--maxfiles"),
     "firewall-cmd": lambda a: not any(x.startswith(("--delete", "--load-", "--reset-to-defaults")) for x in a),
 }

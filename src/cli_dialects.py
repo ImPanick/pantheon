@@ -26,9 +26,9 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from src import console_words as CW
 
-#: Long enough to type a change and sign in again on a slow device, short enough to
-#: wait out.
-MINUTES = 3
+#: Long enough to type a change, sign in again and run its checks on a slow device, short
+#: enough to wait out.
+MINUTES = 5
 
 
 class Timer(NamedTuple):

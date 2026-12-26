@@ -53258,6 +53258,8 @@ fieldset.infra-zone-starts { margin: 0; padding: 0; border: 0; min-width: 0; }
 .infra-plan { display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.5; }
 .infra-plan p { margin: 0; }
 .infra-plan-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.infra-plan-each { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px; font-size: 12px; }
+.infra-plan-each li { display: flex; gap: 8px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 7px; }
 .infra-plan-step { padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .infra-plan-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; }
 .infra-plan-n { flex: 0 0 auto; min-width: 18px; height: 18px; border-radius: 9px; font-size: 10.5px; font-weight: 700; line-height: 18px; text-align: center; background: var(--fg); color: var(--panel); }

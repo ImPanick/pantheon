@@ -42,4 +42,13 @@ export async function ask(method, path, body) {
   return { ok: true, data };
 }
 
+/** Straight to a file. A configuration holds password hashes, so it is not put on the page. */
+export function saveText({ name, text }) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 export default { current, take, listen, ask };
