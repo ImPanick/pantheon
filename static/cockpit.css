@@ -241,14 +241,19 @@ html.cockpit .ck-led.bad { background: var(--ck-danger); box-shadow: 0 0 0 3px c
 @keyframes ck-pulse { 50% { opacity: .55; } }
 @keyframes ck-in { from { opacity: .2; transform: translateY(10px) scale(.985); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
 @keyframes ck-out { to { opacity: 0; transform: translateY(-6px); filter: blur(3px); } }
-@keyframes ck-bar { 0% { transform: scaleY(.7); transform-origin: bottom; } 100% { transform: scaleY(1); transform-origin: bottom; } }
+/* transform alone, with the origin on the bar: a keyframe that also moves
+   transform-origin runs on the main thread and repaints every frame */
+@keyframes ck-bar { 0% { transform: scaleY(.7); } 100% { transform: scaleY(1); } }
 @keyframes ck-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes ck-breathe { 50% { box-shadow: inset 0 1px 0 color-mix(in oklab, #fff 35%, transparent), 0 0 0 7px var(--ck-accent-wash), 0 8px 20px -6px var(--ck-accent-glow); } }
 @keyframes ck-shim { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
 /* the wave mark, redrawn as three lit bars */
 html.cockpit .ck-wave { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
-html.cockpit .ck-wave i { display: block; width: 3px; border-radius: 3px; background: linear-gradient(to top, var(--ck-accent), var(--ck-accent-2)); animation: ck-bar calc(var(--ck-beat) / 2) var(--ck-ease) infinite alternate; }
+html.cockpit .ck-wave i { display: block; width: 3px; border-radius: 3px; background: linear-gradient(to top, var(--ck-accent), var(--ck-accent-2)); transform-origin: bottom; animation: ck-bar calc(var(--ck-beat) / 2) var(--ck-ease) infinite alternate; }
+/* it rests where it is until Pantheon is working (cockpit.js `watchWorking`) */
+html.cockpit .ck-wave i { animation-play-state: paused; }
+html.cockpit.ck-working .ck-wave i { animation-play-state: running; }
 html.cockpit .ck-wave i:nth-child(1) { height: 40%; animation-delay: -.4s; }
 html.cockpit .ck-wave i:nth-child(2) { height: 70%; animation-delay: -.8s; }
 html.cockpit .ck-wave i:nth-child(3) { height: 100%; animation-delay: -1.2s; }
@@ -1626,7 +1631,16 @@ html.cockpit .context-menu-item:hover, html.cockpit .dropdown-menu-item:hover { 
 html.cockpit #styled-confirm-overlay { background: color-mix(in srgb, #000 30%, transparent) !important; -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 
 /* the guided tour: a hairline that breathes, glass cards */
-html.cockpit .tour-halo { border: 1.5px solid var(--ck-accent-line) !important; border-radius: 14px !important; animation: ck-halo var(--ck-beat) var(--ck-ease) infinite !important; }
+/* The halo breathes by fading its outer glow in and out (opacity, which the
+   compositor runs) over a steady inner ring, not by moving box-shadow, which
+   repaints it, and the blurred window under it, every frame. */
+html.cockpit .tour-halo { border: 1.5px solid var(--ck-accent-line) !important; border-radius: 14px !important; animation: none !important; box-shadow: 0 0 0 3px var(--ck-accent-wash) !important; }
+html.cockpit .tour-halo::after {
+  content: ""; position: absolute; inset: -1.5px; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 0 6px color-mix(in oklab, var(--ck-accent) 8%, transparent), 0 0 24px -4px var(--ck-accent-glow);
+  opacity: 0; will-change: opacity; animation: ck-halo-glow var(--ck-beat) var(--ck-ease) infinite;
+}
+@keyframes ck-halo-glow { 50% { opacity: 1; } }
 @keyframes ck-halo { 0%, 100% { box-shadow: 0 0 0 3px var(--ck-accent-wash); } 50% { box-shadow: 0 0 0 6px color-mix(in oklab, var(--ck-accent) 8%, transparent), 0 0 24px -4px var(--ck-accent-glow); } }
 html.cockpit .pantheon-highlight { outline: 1.5px solid var(--ck-accent-line) !important; animation: none !important; box-shadow: 0 0 0 4px var(--ck-accent-wash) !important; }
 html.cockpit :is(.tour-hint, #tour-tooltip) {
@@ -4770,3 +4784,13 @@ html.cockpit .apo-board-nav.is-open .apo-board-key { border-color: var(--ck-acce
   html.cockpit .bd-ring.is-busy svg { animation: none; }
   html.cockpit .bd-ring-fill, html.cockpit .bd-row { transition: none; }
 }
+
+/* ───────────────────────── hover lands with the pointer ─────────────────────────
+   A row's highlight shows the frame the pointer reaches it and still fades as
+   the pointer leaves, so the lit row is never behind the cursor. Entering
+   used to ease in over 160–260ms, which reads as lag on a menu swept top to
+   bottom. The rail keeps its spring lift; only its colour snaps in. */
+html.cockpit :is(.overflow-menu-item, .export-dropdown-item, .dropdown-item, .model-switch-item,
+  .composer-submenu [role="menuitem"], .composer-submenu button, .context-menu-item, .dropdown-menu-item,
+  .settings-nav-item, .wb-menu-item, .ck-stab, .sidebar .session-item):is(:hover, :focus-visible) { transition-duration: 0s !important; }
+html.cockpit .icon-rail-btn:hover { transition: background 0s, color 0s, transform var(--ck-t) var(--ck-spring) !important; }
