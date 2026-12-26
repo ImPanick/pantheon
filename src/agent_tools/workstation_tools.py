@@ -1398,9 +1398,6 @@ async def _checkpoint_around(st: "_Station", tool: str, session_id: Optional[str
     from src import code_checkpoints as C
     if not st.workspace or tool not in C.WRITE_TOOLS:
         return False
-    if when == "before":
-        from src import code_acp
-        await code_acp.settle(st.account, st.workspace)   # `B2943`
     try:
         await C.checkpoint(st.client, st.account, await st.home(), st.workspace, when=when,
                            session=session_id or "", tool=tool, agent=agent or "")

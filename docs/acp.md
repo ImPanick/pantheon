@@ -235,8 +235,10 @@ What holds it to Pantheon's rules:
 - **Whatever it changes waits for you to Accept or Deny**, also what it wrote
   with its own tools and told nobody about: after each step and at the end of
   each message Pantheon looks at the project itself. That holds when you stop
-  it or it crashes. What you save in the editor meanwhile stays yours; a file
-  you change in the terminal while it works is listed with its changes.
+  it or it crashes. What you change in the Code window meanwhile stays yours; a
+  file you change in the terminal while it works is listed with its changes.
+  A file it deletes isn't on that list: the Changes view shows it and puts it
+  back.
 - **A checkpoint is taken before each message**, so its changes can be put
   back from the Changes view.
 - **Its network is your workstation's**, behind the workstation's gate.

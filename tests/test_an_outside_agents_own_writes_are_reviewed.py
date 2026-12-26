@@ -208,3 +208,95 @@ def test_it_is_put_in_the_mode_that_asks_first(code, agent, modes, put_in):   # 
     assert a.modes_set() == put_in
     a.turn(["write", "app.py", "one = 1\n"])
     assert "app.py" in _listed(code, root)
+
+
+# ── with others at work in the project ──────────────────────────────────────
+
+
+def _busy(root, a):
+    """In the middle of a message, with a write of its own nobody was told of."""
+    a.say(["quiet", "app.py", "one = 1\n"], ["quiet", "ready", "x"], ["wait", "go"])
+    while not (pathlib.Path(root) / "ready").exists():
+        time.sleep(0.02)
+
+
+def _finish(root, a):
+    (pathlib.Path(root) / "go").write_text("")
+    a.until("turn_end")
+
+
+def _post(code, route, **body):   # noqa: F811
+    got = code.client.post(f"/api/code/{route}", headers=_as("ann"), json=body)
+    assert got.status_code == 200, got.text
+    return got.json()
+
+
+def test_a_mark_anyone_else_makes_does_not_take_its_work_in(code):   # noqa: F811
+    root = _project("ann", {"app.py": APP})
+    a = Agent(code, root)
+    _busy(root, a)
+    _post(code, "checkpoints", project=root, session="chat-9", message=1, label="hi")
+    _finish(root, a)
+    assert _listed(code, root)["app.py"]["agents"] == ["acp:claude"]
+
+
+def test_a_second_outside_agent_does_not_take_its_work_in(code):   # noqa: F811
+    root = _project("ann", {"app.py": APP})
+    a, b = Agent(code, root), Agent(code, root, agent="gemini")
+    _busy(root, a)
+    b.turn(["write", "other.py", "z = 1\n"])
+    _finish(root, a)
+    got = _listed(code, root)
+    assert got["app.py"]["agents"] == ["acp:claude"] and got["other.py"]["agents"] == ["acp:gemini"]
+
+
+def test_two_at_work_at_once_do_not_wait_for_each_other_forever(code):   # noqa: F811
+    root = _project("ann", {"app.py": APP})
+    a, b = Agent(code, root), Agent(code, root, agent="gemini")
+    a.say(*[["write", f"a{n}.py", "x = 1\n"] for n in range(6)])
+    b.say(*[["write", f"b{n}.py", "x = 1\n"] for n in range(6)])
+    _post(code, "checkpoints", project=root, label="mine")
+    a.until("turn_end")
+    b.until("turn_end")
+    assert set(_listed(code, root)) == {f"{w}{n}.py" for w in "ab" for n in range(6)}
+
+
+@pytest.mark.parametrize("what", ["symbol", "new", "rename", "delete", "restore"])
+def test_whatever_the_person_does_in_the_window_is_theirs(code, what):   # noqa: F811
+    root = _project("ann", {"app.py": APP, "mine.py": "m = 1\n"})
+    a = Agent(code, root)
+    first = _post(code, "checkpoints", project=root, label="first")["checkpoint"]
+    if what == "restore":
+        _post(code, "file", project=root, path="mine.py", text="m = 2\n")
+    _busy(root, a)
+    if what == "symbol":
+        _post(code, "lsp/apply", project=root, label="rename", files={"mine.py": [
+            {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "k"}]})
+    elif what == "new":
+        _post(code, "entry", project=root, action="new_file", path="fresh.py")
+    elif what == "rename":
+        _post(code, "entry", project=root, action="rename", path="mine.py", to="yours.py")
+    elif what == "delete":
+        _post(code, "entry", project=root, action="delete", path="mine.py")
+    else:
+        _post(code, "checkpoints/restore", project=root, to=first["id"], paths=["mine.py"])
+        assert (pathlib.Path(root) / "mine.py").read_text() == "m = 1\n"
+    _finish(root, a)
+    assert set(_listed(code, root)) - {"ready", "go"} == {"app.py"}
+
+
+def test_what_it_writes_as_the_person_saves_is_still_its_own(code):   # noqa: F811
+    root = _project("ann", {"app.py": APP, "mine.py": "m = 1\n"})
+    a = Agent(code, root)
+    _busy(root, a)
+    from src import code_acp
+    account = next(iter(code_acp._SESSIONS))[0]
+
+    async def save():
+        async with code_acp.person_write(account, root, root + "/mine.py"):
+            (pathlib.Path(root) / "mine.py").write_text("m = 2\n")
+            (pathlib.Path(root) / "same_moment.py").write_text("a = 1\n")
+    code.client.portal.call(save)
+    _finish(root, a)
+    got = _listed(code, root)
+    assert "same_moment.py" in got and "mine.py" not in got

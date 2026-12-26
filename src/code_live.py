@@ -788,7 +788,7 @@ async def _flush_locked(doc: LiveDoc, *, kind: str = "auto", who: str = "") -> b
     text = doc.text
     data = on_disk(text, doc.eol).encode("utf-8")
     from src import code_acp
-    async with code_acp.person_write(doc.account, doc.path):   # `B2943`
+    async with code_acp.person_write(doc.account, doc.path, doc.path):   # `B2943`
         await doc.client.write(doc.account, doc.path, data, make_dirs=True)
     _record_soon(doc, data, kind=kind, who=who, before=on_disk(doc.disk_text, doc.eol).encode("utf-8"))
     doc.disk_text = text

@@ -32,10 +32,11 @@ each message, so a change can be undone.
 **What it writes is reviewed however it wrote it** (`B2943`). Claude Agent and
 Codex write files with their own tools and tell the client only that a step
 finished, so a list kept from `fs/write_text_file` alone stayed empty for them.
-The project itself is asked instead: whatever differs from the checkpoint once
-a step or a message is over is the agent's, and waits for Accept or Deny like a
-change by Pantheon's own agent (`Session.review`). What the person saves
-meanwhile is kept out of it (`person_write`).
+The project itself is asked instead: every file that differs from the checkpoint
+once a step or a message is over is the agent's, and waits for Accept or Deny
+like a change by Pantheon's own agent (`Session.review`); a file it deleted is
+recorded, to be put back from the Changes view, as one Pantheon's agent deletes
+is. What the person changes meanwhile is kept out of it (`person_write`).
 """
 from __future__ import annotations
 
@@ -766,13 +767,14 @@ class Session:
     # it, named for the agent, and the file on the pending list with Accept and
     # Deny. Neither ever stops the write.
 
-    async def _checkpoint(self, when: str) -> bool:
+    async def _checkpoint(self, when: str, only: Optional[List[str]] = None) -> bool:
         from src import code_checkpoints as C
         from src.agent_tools.workstation_tools import _home_path
         try:
             home = await _home_path(self.client, self.account)
             row = await C.checkpoint(self.client, self.account, home, self.root, when=when,
-                                     session=f"acp-{self.id}", tool="write_file", agent=f"acp:{self.agent.id}")
+                                     session=f"acp-{self.id}", tool="write_file", agent=f"acp:{self.agent.id}",
+                                     noted=True, only=only)
             self._moved = row is not None
         except Exception as e:  # noqa: BLE001 — the write goes ahead; only its undo point is missing
             logger.info("outside agent's checkpoint %s skipped: %s", when, getattr(e, "message", type(e).__name__))
@@ -896,7 +898,9 @@ class Session:
         reason = ""
         try:
             # What the project holds now is where this message starts from, the
-            # person's own edits since the last one included.
+            # person's own edits since the last one included; what another
+            # outside agent at work here wrote is noted as that one's.
+            await settle(self.account, self.root)
             async with self._review_lock:
                 self._to_review = await self._checkpoint("before")
             got = await self.request("session/prompt", {
@@ -983,23 +987,29 @@ def _at_work(account: str, path: str) -> List[Session]:
 
 
 async def settle(account: str, path: str) -> None:
-    """Before anyone else records the project (`code_checkpoints.checkpoint`):
-    what an outside agent at work there has changed so far is noted as its own,
-    or that record would take it in unreviewed."""
+    """Before anything records the project (`code_checkpoints.checkpoint` calls
+    this): what an outside agent at work there has written so far is noted as
+    its own, or that record would take it in unreviewed."""
     for s in _at_work(account, path):
         await s.review()
 
 
 @contextlib.asynccontextmanager
-async def person_write(account: str, path: str):
-    """Around the person's own save of `path`: with an outside agent at work in
-    that project, its changes are noted before and the save is recorded after,
-    so what the person typed is never shown to them as the agent's."""
-    await settle(account, path)
-    yield
-    for s in _at_work(account, path):
-        async with s._review_lock:
-            await s._checkpoint("person")
+async def person_write(account: str, project: str, *paths: str):
+    """Around a change the person makes in `project`: with an outside agent at
+    work there, its changes are noted before and the person's recorded after, so
+    what the person did is never shown to them as the agent's. `paths` are the
+    files they change (full paths): only those are recorded, and what the agent
+    writes in the same moment stays its own. None named is the whole project."""
+    await settle(account, project)
+    try:
+        yield
+    finally:   # a change of several files that failed part way was still theirs
+        for s in _at_work(account, project):
+            inside = s.root.rstrip("/") + "/"
+            async with s._review_lock:
+                await s._checkpoint("person", [p[len(inside):] for p in paths if p.startswith(inside)]
+                                    if paths else None)
 
 
 def session(account: str, sid: Any) -> Session:
